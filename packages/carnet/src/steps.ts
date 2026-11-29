@@ -26,7 +26,7 @@ export interface StepAgentInput {
 
 const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
   applied: 'test',
-  tested: 'commit',
+  tested: 'test',
 };
 
 function clearTableOf(carnet: Carnet, session: string, name: string): void {
@@ -62,7 +62,7 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
       carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return `${EMOJI.commit} ${name} committed ${commit}, closed`;
+      return `✅ ${name} committed ${commit}, closed`;
     }
     case 'dropped':
       carnet.agents.drop(session, name, note);
@@ -78,7 +78,9 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
       carnet.agents.update(session, name, { status: next, note: note ?? null });
       if (next === 'running') clearTableOf(carnet, session, name);
       else if (step !== 'answered') {
-        carnet.table.set(session, { text: `${name} ${step}, ${next} next`, status: next });
+        // Tested is optional and keeps the agent on test: only the commit is left.
+        const left = step === 'tested' ? 'commit' : next;
+        carnet.table.set(session, { text: `${name} ${step}, ${left} next`, status: next });
       }
       return `logged ${step} · ${EMOJI[next]} ${name} ${next}`;
     }

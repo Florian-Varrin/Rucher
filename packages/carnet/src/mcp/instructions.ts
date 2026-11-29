@@ -10,4 +10,4 @@ Which tool, when:
 - Session: session_new when the human names it, session_drop only when asked.
 - Fork: agent_update (running, short note) at progress, agent_done last.
 
-Statuses (the NEXT action): running ⏳ · discussing 💬 · answer ❓ · review 👀 · apply 📥 · test 🧪 · commit ✅ · branch 🌿. Notes and table text: under 60 characters, no paths, no backticks.`;
+Statuses (the NEXT action): running ⏳ · discussing 💬 · answer ❓ · review 👀 · apply 📥 · test 🧪. Notes and table text: under 60 characters, no paths, no backticks.`;

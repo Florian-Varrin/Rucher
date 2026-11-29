@@ -80,7 +80,7 @@ Design work starts as an analyze agent and becomes an implement agent once its p
 2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
 4. Present: a short summary of what was done, how to test, the open questions with recommendations, and a one-line commit message.
-5. `agent_step applied` (agent and Main line move to `test`), then `tested` (to `commit`) as the human advances.
+5. `agent_step applied` (agent and Main line move to `test`). `tested` is optional: it logs the test and keeps the agent on `test` until the commit.
 6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
@@ -111,14 +111,12 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | answer     | ❓    | human    | questions waiting                          |
 | review     | 👀    | human    | to inject, to validate, findings to triage |
 | apply      | 📥    | human    | ready to apply                             |
-| test       | 🧪    | human    | applied, to test                           |
-| commit     | ✅    | human    | tested, to commit                          |
-| branch     | 🌿    | human    | needs a branch decision                    |
+| test       | 🧪    | human    | applied, to test and commit                |
 | closed     | —     | —        | finished, hidden, kept in the journal      |
 
 The kind is shown next to each agent: `rs` research, `an` analyze, `im` implement, `rv` review, with its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, commit, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
+"Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
 
 ## What the human sees
 

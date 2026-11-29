@@ -60,10 +60,10 @@ test('the detail counts only what is still open', () => {
 test('human steps come after every handover, and queue_reorder still wins', () => {
   const { carnet, session } = fixture();
   carnet.agents.update(SESSION, 'webhook', { status: 'test' });
-  carnet.agents.update(SESSION, 'billing', { status: 'commit' });
+  carnet.agents.update(SESSION, 'billing', { status: 'test' });
   const names = () => carnet.status.view(session).waiting.map((line) => line.name);
   expect(names()).toEqual(['cache', 'login', 'webhook-rv', 'auth', 'webhook', 'billing']);
-  expect(carnet.status.view(session).waiting.at(-1)?.action).toBe('commit');
+  expect(carnet.status.view(session).waiting.at(-1)?.action).toBe('test');
   carnet.agents.reorderQueue(SESSION, ['billing']);
   expect(names()[0]).toBe('billing');
 });

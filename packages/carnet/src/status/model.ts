@@ -5,22 +5,12 @@ export const AGENT_STATUSES = [
   'review',
   'apply',
   'test',
-  'commit',
-  'branch',
   'closed',
 ] as const;
 
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
-export const USER_ACTION_STATUSES = [
-  'discussing',
-  'answer',
-  'review',
-  'apply',
-  'test',
-  'commit',
-  'branch',
-] as const;
+export const USER_ACTION_STATUSES = ['discussing', 'answer', 'review', 'apply', 'test'] as const;
 
 export type UserActionStatus = (typeof USER_ACTION_STATUSES)[number];
 
@@ -31,8 +21,6 @@ export const EMOJI: Record<Exclude<AgentStatus, 'closed'>, string> = {
   review: '👀',
   apply: '📥',
   test: '🧪',
-  commit: '✅',
-  branch: '🌿',
 };
 
 export const MAIN_WORKING_EMOJI = '⚙️';
@@ -40,7 +28,7 @@ export const MAIN_WAITING_EMOJI = '⏸';
 export const MAIN_FAILED_EMOJI = '⚠';
 
 export const LEGEND =
-  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running';
+  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running';
 
 export const KIND_ABBREVIATIONS = {
   research: 'rs',
