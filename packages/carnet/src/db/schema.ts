@@ -381,6 +381,8 @@ FROM agents;
 DROP TABLE agents;
 ALTER TABLE agents_new RENAME TO agents;
 CREATE INDEX agents_session_status ON agents(session, status);
+-- The CLI and the plugin update separately; the pane warns when the hooks lag behind.
+ALTER TABLE sessions ADD COLUMN plugin_version TEXT;
 `,
 ];
 

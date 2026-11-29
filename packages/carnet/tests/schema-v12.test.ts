@@ -61,3 +61,11 @@ test('v12 refuses the removed statuses', () => {
     ).toThrow(/CHECK/);
   }
 });
+
+test('v12 adds an empty plugin version to existing sessions', () => {
+  const db = v11Database();
+  migrate(db);
+  expect(db.prepare('SELECT plugin_version FROM sessions').get()).toEqual({
+    plugin_version: null,
+  });
+});

@@ -5,15 +5,17 @@ import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
 import { memoryHalfLife } from '../notes.ts';
 import type { HookEnv } from '../sessions.ts';
+import type { TurnOptions } from '../turn.ts';
 
 export function handleToolUse(
   carnet: Carnet,
   payload: HostToolPayload,
   env: HookEnv,
+  options: TurnOptions = {},
 ): string | undefined {
   // session_repos and the turn track the main conversation; a subagent's context is not it.
   if (payload.agent_id) return undefined;
-  carnet.turn.start(payload.session_id);
+  if (options.trackTurn ?? true) carnet.turn.start(payload.session_id);
   const repo = repoNameFor(carnet.workspace, payload.path);
   if (!repo) return undefined;
   const session = carnet.sessions.ensure(payload.session_id, payload.cwd);

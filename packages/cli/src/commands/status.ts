@@ -15,6 +15,7 @@ import {
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
+import { pluginLagNotice } from '../plugin.ts';
 import { resolveSession } from '../session.ts';
 import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watch-keys.ts';
 
@@ -167,8 +168,10 @@ function singleView(
     ? interactiveLines(carnet, session, view, io, state)
     : sessionLines(session, view, io);
   const footer = footerLine(view, io, state);
+  const lag = pluginLagNotice(session.pluginVersion);
   return [
     title,
+    ...(lag ? [colors.yellow(truncate(lag, io.columns))] : []),
     '',
     ...body,
     '',

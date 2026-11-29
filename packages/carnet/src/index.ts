@@ -228,7 +228,7 @@ export {
   type StatusViewOptions,
 } from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
-export { type Turn, TURNS } from './turn.ts';
+export { type Turn, type TurnOptions, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {
