@@ -148,6 +148,10 @@ const statusCommand = defineCommand({
         intervalMilliseconds,
         signal: controller.signal,
         keys: terminalKeys(process.stdin, process.stdout),
+        onResize: (listener) => {
+          process.stdout.on('resize', listener);
+          return () => process.stdout.off('resize', listener);
+        },
       });
     } catch (error) {
       fail(io, error);

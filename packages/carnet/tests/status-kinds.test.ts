@@ -34,6 +34,9 @@ test('each line shows the kind and, while it waits, the next action with its det
   const { carnet, session } = fixture();
   expect(renderSections(carnet.status.view(session))).toBe(
     [
+      'Main',
+      '  idle',
+      '',
       'Waiting on you',
       '  1. ❓ [an] cache       validate · 2 questions',
       '  2. 👀 [an] login       validate · plan',

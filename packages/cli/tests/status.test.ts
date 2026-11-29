@@ -99,7 +99,7 @@ test('--all lists sessions with activity under a header, most recent first', () 
     .split('\n')
     .filter((line) => line.startsWith('other-work') || line.startsWith('0360889d'));
   expect(headers).toEqual(['other-work', '0360889d']);
-  expect(text).not.toContain('idle');
+  expect(text.split('\n')).not.toContain('idle');
 });
 
 test('--all shows the clock and the legend once, and a header on every block', () => {
@@ -217,4 +217,71 @@ test('--kind keeps only the agents of that kind, also with --all', () => {
   expect(renderStatusView(carnet, makeIo(), { all: true, kind: 'research' })).not.toContain(
     'banner',
   );
+});
+
+test('with a height, short content is padded so the legend holds the last rows', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 20 }).split('\n');
+  expect(lines).toHaveLength(20);
+  expect(lines.at(-1)).toBe(LEGEND);
+  expect(lines.at(-2)).toBe('[rs] research · [an] analyze · [im] implement · [rv] review');
+  expect(lines.at(-3)).toBe('');
+});
+
+test('with a height, tall content gives way above the legend, notes first', () => {
+  const { carnet } = seeded();
+  for (let index = 0; index < 8; index += 1) {
+    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't' });
+  }
+  const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 16 }).split('\n');
+  expect(lines).toHaveLength(16);
+  expect(lines[0]).toMatch(/^\d\d:\d\d - /);
+  expect(lines).toContain('  1. ❓ [an] dto  validate · questions');
+  expect(lines.some((line) => /^ {2}… \d+ more$/.test(line))).toBe(true);
+  expect(lines.at(-1)).toBe(LEGEND);
+});
+
+test('a narrow pane wraps the legend at its separators and keeps it at the bottom', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo({ columns: 40 }), { rows: 30 }).split('\n');
+  expect(lines).toHaveLength(30);
+  const legend = lines.slice(lines.findIndex((line) => line.startsWith('[rs] research')) + 1);
+  expect(legend.join(' · ')).toBe(LEGEND);
+  expect(legend.length).toBeGreaterThan(1);
+});
+
+test('without a height, the output is unchanged: no padding, legend on one line', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo(), {}).split('\n');
+  expect(lines.at(-1)).toBe(LEGEND);
+  expect(lines.at(-3)).toBe('');
+  expect(lines.at(-4)).toBe('  ⏳ [an] banner');
+});
+
+test('watch with a height ends its frame on the last row and repaints on resize', async () => {
+  const { carnet } = seeded();
+  const io = makeIo({ columns: 200, rows: 20 });
+  const controller = new AbortController();
+  let resize = () => {};
+  let unsubscribed = false;
+  const done = statusWatch(carnet, io, {
+    intervalMilliseconds: 1000,
+    signal: controller.signal,
+    onResize: (listener) => {
+      resize = listener;
+      return () => {
+        unsubscribed = true;
+      };
+    },
+  });
+  const frames = () => io.output.filter((output) => output.startsWith('\x1b[H\x1b[2J'));
+  expect(frames()).toHaveLength(1);
+  expect(frames()[0]?.endsWith(LEGEND)).toBe(true);
+  io.rows = 24;
+  resize();
+  expect(frames()).toHaveLength(2);
+  expect(frames()[1]?.split('\n')).toHaveLength(24);
+  controller.abort();
+  await done;
+  expect(unsubscribed).toBe(true);
 });
