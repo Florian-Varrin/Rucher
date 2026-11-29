@@ -120,7 +120,7 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on you" once that agent closes), the running agents, the legends.
+- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on you" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on you" once that agent closes), the running agents, and the legends pinned to the bottom.
 - `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, triaged, dropped, with report links and commit shas.
 - Nothing about status in the chat.
 

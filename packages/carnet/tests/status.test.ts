@@ -89,7 +89,7 @@ test('renderStatus without table and with empty sections', () => {
   const { carnet } = withSession();
   const view = { ...carnet.status.view(carnet.sessions.require(SESSION)), time: '09:00' };
   expect(renderStatus(view)).toContain('Waiting on you\n  nothing\n\nRunning\n  nothing\n');
-  expect(renderStatus(view)).not.toContain('Main\n');
+  expect(renderStatus(view)).toContain('Main\n  idle\n\nWaiting on you');
 });
 
 function mainLine(carnet: ReturnType<typeof withSession>['carnet']): string | undefined {
@@ -101,7 +101,7 @@ function mainLine(carnet: ReturnType<typeof withSession>['carnet']): string | un
 
 test('the Main line follows the turn: working, waiting, then the table status', () => {
   const { carnet } = withSession();
-  expect(mainLine(carnet)).toBeUndefined();
+  expect(mainLine(carnet)).toBe('  idle');
   carnet.turn.start(SESSION);
   expect(mainLine(carnet)).toBe('  ⚙️ main working');
   carnet.turn.wait(SESSION);
@@ -112,6 +112,8 @@ test('the Main line follows the turn: working, waiting, then the table status', 
   expect(mainLine(carnet)).toBe('  ⚙️ cart applied, test next (main working)');
   carnet.turn.end(SESSION);
   expect(mainLine(carnet)).toBe('  🧪 cart applied, test next');
+  carnet.table.clear(SESSION);
+  expect(mainLine(carnet)).toBe('  idle');
 });
 
 test('a failed turn shows its mark until the next turn starts', () => {

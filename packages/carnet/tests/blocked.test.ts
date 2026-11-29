@@ -16,6 +16,9 @@ test('an agent waiting on another open agent leaves Waiting on you for Waiting o
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(renderSections(view())).toBe(
     [
+      'Main',
+      '  idle',
+      '',
       'Waiting on you',
       '  nothing',
       '',

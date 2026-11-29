@@ -28,8 +28,10 @@ const TURN_MARKS = {
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
-export function renderMainLine(item: TableItem | null, turn: Turn | null): string | null {
-  if (!turn) return item ? renderTableLine(item) : null;
+export const MAIN_IDLE = 'idle';
+
+export function renderMainLine(item: TableItem | null, turn: Turn | null): string {
+  if (!turn) return item ? renderTableLine(item) : MAIN_IDLE;
   const mark = TURN_MARKS[turn];
   return item ? `${mark.emoji} ${item.text} ${mark.suffix}` : `${mark.emoji} ${mark.alone}`;
 }
@@ -102,8 +104,8 @@ export function renderNotes(notes: NoteActivity[], mode: NotesMode = 'full'): st
 
 export function renderSections(view: StatusView, options: RenderOptions = {}): string {
   const out: string[] = [];
-  const main = renderMainLine(view.table, view.turn);
-  if (main) out.push(MAIN_HEADER, `  ${main}`, '');
+  // Always shown, so the sections below never jump when a turn starts or ends.
+  out.push(MAIN_HEADER, `  ${renderMainLine(view.table, view.turn)}`, '');
   out.push('Waiting on you');
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = nameWidth(view.waiting);

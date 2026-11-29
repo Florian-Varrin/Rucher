@@ -204,6 +204,7 @@ export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
   MAIN_FAILED_SUFFIX,
   MAIN_HEADER,
+  MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
