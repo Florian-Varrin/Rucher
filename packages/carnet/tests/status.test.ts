@@ -16,7 +16,7 @@ test('formatClock pads hours and minutes', () => {
   expect(formatClock(new Date(2026, 0, 1, 9, 5))).toBe('09:05');
 });
 
-test('waiting order is answer, review, then the rest, unless reordered', () => {
+test('waiting order is questions, then by next action, unless reordered', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'first-review', task: 't' });
   carnet.agents.start(SESSION, { name: 'apply-me', task: 't' });
@@ -74,11 +74,12 @@ test('renderStatus matches the spec format', () => {
       '  ⚙️ Step 11 Preview/Run — applying (main working)',
       '',
       'Waiting on you',
-      '  1. 👀 setParent fix (develop) — review, name branch',
+      '  1. 👀 an setParent fix (develop)  validate · plan — review, name branch',
       '',
       'Running',
-      '  ⏳ Step 13 — bricks moved to sidebar',
+      '  ⏳ an Step 13 — bricks moved to sidebar',
       '',
+      'rs research · an analyze · im implement · rv review',
       '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
     ].join('\n'),
   );
@@ -137,7 +138,8 @@ test('an agent named on the Main line leaves Waiting on you until the line moves
   carnet.table.set(SESSION, { text: 'cart-badge review' });
   expect(waiting()).toEqual(['cart']);
   carnet.table.clear(SESSION);
-  expect(waiting()).toEqual(['cart', 'cart-badge']);
+  // cart now waits on a test, which comes after an apply.
+  expect(waiting()).toEqual(['cart-badge', 'cart']);
 });
 
 test('a step replaces the agent note with its own, or clears it', () => {

@@ -6,6 +6,7 @@ import {
   workspaceRepoNames,
   listWorkspaces,
   NOTE_KINDS,
+  AGENT_KINDS,
   openCarnet,
   resolveWorkspace,
   shortId,
@@ -106,6 +107,10 @@ export function suggestNoteKinds(complete: Complete): void {
   for (const kind of NOTE_KINDS) complete(kind, '');
 }
 
+export function suggestAgentKinds(complete: Complete): void {
+  for (const kind of AGENT_KINDS) complete(kind, '');
+}
+
 export function suggestNotes(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const carnet = openCarnet(inWorkspace(context));
@@ -144,14 +149,15 @@ const repos: Handler = (complete) => suggestRepos(processContext(), complete);
 const directories: Handler = (complete) => suggestDirectories(processContext(), complete);
 const repoNames: Handler = (complete) => suggestRepoNames(processContext(), complete);
 const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
+const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
 export const completionConfig = {
   subCommands: {
-    status: { options: { session: sessions, ...workspace } },
-    log: { options: { session: sessions, ...workspace } },
+    status: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    log: { options: { session: sessions, kind: agentKinds, ...workspace } },
     new: { options: workspace },
     tmp: { options: workspace },
     resume: { args: { session: sessions }, options: workspace },

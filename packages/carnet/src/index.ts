@@ -9,6 +9,7 @@ export type {
 export {
   AGENT_KINDS,
   DEFAULT_AGENT_KIND,
+  isAgentKind,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
   statusWhenDone,
@@ -182,6 +183,8 @@ export {
   EMOJI,
   isAgentStatus,
   isUserActionStatus,
+  KIND_ABBREVIATIONS,
+  KIND_LEGEND,
   LEGEND,
   MAIN_FAILED_EMOJI,
   MAIN_WAITING_EMOJI,
@@ -209,7 +212,13 @@ export {
   SIMILAR_PREFIX,
   type RenderOptions,
 } from './status/render.ts';
-export { buildStatusView, formatClock, type StatusLine, type StatusView } from './status/view.ts';
+export {
+  buildStatusView,
+  formatClock,
+  type StatusLine,
+  type StatusView,
+  type StatusViewOptions,
+} from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
 export { type Turn, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';

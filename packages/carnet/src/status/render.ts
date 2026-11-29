@@ -3,6 +3,8 @@ import type { TableItem } from '../table.ts';
 import type { Turn } from '../turn.ts';
 import {
   EMOJI,
+  KIND_ABBREVIATIONS,
+  KIND_LEGEND,
   LEGEND,
   MAIN_FAILED_EMOJI,
   MAIN_WAITING_EMOJI,
@@ -31,8 +33,17 @@ export function renderMainLine(item: TableItem | null, turn: Turn | null): strin
   return item ? `${mark.emoji} ${item.text} ${mark.suffix}` : `${mark.emoji} ${mark.alone}`;
 }
 
-export function renderAgentLine(line: StatusLine): string {
-  return line.note ? `${line.emoji} ${line.name} — ${line.note}` : `${line.emoji} ${line.name}`;
+export function renderAgentLine(line: StatusLine, nameWidth = 0): string {
+  const head = `${line.emoji} ${KIND_ABBREVIATIONS[line.kind]} ${line.name}`;
+  const action = line.action
+    ? ` ${' '.repeat(Math.max(nameWidth - line.name.length, 0))} ${line.action}`
+    : '';
+  return line.note ? `${head}${action} — ${line.note}` : `${head}${action}`;
+}
+
+// Aligns the actions of one section, so the eye reads them as a column.
+function nameWidth(lines: readonly StatusLine[]): number {
+  return Math.max(0, ...lines.map((line) => line.name.length));
 }
 
 export const NOTES_HEADER = 'Notes';
@@ -94,17 +105,19 @@ export function renderSections(view: StatusView, options: RenderOptions = {}): s
   if (main) out.push(MAIN_HEADER, `  ${main}`, '');
   out.push('Waiting on you');
   if (view.waiting.length === 0) out.push('  nothing');
+  const waitingWidth = nameWidth(view.waiting);
   view.waiting.forEach((line, index) => {
-    out.push(`  ${index + 1}. ${renderAgentLine(line)}`);
+    out.push(`  ${index + 1}. ${renderAgentLine(line, waitingWidth)}`);
   });
   out.push('', 'Running');
   if (view.running.length === 0) out.push('  nothing');
-  for (const line of view.running) out.push(`  ${renderAgentLine(line)}`);
+  const runningWidth = nameWidth(view.running);
+  for (const line of view.running) out.push(`  ${renderAgentLine(line, runningWidth)}`);
   const notes = renderNotes(view.notes, options.notes);
   if (notes.length > 0) out.push('', ...notes);
   return out.join('\n');
 }
 
 export function renderStatus(view: StatusView, options?: RenderOptions): string {
-  return [view.time, '', renderSections(view, options), '', LEGEND].join('\n');
+  return [view.time, '', renderSections(view, options), '', KIND_LEGEND, LEGEND].join('\n');
 }

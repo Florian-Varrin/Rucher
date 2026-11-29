@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  type AgentKind,
   closeAgent,
   dropAgent,
   finishAgent,
@@ -99,7 +100,7 @@ import {
   upsertFromHook,
 } from './sessions.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
-import { buildStatusView } from './status/view.ts';
+import { buildStatusView, type StatusViewOptions } from './status/view.ts';
 import { pairSubagent, stopSubagent } from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
@@ -219,8 +220,8 @@ export class Carnet {
 
   readonly events = {
     log: (session: string, input: LogEventInput) => logEvent(this.ctx, session, input),
-    read: (session: string, limit?: number, agentOnly?: boolean) =>
-      readEvents(this.ctx, { session, limit, agentOnly }),
+    read: (session: string, limit?: number, agentOnly?: boolean, kind?: AgentKind) =>
+      readEvents(this.ctx, { session, limit, agentOnly, kind }),
   };
 
   readonly notes = {
@@ -246,9 +247,10 @@ export class Carnet {
   };
 
   readonly status = {
-    view: (session: Session) => buildStatusView(this.ctx, session),
-    render: (session: Session, options?: RenderOptions) =>
-      renderStatus(buildStatusView(this.ctx, session), options),
+    view: (session: Session, options?: StatusViewOptions) =>
+      buildStatusView(this.ctx, session, options),
+    render: (session: Session, options?: RenderOptions & StatusViewOptions) =>
+      renderStatus(buildStatusView(this.ctx, session, options), options),
     sections: (session: Session) => renderSections(buildStatusView(this.ctx, session)),
   };
 

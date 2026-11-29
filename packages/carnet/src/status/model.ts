@@ -42,6 +42,15 @@ export const MAIN_FAILED_EMOJI = '⚠';
 export const LEGEND =
   '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running';
 
+export const KIND_ABBREVIATIONS = {
+  research: 'rs',
+  analyze: 'an',
+  implement: 'im',
+  review: 'rv',
+} as const;
+
+export const KIND_LEGEND = 'rs research · an analyze · im implement · rv review';
+
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);
 }

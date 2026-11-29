@@ -1,3 +1,4 @@
+import type { AgentKind } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
@@ -50,6 +51,7 @@ export interface ReadEventsOptions {
   session: string;
   limit?: number | undefined;
   agentOnly?: boolean | undefined;
+  kind?: AgentKind | undefined;
 }
 
 interface EventRow {
@@ -105,13 +107,19 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
 
 export function readEvents(
   ctx: Ctx,
-  { session, limit = 20, agentOnly = false }: ReadEventsOptions,
+  { session, limit = 20, agentOnly = false, kind }: ReadEventsOptions,
 ): CarnetEvent[] {
-  const filter = agentOnly ? "AND type NOT LIKE 'session.%'" : '';
+  const filters = [
+    agentOnly ? "AND type NOT LIKE 'session.%'" : '',
+    kind
+      ? 'AND agent IN (SELECT name FROM agents WHERE session = events.session AND kind = ?)'
+      : '',
+  ].join(' ');
+  const parameters: string[] = kind ? [session, kind] : [session];
   const rows = ctx.db
     .prepare(
-      `SELECT * FROM (SELECT * FROM events WHERE session = ? ${filter} ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id`,
+      `SELECT * FROM (SELECT * FROM events WHERE session = ? ${filters} ORDER BY at DESC, id DESC LIMIT ?) ORDER BY at, id`,
     )
-    .all(session, limit) as unknown as EventRow[];
+    .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
 }

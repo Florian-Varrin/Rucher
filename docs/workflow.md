@@ -96,11 +96,11 @@ decision auth stays in a cookie session: partner SSO requires cookies
 
 `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on you" is ordered answer first, then review, then the rest, oldest first inside each bucket. `queue_reorder` overrides it: named agents come first in the given order.
+"Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, commit, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list, the running forks, the legend.
+- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list with each agent's kind and next action, the running forks, the legends.
 - `rucher log` for the journal: started, finished, answered, applied, tested, committed, dropped, with report links and commit shas.
 - Nothing about status in the chat.
 

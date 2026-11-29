@@ -1,6 +1,8 @@
 import {
+  type AgentKind,
   type Carnet,
   workspaceLabel,
+  KIND_LEGEND,
   LEGEND,
   MAIN_HEADER,
   NOTES_HEADER,
@@ -18,6 +20,7 @@ import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watc
 export interface StatusOptions {
   session?: string | undefined;
   all?: boolean | undefined;
+  kind?: AgentKind | undefined;
   interaction?: WatchState | undefined;
 }
 
@@ -143,9 +146,15 @@ function sessionBlock(session: Session, view: StatusView, io: Io): string {
   return [sessionHeader(session, io), ...sessionLines(session, view, io, 'summary')].join('\n');
 }
 
-function singleView(carnet: Carnet, session: Session, io: Io, state?: WatchState): string {
+function singleView(
+  carnet: Carnet,
+  session: Session,
+  io: Io,
+  kind: AgentKind | undefined,
+  state?: WatchState,
+): string {
   const colors = paint(io);
-  const view = carnet.status.view(session);
+  const view = carnet.status.view(session, { kind });
   const separator = ' - ';
   const label = sessionLabel(carnet, session, io.columns - view.time.length - separator.length);
   const title = `${colors.dim(view.time)}${separator}${colors.cyan(label)}`;
@@ -153,7 +162,15 @@ function singleView(carnet: Carnet, session: Session, io: Io, state?: WatchState
     ? interactiveLines(carnet, session, view, io, state)
     : sessionLines(session, view, io);
   const footer = footerLine(view, io, state);
-  return [title, '', ...body, '', ...(footer ? [footer] : []), colors.dim(LEGEND)].join('\n');
+  return [
+    title,
+    '',
+    ...body,
+    '',
+    ...(footer ? [footer] : []),
+    colors.dim(truncate(KIND_LEGEND, io.columns)),
+    colors.dim(LEGEND),
+  ].join('\n');
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
@@ -163,11 +180,17 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
         .filter((session) => hasSomethingToShow(carnet, session))
     : [];
   if (sessions.length === 0) {
-    return singleView(carnet, resolveSession(carnet, options.session), io, options.interaction);
+    return singleView(
+      carnet,
+      resolveSession(carnet, options.session),
+      io,
+      options.kind,
+      options.interaction,
+    );
   }
   let time = '';
   const blocks = sessions.map((session) => {
-    const view = carnet.status.view(session);
+    const view = carnet.status.view(session, { kind: options.kind });
     time ||= view.time;
     return sessionBlock(session, view, io);
   });
@@ -178,7 +201,14 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     io.columns - time.length - separator.length,
   );
   const title = `${colors.dim(time)}${separator}${colors.cyan(workspace)}`;
-  return [title, '', blocks.join('\n\n'), '', colors.dim(LEGEND)].join('\n');
+  return [
+    title,
+    '',
+    blocks.join('\n\n'),
+    '',
+    colors.dim(truncate(KIND_LEGEND, io.columns)),
+    colors.dim(LEGEND),
+  ].join('\n');
 }
 
 export function statusOnce(carnet: Carnet, io: Io, options: StatusOptions): void {

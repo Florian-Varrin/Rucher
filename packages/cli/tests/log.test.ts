@@ -54,3 +54,20 @@ test('--md renders the journal as markdown grouped by day', () => {
   expect(io.output.join('')).toMatch(/^# Journal: test-workspace · 0360889d\n/);
   expect(formatEventsMarkdown([], 'x')).toBe('# Journal: x\n\nNo events yet.');
 });
+
+test('lines carry the agent kind, and --kind filters by it', () => {
+  const { carnet } = makeCarnet();
+  carnet.agents.start(SESSION, { name: 'scout', task: 'Look', kind: 'research' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'implement' });
+  const io = makeIo();
+  logOnce(carnet, io, { count: 20 });
+  expect(io.output.join('')).toMatch(
+    /started {4}rs  scout  Look\n.*started {4}im  banner  Add banner\n$/,
+  );
+  const filtered = makeIo();
+  logOnce(carnet, filtered, { count: 20, kind: 'implement' });
+  expect(filtered.output.join('')).not.toContain('scout');
+  const markdown = makeIo();
+  logOnce(carnet, markdown, { count: 20, md: true });
+  expect(markdown.output.join('')).toContain('**started** research `scout`: Look');
+});

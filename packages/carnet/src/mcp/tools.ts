@@ -116,7 +116,9 @@ const agentUpdate = defineTool({
     });
     const text = renderAgentLine({
       name: agent.name,
+      kind: agent.kind,
       status: agent.status,
+      action: null,
       emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
       note: agent.note,
     });

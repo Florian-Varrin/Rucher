@@ -1,4 +1,11 @@
-import { CarnetError, type Carnet, openWorkspaceCarnet } from '@rucher/carnet';
+import {
+  AGENT_KINDS,
+  type AgentKind,
+  CarnetError,
+  type Carnet,
+  isAgentKind,
+  openWorkspaceCarnet,
+} from '@rucher/carnet';
 import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
@@ -86,6 +93,15 @@ async function askWorkspace({ args }: { args: { ws?: string | undefined } }): Pr
   }
 }
 
+const kindArgument = {
+  kind: { type: 'string', description: AGENT_KINDS.join(', ') },
+} as const;
+
+function agentKind(value: string | undefined): AgentKind | undefined {
+  if (value === undefined || isAgentKind(value)) return value;
+  throw new CliError(`Unknown agent kind ${value}`, `use one of ${AGENT_KINDS.join(', ')}`);
+}
+
 const colorArgument = {
   color: { type: 'boolean', default: true, description: 'Colored output (--no-color to disable)' },
 } as const;
@@ -109,6 +125,7 @@ const statusCommand = defineCommand({
       default: '1',
       description: 'Refresh interval in seconds with --watch',
     },
+    ...kindArgument,
     ...workspaceArgument,
     ...colorArgument,
   },
@@ -117,7 +134,7 @@ const statusCommand = defineCommand({
     const io = processIo({ color: args.color });
     try {
       const carnet = openCliCarnet(io, args.ws);
-      const options = { session: args.session, all: args.all };
+      const options = { session: args.session, all: args.all, kind: agentKind(args.kind) };
       if (!args.watch) {
         statusOnce(carnet, io, options);
         return;
@@ -149,6 +166,7 @@ const logCommand = defineCommand({
       default: false,
       description: 'Agent events only, without session starts and ends',
     },
+    ...kindArgument,
     ...workspaceArgument,
     ...colorArgument,
   },
@@ -162,6 +180,7 @@ const logCommand = defineCommand({
         count: Number(args.count) || 20,
         md: args.md,
         agents: args.agents,
+        kind: agentKind(args.kind),
       });
     } catch (error) {
       fail(io, error);

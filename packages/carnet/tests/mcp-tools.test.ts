@@ -52,7 +52,7 @@ test('main and fork lifecycle through the protocol', async () => {
   expect(existsSync(dirname(destination))).toBe(true);
   expect(
     (await call('agent_update', { name: 'banner', status: 'running', note: 'halfway' })).text,
-  ).toBe('⏳ banner — halfway');
+  ).toBe('⏳ an banner — halfway');
   expect(
     (
       await call('agent_done', {
