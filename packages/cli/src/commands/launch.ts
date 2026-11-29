@@ -15,7 +15,7 @@ import {
   type SessionKind,
 } from '@rucher/carnet';
 import type { Io } from '../io.ts';
-import { CliError, findSession } from '../session.ts';
+import { CliError, findSession, withWorkspace } from '../session.ts';
 
 export interface LaunchPlan {
   command: string;
@@ -67,7 +67,10 @@ export interface NewSessionOptions {
 
 export function planNew(carnet: Carnet, io: Io, options: NewSessionOptions): LaunchPlan {
   if (options.kind === 'active' && !options.name) {
-    throw new CliError('An active session needs a name', 'rucher new <name>');
+    throw new CliError(
+      'An active session needs a name',
+      withWorkspace('rucher new <name>', carnet.workspace?.name),
+    );
   }
   const workspace = carnet.requireWorkspace();
   const session = carnet.sessions.create({
@@ -177,7 +180,10 @@ export function planFork(
   options: ForkOptions = {},
 ): LaunchPlan {
   if (options.active && !options.name) {
-    throw new CliError('An active fork needs a name', 'rucher fork <session> <name> --active');
+    throw new CliError(
+      'An active fork needs a name',
+      withWorkspace('rucher fork <session> <name> --active', carnet.workspace?.name),
+    );
   }
   if (options.name && carnet.sessions.byName(options.name)) {
     throw new CliError(`A session named "${options.name}" already exists`);
@@ -187,7 +193,7 @@ export function planFork(
     const label = sessionLabel(parent);
     throw new CliError(
       `Session ${label} has no conversation yet, nothing to fork`,
-      `rucher resume ${label}`,
+      withWorkspace(`rucher resume ${label}`, parent.workspace),
     );
   }
   const workspace = prepareSession(carnet, parent, io.env);

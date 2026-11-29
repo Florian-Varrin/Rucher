@@ -14,7 +14,6 @@ import {
   shortId,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
-import { warnNoWorkspace } from '../workspace-option.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
 
@@ -49,10 +48,9 @@ export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = 
     includeTemp: options.all,
     includeArchived: options.all,
   });
-  warnNoWorkspace(carnet, io);
   if (sessions.length === 0) {
     const hint = options.all ? '' : ' (temp and archived ones are hidden, use --all)';
-    if (carnet.workspace) io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
+    io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
     return;
   }
   const now = options.now ?? new Date();

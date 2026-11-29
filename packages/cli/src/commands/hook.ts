@@ -1,5 +1,4 @@
 import {
-  ambiguousWorkspaceContext,
   CarnetError,
   claudeCode,
   handleSessionEnd,
@@ -15,21 +14,11 @@ import type { Io } from '../io.ts';
 // These payloads follow Claude Code's hook format, the only host with hooks today.
 const host: Host = claudeCode;
 
-function runHook(io: Io, run: () => void, hookEventName?: string): number {
+function runHook(io: Io, run: () => void): number {
   try {
     run();
   } catch (error) {
     if (error instanceof CarnetError && error.code === 'NO_WORKSPACE') return 0;
-    if (error instanceof CarnetError && error.code === 'WORKSPACE_AMBIGUOUS') {
-      if (hookEventName) {
-        io.stderr(`rucher: ${error.message}\n`);
-        const additionalContext = ambiguousWorkspaceContext(error.message);
-        io.stdout(
-          `${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } })}\n`,
-        );
-      }
-      return 0;
-    }
     io.stderr(`rucher hook: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   return 0;
@@ -57,32 +46,28 @@ function withCarnet(
 }
 
 export function sessionStart(stdinText: string, io: Io): number {
-  return runHook(
-    io,
-    () => {
-      const payload = host.parseSessionPayload(stdinText);
-      withCarnet(payload, io, (carnet) => {
-        const { additionalContext, notices } = handleSessionStart(carnet, payload, {
-          host: host.id,
-          processId: host.processId(io.env),
-          RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
-          RUCHER_HOME: io.env.RUCHER_HOME,
-          RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
-          RUCHER_SESSION_KIND: io.env.RUCHER_SESSION_KIND,
-          RUCHER_SESSION_NAME: io.env.RUCHER_SESSION_NAME,
-          RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
-          RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
-          RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
-        });
-        for (const notice of notices) io.stderr(`${notice}\n`);
-        if (additionalContext) {
-          const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
-          io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
-        }
+  return runHook(io, () => {
+    const payload = host.parseSessionPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      const { additionalContext, notices } = handleSessionStart(carnet, payload, {
+        host: host.id,
+        processId: host.processId(io.env),
+        RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
+        RUCHER_HOME: io.env.RUCHER_HOME,
+        RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
+        RUCHER_SESSION_KIND: io.env.RUCHER_SESSION_KIND,
+        RUCHER_SESSION_NAME: io.env.RUCHER_SESSION_NAME,
+        RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
+        RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
+        RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
       });
-    },
-    'SessionStart',
-  );
+      for (const notice of notices) io.stderr(`${notice}\n`);
+      if (additionalContext) {
+        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
+        io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+      }
+    });
+  });
 }
 
 export function subagentStart(stdinText: string, io: Io): number {
@@ -110,16 +95,12 @@ export function subagentStop(stdinText: string, io: Io): number {
 }
 
 export function userPromptSubmit(stdinText: string, io: Io): number {
-  return runHook(
-    io,
-    () => {
-      const payload = host.parsePromptPayload(stdinText);
-      withCarnet(payload, io, (carnet) => {
-        handleUserPromptSubmit(carnet, host, payload);
-      });
-    },
-    'UserPromptSubmit',
-  );
+  return runHook(io, () => {
+    const payload = host.parsePromptPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      handleUserPromptSubmit(carnet, host, payload);
+    });
+  });
 }
 
 export function postToolUse(stdinText: string, io: Io): number {

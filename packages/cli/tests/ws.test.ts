@@ -32,22 +32,19 @@ function setup() {
 test('ws show names the workspace, its definition, run directory and repos', () => {
   const { env, api, workspace } = setup();
   const io = makeIo({ env, cwd: api });
-  expect(workspaceShow(io)).toBe(0);
+  expect(workspaceShow(io, { workspace: 'shop' })).toBe(0);
   const output = io.output.join('');
   expect(output).toContain(`definition: ${workspace.definition}`);
   expect(output).toContain(`run directory: ${workspace.runDirectory}`);
   expect(output).toContain(api);
-  const outside = makeIo({ env });
-  expect(workspaceShow(outside)).toBe(1);
-  expect(outside.errors.join('')).toContain('error:');
+  const fromRepo = makeIo({ env, cwd: api });
+  expect(workspaceShow(fromRepo)).toBe(1);
+  expect(fromRepo.errors.join('')).toContain('error: No Rucher workspace here: pass --ws <name>');
 });
 
-test('the workspace comes from --ws first, and a guess from the directory is said on stderr', () => {
+test('the workspace comes from --ws first, and a guess from the run directory is said on stderr', () => {
   const { env, api } = setup();
   createWorkspace('blog', { env });
-  const fromRepo = makeIo({ env, cwd: api });
-  expect(workspacePath(fromRepo)).toBe(0);
-  expect(fromRepo.errors.join('')).toMatch(/^workspace shop \(from shop-api-/);
   const named = makeIo({ env, cwd: api });
   expect(workspacePath(named, { workspace: 'blog' })).toBe(0);
   expect(named.output.join('')).toBe(`${loadWorkspace('blog', env).runDirectory}\n`);

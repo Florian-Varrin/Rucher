@@ -41,12 +41,11 @@ export function repoPathFor(
   return relativePath ? join(repo.name, relativePath) : repo.name;
 }
 
-export type WorkspaceOrigin = 'session' | 'option' | 'env' | 'run-directory' | 'repo' | 'none';
+export type WorkspaceOrigin = 'session' | 'option' | 'env' | 'run-directory' | 'none';
 
 export interface WorkspaceResolution {
   workspace: Workspace | null;
   origin: WorkspaceOrigin;
-  repo?: WorkspaceRepo | undefined;
 }
 
 export interface ResolveWorkspaceOptions {
@@ -76,29 +75,6 @@ function byRunDirectory(
   );
 }
 
-function byRepo(
-  workspaces: readonly Workspace[],
-  directory: string,
-): { workspace: Workspace; repo: WorkspaceRepo } | undefined {
-  let best: { workspace: Workspace; repo: WorkspaceRepo }[] = [];
-  for (const workspace of workspaces) {
-    for (const repo of workspace.repos) {
-      if (!isInside(repo.path, directory)) continue;
-      const length = best[0]?.repo.path.length ?? -1;
-      if (repo.path.length > length) best = [{ workspace, repo }];
-      else if (repo.path.length === length) best.push({ workspace, repo });
-    }
-  }
-  const names = [...new Set(best.map((match) => match.workspace.name))];
-  if (names.length > 1) {
-    throw new CarnetError(
-      'WORKSPACE_AMBIGUOUS',
-      `${directory} is in repos of several workspaces (${names.join(', ')}): pass --ws`,
-    );
-  }
-  return best[0];
-}
-
 export function resolveWorkspace({
   db,
   sessionId,
@@ -118,13 +94,8 @@ export function resolveWorkspace({
     .map((host) => host.projectDirectory(env))
     .filter((directory): directory is string => directory !== undefined);
   const directories = [resolve(cwd), ...projectDirectories.map((directory) => resolve(directory))];
-  const workspaces = listWorkspaces(env);
-  const runDirectoryWorkspace = byRunDirectory(workspaces, directories);
+  const runDirectoryWorkspace = byRunDirectory(listWorkspaces(env), directories);
   if (runDirectoryWorkspace) return { workspace: runDirectoryWorkspace, origin: 'run-directory' };
-  for (const directory of directories) {
-    const match = byRepo(workspaces, directory);
-    if (match) return { workspace: match.workspace, origin: 'repo', repo: match.repo };
-  }
   return { workspace: null, origin: 'none' };
 }
 
@@ -136,10 +107,6 @@ export function requireWorkspace(workspace: Workspace | null): Workspace {
   if (workspace) return workspace;
   throw new CarnetError(
     'NO_WORKSPACE',
-    'No Rucher workspace here: pass --ws, or run this from a repo or run directory of a workspace',
+    "No Rucher workspace here: pass --ws <name>, or run this from a workspace's run directory",
   );
-}
-
-export function ambiguousWorkspaceContext(reason: string): string {
-  return `Rucher could not tell which workspace this session belongs to, so Carnet records nothing for it: ${reason}.`;
 }

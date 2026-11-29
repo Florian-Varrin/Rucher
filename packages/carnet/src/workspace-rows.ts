@@ -49,3 +49,10 @@ export function workspaceSessionCounts(db: DatabaseSync): Map<string, number> {
     .all() as { workspace: string; count: number }[];
   return new Map(rows.map((row) => [row.workspace, Number(row.count)]));
 }
+
+export function workspaceLastActive(db: DatabaseSync): Map<string, string> {
+  const rows = db
+    .prepare('SELECT workspace, MAX(last_active_at) AS at FROM sessions GROUP BY workspace')
+    .all() as { workspace: string; at: string }[];
+  return new Map(rows.map((row) => [row.workspace, row.at]));
+}

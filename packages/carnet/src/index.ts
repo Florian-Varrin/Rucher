@@ -26,6 +26,7 @@ export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   archiveWorkspaceSessions,
   deleteWorkspaceNotes,
+  workspaceLastActive,
   workspaceSessionCounts,
   sessionWorkspaceName,
 } from './workspace-rows.ts';
@@ -64,7 +65,6 @@ export {
   definitionInstructions,
 } from './workspace/workspace.ts';
 export {
-  ambiguousWorkspaceContext,
   workspaceLabel,
   type WorkspaceOrigin,
   type WorkspaceResolution,

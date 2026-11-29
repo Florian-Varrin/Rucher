@@ -278,6 +278,6 @@ test('fork refuses a session with no conversation yet and points to resume', () 
   expect(error).toBeInstanceOf(CliError);
   expect(error).toMatchObject({
     message: 'Session shop-auth has no conversation yet, nothing to fork',
-    hint: 'rucher resume shop-auth',
+    hint: 'rucher resume shop-auth --ws shop',
   });
 });

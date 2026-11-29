@@ -10,7 +10,7 @@ A Carnet session is one Claude Code conversation inside a workspace. It holds:
 - the "On the table" line: what the main agent is handling now;
 - the journal: started, finished, answered, applied, tested, committed, dropped.
 
-You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace (its run directory or any of its repos). Conversations outside any workspace are not recorded. The MCP server then writes every tool call of that conversation into it.
+You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace: started by `rucher`, which sets `RUCHER_WS`, or in its run directory. Other conversations, a repo of a workspace included, are not recorded. The MCP server then writes every tool call of that conversation into it.
 
 A session has a **kind**, which says whether it is worth keeping, and a **status**, which says what its process is doing. The two are independent.
 
@@ -31,7 +31,7 @@ The **default session** of a workspace is the most recently active one that is n
 
 ## Start a session
 
-Start sessions with `rucher`, from anywhere: `--ws` names the workspace, otherwise it comes from the run directory or repo you are in.
+Start sessions with `rucher`, from anywhere: `--ws` names the workspace, otherwise it comes from the run directory you are in, or you pick it from a list.
 
 ```bash
 rucher new shop-auth --ws shop  # a named, durable session
@@ -55,7 +55,7 @@ Claude Code applies a run directory's `.claude/settings.json` only once the run 
 
 A session keeps the directory it was launched in: Claude Code stores its transcript there, so hooks never change the recorded `cwd`, even after a `cd`. `resume` and `fork` start from it, and fail with `SESSION_CWD_MISSING` when it no longer exists.
 
-Starting `claude` directly from a run directory or a repo of a workspace still works: the hooks record the session as `temp`. Outside any workspace, a session started without `rucher` is not recorded.
+Starting `claude` directly from a run directory still works: the hooks record the session as `temp`. Anywhere else, a repo of a workspace included, a session started without `rucher` is not recorded.
 
 In a side pane, watch it:
 
@@ -150,12 +150,12 @@ rucher sessions merge <from> <into>   # moves agents, the table line and events 
 A session belongs to the workspace Carnet recorded it in. Commands and hooks find the workspace in this order:
 
 1. the session itself, by its id, for hooks and the Carnet server;
-2. `--ws, --ws <name>`;
+2. `--ws <name>`;
 3. `RUCHER_WS`, set by `rucher new`, `tmp`, `resume` and `fork`;
 4. the run directory containing the working directory;
-5. the workspace whose repo contains the working directory (longest path). A repo of several workspaces is an error naming them: pass `--ws`.
+5. for a command you type in a terminal, a list of the workspaces, most recently used first, to pick from.
 
-When the directory decided (4 or 5), a command you type says so on stderr: `workspace shop (from api)`. `agent_start` names the workspace in its result.
+A repo never picks the workspace, since one repo can belong to several. Without a terminal, a command with no workspace fails: `No Rucher workspace here: pass --ws <name>`. When the run directory decided, a command you type says so on stderr: `workspace shop (from its run directory)`. `agent_start` names the workspace in its result.
 
 ## Move a session to another workspace
 

@@ -140,7 +140,7 @@ test('repoNameFor and repoPathFor match the repo containing a path', () => {
   expect(repoPathFor(workspace, api)).toBe(name);
 });
 
-test('resolution: option, then RUCHER_WS, then run directory, then repo, else no workspace', () => {
+test('resolution: option, then RUCHER_WS, then run directory, never a repo', () => {
   const { api, web, env } = setup();
   const shop = createWorkspace('shop', { env, repos: [api] });
   createWorkspace('cart', { env, repos: [web] });
@@ -157,10 +157,9 @@ test('resolution: option, then RUCHER_WS, then run directory, then repo, else no
     origin: 'run-directory',
     workspace: { name: 'shop' },
   });
-  expect(resolveWorkspace({ cwd: join(api, 'src', 'deep'), env })).toMatchObject({
-    origin: 'repo',
-    workspace: { name: 'shop' },
-    repo: { path: api },
+  expect(resolveWorkspace({ cwd: join(api, 'src', 'deep'), env })).toEqual({
+    workspace: null,
+    origin: 'none',
   });
   expect(resolveWorkspace({ cwd: tempDirectory(), env })).toEqual({
     workspace: null,
@@ -169,17 +168,6 @@ test('resolution: option, then RUCHER_WS, then run directory, then repo, else no
   expect(codeOf(() => resolveWorkspace({ cwd: api, env, workspace: 'nope' }))).toBe(
     'WORKSPACE_NOT_FOUND',
   );
-});
-
-test('the longest repo prefix wins, an equal prefix in two workspaces is ambiguous', () => {
-  const { api, env } = setup();
-  const nested = join(api, 'src');
-  createWorkspace('shop', { env, repos: [api] });
-  createWorkspace('shop-mobile', { env, repos: [nested] });
-  expect(resolveWorkspace({ cwd: join(nested, 'deep'), env }).workspace?.name).toBe('shop-mobile');
-  expect(resolveWorkspace({ cwd: api, env }).workspace?.name).toBe('shop');
-  createWorkspace('cart', { env, repos: [api] });
-  expect(codeOf(() => resolveWorkspace({ cwd: api, env }))).toBe('WORKSPACE_AMBIGUOUS');
 });
 
 test('a known session id gives its workspace before anything else', () => {
@@ -202,7 +190,8 @@ test('a known session id gives its workspace before anything else', () => {
     openWorkspaceCarnet(null, { env }).sessions.create({ id: 'loose', kind: 'temp', cwd: api }),
   ).toThrowError(expect.objectContaining({ code: 'NO_WORKSPACE' }));
   expect(
-    resolveWorkspace({ db: carnet.db, sessionId: 'unknown', cwd: api, env }).workspace?.name,
+    resolveWorkspace({ db: carnet.db, sessionId: 'unknown', cwd: api, env, workspace: 'shop' })
+      .workspace?.name,
   ).toBe('shop');
   carnet.close();
 });
@@ -210,11 +199,11 @@ test('a known session id gives its workspace before anything else', () => {
 test('openCarnet opens the one database whatever the workspace', () => {
   const { api, env } = setup();
   createWorkspace('shop', { env, repos: [api] });
-  const carnet = openCarnet({ cwd: join(api, 'src'), env });
+  const carnet = openCarnet({ workspace: 'shop', env });
   expect(carnet.workspace?.name).toBe('shop');
   carnet.close();
   expect(existsSync(databasePath(env))).toBe(true);
-  const outside = openCarnet({ cwd: tempDirectory(), env });
+  const outside = openCarnet({ cwd: api, env });
   expect(outside.workspace).toBeNull();
   outside.close();
 });

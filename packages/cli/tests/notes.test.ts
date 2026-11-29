@@ -22,13 +22,6 @@ function shop() {
   return carnet;
 }
 
-test('notes list without a workspace hints on stderr, not an empty list', () => {
-  const io = makeIo();
-  notesList(new Carnet(openDatabase(MEMORY_DB), null), io);
-  expect(io.output).toEqual([]);
-  expect(io.errors).toEqual(['no workspace here: pass --ws\n']);
-});
-
 test('repeated or comma-separated --repo flags are all kept', () => {
   expect(repoList(['dead_end', 'x', '--repo', 'shop-api', '--repo=shop-web,shop-api'])).toEqual([
     'shop-api',

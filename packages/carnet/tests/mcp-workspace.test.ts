@@ -5,11 +5,10 @@ import { createWorkspace, openCarnet } from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
 import { SESSION, tempDirectory } from './helpers.ts';
 
-test('tools return an error when the repo belongs to several workspaces', async () => {
+test('tools return NO_WORKSPACE from a repo of a workspace, since a repo never picks one', async () => {
   const api = tempDirectory('repo-api-');
   const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CODE_SESSION_ID: SESSION };
   createWorkspace('shop', { env, repos: [api] });
-  createWorkspace('blog', { env, repos: [api] });
   const server = createCarnetServer({
     carnet: () => openCarnet({ cwd: api, env }),
     env,
@@ -25,5 +24,5 @@ test('tools return an error when the repo belongs to several workspaces', async 
     arguments: { name: 'login-form', task: 'Add the login form' },
   });
   expect(result.isError).toBe(true);
-  expect(JSON.stringify(result.content)).toMatch(/WORKSPACE_AMBIGUOUS/);
+  expect(JSON.stringify(result.content)).toMatch(/NO_WORKSPACE/);
 });

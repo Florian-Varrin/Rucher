@@ -14,7 +14,7 @@ Wires [Carnet](../docs/reference.md) into Claude Code:
 
 - Node.js 24 or later.
 - The `rucher` binary on your `PATH`: `npm install -g @rucher/cli`, at the same version as the plugin. The plugin calls `rucher` by name, nothing is bundled. For a local build, see Development in the root README.
-- A workspace: `rucher ws create <name> --repos <paths>`. Outside a workspace (its run directory or one of its repos) the server still starts, and tools answer `NO_WORKSPACE`.
+- A workspace: `rucher ws create <name> --repos <paths>`. Outside a workspace (a session not started by `rucher` nor in its run directory) the server still starts, and tools answer `NO_WORKSPACE`.
 
 ## Install
 

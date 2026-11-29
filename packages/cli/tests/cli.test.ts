@@ -28,31 +28,33 @@ binaryTest('built binary runs help, ws create, hook and status', slow, () => {
 
   expect(run(['--help'])).toContain('status');
   expect(run(['ws', 'create', 'demo', '--repos', api])).toContain('demo created');
-  expect(run(['ws', 'show'])).toContain(api);
+  expect(run(['ws', 'show', '--ws', 'demo'])).toContain(api);
   expect(run(['ws', 'path', '--ws', 'demo'])).toContain(join('workspaces', 'demo'));
   expect(run(['ws', 'path', '--run', '--ws', 'demo'])).toContain(join('workspaces', 'demo'));
   expect(run(['ws', 'path', '--def', '--ws', 'demo'])).toContain(
     join('config', 'workspaces', 'demo'),
   );
-  run(['hook', 'session-start'], JSON.stringify({ session_id: 's1', cwd: join(api, 'src') }));
-  const status = run(['status']);
+  const runDirectory = run(['ws', 'path', '--ws', 'demo']).trimEnd();
+  run(['hook', 'session-start'], JSON.stringify({ session_id: 's1', cwd: runDirectory }));
+  const status = run(['status', '--ws', 'demo']);
   expect(status).toContain('Waiting on you\n  nothing');
-  expect(run(['log'])).toBe('no events yet\n');
+  expect(run(['log', '--ws', 'demo'])).toBe('no events yet\n');
   expect(run(['complete', 'zsh'])).toContain('#compdef rucher');
   expect(run(['complete', '--', 'sessions', 'move', 's1', '--to', ''])).toContain('demo');
   expect(run(['complete', '--', 'resume', '--ws', 'demo', ''])).toContain('s1');
   expect(run(['complete', '--', 'resume', '--ws=demo', ''])).toContain('s1');
 });
 
-binaryTest('sessions list outside a workspace exits 0 with a stderr hint', slow, () => {
-  const result = spawnSync('node', [bin, 'sessions', 'list'], {
-    cwd: tempDirectory('outside-'),
-    env: { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' },
-    encoding: 'utf8',
-  });
-  expect(result.status).toBe(0);
-  expect(result.stdout).toBe('');
-  expect(result.stderr).toContain('no workspace here: pass --ws\n');
+binaryTest('without a terminal, a command outside a workspace fails and names --ws', slow, () => {
+  const env = { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' };
+  const api = tempDirectory('repo-api-');
+  spawnSync('node', [bin, 'ws', 'create', 'demo', '--repos', api], { env, encoding: 'utf8' });
+  for (const cwd of [tempDirectory('outside-'), api]) {
+    const result = spawnSync('node', [bin, 'sessions', 'list'], { cwd, env, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('No Rucher workspace here: pass --ws <name>');
+  }
 });
 
 binaryTest('--ws before a subcommand reaches it', slow, () => {
@@ -99,17 +101,11 @@ binaryTest('--ws before a subcommand reaches it', slow, () => {
   }
 });
 
-binaryTest('the old group option and commands fail', slow, () => {
+binaryTest('the old group commands fail', slow, () => {
   const env = { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' };
   const run = (...args: string[]) =>
     spawnSync('node', [bin, ...args], { cwd: tempDirectory('outside-'), env, encoding: 'utf8' });
-  for (const args of [
-    ['status', '-g', 'a'],
-    ['sessions', 'list', '--group=a'],
-    ['groups'],
-    ['group'],
-  ]) {
+  for (const args of [['groups'], ['group']]) {
     expect(run(...args).status).not.toBe(0);
   }
-  expect(run('complete', '--', 'resume', '-g', 'a', '').status).toBe(0);
 });

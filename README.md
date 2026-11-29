@@ -73,7 +73,7 @@ rucher sessions merge <from> <into>    # join a session split by a resume
 rucher sessions move <session> --to <workspace>  # move a session to its right workspace
 ```
 
-Run `rucher` from anywhere: `--ws <name>` picks the workspace, otherwise the run directory or the repo you are in does (longest path; a repo shared by several workspaces needs `--ws`). `rucher new` and `rucher tmp` start Claude Code in the run directory, so the workspace's instructions load and every repo is reachable; a session keeps its workspace and its launch directory, whatever it does with `cd`.
+Run `rucher` from anywhere: `--ws <name>` picks the workspace, otherwise `RUCHER_WS` or the run directory you are in does; anywhere else, `rucher` asks you to pick one in a terminal, and fails asking for `--ws` without one. A repo never picks the workspace. `rucher new` and `rucher tmp` start Claude Code in the run directory, so the workspace's instructions load and every repo is reachable; a session keeps its workspace and its launch directory, whatever it does with `cd`.
 
 Naming, watching, resuming and dropping sessions: [docs/sessions.md](docs/sessions.md).
 
