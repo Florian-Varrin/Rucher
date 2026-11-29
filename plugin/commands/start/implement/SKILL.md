@@ -12,7 +12,7 @@ Implements a task in its own git worktree. Never commits.
 
 Arguments: $ARGUMENTS
 
-`/rucher:implement <task>`
+`/rucher:start:implement <task>`
 
 1. Pick a short agent name. When the human allows worktrees, create one at the exact base commit: `git worktree add -b <name> <scratchpad>/wt/<name> <base>`.
 2. Call `agent_start` with the name, the task, `kind: implement`, the base commit and the worktree.

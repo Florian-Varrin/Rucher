@@ -12,9 +12,9 @@ Wires [Carnet](../docs/reference.md) into Claude Code:
 - `SubagentStart` and `SubagentStop` hooks (`rucher hook subagent-start|subagent-stop`): pair each fork with its agent by name, give named sub-agents short reporting rules, and move a fork that stopped without `agent_done` to review.
 - Mod `hooks/statusline.js` (listed under `modules` in `hooks/hooks.json`): pins the session's rucher line under the prompt (`rucher · ⚙️ working · next: ❓ [an] cache validate · 2 questions · ❓1 👀2 · ⏳3`), beside your own status line. It reads the file Carnet rewrites on every change, every 2 seconds and at each turn, and runs `rucher statusline --dir` once per load.
 - `rucher` skill (`skills/rucher/SKILL.md`): the multi-agent workflow for the main agent (dispatching, applying, statuses, reports). It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. Generated from [docs/workflow.md](../docs/workflow.md) by `pnpm run build`; edit the doc, not the skill.
-- Launch skills `/rucher:research <question> [--cold]`, `/rucher:analyze <task>`, `/rucher:implement <task>` and `/rucher:review <agent | main[:<range>]>`: register an agent of that kind and launch it with its contract.
-- Final-action skills `/rucher:finish [agent] [--text]`, with the shortcuts `/rucher:inject`, `/rucher:validate`, `/rucher:apply` and `/rucher:triage` (yours to type, never invoked by the model).
-- Agents `research` (Sonnet, web tools) and `review` (Opus): the cold agents behind `/rucher:research --cold` and `/rucher:review`, without write tools.
+- Launch commands `/rucher:start:research <question> [--cold]`, `/rucher:start:analyze <task>`, `/rucher:start:implement <task>` and `/rucher:start:review <agent | main[:<range>]>`: register an agent of that kind and launch it with its contract.
+- Final-action skill `/rucher:finish [agent] [--text]`: injects, validates, applies or triages an agent, by its kind.
+- Agents `research` (Sonnet, web tools) and `review` (the session's model): the cold agents behind `/rucher:start:research --cold` and `/rucher:start:review`, without write tools.
 - The kind skills and agents are generated from [docs/kinds/](../docs/kinds/) by `pnpm run build`; edit the docs, not the generated files.
 
 ## Prerequisites

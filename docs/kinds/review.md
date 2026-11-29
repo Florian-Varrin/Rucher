@@ -13,7 +13,7 @@ Reviews a diff and reports on the code: bugs, gaps against the task or the plan,
 
 ## Launch
 
-`/rucher:review <agent | main[:<range>]>`
+`/rucher:start:review <agent | main[:<range>]>`
 
 1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
 2. `review_context(target)` gathers the task, the plan and its answers, the report, the worktree and the base commit.
@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path, `findings`) as your last tool
 
 ## Final action: triage
 
-Only when the human asks: `/rucher:triage`, "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:finish`, "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
 
 - **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
 - **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.

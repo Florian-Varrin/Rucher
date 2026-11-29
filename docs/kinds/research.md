@@ -13,7 +13,7 @@ Answers one precise question by reading the code, the docs or the web. Changes n
 
 ## Launch
 
-`/rucher:research <question> [--cold]`
+`/rucher:start:research <question> [--cold]`
 
 1. Pick a short agent name and call `agent_start` with the name, the question as task, and `kind: research`.
 2. In a later message, launch it with the agent name as the Agent tool `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the question, the contract below, the base commit when code matters, and the report path `<scratchpad>/<name>.md`.
@@ -35,7 +35,7 @@ End with `agent_done` (your name, the report path) as your last tool action, the
 
 ## Final action: inject
 
-Only when the human asks: `/rucher:inject`, "inject <name>", "take the context of <name>".
+Only when the human asks: `/rucher:finish`, "inject <name>", "take the context of <name>".
 
 1. `agent_inject(name)`: it returns the "For the main" section and closes the agent. "Inject all of <name>" passes `full: true`.
 2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.

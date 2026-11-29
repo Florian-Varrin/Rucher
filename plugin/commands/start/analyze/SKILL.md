@@ -12,7 +12,7 @@ Understands a task, finds the choices and risks, and writes an implementation pl
 
 Arguments: $ARGUMENTS
 
-`/rucher:analyze <task>`
+`/rucher:start:analyze <task>`
 
 1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: analyze`.
 2. In a later message, launch a fork (`subagent_type: fork`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.

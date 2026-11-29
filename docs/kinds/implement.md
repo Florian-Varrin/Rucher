@@ -12,7 +12,7 @@ Implements a task in its own git worktree. Never commits.
 
 ## Launch
 
-`/rucher:implement <task>`
+`/rucher:start:implement <task>`
 
 1. Pick a short agent name. When the human allows worktrees, create one at the exact base commit: `git worktree add -b <name> <scratchpad>/wt/<name> <base>`.
 2. Call `agent_start` with the name, the task, `kind: implement`, the base commit and the worktree.
@@ -41,6 +41,6 @@ End with `agent_done` (your name, the report path, `questions` when you have som
 
 ## Final action: apply
 
-Only when the human asks: `/rucher:apply`, "apply <name>". Follow "Applying a fork" in the workflow. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+Only when the human asks: `/rucher:finish`, "apply <name>". Follow "Applying a fork" in the workflow. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
 
 **Conflict** the main agent can't resolve: revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then send the fork the new base with `SendMessage`. It rebases its worktree and finishes again.
