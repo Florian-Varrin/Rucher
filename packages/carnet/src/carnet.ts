@@ -101,7 +101,7 @@ import {
 } from './sessions.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
 import { buildStatusView, type StatusViewOptions } from './status/view.ts';
-import { pairSubagent, stopSubagent } from './subagents.ts';
+import { byHostAgentId, pairSubagent, stopSubagent } from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
@@ -180,6 +180,8 @@ export class Carnet {
       promoteAgent(this.ctx, session, name, input),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
+    byHostAgentId: (session: string, hostAgentId: string) =>
+      byHostAgentId(this.ctx, session, hostAgentId),
     pairSubagent: (session: string, hostAgentId: string) =>
       pairSubagent(this.ctx, session, hostAgentId),
     stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>

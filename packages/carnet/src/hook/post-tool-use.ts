@@ -1,4 +1,5 @@
 import type { Carnet } from '../carnet.ts';
+import { guardToolCall, kindOfAgentType } from '../guard.ts';
 import { repoNameFor } from '../workspace/locate.ts';
 import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
@@ -28,4 +29,24 @@ export const WAITING_TOOL = 'AskUserQuestion';
 export function handleToolStart(carnet: Carnet, payload: HostToolPayload): void {
   if (payload.agent_id || payload.tool_name !== WAITING_TOOL) return;
   carnet.turn.wait(payload.session_id);
+}
+
+export function guardSubagentCall(
+  carnet: Carnet,
+  payload: HostToolPayload,
+  scratchRoot: string,
+): string | undefined {
+  if (!payload.agent_id || !payload.tool_name) return undefined;
+  const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
+  const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
+  if (!kind) return undefined;
+  return guardToolCall({
+    kind,
+    toolName: payload.tool_name,
+    filePath: payload.file_path,
+    command: payload.command,
+    cwd: payload.cwd,
+    worktree: agent?.worktree,
+    scratchRoot,
+  });
 }

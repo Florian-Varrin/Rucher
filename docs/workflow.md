@@ -26,6 +26,7 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 - **Launch:** `/rucher:research`, `/rucher:analyze`, `/rucher:implement` and `/rucher:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
 - **Final action:** `/rucher:finish [agent] [--text]` runs it by kind; `/rucher:inject`, `/rucher:validate`, `/rucher:apply` and `/rucher:triage` are its shortcuts. Requests in words count too: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent runs a final action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation: its prompt carries everything it needs. A fork does.
 
 ## Roles and tools
@@ -51,7 +52,7 @@ Update **before and after** each piece of work, never batched at the end of a tu
 An agent works alone, writes its report to a file, updates its status, then waits.
 
 - Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
-- Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are fork `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, and it is unreliable when several start at once.
+- Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are agent `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, and it is unreliable when several start at once.
 - The prompt states: the agent name, the exact base commit, the kind's contract, where to write the report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action, followed by a one-line final message that carries no results (`<name> done, report written`). Questions and review findings go through `agent_done`, never in the report: Carnet adds them to it. The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
 - Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.
 - Only implement agents get a git worktree, and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.

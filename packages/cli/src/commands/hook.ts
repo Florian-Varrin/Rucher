@@ -1,6 +1,8 @@
 import {
   CarnetError,
   claudeCode,
+  GUARDED_TOOLS,
+  guardSubagentCall,
   handleSessionEnd,
   handleSessionStart,
   handleStop,
@@ -10,7 +12,10 @@ import {
   type Host,
   openCarnet,
   SUBAGENT_RULES,
+  WAITING_TOOL,
 } from '@rucher/carnet';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Io } from '../io.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
@@ -130,12 +135,28 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
+// Claude Code keeps each user's temporary files, scratchpads included, under this folder.
+function scratchRoot(io: Io): string {
+  const uid = process.getuid?.() ?? 0;
+  return join(io.env.CLAUDE_CODE_TMPDIR ?? tmpdir(), `claude-${uid}`);
+}
+
 export function preToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseToolPayload(stdinText);
-    if (payload.agent_id) return;
+    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(payload.tool_name ?? '');
+    // The main agent's writes are never guarded, so only its question opens the database.
+    if (!guarded && (payload.agent_id || payload.tool_name !== WAITING_TOOL)) return;
     withCarnet(payload, io, (carnet) => {
-      handleToolStart(carnet, payload);
+      if (!guarded) return handleToolStart(carnet, payload);
+      const reason = guardSubagentCall(carnet, payload, scratchRoot(io));
+      if (!reason) return;
+      const hookSpecificOutput = {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      };
+      io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
     });
   });
 }

@@ -5,7 +5,7 @@ import { logEvent } from './events.ts';
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
 export const STOPPED_NOTE = 'stopped without agent_done';
 
-function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
+export function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
   const row = ctx.db
     .prepare('SELECT * FROM agents WHERE session = ? AND host_agent_id = ?')
     .get(session, hostAgentId) as AgentRow | undefined;

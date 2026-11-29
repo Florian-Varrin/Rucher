@@ -33,7 +33,7 @@ function started() {
     }
   };
   send(sessionStart, { source: 'startup' });
-  return { send, turn };
+  return { send, turn, env, root };
 }
 
 test('a prompt starts the main turn and Stop ends it', () => {
@@ -91,4 +91,39 @@ test('SessionEnd ends the turn, and a new start resets one left over, but not a 
   send(userPromptSubmit, { prompt: 'work' });
   send(sessionEnd, { reason: 'exit' });
   expect(turn()).toBeNull();
+});
+
+test('a subagent call its kind forbids is denied, the main agent is never guarded', () => {
+  const { send, env, root } = started();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, {
+    name: 'hook',
+    task: 't',
+    kind: 'implement',
+    worktree: '/wt/hook',
+  });
+  carnet.agents.pairSubagent(SESSION, 'f1');
+  carnet.close();
+  const decision = (io: ReturnType<typeof makeIo>) =>
+    io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput;
+  const edit = { tool_name: 'Edit', tool_input: { file_path: '/repo/src/a.ts' } };
+  expect(decision(send(preToolUse, edit))).toBeUndefined();
+  expect(decision(send(preToolUse, { ...edit, agent_id: 'unknown' }))).toBeUndefined();
+  const cold = decision(send(preToolUse, { ...edit, agent_id: 'c1', agent_type: 'rucher:review' }));
+  expect(cold?.permissionDecision).toBe('deny');
+  expect(cold?.permissionDecisionReason).toContain('the review contract is read-only');
+  const reading = send(preToolUse, {
+    tool_name: 'Bash',
+    agent_id: 'c1',
+    agent_type: 'rucher:review',
+    tool_input: { command: 'git diff' },
+  });
+  expect(decision(reading)).toBeUndefined();
+  const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
+  expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
+  const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
+  expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
 });

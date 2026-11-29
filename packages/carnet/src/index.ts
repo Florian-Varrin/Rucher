@@ -109,7 +109,13 @@ export {
 } from './prompt/prompt.ts';
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
-export { handleToolStart, handleToolUse, WAITING_TOOL } from './hook/post-tool-use.ts';
+export {
+  guardSubagentCall,
+  handleToolStart,
+  handleToolUse,
+  WAITING_TOOL,
+} from './hook/post-tool-use.ts';
+export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,

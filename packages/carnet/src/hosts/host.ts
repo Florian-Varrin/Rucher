@@ -43,7 +43,10 @@ export interface HostToolPayload {
   cwd?: string | undefined;
   tool_name?: string | undefined;
   agent_id?: string | undefined;
+  agent_type?: string | undefined;
   path?: string | undefined;
+  file_path?: string | undefined;
+  command?: string | undefined;
 }
 
 export interface ResumeCommand {
