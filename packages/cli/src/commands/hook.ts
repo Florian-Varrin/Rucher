@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Io } from '../io.ts';
 import { installedPlugin, pluginLagNotice } from '../plugin.ts';
+import { refreshStatusLine } from '../status-line.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
 const host: Host = claudeCode;
@@ -48,6 +49,7 @@ function withCarnet(
     const known = payload.session_id ? carnet.sessions.get(payload.session_id) : undefined;
     if (!carnet.workspace && !known) return;
     use(carnet);
+    if (payload.session_id) refreshStatusLine(carnet, payload.session_id, io.env);
   } finally {
     carnet.close();
   }

@@ -223,6 +223,13 @@ export {
   type RenderOptions,
 } from './status/render.ts';
 export {
+  renderStatusLine,
+  STATUS_LINE_LABEL,
+  type StatusLineOptions,
+  statusLinePath,
+  writeStatusLine,
+} from './status/line.ts';
+export {
   buildStatusView,
   formatClock,
   type StatusLine,
