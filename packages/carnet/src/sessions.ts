@@ -22,6 +22,7 @@ export interface Session {
   lastTitle: string | null;
   parentId: string | null;
   promptVersion: string | null;
+  pluginVersion: string | null;
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
@@ -42,6 +43,7 @@ interface SessionRow {
   last_title: string | null;
   parent_id: string | null;
   prompt_version: string | null;
+  plugin_version: string | null;
   created_at: string;
   last_active_at: string;
   ended_at: string | null;
@@ -77,7 +79,7 @@ export interface ListSessionsOptions {
 }
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid, hooked_at, last_title,
-  parent_id, prompt_version, created_at, last_active_at, ended_at`;
+  parent_id, prompt_version, plugin_version, created_at, last_active_at, ended_at`;
 
 function toSession(row: SessionRow): Session {
   return {
@@ -95,6 +97,7 @@ function toSession(row: SessionRow): Session {
     lastTitle: row.last_title,
     parentId: row.parent_id,
     promptVersion: row.prompt_version,
+    pluginVersion: row.plugin_version,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
@@ -392,6 +395,10 @@ export function sessionByHostProcess(
     )
     .get(host, processId) as SessionRow | undefined;
   return row && toSession(row);
+}
+
+export function recordPluginVersion(ctx: Ctx, id: string, version: string | null): void {
+  ctx.db.prepare('UPDATE sessions SET plugin_version = ? WHERE id = ?').run(version, id);
 }
 
 export function recordPromptVersion(ctx: Ctx, id: string, version: string | null): Session {

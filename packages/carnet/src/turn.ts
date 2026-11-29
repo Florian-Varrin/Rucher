@@ -3,6 +3,11 @@ import { type Ctx, nowIso } from './context.ts';
 export const TURNS = ['working', 'waiting', 'failed'] as const;
 export type Turn = (typeof TURNS)[number];
 
+export interface TurnOptions {
+  // Off when the installed hooks cannot end a turn, so the Main line never shows a turn stuck on.
+  trackTurn?: boolean | undefined;
+}
+
 export function getTurn(ctx: Ctx, session: string): Turn | null {
   const row = ctx.db.prepare('SELECT turn FROM sessions WHERE id = ?').get(session) as
     | { turn: Turn | null }

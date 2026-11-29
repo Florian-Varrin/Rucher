@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Io } from '../io.ts';
+import { installedPlugin, pluginLagNotice } from '../plugin.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
 const host: Host = claudeCode;
@@ -69,8 +70,12 @@ export function sessionStart(stdinText: string, io: Io): number {
         RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
       });
       for (const notice of notices) io.stderr(`${notice}\n`);
-      if (additionalContext) {
-        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
+      const { version } = installedPlugin(io.env);
+      carnet.sessions.recordPluginVersion(payload.session_id, version);
+      const lag = pluginLagNotice(version);
+      const context = [additionalContext, lag].filter(Boolean).join('\n\n');
+      if (context) {
+        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext: context };
         io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
       }
     });
@@ -105,7 +110,9 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parsePromptPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      handleUserPromptSubmit(carnet, host, payload);
+      handleUserPromptSubmit(carnet, host, payload, {
+        trackTurn: installedPlugin(io.env).endsTurns,
+      });
     });
   });
 }
@@ -115,10 +122,15 @@ export function postToolUse(stdinText: string, io: Io): number {
     const payload = host.parseToolPayload(stdinText);
     if (payload.agent_id) return;
     withCarnet(payload, io, (carnet) => {
-      const additionalContext = handleToolUse(carnet, payload, {
-        RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
-        RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
-      });
+      const additionalContext = handleToolUse(
+        carnet,
+        payload,
+        {
+          RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
+          RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
+        },
+        { trackTurn: installedPlugin(io.env).endsTurns },
+      );
       if (!additionalContext) return;
       const hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext };
       io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);

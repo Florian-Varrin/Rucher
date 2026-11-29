@@ -82,6 +82,7 @@ import {
   adoptTitle,
   requireSession,
   findSession,
+  recordPluginVersion,
   recordPromptVersion,
   type Session,
   type SessionKind,
@@ -149,6 +150,8 @@ export class Carnet {
     byName: (name: string) => sessionByName(this.ctx, name),
     byHostProcess: (host: string, processId: number) =>
       sessionByHostProcess(this.ctx, host, processId),
+    recordPluginVersion: (id: string, version: string | null) =>
+      recordPluginVersion(this.ctx, id, version),
     recordPromptVersion: (id: string, version: string | null) =>
       recordPromptVersion(this.ctx, id, version),
     setParent: (id: string, parentId: string) => setParent(this.ctx, id, parentId),
