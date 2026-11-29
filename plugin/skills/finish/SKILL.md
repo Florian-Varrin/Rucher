@@ -1,0 +1,68 @@
+---
+name: finish
+description: "Run the final action of a finished Rucher agent, chosen by its kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks to handle, finish, inject, validate, apply or triage an agent."
+argument-hint: '[agent] [--text]'
+---
+
+<!-- Generated from docs/kinds/*.md by pnpm run build. Do not edit. -->
+
+# Final action of an agent
+
+Arguments: $ARGUMENTS
+
+Run a final action only when the human asked for it. Which agent:
+
+- named: the agent whose name starts with it, when only one does; otherwise ask which one;
+- not named, one agent waiting on a final action (`agent_list` shows `→ <action>`): that one;
+- several: list them and let the human choose, with `AskUserQuestion` when possible, in no imposed order;
+- none: say so in one line.
+
+The agent's kind picks the action below. `--text` asks for the text mode of questions or findings.
+
+## research: inject
+
+Only when the human asks: `/rucher:inject`, "inject <name>", "take the context of <name>".
+
+1. `agent_inject(name)`: it returns the "For the main" section and closes the agent. "Inject all of <name>" passes `full: true`.
+2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.
+
+## analyze: validate
+
+Only when the human asks: `/rucher:validate`, "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+
+**Questions.** `agent_questions(name)` lists the open ones.
+
+- **Default, one at a time:** one `AskUserQuestion` call per question. Header `Q <n>/<total>`, question `Question <n>/<total>: <text>`, plus its context on a second line. Options: the recommendation first, suffixed `(Recommended)`, then the alternatives; free text stays possible. For an open question with no alternative, the options are the recommendation and "I'll answer freely". Record each answer at once with `agent_answer(name, [{n, answer}])`. When the human stops, the rest stays open, and the next validate resumes at the first open question with the same numbering.
+- **Text mode,** on `--text` or "in text": show every open question in one block, then let the human answer in one message.
+
+  ```text
+  Questions of cache (5)
+
+  1/5: Where does the cache key live?
+       Recommended: Redis (A) · Alternatives: B) local memory, C) database
+  ```
+
+  The human replies like `1 A, 2 ok, 3 no: …`. `ok`, or a question left out, accepts the recommendation. Recap, then record every answer in one `agent_answer` call.
+
+**Plan.** Once no question is open, `agent_inject(name, section: "plan")` gives the plan. Show it short (steps, files), adjusted to the answers, then ask with `AskUserQuestion`:
+
+- **Implement (Recommended):** see "Promoting an analyze" in the workflow.
+- **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.
+- **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable.
+- **Later:** nothing. The agent stays on 👀 review.
+
+## implement: apply
+
+Only when the human asks: `/rucher:apply`, "apply <name>". Follow "Applying a fork" in the workflow. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+
+**Conflict** the main agent can't resolve: revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then send the fork the new base with `SendMessage`. It rebases its worktree and finishes again.
+
+## review: triage
+
+Only when the human asks: `/rucher:triage`, "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+
+- **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
+- **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.
+- **Ignore,** with a short reason.
+
+Record the decisions with `review_decide(name, [{n, decision, reason?}])` as they come (`sent`, `fixed` or `ignored`). After the last one, the review is closed and the result lists the findings to send back. When there are some, `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again. A new review of the same target can follow.

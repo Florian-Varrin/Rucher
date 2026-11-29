@@ -63,7 +63,7 @@ _Carnet_ is French for notebook.
 
 **One fork, one task, one report.** Each sub-agent starts from the main agent's context, works alone, writes its report and its questions to a file, updates its status, then waits.
 
-**Two phases for design work.** Phase 1: analysis and numbered questions, each with a recommendation. The user answers. Phase 2: implementation.
+**Analyze, then implement.** An analyze agent plans the task and asks its numbered questions, each with a recommendation. The user answers and validates the plan, and the same agent is promoted to implement it.
 
 **Parallel in writing, sequential in integration.** Forks work in their worktree. Integration happens one step at a time in the main repo: apply, test, re-read, commit.
 

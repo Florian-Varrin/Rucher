@@ -2,7 +2,7 @@
 
 Wires [Carnet](../docs/reference.md) into Claude Code:
 
-- MCP server `carnet` (`rucher serve`): `agent_start`, `agent_update`, `agent_done`, `agent_drop`, `agent_list`, `queue_reorder`, `table_set`, `table_clear`, `log_event`, `log_read`, `agent_step`, `note_add`, `note_list`, `note_drop`, `note_cite`, `session_new`, `session_list`, `session_drop`, `session_resume_info`.
+- MCP server `carnet` (`rucher serve`): `agent_start`, `agent_update`, `agent_done`, `agent_drop`, `agent_list`, `queue_reorder`, `table_set`, `table_clear`, `log_event`, `log_read`, `agent_step`, `agent_questions`, `agent_answer`, `agent_inject`, `agent_promote`, `review_context`, `review_findings`, `review_decide`, `note_add`, `note_list`, `note_drop`, `note_cite`, `session_new`, `session_list`, `session_drop`, `session_resume_info`.
 - `SessionStart` hook (`rucher hook session-start`): records every session in the workspace database so the server and the CLI know which session is which, and watches the Rucher rules of the system prompt: rules version, reminder after a compaction, warning for a session started without `rucher`.
 - `UserPromptSubmit` hook (`rucher hook user-prompt-submit`): starts the main turn (⚙️ in `rucher status`) and picks up the session title after a `/rename`, so the session gets its name with the next message.
 - `PreToolUse` hook (`rucher hook pre-tool-use`, on `AskUserQuestion`): marks the main turn waiting on you (⏸).
@@ -11,6 +11,10 @@ Wires [Carnet](../docs/reference.md) into Claude Code:
 - `SessionEnd` hook (`rucher hook session-end`): ends the main turn and marks the session idle when Claude Code exits, also for sessions started without `rucher`.
 - `SubagentStart` and `SubagentStop` hooks (`rucher hook subagent-start|subagent-stop`): pair each fork with its agent by name, give named sub-agents short reporting rules, and move a fork that stopped without `agent_done` to review.
 - `rucher` skill (`skills/rucher/SKILL.md`): the multi-agent workflow for the main agent (dispatching, applying, statuses, reports). It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. Generated from [docs/workflow.md](../docs/workflow.md) by `pnpm run build`; edit the doc, not the skill.
+- Launch skills `/rucher:research <question> [--cold]`, `/rucher:analyze <task>`, `/rucher:implement <task>` and `/rucher:review <agent | main[:<range>]>`: register an agent of that kind and launch it with its contract.
+- Final-action skills `/rucher:finish [agent] [--text]`, with the shortcuts `/rucher:inject`, `/rucher:validate`, `/rucher:apply` and `/rucher:triage` (yours to type, never invoked by the model).
+- Agents `research` (Sonnet, web tools) and `review` (Opus): the cold agents behind `/rucher:research --cold` and `/rucher:review`, without write tools.
+- The kind skills and agents are generated from [docs/kinds/](../docs/kinds/) by `pnpm run build`; edit the docs, not the generated files.
 
 ## Prerequisites
 

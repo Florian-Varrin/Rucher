@@ -1,0 +1,41 @@
+---
+kind: research
+mode: fork
+worktree: false
+tools: read-only
+final_action: inject
+cold_model: sonnet
+---
+
+# research
+
+Answers one precise question by reading the code, the docs or the web. Changes nothing.
+
+## Launch
+
+`/rucher:research <question> [--cold]`
+
+1. Pick a short agent name and call `agent_start` with the name, the question as task, and `kind: research`.
+2. In a later message, launch it with the agent name as the Agent tool `description` and a prompt that starts with ``You are fork `<name>`.``, followed by the question, the contract below, the base commit when code matters, and the report path `<scratchpad>/<name>.md`.
+   - **Default: a fork** (`subagent_type: fork`), which knows the conversation: what was decided and ruled out.
+   - **`--cold`:** this plugin's `research` agent, a cheaper model with web tools that does not see the conversation. Use it for questions that stand on their own (library docs, an external API). Its prompt must carry everything it needs.
+
+## Contract
+
+You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit, Write or NotebookEdit, no shell command that writes, no commit.
+
+Report sections, in this order:
+
+- `## For the main`: a dense answer, 15 lines at most. This is what the main agent injects into its context, so it stands on its own.
+- `## Findings`: the details, each with its source (`file:line`, URL).
+- `## Gaps`: what you could not find or confirm.
+- `## Learnings`: candidate notes, or `none`.
+
+End with `agent_done` (your name, the report path) as your last tool action, then reply with one line: `<name> done, report written`.
+
+## Final action: inject
+
+Only when the human asks: `/rucher:inject`, "inject <name>", "take the context of <name>".
+
+1. `agent_inject(name)`: it returns the "For the main" section and closes the agent. "Inject all of <name>" passes `full: true`.
+2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.

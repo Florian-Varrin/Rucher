@@ -495,7 +495,7 @@ const sessionResumeInfo = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const target = args.name ? carnet.sessions.find(args.name) : carnet.sessions.require(sessionId);
-    const resume = `rucher resume ${target.name ?? target.id}`;
+    const resume = `rucher resume ${target.name ?? target.id} --ws ${target.workspace}`;
     return {
       text: `${resumeContext(carnet, target)}\n\nResume with: ${resume}`,
     };

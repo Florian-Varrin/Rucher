@@ -77,9 +77,9 @@ test('session_resume_info gives the state, last events and resume command', asyn
   expect(info.text).toContain('Rucher session shop-cart (Cart page)');
   expect(info.text).toContain('⏳ an banner');
   expect(info.text).toMatch(/Last events\n {2}\d\d:\d\d {2}started {2}banner {2}Add banner/);
-  expect(info.text.endsWith('Resume with: rucher resume shop-cart')).toBe(true);
+  expect(info.text.endsWith('Resume with: rucher resume shop-cart --ws test-workspace')).toBe(true);
   const own = await call('session_resume_info');
-  expect(own.text).toContain(`Resume with: rucher resume ${SESSION}`);
+  expect(own.text).toContain(`Resume with: rucher resume ${SESSION} --ws test-workspace`);
 });
 
 test('log_read returns the last events oldest first', async () => {

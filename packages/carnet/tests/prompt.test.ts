@@ -101,7 +101,7 @@ test('a session started by rucher records its version and gets no warning', () =
 test('a session never started by rucher is warned once in context and on stderr', () => {
   const { first, carnet, home } = start('startup', {});
   expect(first.additionalContext).toBe(outsideRucherContext(carnet.requireWorkspace(), home));
-  expect(first.additionalContext).toContain('Forks never commit');
+  expect(first.additionalContext).toContain('Agents never commit');
   expect(first.notices).toEqual([OUTSIDE_RUCHER_NOTICE]);
 });
 
