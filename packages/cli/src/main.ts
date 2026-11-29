@@ -214,8 +214,7 @@ const sessionsListCommand = defineCommand({
 const sessionsMergeCommand = defineCommand({
   meta: {
     name: 'merge',
-    description:
-      'Move the agents, table line and journal of one session into another, then drop it',
+    description: 'Move the agents, Main line and journal of one session into another, then drop it',
   },
   args: {
     from: {
@@ -306,7 +305,7 @@ const sessionsDropCommand = defineCommand({
 const sessionsMoveCommand = defineCommand({
   meta: {
     name: 'move',
-    description: 'Move a session, its agents, table line and journal to another workspace',
+    description: 'Move a session, its agents, Main line and journal to another workspace',
   },
   args: {
     session: sessionReference,

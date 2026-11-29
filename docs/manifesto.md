@@ -67,7 +67,7 @@ _Carnet_ is French for notebook.
 
 **Parallel in writing, sequential in integration.** Forks work in their worktree. Integration happens one step at a time in the main repo: apply, test, re-read, commit.
 
-**A dashboard, not a discussion thread.** The user permanently sees what is on the table, what is waiting for them and what is running, with the next action for each agent.
+**A dashboard, not a discussion thread.** The user permanently sees what the main agent is doing, what is waiting for them and what is running, with the next action for each agent.
 
 ## What Rucher is not
 
@@ -91,4 +91,4 @@ Each step stops where it is useful. The next one starts only if the lack is felt
 
 ---
 
-Reference: [commands, tools and files](reference.md) · [workflow](workflow.md) · [sessions](sessions.md)
+Documentation: [index](README.md) · [CLI](reference/cli.md) · [workflow](workflow.md) · [sessions](sessions.md)

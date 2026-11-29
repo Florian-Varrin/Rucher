@@ -1,0 +1,96 @@
+# The status pane
+
+`rucher status --watch` in a side pane is how you follow a session: what the main agent is doing, what waits on you, what runs. A one-line version of it also shows in Claude Code itself. For the options see the [CLI reference](reference/cli.md); for the statuses behind it see [the MCP reference](reference/mcp.md#agent-statuses).
+
+```bash
+rucher status --watch --ws shop      # the default session of the workspace, repainted on change
+rucher status -w -s shop-auth        # a given session
+rucher status --all                  # every session with open agents, a Main line or note activity
+rucher status --kind analyze         # only the agents of one kind
+```
+
+## What it shows
+
+```
+16:41 - shop-auth · shop
+
+Main
+  ⚙️ Step 11 Preview/Run applying (main working)
+
+Waiting on you
+  1. ❓ [an] cache       validate · 2 questions
+  2. 👀 [an] login       validate · plan
+  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → webhook
+  4. 👀 [rs] auth        inject
+  5. 📥 [im] webhook     apply
+
+Waiting on agents
+  💬 [an] theme-pass    → webhook
+
+Running
+  ⏳ [im] billing — bricks moved to sidebar
+  ⏳ [im] sso      promoted from analyze
+
+Notes
+  + #31  dead_end  similar to #12 · tenant SSR cache: key too wide, leaks between tenants
+  ★ #14  cited     avoided the Workers migration
+
+[rs] research · [an] analyze · [im] implement · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running
+```
+
+- **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.
+- **Main** is always there: what the main agent is doing (see below).
+- **Waiting on you** is your queue: questions first, then by next action (validate, triage, inject, apply, test, the rest), oldest first inside each. The main agent can reorder it (`queue_reorder`). An agent named on the Main line is left out until the line moves on.
+- **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), with `→ <agent>`; each comes back to "Waiting on you" once that agent closes.
+- **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one promoted from an analysis says so.
+- **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
+- **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: notes first, then running, then waiting, each cut to `… N more`.
+
+Each agent line shows its kind as a tag (`[rs]` research, `[an]` analyze, `[im]` implement, `[rv]` review), dimmed in a terminal, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for an analyze (`answer` for another kind with questions), `triage` with the pending findings and the target for a review, `inject` for a research, `apply` for an implement, then `test`. See [agents.md](agents.md) for what each action does.
+
+On a narrow terminal only the workspace is cut on the clock line, never the clock or the name; a note line keeps its `similar to #N` warning and cuts its text.
+
+## The Main line
+
+The Main line comes from two sources:
+
+- **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`), `⏸` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
+- **The tools give the text.** `table_set` and `agent_step` say what the main agent works on and, once the turn ends, the next human action (`🧪 webhook applied, test next`).
+
+Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
+
+The hooks also record the plugin's version when a session starts. When the plugin is older than the CLI, the session's context and a yellow line under the clock say to update it, and a plugin whose hooks can't end a turn never starts one, so ⚙️ never sticks (see [troubleshooting](troubleshooting.md#the-plugin-is-behind-the-cli)).
+
+## Keys in `--watch`
+
+When the pane is a terminal, `--watch` reads a few keys for the displayed session (not with `--all`, where only `q` works):
+
+| Key     | Does                                                                              |
+| ------- | --------------------------------------------------------------------------------- |
+| `n`     | unfold the Notes section (never folded while open), or fold it back               |
+| `↑` `↓` | select a note in the unfolded section                                             |
+| `enter` | show the note under its line: full text, repos, weight, citations; again to close |
+| `esc`   | close the detail, or cancel a drop                                                |
+| `d`     | drop the selected note: type the reason, `enter` to drop, `esc` to cancel         |
+| `q`     | quit (`ctrl-c` too)                                                               |
+
+The refresh pauses while you type a reason. The drop is recorded for the displayed session. Without a terminal (a pipe, CI) `--watch` stays read-only.
+
+## In Claude Code
+
+The plugin pins one line under Claude Code's prompt, beside your own status line:
+
+```
+rucher · ⚙️ working · next: ❓ [an] cache validate · 2 questions · ❓1 👀2 · ⏳3 · ⛓1
+```
+
+It holds the Main state, the first agent waiting on you with its next action, counts by status, then the running (`⏳`) and blocked (`⛓`) agents; a plugin behind the CLI replaces it with the update warning. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
+
+- **The plugin's mod** (`plugin/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
+- **In your own status line script**, add the line with `rucher statusline`, which reads Claude Code's status line JSON on stdin and prints the line for its `session_id`, or nothing:
+
+  ```bash
+  input=$(cat)
+  rucher_line=$(rucher statusline <<<"$input")
+  ```

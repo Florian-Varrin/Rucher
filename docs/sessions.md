@@ -1,6 +1,6 @@
 # Sessions
 
-How Rucher tracks your coding agent's conversations (Claude Code today), and how to name, watch, resume and drop them. For the multi-agent rules see [workflow.md](workflow.md); for commands, tools and files see [reference.md](reference.md).
+How Rucher tracks your coding agent's conversations (Claude Code today), and how to name, watch, resume and drop them. For workspaces see [workspaces.md](workspaces.md); for agents see [agents.md](agents.md); for every command see the [CLI reference](reference/cli.md).
 
 ## What a session is
 
@@ -41,17 +41,7 @@ rucher new shop-auth -- --model opus   # arguments after -- go to Claude Code
 
 `rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits; a `SessionEnd` hook does the same for sessions started without `rucher`.
 
-Rendering the run directory, at each `new`, `tmp`, `fork` and `resume` and with `rucher ws sync`:
-
-- creates the run directory and its `reports/` folder;
-- copies every `.md` file at the top of the workspace definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
-- when the definition holds `AGENTS.md` instead of `CLAUDE.md`, generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
-- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `backends["claude-code"].settings` merged over them (lists joined without duplicates);
-- touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
-
-A workspace's definition holds `AGENTS.md` or `CLAUDE.md`, not both: rendering fails with `WORKSPACE_INSTRUCTIONS_CONFLICT` and names the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. The instructions are edited in the definition, with `rucher ws edit`; sessions are denied edits of the copies.
-
-Claude Code applies a run directory's `.claude/settings.json` only once the run directory is trusted: accept the trust prompt in the first session of a new workspace. Until then, `--add-dir` still gives the session its repos.
+Each launch renders the workspace's run directory first (see [workspaces](workspaces.md#rendering-the-run-directory)); accept Claude Code's trust prompt in the first session of a new workspace (see [trust](workspaces.md#trust)).
 
 A session keeps the directory it was launched in: Claude Code stores its transcript there, so hooks never change the recorded `cwd`, even after a `cd`. `resume` and `fork` start from it, and fail with `SESSION_CWD_MISSING` when it no longer exists.
 
@@ -91,14 +81,14 @@ The next `rucher resume` gives Claude Code the new name as its title.
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, Running, legend |
 | `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                       |
-| `rucher status --all`                    | every session with open agents or a table line: the clock and the workspace, one block per session (its name), one legend                                        |
+| `rucher status --all`                    | every session with open agents, a Main line or note activity: the clock and the workspace, one block per session (its name), one legend                          |
 | `rucher status --kind analyze`           | only the agents of one kind: research, analyze, implement or review                                                                                              |
 | `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                            |
 | `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                   |
 | `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                          |
 | `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                           |
 
-From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
+What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
 ## Resume it
 
@@ -120,7 +110,9 @@ The other ways back in also stay in the same Carnet session: `claude --resume <i
 
 When Claude Code carries a conversation on under a new id (Remote Control, its background daemon), it stays the same Rucher session: the new id takes the name, the agents, the Main line and the journal, and the old row is archived.
 
-## Forks inside a session
+## Agents inside a session
+
+What agents are, their kinds and final actions: [agents.md](agents.md).
 
 Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` when it asks questions, otherwise to `📥` for an implement agent and `👀` for the others. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are agent `<name>`.`` Start order is only a fallback.
 
@@ -141,24 +133,11 @@ Ask Claude to drop a session (`session_drop`, by name, id or id prefix), or run 
 
 ## Repair a split session
 
-Older versions could split one conversation into two sessions after `--continue` or the picker: your agents and journal under one id, new tool calls under another. Merge them back:
-
-```bash
-rucher sessions --all                 # find the two ids
-rucher sessions merge <from> <into>   # moves agents, the table line and events into <into>
-```
+A conversation that ended up split across two sessions is merged back with `rucher sessions merge <from> <into>`: see [troubleshooting](troubleshooting.md#a-session-split-in-two).
 
 ## Which workspace a session belongs to
 
-A session belongs to the workspace Carnet recorded it in. Commands and hooks find the workspace in this order:
-
-1. the session itself, by its id, for hooks and the Carnet server;
-2. `--ws <name>`;
-3. `RUCHER_WS`, set by `rucher new`, `tmp`, `resume` and `fork`;
-4. the run directory containing the working directory;
-5. for a command you type in a terminal, a list of the workspaces, most recently used first, to pick from.
-
-A repo never picks the workspace, since one repo can belong to several. Without a terminal, a command with no workspace fails: `No Rucher workspace here: pass --ws <name>`. When the run directory decided, a command you type says so on stderr: `workspace shop (from its run directory)`. `agent_start` names the workspace in its result.
+A session belongs to the workspace Carnet recorded it in, found from the session itself, `--ws`, `RUCHER_WS` or the run directory, never from a repo: see [workspaces](workspaces.md#which-workspace-a-command-uses). `agent_start` names the workspace in its result.
 
 ## Move a session to another workspace
 
@@ -166,11 +145,11 @@ A session started in a shared repo by an older version can land in the wrong wor
 
 ```bash
 rucher sessions move shop-auth --to shop --dry-run   # what would move
-rucher sessions move shop-auth --to shop             # agents, table line, journal
+rucher sessions move shop-auth --to shop             # agents, Main line, journal
 rucher sessions move shop-auth --to shop --merge     # when shop already has the session
 ```
 
-`--to` takes a workspace name. The session changes workspace; its agents, its table line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: agents whose name the target already uses stay out, and the target keeps its table line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
+`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: agents whose name the target already uses stay out, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
 
 ## Housekeeping
 
@@ -187,15 +166,3 @@ rucher sessions clean --purge            # and delete their transcripts
 `clean` also sets back to `idle` the sessions still marked `running` whose Claude Code process is gone (a crash or a closed terminal ends a session without its `SessionEnd` hook).
 
 `rucher log --agents` shows the agent journal without the session starts and ends.
-
-## A typical day
-
-```bash
-rucher new shop-auth                  # pane 1
-rucher status -w --ws shop  # pane 2
-```
-
-1. Give the session a purpose (ask Claude, it calls `session_new`).
-2. Let the main agent dispatch forks; answer, review, apply and commit them one by one from "Waiting on you".
-3. Quit when done. Tomorrow: `rucher resume shop-auth`, and Claude starts with the status and the last events.
-4. `rucher log --md` when you want the day's trace in a file.
