@@ -10,7 +10,7 @@ A Carnet session is one Claude Code conversation inside a workspace. It holds:
 - the "On the table" line: what the main agent is handling now;
 - the journal: started, finished, answered, applied, tested, committed, dropped.
 
-You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace (its run directory or any of its repos), or a conversation `rucher` launched outside any workspace. The MCP server then writes every tool call of that conversation into it.
+You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace (its run directory or any of its repos). Conversations outside any workspace are not recorded. The MCP server then writes every tool call of that conversation into it.
 
 A session has a **kind**, which says whether it is worth keeping, and a **status**, which says what its process is doing. The two are independent.
 
@@ -39,7 +39,7 @@ rucher tmp                    # a temporary one (a name is optional: rucher tmp 
 rucher new shop-auth -- --model opus   # arguments after -- go to Claude Code
 ```
 
-`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it starts in the current directory. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` (when there is a workspace) and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits; a `SessionEnd` hook does the same for sessions started without `rucher`.
+`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits; a `SessionEnd` hook does the same for sessions started without `rucher`.
 
 Rendering the run directory, at each `new`, `tmp`, `fork` and `resume` and with `rucher ws sync`:
 
@@ -119,7 +119,7 @@ The other ways back in also stay in the same Carnet session: `claude --resume <i
 
 ## Forks inside a session
 
-Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` or `👀`. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are fork `<name>`.`` Start order is only a fallback.
+Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` when it asks questions, otherwise to `📥` for an implement agent and `👀` for the others. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are fork `<name>`.`` Start order is only a fallback.
 
 ## The rules a session runs with
 

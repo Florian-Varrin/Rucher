@@ -46,10 +46,10 @@ function withCarnet(
     sessionId: payload.session_id,
   });
   try {
-    // The plugin's hooks run in every Claude Code session: only workspace sessions and those
-    // launched by rucher are Rucher's.
+    // The plugin's hooks run in every Claude Code session: only workspace sessions are Rucher's,
+    // including known ones whose workspace definition is gone.
     const known = payload.session_id ? carnet.sessions.get(payload.session_id) : undefined;
-    if (!carnet.workspace && !io.env.RUCHER_SESSION_ID && !known) return;
+    if (!carnet.workspace && !known) return;
     use(carnet);
   } finally {
     carnet.close();

@@ -1,5 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+// Before v11, sessions started outside any workspace had none. Those that hold no work go;
+// the others stop the migration, since their workspace can't be guessed.
+const DISPOSABLE_SESSION = `workspace IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.session = sessions.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
+  )
+  AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
 export const migrations: readonly string[] = [
   `
 CREATE TABLE sessions (
@@ -238,7 +249,116 @@ CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name)
   WHERE workspace IS NOT NULL AND name IS NOT NULL;
 CREATE UNIQUE INDEX notes_workspace_number ON notes(workspace, number);
 `,
+  `
+DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM table_items WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM session_repos WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM sessions WHERE ${DISPOSABLE_SESSION};
+
+CREATE TABLE sessions_new (
+  id TEXT PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  name TEXT,
+  purpose TEXT,
+  kind TEXT NOT NULL DEFAULT 'temp' CHECK (kind IN ('active', 'temp')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'archived')),
+  cwd TEXT,
+  repo TEXT,
+  host TEXT NOT NULL DEFAULT 'claude-code',
+  host_pid INTEGER,
+  hooked_at TEXT,
+  last_title TEXT,
+  parent_id TEXT REFERENCES sessions(id),
+  prompt_version TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT NOT NULL,
+  ended_at TEXT,
+  CHECK (kind = 'temp' OR name IS NOT NULL)
+);
+INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at)
+SELECT id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at
+FROM sessions;
+DROP TABLE sessions;
+ALTER TABLE sessions_new RENAME TO sessions;
+CREATE INDEX sessions_host_pid ON sessions(host, host_pid, hooked_at);
+CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
+CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'analyze'
+  CHECK (kind IN ('research', 'analyze', 'implement', 'review'));
+ALTER TABLE agents ADD COLUMN promoted_from TEXT
+  CHECK (promoted_from IN ('research', 'analyze', 'implement', 'review'));
+ALTER TABLE agents ADD COLUMN target TEXT;
+-- Older agents waiting on code steps, or given a worktree, wrote code.
+UPDATE agents SET kind = 'implement'
+WHERE (status IN ('apply', 'test', 'commit')) OR worktree IS NOT NULL;
+
+CREATE TABLE agent_questions (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  text TEXT NOT NULL,
+  context TEXT,
+  recommendation TEXT NOT NULL,
+  alternatives TEXT NOT NULL DEFAULT '[]',
+  answer TEXT,
+  answered_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE review_findings (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  severity TEXT NOT NULL CHECK (severity IN ('blocking', 'to_fix', 'suggestion')),
+  location TEXT,
+  text TEXT NOT NULL,
+  fix TEXT,
+  decision TEXT CHECK (decision IN ('sent', 'fixed', 'ignored')),
+  reason TEXT,
+  decided_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE events_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  at TEXT NOT NULL,
+  type TEXT NOT NULL
+    CHECK (type IN ('started', 'finished', 'answered', 'applied', 'tested', 'committed', 'dropped',
+      'injected', 'promoted', 'triaged',
+      'session.started', 'session.resumed', 'session.ended', 'session.forked')),
+  agent TEXT,
+  commit_sha TEXT,
+  link TEXT,
+  note TEXT
+);
+INSERT INTO events_new SELECT id, session, at, type, agent, commit_sha, link, note FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+CREATE INDEX events_session_at ON events(session, at);
+`,
 ];
+
+const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+  11: (db) => {
+    const kept = db
+      .prepare(
+        `SELECT id, name FROM sessions WHERE workspace IS NULL AND NOT (${DISPOSABLE_SESSION})`,
+      )
+      .all() as { id: string; name: string | null }[];
+    if (kept.length === 0) return;
+    const list = kept.map((row) => row.name ?? row.id).join(', ');
+    throw new Error(
+      `Every session now needs a workspace, and these sessions without one hold agents, notes or forks: ${list}. ` +
+        "Give each one a workspace with the previous rucher (rucher sessions move), or in SQL: UPDATE sessions SET workspace = '<name>' WHERE id = '<id>'",
+    );
+  },
+};
 
 export function schemaVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
@@ -260,6 +380,7 @@ export function migrate(db: DatabaseSync): void {
       if (version < current) continue;
       db.exec('BEGIN');
       try {
+        preconditions[version + 1]?.(db);
         db.exec(migration);
         if (foreignKeyViolations(db) > 0) {
           throw new Error(`Migration ${version + 1} broke foreign keys`);

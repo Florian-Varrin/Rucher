@@ -35,7 +35,7 @@ Update **before and after** each piece of work, never batched at the end of a tu
 
 A fork starts from the main agent's context, works alone, writes its report to a file, updates its status, then waits.
 
-- Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both, then launch the fork in a later message, so the agent exists before the fork starts.
+- Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both and its kind (`research`, `analyze`, `implement` or `review`), then launch the fork in a later message, so the agent exists before the fork starts.
 - Launch the fork with the agent name as the Agent tool `description`, and a prompt that starts with ``You are fork `<name>`.`` The hooks pair forks with Carnet agents by that name; start order is only a fallback, and it is unreliable when several forks start at once.
 - The fork's prompt states: its agent name, the exact base commit, where to write its report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action with `has_questions` set when the report asks the human something, followed by a one-line final message that carries no results (`<name> done, report written`), and that the report ends with a `## Learnings` section (see [Memory](#memory)). Until the fork has really stopped, the pane shows it as `⏳ running · reporting`.
 - Forks never commit, push or stash. A fork writes its report only to its scratchpad; the main agent copies it into the workspace.

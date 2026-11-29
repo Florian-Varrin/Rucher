@@ -10,7 +10,7 @@ export function purgeDays(value: string | undefined): number {
 
 // Only sessions without agent events go: the agent journal is never deleted, lifecycle events are.
 const PURGEABLE = `
-  workspace IS ? AND id != ? AND last_active_at < ?
+  workspace = ? AND id != ? AND last_active_at < ?
   AND NOT EXISTS (
     SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
   )

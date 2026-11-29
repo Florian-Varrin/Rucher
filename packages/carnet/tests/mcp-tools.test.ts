@@ -188,6 +188,17 @@ test('agent_done copies the report to the workspace destination', async () => {
   expect(carnet.agents.get(SESSION, 'copied')?.reportPath).toBe(destination);
 });
 
+test('agent_start records the kind, analyze when omitted, and a review target', async () => {
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  await call('agent_start', { name: 'plain', task: 't' });
+  await call('agent_start', { name: 'rv', task: 't', kind: 'review', target: 'look' });
+  expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
+  expect(carnet.agents.get(SESSION, 'plain')?.kind).toBe('analyze');
+  expect(carnet.agents.get(SESSION, 'rv')?.target).toBe('look');
+  expect((await call('agent_start', { name: 'odd', task: 't', kind: 'other' })).isError).toBe(true);
+  expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
+});
+
 test('table_set keeps main_working when omitted, and a status clears it', async () => {
   await call('table_set', { text: 'shop fix', main_working: true });
   expect((await call('table_set', { text: 'shop fix, step 2' })).text).toContain('main working');
@@ -251,9 +262,17 @@ test('agent_step next overrides the status, dropped closes with the reason', asy
   );
 });
 
-test('agent_start works outside any workspace, with no report destination', () => {
-  const free = openCarnet({ env: testHome(), cwd: tempDirectory('free-') });
-  free.sessions.ensure(SESSION);
+test('a session needs a workspace, and agent_start without one has no report destination', () => {
+  const env = testHome();
+  const free = openCarnet({ env, cwd: tempDirectory('free-') });
+  expect(() => free.sessions.ensure(SESSION)).toThrowError(
+    expect.objectContaining({ code: 'NO_WORKSPACE' }),
+  );
+  free.db
+    .prepare(
+      "INSERT INTO sessions (id, workspace, created_at, last_active_at) VALUES (?, 'gone', 'x', 'x')",
+    )
+    .run(SESSION);
   const start = TOOLS.find((tool) => tool.name === 'agent_start');
   const result = start?.run(free, SESSION, { name: 'banner', task: 'Add banner' }) as {
     text: string;

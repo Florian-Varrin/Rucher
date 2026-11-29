@@ -4,9 +4,20 @@ import { logEvent } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
+export const AGENT_KINDS = ['research', 'analyze', 'implement', 'review'] as const;
+
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
+// A kind-less agent writes no code until it is promoted.
+export const DEFAULT_AGENT_KIND: AgentKind = 'analyze';
+
 export interface Agent {
   session: string;
   name: string;
+  kind: AgentKind;
+  promotedFrom: AgentKind | null;
+  // A review's target: an implement agent name, or main[:<range>].
+  target: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -24,6 +35,8 @@ export interface Agent {
 export interface StartAgentInput {
   name: string;
   task: string;
+  kind?: AgentKind | undefined;
+  target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
 }
@@ -46,6 +59,9 @@ export interface ListAgentsOptions {
 export interface AgentRow {
   session: string;
   name: string;
+  kind: AgentKind;
+  promoted_from: AgentKind | null;
+  target: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -64,6 +80,9 @@ export function toAgent(row: AgentRow): Agent {
   return {
     session: row.session,
     name: row.name,
+    kind: row.kind,
+    promotedFrom: row.promoted_from,
+    target: row.target,
     task: row.task,
     status: row.status,
     note: row.note,
@@ -122,6 +141,17 @@ function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
+  const kind = input.kind ?? DEFAULT_AGENT_KIND;
+  const target = input.target?.trim() || null;
+  if (kind === 'review' && !target) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      'A review needs a target: an implement agent name, or main[:<range>]',
+    );
+  }
+  if (kind !== 'review' && target) {
+    throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
+  }
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -132,10 +162,21 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const at = nowIso(ctx);
   ctx.db
     .prepare(
-      `INSERT INTO agents (session, name, task, status, base_commit, worktree, started_at, updated_at)
-       VALUES (?, ?, ?, 'running', ?, ?, ?, ?)`,
+      `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
+         started_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
     )
-    .run(session, name, input.task, input.baseCommit ?? null, input.worktree ?? null, at, at);
+    .run(
+      session,
+      name,
+      kind,
+      target,
+      input.task,
+      input.baseCommit ?? null,
+      input.worktree ?? null,
+      at,
+      at,
+    );
   logEvent(ctx, session, { type: 'started', agent: name, note: input.task });
   return requireAgent(ctx, session, name);
 }
@@ -163,6 +204,12 @@ export function updateAgent(
   return requireAgent(ctx, session, name);
 }
 
+// A review's findings wait in 👀 review for triage.
+export function statusWhenDone(kind: AgentKind, hasQuestions: boolean): AgentStatus {
+  if (hasQuestions) return 'answer';
+  return kind === 'implement' ? 'apply' : 'review';
+}
+
 export function finishAgent(
   ctx: Ctx,
   session: string,
@@ -170,7 +217,7 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status: AgentStatus = input.hasQuestions ? 'answer' : 'review';
+  const status = statusWhenDone(agent.kind, input.hasQuestions);
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db

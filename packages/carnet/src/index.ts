@@ -1,11 +1,18 @@
 export type {
   Agent,
+  AgentKind,
   FinishAgentInput,
   ListAgentsOptions,
   StartAgentInput,
   UpdateAgentInput,
 } from './agents.ts';
-export { PUBLISH_FALLBACK_MILLISECONDS, REPORTING_NOTE } from './agents.ts';
+export {
+  AGENT_KINDS,
+  DEFAULT_AGENT_KIND,
+  PUBLISH_FALLBACK_MILLISECONDS,
+  REPORTING_NOTE,
+  statusWhenDone,
+} from './agents.ts';
 export {
   Carnet,
   type CarnetOptions,

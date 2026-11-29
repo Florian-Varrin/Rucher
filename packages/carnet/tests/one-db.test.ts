@@ -49,20 +49,13 @@ test('workspaces sharing one database only see their own sessions', () => {
   expect(codeOf(() => shop.sessions.find(BLOG.slice(0, 6)))).toBe('SESSION_NOT_FOUND');
 });
 
-test('session names stay unique among sessions without a workspace', () => {
+test('a session needs a workspace, and so do notes', () => {
   const db = openDatabase(MEMORY_DB);
   const loose = workspaceCarnet(db, null);
-  loose.sessions.create({ id: LOOSE, kind: 'active', name: 'scratch', cwd: '/tmp' });
   expect(
-    codeOf(() => loose.sessions.create({ id: SHOP, kind: 'active', name: 'scratch', cwd: '/' })),
-  ).toBe('SESSION_NAME_TAKEN');
-  workspaceCarnet(db, 'shop').sessions.create({
-    id: BLOG,
-    kind: 'active',
-    name: 'scratch',
-    cwd: '/',
-  });
-  expect(loose.sessions.list().map((session) => session.workspace)).toEqual([null]);
+    codeOf(() => loose.sessions.create({ id: LOOSE, kind: 'active', name: 'scratch', cwd: '/' })),
+  ).toBe('NO_WORKSPACE');
+  expect(loose.sessions.list()).toEqual([]);
   expect(codeOf(() => loose.notes.add({ kind: 'learning', text: 'No workspace here' }))).toBe(
     'NO_WORKSPACE',
   );
@@ -142,7 +135,8 @@ test('v10 renames the columns and indexes of a v9 database, keeping rows and NUL
     VALUES ('shop', 1, 'learning', 'Kept note', '2026-11-01')`);
   db.exec(`INSERT INTO active_days (group_name, day) VALUES ('shop', '2026-11-01')`);
 
-  migrate(db);
+  db.exec(migrations[9] ?? '');
+  db.exec('PRAGMA user_version = 10');
 
   expect(schemaVersion(db)).toBe(10);
   expect(sessionWorkspaceName(db, SHOP)).toBe('shop');

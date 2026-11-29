@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
+import { AGENT_KINDS } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
 import { hostById } from '../hosts/host.ts';
@@ -42,6 +43,16 @@ const agentStart = defineTool({
   schema: z.object({
     name: agentName,
     task: z.string().min(1).describe('One-line task given to the fork'),
+    kind: z
+      .enum(AGENT_KINDS)
+      .optional()
+      .describe(
+        'Agent type, always pass it: research (reads, reports for the main), analyze (plan and questions), implement (writes code), review (reads a diff, reports findings)',
+      ),
+    target: z
+      .string()
+      .optional()
+      .describe('Review only, required there: the implement agent it reviews, or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
     worktree: z.string().optional().describe('Worktree path when the fork has one'),
     session,
@@ -51,6 +62,8 @@ const agentStart = defineTool({
     const agent = carnet.agents.start(sessionId, {
       name: args.name,
       task: args.task,
+      kind: args.kind,
+      target: args.target,
       baseCommit: args.base_commit,
       worktree: args.worktree,
     });

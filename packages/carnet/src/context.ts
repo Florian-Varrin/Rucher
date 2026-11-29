@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 export interface Ctx {
   db: DatabaseSync;
   now: () => Date;
-  // null: sessions without a workspace, which hold no notes.
+  // null: no workspace resolved, so nothing can be written for a session.
   workspace: string | null;
 }
 

@@ -9,6 +9,9 @@ export const EVENT_TYPES = [
   'tested',
   'committed',
   'dropped',
+  'injected',
+  'promoted',
+  'triaged',
 ] as const;
 
 export const SESSION_EVENT_TYPES = [

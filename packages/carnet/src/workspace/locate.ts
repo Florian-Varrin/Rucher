@@ -108,7 +108,6 @@ export function resolveWorkspace({
 }: ResolveWorkspaceOptions = {}): WorkspaceResolution {
   if (db && sessionId) {
     const name = sessionWorkspaceName(db, sessionId);
-    if (name === null) return { workspace: null, origin: 'session' };
     if (name !== undefined && workspaceExists(name, env)) {
       return { workspace: loadWorkspace(name, env), origin: 'session' };
     }

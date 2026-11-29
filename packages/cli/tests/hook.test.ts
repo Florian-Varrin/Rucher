@@ -59,14 +59,15 @@ test('outside any workspace it stays silent and succeeds', () => {
   expect(io.errors).toEqual([]);
 });
 
-test('a session launched by rucher outside any workspace is recorded without a workspace', () => {
+test('a session outside any workspace is not recorded, even when launched by rucher', () => {
   const env = { RUCHER_HOME: tempDirectory('home-'), RUCHER_SESSION_ID: SESSION };
   const io = makeIo({ env });
   const payload = JSON.stringify({ session_id: SESSION, cwd: tempDirectory('noworkspace-') });
   expect(sessionStart(payload, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
   const carnet = openCarnet({ env, sessionId: SESSION });
-  expect(carnet.workspace).toBeNull();
-  expect(carnet.sessions.get(SESSION)?.workspace).toBeNull();
+  expect(carnet.sessions.get(SESSION)).toBeUndefined();
   carnet.close();
 });
 

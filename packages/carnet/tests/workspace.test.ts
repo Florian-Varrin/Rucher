@@ -198,11 +198,9 @@ test('a known session id gives its workspace before anything else', () => {
       workspace: 'shop',
     }),
   ).toMatchObject({ origin: 'session', workspace: { name: 'cart' } });
-  openWorkspaceCarnet(null, { env }).sessions.create({ id: 'loose', kind: 'temp', cwd: api });
-  expect(resolveWorkspace({ db: carnet.db, sessionId: 'loose', cwd: api, env })).toEqual({
-    workspace: null,
-    origin: 'session',
-  });
+  expect(() =>
+    openWorkspaceCarnet(null, { env }).sessions.create({ id: 'loose', kind: 'temp', cwd: api }),
+  ).toThrowError(expect.objectContaining({ code: 'NO_WORKSPACE' }));
   expect(
     resolveWorkspace({ db: carnet.db, sessionId: 'unknown', cwd: api, env }).workspace?.name,
   ).toBe('shop');
