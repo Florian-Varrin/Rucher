@@ -211,6 +211,7 @@ export {
   renderStatus,
   renderMainLine,
   renderTableLine,
+  BLOCKED_HEADER,
   NOTES_FOLD_LINES,
   NOTES_HEADER,
   type NotesMode,

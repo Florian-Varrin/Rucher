@@ -24,6 +24,7 @@ export type CarnetErrorCode =
   | 'AGENT_EXISTS'
   | 'AGENT_NOT_FOUND'
   | 'INVALID_TARGET'
+  | 'INVALID_BLOCKER'
   | 'INVALID_KIND'
   | 'INVALID_QUESTIONS'
   | 'QUESTION_NOT_FOUND'

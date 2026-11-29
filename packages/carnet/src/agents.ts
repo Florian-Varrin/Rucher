@@ -38,6 +38,8 @@ export interface Agent {
   promotedFrom: AgentKind | null;
   // A review's target: an implement agent name, or main[:<range>].
   target: string | null;
+  // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
+  blockedOn: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -66,6 +68,8 @@ export interface UpdateAgentInput {
   // Undefined keeps the current note; null clears it.
   note?: string | null | undefined;
   reportPath?: string | undefined;
+  // Undefined keeps the current blocker; null clears it.
+  blockedOn?: string | null | undefined;
 }
 
 export interface FinishAgentInput {
@@ -83,6 +87,7 @@ export interface AgentRow {
   kind: AgentKind;
   promoted_from: AgentKind | null;
   target: string | null;
+  blocked_on: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -104,6 +109,7 @@ export function toAgent(row: AgentRow): Agent {
     kind: row.kind,
     promotedFrom: row.promoted_from,
     target: row.target,
+    blockedOn: row.blocked_on,
     task: row.task,
     status: row.status,
     note: row.note,
@@ -224,6 +230,27 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   return requireAgent(ctx, session, name);
 }
 
+function checkBlocker(ctx: Ctx, session: string, name: string, blocker: string): void {
+  if (blocker === name) {
+    throw new CarnetError('INVALID_BLOCKER', `Agent "${name}" can't wait on itself`);
+  }
+  const seen = new Set([name]);
+  let current = getAgent(ctx, session, blocker);
+  if (!current || current.status === 'closed') {
+    throw new CarnetError('INVALID_BLOCKER', `"${blocker}" is not an open agent of this session`);
+  }
+  while (current?.blockedOn && current.status !== 'closed') {
+    if (seen.has(current.blockedOn)) {
+      throw new CarnetError(
+        'INVALID_BLOCKER',
+        `"${blocker}" already waits on "${name}", directly or through another agent`,
+      );
+    }
+    seen.add(current.name);
+    current = getAgent(ctx, session, current.blockedOn);
+  }
+}
+
 export function updateAgent(
   ctx: Ctx,
   session: string,
@@ -240,12 +267,17 @@ export function updateAgent(
   let note: string | null;
   if (input.note !== undefined) note = input.note === null ? null : sanitizeNote(input.note);
   else note = current.status === 'running' && input.status !== 'running' ? null : current.note;
+  let blockedOn = current.blockedOn;
+  if (input.blockedOn !== undefined) {
+    blockedOn = input.blockedOn === null ? null : sanitizeNote(input.blockedOn);
+    if (blockedOn) checkBlocker(ctx, session, name, blockedOn);
+  }
   if (current.pendingStatus) publishPending(ctx, session, name);
   ctx.db
     .prepare(
-      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), updated_at = ? WHERE session = ? AND name = ?',
+      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?',
     )
-    .run(note, input.status, input.reportPath ?? null, nowIso(ctx), session, name);
+    .run(note, input.status, input.reportPath ?? null, blockedOn, nowIso(ctx), session, name);
   return requireAgent(ctx, session, name);
 }
 
@@ -288,7 +320,7 @@ export function closeAgent(
   requireAgent(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, updated_at = ? WHERE session = ? AND name = ?",
+      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, updated_at = ? WHERE session = ? AND name = ?",
     )
     .run(nowIso(ctx), session, name);
   logEvent(ctx, session, { ...event, agent: name });
@@ -320,7 +352,7 @@ export function promoteAgent(
   ctx.db
     .prepare(
       `UPDATE agents SET kind = 'implement', promoted_from = 'analyze', status = 'running',
-         pending_status = NULL, note = NULL, worktree = COALESCE(?, worktree),
+         pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), updated_at = ?
        WHERE session = ? AND name = ?`,
     )

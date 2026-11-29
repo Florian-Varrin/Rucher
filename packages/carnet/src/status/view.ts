@@ -24,6 +24,7 @@ export interface StatusView {
   table: TableItem | null;
   turn: Turn | null;
   waiting: StatusLine[];
+  blocked: StatusLine[];
   running: StatusLine[];
   notes: NoteActivity[];
 }
@@ -121,15 +122,19 @@ export function buildStatusView(
   session: Session,
   options: StatusViewOptions = {},
 ): StatusView {
-  const agents = listAgents(ctx, session.id).filter(
-    (agent) => !options.kind || agent.kind === options.kind,
-  );
+  const all = listAgents(ctx, session.id);
+  const open = new Set(all.map((agent) => agent.name));
+  // Nothing releases a blocked agent: it waits only while its blocker is still open.
+  const isBlocked = (agent: Agent) => agent.blockedOn !== null && open.has(agent.blockedOn);
+  const agents = all.filter((agent) => !options.kind || agent.kind === options.kind);
   const table = getTable(ctx, session.id) ?? null;
+  const handed = agents.filter((agent) => isUserActionStatus(agent.status));
   // An agent named on the Main line is the main agent's business, not waiting on the human.
-  const waiting = agents
-    .filter((agent) => isUserActionStatus(agent.status) && !tableIsAbout(table, agent.name))
+  const waiting = handed
+    .filter((agent) => !isBlocked(agent) && !tableIsAbout(table, agent.name))
     .sort(compareWaiting)
     .map((agent) => toLine(agent, waitingAction(ctx, agent)));
+  const blocked = handed.filter(isBlocked).map((agent) => toLine(agent, `→ ${agent.blockedOn}`));
   const running = agents
     .filter((agent) => agent.status === 'running')
     .map((agent) => toLine(agent, runningAction(agent)));
@@ -139,6 +144,7 @@ export function buildStatusView(
     table,
     turn: getTurn(ctx, session.id),
     waiting,
+    blocked,
     running,
     notes: sessionNoteActivity(ctx, session.id),
   };

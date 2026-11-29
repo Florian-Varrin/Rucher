@@ -31,7 +31,9 @@ const READ_ONLY_BASH: { pattern: RegExp; label: string }[] = [
 ];
 
 const PUBLISH_BASH = /\bgit\s+(commit|push|stash)\b/;
-const REDIRECT = /(?:^|[^<>&\d])\d?>>?\s*([^\s;&|)]+)/g;
+// `=>`, `>=` and `->` are operators of an inline script, not redirects.
+const REDIRECT = /(?:^|[^<>&\d=-])\d?>>?(?!=)\s*([^\s;&|)]+)/g;
+const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
 
 function inside(path: string, folder: string): boolean {
   const rest = relative(resolve(folder), resolve(path));
@@ -50,7 +52,8 @@ function writableRedirect(target: string, input: GuardInput): boolean {
 function readOnlyBashViolation(input: GuardInput): string | undefined {
   const command = input.command ?? '';
   for (const rule of READ_ONLY_BASH) if (rule.pattern.test(command)) return rule.label;
-  for (const match of command.matchAll(REDIRECT)) {
+  // A `>` inside quotes is text handed to a program, not a redirect of the shell.
+  for (const match of command.replace(QUOTED, "''").matchAll(REDIRECT)) {
     if (!writableRedirect(match[1] ?? '', input)) return `redirect to ${match[1]}`;
   }
   return undefined;
