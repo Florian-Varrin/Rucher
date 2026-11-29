@@ -68,6 +68,7 @@ export function sessionStart(stdinText: string, io: Io): number {
         RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
         RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
         RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
+        CLAUDE_CONFIG_DIR: io.env.CLAUDE_CONFIG_DIR,
       });
       for (const notice of notices) io.stderr(`${notice}\n`);
       const { version } = installedPlugin(io.env);

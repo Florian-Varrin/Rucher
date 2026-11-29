@@ -37,6 +37,7 @@ import type {
 } from './host.ts';
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+const TRANSCRIPT_HEAD_BYTES = 64 * 1024;
 const TITLE_PATTERN = /"type":"custom-title","customTitle":("(?:[^"\\]|\\.)*")/g;
 const FORK_NAME_PATTERN = /You are (?:agent|fork) `([^`]+)`/;
 
@@ -99,22 +100,65 @@ function subagentPromptName(transcriptPath: string): string | undefined {
   }
 }
 
-export function transcriptTitle(path: string): string | undefined {
+// A slice of the file, so a long transcript is never read whole.
+function readSlice(path: string, from: 'start' | 'end', bytes: number): string | undefined {
   let descriptor: number | undefined;
   try {
     descriptor = openSync(path, 'r');
     const size = fstatSync(descriptor).size;
-    const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+    const length = Math.min(size, bytes);
     const buffer = Buffer.alloc(length);
-    readSync(descriptor, buffer, 0, length, size - length);
-    const matches = [...buffer.toString('utf8').matchAll(TITLE_PATTERN)];
-    const last = matches.at(-1)?.[1];
-    return last === undefined ? undefined : (JSON.parse(last) as string);
+    readSync(descriptor, buffer, 0, length, from === 'end' ? size - length : 0);
+    return buffer.toString('utf8');
   } catch {
     return undefined;
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+}
+
+export function transcriptTitle(path: string): string | undefined {
+  const tail = readSlice(path, 'end', TRANSCRIPT_TAIL_BYTES);
+  if (tail === undefined) return undefined;
+  const last = [...tail.matchAll(TITLE_PATTERN)].at(-1)?.[1];
+  return last === undefined ? undefined : (JSON.parse(last) as string);
+}
+
+function records(text: string | undefined): Record<string, unknown>[] {
+  return (text ?? '').split('\n').flatMap((line) => {
+    try {
+      const value = JSON.parse(line) as unknown;
+      return value && typeof value === 'object' ? [value as Record<string, unknown>] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Claude Code hands a conversation over to a new id (Remote Control, its daemon) by forking it:
+// the old transcript ends with continued-in, the new one opens with derived-from.
+function continuesConversation(
+  parentFile: string,
+  childFile: string,
+  parentId: string,
+  childId: string,
+): boolean {
+  const handedOver = records(readSlice(parentFile, 'end', TRANSCRIPT_TAIL_BYTES)).some(
+    (record) => record.type === 'continued-in' && record.continuedInSessionId === childId,
+  );
+  if (handedOver) return true;
+  return records(readSlice(childFile, 'start', TRANSCRIPT_HEAD_BYTES)).some(
+    (record) =>
+      record.type === 'derived-from' &&
+      Array.isArray(record.sessions) &&
+      record.sessions.some(
+        (source: unknown) =>
+          !!source &&
+          typeof source === 'object' &&
+          (source as Record<string, unknown>).id === parentId &&
+          (source as Record<string, unknown>).via === 'resume',
+      ),
+  );
 }
 
 const SETTINGS_FILE = join('.claude', 'settings.json');
@@ -350,6 +394,16 @@ export const claudeCode: Host = {
     if (!existsSync(projects)) return false;
     return readdirSync(projects).some((project) =>
       existsSync(join(projects, project, `${session.id}.jsonl`)),
+    );
+  },
+  continues(parent, childId, env = process.env) {
+    if (!parent.cwd) return false;
+    const project = join(projectsDirectory(env), parent.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    return continuesConversation(
+      join(project, `${parent.id}.jsonl`),
+      join(project, `${childId}.jsonl`),
+      parent.id,
+      childId,
     );
   },
   renameInstruction(name) {

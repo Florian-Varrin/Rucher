@@ -118,6 +118,8 @@ The other ways back in also stay in the same Carnet session: `claude --resume <i
 
 `/clear` starts a new conversation in the same Claude process, and Carnet follows it into a new session. Agents still open in the previous one stay there, visible with `rucher status --all`.
 
+When Claude Code carries a conversation on under a new id (Remote Control, its background daemon), it stays the same Rucher session: the new id takes the name, the agents, the Main line and the journal, and the old row is archived.
+
 ## Forks inside a session
 
 Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` when it asks questions, otherwise to `📥` for an implement agent and `👀` for the others. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are agent `<name>`.`` Start order is only a fallback.

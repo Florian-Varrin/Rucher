@@ -62,6 +62,7 @@ export interface HookEnv {
   RUCHER_PROMPT_VERSION?: string | undefined;
   RUCHER_MEMORY_MAX_CHARACTERS?: string | undefined;
   RUCHER_MEMORY_HALF_LIFE_DAYS?: string | undefined;
+  CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
 export interface CreateSessionInput {
