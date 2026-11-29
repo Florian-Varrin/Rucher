@@ -16,6 +16,7 @@ import {
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
+import { refreshStatusLine } from '../status-line.ts';
 
 export interface SessionsOptions {
   all?: boolean | undefined;
@@ -82,6 +83,7 @@ export function sessionsMerge(
   const from = findSession(carnet, fromReference);
   const into = findSession(carnet, intoReference);
   const result = carnet.sessions.merge(from.id, into.id);
+  for (const session of [from, into]) refreshStatusLine(carnet, session.id, io.env);
   const label = (session: Session) => session.name ?? session.id.slice(0, 8);
   const lines = [
     `merged ${label(from)} into ${label(result.session)}`,

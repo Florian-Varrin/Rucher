@@ -101,5 +101,6 @@
         ]
       }
     ]
-  }
+  },
+  "modules": ["./statusline.js"]
 }

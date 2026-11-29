@@ -51,6 +51,7 @@ import {
   sessionsRename,
 } from './commands/sessions.ts';
 import { statusOnce, statusWatch } from './commands/status.ts';
+import { statusLine, statusLineDirectory } from './commands/statusline.ts';
 import {
   workspaceAdd,
   workspaceCreate,
@@ -853,6 +854,27 @@ const hookCommand = defineCommand({
   },
 });
 
+const statusLineCommand = defineCommand({
+  meta: {
+    name: 'statusline',
+    description:
+      "Print the session's one-line status for a Claude Code statusLine command (JSON on stdin)",
+  },
+  args: {
+    dir: {
+      type: 'boolean',
+      description: 'Print the folder of the status line files instead (for the plugin mod)',
+    },
+  },
+  async run({ args }) {
+    if (args.dir) {
+      process.exitCode = statusLineDirectory(processIo());
+      return;
+    }
+    process.exitCode = statusLine(await readStdin(), processIo());
+  },
+});
+
 const serveCommand = defineCommand({
   meta: { name: 'serve', description: 'Run the Carnet MCP server over stdio' },
   run() {
@@ -877,6 +899,7 @@ export const main = defineCommand({
     notes: notesCommand,
     ws: wsCommand,
     hook: hookCommand,
+    statusline: statusLineCommand,
     serve: serveCommand,
   },
 });
