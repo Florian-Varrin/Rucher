@@ -12,7 +12,7 @@ Reviews a diff and reports on the code: bugs, gaps against the task or the plan,
 
 Arguments: $ARGUMENTS
 
-`/rucher:review <agent | main[:<range>]>`
+`/rucher:start:review <agent | main[:<range>]>`
 
 1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
 2. `review_context(target)` gathers the task, the plan and its answers, the report, the worktree and the base commit.

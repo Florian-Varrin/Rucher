@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,9 +39,9 @@ const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
 
 const COLD_DESCRIPTIONS: Partial<Record<KindName, string>> = {
   research:
-    'Rucher research agent without the conversation: answers one question from code, docs and the web, changes nothing. Launched only through /rucher:research --cold.',
+    'Rucher research agent without the conversation: answers one question from code, docs and the web, changes nothing. Launched only through /rucher:start:research --cold.',
   review:
-    'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:review.',
+    'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:start:review.',
 };
 
 const article = (kind: KindName) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -165,24 +165,6 @@ ${actions}
 `;
 }
 
-// A shortcut the human types; the model reaches the same procedure through finish.
-export function renderAliasSkill(doc: KindDoc): string {
-  return `${frontmatter({
-    name: doc.action,
-    description: `Shortcut of /rucher:finish for ${article(doc.kind)} agent: ${doc.action}.`,
-    'argument-hint': doc.kind === 'implement' ? '[agent]' : '[agent] [--text]',
-    'disable-model-invocation': true,
-  })}
-${GENERATED(`docs/kinds/${doc.kind}.md`)}
-
-# ${doc.action[0]?.toUpperCase()}${doc.action.slice(1)} ${article(doc.kind)} agent
-
-${RESOLUTION.replace("The agent's kind picks the action below.", `Only ${doc.kind} agents qualify.`)}
-
-${doc.finalAction}
-`;
-}
-
 export function renderColdAgent(doc: KindDoc): string {
   const description = COLD_DESCRIPTIONS[doc.kind];
   const model = doc.meta.cold_model;
@@ -199,20 +181,32 @@ ${doc.contract}
 `;
 }
 
+// Claude Code names a command by its folder under commands/, so start/<kind> reads /rucher:start:<kind>;
+// skills/ is read one level deep and can't nest.
+export const LAUNCH_DIRECTORY = 'commands/start';
+
 export function pluginFiles(docs: KindDoc[]): Map<string, string> {
   const files = new Map<string, string>();
   for (const doc of docs) {
-    files.set(`skills/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
-    files.set(`skills/${doc.action}/SKILL.md`, renderAliasSkill(doc));
+    files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
   files.set('skills/finish/SKILL.md', renderFinishSkill(docs));
   return files;
 }
 
-export function writeKindFiles(): void {
+// Folders no longer generated: removed so a stale command never sits beside its new name.
+const RETIRED_FOLDERS = [
+  ...KIND_NAMES.map((kind) => `skills/${kind}`),
+  ...['inject', 'validate', 'apply', 'triage'].map((action) => `skills/${action}`),
+];
+
+export function writeKindFiles(pluginDirectory = PLUGIN_DIRECTORY): void {
+  for (const folder of [...RETIRED_FOLDERS, LAUNCH_DIRECTORY]) {
+    rmSync(`${pluginDirectory}/${folder}`, { recursive: true, force: true });
+  }
   for (const [path, content] of pluginFiles(readKinds())) {
-    const target = `${PLUGIN_DIRECTORY}/${path}`;
+    const target = `${pluginDirectory}/${path}`;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }

@@ -1,11 +1,15 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   KIND_NAMES,
+  LAUNCH_DIRECTORY,
   parseKind,
   PLUGIN_DIRECTORY,
   pluginFiles,
   readKinds,
+  writeKindFiles,
 } from '../scripts/kinds.ts';
 
 const files = pluginFiles(readKinds());
@@ -35,19 +39,15 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every kind has a launch skill, a final-action shortcut, and finish covers them all', () => {
+test('every kind has a start command, and finish covers every final action', () => {
   expect([...files.keys()].sort()).toEqual([
     'agents/research.md',
     'agents/review.md',
-    'skills/analyze/SKILL.md',
-    'skills/apply/SKILL.md',
+    'commands/start/analyze/SKILL.md',
+    'commands/start/implement/SKILL.md',
+    'commands/start/research/SKILL.md',
+    'commands/start/review/SKILL.md',
     'skills/finish/SKILL.md',
-    'skills/implement/SKILL.md',
-    'skills/inject/SKILL.md',
-    'skills/research/SKILL.md',
-    'skills/review/SKILL.md',
-    'skills/triage/SKILL.md',
-    'skills/validate/SKILL.md',
   ]);
   const finish = files.get('skills/finish/SKILL.md') ?? '';
   for (const heading of [
@@ -60,33 +60,43 @@ test('every kind has a launch skill, a final-action shortcut, and finish covers 
   }
 });
 
-test('frontmatter is valid and only the shortcuts are kept from the model', () => {
+test('frontmatter is valid and every command stays reachable by the model', () => {
   for (const [path, content] of files) {
     const fields = frontmatterOf(content);
-    const [folder, name] = path.split('/');
-    expect(fields.name).toBe(folder === 'agents' ? name?.replace('.md', '') : name);
+    const name = path.startsWith('agents/')
+      ? path.slice('agents/'.length, -'.md'.length)
+      : path.split('/').at(-2);
+    expect(fields.name).toBe(name);
     expect(fields.description).toBeTruthy();
+    expect(fields['disable-model-invocation']).toBeUndefined();
   }
   for (const kind of KIND_NAMES) {
-    const launch = frontmatterOf(files.get(`skills/${kind}/SKILL.md`) ?? '');
-    expect(launch['disable-model-invocation']).toBeUndefined();
-    expect(launch['argument-hint']).toBeTruthy();
-  }
-  for (const alias of ['inject', 'validate', 'apply', 'triage']) {
-    const content = files.get(`skills/${alias}/SKILL.md`) ?? '';
-    expect(frontmatterOf(content)['disable-model-invocation']).toBe('true');
-    expect(content).toContain('Arguments: $ARGUMENTS');
+    const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
+    expect(frontmatterOf(launch)['argument-hint']).toBeTruthy();
+    expect(launch).toContain('Arguments: $ARGUMENTS');
   }
 });
 
-test('a launch skill carries its contract, and a shortcut only its own final action', () => {
-  const research = files.get('skills/research/SKILL.md') ?? '';
+test('a start command carries its contract', () => {
+  const research = files.get(`${LAUNCH_DIRECTORY}/research/SKILL.md`) ?? '';
   expect(research).toContain('## Contract to put in the prompt');
   expect(research).toContain('`## For the main`');
-  const validate = files.get('skills/validate/SKILL.md') ?? '';
-  expect(validate).toContain('Only analyze agents qualify.');
-  expect(validate).toContain('agent_answer');
-  expect(validate).not.toContain('review_decide');
+});
+
+test('writing the plugin removes the folders it no longer generates', () => {
+  const plugin = mkdtempSync(join(tmpdir(), 'rucher-plugin-'));
+  for (const stale of ['skills/validate', 'skills/research', 'commands/start/old']) {
+    mkdirSync(join(plugin, stale), { recursive: true });
+    writeFileSync(join(plugin, stale, 'SKILL.md'), 'stale');
+  }
+  mkdirSync(join(plugin, 'skills/rucher'), { recursive: true });
+  writeFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'kept');
+  writeKindFiles(plugin);
+  expect(existsSync(join(plugin, 'skills/validate'))).toBe(false);
+  expect(existsSync(join(plugin, 'skills/research'))).toBe(false);
+  expect(existsSync(join(plugin, 'commands/start/old'))).toBe(false);
+  expect(readFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'utf8')).toBe('kept');
+  expect(existsSync(join(plugin, 'commands/start/review/SKILL.md'))).toBe(true);
 });
 
 test('cold agents keep the contract, a model, and no write tools', () => {
