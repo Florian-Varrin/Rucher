@@ -34,7 +34,7 @@ test('renders the default session as plain text without color', () => {
     '  ⏳ an banner',
     '',
     'rs research · an analyze · im implement · rv review',
-    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
   ]);
 });
 

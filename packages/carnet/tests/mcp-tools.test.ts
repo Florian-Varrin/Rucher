@@ -226,7 +226,8 @@ test('agent_step walks a fork from answers to commit in one call per step', asyn
   expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('test');
   expect(carnet.table.get(SESSION)).toMatchObject({ status: 'test' });
   await call('agent_step', { name: 'cart', step: 'tested' });
-  expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('commit');
+  expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('test');
+  expect(carnet.table.get(SESSION)?.text).toBe('cart tested, commit next');
   expect((await call('agent_step', { name: 'cart', step: 'committed' })).text).toContain(
     'COMMIT_REQUIRED',
   );

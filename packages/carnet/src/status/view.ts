@@ -39,7 +39,6 @@ const ACTION_RANK: Record<string, number> = {
   inject: 3,
   apply: 4,
   test: 5,
-  commit: 6,
 };
 
 function plural(count: number, word: string): string {
@@ -51,7 +50,7 @@ function actionWord(agent: Agent): string {
   if (status === 'answer') return kind === 'analyze' ? 'validate' : 'answer';
   if (status === 'review' && kind !== 'implement') return FINAL_ACTIONS[kind];
   if (status === 'apply' && kind === 'implement') return 'apply';
-  if (status === 'test' || status === 'commit' || status === 'branch') return status;
+  if (status === 'test') return status;
   return status === 'discussing' ? 'discuss' : status;
 }
 

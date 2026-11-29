@@ -346,6 +346,42 @@ DROP TABLE events;
 ALTER TABLE events_new RENAME TO events;
 CREATE INDEX events_session_at ON events(session, at);
 `,
+  `
+-- Testing and committing are one human step, and no step ever led to branch.
+UPDATE agents SET status = 'test' WHERE status IN ('commit', 'branch');
+UPDATE agents SET pending_status = 'test' WHERE pending_status IN ('commit', 'branch');
+UPDATE table_items SET status = 'test' WHERE status IN ('commit', 'branch');
+CREATE TABLE agents_new (
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL DEFAULT 'analyze'
+    CHECK (kind IN ('research', 'analyze', 'implement', 'review')),
+  promoted_from TEXT CHECK (promoted_from IN ('research', 'analyze', 'implement', 'review')),
+  target TEXT,
+  PRIMARY KEY (session, name)
+);
+INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from, target)
+SELECT session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from, target
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE INDEX agents_session_status ON agents(session, status);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

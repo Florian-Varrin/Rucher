@@ -50,7 +50,7 @@ test('v11 keeps agents and events, adds kinds and questions, and deletes empty s
   const db = v10Database();
   migrate(db);
 
-  expect(schemaVersion(db)).toBe(11);
+  expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare('SELECT id, workspace FROM sessions').all()).toEqual([
     { id: 'shop-1', workspace: 'shop' },
   ]);
@@ -160,7 +160,7 @@ test('v11 stops on a session without a workspace that holds work, and leaves v10
 
   db.exec("UPDATE sessions SET workspace = 'shop' WHERE id = 'loose-2'");
   migrate(db);
-  expect(schemaVersion(db)).toBe(11);
+  expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare("SELECT kind FROM agents WHERE name = 'work'").get()).toEqual({
     kind: 'analyze',
   });

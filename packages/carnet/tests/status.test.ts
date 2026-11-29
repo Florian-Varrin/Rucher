@@ -80,7 +80,7 @@ test('renderStatus matches the spec format', () => {
       '  ⏳ an Step 13 — bricks moved to sidebar',
       '',
       'rs research · an analyze · im implement · rv review',
-      '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
+      '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
     ].join('\n'),
   );
 });
