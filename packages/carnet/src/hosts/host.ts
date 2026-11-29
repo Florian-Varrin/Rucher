@@ -26,6 +26,12 @@ export interface HostSubagentPayload {
   agent_transcript_path?: string | undefined;
 }
 
+export interface HostStopPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  failed: boolean;
+}
+
 export interface HostSessionEndPayload {
   session_id: string;
   cwd?: string | undefined;
@@ -64,6 +70,7 @@ export interface Host {
   sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
   projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
   parseSessionPayload(json: string): HostSessionPayload;
+  parseStopPayload(json: string): HostStopPayload;
   parsePromptPayload(json: string): HostPromptPayload;
   parseSubagentPayload(json: string): HostSubagentPayload;
   parseSessionEndPayload(json: string): HostSessionEndPayload;

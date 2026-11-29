@@ -41,7 +41,7 @@ test('purges idle empty temporary and dropped sessions, keeps the rest', () => {
   carnet.sessions.ensure('temporary-with-event');
   carnet.events.log('temporary-with-event', { type: 'tested' });
   carnet.sessions.ensure('empty-dropped');
-  carnet.table.set('empty-dropped', { text: 'leftover', mainWorking: false });
+  carnet.table.set('empty-dropped', { text: 'leftover' });
   carnet.sessions.drop('empty-dropped');
   carnet.sessions.ensure('dropped-with-history');
   carnet.agents.start('dropped-with-history', { name: 'old', task: 't' });

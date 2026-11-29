@@ -2,7 +2,8 @@ import { type Agent, listAgents } from '../agents.ts';
 import type { Ctx } from '../context.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
 import type { Session } from '../sessions.ts';
-import { getTable, type TableItem } from '../table.ts';
+import { getTable, type TableItem, tableIsAbout } from '../table.ts';
+import { getTurn, type Turn } from '../turn.ts';
 import { type AgentStatus, EMOJI, isUserActionStatus } from './model.ts';
 
 export interface StatusLine {
@@ -16,6 +17,7 @@ export interface StatusView {
   time: string;
   sessionName: string | null;
   table: TableItem | null;
+  turn: Turn | null;
   waiting: StatusLine[];
   running: StatusLine[];
   notes: NoteActivity[];
@@ -55,15 +57,18 @@ export function formatClock(date: Date): string {
 
 export function buildStatusView(ctx: Ctx, session: Session): StatusView {
   const agents = listAgents(ctx, session.id);
+  const table = getTable(ctx, session.id) ?? null;
+  // An agent named on the Main line is the main agent's business, not waiting on the human.
   const waiting = agents
-    .filter((agent) => isUserActionStatus(agent.status))
+    .filter((agent) => isUserActionStatus(agent.status) && !tableIsAbout(table, agent.name))
     .sort(compareWaiting)
     .map(toLine);
   const running = agents.filter((agent) => agent.status === 'running').map(toLine);
   return {
     time: formatClock(ctx.now()),
     sessionName: session.name,
-    table: getTable(ctx, session.id) ?? null,
+    table,
+    turn: getTurn(ctx, session.id),
     waiting,
     running,
     notes: sessionNoteActivity(ctx, session.id),

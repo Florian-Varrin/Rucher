@@ -3,6 +3,8 @@ import {
   claudeCode,
   handleSessionEnd,
   handleSessionStart,
+  handleStop,
+  handleToolStart,
   handleToolUse,
   handleUserPromptSubmit,
   type Host,
@@ -106,7 +108,7 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
 export function postToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseToolPayload(stdinText);
-    if (payload.agent_id || !payload.path) return;
+    if (payload.agent_id) return;
     withCarnet(payload, io, (carnet) => {
       const additionalContext = handleToolUse(carnet, payload, {
         RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
@@ -124,6 +126,25 @@ export function sessionEnd(stdinText: string, io: Io): number {
     const payload = host.parseSessionEndPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleSessionEnd(carnet, payload);
+    });
+  });
+}
+
+export function preToolUse(stdinText: string, io: Io): number {
+  return runHook(io, () => {
+    const payload = host.parseToolPayload(stdinText);
+    if (payload.agent_id) return;
+    withCarnet(payload, io, (carnet) => {
+      handleToolStart(carnet, payload);
+    });
+  });
+}
+
+export function stopHook(stdinText: string, io: Io): number {
+  return runHook(io, () => {
+    const payload = host.parseStopPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      handleStop(carnet, payload);
     });
   });
 }

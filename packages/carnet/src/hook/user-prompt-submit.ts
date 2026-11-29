@@ -8,6 +8,7 @@ export function handleUserPromptSubmit(
   payload: HostPromptPayload,
 ): Session {
   carnet.sessions.ensure(payload.session_id, payload.cwd);
+  carnet.turn.start(payload.session_id);
   carnet.notes.recordActiveDay();
   return carnet.sessions.adoptTitle(payload.session_id, host.promptTitle(payload));
 }

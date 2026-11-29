@@ -87,7 +87,7 @@ export {
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
-export { handleSessionEnd } from './hook/session-end.ts';
+export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
 export {
   type AppendPromptFile,
@@ -108,7 +108,7 @@ export {
 } from './prompt/prompt.ts';
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
-export { handleToolUse } from './hook/post-tool-use.ts';
+export { handleToolStart, handleToolUse, WAITING_TOOL } from './hook/post-tool-use.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
@@ -183,16 +183,22 @@ export {
   isAgentStatus,
   isUserActionStatus,
   LEGEND,
+  MAIN_FAILED_EMOJI,
+  MAIN_WAITING_EMOJI,
   MAIN_WORKING_EMOJI,
   USER_ACTION_STATUSES,
   type UserActionStatus,
 } from './status/model.ts';
 export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
+  MAIN_FAILED_SUFFIX,
+  MAIN_HEADER,
+  MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderSections,
   renderStatus,
+  renderMainLine,
   renderTableLine,
   NOTES_FOLD_LINES,
   NOTES_HEADER,
@@ -205,6 +211,7 @@ export {
 } from './status/render.ts';
 export { buildStatusView, formatClock, type StatusLine, type StatusView } from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
+export { type Turn, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

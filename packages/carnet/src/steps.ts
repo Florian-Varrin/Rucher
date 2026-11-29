@@ -2,6 +2,7 @@ import { statusAfterAnswers } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
 import { EMOJI, OPEN_AGENT_STATUSES } from './status/model.ts';
+import { tableIsAbout } from './table.ts';
 
 type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -28,13 +29,8 @@ const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
   tested: 'commit',
 };
 
-function tableIsAbout(carnet: Carnet, session: string, name: string): boolean {
-  const text = carnet.table.get(session)?.text;
-  return text?.startsWith(name) === true && !/[\w-]/.test(text.charAt(name.length));
-}
-
 function clearTableOf(carnet: Carnet, session: string, name: string): void {
-  if (tableIsAbout(carnet, session, name)) carnet.table.clear(session);
+  if (tableIsAbout(carnet.table.get(session), name)) carnet.table.clear(session);
 }
 
 export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput): string {
@@ -51,7 +47,8 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
           `${name} is ${agent.kind}: only an implement agent is applied`,
         );
       }
-      carnet.table.set(session, { text: `${name} applying`, mainWorking: true });
+      carnet.table.set(session, { text: `${name} applying` });
+      carnet.agents.update(session, name, { status: agent.status, note: note ?? null });
       const reviews = carnet.agents
         .list(session)
         .filter((other) => other.kind === 'review' && other.target === name);
@@ -78,7 +75,7 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
           ? statusAfterAnswers(agent.kind)
           : (DEFAULT_NEXT[step] as OpenAgentStatus));
       carnet.events.log(session, { type: step, agent: name, note });
-      carnet.agents.update(session, name, { status: next });
+      carnet.agents.update(session, name, { status: next, note: note ?? null });
       if (next === 'running') clearTableOf(carnet, session, name);
       else if (step !== 'answered') {
         carnet.table.set(session, { text: `${name} ${step}, ${next} next`, status: next });

@@ -10,7 +10,7 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 - **Work can be parallel. Review stays sequential.** Forks work at the same time; the human handles their results one by one, in the order they choose.
 - **Nothing prints unless asked.** A fork that finishes is announced in one line. Its report waits in a file.
 - **The human keeps the hand.** Only the human launches forks, applies, tests and commits. Agents propose, they never push.
-- **Data, not rewritten text.** Agent statuses, the "On the table" line and the journal live in Carnet, written through tools. Nobody writes status files, nobody describes status updates in the chat. The human watches `rucher status --watch`.
+- **Data, not rewritten text.** Agent statuses, the Main line and the journal live in Carnet, written through tools. Nobody writes status files, nobody describes status updates in the chat. The human watches `rucher status --watch`.
 
 ## Roles and tools
 
@@ -18,7 +18,7 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 | ---------- | -------------------------------------- | -------------------------------------------------------------------------------------- |
 | Main agent | `agent_start`                          | right before dispatching a fork                                                        |
 | Main agent | `agent_step`                           | at each step of a fork's work: answered, applying, applied, tested, committed, dropped |
-| Main agent | `table_set` / `table_clear`            | for work that is not a fork's: `main_working=true` while working itself                |
+| Main agent | `table_set` / `table_clear`            | when starting work of your own the Main line doesn't name: its text                    |
 | Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover                                                  |
 | Main agent | `queue_reorder`                        | to change the handling order                                                           |
 | Main agent | `agent_list`                           | to recall where things stand                                                           |
@@ -27,7 +27,7 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 | Fork       | `agent_done`                           | as its last tool action, with the report path, then a one-line reply without results   |
 | Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                    |
 
-Update **before and after** each piece of work, never batched at the end of a turn. Notes and table text stay under 60 characters, without paths or backticks.
+Update **before and after** each piece of work, never batched at the end of a turn. The hooks show ⚙️ whenever the main agent works and ⏸ while it waits on an answer, so a forgotten `table_set` only loses the label. Notes and Main line text stay under 60 characters, without paths or backticks.
 
 ## Dispatching a fork
 
@@ -54,12 +54,12 @@ Phase 1: the fork analyses, then writes numbered questions, each with a recommen
 
 ## Applying a fork
 
-1. `agent_step applying`. The human sees ⚙️ and knows it is not ready.
+1. `agent_step applying`. The Main line names the agent, and leaves it out of "Waiting on you".
 2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
 4. Present: a short summary of what was done, how to test, the open questions with recommendations, and a one-line commit message.
-5. `agent_step applied` (agent and table line move to `test`), then `tested` (to `commit`) as the human advances.
-6. After the commit: `agent_step committed` with the sha closes the agent and clears its table line. Promote the report's `Learnings` with `note_add`, remove the worktree.
+5. `agent_step applied` (agent and Main line move to `test`), then `tested` (to `commit`) as the human advances.
+6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped fork is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
 
@@ -94,13 +94,13 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | branch     | 🌿    | human    | needs a branch decision               |
 | closed     | —     | —        | finished, hidden, kept in the journal |
 
-`⚙️` is not an agent status: it marks the "On the table" line while the main agent itself is working.
+`⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
 "Waiting on you" is ordered answer first, then review, then the rest, oldest first inside each bucket. `queue_reorder` overrides it: named agents come first in the given order.
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the "On the table" line, the numbered "Waiting on you" list, the running forks, the legend.
+- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list, the running forks, the legend.
 - `rucher log` for the journal: started, finished, answered, applied, tested, committed, dropped, with report links and commit shas.
 - Nothing about status in the chat.
 
@@ -126,7 +126,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 
 - Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
 - The human keeps the hand: only the human launches forks, applies, tests and commits. Agents propose, they never push.
-- Status lives in Carnet: agent statuses, the "On the table" line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
 - When a fork finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that fork's report, even when answering about something else.
 - Forks never commit, push, stash or record notes. A fork writes its report to a file, ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
 - To dispatch, apply or review forks, load the rucher skill: it holds the full workflow.

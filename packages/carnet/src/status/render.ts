@@ -1,13 +1,34 @@
 import type { NoteActivity } from '../notes.ts';
 import type { TableItem } from '../table.ts';
-import { EMOJI, LEGEND, MAIN_WORKING_EMOJI } from './model.ts';
+import type { Turn } from '../turn.ts';
+import {
+  EMOJI,
+  LEGEND,
+  MAIN_FAILED_EMOJI,
+  MAIN_WAITING_EMOJI,
+  MAIN_WORKING_EMOJI,
+} from './model.ts';
 import type { StatusLine, StatusView } from './view.ts';
 
-export const MAIN_WORKING_SUFFIX = '(main working, not ready)';
+export const MAIN_HEADER = 'Main';
+export const MAIN_WORKING_SUFFIX = '(main working)';
+export const MAIN_WAITING_SUFFIX = '(waiting on you)';
+export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
 export function renderTableLine(item: TableItem): string {
-  if (item.mainWorking) return `${MAIN_WORKING_EMOJI} ${item.text} ${MAIN_WORKING_SUFFIX}`;
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
+}
+
+const TURN_MARKS = {
+  working: { emoji: MAIN_WORKING_EMOJI, suffix: MAIN_WORKING_SUFFIX, alone: 'main working' },
+  waiting: { emoji: MAIN_WAITING_EMOJI, suffix: MAIN_WAITING_SUFFIX, alone: 'waiting on you' },
+  failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
+} as const;
+
+export function renderMainLine(item: TableItem | null, turn: Turn | null): string | null {
+  if (!turn) return item ? renderTableLine(item) : null;
+  const mark = TURN_MARKS[turn];
+  return item ? `${mark.emoji} ${item.text} ${mark.suffix}` : `${mark.emoji} ${mark.alone}`;
 }
 
 export function renderAgentLine(line: StatusLine): string {
@@ -69,9 +90,8 @@ export function renderNotes(notes: NoteActivity[], mode: NotesMode = 'full'): st
 
 export function renderSections(view: StatusView, options: RenderOptions = {}): string {
   const out: string[] = [];
-  if (view.table) {
-    out.push('On the table', `  ${renderTableLine(view.table)}`, '');
-  }
+  const main = renderMainLine(view.table, view.turn);
+  if (main) out.push(MAIN_HEADER, `  ${main}`, '');
   out.push('Waiting on you');
   if (view.waiting.length === 0) out.push('  nothing');
   view.waiting.forEach((line, index) => {

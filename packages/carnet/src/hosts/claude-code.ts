@@ -29,6 +29,7 @@ import type {
   HostRender,
   HostPromptPayload,
   HostSessionEndPayload,
+  HostStopPayload,
   HostToolPayload,
   HostSessionPayload,
   HostSubagentPayload,
@@ -237,6 +238,14 @@ export const claudeCode: Host = {
       cwd: text(data, 'cwd'),
       source: text(data, 'source'),
       session_title: text(data, 'session_title'),
+    };
+  },
+  parseStopPayload(json): HostStopPayload {
+    const data = payloadObject(json);
+    return {
+      session_id: data.session_id as string,
+      cwd: text(data, 'cwd'),
+      failed: data.hook_event_name === 'StopFailure',
     };
   },
   parsePromptPayload(json): HostPromptPayload {

@@ -2,6 +2,7 @@ import {
   type Carnet,
   workspaceLabel,
   LEGEND,
+  MAIN_HEADER,
   NOTES_HEADER,
   type NotesMode,
   SIMILAR_PREFIX,
@@ -20,7 +21,7 @@ export interface StatusOptions {
   interaction?: WatchState | undefined;
 }
 
-const SECTION_HEADERS = new Set(['On the table', 'Waiting on you', 'Running', NOTES_HEADER]);
+const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on you', 'Running', NOTES_HEADER]);
 
 function truncate(line: string, columns: number): string {
   const chars = Array.from(line);
@@ -32,7 +33,8 @@ function colorizeLine(line: string, io: Io): string {
   if (line === LEGEND) return colors.dim(line);
   const cut = truncate(line, io.columns);
   if (SECTION_HEADERS.has(line)) return colors.bold(cut);
-  if (line.startsWith('  ⚙️')) return colors.yellow(cut);
+  if (line.startsWith('  ⚠')) return colors.red(cut);
+  if (line.startsWith('  ⚙️') || line.startsWith('  ⏸')) return colors.yellow(cut);
   if (line === '  nothing') return colors.dim(cut);
   if (cut.startsWith(`${NOTES_HEADER}  `)) {
     return `${colors.bold(NOTES_HEADER)}${cut.slice(NOTES_HEADER.length)}`;

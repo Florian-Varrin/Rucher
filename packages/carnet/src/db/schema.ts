@@ -273,6 +273,8 @@ CREATE TABLE sessions_new (
   created_at TEXT NOT NULL,
   last_active_at TEXT NOT NULL,
   ended_at TEXT,
+  turn TEXT CHECK (turn IN ('working', 'waiting', 'failed')),
+  turn_started_at TEXT,
   CHECK (kind = 'temp' OR name IS NOT NULL)
 );
 INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid,
@@ -285,6 +287,8 @@ ALTER TABLE sessions_new RENAME TO sessions;
 CREATE INDEX sessions_host_pid ON sessions(host, host_pid, hooked_at);
 CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
 CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+
+ALTER TABLE table_items DROP COLUMN main_working;
 
 ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'analyze'
   CHECK (kind IN ('research', 'analyze', 'implement', 'review'));

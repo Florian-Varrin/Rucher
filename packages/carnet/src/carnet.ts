@@ -102,6 +102,7 @@ import { type RenderOptions, renderSections, renderStatus } from './status/rende
 import { buildStatusView } from './status/view.ts';
 import { pairSubagent, stopSubagent } from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
+import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
@@ -206,6 +207,14 @@ export class Carnet {
     get: (session: string) => getTable(this.ctx, session),
     set: (session: string, input: SetTableInput) => setTable(this.ctx, session, input),
     clear: (session: string) => clearTable(this.ctx, session),
+  };
+
+  readonly turn = {
+    get: (session: string) => getTurn(this.ctx, session),
+    start: (session: string) => startTurn(this.ctx, session),
+    wait: (session: string) => waitTurn(this.ctx, session),
+    fail: (session: string) => failTurn(this.ctx, session),
+    end: (session: string) => endTurn(this.ctx, session),
   };
 
   readonly events = {

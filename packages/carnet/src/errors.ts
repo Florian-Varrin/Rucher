@@ -33,8 +33,7 @@ export type CarnetErrorCode =
   | 'REPORT_MISSING'
   | 'INVALID_STATUS'
   | 'INVALID_EVENT_TYPE'
-  | 'COMMIT_REQUIRED'
-  | 'TABLE_STATUS_WITH_MAIN_WORKING';
+  | 'COMMIT_REQUIRED';
 
 export class CarnetError extends Error {
   constructor(

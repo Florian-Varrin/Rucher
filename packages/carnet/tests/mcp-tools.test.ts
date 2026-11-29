@@ -62,8 +62,8 @@ test('main and fork lifecycle through the protocol', async () => {
       })
     ).text,
   ).toBe('❓ banner needs answers');
-  expect((await call('table_set', { text: 'Step 1 — applying', main_working: true })).text).toBe(
-    '⚙️ Step 1 — applying (main working, not ready)',
+  expect((await call('table_set', { text: 'Step 1 — applying' })).text).toBe(
+    '💬 Step 1 — applying',
   );
   expect(
     (await call('log_event', { type: 'committed', agent: 'banner', commit: 'abc123' })).text,
@@ -81,7 +81,7 @@ test('main and fork lifecycle through the protocol', async () => {
     'banner closed',
   );
   expect((await call('agent_list')).text).toBe('no open agents');
-  expect((await call('table_clear')).text).toBe('On the table cleared');
+  expect((await call('table_clear')).text).toBe('Main line cleared');
 
   expect(carnet.events.read(SESSION).map((event) => event.type)).toEqual([
     'started',
@@ -104,9 +104,9 @@ test('carnet errors come back as tool errors, validation errors too', async () =
   const dup = await call('agent_start', { name: 'a', task: 'again' });
   expect(dup.isError).toBe(true);
   expect(dup.text).toContain('AGENT_EXISTS');
-  const bad = await call('table_set', { text: 'x', main_working: true, status: 'review' });
+  const bad = await call('table_set', { text: 'x', status: 'closed' });
   expect(bad.isError).toBe(true);
-  expect(bad.text).toContain('TABLE_STATUS_WITH_MAIN_WORKING');
+  expect(bad.text).toContain('Input validation error');
   const invalid = await call('agent_update', { name: 'a', status: 'closed' });
   expect(invalid.isError).toBe(true);
   expect(invalid.text).toContain('Input validation error');
@@ -204,12 +204,11 @@ test('agent_start records the kind, analyze when omitted, and a review target', 
   expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
 });
 
-test('table_set keeps main_working when omitted, and a status clears it', async () => {
-  await call('table_set', { text: 'shop fix', main_working: true });
-  expect((await call('table_set', { text: 'shop fix, step 2' })).text).toContain('main working');
-  expect(carnet.table.get(SESSION)?.mainWorking).toBe(true);
+test('table_set sets text and status only, the turn stays with the hooks', async () => {
+  carnet.turn.start(SESSION);
   await call('table_set', { text: 'shop fix', status: 'test' });
-  expect(carnet.table.get(SESSION)).toMatchObject({ mainWorking: false, status: 'test' });
+  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'shop fix', status: 'test' });
+  expect(carnet.turn.get(SESSION)).toBe('working');
   await call('table_clear');
 });
 
@@ -222,10 +221,10 @@ test('agent_step walks a fork from answers to commit in one call per step', asyn
   expect((await call('agent_step', { name: 'cart', step: 'applying' })).text).toBe(
     '⚙️ cart applying',
   );
-  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'cart applying', mainWorking: true });
+  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'cart applying', status: null });
   await call('agent_step', { name: 'cart', step: 'applied' });
   expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('test');
-  expect(carnet.table.get(SESSION)).toMatchObject({ status: 'test', mainWorking: false });
+  expect(carnet.table.get(SESSION)).toMatchObject({ status: 'test' });
   await call('agent_step', { name: 'cart', step: 'tested' });
   expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('commit');
   expect((await call('agent_step', { name: 'cart', step: 'committed' })).text).toContain(

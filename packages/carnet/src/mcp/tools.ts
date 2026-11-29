@@ -360,25 +360,17 @@ const queueReorder = defineTool({
 const tableSet = defineTool({
   name: 'table_set',
   description:
-    "Main agent only. Set the 'On the table' line: what the main agent is handling now. main_working=true while you work yourself (⚙️); otherwise the status of the next human action.",
+    'Main agent only. Set the Main line: what the main agent is handling, and the next human action once its turn ends. The hooks show ⚙️ while the main agent works, whatever this line says.',
   schema: z.object({
     text: z.string().min(1).describe('Under 60 characters, no paths, no backticks'),
-    main_working: z
-      .boolean()
-      .optional()
-      .describe('Omitted: false when a status is given, else unchanged'),
     status: z
       .enum(USER_ACTION_STATUSES)
       .optional()
-      .describe('Next human action when main_working is false; defaults to discussing'),
+      .describe('Next human action once the turn ends; defaults to discussing'),
     session,
   }),
   run: (carnet, sessionId, args) => {
-    const item = carnet.table.set(sessionId, {
-      text: args.text,
-      mainWorking: args.main_working,
-      status: args.status,
-    });
+    const item = carnet.table.set(sessionId, { text: args.text, status: args.status });
     return { text: renderTableLine(item) };
   },
 });
@@ -386,7 +378,7 @@ const tableSet = defineTool({
 const agentStep = defineTool({
   name: 'agent_step',
   description:
-    "Main agent only. One call per step of a fork's work: logs the event, moves the agent to the next human action and keeps the 'On the table' line in sync. answered → apply (implement) or review, applying → ⚙️ table line (implement only), applied → test, tested → commit, committed (commit required) → closed, dropped (note = reason) → closed.",
+    "Main agent only. One call per step of a fork's work: logs the event, moves the agent to the next human action and keeps the Main line in sync; the note replaces the agent's note. answered → apply (implement) or review, applying → Main line (implement only), applied → test, tested → commit, committed (commit required) → closed, dropped (note = reason) → closed.",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
@@ -403,11 +395,11 @@ const agentStep = defineTool({
 
 const tableClear = defineTool({
   name: 'table_clear',
-  description: "Main agent only. Empty the 'On the table' line.",
+  description: 'Main agent only. Empty the Main line.',
   schema: z.object({ session }),
   run: (carnet, sessionId) => {
     carnet.table.clear(sessionId);
-    return { text: 'On the table cleared' };
+    return { text: 'Main line cleared' };
   },
 });
 

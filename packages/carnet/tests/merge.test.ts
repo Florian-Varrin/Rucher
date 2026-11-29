@@ -12,7 +12,7 @@ function split() {
   carnet.agents.start(SESSION, { name: 'shared', task: 'kept' });
   carnet.agents.start(PROVISIONAL, { name: 'shared', task: 'duplicate' });
   carnet.agents.start(PROVISIONAL, { name: 'moved', task: 'task' });
-  carnet.table.set(PROVISIONAL, { text: 'review moved', mainWorking: false, status: 'review' });
+  carnet.table.set(PROVISIONAL, { text: 'review moved', status: 'review' });
   return made;
 }
 
@@ -50,7 +50,7 @@ test('merge moves agents, events and the table line, then drops the source', () 
 
 test('merge keeps the target table line and name when it has them', () => {
   const { carnet } = split();
-  carnet.table.set(SESSION, { text: 'own line', mainWorking: true });
+  carnet.table.set(SESSION, { text: 'own line' });
   carnet.sessions.name(SESSION, 'main-name');
   carnet.sessions.name(PROVISIONAL, 'other-name');
   const result = carnet.sessions.merge(PROVISIONAL, SESSION);

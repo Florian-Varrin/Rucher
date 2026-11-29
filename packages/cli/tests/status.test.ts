@@ -12,7 +12,8 @@ function seeded() {
   carnet.agents.start(SESSION, { name: 'banner', task: 't' });
   carnet.agents.start(SESSION, { name: 'dto', task: 't' });
   carnet.agents.finish(SESSION, 'dto', { reportPath: 'r.md', hasQuestions: true });
-  carnet.table.set(SESSION, { text: 'Step 1 — applying', mainWorking: true });
+  carnet.table.set(SESSION, { text: 'Step 1 — applying' });
+  carnet.turn.start(SESSION);
   return made;
 }
 
@@ -23,8 +24,8 @@ test('renders the default session as plain text without color', () => {
   expect(lines[0]).toMatch(/^\d\d:\d\d - 0360889d · test-workspace$/);
   expect(lines.slice(1)).toEqual([
     '',
-    'On the table',
-    '  ⚙️ Step 1 — applying (main working, not ready)',
+    'Main',
+    '  ⚙️ Step 1 — applying (main working)',
     '',
     'Waiting on you',
     '  1. ❓ dto',
@@ -32,7 +33,7 @@ test('renders the default session as plain text without color', () => {
     'Running',
     '  ⏳ banner',
     '',
-    '⚙️ main working · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
   ]);
 });
 
@@ -40,7 +41,14 @@ test('colors headers and the main working line when color is on', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
   expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
-  expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working, not ready)\x1b[39m');
+  expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
+});
+
+test('colors a failed turn red', () => {
+  const { carnet } = seeded();
+  carnet.turn.fail(SESSION);
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('\x1b[31m  ⚠ Step 1 — applying (turn failed)\x1b[39m');
 });
 
 test('truncates lines to the terminal width', () => {
@@ -90,7 +98,7 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => line === 'Waiting on you')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
-      line !== '' && (lines[index + 1] === 'Waiting on you' || lines[index + 1] === 'On the table'),
+      line !== '' && (lines[index + 1] === 'Waiting on you' || lines[index + 1] === 'Main'),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });

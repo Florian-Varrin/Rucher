@@ -63,7 +63,8 @@ export interface StartAgentInput {
 
 export interface UpdateAgentInput {
   status: AgentStatus;
-  note?: string | undefined;
+  // Undefined keeps the current note; null clears it.
+  note?: string | null | undefined;
   reportPath?: string | undefined;
 }
 
@@ -236,13 +237,15 @@ export function updateAgent(
       `Invalid agent status "${input.status}"; use agent_drop to close`,
     );
   }
-  const note = input.note === undefined ? null : sanitizeNote(input.note);
+  let note: string | null;
+  if (input.note !== undefined) note = input.note === null ? null : sanitizeNote(input.note);
+  else note = current.status === 'running' && input.status !== 'running' ? null : current.note;
   if (current.pendingStatus) publishPending(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET note = COALESCE(?, CASE WHEN status = 'running' AND ? <> 'running' THEN NULL ELSE note END), status = ?, report_path = COALESCE(?, report_path), updated_at = ? WHERE session = ? AND name = ?",
+      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), updated_at = ? WHERE session = ? AND name = ?',
     )
-    .run(note, input.status, input.status, input.reportPath ?? null, nowIso(ctx), session, name);
+    .run(note, input.status, input.reportPath ?? null, nowIso(ctx), session, name);
   return requireAgent(ctx, session, name);
 }
 

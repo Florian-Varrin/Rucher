@@ -35,6 +35,9 @@ function v10Database(): DatabaseSync {
     'api',
     AT,
   );
+  db.prepare(
+    "INSERT INTO table_items (session, text, main_working, updated_at) VALUES ('shop-1', 'banner applying', 1, ?)",
+  ).run(AT);
   return db;
 }
 
@@ -71,6 +74,14 @@ test('v11 keeps agents and events, adds kinds and questions, and deletes empty s
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 
   expect(tableSql(db, 'sessions')).toMatch(/workspace TEXT NOT NULL/);
+  expect(db.prepare('SELECT turn, turn_started_at FROM sessions').get()).toEqual({
+    turn: null,
+    turn_started_at: null,
+  });
+  expect(() => db.prepare("UPDATE sessions SET turn = 'idle'").run()).toThrow(/CHECK/);
+  expect(db.prepare('SELECT * FROM table_items').all()).toEqual([
+    { session: 'shop-1', text: 'banner applying', status: null, updated_at: AT },
+  ]);
   expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'sessions_free_name'").get()).toBe(
     undefined,
   );

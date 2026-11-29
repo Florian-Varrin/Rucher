@@ -36,9 +36,11 @@ export const EMOJI: Record<Exclude<AgentStatus, 'closed'>, string> = {
 };
 
 export const MAIN_WORKING_EMOJI = '⚙️';
+export const MAIN_WAITING_EMOJI = '⏸';
+export const MAIN_FAILED_EMOJI = '⚠';
 
 export const LEGEND =
-  '⚙️ main working · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running';
+  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running';
 
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);

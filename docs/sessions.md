@@ -7,7 +7,7 @@ How Rucher tracks your coding agent's conversations (Claude Code today), and how
 A Carnet session is one Claude Code conversation inside a workspace. It holds:
 
 - the agents (forks) the main agent started, with their statuses;
-- the "On the table" line: what the main agent is handling now;
+- the Main line: what the main agent is handling now, with ⚙️ while it works, ⏸ while it waits on an answer and ⚠ after a failed turn;
 - the journal: started, finished, answered, applied, tested, committed, dropped.
 
 You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace: started by `rucher`, which sets `RUCHER_WS`, or in its run directory. Other conversations, a repo of a workspace included, are not recorded. The MCP server then writes every tool call of that conversation into it.
@@ -87,15 +87,15 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 ## See what is going on
 
-| Command                                  | Shows                                                                                                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): On the table, Waiting on you, Running, legend |
-| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                               |
-| `rucher status --all`                    | every session with open agents or a table line: the clock and the workspace, one block per session (its name), one legend                                                |
-| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                    |
-| `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                           |
-| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                  |
-| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                   |
+| Command                                  | Shows                                                                                                                                                            |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, Running, legend |
+| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                       |
+| `rucher status --all`                    | every session with open agents or a table line: the clock and the workspace, one block per session (its name), one legend                                        |
+| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                            |
+| `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                   |
+| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                          |
+| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                           |
 
 From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 

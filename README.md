@@ -19,7 +19,7 @@ Early (0.x), used daily by its author. Commands, APIs and the database schema ma
 | ------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------ |
 | Workflow     | Rules for multi-agent work: two-phase forks, parallel work, sequential review, reports in files | [docs/workflow.md](docs/workflow.md) |
 | Workspaces   | One workspace per set of related repos: repo map, shared instructions, directory access         | done                                 |
-| Carnet       | Shared state: agent statuses, "On the table", sessions, journal. Library + SQLite + MCP server  | [reference](docs/reference.md)       |
+| Carnet       | Shared state: agent statuses, the Main line, sessions, journal. Library + SQLite + MCP server   | [reference](docs/reference.md)       |
 | CLI `rucher` | Human entry point: `status`, `log`, `sessions`, `resume`                                        | [reference](docs/reference.md)       |
 | Sessions     | Named, resumable sessions; temporary ones purged                                                | [docs/sessions.md](docs/sessions.md) |
 | Memory       | Notes the workspace learned, decided or ruled out, shared by its sessions                       | [docs/memory.md](docs/memory.md)     |

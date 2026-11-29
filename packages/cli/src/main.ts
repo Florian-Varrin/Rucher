@@ -3,6 +3,8 @@ import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
   postToolUse,
+  preToolUse,
+  stopHook,
   sessionEnd,
   sessionStart,
   subagentStart,
@@ -772,10 +774,26 @@ const hookCommand = defineCommand({
         process.exitCode = sessionEnd(await readStdin(), processIo());
       },
     }),
+    'pre-tool-use': defineCommand({
+      meta: {
+        name: 'pre-tool-use',
+        description: 'PreToolUse hook: marks the main turn as waiting on the human',
+      },
+      async run() {
+        process.exitCode = preToolUse(await readStdin(), processIo());
+      },
+    }),
+    stop: defineCommand({
+      meta: { name: 'stop', description: "Stop hook: ends the main agent's turn" },
+      async run() {
+        process.exitCode = stopHook(await readStdin(), processIo());
+      },
+    }),
     'post-tool-use': defineCommand({
       meta: {
         name: 'post-tool-use',
-        description: "PostToolUse hook: adds a repo's notes the first time a tool touches it",
+        description:
+          "PostToolUse hook: marks the main turn working, adds a repo's notes the first time a tool touches it",
       },
       async run() {
         process.exitCode = postToolUse(await readStdin(), processIo());
@@ -784,7 +802,8 @@ const hookCommand = defineCommand({
     'user-prompt-submit': defineCommand({
       meta: {
         name: 'user-prompt-submit',
-        description: 'UserPromptSubmit hook: names the session after a /rename',
+        description:
+          'UserPromptSubmit hook: starts the main turn, names the session after a /rename',
       },
       async run() {
         process.exitCode = userPromptSubmit(await readStdin(), processIo());
