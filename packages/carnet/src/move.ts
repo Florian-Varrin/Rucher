@@ -37,7 +37,7 @@ function sessionNamed(carnet: Carnet, workspace: string, name: string): Session 
 }
 
 // One database holds every workspace: moving a session only changes its workspace, and its agents,
-// events and table line follow its id. Notes stay in the workspace they were written in.
+// events and Main line follow its id. Notes stay in the workspace they were written in.
 export function moveSession(
   carnet: Carnet,
   sessionId: string,

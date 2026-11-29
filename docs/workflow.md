@@ -126,7 +126,7 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 
 <!-- skill:skip start -->
 
-- Sessions (naming, resuming, dropping): [sessions.md](sessions.md).
+- Agents, kinds and final actions for the human: [agents.md](agents.md). The pane: [status-pane.md](status-pane.md). Sessions: [sessions.md](sessions.md).
 
 <!-- skill:skip end -->
 
@@ -155,5 +155,5 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 
 ## Workspaces on disk
 
-A workspace has a definition and a run directory. The definition, `~/.config/rucher/workspaces/<name>/`, is what you edit: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions). The run directory, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions: copies of the instructions, the generated `.claude/settings.json` with the repos as `additionalDirectories`, and the fork reports in `reports/`. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`. The repos stay at their own paths. `rucher ws create <name> --repos <paths>` creates a workspace, `rucher ws add <path>` extends it, `rucher new` starts its sessions in the run directory from anywhere, and every command takes `--ws <name>`, finds the workspace from the run directory, or asks you to pick one.
+Where a workspace lives and how its run directory is rendered: [workspaces.md](workspaces.md).
 <!-- skill:skip end -->

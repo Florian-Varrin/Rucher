@@ -1,0 +1,21 @@
+# Rucher documentation
+
+In reading order:
+
+1. [Manifesto](manifesto.md): why Rucher exists, its principles and where it is going.
+2. [Getting started](getting-started.md): install the CLI and the plugin, first workspace and session, updates, the beta channel, shell completion.
+3. [Workspaces](workspaces.md): definition and run directory, which workspace a command uses, rendering, trust.
+4. [Sessions](sessions.md): start, name, watch, resume, drop, move and clean sessions.
+5. [Agents and kinds](agents.md): research, analyze, implement and review agents, launching them, final actions, the guard.
+6. [The status pane](status-pane.md): `rucher status --watch`, the Main line, its keys, and the status line in Claude Code.
+7. [Memory](memory.md): the notes a workspace keeps, and how they reach a session.
+8. [Workflow](workflow.md): the rules the main agent follows; the plugin's `rucher` skill is generated from it.
+9. [Troubleshooting](troubleshooting.md): plugin behind the CLI, ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
+
+Reference:
+
+- [CLI](reference/cli.md): every command and option.
+- [MCP tools](reference/mcp.md): the Carnet tools and the statuses they enforce.
+- [Files and environment](reference/files-and-env.md): where data lives, environment variables.
+- [Error codes](reference/errors.md): what each refusal means and what to do.
+- [Agent kinds](kinds/): each kind's contract; the launch commands, `/rucher:finish` and the cold agents are generated from them.

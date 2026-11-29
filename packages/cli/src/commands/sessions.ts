@@ -92,7 +92,7 @@ export function sessionsMerge(
       ? [`  agents closed (name already used): ${result.closedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
-    `  table line moved: ${result.movedTable ? 'yes' : 'no'}`,
+    `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
   ];
   io.stdout(`${lines.join('\n')}\n`);
 }
@@ -126,7 +126,7 @@ export function sessionsMove(
       ? [`  agents left out (name already used): ${result.skippedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
-    `  table line moved: ${result.movedTable ? 'yes' : 'no'}`,
+    `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
     ...(result.keptNotes
       ? [`  notes kept in ${workspaceLabel(carnet.workspace)}: ${result.keptNotes}`]
       : []),
