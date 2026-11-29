@@ -1,14 +1,20 @@
-import { type Agent, listAgents } from '../agents.ts';
+import { type Agent, type AgentKind, FINAL_ACTIONS, listAgents } from '../agents.ts';
 import type { Ctx } from '../context.ts';
+import { listFindings } from '../findings.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
+import { listQuestions } from '../questions.ts';
 import type { Session } from '../sessions.ts';
-import { getTable, type TableItem } from '../table.ts';
+import { getTable, type TableItem, tableIsAbout } from '../table.ts';
+import { getTurn, type Turn } from '../turn.ts';
 import { type AgentStatus, EMOJI, isUserActionStatus } from './model.ts';
 
 export interface StatusLine {
   name: string;
+  kind: AgentKind;
   status: AgentStatus;
   emoji: string;
+  // What the human does next, or what a running agent is, with its detail.
+  action: string | null;
   note: string | null;
 }
 
@@ -16,15 +22,73 @@ export interface StatusView {
   time: string;
   sessionName: string | null;
   table: TableItem | null;
+  turn: Turn | null;
   waiting: StatusLine[];
   running: StatusLine[];
   notes: NoteActivity[];
 }
 
-const BUCKET: Partial<Record<AgentStatus, number>> = { answer: 0, review: 1 };
+export interface StatusViewOptions {
+  kind?: AgentKind | undefined;
+}
 
-function bucketOf(status: AgentStatus): number {
-  return BUCKET[status] ?? 2;
+// Questions and plans unblock forks, so they come first; the human's own steps come after every handover.
+const ACTION_RANK: Record<string, number> = {
+  validate: 1,
+  triage: 2,
+  inject: 3,
+  apply: 4,
+  test: 5,
+  commit: 6,
+};
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function actionWord(agent: Agent): string {
+  const { kind, status } = agent;
+  if (status === 'answer') return kind === 'analyze' ? 'validate' : 'answer';
+  if (status === 'review' && kind !== 'implement') return FINAL_ACTIONS[kind];
+  if (status === 'apply' && kind === 'implement') return 'apply';
+  if (status === 'test' || status === 'commit' || status === 'branch') return status;
+  return status === 'discussing' ? 'discuss' : status;
+}
+
+function actionDetail(ctx: Ctx, agent: Agent, word: string): string | null {
+  if (word === 'validate' || word === 'answer') {
+    const open = listQuestions(ctx, agent.session, agent.name, true).length;
+    if (open > 0) return plural(open, 'question');
+    // Questions asked only in the report prose have no count to show.
+    if (agent.status === 'answer') return 'questions';
+    return 'plan';
+  }
+  if (word === 'triage') {
+    const pending = listFindings(ctx, agent.session, agent.name, true);
+    const blocking = pending.filter((finding) => finding.severity === 'blocking').length;
+    const parts = [
+      pending.length > 0 ? plural(pending.length, 'finding') : null,
+      blocking > 0 ? `(${blocking} blocking)` : null,
+      agent.target ? `→ ${agent.target}` : null,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' ') : null;
+  }
+  return null;
+}
+
+function waitingAction(ctx: Ctx, agent: Agent): string {
+  const word = actionWord(agent);
+  const detail = actionDetail(ctx, agent, word);
+  return detail ? `${word} · ${detail}` : word;
+}
+
+function runningAction(agent: Agent): string | null {
+  return agent.promotedFrom ? `promoted from ${agent.promotedFrom}` : null;
+}
+
+function rankOf(agent: Agent): number {
+  if (agent.status === 'answer') return 0;
+  return ACTION_RANK[actionWord(agent)] ?? Object.keys(ACTION_RANK).length + 1;
 }
 
 function compareWaiting(left: Agent, right: Agent): number {
@@ -33,16 +97,16 @@ function compareWaiting(left: Agent, right: Agent): number {
     if (right.queueOrder === null) return -1;
     return left.queueOrder - right.queueOrder;
   }
-  return (
-    bucketOf(left.status) - bucketOf(right.status) || left.startedAt.localeCompare(right.startedAt)
-  );
+  return rankOf(left) - rankOf(right) || left.startedAt.localeCompare(right.startedAt);
 }
 
-function toLine(agent: Agent): StatusLine {
+function toLine(agent: Agent, action: string | null): StatusLine {
   return {
     name: agent.name,
+    kind: agent.kind,
     status: agent.status,
     emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
+    action,
     note: agent.note,
   };
 }
@@ -53,17 +117,28 @@ export function formatClock(date: Date): string {
   return `${hours}:${minutes}`;
 }
 
-export function buildStatusView(ctx: Ctx, session: Session): StatusView {
-  const agents = listAgents(ctx, session.id);
+export function buildStatusView(
+  ctx: Ctx,
+  session: Session,
+  options: StatusViewOptions = {},
+): StatusView {
+  const agents = listAgents(ctx, session.id).filter(
+    (agent) => !options.kind || agent.kind === options.kind,
+  );
+  const table = getTable(ctx, session.id) ?? null;
+  // An agent named on the Main line is the main agent's business, not waiting on the human.
   const waiting = agents
-    .filter((agent) => isUserActionStatus(agent.status))
+    .filter((agent) => isUserActionStatus(agent.status) && !tableIsAbout(table, agent.name))
     .sort(compareWaiting)
-    .map(toLine);
-  const running = agents.filter((agent) => agent.status === 'running').map(toLine);
+    .map((agent) => toLine(agent, waitingAction(ctx, agent)));
+  const running = agents
+    .filter((agent) => agent.status === 'running')
+    .map((agent) => toLine(agent, runningAction(agent)));
   return {
     time: formatClock(ctx.now()),
     sessionName: session.name,
-    table: getTable(ctx, session.id) ?? null,
+    table,
+    turn: getTurn(ctx, session.id),
     waiting,
     running,
     notes: sessionNoteActivity(ctx, session.id),

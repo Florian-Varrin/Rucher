@@ -10,6 +10,11 @@ export class CliError extends Error {
   }
 }
 
+// Hints are run from anywhere, where the directory no longer picks the workspace.
+export function withWorkspace(command: string, workspace: string | null | undefined): string {
+  return workspace ? `${command} --ws ${workspace}` : command;
+}
+
 export function findSession(carnet: Carnet, reference: string): Session {
   try {
     return carnet.sessions.find(reference);
@@ -23,7 +28,7 @@ export function findSession(carnet: Carnet, reference: string): Session {
       error.message,
       known.length
         ? `known sessions: ${known.join(', ')}`
-        : 'pass a session name, id or id prefix, see rucher sessions --all',
+        : `pass a session name, id or id prefix, see ${withWorkspace('rucher sessions --all', carnet.workspace?.name)}`,
     );
   }
 }
@@ -34,7 +39,7 @@ export function resolveSession(carnet: Carnet, reference?: string): Session {
   if (!session)
     throw new CliError(
       'No session in this workspace yet',
-      'start a Claude Code session inside the workspace',
+      withWorkspace('start one with rucher new <name>', carnet.workspace?.name),
     );
   return session;
 }

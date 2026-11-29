@@ -67,6 +67,8 @@ export function handleSessionStart(
   const event = SOURCE_EVENTS[source];
   if (event) carnet.events.log(session.id, { type: event });
   session = carnet.sessions.setStatus(session.id, 'running');
+  // A compaction happens inside a turn; any other start follows a turn that may have died unseen.
+  if (source !== 'compact') carnet.turn.end(session.id);
   carnet.sessions.purge(session.id, purgeDays(env.RUCHER_PURGE_DAYS));
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };

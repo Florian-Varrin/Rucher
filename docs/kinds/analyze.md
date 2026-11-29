@@ -1,0 +1,57 @@
+---
+kind: analyze
+mode: fork
+worktree: false
+tools: read-only
+final_action: validate
+---
+
+# analyze
+
+Understands a task, finds the choices and risks, and writes an implementation plan. Implements nothing.
+
+## Launch
+
+`/rucher:analyze <task>`
+
+1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: analyze`.
+2. In a later message, launch a fork (`subagent_type: fork`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.
+
+## Contract
+
+You are an analyze agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+
+Report sections, in this order:
+
+- `## Understanding`: the task restated, with its scope.
+- `## Plan`: always present. The steps, the files touched, the choices made by default. The plan assumes every recommendation below is accepted.
+- `## Learnings`: candidate notes, or `none`.
+
+Ask questions only for choices you can't settle alone, and only through `agent_done`, never in the report: Carnet adds them to it. Each question has a `text`, a `recommendation`, an optional short `context`, and at most 3 `alternatives`. With more options than that, ask an open question and list them in its context.
+
+End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.
+
+## Final action: validate
+
+Only when the human asks: `/rucher:validate`, "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+
+**Questions.** `agent_questions(name)` lists the open ones.
+
+- **Default, one at a time:** one `AskUserQuestion` call per question. Header `Q <n>/<total>`, question `Question <n>/<total>: <text>`, plus its context on a second line. Options: the recommendation first, suffixed `(Recommended)`, then the alternatives; free text stays possible. For an open question with no alternative, the options are the recommendation and "I'll answer freely". Record each answer at once with `agent_answer(name, [{n, answer}])`. When the human stops, the rest stays open, and the next validate resumes at the first open question with the same numbering.
+- **Text mode,** on `--text` or "in text": show every open question in one block, then let the human answer in one message.
+
+  ```text
+  Questions of cache (5)
+
+  1/5: Where does the cache key live?
+       Recommended: Redis (A) · Alternatives: B) local memory, C) database
+  ```
+
+  The human replies like `1 A, 2 ok, 3 no: …`. `ok`, or a question left out, accepts the recommendation. Recap, then record every answer in one `agent_answer` call.
+
+**Plan.** Once no question is open, `agent_inject(name, section: "plan")` gives the plan. Show it short (steps, files), adjusted to the answers, then ask with `AskUserQuestion`:
+
+- **Implement (Recommended):** see "Promoting an analyze" in the workflow.
+- **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.
+- **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable.
+- **Later:** nothing. The agent stays on 👀 review.

@@ -5,13 +5,16 @@ import { expect, test } from 'vite-plus/test';
 import { tempDirectory } from './helpers.ts';
 
 const bin = join(import.meta.dirname, '..', 'dist', 'cli.mjs');
+// Each spawn of the binary costs a Node start, which CI runners make far slower than a laptop.
+const binaryTest = test.skipIf(!existsSync(bin));
+const slow = { timeout: 30_000 };
 
 // The test may itself run inside a rucher session, whose variables would pick its workspace.
 function withoutRucher(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('RUCHER_')));
 }
 
-test.skipIf(!existsSync(bin))('built binary runs help, ws create, hook and status', () => {
+binaryTest('built binary runs help, ws create, hook and status', slow, () => {
   const api = tempDirectory('repo-api-');
   mkdirSync(join(api, 'src'), { recursive: true });
   const env = {
@@ -25,37 +28,36 @@ test.skipIf(!existsSync(bin))('built binary runs help, ws create, hook and statu
 
   expect(run(['--help'])).toContain('status');
   expect(run(['ws', 'create', 'demo', '--repos', api])).toContain('demo created');
-  expect(run(['ws', 'show'])).toContain(api);
+  expect(run(['ws', 'show', '--ws', 'demo'])).toContain(api);
   expect(run(['ws', 'path', '--ws', 'demo'])).toContain(join('workspaces', 'demo'));
   expect(run(['ws', 'path', '--run', '--ws', 'demo'])).toContain(join('workspaces', 'demo'));
   expect(run(['ws', 'path', '--def', '--ws', 'demo'])).toContain(
     join('config', 'workspaces', 'demo'),
   );
-  run(['hook', 'session-start'], JSON.stringify({ session_id: 's1', cwd: join(api, 'src') }));
-  const status = run(['status']);
+  const runDirectory = run(['ws', 'path', '--ws', 'demo']).trimEnd();
+  run(['hook', 'session-start'], JSON.stringify({ session_id: 's1', cwd: runDirectory }));
+  const status = run(['status', '--ws', 'demo']);
   expect(status).toContain('Waiting on you\n  nothing');
-  expect(run(['log'])).toBe('no events yet\n');
+  expect(run(['log', '--ws', 'demo'])).toBe('no events yet\n');
   expect(run(['complete', 'zsh'])).toContain('#compdef rucher');
   expect(run(['complete', '--', 'sessions', 'move', 's1', '--to', ''])).toContain('demo');
   expect(run(['complete', '--', 'resume', '--ws', 'demo', ''])).toContain('s1');
   expect(run(['complete', '--', 'resume', '--ws=demo', ''])).toContain('s1');
 });
 
-test.skipIf(!existsSync(bin))(
-  'sessions list outside a workspace exits 0 with a stderr hint',
-  () => {
-    const result = spawnSync('node', [bin, 'sessions', 'list'], {
-      cwd: tempDirectory('outside-'),
-      env: { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' },
-      encoding: 'utf8',
-    });
-    expect(result.status).toBe(0);
+binaryTest('without a terminal, a command outside a workspace fails and names --ws', slow, () => {
+  const env = { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' };
+  const api = tempDirectory('repo-api-');
+  spawnSync('node', [bin, 'ws', 'create', 'demo', '--repos', api], { env, encoding: 'utf8' });
+  for (const cwd of [tempDirectory('outside-'), api]) {
+    const result = spawnSync('node', [bin, 'sessions', 'list'], { cwd, env, encoding: 'utf8' });
+    expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('no workspace here: pass --ws\n');
-  },
-);
+    expect(result.stderr).toContain('No Rucher workspace here: pass --ws <name>');
+  }
+});
 
-test.skipIf(!existsSync(bin))('--ws before a subcommand reaches it', () => {
+binaryTest('--ws before a subcommand reaches it', slow, () => {
   const env = {
     ...withoutRucher(process.env),
     RUCHER_HOME: tempDirectory('home-'),
@@ -99,17 +101,11 @@ test.skipIf(!existsSync(bin))('--ws before a subcommand reaches it', () => {
   }
 });
 
-test.skipIf(!existsSync(bin))('the old group option and commands fail', () => {
+binaryTest('the old group commands fail', slow, () => {
   const env = { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' };
   const run = (...args: string[]) =>
     spawnSync('node', [bin, ...args], { cwd: tempDirectory('outside-'), env, encoding: 'utf8' });
-  for (const args of [
-    ['status', '-g', 'a'],
-    ['sessions', 'list', '--group=a'],
-    ['groups'],
-    ['group'],
-  ]) {
+  for (const args of [['groups'], ['group']]) {
     expect(run(...args).status).not.toBe(0);
   }
-  expect(run('complete', '--', 'resume', '-g', 'a', '').status).toBe(0);
 });

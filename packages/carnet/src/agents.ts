@@ -1,12 +1,43 @@
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
-import { logEvent } from './events.ts';
+import { logEvent, type LogEventInput } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
+
+export const AGENT_KINDS = ['research', 'analyze', 'implement', 'review'] as const;
+
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
+// A kind-less agent writes no code until it is promoted.
+export const DEFAULT_AGENT_KIND: AgentKind = 'analyze';
+
+export const FINAL_ACTIONS = {
+  research: 'inject',
+  analyze: 'validate',
+  implement: 'apply',
+  review: 'triage',
+} as const satisfies Record<AgentKind, string>;
+
+export type FinalAction = (typeof FINAL_ACTIONS)[AgentKind];
+
+export function isAgentKind(value: unknown): value is AgentKind {
+  return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
+}
+
+const MAIN_TARGET = /^main(?::(.+))?$/;
+
+export function mainTargetRange(target: string): string | null | undefined {
+  const match = MAIN_TARGET.exec(target);
+  return match ? (match[1]?.trim() ?? null) : undefined;
+}
 
 export interface Agent {
   session: string;
   name: string;
+  kind: AgentKind;
+  promotedFrom: AgentKind | null;
+  // A review's target: an implement agent name, or main[:<range>].
+  target: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -24,13 +55,16 @@ export interface Agent {
 export interface StartAgentInput {
   name: string;
   task: string;
+  kind?: AgentKind | undefined;
+  target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
 }
 
 export interface UpdateAgentInput {
   status: AgentStatus;
-  note?: string | undefined;
+  // Undefined keeps the current note; null clears it.
+  note?: string | null | undefined;
   reportPath?: string | undefined;
 }
 
@@ -46,6 +80,9 @@ export interface ListAgentsOptions {
 export interface AgentRow {
   session: string;
   name: string;
+  kind: AgentKind;
+  promoted_from: AgentKind | null;
+  target: string | null;
   task: string | null;
   status: AgentStatus;
   note: string | null;
@@ -64,6 +101,9 @@ export function toAgent(row: AgentRow): Agent {
   return {
     session: row.session,
     name: row.name,
+    kind: row.kind,
+    promotedFrom: row.promoted_from,
+    target: row.target,
     task: row.task,
     status: row.status,
     note: row.note,
@@ -114,14 +154,47 @@ export function getAgent(ctx: Ctx, session: string, name: string): Agent | undef
   return row && toAgent(row);
 }
 
-function requireAgent(ctx: Ctx, session: string, name: string): Agent {
+export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
   const agent = getAgent(ctx, session, name);
   if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
   return agent;
 }
 
+// A review reads a finished diff: a running target is still moving, a closed one is already in main.
+function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
+  if (mainTargetRange(target) !== undefined) return;
+  const agent = getAgent(ctx, session, target);
+  if (!agent || agent.kind !== 'implement') {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `Target "${target}" is not an implement agent of this session; use its name, or main[:<range>]`,
+    );
+  }
+  if (agent.status === 'running') {
+    throw new CarnetError('INVALID_TARGET', `Target "${target}" is still running`);
+  }
+  if (agent.status === 'closed') {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `Target "${target}" is closed; review main[:<range>] instead`,
+    );
+  }
+}
+
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
+  const kind = input.kind ?? DEFAULT_AGENT_KIND;
+  const target = input.target?.trim() || null;
+  if (kind === 'review' && !target) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      'A review needs a target: an implement agent name, or main[:<range>]',
+    );
+  }
+  if (kind !== 'review' && target) {
+    throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
+  }
+  if (target) checkReviewTarget(ctx, session, target);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -132,10 +205,21 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const at = nowIso(ctx);
   ctx.db
     .prepare(
-      `INSERT INTO agents (session, name, task, status, base_commit, worktree, started_at, updated_at)
-       VALUES (?, ?, ?, 'running', ?, ?, ?, ?)`,
+      `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
+         started_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
     )
-    .run(session, name, input.task, input.baseCommit ?? null, input.worktree ?? null, at, at);
+    .run(
+      session,
+      name,
+      kind,
+      target,
+      input.task,
+      input.baseCommit ?? null,
+      input.worktree ?? null,
+      at,
+      at,
+    );
   logEvent(ctx, session, { type: 'started', agent: name, note: input.task });
   return requireAgent(ctx, session, name);
 }
@@ -153,14 +237,22 @@ export function updateAgent(
       `Invalid agent status "${input.status}"; use agent_drop to close`,
     );
   }
-  const note = input.note === undefined ? null : sanitizeNote(input.note);
+  let note: string | null;
+  if (input.note !== undefined) note = input.note === null ? null : sanitizeNote(input.note);
+  else note = current.status === 'running' && input.status !== 'running' ? null : current.note;
   if (current.pendingStatus) publishPending(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET note = COALESCE(?, CASE WHEN status = 'running' AND ? <> 'running' THEN NULL ELSE note END), status = ?, report_path = COALESCE(?, report_path), updated_at = ? WHERE session = ? AND name = ?",
+      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), updated_at = ? WHERE session = ? AND name = ?',
     )
-    .run(note, input.status, input.status, input.reportPath ?? null, nowIso(ctx), session, name);
+    .run(note, input.status, input.reportPath ?? null, nowIso(ctx), session, name);
   return requireAgent(ctx, session, name);
+}
+
+// A review's findings wait in 👀 review for triage.
+export function statusWhenDone(kind: AgentKind, hasQuestions: boolean): AgentStatus {
+  if (hasQuestions) return 'answer';
+  return kind === 'implement' ? 'apply' : 'review';
 }
 
 export function finishAgent(
@@ -170,7 +262,7 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status: AgentStatus = input.hasQuestions ? 'answer' : 'review';
+  const status = statusWhenDone(agent.kind, input.hasQuestions);
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
@@ -182,14 +274,58 @@ export function finishAgent(
   return requireAgent(ctx, session, name);
 }
 
-export function dropAgent(ctx: Ctx, session: string, name: string, reason?: string): Agent {
+// Once the questions are answered, an analyze plan still waits for validation.
+export function statusAfterAnswers(kind: AgentKind): 'apply' | 'review' {
+  return kind === 'implement' ? 'apply' : 'review';
+}
+
+export function closeAgent(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  event: Omit<LogEventInput, 'agent'>,
+): Agent {
   requireAgent(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET status = 'closed', queue_order = NULL, updated_at = ? WHERE session = ? AND name = ?",
+      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, updated_at = ? WHERE session = ? AND name = ?",
     )
     .run(nowIso(ctx), session, name);
-  logEvent(ctx, session, { type: 'dropped', agent: name, note: reason });
+  logEvent(ctx, session, { ...event, agent: name });
+  return requireAgent(ctx, session, name);
+}
+
+export function dropAgent(ctx: Ctx, session: string, name: string, reason?: string): Agent {
+  return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
+}
+
+export interface PromoteAgentInput {
+  worktree?: string | undefined;
+  baseCommit?: string | undefined;
+}
+
+export function promoteAgent(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  input: PromoteAgentInput,
+): Agent {
+  const agent = requireAgent(ctx, session, name);
+  if (agent.kind !== 'analyze') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `Only an analyze agent is promoted; ${name} is ${agent.kind}`,
+    );
+  }
+  ctx.db
+    .prepare(
+      `UPDATE agents SET kind = 'implement', promoted_from = 'analyze', status = 'running',
+         pending_status = NULL, note = NULL, worktree = COALESCE(?, worktree),
+         base_commit = COALESCE(?, base_commit), updated_at = ?
+       WHERE session = ? AND name = ?`,
+    )
+    .run(input.worktree ?? null, input.baseCommit ?? null, nowIso(ctx), session, name);
+  logEvent(ctx, session, { type: 'promoted', agent: name, note: 'analyze to implement' });
   return requireAgent(ctx, session, name);
 }
 

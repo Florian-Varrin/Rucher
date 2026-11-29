@@ -29,6 +29,7 @@ import type {
   HostRender,
   HostPromptPayload,
   HostSessionEndPayload,
+  HostStopPayload,
   HostToolPayload,
   HostSessionPayload,
   HostSubagentPayload,
@@ -37,7 +38,7 @@ import type {
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 const TITLE_PATTERN = /"type":"custom-title","customTitle":("(?:[^"\\]|\\.)*")/g;
-const FORK_NAME_PATTERN = /You are fork `([^`]+)`/;
+const FORK_NAME_PATTERN = /You are (?:agent|fork) `([^`]+)`/;
 
 function payloadObject(json: string): Record<string, unknown> {
   const data = JSON.parse(json) as Record<string, unknown>;
@@ -239,6 +240,14 @@ export const claudeCode: Host = {
       session_title: text(data, 'session_title'),
     };
   },
+  parseStopPayload(json): HostStopPayload {
+    const data = payloadObject(json);
+    return {
+      session_id: data.session_id as string,
+      cwd: text(data, 'cwd'),
+      failed: data.hook_event_name === 'StopFailure',
+    };
+  },
   parsePromptPayload(json): HostPromptPayload {
     const data = payloadObject(json);
     return {
@@ -273,12 +282,19 @@ export const claudeCode: Host = {
     const data = payloadObject(json);
     const toolName = text(data, 'tool_name');
     const cwd = text(data, 'cwd');
+    const toolInput =
+      typeof data.tool_input === 'object' && data.tool_input !== null
+        ? (data.tool_input as Record<string, unknown>)
+        : {};
     return {
       session_id: data.session_id as string,
       cwd,
       tool_name: toolName,
       agent_id: text(data, 'agent_id'),
+      agent_type: text(data, 'agent_type'),
       path: touchedPath(toolName, data.tool_input, cwd),
+      file_path: text(toolInput, 'file_path') ?? text(toolInput, 'notebook_path'),
+      command: text(toolInput, 'command'),
     };
   },
   subagentInheritsContext(payload) {

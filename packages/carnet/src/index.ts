@@ -1,11 +1,19 @@
 export type {
   Agent,
+  AgentKind,
   FinishAgentInput,
   ListAgentsOptions,
   StartAgentInput,
   UpdateAgentInput,
 } from './agents.ts';
-export { PUBLISH_FALLBACK_MILLISECONDS, REPORTING_NOTE } from './agents.ts';
+export {
+  AGENT_KINDS,
+  DEFAULT_AGENT_KIND,
+  isAgentKind,
+  PUBLISH_FALLBACK_MILLISECONDS,
+  REPORTING_NOTE,
+  statusWhenDone,
+} from './agents.ts';
 export {
   Carnet,
   type CarnetOptions,
@@ -19,6 +27,7 @@ export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   archiveWorkspaceSessions,
   deleteWorkspaceNotes,
+  workspaceLastActive,
   workspaceSessionCounts,
   sessionWorkspaceName,
 } from './workspace-rows.ts';
@@ -57,7 +66,6 @@ export {
   definitionInstructions,
 } from './workspace/workspace.ts';
 export {
-  ambiguousWorkspaceContext,
   workspaceLabel,
   type WorkspaceOrigin,
   type WorkspaceResolution,
@@ -80,7 +88,7 @@ export {
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
-export { handleSessionEnd } from './hook/session-end.ts';
+export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
 export {
   type AppendPromptFile,
@@ -101,7 +109,13 @@ export {
 } from './prompt/prompt.ts';
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
-export { handleToolUse } from './hook/post-tool-use.ts';
+export {
+  guardSubagentCall,
+  handleToolStart,
+  handleToolUse,
+  WAITING_TOOL,
+} from './hook/post-tool-use.ts';
+export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
@@ -175,17 +189,25 @@ export {
   EMOJI,
   isAgentStatus,
   isUserActionStatus,
+  KIND_ABBREVIATIONS,
+  KIND_LEGEND,
   LEGEND,
+  MAIN_FAILED_EMOJI,
+  MAIN_WAITING_EMOJI,
   MAIN_WORKING_EMOJI,
   USER_ACTION_STATUSES,
   type UserActionStatus,
 } from './status/model.ts';
 export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
+  MAIN_FAILED_SUFFIX,
+  MAIN_HEADER,
+  MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderSections,
   renderStatus,
+  renderMainLine,
   renderTableLine,
   NOTES_FOLD_LINES,
   NOTES_HEADER,
@@ -196,8 +218,15 @@ export {
   SIMILAR_PREFIX,
   type RenderOptions,
 } from './status/render.ts';
-export { buildStatusView, formatClock, type StatusLine, type StatusView } from './status/view.ts';
+export {
+  buildStatusView,
+  formatClock,
+  type StatusLine,
+  type StatusView,
+  type StatusViewOptions,
+} from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
+export { type Turn, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

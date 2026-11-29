@@ -1,35 +1,31 @@
 import {
-  ambiguousWorkspaceContext,
   CarnetError,
   claudeCode,
+  GUARDED_TOOLS,
+  guardSubagentCall,
   handleSessionEnd,
   handleSessionStart,
+  handleStop,
+  handleToolStart,
   handleToolUse,
   handleUserPromptSubmit,
   type Host,
   openCarnet,
   SUBAGENT_RULES,
+  WAITING_TOOL,
 } from '@rucher/carnet';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Io } from '../io.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
 const host: Host = claudeCode;
 
-function runHook(io: Io, run: () => void, hookEventName?: string): number {
+function runHook(io: Io, run: () => void): number {
   try {
     run();
   } catch (error) {
     if (error instanceof CarnetError && error.code === 'NO_WORKSPACE') return 0;
-    if (error instanceof CarnetError && error.code === 'WORKSPACE_AMBIGUOUS') {
-      if (hookEventName) {
-        io.stderr(`rucher: ${error.message}\n`);
-        const additionalContext = ambiguousWorkspaceContext(error.message);
-        io.stdout(
-          `${JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } })}\n`,
-        );
-      }
-      return 0;
-    }
     io.stderr(`rucher hook: ${error instanceof Error ? error.message : String(error)}\n`);
   }
   return 0;
@@ -46,10 +42,10 @@ function withCarnet(
     sessionId: payload.session_id,
   });
   try {
-    // The plugin's hooks run in every Claude Code session: only workspace sessions and those
-    // launched by rucher are Rucher's.
+    // The plugin's hooks run in every Claude Code session: only workspace sessions are Rucher's,
+    // including known ones whose workspace definition is gone.
     const known = payload.session_id ? carnet.sessions.get(payload.session_id) : undefined;
-    if (!carnet.workspace && !io.env.RUCHER_SESSION_ID && !known) return;
+    if (!carnet.workspace && !known) return;
     use(carnet);
   } finally {
     carnet.close();
@@ -57,32 +53,28 @@ function withCarnet(
 }
 
 export function sessionStart(stdinText: string, io: Io): number {
-  return runHook(
-    io,
-    () => {
-      const payload = host.parseSessionPayload(stdinText);
-      withCarnet(payload, io, (carnet) => {
-        const { additionalContext, notices } = handleSessionStart(carnet, payload, {
-          host: host.id,
-          processId: host.processId(io.env),
-          RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
-          RUCHER_HOME: io.env.RUCHER_HOME,
-          RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
-          RUCHER_SESSION_KIND: io.env.RUCHER_SESSION_KIND,
-          RUCHER_SESSION_NAME: io.env.RUCHER_SESSION_NAME,
-          RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
-          RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
-          RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
-        });
-        for (const notice of notices) io.stderr(`${notice}\n`);
-        if (additionalContext) {
-          const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
-          io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
-        }
+  return runHook(io, () => {
+    const payload = host.parseSessionPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      const { additionalContext, notices } = handleSessionStart(carnet, payload, {
+        host: host.id,
+        processId: host.processId(io.env),
+        RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
+        RUCHER_HOME: io.env.RUCHER_HOME,
+        RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
+        RUCHER_SESSION_KIND: io.env.RUCHER_SESSION_KIND,
+        RUCHER_SESSION_NAME: io.env.RUCHER_SESSION_NAME,
+        RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
+        RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
+        RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
       });
-    },
-    'SessionStart',
-  );
+      for (const notice of notices) io.stderr(`${notice}\n`);
+      if (additionalContext) {
+        const hookSpecificOutput = { hookEventName: 'SessionStart', additionalContext };
+        io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+      }
+    });
+  });
 }
 
 export function subagentStart(stdinText: string, io: Io): number {
@@ -110,22 +102,18 @@ export function subagentStop(stdinText: string, io: Io): number {
 }
 
 export function userPromptSubmit(stdinText: string, io: Io): number {
-  return runHook(
-    io,
-    () => {
-      const payload = host.parsePromptPayload(stdinText);
-      withCarnet(payload, io, (carnet) => {
-        handleUserPromptSubmit(carnet, host, payload);
-      });
-    },
-    'UserPromptSubmit',
-  );
+  return runHook(io, () => {
+    const payload = host.parsePromptPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      handleUserPromptSubmit(carnet, host, payload);
+    });
+  });
 }
 
 export function postToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseToolPayload(stdinText);
-    if (payload.agent_id || !payload.path) return;
+    if (payload.agent_id) return;
     withCarnet(payload, io, (carnet) => {
       const additionalContext = handleToolUse(carnet, payload, {
         RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
@@ -143,6 +131,41 @@ export function sessionEnd(stdinText: string, io: Io): number {
     const payload = host.parseSessionEndPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleSessionEnd(carnet, payload);
+    });
+  });
+}
+
+// Claude Code keeps each user's temporary files, scratchpads included, under this folder.
+function scratchRoot(io: Io): string {
+  const uid = process.getuid?.() ?? 0;
+  return join(io.env.CLAUDE_CODE_TMPDIR ?? tmpdir(), `claude-${uid}`);
+}
+
+export function preToolUse(stdinText: string, io: Io): number {
+  return runHook(io, () => {
+    const payload = host.parseToolPayload(stdinText);
+    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(payload.tool_name ?? '');
+    // The main agent's writes are never guarded, so only its question opens the database.
+    if (!guarded && (payload.agent_id || payload.tool_name !== WAITING_TOOL)) return;
+    withCarnet(payload, io, (carnet) => {
+      if (!guarded) return handleToolStart(carnet, payload);
+      const reason = guardSubagentCall(carnet, payload, scratchRoot(io));
+      if (!reason) return;
+      const hookSpecificOutput = {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      };
+      io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+    });
+  });
+}
+
+export function stopHook(stdinText: string, io: Io): number {
+  return runHook(io, () => {
+    const payload = host.parseStopPayload(stdinText);
+    withCarnet(payload, io, (carnet) => {
+      handleStop(carnet, payload);
     });
   });
 }

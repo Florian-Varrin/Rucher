@@ -106,4 +106,4 @@ export const RULES_UPDATED_NOTICE =
   'rucher: rules updated, will apply after the next compaction or in a new session';
 
 export const SUBAGENT_RULES =
-  'Rucher rules for sub-agents: never commit, push or stash. When your task asks for a report, write it to the file it names. If your prompt names you as a Carnet agent, call agent_update at meaningful progress and agent_done as your last tool action, then reply with one line.';
+  'Rucher rules for sub-agents: never commit, push or stash. When your task asks for a report, write it to the file it names. If your prompt names you as a Carnet agent, follow the contract of its kind, call agent_update at meaningful progress and agent_done as your last tool action, then reply with one line.';

@@ -1,4 +1,5 @@
 import type { Carnet } from '../carnet.ts';
+import { guardToolCall, kindOfAgentType } from '../guard.ts';
 import { repoNameFor } from '../workspace/locate.ts';
 import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
@@ -10,13 +11,42 @@ export function handleToolUse(
   payload: HostToolPayload,
   env: HookEnv,
 ): string | undefined {
-  // session_repos tracks the main conversation; a subagent's context is not it.
+  // session_repos and the turn track the main conversation; a subagent's context is not it.
   if (payload.agent_id) return undefined;
+  carnet.turn.start(payload.session_id);
   const repo = repoNameFor(carnet.workspace, payload.path);
   if (!repo) return undefined;
   const session = carnet.sessions.ensure(payload.session_id, payload.cwd);
   return carnet.memory.forRepo(session, repo, {
     maxCharacters: memoryMaxCharacters(env.RUCHER_MEMORY_MAX_CHARACTERS),
     halfLifeDays: memoryHalfLife(env.RUCHER_MEMORY_HALF_LIFE_DAYS),
+  });
+}
+
+export const WAITING_TOOL = 'AskUserQuestion';
+
+// The turn is still running, but blocked on the human's answer.
+export function handleToolStart(carnet: Carnet, payload: HostToolPayload): void {
+  if (payload.agent_id || payload.tool_name !== WAITING_TOOL) return;
+  carnet.turn.wait(payload.session_id);
+}
+
+export function guardSubagentCall(
+  carnet: Carnet,
+  payload: HostToolPayload,
+  scratchRoot: string,
+): string | undefined {
+  if (!payload.agent_id || !payload.tool_name) return undefined;
+  const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
+  const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
+  if (!kind) return undefined;
+  return guardToolCall({
+    kind,
+    toolName: payload.tool_name,
+    filePath: payload.file_path,
+    command: payload.command,
+    cwd: payload.cwd,
+    worktree: agent?.worktree,
+    scratchRoot,
   });
 }

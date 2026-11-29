@@ -9,69 +9,91 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 
 - **Work can be parallel. Review stays sequential.** Forks work at the same time; the human handles their results one by one, in the order they choose.
 - **Nothing prints unless asked.** A fork that finishes is announced in one line. Its report waits in a file.
-- **The human keeps the hand.** Only the human launches forks, applies, tests and commits. Agents propose, they never push.
-- **Data, not rewritten text.** Agent statuses, the "On the table" line and the journal live in Carnet, written through tools. Nobody writes status files, nobody describes status updates in the chat. The human watches `rucher status --watch`.
+- **The human keeps the hand.** Only the human launches agents, triggers their final action, applies, tests and commits. Agents propose, they never push.
+- **Data, not rewritten text.** Agent statuses, the Main line and the journal live in Carnet, written through tools. Nobody writes status files, nobody describes status updates in the chat. The human watches `rucher status --watch`.
+
+## Agent kinds
+
+Every agent has a kind. The kind sets what it may do, the shape of its report and its final action.
+
+| Kind        | Role                                  | Writes code | Runs as                     | Final action |
+| ----------- | ------------------------------------- | ----------- | --------------------------- | ------------ |
+| `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject       |
+| `analyze`   | plans a task, asks its open questions | no          | fork                        | validate     |
+| `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply        |
+| `review`    | reviews an implement agent or main    | no          | cold, always                | triage       |
+
+- **Launch:** `/rucher:research`, `/rucher:analyze`, `/rucher:implement` and `/rucher:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
+- **Final action:** `/rucher:finish [agent] [--text]` runs it by kind; `/rucher:inject`, `/rucher:validate`, `/rucher:apply` and `/rucher:triage` are its shortcuts. Requests in words count too: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
+- **Never on your own.** The main agent runs a final action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
+- **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation: its prompt carries everything it needs. A fork does.
 
 ## Roles and tools
 
-| Who        | Calls                                  | When                                                                                   |
-| ---------- | -------------------------------------- | -------------------------------------------------------------------------------------- |
-| Main agent | `agent_start`                          | right before dispatching a fork                                                        |
-| Main agent | `agent_step`                           | at each step of a fork's work: answered, applying, applied, tested, committed, dropped |
-| Main agent | `table_set` / `table_clear`            | for work that is not a fork's: `main_working=true` while working itself                |
-| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover                                                  |
-| Main agent | `queue_reorder`                        | to change the handling order                                                           |
-| Main agent | `agent_list`                           | to recall where things stand                                                           |
-| Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                           |
-| Fork       | `agent_update` (`running`, short note) | at meaningful progress                                                                 |
-| Fork       | `agent_done`                           | as its last tool action, with the report path, then a one-line reply without results   |
-| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                    |
+| Who        | Calls                                  | When                                                                                                                              |
+| ---------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Main agent | `agent_start`                          | right before launching an agent, with its kind                                                                                    |
+| Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                          |
+| Main agent | final-action tools                     | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
+| Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
+| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover                                                                                             |
+| Main agent | `queue_reorder`                        | to change the handling order                                                                                                      |
+| Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
+| Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                      |
+| Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
+| Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
+| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                                                               |
 
-Update **before and after** each piece of work, never batched at the end of a turn. Notes and table text stay under 60 characters, without paths or backticks.
+Update **before and after** each piece of work, never batched at the end of a turn. The hooks show ⚙️ whenever the main agent works and ⏸ while it waits on an answer, so a forgotten `table_set` only loses the label. Notes and Main line text stay under 60 characters, without paths or backticks. When you start work of your own that the Main line doesn't name, `table_set` its text.
 
-## Dispatching a fork
+## Launching an agent
 
-A fork starts from the main agent's context, works alone, writes its report to a file, updates its status, then waits.
+An agent works alone, writes its report to a file, updates its status, then waits.
 
-- Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both, then launch the fork in a later message, so the agent exists before the fork starts.
-- Launch the fork with the agent name as the Agent tool `description`, and a prompt that starts with ``You are fork `<name>`.`` The hooks pair forks with Carnet agents by that name; start order is only a fallback, and it is unreliable when several forks start at once.
-- The fork's prompt states: its agent name, the exact base commit, where to write its report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action with `has_questions` set when the report asks the human something, followed by a one-line final message that carries no results (`<name> done, report written`), and that the report ends with a `## Learnings` section (see [Memory](#memory)). Until the fork has really stopped, the pane shows it as `⏳ running · reporting`.
-- Forks never commit, push or stash. A fork writes its report only to its scratchpad; the main agent copies it into the workspace.
-- Read-only analysis forks need no worktree.
-- Dev forks get their own git worktree only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
+- Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
+- Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are agent `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, and it is unreliable when several start at once.
+- The prompt states: the agent name, the exact base commit, the kind's contract, where to write the report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action, followed by a one-line final message that carries no results (`<name> done, report written`). Questions and review findings go through `agent_done`, never in the report: Carnet adds them to it. The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
+- Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.
+- Only implement agents get a git worktree, and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
 - Remove the worktree and its branch once the work is committed in the main repo.
 
-### Two phases for design work
+### Promoting an analyze
 
-Phase 1: the fork analyses, then writes numbered questions, each with a recommendation, and stops (`agent_done` with `has_questions=true`). The human answers. Phase 2: the fork implements after the answers.
+Design work starts as an analyze agent and becomes an implement agent once its plan is validated. The same agent keeps its name, its history and its context.
 
-## When a fork finishes
+1. When the human allows worktrees, create one at the analysis base commit.
+2. `agent_promote(name, worktree, base_commit)`: the agent becomes implement and ⏳ running, and its plan is kept beside its report.
+3. `SendMessage` to the fork: the answers, the worktree, the first step (reset, frozen install), the implement contract from `/rucher:implement`, and to adjust the plan to the answers before implementing.
 
-- The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the fork's final message carries results or when the human asks about something else. A report is presented only when the human asks for that fork's report; the reports of other forks stay held, also when several forks finish together.
-- `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>.md`, in the workspace's run directory, outside the repos, never committed. One file per fork; the human's answers are appended there once given.
-- When the human asks for a report, the main agent reads the fork file instead of keeping reports in context.
-- Once the human has answered, `agent_step answered`: the agent moves to `apply`, or pass `next` (`running` if the fork resumes, `review` if the human will read the result).
+## When an agent finishes
+
+- The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it, or through its final action; the reports of other agents stay held, also when several finish together.
+- `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
+- The agent then waits on its next action: research 👀 (inject), analyze ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
+- When the human asks for a report, the main agent reads the report file instead of keeping reports in context.
+- Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).
 
 ## Applying a fork
 
-1. `agent_step applying`. The human sees ⚙️ and knows it is not ready.
+1. `agent_step applying` (implement agents only). The Main line names the agent, and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet.
 2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
 4. Present: a short summary of what was done, how to test, the open questions with recommendations, and a one-line commit message.
-5. `agent_step applied` (agent and table line move to `test`), then `tested` (to `commit`) as the human advances.
-6. After the commit: `agent_step committed` with the sha closes the agent and clears its table line. Promote the report's `Learnings` with `note_add`, remove the worktree.
+5. `agent_step applied` (agent and Main line move to `test`), then `tested` (to `commit`) as the human advances.
+6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
 
-Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped fork is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
+Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
 
 ## Memory
 
 The workspace's notes outlive sessions: what was learned, decided or ruled out. Sessions get them in their context; `note_list` finds the rest.
 
-- **Forks never call `note_add`.** A fork's report ends with a `## Learnings` section: candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos of the workspace. Write `none` when there is nothing.
-- **The main agent records notes once per step, at its end**, never on the fly: the fork's `Learnings` when its work is applied or dropped, and what it learned itself. One claim per note, with its reason, under 200 characters, no backticks or markdown.
+- **Agents never call `note_add`.** A report ends with a `## Learnings` section: candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos of the workspace. Write `none` when there is nothing.
+- **The main agent records notes once per step, at its end**, never on the fly: an agent's `Learnings` when its work is applied, injected, closed or dropped, and what it learned itself. One claim per note, with its reason, under 200 characters, no backticks or markdown.
 - **Before trying an approach**, check the notes in context, and `note_list` with `query` when in doubt: a `dead_end` exists to stop the next session from hitting the same wall.
 - **`note_drop`** when a note proves wrong or outdated, with the reason; add the corrected note first and pass it as `replaced_by`.
-- **`note_cite`**, for forks and the main agent alike, only when a note changed what you did, with what it changed (`avoided the Workers migration, #14`). Never for a plain read.
+- **`note_cite`**, for agents and the main agent alike, only when a note changed what you did, with what it changed (`avoided the Workers migration, #14`). Never for a plain read.
 
 ```text
 ## Learnings
@@ -82,26 +104,26 @@ decision auth stays in a cookie session: partner SSO requires cookies
 
 ## Status reference
 
-| Status     | Emoji | Who acts | Meaning                               |
-| ---------- | ----- | -------- | ------------------------------------- |
-| running    | ⏳    | fork     | working in the background             |
-| discussing | 💬    | human    | under discussion                      |
-| answer     | ❓    | human    | questions waiting in the report       |
-| review     | 👀    | human    | result ready to read                  |
-| apply      | 📥    | human    | ready to apply                        |
-| test       | 🧪    | human    | applied, to test                      |
-| commit     | ✅    | human    | tested, to commit                     |
-| branch     | 🌿    | human    | needs a branch decision               |
-| closed     | —     | —        | finished, hidden, kept in the journal |
+| Status     | Emoji | Who acts | Meaning                                    |
+| ---------- | ----- | -------- | ------------------------------------------ |
+| running    | ⏳    | agent    | working in the background                  |
+| discussing | 💬    | human    | under discussion                           |
+| answer     | ❓    | human    | questions waiting                          |
+| review     | 👀    | human    | to inject, to validate, findings to triage |
+| apply      | 📥    | human    | ready to apply                             |
+| test       | 🧪    | human    | applied, to test                           |
+| commit     | ✅    | human    | tested, to commit                          |
+| branch     | 🌿    | human    | needs a branch decision                    |
+| closed     | —     | —        | finished, hidden, kept in the journal      |
 
-`⚙️` is not an agent status: it marks the "On the table" line while the main agent itself is working.
+The kind is shown next to each agent: `rs` research, `an` analyze, `im` implement, `rv` review, with its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on you" is ordered answer first, then review, then the rest, oldest first inside each bucket. `queue_reorder` overrides it: named agents come first in the given order.
+"Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, commit, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the "On the table" line, the numbered "Waiting on you" list, the running forks, the legend.
-- `rucher log` for the journal: started, finished, answered, applied, tested, committed, dropped, with report links and commit shas.
+- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list with each agent's kind and next action, the running agents, the legends.
+- `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, triaged, dropped, with report links and commit shas.
 - Nothing about status in the chat.
 
 <!-- skill:skip start -->
@@ -115,7 +137,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 ## Where the rules live
 
 - **System prompt:** a session started with `rucher` gets the core rules below appended to its system prompt. Forks inherit it; named sub-agents (`Explore`, `general-purpose`, your own agents) get the sub-agent rules from the `SubagentStart` hook instead.
-- **Skill:** the full workflow above is the plugin's `rucher` skill. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`.
+- **Skills:** the full workflow above is the plugin's `rucher` skill. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
 - **Server instructions:** the Carnet MCP server tells every session which tool to use when; no workflow rules there. A session started without `rucher` gets the core rules from the `SessionStart` hook instead.
 
 `~/.config/rucher/prompt.md` replaces the core rules, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.
@@ -125,15 +147,15 @@ decision auth stays in a cookie session: partner SSO requires cookies
 <!-- prompt:core start -->
 
 - Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
-- The human keeps the hand: only the human launches forks, applies, tests and commits. Agents propose, they never push.
-- Status lives in Carnet: agent statuses, the "On the table" line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
-- When a fork finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that fork's report, even when answering about something else.
-- Forks never commit, push, stash or record notes. A fork writes its report to a file, ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
-- To dispatch, apply or review forks, load the rucher skill: it holds the full workflow.
+- The human keeps the hand: only the human launches agents, triggers their final action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its final action, even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
 
 <!-- prompt:core end -->
 
 ## Workspaces on disk
 
-A workspace has a definition and a run directory. The definition, `~/.config/rucher/workspaces/<name>/`, is what you edit: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions). The run directory, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions: copies of the instructions, the generated `.claude/settings.json` with the repos as `additionalDirectories`, and the fork reports in `reports/`. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`. The repos stay at their own paths. `rucher ws create <name> --repos <paths>` creates a workspace, `rucher ws add <path>` extends it, `rucher new` starts its sessions in the run directory from anywhere, and every command takes `--ws <name>` or finds the workspace from the run directory or repo you are in.
+A workspace has a definition and a run directory. The definition, `~/.config/rucher/workspaces/<name>/`, is what you edit: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions). The run directory, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions: copies of the instructions, the generated `.claude/settings.json` with the repos as `additionalDirectories`, and the fork reports in `reports/`. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`. The repos stay at their own paths. `rucher ws create <name> --repos <paths>` creates a workspace, `rucher ws add <path>` extends it, `rucher new` starts its sessions in the run directory from anywhere, and every command takes `--ws <name>`, finds the workspace from the run directory, or asks you to pick one.
 <!-- skill:skip end -->

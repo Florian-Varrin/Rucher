@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import type { CarnetError } from '../src/index.ts';
+import type { AgentKind, CarnetError } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function codeOf(fn: () => unknown): string | undefined {
@@ -54,12 +54,47 @@ test('start, update, finish and drop follow the lifecycle and log events', () =>
   ]);
 });
 
-test('finish without questions goes to review', () => {
+test('finish picks the next status from the kind', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'dto', task: 'dto' });
+  carnet.agents.start(SESSION, { name: 'build', task: 'b', kind: 'implement' });
+  carnet.agents.update(SESSION, 'build', { status: 'apply' });
+  const finish = (kind: AgentKind | undefined, hasQuestions: boolean) => {
+    const name = `${kind ?? 'default'}-${hasQuestions}`;
+    const target = kind === 'review' ? 'build' : undefined;
+    carnet.agents.start(SESSION, { name, task: name, kind, target });
+    return carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions }).status;
+  };
+  expect(finish('research', false)).toBe('review');
+  expect(finish('analyze', false)).toBe('review');
+  expect(finish('analyze', true)).toBe('answer');
+  expect(finish('implement', false)).toBe('apply');
+  expect(finish('implement', true)).toBe('answer');
+  expect(finish('review', false)).toBe('review');
+  expect(finish(undefined, false)).toBe('review');
+});
+
+test('an agent records its kind, analyze by default, and only a review takes a target', () => {
+  const { carnet } = withSession();
   expect(
-    carnet.agents.finish(SESSION, 'dto', { reportPath: 'r.md', hasQuestions: false }).status,
-  ).toBe('review');
+    carnet.agents.start(SESSION, { name: 'look', task: 'look', kind: 'research' }),
+  ).toMatchObject({ kind: 'research', promotedFrom: null, target: null });
+  expect(carnet.agents.start(SESSION, { name: 'plan', task: 'plan' }).kind).toBe('analyze');
+  expect(
+    carnet.agents.start(SESSION, {
+      name: 'check',
+      task: 'c',
+      kind: 'review',
+      target: 'main:HEAD~2..',
+    }),
+  ).toMatchObject({ kind: 'review', target: 'main:HEAD~2..' });
+  expect(
+    codeOf(() => carnet.agents.start(SESSION, { name: 'r2', task: 'c', kind: 'review' })),
+  ).toBe('INVALID_TARGET');
+  expect(
+    codeOf(() =>
+      carnet.agents.start(SESSION, { name: 'i2', task: 'c', kind: 'implement', target: 'x' }),
+    ),
+  ).toBe('INVALID_TARGET');
 });
 
 test('an open name cannot be reused, a closed one can', () => {

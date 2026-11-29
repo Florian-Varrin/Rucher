@@ -12,15 +12,11 @@ function inTransaction<T>(db: DatabaseSync, run: () => T): T {
   }
 }
 
-// undefined: no such session; null: a session without a workspace.
-export function sessionWorkspaceName(
-  db: DatabaseSync,
-  sessionId: string,
-): string | null | undefined {
+export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): string | undefined {
   const row = db.prepare('SELECT workspace FROM sessions WHERE id = ?').get(sessionId) as
-    | { workspace: string | null }
+    | { workspace: string }
     | undefined;
-  return row ? row.workspace : undefined;
+  return row?.workspace;
 }
 
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
@@ -48,8 +44,15 @@ export function workspaceSessionCounts(db: DatabaseSync): Map<string, number> {
   const rows = db
     .prepare(
       `SELECT workspace, COUNT(*) AS count FROM sessions
-       WHERE workspace IS NOT NULL AND status != 'archived' GROUP BY workspace`,
+       WHERE status != 'archived' GROUP BY workspace`,
     )
     .all() as { workspace: string; count: number }[];
   return new Map(rows.map((row) => [row.workspace, Number(row.count)]));
+}
+
+export function workspaceLastActive(db: DatabaseSync): Map<string, string> {
+  const rows = db
+    .prepare('SELECT workspace, MAX(last_active_at) AS at FROM sessions GROUP BY workspace')
+    .all() as { workspace: string; at: string }[];
+  return new Map(rows.map((row) => [row.workspace, row.at]));
 }

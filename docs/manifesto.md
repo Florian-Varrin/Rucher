@@ -48,7 +48,7 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | **Multi-agent workflow** | The rules of the game: two-phase forks, parallel work and sequential review, reports in files, applying a fork, worktrees | [docs](workflow.md) + the plugin's `rucher` skill         |
 | **Workspaces**           | One workspace per set of related repos (a product's api, web and infra): repo map, shared instructions, directory access  | definition in `~/.config/rucher` + rendered run directory |
-| **Carnet**               | The shared state: agent statuses, "On the table", sessions, journal                                                       | library + SQLite database + MCP server for the agents     |
+| **Carnet**               | The shared state: agent statuses, the Main line, sessions, journal                                                        | library + SQLite database + MCP server for the agents     |
 | **CLI `rucher`**         | The human entry point: `status`, `log`, `sessions`, `resume`, and later the TUI                                           | CLI built on Carnet                                       |
 | **Sessions**             | A small set of named, resumable sessions; the others temporary                                                            | registry in Carnet + `SessionStart` hook                  |
 | **Journal**              | What was done, decided, committed; enough to rebuild a session                                                            | events table + markdown export                            |
@@ -63,7 +63,7 @@ _Carnet_ is French for notebook.
 
 **One fork, one task, one report.** Each sub-agent starts from the main agent's context, works alone, writes its report and its questions to a file, updates its status, then waits.
 
-**Two phases for design work.** Phase 1: analysis and numbered questions, each with a recommendation. The user answers. Phase 2: implementation.
+**Analyze, then implement.** An analyze agent plans the task and asks its numbered questions, each with a recommendation. The user answers and validates the plan, and the same agent is promoted to implement it.
 
 **Parallel in writing, sequential in integration.** Forks work in their worktree. Integration happens one step at a time in the main repo: apply, test, re-read, commit.
 

@@ -9,7 +9,7 @@ export type SessionStatus = 'running' | 'idle' | 'archived';
 
 export interface Session {
   id: string;
-  workspace: string | null;
+  workspace: string;
   name: string | null;
   purpose: string | null;
   kind: SessionKind;
@@ -29,7 +29,7 @@ export interface Session {
 
 interface SessionRow {
   id: string;
-  workspace: string | null;
+  workspace: string;
   name: string | null;
   purpose: string | null;
   kind: SessionKind;
@@ -101,6 +101,11 @@ function toSession(row: SessionRow): Session {
   };
 }
 
+function workspaceOf(ctx: Ctx): string {
+  if (ctx.workspace !== null) return ctx.workspace;
+  throw new CarnetError('NO_WORKSPACE', 'A session belongs to a workspace: there is none here');
+}
+
 export function getSession(ctx: Ctx, id: string): Session | undefined {
   const row = ctx.db.prepare(`SELECT ${COLUMNS} FROM sessions WHERE id = ?`).get(id) as
     | SessionRow
@@ -127,7 +132,7 @@ export function ensureSession(
     .prepare(
       'INSERT INTO sessions (id, workspace, cwd, repo, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .run(id, ctx.workspace, cwd ?? null, workspace ? repoNameFor(workspace, cwd) : null, at, at);
+    .run(id, workspaceOf(ctx), cwd ?? null, workspace ? repoNameFor(workspace, cwd) : null, at, at);
   return requireSession(ctx, id);
 }
 
@@ -152,7 +157,7 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
       )
       .run(
         input.id,
-        ctx.workspace,
+        workspaceOf(ctx),
         input.name ?? null,
         input.kind,
         input.cwd,
@@ -239,7 +244,17 @@ export function upsertFromHook(
            last_active_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(payload.session_id, ctx.workspace, payload.cwd ?? null, repo, host, hostPid, at, at, at);
+      .run(
+        payload.session_id,
+        workspaceOf(ctx),
+        payload.cwd ?? null,
+        repo,
+        host,
+        hostPid,
+        at,
+        at,
+        at,
+      );
   } else {
     ctx.db
       .prepare(
@@ -286,7 +301,7 @@ export function nameSession(ctx: Ctx, id: string, name: string, purpose?: string
 }
 
 export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Session[] {
-  const conditions: string[] = ['workspace IS ?'];
+  const conditions: string[] = ['workspace = ?'];
   if (!options.includeTemp) conditions.push("kind != 'temp'");
   if (!options.includeArchived) conditions.push("status != 'archived'");
   const rows = ctx.db
@@ -314,7 +329,7 @@ export function dropSession(ctx: Ctx, id: string): Session {
 export function defaultSession(ctx: Ctx): Session | undefined {
   const row = ctx.db
     .prepare(
-      `SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND status != 'archived'
+      `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND status != 'archived'
        ORDER BY last_active_at DESC LIMIT 1`,
     )
     .get(ctx.workspace) as SessionRow | undefined;
@@ -323,7 +338,7 @@ export function defaultSession(ctx: Ctx): Session | undefined {
 
 export function sessionByName(ctx: Ctx, name: string): Session | undefined {
   const row = ctx.db
-    .prepare(`SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND name = ?`)
+    .prepare(`SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND name = ?`)
     .get(ctx.workspace, name) as SessionRow | undefined;
   return row && toSession(row);
 }
@@ -343,7 +358,7 @@ export function findSession(ctx: Ctx, reference: string): Session {
   if (isIdPrefix && reference.length >= MINIMUM_ID_PREFIX) {
     const rows = ctx.db
       .prepare(
-        `SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND id LIKE ?
+        `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND id LIKE ?
          ORDER BY last_active_at DESC`,
       )
       .all(ctx.workspace, `${reference.toLowerCase()}%`) as unknown as SessionRow[];
@@ -462,7 +477,7 @@ export function staleTempSessions(ctx: Ctx, olderThanMilliseconds: number): Sess
   const rows = ctx.db
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
-       WHERE workspace IS ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
+       WHERE workspace = ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
        ORDER BY last_active_at ASC`,
     )
     .all(ctx.workspace, before) as unknown as SessionRow[];

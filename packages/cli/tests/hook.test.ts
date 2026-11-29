@@ -31,9 +31,9 @@ function workspace() {
   return { root, api, env };
 }
 
-test('records the session of a workspace with pid and repo', () => {
+test('records the session of the launcher workspace with pid and repo', () => {
   const { root, api, env } = workspace();
-  const io = makeIo({ env });
+  const io = makeIo({ env: { ...env, RUCHER_WS: 'shop' } });
   const payload = JSON.stringify({
     session_id: SESSION,
     cwd: join(api, 'src'),
@@ -59,14 +59,15 @@ test('outside any workspace it stays silent and succeeds', () => {
   expect(io.errors).toEqual([]);
 });
 
-test('a session launched by rucher outside any workspace is recorded without a workspace', () => {
+test('a session outside any workspace is not recorded, even when launched by rucher', () => {
   const env = { RUCHER_HOME: tempDirectory('home-'), RUCHER_SESSION_ID: SESSION };
   const io = makeIo({ env });
   const payload = JSON.stringify({ session_id: SESSION, cwd: tempDirectory('noworkspace-') });
   expect(sessionStart(payload, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
   const carnet = openCarnet({ env, sessionId: SESSION });
-  expect(carnet.workspace).toBeNull();
-  expect(carnet.sessions.get(SESSION)?.workspace).toBeNull();
+  expect(carnet.sessions.get(SESSION)).toBeUndefined();
   carnet.close();
 });
 
@@ -80,12 +81,12 @@ test('malformed input never fails the hook', () => {
 });
 
 test('on resume it prints the session state as additional context', () => {
-  const { api, env } = workspace();
-  const startup = JSON.stringify({ session_id: SESSION, cwd: api, source: 'startup' });
+  const { root, env } = workspace();
+  const startup = JSON.stringify({ session_id: SESSION, cwd: root, source: 'startup' });
   sessionStart(startup, makeIo({ env }));
   const io = makeIo({ env });
   expect(
-    sessionStart(JSON.stringify({ session_id: SESSION, cwd: api, source: 'resume' }), io),
+    sessionStart(JSON.stringify({ session_id: SESSION, cwd: root, source: 'resume' }), io),
   ).toBe(0);
   const output = JSON.parse(io.output.join('')) as {
     hookSpecificOutput: { hookEventName: string; additionalContext: string };
@@ -254,24 +255,15 @@ function twoWorkspacesSharingApi() {
   return { api, shop, blog, env };
 }
 
-test('a repo shared by two workspaces records nothing and warns in context and on stderr', () => {
+test('a repo of a workspace never picks it: the hooks record nothing and stay silent', () => {
   const { api, shop, blog, env } = twoWorkspacesSharingApi();
   const io = makeIo({ env });
-  const start = JSON.stringify({ session_id: SESSION, cwd: api, source: 'compact' });
+  const start = JSON.stringify({ session_id: SESSION, cwd: api, source: 'startup' });
   expect(sessionStart(start, io)).toBe(0);
-  expect(io.errors).toHaveLength(1);
-  expect(io.errors[0]).toMatch(
-    /several workspaces \(shop, blog\)|several workspaces \(blog, shop\)/,
-  );
-  const output = JSON.parse(io.output.join('')) as {
-    hookSpecificOutput: { hookEventName: string; additionalContext: string };
-  };
-  expect(output.hookSpecificOutput.hookEventName).toBe('SessionStart');
-  expect(output.hookSpecificOutput.additionalContext).toMatch(/Carnet records nothing/);
-  const prompt = makeIo({ env });
   const submit = JSON.stringify({ session_id: SESSION, cwd: api, prompt: 'go' });
-  expect(userPromptSubmit(submit, prompt)).toBe(0);
-  expect(prompt.output.join('')).toMatch(/"hookEventName":"UserPromptSubmit"/);
+  expect(userPromptSubmit(submit, io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
   for (const root of [shop, blog]) {
     const carnet = openCarnet({ cwd: root, env });
     expect(carnet.sessions.get(SESSION)).toBeUndefined();
@@ -279,12 +271,11 @@ test('a repo shared by two workspaces records nothing and warns in context and o
   }
 });
 
-test('the workspace named by the launcher wins over a shared repo', () => {
+test('the workspace named by the launcher records a session started in its repo', () => {
   const { api, blog, env } = twoWorkspacesSharingApi();
   const pinned = makeIo({ env: { ...env, RUCHER_WS: 'blog' } });
   const start = JSON.stringify({ session_id: SESSION, cwd: api, source: 'startup' });
   expect(sessionStart(start, pinned)).toBe(0);
-  expect(pinned.errors.join('')).not.toMatch(/several workspaces/);
   const inBlog = openCarnet({ cwd: blog, env });
   expect(inBlog.sessions.get(SESSION)).toBeDefined();
   inBlog.close();

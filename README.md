@@ -19,7 +19,7 @@ Early (0.x), used daily by its author. Commands, APIs and the database schema ma
 | ------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------ |
 | Workflow     | Rules for multi-agent work: two-phase forks, parallel work, sequential review, reports in files | [docs/workflow.md](docs/workflow.md) |
 | Workspaces   | One workspace per set of related repos: repo map, shared instructions, directory access         | done                                 |
-| Carnet       | Shared state: agent statuses, "On the table", sessions, journal. Library + SQLite + MCP server  | [reference](docs/reference.md)       |
+| Carnet       | Shared state: agent statuses, the Main line, sessions, journal. Library + SQLite + MCP server   | [reference](docs/reference.md)       |
 | CLI `rucher` | Human entry point: `status`, `log`, `sessions`, `resume`                                        | [reference](docs/reference.md)       |
 | Sessions     | Named, resumable sessions; temporary ones purged                                                | [docs/sessions.md](docs/sessions.md) |
 | Memory       | Notes the workspace learned, decided or ruled out, shared by its sessions                       | [docs/memory.md](docs/memory.md)     |
@@ -73,7 +73,7 @@ rucher sessions merge <from> <into>    # join a session split by a resume
 rucher sessions move <session> --to <workspace>  # move a session to its right workspace
 ```
 
-Run `rucher` from anywhere: `--ws <name>` picks the workspace, otherwise the run directory or the repo you are in does (longest path; a repo shared by several workspaces needs `--ws`). `rucher new` and `rucher tmp` start Claude Code in the run directory, so the workspace's instructions load and every repo is reachable; a session keeps its workspace and its launch directory, whatever it does with `cd`.
+Run `rucher` from anywhere: `--ws <name>` picks the workspace, otherwise `RUCHER_WS` or the run directory you are in does; anywhere else, `rucher` asks you to pick one in a terminal, and fails asking for `--ws` without one. A repo never picks the workspace. `rucher new` and `rucher tmp` start Claude Code in the run directory, so the workspace's instructions load and every repo is reachable; a session keeps its workspace and its launch directory, whatever it does with `cd`.
 
 Naming, watching, resuming and dropping sessions: [docs/sessions.md](docs/sessions.md).
 

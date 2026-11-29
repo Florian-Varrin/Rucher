@@ -1,0 +1,36 @@
+---
+name: review
+description: 'Launch a Rucher review agent: a cold agent that reviews an implement agent or the main repo. Use only when the human asks for a review.'
+argument-hint: '<agent | main[:<range>]>'
+---
+
+<!-- Generated from docs/kinds/review.md by pnpm run build. Do not edit. -->
+
+# Launch a review agent
+
+Reviews a diff and reports on the code: bugs, gaps against the task or the plan, risks, quality. Changes nothing. Always cold, so its view doesn't share the author's reasoning.
+
+Arguments: $ARGUMENTS
+
+`/rucher:review <agent | main[:<range>]>`
+
+1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
+2. `review_context(target)` gathers the task, the plan and its answers, the report, the worktree and the base commit.
+3. Pick the name `<target>-rv` (`main-rv` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review` and `target`.
+4. In a later message, launch this plugin's `review` agent with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the `review_context` text, the contract below and the report path `<scratchpad>/<name>.md`. It does not see the conversation: the context is all it knows.
+
+Never launch a review on your own after an implement agent finishes: only the human does.
+
+## Contract to put in the prompt
+
+You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with `git -C <worktree> diff <base>` for an agent, or `git diff` / `git diff <range>` in the main repo. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+
+Report sections, in this order:
+
+- `## Verdict`: one line, `OK`, `OK with remarks` or `Needs rework`.
+- `## Not verified`: what you could not judge (tests not run, external services).
+- `## Learnings`: candidate notes, or `none`.
+
+Findings go through `agent_done` only, never in the report: Carnet adds them to it, blocking first. Each finding has a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, and a proposed `fix`.
+
+End with `agent_done` (your name, the report path, `findings`) as your last tool action, then reply with one line: `<name> done, report written`.

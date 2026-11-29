@@ -1,0 +1,277 @@
+import { copyFileSync, existsSync } from 'node:fs';
+import {
+  type Agent,
+  FINAL_ACTIONS,
+  type FinalAction,
+  mainTargetRange,
+  type PromoteAgentInput,
+  statusAfterAnswers,
+} from './agents.ts';
+import type { Carnet } from './carnet.ts';
+import { CarnetError } from './errors.ts';
+import {
+  type DecisionInput,
+  type FindingInput,
+  formatFinding,
+  renderFindings,
+} from './findings.ts';
+import {
+  type AnswerInput,
+  type Question,
+  type QuestionInput,
+  renderQuestions,
+} from './questions.ts';
+import { appendToReport, extractSection, hasSection, planPath, readReport } from './report.ts';
+import { EMOJI } from './status/model.ts';
+
+export function finalAction(agent: Pick<Agent, 'kind'>): FinalAction {
+  return FINAL_ACTIONS[agent.kind];
+}
+
+export interface FinishWithItemsInput {
+  reportPath: string;
+  hasQuestions?: boolean | undefined;
+  questions?: readonly QuestionInput[] | undefined;
+  findings?: readonly FindingInput[] | undefined;
+}
+
+// Structured questions and findings are the only copy the fork writes; the report gets them from here.
+export function finishWithItems(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: FinishWithItemsInput,
+): Agent {
+  const agent = requireAgent(carnet, session, name);
+  if (input.findings?.length && agent.kind !== 'review') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `Only a review agent reports findings; ${name} is ${agent.kind}`,
+    );
+  }
+  const report = readReport(input.reportPath);
+  if (input.questions?.length) {
+    const open = carnet.questions
+      .add(session, name, input.questions)
+      .filter((question) => question.answer === null);
+    if (report !== undefined && !hasSection(report, ['questions'])) {
+      appendToReport(input.reportPath, renderQuestions(open));
+    }
+  }
+  if (input.findings?.length) {
+    const findings = carnet.findings.replace(session, name, input.findings);
+    if (report !== undefined && !hasSection(report, ['findings'])) {
+      appendToReport(input.reportPath, renderFindings(findings));
+    }
+  }
+  const openQuestions = carnet.questions.list(session, name, true).length;
+  return carnet.agents.finish(session, name, {
+    reportPath: input.reportPath,
+    hasQuestions: openQuestions > 0 || input.hasQuestions === true,
+  });
+}
+
+function requireAgent(carnet: Carnet, session: string, name: string): Agent {
+  const agent = carnet.agents.get(session, name);
+  if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+  return agent;
+}
+
+function formatQuestion(question: Question): string {
+  const lines = [`${question.n}/${question.total} ${question.text}`];
+  if (question.context) lines.push(`  context: ${question.context}`);
+  lines.push(`  recommended: ${question.recommendation}`);
+  if (question.alternatives.length) {
+    lines.push(`  alternatives: ${question.alternatives.join(' | ')}`);
+  }
+  return lines.join('\n');
+}
+
+export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+  requireAgent(carnet, session, name);
+  const open = carnet.questions.list(session, name, true);
+  if (!open.length) return `${name}: no open questions`;
+  const total = open[0]?.total ?? open.length;
+  return [`${name}: ${open.length} of ${total} open`, ...open.map(formatQuestion)].join('\n');
+}
+
+function today(carnet: Carnet): string {
+  return carnet.now().toISOString().slice(0, 10);
+}
+
+export function answerQuestionsText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  answers: readonly AnswerInput[],
+): string {
+  const agent = requireAgent(carnet, session, name);
+  const questions = carnet.questions.answer(session, name, answers);
+  const lines = [...answers]
+    .sort((a, b) => a.n - b.n)
+    .map((answer) => `${answer.n}. ${answer.answer.trim()}`);
+  appendToReport(agent.reportPath, `## Answers (${today(carnet)})\n\n${lines.join('\n')}`);
+  const open = questions.filter((question) => question.answer === null).length;
+  if (open) return `answered ${answers.length} · ${open} of ${questions.length} open`;
+  const next = statusAfterAnswers(agent.kind);
+  const note = agent.kind === 'analyze' ? 'plan to validate' : undefined;
+  carnet.events.log(session, { type: 'answered', agent: name, note });
+  carnet.agents.update(session, name, { status: next, note });
+  const detail = note ? `, ${note}` : '';
+  return `all ${questions.length} answered · ${EMOJI[next]} ${name} ${next}${detail}`;
+}
+
+const FOR_MAIN = ['for the main', 'pour le main'];
+const PLAN = ['plan'];
+
+export interface InjectInput {
+  full?: boolean | undefined;
+  section?: string | undefined;
+}
+
+export function injectReport(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: InjectInput,
+): string {
+  const agent = requireAgent(carnet, session, name);
+  const report = readReport(agent.reportPath);
+  if (report === undefined) {
+    throw new CarnetError('REPORT_MISSING', `${name} has no report to inject yet`);
+  }
+  const names = input.section
+    ? [input.section]
+    : agent.kind === 'analyze' || agent.promotedFrom === 'analyze'
+      ? PLAN
+      : FOR_MAIN;
+  const text = input.full ? report.trim() : extractSection(report, names);
+  if (text === undefined) {
+    throw new CarnetError(
+      'SECTION_NOT_FOUND',
+      `No "## ${names[0]}" section in ${name}'s report; pass section or full`,
+    );
+  }
+  const lineCount = text.split('\n').length;
+  const note = `${input.full ? 'full report' : names[0]}, ${lineCount} lines`;
+  if (agent.kind === 'research' && agent.status !== 'closed') {
+    carnet.agents.close(session, name, {
+      type: 'injected',
+      note,
+      link: agent.reportPath ?? undefined,
+    });
+  } else {
+    carnet.events.log(session, { type: 'injected', agent: name, note });
+  }
+  return `${name} injected (${lineCount} lines)\n${text}`;
+}
+
+export function promoteText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: PromoteAgentInput,
+): string {
+  const current = requireAgent(carnet, session, name);
+  const agent = carnet.agents.promote(session, name, input);
+  const lines = [`${EMOJI.running} ${name} promoted to implement`];
+  if (current.reportPath && existsSync(current.reportPath)) {
+    const plan = planPath(current.reportPath);
+    copyFileSync(current.reportPath, plan);
+    lines.push(`plan kept: ${plan}`);
+  }
+  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  return lines.join('\n');
+}
+
+export function reviewContext(carnet: Carnet, session: string, target: string): string {
+  const range = mainTargetRange(target);
+  if (range !== undefined) {
+    return range
+      ? `target main, commits ${range}`
+      : 'target main, the uncommitted changes of the main repo';
+  }
+  const agent = requireAgent(carnet, session, target);
+  if (agent.kind !== 'implement') {
+    throw new CarnetError('INVALID_TARGET', `${target} is ${agent.kind}, not implement`);
+  }
+  const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
+  const lines = [`target ${target} (implement${from}, ${agent.status})`];
+  if (agent.task) lines.push(`task: ${agent.task}`);
+  if (agent.reportPath) lines.push(`report: ${agent.reportPath}`);
+  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  if (agent.reportPath && existsSync(planPath(agent.reportPath))) {
+    lines.push(`plan: ${planPath(agent.reportPath)}`);
+  }
+  const answered = carnet.questions.list(session, target).filter((question) => question.answer);
+  if (answered.length) {
+    lines.push('answers:');
+    for (const question of answered) {
+      lines.push(`  ${question.n}. ${question.text} → ${question.answer}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function findingsText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  pendingOnly: boolean,
+): string {
+  const agent = requireAgent(carnet, session, name);
+  const findings = carnet.findings.list(session, name, pendingOnly);
+  const all = carnet.findings.list(session, name);
+  if (!findings.length) return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
+  const pending = all.filter((finding) => finding.decision === null).length;
+  const target = agent.target ? ` · target ${agent.target}` : '';
+  const header = `${name}: ${pending} of ${all.length} pending${target}`;
+  return [
+    header,
+    ...findings.map((finding) => {
+      const decided = finding.decision ? ` → ${finding.decision}` : '';
+      return `${formatFinding(finding)}${decided}`;
+    }),
+  ].join('\n');
+}
+
+export function decideText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  decisions: readonly DecisionInput[],
+): string {
+  const agent = requireAgent(carnet, session, name);
+  if (agent.kind !== 'review') {
+    throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, not review`);
+  }
+  if (
+    decisions.some((item) => item.decision === 'sent') &&
+    agent.target &&
+    mainTargetRange(agent.target) !== undefined
+  ) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
+    );
+  }
+  const findings = carnet.findings.decide(session, name, decisions);
+  const pending = findings.filter((finding) => finding.decision === null).length;
+  if (pending) return `decided ${decisions.length} · ${pending} of ${findings.length} pending`;
+  const count = (decision: string) =>
+    findings.filter((finding) => finding.decision === decision).length;
+  const note = `${count('sent')} sent, ${count('fixed')} fixed, ${count('ignored')} ignored`;
+  carnet.agents.close(session, name, {
+    type: 'triaged',
+    note,
+    link: agent.reportPath ?? undefined,
+  });
+  const lines = [`${name} triaged: ${note}, closed`];
+  const sent = findings.filter((finding) => finding.decision === 'sent');
+  if (sent.length && agent.target) {
+    lines.push(`send to ${agent.target}:`, ...sent.map(formatFinding));
+  }
+  return lines.join('\n');
+}

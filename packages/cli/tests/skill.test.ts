@@ -11,6 +11,7 @@ test('the skill leaves out the human-only sections', () => {
   expect(skill).toMatch(/^---\nname: rucher\ndescription: /);
   expect(skill).not.toContain('skill:skip');
   expect(skill).not.toContain('## Workspaces on disk');
-  expect(skill).toContain('## Dispatching a fork');
+  expect(skill).toContain('## Launching an agent');
+  expect(skill).toContain('## Agent kinds');
   expect(skill).toContain('<run directory>/reports/<name>.md');
 });

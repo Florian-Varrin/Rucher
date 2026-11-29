@@ -44,12 +44,13 @@
         ]
       }
     ],
-    "SessionEnd": [
+    "PreToolUse": [
       {
+        "matcher": "AskUserQuestion|Edit|Write|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "rucher hook session-end",
+            "command": "rucher hook pre-tool-use",
             "timeout": 10
           }
         ]
@@ -57,11 +58,44 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Read|Edit|Write|Grep|Glob|Bash",
+        "matcher": "Read|Edit|Write|Grep|Glob|Bash|AskUserQuestion",
         "hooks": [
           {
             "type": "command",
             "command": "rucher hook post-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rucher hook stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rucher hook stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rucher hook session-end",
             "timeout": 10
           }
         ]
