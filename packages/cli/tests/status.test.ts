@@ -28,12 +28,12 @@ test('renders the default session as plain text without color', () => {
     '  ⚙️ Step 1 — applying (main working)',
     '',
     'Waiting on you',
-    '  1. ❓ an dto  validate · questions',
+    '  1. ❓ [an] dto  validate · questions',
     '',
     'Running',
-    '  ⏳ an banner',
+    '  ⏳ [an] banner',
     '',
-    'rs research · an analyze · im implement · rv review',
+    '[rs] research · [an] analyze · [im] implement · [rv] review',
     '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
   ]);
 });
@@ -43,6 +43,19 @@ test('colors headers and the main working line when color is on', () => {
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
   expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
   expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
+});
+
+test('dims the kind tag so the agent name stands out', () => {
+  const { carnet } = seeded();
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('  ⏳ \x1b[2m[an]\x1b[22m banner');
+  expect(text).toContain('  1. ❓ \x1b[2m[an]\x1b[22m dto');
+});
+
+test('leaves a kind tag cut by truncation plain', () => {
+  const { carnet } = seeded();
+  const text = renderStatusView(carnet, makeIo({ color: true, columns: 6 }), {});
+  expect(text).not.toContain('\x1b[2m[a');
 });
 
 test('colors a failed turn red', () => {
@@ -64,7 +77,9 @@ test('truncates lines to the terminal width', () => {
 test('--session accepts a name and rejects unknown refs with the known names', () => {
   const { carnet } = seeded();
   carnet.sessions.name(SESSION, 'banner-work');
-  expect(renderStatusView(carnet, makeIo(), { session: 'banner-work' })).toContain('⏳ an banner');
+  expect(renderStatusView(carnet, makeIo(), { session: 'banner-work' })).toContain(
+    '⏳ [an] banner',
+  );
   try {
     renderStatusView(carnet, makeIo(), { session: 'nope' });
     expect.unreachable();
@@ -196,7 +211,7 @@ test('--kind keeps only the agents of that kind, also with --all', () => {
   const { carnet } = seeded();
   carnet.agents.start(SESSION, { name: 'scout', task: 't', kind: 'research' });
   const text = renderStatusView(carnet, makeIo(), { kind: 'research' });
-  expect(text).toContain('⏳ rs scout');
+  expect(text).toContain('⏳ [rs] scout');
   expect(text).not.toContain('banner');
   expect(text).not.toContain('dto');
   expect(renderStatusView(carnet, makeIo(), { all: true, kind: 'research' })).not.toContain(

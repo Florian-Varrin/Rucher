@@ -114,11 +114,9 @@ export function answerQuestionsText(
   const open = questions.filter((question) => question.answer === null).length;
   if (open) return `answered ${answers.length} · ${open} of ${questions.length} open`;
   const next = statusAfterAnswers(agent.kind);
-  const note = agent.kind === 'analyze' ? 'plan to validate' : undefined;
-  carnet.events.log(session, { type: 'answered', agent: name, note });
-  carnet.agents.update(session, name, { status: next, note });
-  const detail = note ? `, ${note}` : '';
-  return `all ${questions.length} answered · ${EMOJI[next]} ${name} ${next}${detail}`;
+  carnet.events.log(session, { type: 'answered', agent: name });
+  carnet.agents.update(session, name, { status: next, note: null });
+  return `all ${questions.length} answered · ${EMOJI[next]} ${name} ${next}`;
 }
 
 const FOR_MAIN = ['for the main', 'pour le main'];

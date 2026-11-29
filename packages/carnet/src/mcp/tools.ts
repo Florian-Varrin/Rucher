@@ -250,7 +250,7 @@ const agentQuestions = defineTool({
 const agentAnswer = defineTool({
   name: 'agent_answer',
   description:
-    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: an analyze to 👀 review (plan to validate), an implement to 📥 apply.",
+    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: an analyze to 👀 review with its plan to validate, an implement to 📥 apply.",
   schema: z.object({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),

@@ -3,6 +3,7 @@ import {
   type Carnet,
   workspaceLabel,
   KIND_LEGEND,
+  KIND_TAG_PATTERN,
   LEGEND,
   MAIN_HEADER,
   NOTES_HEADER,
@@ -26,6 +27,8 @@ export interface StatusOptions {
 
 const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on you', 'Running', NOTES_HEADER]);
 
+const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
+
 function truncate(line: string, columns: number): string {
   const chars = Array.from(line);
   return chars.length > columns ? `${chars.slice(0, Math.max(columns - 1, 1)).join('')}…` : line;
@@ -48,6 +51,8 @@ function colorizeLine(line: string, io: Io): string {
     const end = start + marker[1].length;
     return `${cut.slice(0, start)}${colors.yellow(cut.slice(start, end))}${cut.slice(end)}`;
   }
+  // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
+  if (AGENT_LINE.test(cut)) return cut.replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
   return cut;
 }
 

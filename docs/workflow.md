@@ -114,7 +114,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | test       | 🧪    | human    | applied, to test and commit                |
 | closed     | —     | —        | finished, hidden, kept in the journal      |
 
-The kind is shown next to each agent: `rs` research, `an` analyze, `im` implement, `rv` review, with its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
+The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` analyze, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
 "Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
 
