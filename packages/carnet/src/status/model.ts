@@ -37,7 +37,14 @@ export const KIND_ABBREVIATIONS = {
   review: 'rv',
 } as const;
 
-export const KIND_LEGEND = 'rs research · an analyze · im implement · rv review';
+// Brackets keep the kind apart from the agent's name even where there is no colour.
+export function kindTag(kind: keyof typeof KIND_ABBREVIATIONS): string {
+  return `[${KIND_ABBREVIATIONS[kind]}]`;
+}
+
+export const KIND_TAG_PATTERN = /\[(?:rs|an|im|rv)\]/;
+
+export const KIND_LEGEND = '[rs] research · [an] analyze · [im] implement · [rv] review';
 
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);

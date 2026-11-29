@@ -35,15 +35,15 @@ test('each line shows the kind and, while it waits, the next action with its det
   expect(renderSections(carnet.status.view(session))).toBe(
     [
       'Waiting on you',
-      '  1. ❓ an cache       validate · 2 questions',
-      '  2. 👀 an login       validate · plan',
-      '  3. 👀 rv webhook-rv  triage · 2 findings (1 blocking) → main',
-      '  4. 👀 rs auth        inject',
-      '  5. 📥 im webhook     apply',
+      '  1. ❓ [an] cache       validate · 2 questions',
+      '  2. 👀 [an] login       validate · plan',
+      '  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → main',
+      '  4. 👀 [rs] auth        inject',
+      '  5. 📥 [im] webhook     apply',
       '',
       'Running',
-      '  ⏳ im billing',
-      '  ⏳ im sso      promoted from analyze',
+      '  ⏳ [im] billing',
+      '  ⏳ [im] sso      promoted from analyze',
     ].join('\n'),
   );
 });

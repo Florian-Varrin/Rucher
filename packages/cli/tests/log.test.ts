@@ -62,8 +62,11 @@ test('lines carry the agent kind, and --kind filters by it', () => {
   const io = makeIo();
   logOnce(carnet, io, { count: 20 });
   expect(io.output.join('')).toMatch(
-    /started {4}rs  scout  Look\n.*started {4}im  banner  Add banner\n$/,
+    /started {4}\[rs\]  scout  Look\n.*started {4}\[im\]  banner  Add banner\n$/,
   );
+  const colored = makeIo({ color: true });
+  logOnce(carnet, colored, { count: 20 });
+  expect(colored.output.join('')).toContain('\x1b[2m[rs]\x1b[22m  scout');
   const filtered = makeIo();
   logOnce(carnet, filtered, { count: 20, kind: 'implement' });
   expect(filtered.output.join('')).not.toContain('scout');

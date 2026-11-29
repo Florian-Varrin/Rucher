@@ -191,6 +191,8 @@ export {
   isUserActionStatus,
   KIND_ABBREVIATIONS,
   KIND_LEGEND,
+  KIND_TAG_PATTERN,
+  kindTag,
   LEGEND,
   MAIN_FAILED_EMOJI,
   MAIN_WAITING_EMOJI,

@@ -3,7 +3,7 @@ import {
   type Carnet,
   type CarnetEvent,
   formatClock,
-  KIND_ABBREVIATIONS,
+  kindTag,
   workspaceLabel,
   type Session,
 } from '@rucher/carnet';
@@ -34,7 +34,7 @@ export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = 
       const parts = [
         colors.dim(formatClock(new Date(event.at))),
         colors.bold(event.type.padEnd(9)),
-        kind ? KIND_ABBREVIATIONS[kind] : '',
+        kind ? colors.dim(kindTag(kind)) : '',
         event.agent ?? '',
         event.link ?? event.note ?? '',
         event.commit ? colors.cyan(event.commit.slice(0, 7)) : '',

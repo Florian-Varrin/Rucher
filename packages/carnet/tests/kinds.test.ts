@@ -94,10 +94,10 @@ test('analyze: questions go to Carnet and the report, then answers move it to pl
         ],
       })
     ).text,
-  ).toBe('all 3 answered · 👀 cache review, plan to validate');
+  ).toBe('all 3 answered · 👀 cache review');
   expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
     status: 'review',
-    note: 'plan to validate',
+    note: null,
   });
   expect(readFileSync(destination('cache'), 'utf8')).toMatch(
     /## Answers \(\d{4}-\d{2}-\d{2}\)\n\n2\. 10 min\n3\. no\n$/,

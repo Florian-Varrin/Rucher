@@ -3,8 +3,8 @@ import type { TableItem } from '../table.ts';
 import type { Turn } from '../turn.ts';
 import {
   EMOJI,
-  KIND_ABBREVIATIONS,
   KIND_LEGEND,
+  kindTag,
   LEGEND,
   MAIN_FAILED_EMOJI,
   MAIN_WAITING_EMOJI,
@@ -34,7 +34,7 @@ export function renderMainLine(item: TableItem | null, turn: Turn | null): strin
 }
 
 export function renderAgentLine(line: StatusLine, nameWidth = 0): string {
-  const head = `${line.emoji} ${KIND_ABBREVIATIONS[line.kind]} ${line.name}`;
+  const head = `${line.emoji} ${kindTag(line.kind)} ${line.name}`;
   const action = line.action
     ? ` ${' '.repeat(Math.max(nameWidth - line.name.length, 0))} ${line.action}`
     : '';
