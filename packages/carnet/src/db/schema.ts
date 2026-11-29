@@ -371,6 +371,7 @@ CREATE TABLE agents_new (
     CHECK (kind IN ('research', 'analyze', 'implement', 'review')),
   promoted_from TEXT CHECK (promoted_from IN ('research', 'analyze', 'implement', 'review')),
   target TEXT,
+  blocked_on TEXT,
   PRIMARY KEY (session, name)
 );
 INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,

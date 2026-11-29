@@ -2,6 +2,7 @@ import {
   type AgentKind,
   type Carnet,
   workspaceLabel,
+  BLOCKED_HEADER,
   KIND_LEGEND,
   KIND_TAG_PATTERN,
   LEGEND,
@@ -26,7 +27,13 @@ export interface StatusOptions {
   interaction?: WatchState | undefined;
 }
 
-const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on you', 'Running', NOTES_HEADER]);
+const SECTION_HEADERS = new Set([
+  MAIN_HEADER,
+  'Waiting on you',
+  BLOCKED_HEADER,
+  'Running',
+  NOTES_HEADER,
+]);
 
 const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
 

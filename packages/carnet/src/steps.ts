@@ -48,7 +48,11 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
         );
       }
       carnet.table.set(session, { text: `${name} applying` });
-      carnet.agents.update(session, name, { status: agent.status, note: note ?? null });
+      carnet.agents.update(session, name, {
+        status: agent.status,
+        note: note ?? null,
+        blockedOn: null,
+      });
       const reviews = carnet.agents
         .list(session)
         .filter((other) => other.kind === 'review' && other.target === name);
@@ -75,7 +79,8 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
           ? statusAfterAnswers(agent.kind)
           : (DEFAULT_NEXT[step] as OpenAgentStatus));
       carnet.events.log(session, { type: step, agent: name, note });
-      carnet.agents.update(session, name, { status: next, note: note ?? null });
+      // A step means the human is handling the agent, so it no longer waits on another one.
+      carnet.agents.update(session, name, { status: next, note: note ?? null, blockedOn: null });
       if (next === 'running') clearTableOf(carnet, session, name);
       else if (step !== 'answered') {
         // Tested is optional and keeps the agent on test: only the commit is left.

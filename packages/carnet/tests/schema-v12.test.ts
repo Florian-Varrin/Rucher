@@ -65,6 +65,7 @@ test('v12 refuses the removed statuses', () => {
 test('v12 adds an empty plugin version to existing sessions', () => {
   const db = v11Database();
   migrate(db);
+  expect(db.prepare('SELECT blocked_on FROM agents LIMIT 1').get()).toEqual({ blocked_on: null });
   expect(db.prepare('SELECT plugin_version FROM sessions').get()).toEqual({
     plugin_version: null,
   });

@@ -14,6 +14,7 @@ import type { StatusLine, StatusView } from './view.ts';
 
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
+export const BLOCKED_HEADER = 'Waiting on agents';
 export const MAIN_WAITING_SUFFIX = '(waiting on you)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
@@ -109,6 +110,11 @@ export function renderSections(view: StatusView, options: RenderOptions = {}): s
   view.waiting.forEach((line, index) => {
     out.push(`  ${index + 1}. ${renderAgentLine(line, waitingWidth)}`);
   });
+  if (view.blocked.length > 0) {
+    out.push('', BLOCKED_HEADER);
+    const blockedWidth = nameWidth(view.blocked);
+    for (const line of view.blocked) out.push(`  ${renderAgentLine(line, blockedWidth)}`);
+  }
   out.push('', 'Running');
   if (view.running.length === 0) out.push('  nothing');
   const runningWidth = nameWidth(view.running);

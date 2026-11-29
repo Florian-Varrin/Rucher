@@ -100,12 +100,19 @@ const agentStart = defineTool({
 const agentUpdate = defineTool({
   name: 'agent_update',
   description:
-    "Set an agent's status and note. Forks: status running at progress. Main agent: only for moves agent_step does not cover.",
+    "Set an agent's status and note. Forks: status running at progress. Main agent: only for moves agent_step does not cover, and blocked_on when an agent waits on another agent (never 💬 discussing for that).",
   schema: z.object({
     name: agentName,
     status: z.enum(OPEN_AGENT_STATUSES).describe('Next action: running means the fork is working'),
     note: z.string().optional().describe('Under 60 characters, no paths, no backticks'),
     report_path: z.string().optional().describe('New absolute path of the report, when it moved'),
+    blocked_on: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Open agent of this session it waits on: it leaves Waiting on you until that agent closes. null clears it',
+      ),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -113,12 +120,13 @@ const agentUpdate = defineTool({
       status: args.status,
       note: args.note,
       reportPath: args.report_path,
+      blockedOn: args.blocked_on,
     });
     const text = renderAgentLine({
       name: agent.name,
       kind: agent.kind,
       status: agent.status,
-      action: null,
+      action: agent.blockedOn ? `→ ${agent.blockedOn}` : null,
       emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
       note: agent.note,
     });
@@ -229,9 +237,10 @@ const agentList = defineTool({
       const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
       const action = agent.status === 'running' ? '' : ` → ${finalAction(agent)}`;
       const target = agent.target ? ` on ${agent.target}` : '';
+      const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
       const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
-      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${action}${note}${report}`;
+      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}`;
     });
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },

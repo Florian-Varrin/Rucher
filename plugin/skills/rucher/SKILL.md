@@ -39,7 +39,7 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 | Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                          |
 | Main agent | final-action tools                     | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
 | Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
-| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover                                                                                             |
+| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
 | Main agent | `queue_reorder`                        | to change the handling order                                                                                                      |
 | Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
 | Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                      |
@@ -122,6 +122,6 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list with each agent's kind and next action, the running agents, the legends.
+- `rucher status --watch` in a side pane: the Main line, the numbered "Waiting on you" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on you" once that agent closes), the running agents, the legends.
 - `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, triaged, dropped, with report links and commit shas.
 - Nothing about status in the chat.
