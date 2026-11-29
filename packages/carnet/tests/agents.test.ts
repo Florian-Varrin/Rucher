@@ -56,6 +56,8 @@ test('start, update, finish and drop follow the lifecycle and log events', () =>
 
 test('finish picks the next status from the kind', () => {
   const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'build', task: 'b', kind: 'implement' });
+  carnet.agents.update(SESSION, 'build', { status: 'apply' });
   const finish = (kind: AgentKind | undefined, hasQuestions: boolean) => {
     const name = `${kind ?? 'default'}-${hasQuestions}`;
     const target = kind === 'review' ? 'build' : undefined;

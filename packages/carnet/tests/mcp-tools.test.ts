@@ -75,7 +75,7 @@ test('main and fork lifecycle through the protocol', async () => {
     report_path: '/repo/forks/banner.md',
   });
   const list = await call('agent_list');
-  expect(list.text).toBe('❓ banner [answer] (report: /repo/forks/banner.md)');
+  expect(list.text).toBe('❓ banner analyze [answer] → validate (report: /repo/forks/banner.md)');
 
   expect((await call('agent_drop', { name: 'banner', reason: 'merged' })).text).toBe(
     'banner closed',
@@ -191,10 +191,15 @@ test('agent_done copies the report to the workspace destination', async () => {
 test('agent_start records the kind, analyze when omitted, and a review target', async () => {
   await call('agent_start', { name: 'look', task: 't', kind: 'research' });
   await call('agent_start', { name: 'plain', task: 't' });
-  await call('agent_start', { name: 'rv', task: 't', kind: 'review', target: 'look' });
+  await call('agent_start', { name: 'built', task: 't', kind: 'implement' });
+  carnet.agents.update(SESSION, 'built', { status: 'apply' });
+  await call('agent_start', { name: 'rv', task: 't', kind: 'review', target: 'built' });
   expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
   expect(carnet.agents.get(SESSION, 'plain')?.kind).toBe('analyze');
-  expect(carnet.agents.get(SESSION, 'rv')?.target).toBe('look');
+  expect(carnet.agents.get(SESSION, 'rv')?.target).toBe('built');
+  expect(
+    (await call('agent_start', { name: 'r3', task: 't', kind: 'review', target: 'look' })).text,
+  ).toContain('INVALID_TARGET');
   expect((await call('agent_start', { name: 'odd', task: 't', kind: 'other' })).isError).toBe(true);
   expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
 });
@@ -209,7 +214,7 @@ test('table_set keeps main_working when omitted, and a status clears it', async 
 });
 
 test('agent_step walks a fork from answers to commit in one call per step', async () => {
-  await call('agent_start', { name: 'cart', task: 't' });
+  await call('agent_start', { name: 'cart', task: 't', kind: 'implement' });
   await call('agent_done', { name: 'cart', report_path: 'cart.md', has_questions: true });
   expect((await call('agent_step', { name: 'cart', step: 'answered', note: 'yes' })).text).toBe(
     'logged answered · 📥 cart apply',

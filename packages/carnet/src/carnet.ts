@@ -2,12 +2,15 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  closeAgent,
   dropAgent,
   finishAgent,
   type FinishAgentInput,
   getAgent,
   listAgents,
   type ListAgentsOptions,
+  promoteAgent,
+  type PromoteAgentInput,
   reorderQueue,
   startAgent,
   type StartAgentInput,
@@ -18,6 +21,20 @@ import type { Ctx } from './context.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
 import { databasePath } from './paths.ts';
 import { logEvent, type LogEventInput, readEvents } from './events.ts';
+import {
+  type DecisionInput,
+  decideFindings,
+  type FindingInput,
+  listFindings,
+  replaceFindings,
+} from './findings.ts';
+import {
+  type AnswerInput,
+  addQuestions,
+  answerQuestions,
+  listQuestions,
+  type QuestionInput,
+} from './questions.ts';
 import {
   type Workspace,
   type WorkspaceResolution,
@@ -103,6 +120,10 @@ export class Carnet {
     this.ctx = { db, now: options.now ?? (() => new Date()), workspace: workspace?.name ?? null };
   }
 
+  now(): Date {
+    return this.ctx.now();
+  }
+
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
@@ -151,12 +172,34 @@ export class Carnet {
       finishAgent(this.ctx, session, name, input),
     drop: (session: string, name: string, reason?: string) =>
       dropAgent(this.ctx, session, name, reason),
+    close: (session: string, name: string, event: Omit<LogEventInput, 'agent'>) =>
+      closeAgent(this.ctx, session, name, event),
+    promote: (session: string, name: string, input: PromoteAgentInput) =>
+      promoteAgent(this.ctx, session, name, input),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
     pairSubagent: (session: string, hostAgentId: string) =>
       pairSubagent(this.ctx, session, hostAgentId),
     stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>
       stopSubagent(this.ctx, session, hostAgentId, names),
+  };
+
+  readonly questions = {
+    list: (session: string, agent: string, openOnly?: boolean) =>
+      listQuestions(this.ctx, session, agent, openOnly),
+    add: (session: string, agent: string, inputs: readonly QuestionInput[]) =>
+      addQuestions(this.ctx, session, agent, inputs),
+    answer: (session: string, agent: string, answers: readonly AnswerInput[]) =>
+      answerQuestions(this.ctx, session, agent, answers),
+  };
+
+  readonly findings = {
+    list: (session: string, agent: string, pendingOnly?: boolean) =>
+      listFindings(this.ctx, session, agent, pendingOnly),
+    replace: (session: string, agent: string, inputs: readonly FindingInput[]) =>
+      replaceFindings(this.ctx, session, agent, inputs),
+    decide: (session: string, agent: string, decisions: readonly DecisionInput[]) =>
+      decideFindings(this.ctx, session, agent, decisions),
   };
 
   readonly table = {

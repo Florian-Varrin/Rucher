@@ -1,3 +1,4 @@
+import { statusAfterAnswers } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
 import { EMOJI, OPEN_AGENT_STATUSES } from './status/model.ts';
@@ -23,7 +24,6 @@ export interface StepAgentInput {
 }
 
 const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
-  answered: 'apply',
   applied: 'test',
   tested: 'commit',
 };
@@ -39,13 +39,27 @@ function clearTableOf(carnet: Carnet, session: string, name: string): void {
 
 export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput): string {
   const { name, step, commit, note } = input;
-  if (!carnet.agents.get(session, name)) {
+  const agent = carnet.agents.get(session, name);
+  if (!agent) {
     throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
   }
   switch (step) {
-    case 'applying':
+    case 'applying': {
+      if (agent.kind !== 'implement') {
+        throw new CarnetError(
+          'INVALID_KIND',
+          `${name} is ${agent.kind}: only an implement agent is applied`,
+        );
+      }
       carnet.table.set(session, { text: `${name} applying`, mainWorking: true });
-      return `⚙️ ${name} applying`;
+      const reviews = carnet.agents
+        .list(session)
+        .filter((other) => other.kind === 'review' && other.target === name);
+      const warning = reviews.length
+        ? `\nwarning: review ${reviews.map((review) => review.name).join(', ')} not triaged yet`
+        : '';
+      return `⚙️ ${name} applying${warning}`;
+    }
     case 'committed': {
       if (!commit) throw new CarnetError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
@@ -58,7 +72,11 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
       clearTableOf(carnet, session, name);
       return `${name} dropped, closed`;
     default: {
-      const next = input.next ?? (DEFAULT_NEXT[step] as OpenAgentStatus);
+      const next =
+        input.next ??
+        (step === 'answered'
+          ? statusAfterAnswers(agent.kind)
+          : (DEFAULT_NEXT[step] as OpenAgentStatus));
       carnet.events.log(session, { type: step, agent: name, note });
       carnet.agents.update(session, name, { status: next });
       if (next === 'running') clearTableOf(carnet, session, name);

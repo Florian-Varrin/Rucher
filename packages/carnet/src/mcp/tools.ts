@@ -4,11 +4,29 @@ import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { AGENT_KINDS } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
+import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
+import {
+  answerQuestionsText,
+  decideText,
+  finalAction,
+  findingsText,
+  finishWithItems,
+  injectReport,
+  openQuestionsText,
+  promoteText,
+  reviewContext,
+} from '../kinds.ts';
+import { MAX_ALTERNATIVES } from '../questions.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
 import { hostById } from '../hosts/host.ts';
 import { memoryHalfLife, type Note, NOTE_KINDS } from '../notes.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
-import { EMOJI, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '../status/model.ts';
+import {
+  type AgentStatus,
+  EMOJI,
+  OPEN_AGENT_STATUSES,
+  USER_ACTION_STATUSES,
+} from '../status/model.ts';
 import { renderAgentLine, renderTableLine } from '../status/render.ts';
 import { AGENT_STEPS, stepAgent } from '../steps.ts';
 
@@ -115,24 +133,61 @@ function copyReport(carnet: Carnet, name: string, reportFile: string): string {
   return destination;
 }
 
+const questionInput = z.object({
+  text: z.string().min(1),
+  context: z.string().optional().describe('One short line'),
+  recommendation: z.string().min(1),
+  alternatives: z
+    .array(z.string().min(1))
+    .max(MAX_ALTERNATIVES)
+    .optional()
+    .describe(`At most ${MAX_ALTERNATIVES}; list more in the text`),
+});
+
+const findingInput = z.object({
+  severity: z.enum(FINDING_SEVERITIES),
+  location: z.string().optional().describe('file:line'),
+  text: z.string().min(1),
+  fix: z.string().optional().describe('Proposed fix, short'),
+});
+
+const DONE_WORDS: Partial<Record<AgentStatus, string>> = {
+  answer: 'needs answers',
+  review: 'ready for review',
+  apply: 'ready to apply',
+};
+
+function doneOutcome(name: string, status: AgentStatus): string {
+  if (status === 'closed') return `${name} closed`;
+  return `${EMOJI[status]} ${name} ${DONE_WORDS[status] ?? status}`;
+}
+
 const agentDone = defineTool({
   name: 'agent_done',
   description:
-    'Forks call this as their LAST tool action, then reply with one line that carries no results. Copies the report to the workspace report destination and marks the agent ❓ answer (has_questions) or 👀 review once the fork stops.',
+    'Forks call this as their LAST tool action, then reply with one line that carries no results. Copies the report to the workspace report destination. Pass questions (and findings for a review) here only, never in the report: Carnet writes them into it. The agent then waits on ❓ answer when questions are open, else 📥 apply (implement) or 👀 review.',
   schema: z.object({
     name: agentName,
     report_path: z.string().min(1).describe('Absolute path of the markdown report'),
-    has_questions: z.boolean().describe('true when the report asks the human something'),
+    questions: z
+      .array(questionInput)
+      .optional()
+      .describe('Choices left to the human, each with a recommendation'),
+    findings: z.array(findingInput).optional().describe('Review agents only'),
+    has_questions: z
+      .boolean()
+      .optional()
+      .describe('Only when the report asks something outside questions'),
     session,
   }),
   run: (carnet, sessionId, args) => {
-    const agent = carnet.agents.finish(sessionId, args.name, {
+    const agent = finishWithItems(carnet, sessionId, args.name, {
       reportPath: copyReport(carnet, args.name, args.report_path),
+      questions: args.questions,
+      findings: args.findings,
       hasQuestions: args.has_questions,
     });
-    const outcome = args.has_questions
-      ? `${EMOJI.answer} ${agent.name} needs answers`
-      : `${EMOJI.review} ${agent.name} ready for review`;
+    const outcome = doneOutcome(agent.name, agent.pendingStatus ?? agent.status);
     const text =
       agent.status === 'running'
         ? `${outcome} once you stop; reply now with one line that carries no results`
@@ -158,18 +213,130 @@ const agentDrop = defineTool({
 
 const agentList = defineTool({
   name: 'agent_list',
-  description: 'List the open agents of the session with status, note, task and report path.',
-  schema: z.object({ session }),
-  run: (carnet, sessionId) => {
-    const agents = carnet.agents.list(sessionId);
+  description:
+    'List the open agents of the session: kind, status, final action, note, task and report path.',
+  schema: z.object({
+    kind: z.enum(AGENT_KINDS).optional().describe('Only agents of this kind'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => {
+    const agents = carnet.agents
+      .list(sessionId)
+      .filter((agent) => !args.kind || agent.kind === args.kind);
     const lines = agents.map((agent) => {
       const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
+      const action = agent.status === 'running' ? '' : ` → ${finalAction(agent)}`;
+      const target = agent.target ? ` on ${agent.target}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
       const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
-      return `${emoji} ${agent.name} [${agent.status}]${note}${report}`;
+      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${action}${note}${report}`;
     });
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
+});
+
+const agentQuestions = defineTool({
+  name: 'agent_questions',
+  description:
+    "Main agent only. An agent's open questions, numbered n/total, each with its recommendation and alternatives. Ask them one at a time unless the human wants them as text.",
+  schema: z.object({ name: agentName, session }),
+  run: (carnet, sessionId, args) => ({
+    text: openQuestionsText(carnet, sessionId, args.name),
+  }),
+});
+
+const agentAnswer = defineTool({
+  name: 'agent_answer',
+  description:
+    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: an analyze to 👀 review (plan to validate), an implement to 📥 apply.",
+  schema: z.object({
+    name: agentName,
+    answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: answerQuestionsText(carnet, sessionId, args.name, args.answers),
+  }),
+});
+
+const agentInject = defineTool({
+  name: 'agent_inject',
+  description:
+    "Main agent only, when the human asks. Returns a report section for your context: 'For the main' by default, the plan for an analyze or promoted agent. Logs injected; closes a research agent. Works on closed agents.",
+  schema: z.object({
+    name: agentName,
+    section: z.string().optional().describe('Heading to extract instead of the default'),
+    full: z.boolean().optional().describe('The whole report, only when the human asks'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: injectReport(carnet, sessionId, args.name, { section: args.section, full: args.full }),
+  }),
+});
+
+const agentPromote = defineTool({
+  name: 'agent_promote',
+  description:
+    'Main agent only, when the human validates a plan. Turns an analyze agent into implement (same agent, running) and keeps its plan next to the report. Create the worktree first and pass it, then resume the fork with the answers.',
+  schema: z.object({
+    name: agentName,
+    worktree: z.string().optional().describe('Worktree created for the implementation'),
+    base_commit: z.string().optional().describe('Commit the worktree starts from'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: promoteText(carnet, sessionId, args.name, {
+      worktree: args.worktree,
+      baseCommit: args.base_commit,
+    }),
+  }),
+});
+
+const reviewContextTool = defineTool({
+  name: 'review_context',
+  description:
+    'Main agent only, before launching a review. What the reviewer needs about its target: task, report, worktree, base, plan and answers, or the main repo range.',
+  schema: z.object({
+    target: z.string().min(1).describe('Implement agent name, or main[:<range>]'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({ text: reviewContext(carnet, sessionId, args.target) }),
+});
+
+const reviewFindings = defineTool({
+  name: 'review_findings',
+  description:
+    "Main agent only. A review's findings, blocking first, numbered n/total. Pending ones only by default.",
+  schema: z.object({
+    name: agentName,
+    all: z.boolean().optional().describe('Also the findings already decided'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: findingsText(carnet, sessionId, args.name, args.all !== true),
+  }),
+});
+
+const reviewDecide = defineTool({
+  name: 'review_decide',
+  description:
+    "Main agent only. Record the human's decision on findings, one or several at once: sent (back to the implement agent), fixed (in main), ignored (reason required). With the last one, logs triaged, closes the review and lists the findings to send to the target.",
+  schema: z.object({
+    name: agentName,
+    decisions: z
+      .array(
+        z.object({
+          n: z.number().int().min(1),
+          decision: z.enum(FINDING_DECISIONS),
+          reason: z.string().optional(),
+        }),
+      )
+      .min(1),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: decideText(carnet, sessionId, args.name, args.decisions),
+  }),
 });
 
 const queueReorder = defineTool({
@@ -219,7 +386,7 @@ const tableSet = defineTool({
 const agentStep = defineTool({
   name: 'agent_step',
   description:
-    "Main agent only. One call per step of a fork's work: logs the event, moves the agent to the next human action and keeps the 'On the table' line in sync. answered → apply, applying → ⚙️ table line, applied → test, tested → commit, committed (commit required) → closed, dropped (note = reason) → closed.",
+    "Main agent only. One call per step of a fork's work: logs the event, moves the agent to the next human action and keeps the 'On the table' line in sync. answered → apply (implement) or review, applying → ⚙️ table line (implement only), applied → test, tested → commit, committed (commit required) → closed, dropped (note = reason) → closed.",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
@@ -468,6 +635,13 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentDrop,
   agentStep,
   agentList,
+  agentQuestions,
+  agentAnswer,
+  agentInject,
+  agentPromote,
+  reviewContextTool,
+  reviewFindings,
+  reviewDecide,
   queueReorder,
   tableSet,
   tableClear,
