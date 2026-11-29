@@ -1,5 +1,18 @@
 # @rucher/cli
 
+## 0.2.0-beta.7
+
+### Minor Changes
+
+- 47b4637: Give every agent a kind (research, analyze, implement, review) with its own contract, report and final action: launch skills `/rucher:research`, `analyze`, `implement` and `review`, final actions through `/rucher:finish` or its shortcuts `inject`, `validate`, `apply` and `triage`, cold `research` and `review` agents, new tools for questions, answers, inject, promote and review findings, and a PreToolUse guard that denies what a kind forbids. The status pane shows each agent's kind and next action, `--kind` filters `status` and `log`, and a Main line shows from hooks when the main agent works, waits on you or failed. The workspace now comes from `--ws`, `RUCHER_WS`, the run directory or a picker, never from a repo, and every session needs one. Schema v11 removes sessions without a workspace that hold nothing, and stops on the others.
+
+### Patch Changes
+
+- 45caa13: Resume a session closed before its first message
+- Updated dependencies [47b4637]
+- Updated dependencies [45caa13]
+  - @rucher/carnet@0.2.0-beta.7
+
 ## 0.2.0-beta.6
 
 ### Patch Changes
