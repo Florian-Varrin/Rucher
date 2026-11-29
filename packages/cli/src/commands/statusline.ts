@@ -1,4 +1,4 @@
-import { statusLinePath } from '@rucher/carnet';
+import { labelStatusLine, statusLinePath } from '@rucher/carnet';
 import { dirname } from 'node:path';
 import type { Io } from '../io.ts';
 import { readStatusLine } from '../status-line.ts';
@@ -17,7 +17,7 @@ export function statusLine(stdinText: string, io: Io): number {
     return 0;
   }
   if (typeof sessionId !== 'string' || !/^[\w-]+$/.test(sessionId)) return 0;
-  const line = readStatusLine(sessionId, io.env);
+  const line = labelStatusLine(readStatusLine(sessionId, io.env));
   if (line) io.stdout(`${line}\n`);
   return 0;
 }

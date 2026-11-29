@@ -223,6 +223,7 @@ export {
   type RenderOptions,
 } from './status/render.ts';
 export {
+  labelStatusLine,
   renderStatusLine,
   STATUS_LINE_LABEL,
   type StatusLineOptions,

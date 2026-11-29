@@ -20,8 +20,9 @@ function counts(lines: readonly StatusLine[]): string {
 }
 
 // One line for Claude Code: what the main agent does, the next thing waiting on the human, then counts.
+// Bare, since Claude Code already names the plugin before a mod's line.
 export function renderStatusLine(view: StatusView, lag: string | null = null): string {
-  if (lag) return `${STATUS_LINE_LABEL} · ${lag}`;
+  if (lag) return lag;
   const parts: string[] = [];
   if (view.turn) parts.push(TURN_LABELS[view.turn]);
   const [next] = view.waiting;
@@ -32,7 +33,11 @@ export function renderStatusLine(view: StatusView, lag: string | null = null): s
   }
   if (view.running.length > 0) parts.push(`${EMOJI.running}${view.running.length}`);
   if (view.blocked.length > 0) parts.push(`⛓${view.blocked.length}`);
-  return parts.length === 0 ? '' : [STATUS_LINE_LABEL, ...parts].join(' · ');
+  return parts.join(' · ');
+}
+
+export function labelStatusLine(line: string): string {
+  return line ? `${STATUS_LINE_LABEL} · ${line}` : '';
 }
 
 export function statusLinePath(sessionId: string, env?: NodeJS.ProcessEnv): string {
