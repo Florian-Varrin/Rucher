@@ -126,9 +126,14 @@ export function suggestAgents(context: CompletionContext, complete: Complete): v
   quietly(() => {
     const carnet = openCarnet(inWorkspace(context));
     try {
-      const session = carnet.sessions.default();
-      for (const agent of session ? carnet.agents.list(session.id, { includeClosed: true }) : []) {
-        complete(agent.name, agent.task ?? '');
+      const seen = new Set<string>();
+      for (const session of carnet.sessions.list({ includeTemp: true })) {
+        const label = session.name ?? shortId(session.id);
+        for (const agent of carnet.agents.list(session.id, { includeClosed: true })) {
+          if (seen.has(agent.name)) continue;
+          seen.add(agent.name);
+          complete(agent.name, agent.task ? `${agent.task} · ${label}` : label);
+        }
       }
     } finally {
       carnet.close();

@@ -180,14 +180,14 @@ test('every argument of the command tree is completed or explicitly left out', a
   expect(missing).toEqual([]);
 });
 
-test('report suggests the agents of the default session, closed ones included', () => {
+test('report suggests the agents of every open session once, closed ones included', () => {
   const { env, meta } = shopWorkspace();
-  const carnet = openCarnet({ cwd: meta, env, now: makeClock('2027-01-01T00:00:00.000Z') });
-  carnet.sessions.touch(SESSION);
-  expect(carnet.sessions.default()?.id).toBe(SESSION);
+  const other = 'b7d2e9c4-0000-4000-8000-000000000000';
+  const carnet = openCarnet({ cwd: meta, env });
   carnet.agents.start(SESSION, { name: 'cache', task: 'Cache the list', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'research' });
   carnet.agents.close(SESSION, 'auth', { type: 'dropped', note: 'x' });
+  carnet.agents.start(other, { name: 'cache', task: 'Other cache', kind: 'plan' });
   carnet.close();
   const words = ['report', ''];
   expect(collect((complete) => suggestAgents(context(meta, env, words), complete)).sort()).toEqual([

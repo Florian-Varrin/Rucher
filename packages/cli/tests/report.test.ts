@@ -48,6 +48,19 @@ test('--edit opens the report in $EDITOR, else $VISUAL, and fails without either
   ).toThrow('No editor set');
 });
 
+test('without --session, the agent is found in any open session of the workspace', () => {
+  const { carnet, root } = planAgent();
+  const other = '7a1c2e90-5b44-4f0e-9d3a-0c8e1f2b3a4d';
+  carnet.sessions.upsertFromHook({ session_id: other, cwd: root, source: 'startup' });
+  expect(carnet.sessions.default()?.id).toBe(other);
+  const io = makeIo();
+  expect(reportOnce(carnet, io, 'cache', {})).toBe(0);
+  expect(io.output.join('')).toContain('## Plan');
+  expect(() => reportOnce(carnet, makeIo(), 'cache', { session: other })).toThrow(
+    'No agent "cache"',
+  );
+});
+
 test('an unknown agent is an error', () => {
   const { carnet } = planAgent();
   expect(() => reportOnce(carnet, makeIo(), 'nope', {})).toThrow('No agent "nope"');
