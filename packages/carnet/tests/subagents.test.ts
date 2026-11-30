@@ -214,3 +214,25 @@ test('the named fork takes its agent back from a fallback holder, whose stop the
     hostAgentId: 'id-real',
   });
 });
+
+test('a stop without agent_done restarts the waiting age and ends a pin', () => {
+  const { carnet, clock } = setup();
+  carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
+  carnet.agents.pairSubagent(SESSION, 'id-l');
+  carnet.agents.reorderQueue(SESSION, ['lost']);
+  clock.advance(60_000);
+  const stopped = carnet.agents.stopSubagent(SESSION, 'id-l');
+  expect(stopped).toMatchObject({ status: 'review', queueOrder: null });
+  expect(stopped?.statusSince).toBe('2026-11-01T10:01:00.000Z');
+});
+
+test('a closed agent with a pending outcome is never reopened on read', () => {
+  const { carnet, clock } = pairedAgent();
+  carnet.sessions.drop(SESSION);
+  clock.advance(180_000);
+  expect(carnet.agents.get(SESSION, 'fork')).toMatchObject({
+    status: 'closed',
+    pendingStatus: null,
+  });
+  expect(finishedEvents(carnet)).toHaveLength(0);
+});

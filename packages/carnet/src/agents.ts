@@ -1,3 +1,4 @@
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent, type LogEventInput } from './events.ts';
@@ -148,6 +149,40 @@ function statusChangeArgs(next: string, at: string): string[] {
   return [next, at, next];
 }
 
+// Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
+const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL,
+  status_since = ?, updated_at = ?`;
+
+// `where` is a constant SQL clause; its values are bound through `params`, never inlined.
+export function closeAgentsWhere(
+  db: DatabaseSync,
+  where: string,
+  params: SQLInputValue[],
+  at: string,
+): number {
+  return Number(
+    db
+      .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
+      .run(at, at, ...params).changes,
+  );
+}
+
+export function moveAgentStatus(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  status: AgentStatus,
+  note: string | null,
+): void {
+  const at = nowIso(ctx);
+  ctx.db
+    .prepare(
+      `UPDATE agents SET status = ?, note = ?, ${statusChangeSql('?')}, updated_at = ?
+       WHERE session = ? AND name = ?`,
+    )
+    .run(status, note, ...statusChangeArgs(status, at), at, session, name);
+}
+
 export function publishPending(ctx: Ctx, session: string, name: string): void {
   const row = ctx.db
     .prepare('SELECT pending_status, report_path FROM agents WHERE session = ? AND name = ?')
@@ -156,7 +191,8 @@ export function publishPending(ctx: Ctx, session: string, name: string): void {
   ctx.db
     .prepare(
       `UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL,
-         ${statusChangeSql('pending_status')}, updated_at = ? WHERE session = ? AND name = ?`,
+         ${statusChangeSql('pending_status')}, updated_at = ?
+       WHERE session = ? AND name = ? AND status != 'closed'`,
     )
     .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { type: 'finished', agent: name, link: row.report_path ?? undefined });
@@ -167,7 +203,7 @@ function publishOverdue(ctx: Ctx, session: string): void {
   const before = new Date(ctx.now().getTime() - PUBLISH_FALLBACK_MILLISECONDS).toISOString();
   const rows = ctx.db
     .prepare(
-      'SELECT name FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ?',
+      "SELECT name FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'",
     )
     .all(session, before) as unknown as Pick<AgentRow, 'name'>[];
   for (const row of rows) publishPending(ctx, session, row.name);
@@ -412,9 +448,7 @@ export function closeAgent(
 ): Agent {
   requireAgent(ctx, session, name);
   ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, status_since = ?, updated_at = ? WHERE session = ? AND name = ?",
-    )
+    .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE session = ? AND name = ?`)
     .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { ...event, agent: name });
   return requireAgent(ctx, session, name);

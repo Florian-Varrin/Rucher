@@ -1,3 +1,4 @@
+import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent } from './events.ts';
@@ -319,11 +320,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
 export function dropSession(ctx: Ctx, id: string): Session {
   requireSession(ctx, id);
   const at = nowIso(ctx);
-  ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'closed', updated_at = ? WHERE session = ? AND status != 'closed'",
-    )
-    .run(at, id);
+  closeAgentsWhere(ctx.db, 'session = ?', [id], at);
   ctx.db
     .prepare("UPDATE sessions SET status = 'archived', last_active_at = ? WHERE id = ?")
     .run(at, id);

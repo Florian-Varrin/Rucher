@@ -1,4 +1,4 @@
-import { type Agent, type AgentRow, publishPending, toAgent } from './agents.ts';
+import { type Agent, type AgentRow, moveAgentStatus, publishPending, toAgent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 
@@ -148,11 +148,7 @@ export function stopSubagent(
     publishPending(ctx, session, agent.name);
     return byHostAgentId(ctx, session, hostAgentId);
   }
-  ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'review', note = ?, updated_at = ? WHERE session = ? AND name = ?",
-    )
-    .run(STOPPED_NOTE, nowIso(ctx), session, agent.name);
+  moveAgentStatus(ctx, session, agent.name, 'review', STOPPED_NOTE);
   logEvent(ctx, session, { type: 'finished', agent: agent.name, note: STOPPED_NOTE });
   return byHostAgentId(ctx, session, hostAgentId);
 }

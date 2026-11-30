@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { closeAgentsWhere } from './agents.ts';
 
 function inTransaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec('BEGIN IMMEDIATE');
@@ -21,10 +22,7 @@ export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): strin
 
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
   return inTransaction(db, () => {
-    db.prepare(
-      `UPDATE agents SET status = 'closed', updated_at = ?
-       WHERE status != 'closed' AND session IN (SELECT id FROM sessions WHERE workspace = ?)`,
-    ).run(at, name);
+    closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     return Number(
       db
         .prepare(

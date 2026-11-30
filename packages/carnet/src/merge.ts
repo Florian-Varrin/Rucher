@@ -1,3 +1,4 @@
+import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { requireSession, type Session } from './sessions.ts';
@@ -36,11 +37,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       'UPDATE agents SET session = ?, updated_at = ? WHERE session = ? AND name = ?',
     );
     for (const name of movedAgents) moveAgent.run(intoId, at, fromId, name);
-    ctx.db
-      .prepare(
-        "UPDATE agents SET status = 'closed', updated_at = ? WHERE session = ? AND status != 'closed'",
-      )
-      .run(at, fromId);
+    closeAgentsWhere(ctx.db, 'session = ?', [fromId], at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
     );
