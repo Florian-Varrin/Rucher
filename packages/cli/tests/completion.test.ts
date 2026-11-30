@@ -17,7 +17,7 @@ import {
   uncompletedArguments,
 } from '../src/completion.ts';
 import { main } from '../src/main.ts';
-import { SESSION, tempDirectory } from './helpers.ts';
+import { makeClock, SESSION, tempDirectory } from './helpers.ts';
 
 function collect(suggest: (complete: (value: string, description: string) => void) => void) {
   const values: string[] = [];
@@ -29,7 +29,7 @@ function shopWorkspace() {
   const env = { RUCHER_HOME: tempDirectory('home-') };
   const api = tempDirectory('shop-api-');
   const meta = createWorkspace('shop', { env, repos: [api] }).runDirectory;
-  const carnet = openCarnet({ cwd: meta, env });
+  const carnet = openCarnet({ cwd: meta, env, now: makeClock() });
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: meta, source: 'startup' });
   carnet.sessions.name(SESSION, 'shop-auth', 'Login flow');
   carnet.sessions.upsertFromHook({ session_id: 'b7d2e9c4-0000-4000-8000-000000000000', cwd: meta });
@@ -182,7 +182,9 @@ test('every argument of the command tree is completed or explicitly left out', a
 
 test('report suggests the agents of the default session, closed ones included', () => {
   const { env, meta } = shopWorkspace();
-  const carnet = openCarnet({ cwd: meta, env });
+  const carnet = openCarnet({ cwd: meta, env, now: makeClock('2027-01-01T00:00:00.000Z') });
+  carnet.sessions.touch(SESSION);
+  expect(carnet.sessions.default()?.id).toBe(SESSION);
   carnet.agents.start(SESSION, { name: 'cache', task: 'Cache the list', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'research' });
   carnet.agents.close(SESSION, 'auth', { type: 'dropped', note: 'x' });

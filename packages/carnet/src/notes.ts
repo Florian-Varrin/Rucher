@@ -242,7 +242,7 @@ function citationsOf(ctx: Ctx, number: number): NoteCitation[] {
   return ctx.db
     .prepare(
       `SELECT ${CITATION_COLUMNS} FROM note_citations JOIN notes ON notes.id = note_citations.note
-       WHERE notes.workspace IS ? AND notes.number = ? ORDER BY note_citations.at`,
+       WHERE notes.workspace IS ? AND notes.number = ? ORDER BY note_citations.at, note_citations.rowid`,
     )
     .all(ctx.workspace, number) as unknown as NoteCitation[];
 }
