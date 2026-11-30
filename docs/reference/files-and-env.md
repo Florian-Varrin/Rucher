@@ -20,6 +20,7 @@ Rucher follows the XDG base directories, per user. `RUCHER_HOME=<dir>` puts ever
 | `<run directory>/reports/`                              | fork reports, `<name>.md`                                                                                                                                                                                               |
 | `~/.local/state/rucher/status/<session id>.txt`         | the session's one-line status, rewritten by Carnet on every change; read by `rucher statusline` and the plugin's status line mod (`rucher statusline --dir` prints the folder)                                          |
 | `~/.local/state/rucher/prompts/`                        | the assembled system prompt append of each session, `<session id>.md`, rewritten at each launch                                                                                                                         |
+| `~/.local/state/rucher/backups/`                        | one folder per `ws rename`, `<time>-rename-<name>/`, with a copy of `carnet.db` taken before the rename and its `plan.json`; never cleaned by Rucher                                                                    |
 
 A workspace exists when its `workspace.json` does: the folder name is the workspace's name (`[a-z0-9-]+`). Rendering the run directory (`rucher ws sync`, and every `new`, `tmp`, `resume` and `fork`) writes only the instruction copies and the generated settings; everything else in the run directory is left alone. Nothing is written inside the repos.
 

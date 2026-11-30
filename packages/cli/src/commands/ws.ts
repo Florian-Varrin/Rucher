@@ -13,6 +13,9 @@ import {
   loadWorkspace,
   openWorkspaceCarnet,
   removeWorkspaceRepo,
+  type RenamePlan,
+  type RenameResult,
+  renameWorkspace,
   renderRunDirectory,
   type Session,
   type Workspace,
@@ -276,6 +279,68 @@ export function workspaceDrop(name: string, io: Io, options: WorkspaceDropOption
       options.purge
         ? `  notes deleted: ${deletedNotes}; run directory ${workspace.runDirectory} removed`
         : `  notes and run directory kept; recreate the workspace under the same name to see them again`,
+    ];
+    io.stdout(`${lines.join('\n')}\n`);
+    return 0;
+  } finally {
+    carnet.close();
+  }
+}
+
+export interface WorkspaceRenameOptions {
+  dryRun?: boolean | undefined;
+  isAlive?: IsAlive | undefined;
+  now?: (() => Date) | undefined;
+}
+
+function moveLines(plan: RenamePlan): string[] {
+  return plan.moves.map((move) => `  ${move.what}: ${move.from} → ${move.to}`);
+}
+
+function rowLine(plan: RenamePlan): string {
+  const { sessions, notes, activeDays } = plan.rows;
+  return `  Carnet: ${plural(sessions, 'session')}, ${plural(notes, 'note')}, ${plural(activeDays, 'active day')}`;
+}
+
+export function workspaceRename(
+  from: string,
+  to: string,
+  io: Io,
+  options: WorkspaceRenameOptions = {},
+): number {
+  const carnet = openWorkspaceCarnet(null, { env: io.env });
+  try {
+    const result = renameWorkspace(carnet.db, from, to, {
+      env: io.env,
+      dryRun: options.dryRun,
+      isAlive: options.isAlive ?? processIsAlive,
+      now: options.now,
+    });
+    if (options.dryRun) {
+      const lines = [
+        `would rename ${from} to ${to}:`,
+        ...moveLines(result),
+        '  Claude Code project folder and trust entry, when they exist',
+        rowLine(result),
+        ...(result.running.length
+          ? [
+              `the real run would stop: ${plural(result.running.length, 'session')} running (${result.running.map((row) => row.name ?? row.id.slice(0, 8)).join(', ')})`,
+            ]
+          : []),
+      ];
+      io.stdout(`${lines.join('\n')}\n`);
+      return 0;
+    }
+    const done = result as RenameResult;
+    const lines = [
+      `renamed ${from} to ${to}`,
+      ...moveLines(done),
+      rowLine(done),
+      `  paths rewritten: ${done.paths}`,
+      `  trust entry ${done.trustMoved ? 'moved' : 'not found, unchanged'}`,
+      `  backup: ${done.backup}`,
+      ...done.warnings.map((warning) => `warning: ${warning}`),
+      `Next: \`rucher resume <session> --ws ${to}\``,
     ];
     io.stdout(`${lines.join('\n')}\n`);
     return 0;

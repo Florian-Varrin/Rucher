@@ -69,6 +69,11 @@ export interface HostRender {
   removed: string[];
 }
 
+export interface RelocatedFolder {
+  from: string;
+  to: string;
+}
+
 export interface Host {
   id: string;
   displayName: string;
@@ -94,6 +99,9 @@ export interface Host {
   // True when the host carried the parent's conversation on under childId, rather than forking it.
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
   renderRunDirectory(workspace: Workspace): HostRender;
+  // The host's own files kept per run directory, moved when a workspace is renamed.
+  relocateProject?(from: string, to: string, env: NodeJS.ProcessEnv): RelocatedFolder | null;
+  moveTrust?(from: string, to: string, env: NodeJS.ProcessEnv): boolean;
 }
 
 export const DEFAULT_HOST = 'claude-code';

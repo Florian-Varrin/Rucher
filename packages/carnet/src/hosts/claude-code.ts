@@ -6,7 +6,10 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  renameSync,
   rmdirSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -34,7 +37,9 @@ import type {
   HostSessionPayload,
   HostSubagentPayload,
   LaunchOptions,
+  RelocatedFolder,
 } from './host.ts';
+import { CarnetError } from '../errors.ts';
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 const TRANSCRIPT_HEAD_BYTES = 64 * 1024;
@@ -269,6 +274,48 @@ function projectsDirectory(env: NodeJS.ProcessEnv): string {
   return join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
 }
 
+// Folder names are prefixes of each other (shop, shop-web): always compute the exact one.
+export function claudeProjectFolder(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(projectsDirectory(env), cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+}
+
+export function claudeConfigFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CLAUDE_CONFIG_DIR
+    ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
+    : join(env.HOME || homedir(), '.claude.json');
+}
+
+function relocateProject(from: string, to: string, env: NodeJS.ProcessEnv): RelocatedFolder | null {
+  const source = claudeProjectFolder(from, env);
+  const target = claudeProjectFolder(to, env);
+  if (!existsSync(source)) return null;
+  if (existsSync(target)) {
+    throw new CarnetError(
+      'WORKSPACE_EXISTS',
+      `Claude Code already has a project folder for ${to}: ${target}`,
+    );
+  }
+  renameSync(source, target);
+  return { from: source, to: target };
+}
+
+// Every running Claude session rewrites this file, so it is re-read right before the write and
+// only the trust entry changes.
+function moveTrust(from: string, to: string, env: NodeJS.ProcessEnv): boolean {
+  const file = claudeConfigFile(env);
+  if (!existsSync(file)) return false;
+  const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, unknown> };
+  const projects = config.projects;
+  if (!projects || !(from in projects) || to in projects) return false;
+  config.projects = Object.fromEntries(
+    Object.entries(projects).map(([key, value]) => [key === from ? to : key, value]),
+  );
+  const temporary = `${file}.rucher-${process.pid}`;
+  writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: statSync(file).mode });
+  renameSync(temporary, file);
+  return true;
+}
+
 export const claudeCode: Host = {
   id: 'claude-code',
   displayName: 'Claude Code',
@@ -391,7 +438,7 @@ export const claudeCode: Host = {
   // Claude Code keeps each conversation under a project directory derived from its cwd.
   transcriptFiles(session, env = process.env) {
     if (!session.cwd) return [];
-    const project = join(projectsDirectory(env), session.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    const project = claudeProjectFolder(session.cwd, env);
     return [join(project, `${session.id}.jsonl`), join(project, session.id)].filter((path) =>
       existsSync(path),
     );
@@ -407,7 +454,7 @@ export const claudeCode: Host = {
   },
   continues(parent, childId, env = process.env) {
     if (!parent.cwd) return false;
-    const project = join(projectsDirectory(env), parent.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    const project = claudeProjectFolder(parent.cwd, env);
     return continuesConversation(
       join(project, `${parent.id}.jsonl`),
       join(project, `${childId}.jsonl`),
@@ -419,4 +466,6 @@ export const claudeCode: Host = {
     return `Ask the human to run /rename ${name} in Claude Code so the titles match.`;
   },
   renderRunDirectory: renderClaudeRunDirectory,
+  relocateProject,
+  moveTrust,
 };

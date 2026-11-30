@@ -16,6 +16,7 @@ import {
   workspaceList,
   workspacePath,
   workspaceRemove,
+  workspaceRename,
   workspaceShow,
   workspaceSync,
 } from '../src/commands/ws.ts';
@@ -245,4 +246,23 @@ test('ws drop archives the sessions and keeps notes and run directory; --purge d
   expect(empty.notes.list()).toHaveLength(0);
   empty.close();
   expect(readFileSync(join(loadWorkspace('shop', env).definition, 'CLAUDE.md'), 'utf8')).toBe('');
+});
+
+test('ws rename prints its plan on a dry run, then renames and names the backup', () => {
+  const { env } = setup();
+  const env2 = { ...env, CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const dry = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', dry, { dryRun: true, isAlive: () => false })).toBe(0);
+  expect(dry.output.join('')).toContain('would rename shop to store:');
+  expect(workspaceExists('shop', env2)).toBe(true);
+  const io = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', io, { isAlive: () => false })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('renamed shop to store');
+  expect(output).toContain('backup: ');
+  expect(output).toContain('rucher resume <session> --ws store');
+  expect(workspaceExists('store', env2)).toBe(true);
+  const taken = makeIo({ env: env2 });
+  expect(workspaceErrors(taken, () => workspaceRename('store', 'Bad', taken))).toBe(1);
+  expect(taken.errors.join('')).toContain('Invalid workspace name');
 });

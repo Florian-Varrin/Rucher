@@ -32,7 +32,18 @@ export {
   workspaceLastActive,
   workspaceSessionCounts,
   sessionWorkspaceName,
+  type RunningSessionRow,
+  type WorkspaceRowCounts,
 } from './workspace-rows.ts';
+export {
+  type FolderMove,
+  planWorkspaceRename,
+  type RenamePlan,
+  type RenameResult,
+  renameWorkspace,
+  type RenameWorkspaceOptions,
+} from './workspace/rename.ts';
+export { backupsDirectory } from './workspace/backup.ts';
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';
@@ -128,7 +139,13 @@ export {
   memoryMaxCharacters,
   renderMemory,
 } from './memory.ts';
-export { claudeCode, workspaceSettings, transcriptTitle } from './hosts/claude-code.ts';
+export {
+  claudeCode,
+  claudeConfigFile,
+  claudeProjectFolder,
+  workspaceSettings,
+  transcriptTitle,
+} from './hosts/claude-code.ts';
 export {
   allHosts,
   DEFAULT_HOST,
@@ -141,6 +158,7 @@ export {
   type HostSessionPayload,
   type HostSubagentPayload,
   type LaunchOptions,
+  type RelocatedFolder,
   type ResumeCommand,
 } from './hosts/host.ts';
 export { type MergeResult } from './merge.ts';

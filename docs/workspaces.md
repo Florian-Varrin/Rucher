@@ -7,7 +7,7 @@ A workspace is a set of related repos that you work on together, with their shar
 A workspace has two folders:
 
 - **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions), plus an optional `prompt.md` of rules for its sessions.
-- **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Its path never changes, since Claude Code files transcripts by cwd.
+- **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Claude Code files transcripts by cwd, so the path changes only through `rucher ws rename`, which moves the transcripts with it.
 
 The repos stay where they are and are referenced by path; nothing is written inside them. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`.
 
@@ -20,10 +20,26 @@ rucher ws sync                       # render the run directory from the definit
 rucher ws show                       # name, definition, run directory and repos
 cd "$(rucher ws path --ws shop)"     # the run directory (--def for the definition)
 rucher ws list                       # the workspaces, with repo and session counts
+rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
 rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
 ```
 
 `workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `backends`: per host id (`claude-code`), `settings` merged into the generated settings. Two repos of a workspace can't share a name.
+
+## Renaming a workspace
+
+`rucher ws rename <old> <new>` moves, in this order:
+
+1. the definition, with the `name` in `workspace.json`;
+2. the run directory, with the reports and sandboxes inside it;
+3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
+4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory.
+
+The trust entry of `~/.claude.json` follows, and the run directory is synced.
+
+Inside the transcripts, the old `cwd` values stay as history, and so does the prompt history Claude Code keeps per folder.
+
+The rename is refused while a session of the workspace runs, and when the new name is taken, including by the notes or sessions a `ws drop` kept. Before anything moves, it saves a copy of the database in `~/.local/state/rucher/backups/`. If a step fails, the folders that moved are moved back and the database is left unchanged. `--dry-run` prints what would move and changes nothing.
 
 ## Which workspace a command uses
 

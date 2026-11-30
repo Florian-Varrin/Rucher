@@ -203,6 +203,7 @@ export const completionConfig = {
     ws: {
       options: workspace,
       subCommands: {
+        rename: { args: { old: workspaces } },
         drop: { args: { name: workspaces } },
         show: { options: workspace },
         add: { args: { path: directories }, options: workspace },
@@ -228,6 +229,7 @@ export const uncompletedArguments = [
   'sessions clean --older-than',
   'ws create name',
   'ws create --repos',
+  'ws rename new',
 ];
 
 export async function setupCompletion(main: CommandDef): Promise<void> {

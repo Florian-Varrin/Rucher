@@ -62,6 +62,7 @@ import {
   workspaceList,
   workspacePath,
   workspaceRemove,
+  workspaceRename,
   workspaceShow,
   workspaceSync,
 } from './commands/ws.ts';
@@ -668,7 +669,7 @@ const wsCommand = defineCommand({
   meta: {
     name: 'ws',
     description:
-      'The workspaces: create, list, show, add or remove repos, render, edit instructions',
+      'The workspaces: create, rename, list, show, add or remove repos, render, edit instructions',
   },
   args: { ...workspaceArgument },
   setup: forwardWorkspace,
@@ -692,6 +693,28 @@ const wsCommand = defineCommand({
         const io = processIo({ color: args.color });
         process.exitCode = workspaceErrors(io, () =>
           workspaceCreate(args.name, io, { repos: commaList(args.repos) }),
+        );
+      },
+    }),
+    rename: defineCommand({
+      meta: {
+        name: 'rename',
+        description:
+          'Rename a workspace: its definition, run directory, Claude Code project folder and rows',
+      },
+      args: {
+        old: { type: 'positional', description: 'Current workspace name', required: true },
+        new: { type: 'positional', description: 'New name: a-z, 0-9 and -', required: true },
+        'dry-run': {
+          type: 'boolean',
+          default: false,
+          description: 'Print what would move, change nothing',
+        },
+      },
+      run({ args }) {
+        const io = processIo();
+        process.exitCode = workspaceErrors(io, () =>
+          workspaceRename(args.old, args.new, io, { dryRun: args['dry-run'] }),
         );
       },
     }),
