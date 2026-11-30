@@ -9,30 +9,30 @@ A refused command prints `error: <message>`, often with a hint on the next line,
 | `NO_WORKSPACE`                    | no workspace resolves: no `--ws`, no `RUCHER_WS`, not in a run directory, and no terminal to pick one; for the MCP tools, a conversation outside any workspace | pass `--ws <name>`, or start the session with `rucher new`                          |
 | `WORKSPACE_NOT_FOUND`             | the name given has no definition                                                                                                                               | `rucher ws list`                                                                    |
 | `WORKSPACE_EXISTS`                | `ws create` or `ws rename` with a name already used (`ws rename` also counts the sessions and notes a `ws drop` kept)                                          | pick another name                                                                   |
-| `WORKSPACE_BUSY`                  | `ws rename` while a session of the workspace runs                                                                                                              | end the sessions, then rename                                                       |
-| `WORKSPACE_RELOCATE_FAILED`       | a folder move failed during `ws rename`; the moves were undone, or the message lists the `mv` commands left and the database backup                            | run the commands listed, or restore the backup                                      |
+| `WORKSPACE_BUSY`                  | `ws rename` or `ws merge` while a session of a workspace involved runs                                                                                         | end the sessions, then rename                                                       |
+| `WORKSPACE_RELOCATE_FAILED`       | a folder move failed during `ws rename` or `ws merge`; the moves were undone, or the message lists the `mv` commands left and the database backup              | run the commands listed, or restore the backup                                      |
 | `WORKSPACE_NAME_INVALID`          | a name outside `[a-z0-9-]+`                                                                                                                                    | rename                                                                              |
-| `WORKSPACE_INSTRUCTIONS_CONFLICT` | the definition holds both `CLAUDE.md` and `AGENTS.md`                                                                                                          | remove the file the message names                                                   |
+| `WORKSPACE_INSTRUCTIONS_CONFLICT` | the definition holds both `CLAUDE.md` and `AGENTS.md`, or `ws merge` joins a workspace on one with a workspace on the other                                    | remove the file the message names                                                   |
 | `RUN_DIRECTORY_FILE_CONFLICT`     | a hand-written file in the run directory has the name of a copy rendering would write                                                                          | move that file away; the run directory is never edited by hand                      |
 | `REPO_NOT_FOUND`                  | `ws add` with a path that does not exist, `ws remove` with a repo not in the workspace, or a note's repo not in it                                             | check the path or the repo name (`rucher ws show`)                                  |
-| `REPO_NAME_TAKEN`                 | two repos of a workspace would share a name                                                                                                                    | set a distinct `name` for one of them in `workspace.json` (`rucher ws edit --json`) |
+| `REPO_NAME_TAKEN`                 | two repos of a workspace would share a name, including after a `ws merge`                                                                                      | set a distinct `name` for one of them in `workspace.json` (`rucher ws edit --json`) |
 
 ## Sessions
 
-| Code                    | When                                                              | What to do                                            |
-| ----------------------- | ----------------------------------------------------------------- | ----------------------------------------------------- |
-| `NO_SESSION`            | a tool can't tell which Claude Code session it runs in            | pass `session`, or start the session with `rucher`    |
-| `SESSION_NOT_FOUND`     | no session with that name, id or id prefix in the workspace       | `rucher sessions --all`                               |
-| `SESSION_AMBIGUOUS`     | an id prefix matches several sessions                             | give more characters                                  |
-| `SESSION_EXISTS`        | a session with that id is already recorded                        | resume it instead                                     |
-| `SESSION_NAME_TAKEN`    | another session of the workspace has the name                     | pick another name, or rename the other one            |
-| `SESSION_NAME_REQUIRED` | making a session active without a name                            | give one (`rucher sessions promote <session> <name>`) |
-| `SESSION_KIND_INVALID`  | promoting an active session, or demoting a temp one               | nothing to do                                         |
-| `SESSION_RUNNING`       | renaming a session, or dropping a workspace, while a session runs | quit it first                                         |
-| `SESSION_CWD_MISSING`   | `resume` or `fork` of a session whose launch directory is gone    | recreate the directory, or start a new session        |
-| `SESSION_MERGE_INVALID` | merging a session into itself                                     | pick two sessions                                     |
-| `SESSION_MOVE_INVALID`  | moving a session to the workspace it is already in                | nothing to do                                         |
-| `UNKNOWN_HOST`          | a session recorded for a host this version does not know          | update `rucher`                                       |
+| Code                    | When                                                                                           | What to do                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `NO_SESSION`            | a tool can't tell which Claude Code session it runs in                                         | pass `session`, or start the session with `rucher`    |
+| `SESSION_NOT_FOUND`     | no session with that name, id or id prefix in the workspace                                    | `rucher sessions --all`                               |
+| `SESSION_AMBIGUOUS`     | an id prefix matches several sessions                                                          | give more characters                                  |
+| `SESSION_EXISTS`        | a session with that id is already recorded                                                     | resume it instead                                     |
+| `SESSION_NAME_TAKEN`    | another session of the workspace has the name, or `ws merge` finds one name in both workspaces | pick another name, or rename the other one            |
+| `SESSION_NAME_REQUIRED` | making a session active without a name                                                         | give one (`rucher sessions promote <session> <name>`) |
+| `SESSION_KIND_INVALID`  | promoting an active session, or demoting a temp one                                            | nothing to do                                         |
+| `SESSION_RUNNING`       | renaming a session, or dropping a workspace, while a session runs                              | quit it first                                         |
+| `SESSION_CWD_MISSING`   | `resume` or `fork` of a session whose launch directory is gone                                 | recreate the directory, or start a new session        |
+| `SESSION_MERGE_INVALID` | merging a session into itself                                                                  | pick two sessions                                     |
+| `SESSION_MOVE_INVALID`  | moving a session to the workspace it is already in                                             | nothing to do                                         |
+| `UNKNOWN_HOST`          | a session recorded for a host this version does not know                                       | update `rucher`                                       |
 
 ## Agents
 

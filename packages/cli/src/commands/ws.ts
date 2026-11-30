@@ -13,6 +13,9 @@ import {
   loadWorkspace,
   openWorkspaceCarnet,
   removeWorkspaceRepo,
+  type MergePlan,
+  mergeWorkspaces,
+  planWorkspaceMerge,
   type RenamePlan,
   type RenameResult,
   renameWorkspace,
@@ -349,6 +352,93 @@ export function workspaceRename(
   }
 }
 
+export interface WorkspaceMergeOptions {
+  dryRun?: boolean | undefined;
+  yes?: boolean | undefined;
+  edit?: boolean | undefined;
+  isAlive?: IsAlive | undefined;
+  now?: (() => Date) | undefined;
+  // Absent when no terminal can answer.
+  confirm?: ((question: string) => Promise<boolean>) | undefined;
+  openEditor?: ((file: string) => number) | undefined;
+}
+
+function moveList(title: string, moves: { from: string; to: string }[]): string[] {
+  if (!moves.length) return [];
+  return [`  ${title}:`, ...moves.map((move) => `    ${move.from} → ${move.to}`)];
+}
+
+function mergePlanLines(plan: MergePlan): string[] {
+  const { sessions, notes, activeDays } = plan.rows;
+  return [
+    `  Carnet: ${plural(sessions, 'session')}, ${plural(activeDays, 'active day')}, ${plural(notes, 'note')}${notes ? ` numbered #${plan.firstNumber} to #${plan.lastNumber} in ${plan.into}` : ''}`,
+    ...(plan.reposAdded.length ? [`  repos added: ${plan.reposAdded.join(', ')}`] : []),
+    ...plan.reposRenamed.map(([from, into]) => `  repo ${from} is ${into} in ${plan.into}`),
+    ...(plan.settingsConflicts.length
+      ? [`  settings kept from ${plan.into}: ${plan.settingsConflicts.join(', ')}`]
+      : []),
+    `  ${plan.instructions} of ${plan.from} appended to ${plan.into}'s under ## Ex-workspace ${plan.from}`,
+    `  Claude Code project folder of ${plan.from} merged into ${plan.into}'s (conversations, memory), trust entry dropped`,
+    ...moveList('reports', plan.reports),
+    ...moveList('sandboxes', plan.sandboxes),
+    ...moveList('other files', plan.files),
+    `  then ${plan.from}'s definition and run directory go to the backup folder`,
+  ];
+}
+
+export async function workspaceMerge(
+  from: string,
+  into: string,
+  io: Io,
+  options: WorkspaceMergeOptions = {},
+): Promise<number> {
+  const carnet = openWorkspaceCarnet(null, { env: io.env });
+  try {
+    const isAlive = options.isAlive ?? processIsAlive;
+    const plan = planWorkspaceMerge(carnet.db, from, into, { env: io.env, isAlive });
+    const running = plan.running.length
+      ? [
+          `the real run would stop: ${plural(plan.running.length, 'session')} running (${plan.running.map((row) => row.name ?? row.id.slice(0, 8)).join(', ')})`,
+        ]
+      : [];
+    io.stdout(
+      `${[`merge ${from} into ${into}:`, ...mergePlanLines(plan), ...running].join('\n')}\n`,
+    );
+    if (options.dryRun) return 0;
+    if (!options.yes) {
+      if (!options.confirm) {
+        throw new CliError(`merging deletes ${from}`, 'pass --yes to merge without a question');
+      }
+      if (!(await options.confirm(`Merge ${from} into ${into}? [y/N] `))) {
+        io.stdout('nothing merged\n');
+        return 1;
+      }
+    }
+    const result = mergeWorkspaces(carnet.db, from, into, {
+      env: io.env,
+      isAlive,
+      now: options.now,
+    });
+    const lines = [
+      `merged ${from} into ${into}`,
+      `  backup: ${result.backup}`,
+      ...result.warnings.map((warning) => `warning: ${warning}`),
+    ];
+    io.stdout(`${lines.join('\n')}\n`);
+    if (options.edit === false) return 0;
+    const openEditor = options.openEditor ?? openEditorFor(io);
+    if (openEditor(result.instructionsPath) !== 0) {
+      io.stderr(
+        `warning: ${editorCommand(io.env)} exited with an error; the appended instructions stay\n`,
+      );
+    }
+    workspaceSync(io, { workspace: into });
+    return 0;
+  } finally {
+    carnet.close();
+  }
+}
+
 export function workspaceErrors(io: Io, run: () => number): number {
   try {
     return run();
@@ -362,5 +452,15 @@ export function workspaceErrors(io: Io, run: () => number): number {
       return 1;
     }
     throw error;
+  }
+}
+
+export async function workspaceErrorsAsync(io: Io, run: () => Promise<number>): Promise<number> {
+  try {
+    return await run();
+  } catch (error) {
+    return workspaceErrors(io, () => {
+      throw error;
+    });
   }
 }

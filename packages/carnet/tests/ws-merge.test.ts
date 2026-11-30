@@ -1,0 +1,230 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import {
+  CarnetError,
+  claudeConfigFile,
+  claudeProjectFolder,
+  createWorkspace,
+  loadWorkspace,
+  mergeWorkspaces,
+  openWorkspaceCarnet,
+  planWorkspaceMerge,
+  workspaceExists,
+} from '../src/index.ts';
+import { relocateFailed, UndoList } from '../src/workspace/undo.ts';
+import { tempDirectory } from './helpers.ts';
+
+const notAlive = () => false;
+const FROM_SESSION = '11111111-1111-4111-8111-111111111111';
+const INTO_SESSION = '22222222-2222-4222-8222-222222222222';
+
+function homes() {
+  const root = tempDirectory('ws-merge-');
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: join(root, 'rucher'),
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    HOME: join(root, 'home'),
+  };
+  mkdirSync(env.CLAUDE_CONFIG_DIR!, { recursive: true });
+  return { root, env };
+}
+
+function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: string[]) {
+  const workspace = createWorkspace(name, { env, repos });
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  carnet.sessions.upsertFromHook({
+    session_id: session,
+    cwd: workspace.runDirectory,
+    source: 'startup',
+  });
+  carnet.sessions.rename(session, `${name}-main`);
+  const reports = join(workspace.runDirectory, 'reports');
+  mkdirSync(reports, { recursive: true });
+  carnet.agents.start(session, { name: 'cache', task: 't', kind: 'plan' });
+  writeFileSync(join(reports, 'cache.md'), `# ${name} cache\n`);
+  writeFileSync(join(reports, 'cache.plan.md'), `# ${name} plan\n`);
+  carnet.agents.finish(session, 'cache', {
+    reportPath: join(reports, 'cache.md'),
+    hasQuestions: false,
+  });
+  carnet.agents.start(session, {
+    name: 'spike',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/spike',
+  });
+  writeFileSync(join(workspace.runDirectory, 'notes.txt'), `${name} notes\n`);
+  const project = claudeProjectFolder(workspace.runDirectory, env);
+  mkdirSync(join(project, 'memory'), { recursive: true });
+  writeFileSync(join(project, `${session}.jsonl`), '{}\n');
+  writeFileSync(join(project, 'memory', 'shared.md'), `${name} memory\n`);
+  writeFileSync(join(project, 'memory', 'MEMORY.md'), `- [Shared](shared.md) — ${name}\n`);
+  writeFileSync(join(workspace.definition, 'CLAUDE.md'), `${name} instructions\n`);
+  carnet.close();
+  return workspace;
+}
+
+function setup() {
+  const { root, env } = homes();
+  const api = join(root, 'shop-api');
+  const web = join(root, 'shop-web');
+  mkdirSync(api);
+  mkdirSync(web);
+  const shop = populate(env, 'shop', FROM_SESSION, [api, web]);
+  const store = populate(env, 'store', INTO_SESSION, [api]);
+  const intoFile = join(store.definition, 'workspace.json');
+  const file = JSON.parse(readFileSync(intoFile, 'utf8'));
+  file.repos[0].name = 'api';
+  file.backends = { 'claude-code': { settings: { model: 'opus' } } };
+  writeFileSync(intoFile, JSON.stringify(file));
+  const fromFile = join(shop.definition, 'workspace.json');
+  const from = JSON.parse(readFileSync(fromFile, 'utf8'));
+  from.backends = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
+  writeFileSync(fromFile, JSON.stringify(from));
+  const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
+  carnet.notes.add({
+    kind: 'learning',
+    text: 'shop one',
+    repos: ['shop-api'],
+    session: FROM_SESSION,
+  });
+  carnet.notes.add({ kind: 'decision', text: 'shop two', session: FROM_SESSION });
+  const intoCarnet = openWorkspaceCarnet(loadWorkspace('store', env), { env });
+  intoCarnet.notes.add({ kind: 'learning', text: 'store one', session: INTO_SESSION });
+  intoCarnet.close();
+  writeFileSync(
+    claudeConfigFile(env),
+    JSON.stringify({ projects: { [shop.runDirectory]: { t: 1 }, [store.runDirectory]: { t: 2 } } }),
+  );
+  return { env, carnet, shop: loadWorkspace('shop', env), store: loadWorkspace('store', env) };
+}
+
+function rows(carnet: ReturnType<typeof setup>['carnet'], sql: string): Record<string, unknown>[] {
+  return carnet.db.prepare(sql).all() as Record<string, unknown>[];
+}
+
+test('ws merge moves sessions, renumbered notes, files and conversations into the kept workspace', () => {
+  const { env, carnet, shop, store } = setup();
+  const result = mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  expect(workspaceExists('shop', env)).toBe(false);
+  expect(existsSync(shop.runDirectory)).toBe(false);
+  expect(rows(carnet, 'SELECT DISTINCT workspace FROM sessions')).toEqual([{ workspace: 'store' }]);
+  expect(
+    rows(carnet, "SELECT text, number FROM notes WHERE workspace = 'store' ORDER BY number"),
+  ).toEqual([
+    { text: 'store one', number: 1 },
+    { text: 'shop one', number: 2 },
+    { text: 'shop two', number: 3 },
+  ]);
+  expect(rows(carnet, 'SELECT repo FROM note_repos')).toEqual([{ repo: 'api' }]);
+  const reports = join(store.runDirectory, 'reports');
+  expect(readFileSync(join(reports, 'shop-cache.md'), 'utf8')).toBe('# shop cache\n');
+  expect(readFileSync(join(reports, 'shop-cache.plan.md'), 'utf8')).toBe('# shop plan\n');
+  expect(readFileSync(join(reports, 'cache.md'), 'utf8')).toBe('# store cache\n');
+  expect(
+    rows(
+      carnet,
+      `SELECT report_path, sandbox FROM agents WHERE session = '${FROM_SESSION}' ORDER BY name`,
+    ),
+  ).toEqual([
+    { report_path: join(reports, 'shop-cache.md'), sandbox: null },
+    { report_path: null, sandbox: join(store.runDirectory, 'sandboxes', 'shop-spike') },
+  ]);
+  expect(existsSync(join(store.runDirectory, 'sandboxes', 'shop-spike'))).toBe(true);
+  expect(readFileSync(join(store.runDirectory, 'merged-shop', 'notes.txt'), 'utf8')).toBe(
+    'shop notes\n',
+  );
+  const project = claudeProjectFolder(store.runDirectory, env);
+  expect(existsSync(join(project, `${FROM_SESSION}.jsonl`))).toBe(true);
+  expect(readFileSync(join(project, 'memory', 'shop-shared.md'), 'utf8')).toBe('shop memory\n');
+  const index = readFileSync(join(project, 'memory', 'MEMORY.md'), 'utf8');
+  expect(index).toContain('- [Shared](shared.md) — store');
+  expect(index).toContain('## Ex-workspace shop');
+  expect(index).toContain('- [Shared](shop-shared.md) — shop');
+  expect(existsSync(claudeProjectFolder(shop.runDirectory, env))).toBe(false);
+  const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
+  expect(definition.repos.map((repo: { name?: string }) => repo.name)).toEqual(['api', 'shop-web']);
+  expect(definition.backends['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
+  expect(result.settingsConflicts).toEqual(['backends.claude-code.settings.model']);
+  const instructions = readFileSync(join(store.definition, 'CLAUDE.md'), 'utf8');
+  expect(instructions).toBe('store instructions\n\n## Ex-workspace shop\n\nshop instructions\n');
+  expect(JSON.parse(readFileSync(claudeConfigFile(env), 'utf8')).projects).toEqual({
+    [store.runDirectory]: { t: 2 },
+  });
+  expect(existsSync(join(result.backup, 'carnet.db'))).toBe(true);
+  expect(existsSync(join(result.backup, 'definition', 'workspace.json'))).toBe(true);
+});
+
+test('the plan names the renumbering and every renamed file, and writes nothing', () => {
+  const { env, carnet, shop } = setup();
+  const plan = planWorkspaceMerge(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  expect([plan.firstNumber, plan.lastNumber]).toEqual([2, 3]);
+  expect(plan.reposAdded).toHaveLength(1);
+  expect(plan.reposRenamed).toEqual([['shop-api', 'api']]);
+  expect(plan.reports.map((move) => move.to.split('/').pop())).toEqual([
+    'shop-cache.md',
+    'shop-cache.plan.md',
+  ]);
+  expect(workspaceExists('shop', env)).toBe(true);
+  expect(existsSync(shop.runDirectory)).toBe(true);
+});
+
+test('a session name in both, a repo name at two paths or a running session stop the merge', () => {
+  const code = (run: () => unknown) => {
+    try {
+      run();
+    } catch (error) {
+      return (error as CarnetError).code;
+    }
+    return 'none';
+  };
+  const first = setup();
+  first.carnet.db.prepare("UPDATE sessions SET name = 'same'").run();
+  expect(
+    code(() =>
+      mergeWorkspaces(first.carnet.db, 'shop', 'store', { env: first.env, isAlive: notAlive }),
+    ),
+  ).toBe('SESSION_NAME_TAKEN');
+  const second = setup();
+  second.carnet.db.prepare("UPDATE sessions SET status = 'running', host_pid = 7").run();
+  expect(
+    code(() =>
+      mergeWorkspaces(second.carnet.db, 'shop', 'store', { env: second.env, isAlive: () => true }),
+    ),
+  ).toBe('WORKSPACE_BUSY');
+  const third = homes();
+  const one = join(third.root, 'one', 'api');
+  const two = join(third.root, 'two', 'api');
+  mkdirSync(one, { recursive: true });
+  mkdirSync(two, { recursive: true });
+  createWorkspace('a', { env: third.env, repos: [one] });
+  createWorkspace('b', { env: third.env, repos: [two] });
+  const carnet = openWorkspaceCarnet(null, { env: third.env });
+  expect(
+    code(() => mergeWorkspaces(carnet.db, 'a', 'b', { env: third.env, isAlive: notAlive })),
+  ).toBe('REPO_NAME_TAKEN');
+  expect(workspaceExists('a', third.env)).toBe(true);
+});
+
+test('an undo step that fails lists the commands left to run and the backup', () => {
+  const undo = new UndoList();
+  undo.push({ command: 'mv b a', run: () => {} });
+  undo.push({
+    command: 'mv d c',
+    run: () => {
+      throw new Error('busy');
+    },
+  });
+  undo.push({ command: 'mv f e', run: () => {} });
+  let message = '';
+  try {
+    relocateFailed(new Error('disk full'), undo, '/backups/x');
+  } catch (error) {
+    expect((error as CarnetError).code).toBe('WORKSPACE_RELOCATE_FAILED');
+    message = (error as Error).message;
+  }
+  expect(message).toContain('disk full; undo stopped, run by hand:\nmv d c\nmv b a');
+  expect(message).toContain('Database backup: /backups/x/carnet.db');
+  expect(message).not.toContain('mv f e');
+});

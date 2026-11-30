@@ -204,6 +204,7 @@ export const completionConfig = {
       options: workspace,
       subCommands: {
         rename: { args: { old: workspaces } },
+        merge: { args: { from: workspaces, into: workspaces } },
         drop: { args: { name: workspaces } },
         show: { options: workspace },
         add: { args: { path: directories }, options: workspace },

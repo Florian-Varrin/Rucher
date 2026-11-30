@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { CarnetError } from '../errors.ts';
@@ -13,7 +13,7 @@ import {
   type WorkspaceRowCounts,
 } from '../workspace-rows.ts';
 import { backupFolder, writeBackup } from './backup.ts';
-import { shellQuote, UndoList } from './undo.ts';
+import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
   isWorkspaceName,
   loadWorkspace,
@@ -109,27 +109,6 @@ function rewriteName(definition: string, name: string): void {
   writeFileSync(file, `${JSON.stringify({ ...content, name }, null, 2)}\n`);
 }
 
-function moveFolder(undo: UndoList, move: FolderMove): void {
-  renameSync(move.from, move.to);
-  undo.push({
-    command: `mv ${shellQuote(move.to)} ${shellQuote(move.from)}`,
-    run: () => renameSync(move.to, move.from),
-  });
-}
-
-function failed(error: unknown, undo: UndoList, backup: string): never {
-  const outcome = undo.undo();
-  const cause = error instanceof Error ? error.message : String(error);
-  if (outcome.left.length === 0) {
-    if (error instanceof CarnetError) throw error;
-    throw new CarnetError('WORKSPACE_RELOCATE_FAILED', `${cause}; nothing was changed`);
-  }
-  throw new CarnetError(
-    'WORKSPACE_RELOCATE_FAILED',
-    `${cause}; undo stopped, run by hand:\n${outcome.left.join('\n')}\nDatabase backup: ${join(backup, 'carnet.db')}`,
-  );
-}
-
 // The folders move first and the database last: a failure undoes the moves, the database never changed.
 export function renameWorkspace(
   db: DatabaseSync,
@@ -154,20 +133,19 @@ export function renameWorkspace(
   const undo = new UndoList();
   let paths = 0;
   try {
-    for (const move of plan.moves) moveFolder(undo, move);
+    for (const move of plan.moves) moveTracked(undo, move);
     rewriteName(workspaceDefinition(to, env), to);
     for (const host of hosts) {
-      const moved = host.relocateProject?.(runDirectories.from, runDirectories.to, env);
-      if (!moved) continue;
-      plan.moves.push({ what: `${host.displayName} project folder`, ...moved });
-      undo.push({
-        command: `mv ${shellQuote(moved.to)} ${shellQuote(moved.from)}`,
-        run: () => renameSync(moved.to, moved.from),
-      });
+      const relocation = host.relocateProject?.(runDirectories.from, runDirectories.to, env);
+      if (!relocation) continue;
+      for (const moved of relocation.moves) {
+        plan.moves.push({ what: `${host.displayName} project folder`, ...moved });
+      }
+      for (const step of relocation.undo) undo.push(step);
     }
     paths = renameWorkspaceRows(db, { from, to }, runDirectories).paths;
   } catch (error) {
-    failed(error, undo, backup);
+    relocateFailed(error, undo, backup);
   }
   const warnings: string[] = [];
   let trustMoved = false;

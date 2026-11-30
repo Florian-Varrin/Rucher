@@ -1,3 +1,7 @@
+import { renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { CarnetError } from '../errors.ts';
+
 export interface UndoStep {
   // The shell command that does the same by hand, printed when the step itself fails.
   command: string;
@@ -38,4 +42,25 @@ export class UndoList {
 
 export function shellQuote(path: string): string {
   return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+export function moveTracked(undo: UndoList, move: { from: string; to: string }): void {
+  renameSync(move.from, move.to);
+  undo.push({
+    command: `mv ${shellQuote(move.to)} ${shellQuote(move.from)}`,
+    run: () => renameSync(move.to, move.from),
+  });
+}
+
+export function relocateFailed(error: unknown, undo: UndoList, backup: string): never {
+  const outcome = undo.undo();
+  const cause = error instanceof Error ? error.message : String(error);
+  if (outcome.left.length === 0) {
+    if (error instanceof CarnetError) throw error;
+    throw new CarnetError('WORKSPACE_RELOCATE_FAILED', `${cause}; nothing was changed`);
+  }
+  throw new CarnetError(
+    'WORKSPACE_RELOCATE_FAILED',
+    `${cause}; undo stopped, run by hand:\n${outcome.left.join('\n')}\nDatabase backup: ${join(backup, 'carnet.db')}`,
+  );
 }

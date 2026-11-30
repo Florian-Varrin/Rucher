@@ -59,6 +59,8 @@ import {
   workspaceDrop,
   workspaceEdit,
   workspaceErrors,
+  workspaceErrorsAsync,
+  workspaceMerge,
   workspaceList,
   workspacePath,
   workspaceRemove,
@@ -658,6 +660,16 @@ async function askYes(question: string): Promise<boolean> {
   }
 }
 
+async function askNo(question: string): Promise<boolean> {
+  const { createInterface } = await import('node:readline/promises');
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return /^y/i.test((await prompt.question(question)).trim());
+  } finally {
+    prompt.close();
+  }
+}
+
 function commaList(value: string | undefined): string[] | undefined {
   return value
     ?.split(',')
@@ -669,7 +681,7 @@ const wsCommand = defineCommand({
   meta: {
     name: 'ws',
     description:
-      'The workspaces: create, rename, list, show, add or remove repos, render, edit instructions',
+      'The workspaces: create, rename, merge, list, show, add or remove repos, render, edit instructions',
   },
   args: { ...workspaceArgument },
   setup: forwardWorkspace,
@@ -715,6 +727,39 @@ const wsCommand = defineCommand({
         const io = processIo();
         process.exitCode = workspaceErrors(io, () =>
           workspaceRename(args.old, args.new, io, { dryRun: args['dry-run'] }),
+        );
+      },
+    }),
+    merge: defineCommand({
+      meta: {
+        name: 'merge',
+        description:
+          'Merge a workspace into another: sessions, notes, reports, Claude Code conversations, instructions',
+      },
+      args: {
+        from: { type: 'positional', description: 'Workspace merged, then removed', required: true },
+        into: { type: 'positional', description: 'Workspace kept', required: true },
+        'dry-run': {
+          type: 'boolean',
+          default: false,
+          description: 'Print what would move, change nothing',
+        },
+        edit: {
+          type: 'boolean',
+          default: true,
+          description: 'Open the merged instructions in $EDITOR (--no-edit to skip)',
+        },
+        yes: { type: 'boolean', default: false, description: 'Merge without asking' },
+      },
+      async run({ args }) {
+        const io = processIo();
+        process.exitCode = await workspaceErrorsAsync(io, () =>
+          workspaceMerge(args.from, args.into, io, {
+            dryRun: args['dry-run'],
+            edit: args.edit,
+            yes: args.yes,
+            confirm: process.stdin.isTTY ? askNo : undefined,
+          }),
         );
       },
     }),

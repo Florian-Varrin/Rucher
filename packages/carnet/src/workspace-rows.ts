@@ -131,3 +131,68 @@ export function renameWorkspaceRows(
     return { ...counts, paths: rewriteRunDirectory(db, runDirectories.from, runDirectories.to) };
   });
 }
+
+export interface MergeRowsInput {
+  names: { from: string; into: string };
+  runDirectories: { from: string; into: string };
+  // Exact old → new paths for files renamed on collision, applied before the prefix rewrite.
+  paths: ReadonlyMap<string, string>;
+  // A repo of from known under another name in into: from's name → into's name.
+  repos: ReadonlyMap<string, string>;
+}
+
+export interface MergeRowsResult extends WorkspaceRowCounts {
+  firstNumber: number;
+}
+
+export function nextNoteNumber(db: DatabaseSync, name: string): number {
+  const row = db
+    .prepare('SELECT COALESCE(MAX(number), 0) AS top FROM notes WHERE workspace = ?')
+    .get(name) as { top: number };
+  return Number(row.top) + 1;
+}
+
+export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): MergeRowsResult {
+  const { from, into } = input.names;
+  return inTransaction(db, () => {
+    const counts = workspaceRowCounts(db, from);
+    for (const [fromName, intoName] of input.repos) {
+      db.prepare(
+        `UPDATE note_repos SET repo = ?
+         WHERE repo = ? AND note IN (SELECT id FROM notes WHERE workspace = ?)`,
+      ).run(intoName, fromName, from);
+      db.prepare(
+        `UPDATE session_repos SET repo = ?
+         WHERE repo = ? AND session IN (SELECT id FROM sessions WHERE workspace = ?)`,
+      ).run(intoName, fromName, from);
+      db.prepare('UPDATE sessions SET repo = ? WHERE repo = ? AND workspace = ?').run(
+        intoName,
+        fromName,
+        from,
+      );
+    }
+    const firstNumber = nextNoteNumber(db, into);
+    // Offset, not renumbered densely: from's order and gaps stay, and no number can clash.
+    db.prepare('UPDATE notes SET workspace = ?, number = number + ? WHERE workspace = ?').run(
+      into,
+      firstNumber - 1,
+      from,
+    );
+    db.prepare('UPDATE sessions SET workspace = ? WHERE workspace = ?').run(into, from);
+    db.prepare(
+      'INSERT OR IGNORE INTO active_days (workspace, day) SELECT ?, day FROM active_days WHERE workspace = ?',
+    ).run(into, from);
+    db.prepare('DELETE FROM active_days WHERE workspace = ?').run(from);
+    for (const [oldPath, newPath] of input.paths) {
+      for (const [table, column] of [
+        ['agents', 'report_path'],
+        ['agents', 'sandbox'],
+        ['events', 'link'],
+      ]) {
+        db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(newPath, oldPath);
+      }
+    }
+    rewriteRunDirectory(db, input.runDirectories.from, input.runDirectories.into);
+    return { ...counts, firstNumber };
+  });
+}

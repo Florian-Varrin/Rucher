@@ -2,6 +2,7 @@ import { CarnetError } from '../errors.ts';
 import type { Workspace } from '../workspace/locate.ts';
 import type { Session } from '../sessions.ts';
 import { claudeCode } from './claude-code.ts';
+import type { UndoStep } from '../workspace/undo.ts';
 
 export interface HostSessionPayload {
   session_id: string;
@@ -74,6 +75,12 @@ export interface RelocatedFolder {
   to: string;
 }
 
+export interface ProjectRelocation {
+  moves: RelocatedFolder[];
+  // In the order applied, so they undo in reverse.
+  undo: UndoStep[];
+}
+
 export interface Host {
   id: string;
   displayName: string;
@@ -100,8 +107,13 @@ export interface Host {
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
   renderRunDirectory(workspace: Workspace): HostRender;
   // The host's own files kept per run directory, moved when a workspace is renamed.
-  relocateProject?(from: string, to: string, env: NodeJS.ProcessEnv): RelocatedFolder | null;
-  moveTrust?(from: string, to: string, env: NodeJS.ProcessEnv): boolean;
+  relocateProject?(
+    from: string,
+    to: string,
+    env: NodeJS.ProcessEnv,
+    mode?: 'move' | 'merge',
+  ): ProjectRelocation | null;
+  moveTrust?(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean;
 }
 
 export const DEFAULT_HOST = 'claude-code';

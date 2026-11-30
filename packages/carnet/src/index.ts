@@ -43,6 +43,14 @@ export {
   renameWorkspace,
   type RenameWorkspaceOptions,
 } from './workspace/rename.ts';
+export {
+  type FileMove,
+  type MergePlan,
+  type MergeResult as WorkspaceMergeResult,
+  mergeWorkspaces,
+  type MergeWorkspacesOptions,
+  planWorkspaceMerge,
+} from './workspace/merge.ts';
 export { backupsDirectory } from './workspace/backup.ts';
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
@@ -158,6 +166,7 @@ export {
   type HostSessionPayload,
   type HostSubagentPayload,
   type LaunchOptions,
+  type ProjectRelocation,
   type RelocatedFolder,
   type ResumeCommand,
 } from './hosts/host.ts';

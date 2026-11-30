@@ -5,10 +5,12 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  mkdirSync,
   readSync,
   renameSync,
   rmdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -37,9 +39,10 @@ import type {
   HostSessionPayload,
   HostSubagentPayload,
   LaunchOptions,
-  RelocatedFolder,
+  ProjectRelocation,
 } from './host.ts';
 import { CarnetError } from '../errors.ts';
+import { shellQuote, type UndoStep } from '../workspace/undo.ts';
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 const TRANSCRIPT_HEAD_BYTES = 64 * 1024;
@@ -285,30 +288,115 @@ export function claudeConfigFile(env: NodeJS.ProcessEnv = process.env): string {
     : join(env.HOME || homedir(), '.claude.json');
 }
 
-function relocateProject(from: string, to: string, env: NodeJS.ProcessEnv): RelocatedFolder | null {
-  const source = claudeProjectFolder(from, env);
-  const target = claudeProjectFolder(to, env);
-  if (!existsSync(source)) return null;
+function renameStep(from: string, to: string): UndoStep {
+  return {
+    command: `mv ${shellQuote(to)} ${shellQuote(from)}`,
+    run: () => renameSync(to, from),
+  };
+}
+
+function moveProject(source: string, target: string): ProjectRelocation {
   if (existsSync(target)) {
     throw new CarnetError(
       'WORKSPACE_EXISTS',
-      `Claude Code already has a project folder for ${to}: ${target}`,
+      `Claude Code already has a project folder: ${target}`,
     );
   }
   renameSync(source, target);
-  return { from: source, to: target };
+  return { moves: [{ from: source, to: target }], undo: [renameStep(source, target)] };
+}
+
+const MEMORY_INDEX = 'MEMORY.md';
+
+// Conversations are named by uuid and never collide; memory files can, so they take a prefix.
+function mergeProject(source: string, target: string, prefix: string): ProjectRelocation {
+  const relocation: ProjectRelocation = { moves: [], undo: [] };
+  const move = (from: string, to: string) => {
+    if (existsSync(to)) {
+      throw new CarnetError('WORKSPACE_EXISTS', `Claude Code project file already exists: ${to}`);
+    }
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(from, to);
+    relocation.moves.push({ from, to });
+    relocation.undo.push(renameStep(from, to));
+  };
+  for (const entry of readdirSync(source)) {
+    if (entry !== 'memory') move(join(source, entry), join(target, entry));
+  }
+  const memory = join(source, 'memory');
+  if (!existsSync(memory)) return removeEmpty(relocation, [source]);
+  const renamed = new Map<string, string>();
+  for (const entry of readdirSync(memory)) {
+    if (entry === MEMORY_INDEX) continue;
+    const name = existsSync(join(target, 'memory', entry)) ? `${prefix}-${entry}` : entry;
+    if (name !== entry) renamed.set(entry, name);
+    move(join(memory, entry), join(target, 'memory', name));
+  }
+  const fromIndex = join(memory, MEMORY_INDEX);
+  if (existsSync(fromIndex)) {
+    const intoIndex = join(target, 'memory', MEMORY_INDEX);
+    if (!existsSync(intoIndex)) move(fromIndex, intoIndex);
+    else {
+      const original = readFileSync(intoIndex, 'utf8');
+      const added = [...renamed].reduce(
+        (text, [from, to]) => text.replaceAll(`(${from})`, `(${to})`),
+        readFileSync(fromIndex, 'utf8'),
+      );
+      const separator = original.endsWith('\n') || original === '' ? '' : '\n';
+      writeFileSync(intoIndex, `${original}${separator}\n## Ex-workspace ${prefix}\n\n${added}`);
+      const fromText = readFileSync(fromIndex, 'utf8');
+      unlinkSync(fromIndex);
+      relocation.undo.push({
+        command: `# restore ${shellQuote(intoIndex)} and ${shellQuote(fromIndex)} by hand`,
+        run: () => {
+          writeFileSync(fromIndex, fromText);
+          writeFileSync(intoIndex, original);
+        },
+      });
+    }
+  }
+  return removeEmpty(relocation, [memory, source]);
+}
+
+// The emptied folders go too; the undo recreates them before moving the files back.
+function removeEmpty(relocation: ProjectRelocation, folders: string[]): ProjectRelocation {
+  for (const folder of folders) {
+    if (readdirSync(folder).length > 0) continue;
+    rmdirSync(folder);
+    relocation.undo.push({
+      command: `mkdir -p ${shellQuote(folder)}`,
+      run: () => mkdirSync(folder, { recursive: true }),
+    });
+  }
+  return relocation;
+}
+
+function relocateProject(
+  from: string,
+  to: string,
+  env: NodeJS.ProcessEnv,
+  mode: 'move' | 'merge' = 'move',
+): ProjectRelocation | null {
+  const source = claudeProjectFolder(from, env);
+  const target = claudeProjectFolder(to, env);
+  if (!existsSync(source)) return null;
+  if (mode === 'move') return moveProject(source, target);
+  if (!existsSync(target)) return moveProject(source, target);
+  return mergeProject(source, target, basename(from));
 }
 
 // Every running Claude session rewrites this file, so it is re-read right before the write and
-// only the trust entry changes.
-function moveTrust(from: string, to: string, env: NodeJS.ProcessEnv): boolean {
+// only the trust entry changes. Without a target, the entry is dropped.
+function moveTrust(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean {
   const file = claudeConfigFile(env);
   if (!existsSync(file)) return false;
   const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, unknown> };
   const projects = config.projects;
-  if (!projects || !(from in projects) || to in projects) return false;
+  if (!projects || !(from in projects) || (to !== null && to in projects)) return false;
   config.projects = Object.fromEntries(
-    Object.entries(projects).map(([key, value]) => [key === from ? to : key, value]),
+    Object.entries(projects).flatMap(([key, value]) =>
+      key !== from ? [[key, value]] : to === null ? [] : [[to, value]],
+    ),
   );
   const temporary = `${file}.rucher-${process.pid}`;
   writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: statSync(file).mode });
