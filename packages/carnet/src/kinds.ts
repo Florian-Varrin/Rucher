@@ -14,7 +14,10 @@ import {
   type DecisionInput,
   type FindingInput,
   formatFinding,
+  recommendedRoute,
   renderFindings,
+  SPAWN_KINDS,
+  type SpawnKind,
 } from './findings.ts';
 import {
   type AnswerInput,
@@ -410,13 +413,63 @@ export function findingsText(
   const pending = all.filter((finding) => finding.decision === null).length;
   const target = agent.target ? ` · target ${agent.target}` : '';
   const header = `${name}: ${pending} of ${all.length} pending${target}`;
+  const sendable = canSendBack(carnet, session, agent.target);
   return [
     header,
     ...findings.map((finding) => {
-      const decided = finding.decision ? ` → ${finding.decision}` : '';
-      return `${formatFinding(finding)}${decided}`;
+      const after = finding.decision
+        ? ` → ${finding.decision}${finding.reason ? ` (${finding.reason})` : ''}`
+        : ` · route: ${recommendedRoute(finding.severity, sendable)}`;
+      return `${formatFinding(finding)}${after}`;
     }),
   ].join('\n');
+}
+
+function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
+  if (!target || mainTargetRange(target) !== undefined) return false;
+  const source = carnet.agents.get(session, target);
+  return !!source && source.status !== 'test' && source.status !== 'closed';
+}
+
+const BRIEF_VERBS: Record<SpawnKind, string> = {
+  implement: 'fix',
+  plan: 'plan the fix of',
+  research: 'confirm the cause of',
+};
+
+// What an agent started from triage needs, whether it starts as a fork or cold.
+export function findingsBrief(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  numbers: readonly number[],
+  kind: string,
+): string {
+  const agent = requireAgent(carnet, session, name);
+  if (agent.kind !== 'review') {
+    throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, not review`);
+  }
+  if (!(SPAWN_KINDS as readonly string[]).includes(kind)) {
+    throw new CarnetError('INVALID_KIND', `An agent for findings is ${SPAWN_KINDS.join(', ')}`);
+  }
+  const findings = carnet.findings.list(session, name);
+  const missing = numbers.filter((n) => !findings.some((finding) => finding.n === n));
+  if (missing.length) {
+    throw new CarnetError(
+      'FINDING_NOT_FOUND',
+      `No finding ${missing.join(', ')} for ${name}; review_findings lists them`,
+    );
+  }
+  const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
+  const lines = [`From review ${name} of ${agent.target ?? 'its target'}${report}.`];
+  if (agent.target) lines.push(reviewContext(carnet, session, agent.target));
+  lines.push(`Findings to ${BRIEF_VERBS[kind as SpawnKind]}:`);
+  for (const finding of findings.filter((item) => numbers.includes(item.n))) {
+    const location = finding.location ? ` ${finding.location}` : '';
+    lines.push(`${finding.n}. [${finding.severity}]${location} — ${finding.text}`);
+    if (finding.fix) lines.push(`   Proposed fix: ${finding.fix}`);
+  }
+  return lines.join('\n');
 }
 
 export function decideText(

@@ -35,19 +35,19 @@ Gathering information (how something works, why it behaves so, what exists) goes
 
 ## Roles and tools
 
-| Who        | Calls                                  | When                                                                                                                              |
-| ---------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Main agent | `agent_start`                          | right before launching an agent, with its kind                                                                                    |
-| Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                          |
-| Main agent | next-action tools                      | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
-| Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
-| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
-| Main agent | `queue_reorder`                        | to pin the handling order when the human asks                                                                                     |
-| Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
-| Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                      |
-| Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
-| Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
-| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                                                               |
+| Who        | Calls                                  | When                                                                                                                                              |
+| ---------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Main agent | `agent_start`                          | right before launching an agent, with its kind                                                                                                    |
+| Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                                          |
+| Main agent | next-action tools                      | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings`, `review_decide` and `review_brief` |
+| Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                                |
+| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that                        |
+| Main agent | `queue_reorder`                        | to pin the handling order when the human asks                                                                                                     |
+| Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                                              |
+| Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                                      |
+| Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                                            |
+| Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                                   |
+| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                                                                               |
 
 Update **before and after** each piece of work, never batched at the end of a turn. The hooks show ⚙️ whenever the main agent works and ⏸ while it waits on an answer, so a forgotten `table_set` only loses the label. Notes and Main line text stay under 60 characters, without paths or backticks. When you start work of your own that the Main line doesn't name, `table_set` its text.
 

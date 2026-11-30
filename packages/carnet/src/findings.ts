@@ -7,6 +7,19 @@ export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
 export const FINDING_DECISIONS = ['sent', 'fixed', 'ignored'] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
+export const FINDING_ROUTES = ['send back', 'in main', 'implement', 'plan', 'research'] as const;
+export type FindingRoute = (typeof FINDING_ROUTES)[number];
+
+export const SPAWN_KINDS = ['implement', 'plan', 'research'] as const;
+export type SpawnKind = (typeof SPAWN_KINDS)[number];
+
+// Unapplied work goes back to its author; once applied, a suggestion is small enough for the
+// main agent and anything heavier gets its own implement agent.
+export function recommendedRoute(severity: FindingSeverity, canSendBack: boolean): FindingRoute {
+  if (canSendBack) return 'send back';
+  return severity === 'suggestion' ? 'in main' : 'implement';
+}
+
 export interface FindingInput {
   severity: FindingSeverity;
   location?: string | undefined;

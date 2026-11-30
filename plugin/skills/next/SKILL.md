@@ -69,10 +69,31 @@ Only when the human asks: `/rucher:next`, "<name> report", "apply <name>", "comm
 
 ## review: triage
 
-Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like a plan agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first, each with the route Carnet recommends: `send back` while the target is an implement agent not yet applied, else `in main` for a suggestion and `implement` for the rest. Ask about each finding in two steps, one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity, location, text and proposed fix in the question).
 
-- **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
-- **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.
-- **Ignore,** with a short reason.
+**What:**
 
-Record the decisions with `review_decide(name, [{n, decision, reason?}])` as they come (`sent`, `fixed` or `ignored`). After the last one, the review is closed and the result lists the findings to send back. When there are some, `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again. A new review of the same target can follow.
+- **Fix (Recommended),** its description naming the recommended route;
+- **Ignore,** with a short reason;
+- **Discuss:** talk the finding over with the human, then ask it again;
+- **Later:** nothing is recorded; the finding stays pending, and so does the review.
+
+**How,** only after Fix, the recommended route first:
+
+- **Send back to the agent,** only while the target is an implement agent not yet applied: the finding joins its list of fixes;
+- **In main:** the main agent makes the fix;
+- **Implement agent:** a new agent fixes it;
+- **Plan agent:** a new agent plans the fix, when it needs choices;
+- **Research agent:** a new agent confirms the cause, when it is not certain.
+
+With send back available, the four options are send back, in main, implement and plan; research goes through free text. For a new agent, propose a short name from the location in the option's description; free text gives another name, or `with <name>` to join an agent chosen earlier in this triage, so several findings share one agent.
+
+`--text` shows every pending finding with its route in one block; the human answers in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`, where `fix` alone takes the recommended route.
+
+Record each decision as it comes with `review_decide(name, [{n, decision, reason?}])`: `sent`, `fixed` (for a new agent, reason `<kind> agent <name>`), or `ignored`. With the last pending one, the review is closed and the result lists the findings to send back. Then:
+
+- **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
+- **In main:** fix them one at a time.
+- **New agents,** all at once after the last finding was asked: for each, `review_brief(name, findings, kind)` gives its brief; `agent_start` it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, and the brief. Choosing Fix with an agent is the human's request to launch it.
+
+A new review of the same target can follow.

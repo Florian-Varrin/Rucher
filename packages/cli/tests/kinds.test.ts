@@ -65,6 +65,10 @@ test('every kind has a start command, and next covers every next action', () => 
   expect(report).toContain('agent_promote(name, kind: plan)');
   expect(report).toContain('with `kind: implement`');
   expect(report).toContain('`rucher report <name> --edit`');
+  expect(report).toContain('**What:**');
+  expect(report).toContain('**Discuss:**');
+  expect(report).toContain('**Later:**');
+  expect(report).toContain('`review_brief(name, findings, kind)`');
 });
 
 test('launch descriptions route understanding to research and planned changes to plan', () => {

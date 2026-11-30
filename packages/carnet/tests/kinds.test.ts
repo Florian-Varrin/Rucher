@@ -354,9 +354,9 @@ test('review findings: blocking first, triage closes the review and lists what t
   expect((await call('review_findings', { name: 'hook-rv' })).text).toBe(
     [
       'hook-rv: 3 of 3 pending · target hook',
-      '1/3 [blocking] route.ts:12 — no auth (fix: check token)',
-      '2/3 [to_fix] route.ts:30 — leak',
-      '3/3 [suggestion] — rename x',
+      '1/3 [blocking] route.ts:12 — no auth (fix: check token) · route: send back',
+      '2/3 [to_fix] route.ts:30 — leak · route: send back',
+      '3/3 [suggestion] — rename x · route: send back',
     ].join('\n'),
   );
   expect(
@@ -379,7 +379,7 @@ test('review findings: blocking first, triage closes the review and lists what t
     ).text,
   ).toBe('decided 2 · 1 of 3 pending');
   expect((await call('review_findings', { name: 'hook-rv' })).text).toBe(
-    'hook-rv: 1 of 3 pending · target hook\n2/3 [to_fix] route.ts:30 — leak',
+    'hook-rv: 1 of 3 pending · target hook\n2/3 [to_fix] route.ts:30 — leak · route: send back',
   );
   expect(
     (await call('review_decide', { name: 'hook-rv', decisions: [{ n: 2, decision: 'sent' }] }))
@@ -655,4 +655,74 @@ test('reportDocument gives any other kind its whole report', async () => {
   expect(reportDocument(carnet, SESSION, 'auth').text).toBe('# auth\n\n## For the main\n\nx');
   await call('agent_start', { name: 'late', task: 't', kind: 'plan' });
   expect(() => reportDocument(carnet, SESSION, 'late')).toThrow('late has no report yet');
+});
+
+test('once the work is applied, findings are routed to the main agent or a new agent', async () => {
+  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main:a..b' });
+  await call('agent_done', {
+    name: 'mrv',
+    report_path: report('mrv', '# m'),
+    findings: [
+      { severity: 'suggestion', location: 'a.ts:1', text: 'rename' },
+      { severity: 'blocking', location: 'guard.ts:21', text: 'text match', fix: 'parse' },
+      { severity: 'to_fix', location: 'guard.ts:68', text: 'one dir' },
+    ],
+  });
+  expect((await call('review_findings', { name: 'mrv' })).text).toBe(
+    [
+      'mrv: 3 of 3 pending · target main:a..b',
+      '1/3 [blocking] guard.ts:21 — text match (fix: parse) · route: implement',
+      '2/3 [to_fix] guard.ts:68 — one dir · route: implement',
+      '3/3 [suggestion] a.ts:1 — rename · route: in main',
+    ].join('\n'),
+  );
+  await call('review_decide', {
+    name: 'mrv',
+    decisions: [{ n: 1, decision: 'fixed', reason: 'implement agent guard-fix' }],
+  });
+  expect((await call('review_findings', { name: 'mrv', all: true })).text).toContain(
+    '1/3 [blocking] guard.ts:21 — text match (fix: parse) → fixed (implement agent guard-fix)',
+  );
+  expect(
+    (await call('review_brief', { name: 'mrv', findings: [1, 2], kind: 'implement' })).text,
+  ).toBe(
+    [
+      `From review mrv of main:a..b (report: ${destination('mrv')}).`,
+      'target main, commits a..b',
+      'Findings to fix:',
+      '1. [blocking] guard.ts:21 — text match',
+      '   Proposed fix: parse',
+      '2. [to_fix] guard.ts:68 — one dir',
+    ].join('\n'),
+  );
+  expect((await call('review_brief', { name: 'mrv', findings: [2], kind: 'plan' })).text).toContain(
+    'Findings to plan the fix of:',
+  );
+  expect(
+    (await call('review_brief', { name: 'mrv', findings: [3], kind: 'research' })).text,
+  ).toContain('Findings to confirm the cause of:');
+  expect((await call('review_brief', { name: 'mrv', findings: [9], kind: 'plan' })).text).toContain(
+    'FINDING_NOT_FOUND',
+  );
+  expect((await call('review_brief', { name: 'mrv', findings: [1], kind: 'review' })).isError).toBe(
+    true,
+  );
+  expect(carnet.events.read(SESSION).some((event) => event.type === 'triaged')).toBe(false);
+});
+
+test('an applied target no longer takes findings back', async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-rv',
+    report_path: report('hook-rv', '## Verdict\n\nok'),
+    findings: [{ severity: 'to_fix', text: 'leak' }],
+  });
+  await call('agent_step', { name: 'hook', step: 'applying' });
+  await call('agent_step', { name: 'hook', step: 'applied' });
+  expect((await call('review_findings', { name: 'hook-rv' })).text).toContain(
+    '1/1 [to_fix] — leak · route: implement',
+  );
+  expect(
+    (await call('review_brief', { name: 'hook-rv', findings: [1], kind: 'implement' })).text,
+  ).toContain('target hook (implement, promoted from plan, test)');
 });
