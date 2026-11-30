@@ -418,6 +418,28 @@ test('agent_report gives an analyze its understanding, plan steps and open quest
   );
 });
 
+test('agent_report shows an analyze without a plan its whole understanding', async () => {
+  await call('agent_start', { name: 'how', task: 't', kind: 'analyze' });
+  await call('agent_done', {
+    name: 'how',
+    report_path: report(
+      'how',
+      '## Understanding\n\nNo change asked.\n\nThe cache expires after 60 s.\n\n## Plan\n\nnone: no change asked\n\n## Learnings\n\nnone',
+    ),
+  });
+  expect((await call('agent_report', { name: 'how' })).text).toBe(
+    [
+      'how [an] 👀 → validate',
+      'Understanding:',
+      'No change asked.',
+      'The cache expires after 60 s.',
+      'Plan: none: no change asked',
+      'Questions: 0 open',
+      `report: ${destination('how')}`,
+    ].join('\n'),
+  );
+});
+
 test('agent_report keeps an implement short and counts a review by severity', async () => {
   await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
   const done = Array.from({ length: 10 }, (_, i) => `- file${i}.ts: change\n  - detail`).join('\n');

@@ -51,6 +51,8 @@ Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", 
 - **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable, and the sandbox is removed.
 - **Later:** nothing. The agent stays on 👀 review.
 
+A plan of `none: no change asked` has nothing to implement: recommend Close.
+
 ## implement: apply
 
 Only when the human asks: `/rucher:report`, "<name> report", "apply <name>". Follow "Applying a fork" in the workflow; the summary already showed what was done, so the presentation after the checks keeps to their results and the commit message. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.

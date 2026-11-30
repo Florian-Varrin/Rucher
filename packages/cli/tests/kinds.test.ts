@@ -61,6 +61,13 @@ test('every kind has a start command, and report covers every next action', () =
   }
 });
 
+test('launch descriptions route understanding to research and planned changes to analyze', () => {
+  const description = (kind: string) =>
+    String(frontmatterOf(files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '').description);
+  expect(description('research')).toContain('how something works');
+  expect(description('analyze')).toContain('for understanding alone, use research');
+});
+
 test('frontmatter is valid and every command stays reachable by the model', () => {
   for (const [path, content] of files) {
     const fields = frontmatterOf(content);

@@ -219,11 +219,19 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...block('Gaps', firstLines(section('gaps'), 3)),
     );
   } else if (agent.kind === 'analyze') {
-    const steps = planSteps(section(...PLAN));
+    const plan = section(...PLAN);
+    const steps = planSteps(plan);
     const open = carnet.questions.list(session, name, true).length;
+    // Without steps the analysis answered a question in Understanding, so show the answer whole.
+    const understanding = section('understanding');
     lines.push(
-      ...block('Understanding', firstParagraph(section('understanding'), 5)),
-      ...block(`Plan, ${steps.length} steps`, steps),
+      ...block(
+        'Understanding',
+        steps.length > 0 ? firstParagraph(understanding, 5) : firstLines(understanding, 15),
+      ),
+      ...(steps.length > 0
+        ? block(`Plan, ${steps.length} steps`, steps)
+        : [`Plan: ${firstLines(plan, 1)[0] ?? 'none'}`]),
       `Questions: ${open} open`,
     );
   } else if (agent.kind === 'implement') {

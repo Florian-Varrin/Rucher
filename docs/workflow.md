@@ -23,6 +23,8 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 | `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply       |
 | `review`    | reviews an implement agent or main    | no          | cold, always                | triage      |
 
+Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Analyze is for a change whose approach must be planned.
+
 - **Launch:** `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
 - **Report:** `/rucher:report [agent] [--text]` shows the report's summary from `agent_report`, then runs the next action by kind. Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.

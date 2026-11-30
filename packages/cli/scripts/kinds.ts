@@ -28,9 +28,9 @@ const LAUNCH_ARGUMENTS: Record<KindName, string> = {
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
-    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use only when the human asks for a research agent.',
+    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.',
   analyze:
-    'Launch a Rucher analyze agent: a fork that plans a task and asks its open questions, without implementing. Use only when the human asks for an analysis.',
+    'Launch a Rucher analyze agent: a fork that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
   implement:
     'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.',
   review:

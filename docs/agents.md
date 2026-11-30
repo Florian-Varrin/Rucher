@@ -11,7 +11,7 @@ The main agent of a session hands work to agents: forks that see the conversatio
 | `implement` | `[im]` | implements a task in its own worktree                   | yes         | fork with a worktree        | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
 | `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no          | cold, always                | 👀                         | triage: send each finding back, fix it in main, or ignore it                   |
 
-An agent that doesn't say its kind is an `analyze` agent.
+Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Analyze is for a change whose approach must be planned.
 
 ## Launch
 

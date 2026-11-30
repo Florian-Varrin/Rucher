@@ -1,6 +1,6 @@
 ---
 name: analyze
-description: 'Launch a Rucher analyze agent: a fork that plans a task and asks its open questions, without implementing. Use only when the human asks for an analysis.'
+description: 'Launch a Rucher analyze agent: a fork that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.'
 argument-hint: <task>
 ---
 
@@ -27,6 +27,8 @@ Report sections, in this order:
 - `## Understanding`: the task restated, with its scope.
 - `## Plan`: always present. The steps, the files touched, the choices made by default. The plan assumes every recommendation below is accepted.
 - `## Learnings`: candidate notes, or `none`.
+
+When the task asks for no change, say so in Understanding and answer it there, write Plan as `none: no change asked`, and ask no implementation question.
 
 When your prompt gives you a sandbox folder, you may write, install packages and commit there, never elsewhere, and never push or install globally. Start every writing shell command with `cd <sandbox> &&`, since each command starts outside it. Carnet removes the sandbox when you close: add a `## Cleanup` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 
