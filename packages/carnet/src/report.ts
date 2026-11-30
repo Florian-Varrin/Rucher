@@ -23,13 +23,35 @@ function headings(lines: readonly string[]): (string | undefined)[] {
   });
 }
 
+function headingTitle(heading: string): string {
+  const [title = ''] = normalize(heading)
+    .replace(/^\d+[.)]\s*/, '')
+    .replace(/[*_`]/g, '')
+    .split(/[:(]/);
+  return title.trim();
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchRank(heading: string, names: readonly string[]): number {
+  const title = headingTitle(heading);
+  if (names.some((name) => title === name || title === `${name}s`)) return 1;
+  const word = names.some((name) =>
+    new RegExp(`(^|[^a-z0-9])${escape(name)}s?($|[^a-z0-9])`).test(title),
+  );
+  return word ? 2 : 0;
+}
+
 export function extractSection(markdown: string, names: readonly string[]): string | undefined {
   const wanted = names.map(normalize);
   const lines = markdown.split('\n');
   const titles = headings(lines);
-  const start = titles.findIndex(
-    (heading) => heading !== undefined && wanted.some((name) => normalize(heading).includes(name)),
-  );
+  const ranks = titles.map((heading) => (heading === undefined ? 0 : matchRank(heading, wanted)));
+  // An exact heading wins over one that only contains the name: `## Done` over `## Verification done`.
+  const exact = ranks.indexOf(1);
+  const start = exact !== -1 ? exact : ranks.indexOf(2);
   if (start === -1) return undefined;
   const end = titles.findIndex((heading, index) => index > start && heading !== undefined);
   return lines

@@ -462,6 +462,18 @@ test('extractSection skips a heading inside a code fence', () => {
   );
 });
 
+test('extractSection matches whole words and prefers an exact heading', () => {
+  expect(extractSection('## Explanation\n\nx\n\n## Plan\n\nsteps', ['plan'])).toBe('steps');
+  expect(extractSection('## Planned follow-up\n\nx', ['plan'])).toBeUndefined();
+  expect(extractSection('## Abandoned\n\nx\n\n## Done\n\nok', ['done'])).toBe('ok');
+  expect(extractSection('## Verification done\n\nx\n\n## Done\n\nok', ['done'])).toBe('ok');
+  expect(extractSection('## Implementation plan\n\nsteps', ['plan'])).toBe('steps');
+  expect(extractSection('## 1. Verdict: no-go\n\nwhy', ['verdict'])).toBe('why');
+  expect(extractSection('## Answers (2026-11-30)\n\na', ['answers'])).toBe('a');
+  expect(extractSection('## Commit messages\n\nm', ['commit message'])).toBe('m');
+  expect(extractSection('## **Plan**\n\ns', ['plan'])).toBe('s');
+});
+
 test('agent_report gives a plan its understanding, plan steps and open questions', async () => {
   await call('agent_start', { name: 'plan', task: 't', kind: 'plan' });
   await call('agent_done', {
