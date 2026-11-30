@@ -79,3 +79,15 @@ test('null, a step, a close and a promotion clear the blocker', () => {
   carnet.agents.drop(SESSION, 'theme-pass');
   expect(carnet.agents.get(SESSION, 'theme-pass')?.blockedOn).toBeNull();
 });
+
+test('a running agent with a blocker shows under Waiting on agents, not Running, until the blocker closes', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.start(SESSION, { name: 'later', task: 't', kind: 'analyze' });
+  carnet.agents.update(SESSION, 'later', { status: 'running', blockedOn: 'theme-vue' });
+  expect(view().blocked.map((line) => line.name)).toEqual(['later']);
+  expect(view().running.map((line) => line.name)).toEqual(['theme-vue']);
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  stepAgent(carnet, SESSION, { name: 'theme-vue', step: 'committed', commit: 'abc' });
+  expect(view().blocked).toEqual([]);
+  expect(view().running.map((line) => line.name)).toEqual(['later']);
+});

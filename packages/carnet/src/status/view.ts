@@ -134,9 +134,10 @@ export function buildStatusView(
     .filter((agent) => !isBlocked(agent) && !tableIsAbout(table, agent.name))
     .sort(compareWaiting)
     .map((agent) => toLine(agent, waitingAction(ctx, agent)));
-  const blocked = handed.filter(isBlocked).map((agent) => toLine(agent, `→ ${agent.blockedOn}`));
+  // Whatever its status, even one registered as running before its launch.
+  const blocked = agents.filter(isBlocked).map((agent) => toLine(agent, `→ ${agent.blockedOn}`));
   const running = agents
-    .filter((agent) => agent.status === 'running')
+    .filter((agent) => agent.status === 'running' && !isBlocked(agent))
     .map((agent) => toLine(agent, runningAction(agent)));
   return {
     time: formatClock(ctx.now()),

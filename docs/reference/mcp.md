@@ -90,6 +90,6 @@ Rules enforced by the server:
 - ⚙️, ⏸ and ⚠ come from the hooks, never from a tool call.
 - `agent_step` replaces the agent's note with its own, or clears it.
 - A note longer than 60 characters is truncated; paths and backticks are stripped. Applied to agent names, notes and the Main line text.
-- Order of "Waiting on you": questions first, then by next action (validate, triage, inject, apply, test, the rest), oldest first inside each; `queue_reorder` can override it. An agent named on the Main line is left out, and so is an agent whose `blocked_on` agent is still open: it shows under "Waiting on agents" with `→ <agent>`, and comes back once that agent closes.
+- Order of "Waiting on you": questions first, then by next action (validate, triage, inject, apply, test, the rest), oldest first inside each; `queue_reorder` can override it. An agent named on the Main line is left out, and so is an agent whose `blocked_on` agent is still open, which also leaves Running: it shows under "Waiting on agents" with `→ <agent>`, and goes back once that agent closes.
 - Agents are never deleted: `agent_drop` closes them, and events keep the history.
 - Closing an agent, by any step, inject or drop, removes its sandbox, only when the stored path is still under `<run directory>/sandboxes/`.

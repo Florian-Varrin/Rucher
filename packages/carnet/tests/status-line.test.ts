@@ -58,6 +58,14 @@ test('agents waiting on another agent are counted apart', () => {
   expect(line(carnet)).toBe('⏳1 · ⛓1');
 });
 
+test('a running agent with a blocker counts as blocked, not running', () => {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'analyze' });
+  carnet.agents.update(SESSION, 'theme-pass', { status: 'running', blockedOn: 'theme-vue' });
+  expect(line(carnet)).toBe('⏳1 · ⛓1');
+});
+
 test('the plugin lag warning replaces everything else', () => {
   const { carnet } = withSession();
   carnet.turn.start(SESSION);

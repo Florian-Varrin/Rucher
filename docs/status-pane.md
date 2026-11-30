@@ -42,7 +42,7 @@ Notes
 - **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.
 - **Main** is always there: what the main agent is doing (see below).
 - **Waiting on you** is your queue: questions first, then by next action (validate, triage, inject, apply, test, the rest), oldest first inside each. The main agent can reorder it (`queue_reorder`). An agent named on the Main line is left out until the line moves on.
-- **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), with `→ <agent>`; each comes back to "Waiting on you" once that agent closes.
+- **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), whatever their status, with `→ <agent>`; each goes back to its own section once that agent closes.
 - **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one promoted from a research or an analysis says so.
 - **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
 - **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: notes first, then running, then waiting, each cut to `… N more`.

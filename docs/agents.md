@@ -45,7 +45,7 @@ or in words: "auth report", "inject auth", "validate cache", "ask me the questio
 
 ## Agents waiting on other agents
 
-When an agent can't go on until another one is done, the main agent marks it `blocked_on` that agent. It leaves "Waiting on you" for "Waiting on agents" (`→ <agent>`) and comes back once that agent closes. It can only wait on an open agent of the same session, never on itself, and never in a cycle.
+When an agent can't go on until another one is done, the main agent marks it `blocked_on` that agent. It leaves "Waiting on you" or "Running" for "Waiting on agents" (`→ <agent>`) and goes back once that agent closes. It can only wait on an open agent of the same session, never on itself, and never in a cycle.
 
 ## Reports
 
