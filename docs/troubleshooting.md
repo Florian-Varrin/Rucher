@@ -17,7 +17,9 @@ In a running session, `/reload-plugins` reloads the plugin without a restart. Un
 
 ## ⚙️ stays on after the main agent stopped
 
-The turn ends on Claude Code's `Stop` hook. A session whose hooks were loaded from an older plugin never gets one: update the plugin and restart the session (see above). A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
+Claude Code runs no hook when you interrupt a turn (Esc): `Stop` is skipped on an interrupt, so the Main line and the status line keep `⚙️ main working`, or `⏸ waiting on you` if you dismissed a question, until your next prompt's turn ends. Nothing is wrong: send the next prompt, or ignore it.
+
+Otherwise, the turn ends on Claude Code's `Stop` hook. A session whose hooks were loaded from an older plugin never gets one: update the plugin and restart the session (see above). A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
 
 ## An agent stays on `reporting`
 

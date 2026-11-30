@@ -55,7 +55,7 @@ On a narrow terminal only the workspace is cut on the clock line, never the cloc
 
 The Main line comes from two sources:
 
-- **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`), `⏸` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
+- **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`; an interrupted turn has no `Stop`, so it shows until the next prompt's turn ends, see [troubleshooting](troubleshooting.md)), `⏸` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
 - **The tools give the text.** `table_set` and `agent_step` say what the main agent works on (`webhook applying`); once applied, the agent leaves the Main line and waits first under test.
 
 Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
