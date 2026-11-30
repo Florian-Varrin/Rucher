@@ -38,11 +38,11 @@ End with `agent_done` (your name, the report path) as your last tool action, the
 
 ## Next action: inject
 
-Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "analyze <name> next", "implement <name> next".
+Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
 
 A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
 
 - **Inject (Recommended):** `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`. Confirm in one line: `<name> injected (<n> lines).`
-- **Analyze next:** ask what to plan, unless the human said it. `agent_promote(name, kind: analyze)`, then `SendMessage` to the agent: the analyze contract from `/rucher:start:analyze` and what to plan. It keeps its sandbox.
+- **Plan next:** ask what to plan, unless the human said it. `agent_promote(name, kind: plan)`, then `SendMessage` to the agent: the plan contract from `/rucher:start:plan` and what to plan. It keeps its sandbox.
 - **Implement next,** for a fork only, since a cold agent can't edit files: see "Promoting an agent" in the workflow, with `kind: implement`.
 - **Later:** nothing. The agent stays waiting.

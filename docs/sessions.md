@@ -82,7 +82,7 @@ The next `rucher resume` gives Claude Code the new name as its title.
 | `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, Running, legend |
 | `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                       |
 | `rucher status --all`                    | every session with open agents, a Main line or note activity: the clock and the workspace, one block per session (its name), one legend                          |
-| `rucher status --kind analyze`           | only the agents of one kind: research, analyze, implement or review                                                                                              |
+| `rucher status --kind plan`              | only the agents of one kind: research, plan, implement or review                                                                                                 |
 | `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                            |
 | `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                   |
 | `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                          |

@@ -12,7 +12,7 @@ export interface GuardInput {
   command?: string | undefined;
   cwd?: string | undefined;
   worktree?: string | null | undefined;
-  // A research or analyze agent's throwaway folder, where it may write, install and commit.
+  // A research or plan agent's throwaway folder, where it may write, install and commit.
   sandbox?: string | null | undefined;
   // Claude Code's per-session temporary folder, where agents write their reports.
   scratchRoot: string;

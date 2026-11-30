@@ -153,3 +153,36 @@ test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", 
   expect(reason(`${sandbox}/spike.ts`)).toBeUndefined();
   expect(reason('/repo/src/a.ts')).toContain(`its sandbox ${sandbox}`);
 });
+
+test("the main agent's launches are guarded: built-in Plan, plan mode, wrong subagent type", () => {
+  const { send, env, root } = started();
+  const decision = (io: ReturnType<typeof makeIo>) =>
+    io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput;
+  const plan = decision(
+    send(preToolUse, {
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'Plan', description: 'design', prompt: 'p' },
+    }),
+  );
+  expect(plan?.permissionDecision).toBe('deny');
+  expect(plan?.permissionDecisionReason).toContain('/rucher:start:plan');
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.close();
+  expect(
+    decision(send(preToolUse, { tool_name: 'EnterPlanMode', tool_input: {} }))
+      ?.permissionDecisionReason,
+  ).toContain('cache is a Rucher plan agent waiting for its fork');
+  const launch = (subagent_type: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Agent',
+        tool_input: { subagent_type, description: 'cache', prompt: 'You are agent `cache`.' },
+      }),
+    );
+  expect(launch('general-purpose')?.permissionDecision).toBe('deny');
+  expect(launch('fork')).toBeUndefined();
+});

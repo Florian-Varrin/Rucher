@@ -389,6 +389,46 @@ ALTER TABLE sessions ADD COLUMN plugin_version TEXT;
 -- A research or analyze agent's throwaway folder under the run directory, writable through the guard.
 ALTER TABLE agents ADD COLUMN sandbox TEXT;
 `,
+  `
+-- The analyze kind is now plan. launch_requested_at marks the Agent call that launches an agent,
+-- so the next subagent pairs with it rather than with an older registered one.
+CREATE TABLE agents_new (
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('research', 'plan', 'implement', 'review')),
+  promoted_from TEXT CHECK (promoted_from IN ('research', 'plan', 'implement', 'review')),
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  PRIMARY KEY (session, name)
+);
+INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox)
+SELECT session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at,
+  CASE kind WHEN 'analyze' THEN 'plan' ELSE kind END,
+  CASE promoted_from WHEN 'analyze' THEN 'plan' ELSE promoted_from END,
+  target, blocked_on, sandbox
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE INDEX agents_session_status ON agents(session, status);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

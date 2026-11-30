@@ -142,7 +142,7 @@ test('log --agents leaves out session lifecycle events', () => {
   const { carnet, session } = shop();
   session('a1', 'active', 'shop-auth');
   carnet.events.log('a1', { type: 'session.started' });
-  carnet.agents.start('a1', { name: 'banner', task: 't', kind: 'analyze' });
+  carnet.agents.start('a1', { name: 'banner', task: 't', kind: 'plan' });
   const all = makeIo();
   logOnce(carnet, all, { session: 'shop-auth', count: 20 });
   expect(all.output.join('')).toContain('session.started');

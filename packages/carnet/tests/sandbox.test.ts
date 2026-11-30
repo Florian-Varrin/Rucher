@@ -13,7 +13,7 @@ const bash = (command: string, cwd = '/runs/shop') =>
   guardToolCall({ kind: 'research', toolName: 'Bash', command, cwd, sandbox, scratchRoot });
 
 test('a sandboxed agent writes files in its sandbox and the scratchpad only', () => {
-  for (const kind of ['research', 'analyze'] as const) {
+  for (const kind of ['research', 'plan'] as const) {
     const write = (filePath: string) =>
       guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoot });
     expect(write(`${sandbox}/spike.ts`)).toBeUndefined();
@@ -66,7 +66,7 @@ test('implement ignores a sandbox and keeps its worktree fence', () => {
   ).toContain('limits writes to its worktree');
 });
 
-function startSandboxed(name: string, kind: 'research' | 'analyze' = 'research') {
+function startSandboxed(name: string, kind: 'research' | 'plan' = 'research') {
   const made = withSession();
   const root = sandboxesDirectory(made.carnet.requireWorkspace());
   const path = join(root, name);
@@ -85,7 +85,7 @@ test('a relative sandbox resolves against the run directory', () => {
   const agent = carnet.agents.start(SESSION, {
     name: 'spike',
     task: 't',
-    kind: 'analyze',
+    kind: 'plan',
     sandbox: 'sandboxes/spike',
   });
   expect(agent.sandbox).toBe(join(root, 'sandboxes', 'spike'));
@@ -142,9 +142,9 @@ test('injecting a sandboxed research removes its sandbox', () => {
   expect(existsSync(path)).toBe(false);
 });
 
-test('a research promoted to analyze keeps its sandbox, and loses it once promoted to implement', () => {
+test('a research promoted to plan keeps its sandbox, and loses it once promoted to implement', () => {
   const { carnet, path } = startSandboxed('spike');
-  carnet.agents.promote(SESSION, 'spike', { kind: 'analyze' });
+  carnet.agents.promote(SESSION, 'spike', { kind: 'plan' });
   expect(existsSync(path)).toBe(true);
   expect(carnet.agents.get(SESSION, 'spike')?.sandbox).toBe(path);
   expect(carnet.agents.promote(SESSION, 'spike', { kind: 'implement' }).sandboxRemoved).toBe(true);

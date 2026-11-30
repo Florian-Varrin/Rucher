@@ -35,7 +35,7 @@ Report sections, in this order:
 - `## Commit message`: one line.
 - `## Learnings`: candidate notes, or `none`.
 
-Questions for the human go through `agent_done` only, never in the report, with the same shape as an analyze agent's. Review findings sent back to you come as a list of fixes: handle them, then finish again.
+Questions for the human go through `agent_done` only, never in the report, with the same shape as a plan agent's. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.
 

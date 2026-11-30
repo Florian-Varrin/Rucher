@@ -48,7 +48,7 @@ function plural(count: number, word: string): string {
 
 function actionWord(agent: Agent): string {
   const { kind, status } = agent;
-  if (status === 'answer') return kind === 'analyze' ? 'validate' : 'answer';
+  if (status === 'answer') return kind === 'plan' ? 'validate' : 'answer';
   if (status === 'review' && kind !== 'implement') return KIND_ACTIONS[kind];
   if (status === 'apply' && kind === 'implement') return 'apply';
   if (status === 'test') return status;

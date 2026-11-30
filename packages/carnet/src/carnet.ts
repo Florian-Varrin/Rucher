@@ -106,7 +106,14 @@ import {
 } from './sessions.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
 import { buildStatusView, type StatusViewOptions } from './status/view.ts';
-import { byHostAgentId, pairSubagent, stopSubagent } from './subagents.ts';
+import {
+  byHostAgentId,
+  pairSubagent,
+  pendingPlanAgent,
+  requestLaunch,
+  stopSubagent,
+  unpairedAgent,
+} from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
@@ -227,8 +234,12 @@ export class Carnet {
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
     byHostAgentId: (session: string, hostAgentId: string) =>
       byHostAgentId(this.ctx, session, hostAgentId),
-    pairSubagent: (session: string, hostAgentId: string) =>
-      pairSubagent(this.ctx, session, hostAgentId),
+    pairSubagent: (session: string, hostAgentId: string, names?: readonly string[]) =>
+      pairSubagent(this.ctx, session, hostAgentId, names),
+    unpaired: (session: string, names: readonly string[]) =>
+      unpairedAgent(this.ctx, session, names),
+    pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),
+    requestLaunch: (session: string, name: string) => requestLaunch(this.ctx, session, name),
     stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>
       stopSubagent(this.ctx, session, hostAgentId, names),
   };

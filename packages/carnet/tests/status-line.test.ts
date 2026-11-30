@@ -25,7 +25,7 @@ test('nothing to show gives an empty line', () => {
 
 test('the main state comes first, then the first waiting agent spelled out, then the counts', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
   carnet.questions.add(SESSION, 'cache', [
     { text: 'Where?', recommendation: 'Redis' },
     { text: 'TTL?', recommendation: '5 min' },
@@ -36,7 +36,7 @@ test('the main state comes first, then the first waiting agent spelled out, then
   carnet.agents.start(SESSION, { name: 'billing', task: 't', kind: 'implement' });
   carnet.turn.start(SESSION);
   expect(line(carnet)).toBe(
-    '⚙️ working · next: ❓ [an] cache validate · 2 questions · ❓1 👀1 · ⏳1',
+    '⚙️ working · next: ❓ [pl] cache validate · 2 questions · ❓1 👀1 · ⏳1',
   );
   carnet.turn.wait(SESSION);
   expect(line(carnet)).toContain('⏸ waiting on you · next:');
@@ -53,7 +53,7 @@ test('only running agents keep it short', () => {
 test('agents waiting on another agent are counted apart', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
-  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(line(carnet)).toBe('⏳1 · ⛓1');
 });
@@ -61,7 +61,7 @@ test('agents waiting on another agent are counted apart', () => {
 test('a running agent with a blocker counts as blocked, not running', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
-  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'theme-pass', { status: 'running', blockedOn: 'theme-vue' });
   expect(line(carnet)).toBe('⏳1 · ⛓1');
 });

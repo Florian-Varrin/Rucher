@@ -21,16 +21,16 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 | Kind        | Role                                  | Writes code | Runs as                     | Next action |
 | ----------- | ------------------------------------- | ----------- | --------------------------- | ----------- |
 | `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject      |
-| `analyze`   | plans a task, asks its open questions | no          | fork                        | validate    |
+| `plan`      | plans a task, asks its open questions | no          | fork                        | validate    |
 | `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply       |
 | `review`    | reviews an implement agent or main    | no          | cold, always                | triage      |
 
-Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Analyze is for a change whose approach must be planned.
+Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork started with `agent_start` (`kind: plan`), never Claude Code's built-in `Plan` subagent or plan mode.
 
-- **Launch:** `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
+- **Launch:** `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
 - **Report:** `/rucher:report [agent] [--text]` shows the report's summary from `agent_report`, then runs the next action by kind. Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
-- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review, except inside a research or analyze agent's sandbox, where only push and global installs stay refused; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, plan and review, except inside a research or plan agent's sandbox, where only push and global installs stay refused; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type.
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation: its prompt carries everything it needs. A fork does.
 
 ## Roles and tools
@@ -64,7 +64,7 @@ An agent works alone, writes its report to a file, updates its status, then wait
 
 ### Promoting an agent
 
-An agent can continue under another kind: a research into analyze or implement, an analyze into implement once its plan is validated. The same agent keeps its name, its history and its context, and its previous report is kept beside the new one (`<name>.research.md`, `<name>.plan.md`). A sandbox stays on a promotion to analyze and is removed on a promotion to implement. Only a fork goes to implement, since a cold agent can't edit files.
+An agent can continue under another kind: a research into plan or implement, a plan into implement once its plan is validated. The same agent keeps its name, its history and its context, and its previous report is kept beside the new one (`<name>.research.md`, `<name>.plan.md`). A sandbox stays on a promotion to plan and is removed on a promotion to implement. Only a fork goes to implement, since a cold agent can't edit files.
 
 1. For implement, when the human allows worktrees, create one at the base commit.
 2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given: the agent becomes that kind and ⏳ running.
@@ -74,7 +74,7 @@ An agent can continue under another kind: a research into analyze or implement, 
 
 - The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it (`/rucher:report`); the reports of other agents stay held, also when several finish together.
 - `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
-- The agent then waits on its next action: research 👀 (inject), analyze ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
+- The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
 - When the human asks for a report, `agent_report` gives its summary instead of the main agent reading the whole file into context.
 - Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).
 
@@ -118,7 +118,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | test       | 🧪    | human    | applied, to test and commit                |
 | closed     | —     | —        | finished, hidden, kept in the journal      |
 
-The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` analyze, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
+The kind is shown as a tag before each agent's name: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
 "Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
 

@@ -66,7 +66,7 @@ const agentStart = defineTool({
     kind: z
       .enum(AGENT_KINDS, { error: KIND_REQUIRED })
       .describe(
-        'Agent type, required: research (reads, reports for the main), analyze (plan and questions), implement (writes code, the only kind with a worktree), review (reads a diff, reports findings)',
+        'Agent type, required: research (reads, reports for the main), plan (plans a wanted change and asks its questions; a Rucher fork, never the built-in Plan subagent), implement (writes code, the only kind with a worktree), review (reads a diff, reports findings)',
       ),
     target: z
       .string()
@@ -78,7 +78,7 @@ const agentStart = defineTool({
       .string()
       .optional()
       .describe(
-        "Research or analyze only: throwaway folder under the run directory's sandboxes folder, created empty, writable by the agent, removed when it closes",
+        "Research or plan only: throwaway folder under the run directory's sandboxes folder, created empty, writable by the agent, removed when it closes",
       ),
     session,
   }),
@@ -269,7 +269,7 @@ const agentQuestions = defineTool({
 const agentAnswer = defineTool({
   name: 'agent_answer',
   description:
-    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: an analyze to 👀 review with its plan to validate, an implement to 📥 apply.",
+    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: a plan agent to 👀 review with its plan to validate, an implement to 📥 apply.",
   schema: z.object({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
@@ -283,7 +283,7 @@ const agentAnswer = defineTool({
 const agentInject = defineTool({
   name: 'agent_inject',
   description:
-    "Main agent only, when the human asks. Returns a report section for your context: 'For the main' by default, the plan for an analyze or promoted agent. Logs injected; closes a research agent. Works on closed agents.",
+    "Main agent only, when the human asks. Returns a report section for your context: 'For the main' by default, the plan for a plan or promoted agent. Logs injected; closes a research agent. Works on closed agents.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
@@ -316,12 +316,12 @@ const agentReport = defineTool({
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    "Main agent only, when the human asks. Continues the same agent under another kind: a research into analyze or implement, an analyze into implement, keeping the previous report beside the new one. For implement, create the worktree first and pass it. Then resume the fork under the new kind's contract.",
+    "Main agent only, when the human asks. Continues the same agent under another kind: a research into plan or implement, a plan into implement, keeping the previous report beside the new one. For implement, create the worktree first and pass it. Then resume the fork under the new kind's contract.",
   schema: z.object({
     name: agentName,
     kind: z
-      .enum(['analyze', 'implement'], { error: PROMOTE_KIND_REQUIRED })
-      .describe('Kind the agent becomes: analyze or implement'),
+      .enum(['plan', 'implement'], { error: PROMOTE_KIND_REQUIRED })
+      .describe('Kind the agent becomes: plan or implement'),
     worktree: z.string().optional().describe('Worktree created for the implementation'),
     base_commit: z.string().optional().describe('Commit the worktree starts from'),
     session,

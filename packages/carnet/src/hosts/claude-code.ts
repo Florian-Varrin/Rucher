@@ -91,6 +91,13 @@ function subagentMetadataDescription(transcriptPath: string): string | undefined
   }
 }
 
+function launchedNames(toolInput: Record<string, unknown>): string[] | undefined {
+  const prompt = text(toolInput, 'prompt');
+  const names = [text(toolInput, 'description'), prompt && FORK_NAME_PATTERN.exec(prompt)?.[1]];
+  const found = names.filter((name): name is string => Boolean(name));
+  return found.length > 0 ? [...new Set(found)] : undefined;
+}
+
 function subagentPromptName(transcriptPath: string): string | undefined {
   try {
     const firstLine = readFileSync(transcriptPath, 'utf8').split('\n', 1)[0] ?? '';
@@ -339,6 +346,8 @@ export const claudeCode: Host = {
       path: touchedPath(toolName, data.tool_input, cwd),
       file_path: text(toolInput, 'file_path') ?? text(toolInput, 'notebook_path'),
       command: text(toolInput, 'command'),
+      subagent_type: text(toolInput, 'subagent_type'),
+      launched_names: launchedNames(toolInput),
     };
   },
   subagentInheritsContext(payload) {

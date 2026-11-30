@@ -6,7 +6,7 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
 
-export const KIND_NAMES = ['research', 'analyze', 'implement', 'review'] as const;
+export const KIND_NAMES = ['research', 'plan', 'implement', 'review'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
@@ -21,7 +21,7 @@ export interface KindDoc {
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
   research: '<question> [--cold]',
-  analyze: '<task>',
+  plan: '<task>',
   implement: '<task>',
   review: '<agent | main[:<range>]>',
 };
@@ -29,8 +29,7 @@ const LAUNCH_ARGUMENTS: Record<KindName, string> = {
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
     'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.',
-  analyze:
-    'Launch a Rucher analyze agent: a fork that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
+  plan: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
   implement:
     'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.',
   review:
@@ -152,7 +151,7 @@ export function renderReportSkill(docs: KindDoc[]): string {
   return `${frontmatter({
     name: 'report',
     description:
-      "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent.",
+      "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate a plan agent's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent.",
     'argument-hint': '[agent] [--text]',
   })}
 ${GENERATED('docs/kinds/*.md')}

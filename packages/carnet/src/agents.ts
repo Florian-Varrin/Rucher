@@ -4,15 +4,15 @@ import { logEvent, type LogEventInput } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
-export const AGENT_KINDS = ['research', 'analyze', 'implement', 'review'] as const;
+export const AGENT_KINDS = ['research', 'plan', 'implement', 'review'] as const;
 
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
-export const KIND_REQUIRED = 'kind is required: research, analyze, implement or review';
+export const KIND_REQUIRED = 'kind is required: research, plan, implement or review';
 
 export const KIND_ACTIONS = {
   research: 'inject',
-  analyze: 'validate',
+  plan: 'validate',
   implement: 'apply',
   review: 'triage',
 } as const satisfies Record<AgentKind, string>;
@@ -65,7 +65,7 @@ export interface StartAgentInput {
   sandbox?: string | undefined;
 }
 
-export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'analyze'];
+export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'plan'];
 
 export interface UpdateAgentInput {
   status: AgentStatus;
@@ -200,7 +200,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (input.worktree && kind !== 'implement') {
     throw new CarnetError(
       'INVALID_KIND',
-      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or analyze with agent_promote`,
+      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or plan agent with agent_promote`,
     );
   }
   const target = input.target?.trim() || null;
@@ -255,7 +255,7 @@ function checkSandbox(
   if (!SANDBOX_KINDS.includes(kind)) {
     throw new CarnetError(
       'INVALID_KIND',
-      `Only a research or analyze agent gets a sandbox; ${name} is ${kind}`,
+      `Only a research or plan agent gets a sandbox; ${name} is ${kind}`,
     );
   }
   const holder = ctx.db
@@ -373,7 +373,7 @@ export function finishAgent(
   return requireAgent(ctx, session, name);
 }
 
-// Once the questions are answered, an analyze plan still waits for validation.
+// Once the questions are answered, a plan agent's plan still waits for validation.
 export function statusAfterAnswers(kind: AgentKind): 'apply' | 'review' {
   return kind === 'implement' ? 'apply' : 'review';
 }
@@ -399,12 +399,12 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
 }
 
 const PROMOTIONS: Readonly<Partial<Record<AgentKind, readonly AgentKind[]>>> = {
-  research: ['analyze', 'implement'],
-  analyze: ['implement'],
+  research: ['plan', 'implement'],
+  plan: ['implement'],
 };
 
 export const PROMOTE_KIND_REQUIRED =
-  'kind is required: analyze or implement for a research agent, implement for an analyze one';
+  'kind is required: plan or implement for a research agent, implement for a plan one';
 
 export interface PromoteAgentInput {
   kind: AgentKind | undefined;
@@ -426,7 +426,7 @@ export function promoteAgent(
     throw new CarnetError(
       'INVALID_KIND',
       allowed.length === 0
-        ? `A ${agent.kind} agent is never promoted; only research and analyze are`
+        ? `A ${agent.kind} agent is never promoted; only research and plan are`
         : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
     );
   }

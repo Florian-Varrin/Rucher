@@ -1,5 +1,6 @@
 import type { Carnet } from '../carnet.ts';
 import { guardToolCall, kindOfAgentType } from '../guard.ts';
+import { guardLaunch } from '../launch.ts';
 import { repoNameFor } from '../workspace/locate.ts';
 import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
@@ -52,4 +53,25 @@ export function guardSubagentCall(
     sandbox: agent?.sandbox,
     scratchRoot,
   });
+}
+
+// The main agent's launches: the built-in Plan subagent and plan mode never stand in for a Rucher
+// plan agent, and an Agent call naming a registered agent must use that kind's subagent type.
+export function guardMainLaunch(carnet: Carnet, payload: HostToolPayload): string | undefined {
+  if (payload.agent_id || !payload.tool_name) return undefined;
+  if (!carnet.sessions.get(payload.session_id)) return undefined;
+  const named = carnet.agents.unpaired(payload.session_id, payload.launched_names ?? []);
+  const reason = guardLaunch({
+    toolName: payload.tool_name,
+    subagentType: payload.subagent_type,
+    named,
+    pendingPlan:
+      payload.tool_name === 'EnterPlanMode'
+        ? carnet.agents.pendingPlan(payload.session_id)
+        : undefined,
+  });
+  if (!reason && named && payload.tool_name !== 'EnterPlanMode') {
+    carnet.agents.requestLaunch(payload.session_id, named.name);
+  }
+  return reason;
 }

@@ -5,7 +5,7 @@ const scratchRoot = '/tmp/claude-1000';
 const report = `${scratchRoot}/project/session/scratchpad/scout.md`;
 
 test('read-only kinds may write only in the scratchpad', () => {
-  for (const kind of ['research', 'analyze', 'review'] as const) {
+  for (const kind of ['research', 'plan', 'review'] as const) {
     expect(
       guardToolCall({ kind, toolName: 'Write', filePath: report, scratchRoot }),
     ).toBeUndefined();
@@ -20,7 +20,7 @@ test('read-only kinds may write only in the scratchpad', () => {
 
 test('read-only kinds run reading shell commands but not writing ones', () => {
   const bash = (command: string) =>
-    guardToolCall({ kind: 'analyze', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
+    guardToolCall({ kind: 'plan', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
   for (const command of [
     'git diff HEAD~1',
     'grep -rn foo src 2>/dev/null',
@@ -41,13 +41,13 @@ test('read-only kinds run reading shell commands but not writing ones', () => {
     'pnpm install',
     'cat a | tee b',
   ]) {
-    expect(bash(command), command).toContain('the analyze contract is read-only');
+    expect(bash(command), command).toContain('the plan contract is read-only');
   }
 });
 
 test('a > inside quotes or in => and >= is not a redirect', () => {
   const bash = (command: string) =>
-    guardToolCall({ kind: 'analyze', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
+    guardToolCall({ kind: 'plan', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
   for (const command of [
     `node -e "const q = (s) => s; console.log(q('a'))"`,
     `node -e 'if (a >= 2) console.log(a)'`,
@@ -58,7 +58,7 @@ test('a > inside quotes or in => and >= is not a redirect', () => {
     expect(bash(command), command).toBeUndefined();
   }
   for (const command of [`node -e "x" > out.txt`, `echo '>' > notes.md`]) {
-    expect(bash(command), command).toContain('the analyze contract is read-only');
+    expect(bash(command), command).toContain('the plan contract is read-only');
   }
 });
 

@@ -1,26 +1,26 @@
 ---
-kind: analyze
+kind: plan
 mode: fork
 worktree: false
 tools: read-only
 final_action: validate
 ---
 
-# analyze
+# plan
 
-Understands a task, finds the choices and risks, and writes an implementation plan. Implements nothing.
+Understands a wanted change, finds the choices and risks, and writes an implementation plan. Implements nothing. A Rucher fork, never Claude Code's built-in Plan subagent or plan mode.
 
 ## Launch
 
-`/rucher:start:analyze <task> [--sandbox <name>]`
+`/rucher:start:plan <task> [--sandbox <name>]`
 
-1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: analyze`.
-2. In a later message, launch a fork (`subagent_type: fork`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.
+1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: plan`.
+2. In a later message, launch a fork (`subagent_type: fork`, never `Plan`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.
    - **`--sandbox <name>`:** pass `sandbox: "sandboxes/<name>"` to `agent_start`, which creates that empty folder in the workspace's run directory, and give its absolute path in the prompt. The agent may write, install packages and commit in it, and Carnet removes it when the agent closes. Use it when the work needs to build or run something, like a spike.
 
 ## Contract
 
-You are an analyze agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
 
 Report sections, in this order:
 

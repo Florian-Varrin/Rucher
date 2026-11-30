@@ -54,8 +54,8 @@ test('v12 refuses the removed statuses', () => {
     expect(() =>
       db
         .prepare(
-          `INSERT INTO agents (session, name, status, started_at, updated_at)
-           VALUES ('shop-1', ?, ?, ?, ?)`,
+          `INSERT INTO agents (session, name, status, kind, started_at, updated_at)
+           VALUES ('shop-1', ?, ?, 'plan', ?, ?)`,
         )
         .run(`x-${status}`, status, AT, AT),
     ).toThrow(/CHECK/);

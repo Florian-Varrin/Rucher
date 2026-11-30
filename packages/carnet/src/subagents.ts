@@ -12,21 +12,79 @@ export function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): A
   return row && toAgent(row);
 }
 
-// SubagentStart carries no name, so this pairing is provisional: the stop corrects it by name.
-export function pairSubagent(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
-  const paired = byHostAgentId(ctx, session, hostAgentId);
-  if (paired) return paired;
-  const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
+function unpairedByName(ctx: Ctx, session: string, names: readonly string[]): AgentRow | undefined {
+  for (const name of names) {
+    const row = ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND name = ? AND status != 'closed' AND host_agent_id IS NULL`,
+      )
+      .get(session, name) as AgentRow | undefined;
+    if (row) return row;
+  }
+  return undefined;
+}
+
+export function unpairedAgent(
+  ctx: Ctx,
+  session: string,
+  names: readonly string[],
+): Agent | undefined {
+  const row = unpairedByName(ctx, session, names);
+  return row && toAgent(row);
+}
+
+export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
   const row = ctx.db
     .prepare(
       `SELECT * FROM agents
-       WHERE session = ? AND status = 'running' AND host_agent_id IS NULL AND started_at >= ?
+       WHERE session = ? AND kind = 'plan' AND status = 'running' AND host_agent_id IS NULL
        ORDER BY started_at ASC, rowid ASC LIMIT 1`,
     )
-    .get(session, since) as AgentRow | undefined;
+    .get(session) as AgentRow | undefined;
+  return row && toAgent(row);
+}
+
+export function requestLaunch(ctx: Ctx, session: string, name: string): void {
+  ctx.db
+    .prepare('UPDATE agents SET launch_requested_at = ? WHERE session = ? AND name = ?')
+    .run(nowIso(ctx), session, name);
+}
+
+// A name from the subagent, then the agent an Agent call announced, pair exactly. Only then
+// does the oldest unpaired, unblocked agent of the last minute stand in, and the stop corrects it by name.
+export function pairSubagent(
+  ctx: Ctx,
+  session: string,
+  hostAgentId: string,
+  names: readonly string[] = [],
+): Agent | undefined {
+  const paired = byHostAgentId(ctx, session, hostAgentId);
+  if (paired) return paired;
+  const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
+  const row =
+    unpairedByName(ctx, session, names) ??
+    (ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND status != 'closed' AND host_agent_id IS NULL
+           AND launch_requested_at >= ?
+         ORDER BY launch_requested_at ASC, rowid ASC LIMIT 1`,
+      )
+      .get(session, since) as AgentRow | undefined) ??
+    (ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND status = 'running' AND host_agent_id IS NULL AND blocked_on IS NULL
+           AND started_at >= ?
+         ORDER BY started_at ASC, rowid ASC LIMIT 1`,
+      )
+      .get(session, since) as AgentRow | undefined);
   if (!row) return undefined;
   ctx.db
-    .prepare('UPDATE agents SET host_agent_id = ? WHERE session = ? AND name = ?')
+    .prepare(
+      'UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL WHERE session = ? AND name = ?',
+    )
     .run(hostAgentId, session, row.name);
   return byHostAgentId(ctx, session, hostAgentId);
 }

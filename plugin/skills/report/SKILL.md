@@ -1,6 +1,6 @@
 ---
 name: report
-description: "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent."
+description: "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate a plan agent's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent."
 argument-hint: '[agent] [--text]'
 ---
 
@@ -21,16 +21,16 @@ Then call `agent_report(name)` and show its text as is: the report's summary. Ru
 
 ## research: inject
 
-Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "analyze <name> next", "implement <name> next".
+Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
 
 A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
 
 - **Inject (Recommended):** `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`. Confirm in one line: `<name> injected (<n> lines).`
-- **Analyze next:** ask what to plan, unless the human said it. `agent_promote(name, kind: analyze)`, then `SendMessage` to the agent: the analyze contract from `/rucher:start:analyze` and what to plan. It keeps its sandbox.
+- **Plan next:** ask what to plan, unless the human said it. `agent_promote(name, kind: plan)`, then `SendMessage` to the agent: the plan contract from `/rucher:start:plan` and what to plan. It keeps its sandbox.
 - **Implement next,** for a fork only, since a cold agent can't edit files: see "Promoting an agent" in the workflow, with `kind: implement`.
 - **Later:** nothing. The agent stays waiting.
 
-## analyze: validate
+## plan: validate
 
 Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
 
@@ -65,7 +65,7 @@ Only when the human asks: `/rucher:report`, "<name> report", "apply <name>". Fol
 
 ## review: triage
 
-Only when the human asks: `/rucher:report`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:report`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like a plan agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
 
 - **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
 - **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.

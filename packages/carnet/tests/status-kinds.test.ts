@@ -4,14 +4,14 @@ import { SESSION, withSession } from './helpers.ts';
 
 function fixture() {
   const { carnet } = withSession();
-  const start = (name: string, kind: 'research' | 'analyze' | 'implement' | 'review') =>
+  const start = (name: string, kind: 'research' | 'plan' | 'implement' | 'review') =>
     carnet.agents.start(SESSION, { name, task: 't', kind });
   start('webhook', 'implement');
   start('auth', 'research');
-  start('login', 'analyze');
-  start('cache', 'analyze');
+  start('login', 'plan');
+  start('cache', 'plan');
   start('billing', 'implement');
-  start('sso', 'analyze');
+  start('sso', 'plan');
   carnet.agents.start(SESSION, { name: 'webhook-rv', task: 't', kind: 'review', target: 'main' });
   carnet.agents.finish(SESSION, 'webhook', { reportPath: 'w.md', hasQuestions: false });
   carnet.agents.finish(SESSION, 'auth', { reportPath: 'a.md', hasQuestions: false });
@@ -38,15 +38,15 @@ test('each line shows the kind and, while it waits, the next action with its det
       '  idle',
       '',
       'Waiting on you',
-      '  1. ❓ [an] cache       validate · 2 questions',
-      '  2. 👀 [an] login       validate · plan',
+      '  1. ❓ [pl] cache       validate · 2 questions',
+      '  2. 👀 [pl] login       validate · plan',
       '  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → main',
       '  4. 👀 [rs] auth        inject',
       '  5. 📥 [im] webhook     apply',
       '',
       'Running',
       '  ⏳ [im] billing',
-      '  ⏳ [im] sso      promoted from analyze',
+      '  ⏳ [im] sso      promoted from plan',
     ].join('\n'),
   );
 });
@@ -73,7 +73,7 @@ test('human steps come after every handover, and queue_reorder still wins', () =
 
 test('the kind filter keeps only agents of that kind', () => {
   const { carnet, session } = fixture();
-  const view = carnet.status.view(session, { kind: 'analyze' });
+  const view = carnet.status.view(session, { kind: 'plan' });
   expect(view.waiting.map((line) => line.name)).toEqual(['cache', 'login']);
   expect(view.running).toEqual([]);
   expect(

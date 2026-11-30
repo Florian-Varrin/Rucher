@@ -1,26 +1,26 @@
 ---
-name: analyze
-description: 'Launch a Rucher analyze agent: a fork that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.'
+name: plan
+description: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.'
 argument-hint: <task>
 ---
 
-<!-- Generated from docs/kinds/analyze.md by pnpm run build. Do not edit. -->
+<!-- Generated from docs/kinds/plan.md by pnpm run build. Do not edit. -->
 
-# Launch an analyze agent
+# Launch a plan agent
 
-Understands a task, finds the choices and risks, and writes an implementation plan. Implements nothing.
+Understands a wanted change, finds the choices and risks, and writes an implementation plan. Implements nothing. A Rucher fork, never Claude Code's built-in Plan subagent or plan mode.
 
 Arguments: $ARGUMENTS
 
-`/rucher:start:analyze <task> [--sandbox <name>]`
+`/rucher:start:plan <task> [--sandbox <name>]`
 
-1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: analyze`.
-2. In a later message, launch a fork (`subagent_type: fork`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.
+1. Pick a short agent name and call `agent_start` with the name, the task, and `kind: plan`.
+2. In a later message, launch a fork (`subagent_type: fork`, never `Plan`, no worktree) with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the task, the contract below, the base commit and the report path `<scratchpad>/<name>.md`.
    - **`--sandbox <name>`:** pass `sandbox: "sandboxes/<name>"` to `agent_start`, which creates that empty folder in the workspace's run directory, and give its absolute path in the prompt. The agent may write, install packages and commit in it, and Carnet removes it when the agent closes. Use it when the work needs to build or run something, like a spike.
 
 ## Contract to put in the prompt
 
-You are an analyze agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
 
 Report sections, in this order:
 

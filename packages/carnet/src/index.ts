@@ -113,12 +113,14 @@ export {
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
 export {
+  guardMainLaunch,
   guardSubagentCall,
   handleToolStart,
   handleToolUse,
   WAITING_TOOL,
 } from './hook/post-tool-use.ts';
 export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
+export { BUILT_IN_PLAN_DENIED, guardLaunch, LAUNCH_TOOLS } from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,

@@ -148,7 +148,7 @@ export function injectReport(
   }
   const names = input.section
     ? [input.section]
-    : agent.kind === 'analyze' || agent.promotedFrom === 'analyze'
+    : agent.kind === 'plan' || agent.promotedFrom === 'plan'
       ? PLAN
       : FOR_MAIN;
   const text = input.full ? report.trim() : extractSection(report, names);
@@ -224,11 +224,11 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...block('For the main', firstLines(section(...FOR_MAIN), 15)),
       ...block('Gaps', firstLines(section('gaps'), 3)),
     );
-  } else if (agent.kind === 'analyze') {
+  } else if (agent.kind === 'plan') {
     const plan = section(...PLAN);
     const steps = planSteps(plan);
     const open = carnet.questions.list(session, name, true).length;
-    // Without steps the analysis answered a question in Understanding, so show the answer whole.
+    // Without steps the plan agent answered a question in Understanding, so show the answer whole.
     const understanding = section('understanding');
     lines.push(
       ...block(
@@ -277,11 +277,11 @@ export function promoteText(
   const agent = carnet.agents.promote(session, name, input);
   const lines = [`${EMOJI.running} ${name} promoted to ${agent.kind}`];
   const from = current.kind;
-  if ((from === 'research' || from === 'analyze') && current.reportPath) {
+  if ((from === 'research' || from === 'plan') && current.reportPath) {
     if (existsSync(current.reportPath)) {
       const kept = keptReportPath(current.reportPath, from);
       copyFileSync(current.reportPath, kept);
-      lines.push(`${from === 'analyze' ? 'plan' : 'research'} kept: ${kept}`);
+      lines.push(`${from === 'plan' ? 'plan' : 'research'} kept: ${kept}`);
     }
   }
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
@@ -308,10 +308,9 @@ export function reviewContext(carnet: Carnet, session: string, target: string): 
   if (agent.reportPath) lines.push(`report: ${agent.reportPath}`);
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
-  for (const kind of ['research', 'analyze'] as const) {
+  for (const kind of ['research', 'plan'] as const) {
     const kept = agent.reportPath ? keptReportPath(agent.reportPath, kind) : null;
-    if (kept && existsSync(kept))
-      lines.push(`${kind === 'analyze' ? 'plan' : 'research'}: ${kept}`);
+    if (kept && existsSync(kept)) lines.push(`${kind === 'plan' ? 'plan' : 'research'}: ${kept}`);
   }
   const answered = carnet.questions.list(session, target).filter((question) => question.answer);
   if (answered.length) {
