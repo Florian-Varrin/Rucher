@@ -40,7 +40,7 @@ Gathering information (how something works, why it behaves so, what exists) goes
 | Main agent | next-action tools                      | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
 | Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
 | Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
-| Main agent | `queue_reorder`                        | to change the handling order                                                                                                      |
+| Main agent | `queue_reorder`                        | to pin the handling order when the human asks                                                                                     |
 | Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
 | Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                      |
 | Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
@@ -82,7 +82,7 @@ An agent can continue under another kind: a research into plan or implement, a p
 2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
 4. Present: the check results, how to test, the open questions with recommendations, and a one-line commit message. The report's summary was already shown before the apply.
-5. `agent_step applied` (agent and Main line move to `test`). `tested` is optional: it logs the test and keeps the agent on `test` until the commit.
+5. `agent_step applied` (the agent moves to `test` and leaves the Main line, first in "Waiting on you"). `tested` is optional: it logs the test and keeps the agent on `test` until the commit.
 6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
@@ -118,7 +118,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 
 The kind is shown as a tag before each agent's name: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on you" is ordered questions first, then by next action: validate, triage, inject, apply, test, then the rest, oldest first inside each. `queue_reorder` overrides it: named agents come first in the given order.
+"Waiting on you" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
 
 ## What the human sees
 

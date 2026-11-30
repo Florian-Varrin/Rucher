@@ -138,6 +138,7 @@ const agentUpdate = defineTool({
       action: agent.blockedOn ? `→ ${agent.blockedOn}` : null,
       emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
       note: agent.note,
+      pinned: agent.queueOrder !== null,
     });
     return { text };
   },
@@ -385,7 +386,7 @@ const reviewDecide = defineTool({
 const queueReorder = defineTool({
   name: 'queue_reorder',
   description:
-    "Main agent only. Set the order of the 'Waiting on you' list. Named agents come first in the given order, the others follow the default order (answer, review, rest).",
+    "Main agent only, when the human asks. Pin the order of 'Waiting on you': the named agents come first in the given order, each pin lasting until that agent's status changes. The others follow the default order: test, answer, validate, triage, apply, inject, the rest, longest waiting first.",
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
     session,

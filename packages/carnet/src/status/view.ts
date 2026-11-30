@@ -16,6 +16,7 @@ export interface StatusLine {
   // What the human does next, or what a running agent is, with its detail.
   action: string | null;
   note: string | null;
+  pinned: boolean;
 }
 
 export interface StatusView {
@@ -33,13 +34,15 @@ export interface StatusViewOptions {
   kind?: AgentKind | undefined;
 }
 
-// Questions and plans unblock forks, so they come first; the human's own steps come after every handover.
+// A test ties the main repo up, so it comes first; then what resumes a fork; then new main-repo work;
+// then what nothing waits on.
 const ACTION_RANK: Record<string, number> = {
-  validate: 1,
-  triage: 2,
-  inject: 3,
+  test: 0,
+  answer: 1,
+  validate: 2,
+  triage: 3,
   apply: 4,
-  test: 5,
+  inject: 5,
 };
 
 function plural(count: number, word: string): string {
@@ -87,8 +90,8 @@ function runningAction(agent: Agent): string | null {
 }
 
 function rankOf(agent: Agent): number {
-  if (agent.status === 'answer') return 0;
-  return ACTION_RANK[actionWord(agent)] ?? Object.keys(ACTION_RANK).length + 1;
+  if (agent.status === 'answer') return ACTION_RANK.answer as number;
+  return ACTION_RANK[actionWord(agent)] ?? Object.keys(ACTION_RANK).length;
 }
 
 function compareWaiting(left: Agent, right: Agent): number {
@@ -97,7 +100,11 @@ function compareWaiting(left: Agent, right: Agent): number {
     if (right.queueOrder === null) return -1;
     return left.queueOrder - right.queueOrder;
   }
-  return rankOf(left) - rankOf(right) || left.startedAt.localeCompare(right.startedAt);
+  return (
+    rankOf(left) - rankOf(right) ||
+    left.statusSince.localeCompare(right.statusSince) ||
+    left.name.localeCompare(right.name)
+  );
 }
 
 function toLine(agent: Agent, action: string | null): StatusLine {
@@ -108,6 +115,7 @@ function toLine(agent: Agent, action: string | null): StatusLine {
     emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
     action,
     note: agent.note,
+    pinned: agent.queueOrder !== null,
   };
 }
 

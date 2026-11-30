@@ -41,8 +41,8 @@ test('each line shows the kind and, while it waits, the next action with its det
       '  1. ❓ [pl] cache       validate · 2 questions',
       '  2. 👀 [pl] login       validate · plan',
       '  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → main',
-      '  4. 👀 [rs] auth        inject',
-      '  5. 📥 [im] webhook     apply',
+      '  4. 📥 [im] webhook     apply',
+      '  5. 👀 [rs] auth        inject',
       '',
       'Running',
       '  ⏳ [im] billing',
@@ -60,15 +60,14 @@ test('the detail counts only what is still open', () => {
   expect(actions).toContain('triage · 1 finding → main');
 });
 
-test('human steps come after every handover, and queue_reorder still wins', () => {
+test('applied agents on test come first, then questions and handovers, and a pin wins', () => {
   const { carnet, session } = fixture();
   carnet.agents.update(SESSION, 'webhook', { status: 'test' });
   carnet.agents.update(SESSION, 'billing', { status: 'test' });
   const names = () => carnet.status.view(session).waiting.map((line) => line.name);
-  expect(names()).toEqual(['cache', 'login', 'webhook-rv', 'auth', 'webhook', 'billing']);
-  expect(carnet.status.view(session).waiting.at(-1)?.action).toBe('test');
-  carnet.agents.reorderQueue(SESSION, ['billing']);
-  expect(names()[0]).toBe('billing');
+  expect(names()).toEqual(['webhook', 'billing', 'cache', 'login', 'webhook-rv', 'auth']);
+  carnet.agents.reorderQueue(SESSION, ['auth']);
+  expect(names()[0]).toBe('auth');
 });
 
 test('the kind filter keeps only agents of that kind', () => {

@@ -52,6 +52,8 @@ export interface Agent {
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
+  // When the status last changed, so Waiting on you can put the longest waiting first.
+  statusSince: string;
 }
 
 export interface StartAgentInput {
@@ -105,6 +107,7 @@ export interface AgentRow {
   done_at: string | null;
   started_at: string;
   updated_at: string;
+  status_since: string | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -128,11 +131,22 @@ export function toAgent(row: AgentRow): Agent {
     doneAt: row.done_at,
     startedAt: row.started_at,
     updatedAt: row.updated_at,
+    statusSince: row.status_since ?? row.updated_at,
   };
 }
 
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
+
+// A pin and a waiting age belong to one status: both reset when it changes.
+function statusChangeSql(next: string): string {
+  return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
+    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END`;
+}
+
+function statusChangeArgs(next: string, at: string): string[] {
+  return [next, at, next];
+}
 
 export function publishPending(ctx: Ctx, session: string, name: string): void {
   const row = ctx.db
@@ -141,9 +155,10 @@ export function publishPending(ctx: Ctx, session: string, name: string): void {
   if (!row?.pending_status) return;
   ctx.db
     .prepare(
-      'UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL, updated_at = ? WHERE session = ? AND name = ?',
+      `UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL,
+         ${statusChangeSql('pending_status')}, updated_at = ? WHERE session = ? AND name = ?`,
     )
-    .run(nowIso(ctx), session, name);
+    .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { type: 'finished', agent: name, link: row.report_path ?? undefined });
 }
 
@@ -226,8 +241,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)`,
+         sandbox, started_at, updated_at, status_since)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -238,6 +253,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.baseCommit ?? null,
       input.worktree ?? null,
       input.sandbox ?? null,
+      at,
       at,
       at,
     );
@@ -342,9 +358,19 @@ export function updateAgent(
   if (current.pendingStatus) publishPending(ctx, session, name);
   ctx.db
     .prepare(
-      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?',
+      `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
+         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?`,
     )
-    .run(note, input.status, input.reportPath ?? null, blockedOn, nowIso(ctx), session, name);
+    .run(
+      note,
+      ...statusChangeArgs(input.status, nowIso(ctx)),
+      input.status,
+      input.reportPath ?? null,
+      blockedOn,
+      nowIso(ctx),
+      session,
+      name,
+    );
   return requireAgent(ctx, session, name);
 }
 
@@ -387,9 +413,9 @@ export function closeAgent(
   requireAgent(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, updated_at = ? WHERE session = ? AND name = ?",
+      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, status_since = ?, updated_at = ? WHERE session = ? AND name = ?",
     )
-    .run(nowIso(ctx), session, name);
+    .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { ...event, agent: name });
   return requireAgent(ctx, session, name);
 }
@@ -440,7 +466,7 @@ export function promoteAgent(
     .prepare(
       `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), updated_at = ?
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?
        WHERE session = ? AND name = ?`,
     )
     .run(
@@ -448,6 +474,7 @@ export function promoteAgent(
       agent.kind,
       input.worktree ?? null,
       input.baseCommit ?? null,
+      nowIso(ctx),
       nowIso(ctx),
       session,
       name,

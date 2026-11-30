@@ -41,7 +41,7 @@ Notes
 
 - **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.
 - **Main** is always there: what the main agent is doing (see below).
-- **Waiting on you** is your queue: questions first, then by next action (validate, triage, inject, apply, test, the rest), oldest first inside each. The main agent can reorder it (`queue_reorder`). An agent named on the Main line is left out until the line moves on.
+- **Waiting on you** is your queue: applied agents on test first, since their work sits uncommitted in the repo; then questions, then by next action (validate, triage, apply, inject, the rest), the agent waiting longest first inside each (since its last status change). The main agent can pin an order with `queue_reorder`, shown as `1.📌`: a pin comes before everything and lasts until that agent's status changes. An agent named on the Main line is left out until the line moves on.
 - **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), whatever their status, with `→ <agent>`; each goes back to its own section once that agent closes.
 - **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one promoted from a research or a plan agent says so.
 - **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
@@ -56,7 +56,7 @@ On a narrow terminal only the workspace is cut on the clock line, never the cloc
 The Main line comes from two sources:
 
 - **The hooks own the turn.** `⚙️` while the main agent works (from your prompt, or its first tool call, to Claude Code's `Stop`), `⏸` while it waits on an `AskUserQuestion` answer, `⚠` after a turn that ended on an API error until the next turn starts. Nothing is shown once a turn ends normally. No model call is involved, so the line can't be forgotten.
-- **The tools give the text.** `table_set` and `agent_step` say what the main agent works on and, once the turn ends, the next human action (`🧪 webhook applied, test next`).
+- **The tools give the text.** `table_set` and `agent_step` say what the main agent works on (`webhook applying`); once applied, the agent leaves the Main line and waits first under test.
 
 Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
 

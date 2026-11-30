@@ -135,12 +135,23 @@ test('an agent named on the Main line leaves Waiting on you until the line moves
   const waiting = () =>
     carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
   expect(waiting()).toEqual(['cart', 'cart-badge']);
-  stepAgent(carnet, SESSION, { name: 'cart', step: 'applied' });
+  stepAgent(carnet, SESSION, { name: 'cart', step: 'applying' });
   expect(waiting()).toEqual(['cart-badge']);
   carnet.table.set(SESSION, { text: 'cart-badge review' });
   expect(waiting()).toEqual(['cart']);
-  carnet.table.clear(SESSION);
-  // cart now waits on a test, which comes after an apply.
+});
+
+test('an applied agent clears the Main line and waits first, under test', () => {
+  const { carnet } = withSession();
+  for (const name of ['cart', 'cart-badge']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'implement' });
+    carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
+  }
+  const waiting = () =>
+    carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
+  stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applying' });
+  stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applied' });
+  expect(carnet.table.get(SESSION)).toBeUndefined();
   expect(waiting()).toEqual(['cart-badge', 'cart']);
 });
 

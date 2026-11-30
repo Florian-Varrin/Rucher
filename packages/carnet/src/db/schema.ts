@@ -429,6 +429,11 @@ DROP TABLE agents;
 ALTER TABLE agents_new RENAME TO agents;
 CREATE INDEX agents_session_status ON agents(session, status);
 `,
+  `
+-- When the status last changed; rows from before it start from their last update.
+ALTER TABLE agents ADD COLUMN status_since TEXT;
+UPDATE agents SET status_since = updated_at;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
