@@ -1,7 +1,10 @@
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   createWorkspace,
+  databasePath,
+  migrations,
   openCarnet,
   OUTSIDE_RUCHER_NOTICE,
   rulesVersion,
@@ -49,6 +52,17 @@ test('records the session of the launcher workspace with pid and repo', () => {
     hostPid: 4242,
   });
   carnet.close();
+});
+
+test('a database newer than this rucher never blocks the turn', () => {
+  const { root, env } = workspace();
+  mkdirSync(dirname(databasePath(env)), { recursive: true });
+  const newer = new DatabaseSync(databasePath(env));
+  newer.exec(`PRAGMA user_version = ${migrations.length + 1}`);
+  newer.close();
+  const io = makeIo({ env });
+  expect(userPromptSubmit(JSON.stringify({ session_id: SESSION, cwd: root }), io)).toBe(0);
+  expect(io.errors).toEqual([expect.stringContaining('newer than this rucher')]);
 });
 
 test('outside any workspace it stays silent and succeeds', () => {

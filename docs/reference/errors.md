@@ -61,3 +61,9 @@ A refused command prints `error: <message>`, often with a hint on the next line,
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
 | `INVALID_NOTE`   | a note text that is empty, longer than one line or 200 characters, or uses backticks or markdown; an unknown kind; a note replacing itself or a dropped one | rewrite it as one plain claim |
 | `NOTE_NOT_FOUND` | no note with that number in the workspace                                                                                                                   | `rucher notes --all`          |
+
+## Database
+
+| Code             | When                                                                                                                                                                                             | What to do                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `SCHEMA_TOO_NEW` | the Carnet database was migrated by a newer rucher while this process runs an older one, often a session started before an update; its hooks keep the turn going and only stop updating statuses | update rucher and the plugin, then restart the sessions started before the update |
