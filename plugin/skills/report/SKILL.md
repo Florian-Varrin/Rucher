@@ -48,7 +48,7 @@ Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", 
 
   The human replies like `1 A, 2 ok, 3 no: …`. `ok`, or a question left out, accepts the recommendation. Recap, then record every answer in one `agent_answer` call.
 
-**Plan.** Once no question is open, `agent_inject(name, section: "plan")` gives the plan. Show it short (steps, files), adjusted to the answers, then ask with `AskUserQuestion`:
+**Plan.** Once no question is open, `agent_inject(name, section: "plan")` gives the plan. Show it short (steps, files), adjusted to the answers, then ask with `AskUserQuestion`. The question names `rucher report <name>`, which prints the whole plan with each answer beside its question in a terminal, and `rucher report <name> --edit`, which opens the report in `$EDITOR`, so the human can read the plan before choosing:
 
 - **Implement (Recommended):** see "Promoting an agent" in the workflow, with `kind: implement`.
 - **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.

@@ -1,0 +1,54 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import { reportOnce } from '../src/commands/report.ts';
+import { makeCarnet, makeIo, SESSION } from './helpers.ts';
+
+function planAgent() {
+  const made = makeCarnet();
+  const path = join(made.root, 'cache.md');
+  writeFileSync(path, '# cache\n\n## Understanding\n\nu\n\n## Plan\n\n### 1. Step\n');
+  made.carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  made.carnet.questions.add(SESSION, 'cache', [{ text: 'Where?', recommendation: 'Redis' }]);
+  made.carnet.agents.finish(SESSION, 'cache', { reportPath: path, hasQuestions: true });
+  return { ...made, path };
+}
+
+test('prints the plan with each question beside its answer', () => {
+  const { carnet } = planAgent();
+  const io = makeIo();
+  expect(reportOnce(carnet, io, 'cache', {})).toBe(0);
+  const text = io.output.join('');
+  expect(text).toContain('## Plan\n\n### 1. Step');
+  expect(text).toContain('1. Where?\n   Recommended: Redis\n   Answered: open\n');
+});
+
+test('--path prints the report path alone', () => {
+  const { carnet, path } = planAgent();
+  const io = makeIo();
+  reportOnce(carnet, io, 'cache', { path: true });
+  expect(io.output.join('')).toBe(`${path}\n`);
+});
+
+test('--edit opens the report in $EDITOR, else $VISUAL, and fails without either', () => {
+  const { carnet, path } = planAgent();
+  const opened: string[] = [];
+  const openEditor = (editor: string, file: string) => {
+    opened.push(`${editor} ${file}`);
+    return 0;
+  };
+  reportOnce(carnet, makeIo({ env: { EDITOR: 'nano', VISUAL: 'code' } }), 'cache', {
+    edit: true,
+    openEditor,
+  });
+  reportOnce(carnet, makeIo({ env: { VISUAL: 'code' } }), 'cache', { edit: true, openEditor });
+  expect(opened).toEqual([`nano ${path}`, `code ${path}`]);
+  expect(() =>
+    reportOnce(carnet, makeIo({ env: {} }), 'cache', { edit: true, openEditor }),
+  ).toThrow('No editor set');
+});
+
+test('an unknown agent is an error', () => {
+  const { carnet } = planAgent();
+  expect(() => reportOnce(carnet, makeIo(), 'nope', {})).toThrow('No agent "nope"');
+});

@@ -7,6 +7,7 @@ import {
   type CompletionContext,
   completionConfig,
   splitInlineValues,
+  suggestAgents,
   suggestDirectories,
   suggestWorkspaces,
   suggestNotes,
@@ -177,4 +178,18 @@ test('every argument of the command tree is completed or explicitly left out', a
   const handled = new Set([...handledPaths(completionConfig, []), ...uncompletedArguments]);
   const missing = (await argumentPaths(main, [])).filter((path) => !handled.has(path));
   expect(missing).toEqual([]);
+});
+
+test('report suggests the agents of the default session, closed ones included', () => {
+  const { env, meta } = shopWorkspace();
+  const carnet = openCarnet({ cwd: meta, env });
+  carnet.agents.start(SESSION, { name: 'cache', task: 'Cache the list', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'research' });
+  carnet.agents.close(SESSION, 'auth', { type: 'dropped', note: 'x' });
+  carnet.close();
+  const words = ['report', ''];
+  expect(collect((complete) => suggestAgents(context(meta, env, words), complete)).sort()).toEqual([
+    'auth',
+    'cache',
+  ]);
 });
