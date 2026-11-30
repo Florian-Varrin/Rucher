@@ -9,7 +9,7 @@ The main agent of a session hands work to agents: forks that see the conversatio
 | `research`  | `[rs]` | answers one question from the code, the docs or the web | no          | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
 | `plan`      | `[pl]` | plans a task and asks its open questions                | no          | fork                        | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
 | `implement` | `[im]` | implements a task in its own worktree                   | yes         | fork with a worktree        | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
-| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no          | cold, always                | 👀                         | triage: send each finding back, fix it in main, or ignore it                   |
+| `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no          | cold, always                | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork, never Claude Code's built-in `Plan` subagent or plan mode.
 
@@ -41,7 +41,7 @@ or in words: "auth report", "inject auth", "validate cache", "ask me the questio
 - **Inject** first asks whether the research ends there or continues as the same agent: inject it into the main context (it closes), plan next, implement next, or later.
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later. To read the whole plan first, run `rucher report <name>` in a terminal: it prints Understanding and Plan, then each question with its recommendation and your answer; `--edit` opens the report in `$EDITOR`.
 - **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test. Once you have tested, `/rucher:next` on it asks to commit with the report's message; it closes with the commit. It warns first when a review of the agent is not triaged yet.
-- **Triage** records each finding as sent back, fixed in main or ignored (with a reason). Findings sent back resume the implement agent, which fixes them and finishes again.
+- **Triage** asks about each finding: fix, ignore (with a reason), discuss, or later, which leaves it pending. A fix goes back to the implement agent while it is not applied, to the main agent, or to a new implement, plan or research agent, which starts from a brief Carnet builds from the findings; findings can share one new agent. Findings sent back resume the implement agent, which fixes them and finishes again.
 
 ## Agents waiting on other agents
 

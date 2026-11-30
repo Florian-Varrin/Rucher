@@ -4,11 +4,12 @@ import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
-import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
+import { FINDING_DECISIONS, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
 import {
   answerQuestionsText,
   decideText,
   kindAction,
+  findingsBrief,
   findingsText,
   finishWithItems,
   injectReport,
@@ -359,7 +360,7 @@ const reviewContextTool = defineTool({
 const reviewFindings = defineTool({
   name: 'review_findings',
   description:
-    "Main agent only. A review's findings, blocking first, numbered n/total. Pending ones only by default.",
+    "Main agent only. A review's findings, blocking first, numbered n/total, each pending one with its recommended route (send back, in main, implement, plan, research). Pending ones only by default.",
   schema: z.object({
     name: agentName,
     all: z.boolean().optional().describe('Also the findings already decided'),
@@ -373,7 +374,7 @@ const reviewFindings = defineTool({
 const reviewDecide = defineTool({
   name: 'review_decide',
   description:
-    "Main agent only. Record the human's decision on findings, one or several at once: sent (back to the implement agent), fixed (in main), ignored (reason required). With the last one, logs triaged, closes the review and lists the findings to send to the target.",
+    "Main agent only. Record the human's decision on findings, one or several at once: sent (back to the implement agent), fixed (in main, or by a new agent: reason '<kind> agent <name>'), ignored (reason required). A finding left for later stays pending. With the last one, logs triaged, closes the review and lists the findings to send to the target.",
   schema: z.object({
     name: agentName,
     decisions: z
@@ -389,6 +390,21 @@ const reviewDecide = defineTool({
   }),
   run: (carnet, sessionId, args) => ({
     text: decideText(carnet, sessionId, args.name, args.decisions),
+  }),
+});
+
+const reviewBrief = defineTool({
+  name: 'review_brief',
+  description:
+    "Main agent only, after triage. The brief of an agent started for some of a review's findings: the review, its target and the findings with their location and proposed fix. Put it in the agent's prompt as is, after its kind's contract. Read-only.",
+  schema: z.object({
+    name: agentName.describe('The review agent'),
+    findings: z.array(z.number().int().min(1)).min(1).describe('Finding numbers of this agent'),
+    kind: z.enum(SPAWN_KINDS).describe('Kind of the agent started for them'),
+    session,
+  }),
+  run: (carnet, sessionId, args) => ({
+    text: findingsBrief(carnet, sessionId, args.name, args.findings, args.kind),
   }),
 });
 
@@ -688,6 +704,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   reviewContextTool,
   reviewFindings,
   reviewDecide,
+  reviewBrief,
   queueReorder,
   tableSet,
   tableClear,
