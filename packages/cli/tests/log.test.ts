@@ -4,7 +4,7 @@ import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 
 test('formats events with time, type, agent, link and short commit', () => {
   const { carnet } = makeCarnet();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'plan' });
   carnet.events.log(SESSION, { type: 'committed', agent: 'banner', commit: 'abcdef1234567' });
   const text = formatEvents(carnet.events.read(SESSION), makeIo());
   const lines = text.split('\n');
@@ -38,7 +38,7 @@ test('logOnce shows events by time, not by insertion order', () => {
 
 test('--md renders the journal as markdown grouped by day', () => {
   const { carnet } = makeCarnet();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'plan' });
   carnet.agents.finish(SESSION, 'banner', { reportPath: '/r/banner.md', hasQuestions: false });
   carnet.events.log(SESSION, { type: 'committed', agent: 'banner', commit: 'abcdef1234567' });
   const lines = formatEventsMarkdown(carnet.events.read(SESSION), 'shop · main').split('\n');

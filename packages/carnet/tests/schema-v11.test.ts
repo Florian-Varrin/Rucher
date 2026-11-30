@@ -63,8 +63,8 @@ test('v11 keeps agents and events, adds kinds and questions, and deletes empty s
   ).toEqual([
     { name: 'banner', kind: 'implement', promoted_from: null, target: null },
     { name: 'built', kind: 'implement', promoted_from: null, target: null },
-    { name: 'old', kind: 'analyze', promoted_from: null, target: null },
-    { name: 'plan', kind: 'analyze', promoted_from: null, target: null },
+    { name: 'old', kind: 'plan', promoted_from: null, target: null },
+    { name: 'plan', kind: 'plan', promoted_from: null, target: null },
     { name: 'tested', kind: 'implement', promoted_from: null, target: null },
   ]);
   expect(db.prepare('SELECT id, type, link FROM events ORDER BY id').all()).toEqual([
@@ -162,6 +162,6 @@ test('v11 stops on a session without a workspace that holds work, and leaves v10
   migrate(db);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(db.prepare("SELECT kind FROM agents WHERE name = 'work'").get()).toEqual({
-    kind: 'analyze',
+    kind: 'plan',
   });
 });

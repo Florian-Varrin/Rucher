@@ -1,6 +1,7 @@
 import { statusAfterAnswers } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
+import { sandboxRemovedSuffix } from './sandbox.ts';
 import { EMOJI, OPEN_AGENT_STATUSES } from './status/model.ts';
 import { tableIsAbout } from './table.ts';
 
@@ -64,14 +65,15 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
     case 'committed': {
       if (!commit) throw new CarnetError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
-      carnet.agents.drop(session, name, `committed ${commit}`);
+      const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return `✅ ${name} committed ${commit}, closed`;
+      return `✅ ${name} committed ${commit}, closed${sandboxRemovedSuffix(closed.sandboxRemoved)}`;
     }
-    case 'dropped':
-      carnet.agents.drop(session, name, note);
+    case 'dropped': {
+      const closed = carnet.agents.drop(session, name, note);
       clearTableOf(carnet, session, name);
-      return `${name} dropped, closed`;
+      return `${name} dropped, closed${sandboxRemovedSuffix(closed.sandboxRemoved)}`;
+    }
     default: {
       const next =
         input.next ??
@@ -81,12 +83,8 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
       carnet.events.log(session, { type: step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.
       carnet.agents.update(session, name, { status: next, note: note ?? null, blockedOn: null });
-      if (next === 'running') clearTableOf(carnet, session, name);
-      else if (step !== 'answered') {
-        // Tested is optional and keeps the agent on test: only the commit is left.
-        const left = step === 'tested' ? 'commit' : next;
-        carnet.table.set(session, { text: `${name} ${step}, ${left} next`, status: next });
-      }
+      // Once applied, the agent waits on the human under test, so the Main line lets it show there.
+      if (next === 'running' || step !== 'answered') clearTableOf(carnet, session, name);
       return `logged ${step} · ${EMOJI[next]} ${name} ${next}`;
     }
   }

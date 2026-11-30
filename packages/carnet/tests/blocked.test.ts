@@ -5,7 +5,7 @@ import { SESSION, withSession } from './helpers.ts';
 function fixture() {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
-  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'theme-pass', { reportPath: 'p.md', hasQuestions: false });
   const view = () => carnet.status.view(carnet.sessions.require(SESSION));
   return { carnet, view };
@@ -23,7 +23,7 @@ test('an agent waiting on another open agent leaves Waiting on you for Waiting o
       '  nothing',
       '',
       'Waiting on agents',
-      '  💬 [an] theme-pass  → theme-vue',
+      '  💬 [pl] theme-pass  → theme-vue',
       '',
       'Running',
       '  ⏳ [im] theme-vue',
@@ -46,7 +46,7 @@ test('it stays blocked while the blocker waits on the human, and comes back once
 
 test('a blocker must be another open agent, without a cycle', () => {
   const { carnet } = fixture();
-  carnet.agents.start(SESSION, { name: 'c', task: 't' });
+  carnet.agents.start(SESSION, { name: 'c', task: 't', kind: 'plan' });
   const block = (name: string, blockedOn: string) =>
     carnet.agents.update(SESSION, name, { status: 'discussing', blockedOn });
   expect(() => block('theme-pass', 'theme-pass')).toThrow(/itself/);
@@ -73,9 +73,21 @@ test('null, a step, a close and a promotion clear the blocker', () => {
   stepAgent(carnet, SESSION, { name: 'theme-pass', step: 'answered' });
   expect(blocked()).toBeNull();
   block();
-  carnet.agents.promote(SESSION, 'theme-pass', {});
+  carnet.agents.promote(SESSION, 'theme-pass', { kind: 'implement' });
   expect(blocked()).toBeNull();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'review', blockedOn: 'theme-vue' });
   carnet.agents.drop(SESSION, 'theme-pass');
   expect(carnet.agents.get(SESSION, 'theme-pass')?.blockedOn).toBeNull();
+});
+
+test('a running agent with a blocker shows under Waiting on agents, not Running, until the blocker closes', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.start(SESSION, { name: 'later', task: 't', kind: 'plan' });
+  carnet.agents.update(SESSION, 'later', { status: 'running', blockedOn: 'theme-vue' });
+  expect(view().blocked.map((line) => line.name)).toEqual(['later']);
+  expect(view().running.map((line) => line.name)).toEqual(['theme-vue']);
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  stepAgent(carnet, SESSION, { name: 'theme-vue', step: 'committed', commit: 'abc' });
+  expect(view().blocked).toEqual([]);
+  expect(view().running.map((line) => line.name)).toEqual(['later']);
 });

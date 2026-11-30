@@ -46,7 +46,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "AskUserQuestion|Edit|Write|NotebookEdit|Bash",
+        "matcher": "AskUserQuestion|Edit|Write|NotebookEdit|Bash|Agent|Task|EnterPlanMode",
         "hooks": [
           {
             "type": "command",

@@ -82,7 +82,7 @@ The next `rucher resume` gives Claude Code the new name as its title.
 | `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, Running, legend |
 | `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                       |
 | `rucher status --all`                    | every session with open agents, a Main line or note activity: the clock and the workspace, one block per session (its name), one legend                          |
-| `rucher status --kind analyze`           | only the agents of one kind: research, analyze, implement or review                                                                                              |
+| `rucher status --kind plan`              | only the agents of one kind: research, plan, implement or review                                                                                                 |
 | `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                            |
 | `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                   |
 | `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                          |
@@ -112,7 +112,7 @@ When Claude Code carries a conversation on under a new id (Remote Control, its b
 
 ## Agents inside a session
 
-What agents are, their kinds and final actions: [agents.md](agents.md).
+What agents are, their kinds and next actions: [agents.md](agents.md).
 
 Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` when it asks questions, otherwise to `📥` for an implement agent and `👀` for the others. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are agent `<name>`.`` Start order is only a fallback.
 

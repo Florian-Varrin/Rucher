@@ -1,54 +1,55 @@
 # Agents and kinds
 
-The main agent of a session hands work to agents: forks that see the conversation, or cold agents that don't. Every agent has a kind, which sets what it may do, the shape of its report, and the final action you trigger once it is done. The rules the main agent follows are in [workflow.md](workflow.md); each kind's full contract is in [kinds/](kinds/).
+The main agent of a session hands work to agents: forks that see the conversation, or cold agents that don't. Every agent has a kind, which sets what it may do, the shape of its report, and the next action you trigger once it is done. The rules the main agent follows are in [workflow.md](workflow.md); each kind's full contract is in [kinds/](kinds/).
 
 ## The four kinds
 
-| Kind        | Tag    | Role                                                    | Writes code | Runs as                     | Waits on you as            | Final action                                                                   |
+| Kind        | Tag    | Role                                                    | Writes code | Runs as                     | Waits on you as            | Next action                                                                    |
 | ----------- | ------ | ------------------------------------------------------- | ----------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
 | `research`  | `[rs]` | answers one question from the code, the docs or the web | no          | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
-| `analyze`   | `[an]` | plans a task and asks its open questions                | no          | fork                        | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
+| `plan`      | `[pl]` | plans a task and asks its open questions                | no          | fork                        | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
 | `implement` | `[im]` | implements a task in its own worktree                   | yes         | fork with a worktree        | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
 | `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no          | cold, always                | 👀                         | triage: send each finding back, fix it in main, or ignore it                   |
 
-An agent that doesn't say its kind is an `analyze` agent.
+Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork, never Claude Code's built-in `Plan` subagent or plan mode.
 
 ## Launch
 
 You launch agents; the main agent never does on its own. In Claude Code:
 
-| Command                                          | Launches                                                                                                                                                     |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/rucher:start:research <question> [--cold]`     | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools)                                                                              |
-| `/rucher:start:analyze <task>`                   | an analyze fork                                                                                                                                              |
-| `/rucher:start:implement <task>`                 | an implement fork, in a git worktree when you allow worktrees                                                                                                |
-| `/rucher:start:review <agent \| main[:<range>]>` | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
+| Command                                                         | Launches                                                                                                                                                     |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/rucher:start:research <question> [--cold] [--sandbox <name>]` | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools); `--sandbox` gives it a throwaway folder to build and run things in          |
+| `/rucher:start:plan <task> [--sandbox <name>]`                  | a plan fork, with a throwaway folder on `--sandbox`                                                                                                          |
+| `/rucher:start:implement <task>`                                | an implement fork, in a git worktree when you allow worktrees                                                                                                |
+| `/rucher:start:review <agent \| main[:<range>]>`                | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
 
-Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, then starts it with its kind's contract in its prompt.
+Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, always with its kind (Carnet refuses a start without one, and a worktree on any kind but implement), then starts it with its kind's contract in its prompt.
 
 A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: its prompt carries everything it needs, so its view isn't shaped by the author's reasoning. That's why a review is always cold.
 
-## Final actions
+## Reports and next actions
 
 When an agent is done it waits in "Waiting on you" with its next action (see [the status pane](status-pane.md)). The main agent only says `<name> finished, report ready`, and does nothing with the report until you ask:
 
 ```text
-/rucher:finish [agent] [--text]
+/rucher:report [agent] [--text]
 ```
 
-or in words: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:finish` picks the action from the agent's kind. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
+or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:report` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away; only a research asks first, since it can end or continue. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
 
+- **Inject** first asks whether the research ends there or continues as the same agent: inject it into the main context (it closes), plan next, implement next, or later.
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later.
 - **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test; it closes when you commit. It warns first when a review of the agent is not triaged yet.
 - **Triage** records each finding as sent back, fixed in main or ignored (with a reason). Findings sent back resume the implement agent, which fixes them and finishes again.
 
 ## Agents waiting on other agents
 
-When an agent can't go on until another one is done, the main agent marks it `blocked_on` that agent. It leaves "Waiting on you" for "Waiting on agents" (`→ <agent>`) and comes back once that agent closes. It can only wait on an open agent of the same session, never on itself, and never in a cycle.
+When an agent can't go on until another one is done, the main agent marks it `blocked_on` that agent. It leaves "Waiting on you" or "Running" for "Waiting on agents" (`→ <agent>`) and goes back once that agent closes. It can only wait on an open agent of the same session, never on itself, and never in a cycle.
 
 ## Reports
 
-Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>.md`, outside the repos and never committed. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's plan is kept beside it as `<name>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent may record (see [memory.md](memory.md)).
+Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>.md`, outside the repos and never committed. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's previous report is kept beside it as `<name>.research.md` or `<name>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent may record (see [memory.md](memory.md)).
 
 ## The guard
 
@@ -56,8 +57,17 @@ A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
 | Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| research, analyze, review        | only under Claude Code's temporary folder, where scratchpads live | refused on writing commands: `rm`, `mv`, `cp`, `tee`, `sed -i`, git commands that change the repo, package installs, and redirects to a file (not inside quotes, not to `/dev/null`) |
+| research, plan, review           | only under Claude Code's temporary folder, where scratchpads live | refused on writing commands: `rm`, `mv`, `cp`, `tee`, `sed -i`, git commands that change the repo, package installs, and redirects to a file (not inside quotes, not to `/dev/null`) |
+| research, plan with a sandbox    | also in its sandbox                                               | writing commands pass when they run in the sandbox (`cd <sandbox> && …`) and name no path outside it; `git push` and global installs are refused everywhere                          |
 | implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                                                                                  |
 | the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                                                                            |
 
 The contract in the agent's prompt stays the main protection: a shell command can write in ways no pattern catches.
+
+A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or plan agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit, a promotion to implement, or a session drop, so the report lists only what the agent left outside it.
+
+**Launches by the main agent** go through the same hook:
+
+- `Agent` with the built-in `Plan` subagent type is denied in a Rucher session, with a pointer to `/rucher:start:plan`.
+- `EnterPlanMode` is denied while a plan agent is registered and its fork not launched yet. Plan mode you toggle yourself is not a tool call and is never touched.
+- An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use that kind's subagent type: `fork` for plan and implement, `fork` or the cold research agent for research, the review agent for review. When it passes, the next subagent pairs with that agent exactly.

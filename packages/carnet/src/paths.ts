@@ -65,6 +65,10 @@ export function reportsDirectory(workspace: Workspace): string {
   return join(workspace.runDirectory, 'reports');
 }
 
+export function sandboxesDirectory(workspace: Workspace): string {
+  return join(workspace.runDirectory, 'sandboxes');
+}
+
 export function reportPath(workspace: Workspace, agentName: string): string {
   return join(reportsDirectory(workspace), `${agentName}.md`);
 }

@@ -2,6 +2,7 @@ import {
   CarnetError,
   claudeCode,
   GUARDED_TOOLS,
+  guardMainLaunch,
   guardSubagentCall,
   handleSessionEnd,
   handleSessionStart,
@@ -10,6 +11,7 @@ import {
   handleToolUse,
   handleUserPromptSubmit,
   type Host,
+  LAUNCH_TOOLS,
   openCarnet,
   SUBAGENT_RULES,
   WAITING_TOOL,
@@ -89,7 +91,7 @@ export function subagentStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.pairSubagent(payload.session_id, payload.agent_id);
+      carnet.agents.pairSubagent(payload.session_id, payload.agent_id, host.subagentNames(payload));
     });
     if (host.subagentInheritsContext(payload)) return;
     const hookSpecificOutput = {
@@ -156,22 +158,30 @@ function scratchRoot(io: Io): string {
   return join(io.env.CLAUDE_CODE_TMPDIR ?? tmpdir(), `claude-${uid}`);
 }
 
+function denyToolCall(io: Io, reason: string): void {
+  const hookSpecificOutput = {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: reason,
+  };
+  io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+}
+
 export function preToolUse(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseToolPayload(stdinText);
-    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(payload.tool_name ?? '');
-    // The main agent's writes are never guarded, so only its question opens the database.
-    if (!guarded && (payload.agent_id || payload.tool_name !== WAITING_TOOL)) return;
+    const tool = payload.tool_name ?? '';
+    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(tool);
+    const launch = !payload.agent_id && LAUNCH_TOOLS.has(tool);
+    // The main agent's writes are never guarded, so only its questions and launches open the database.
+    if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
     withCarnet(payload, io, (carnet) => {
-      if (!guarded) return handleToolStart(carnet, payload);
-      const reason = guardSubagentCall(carnet, payload, scratchRoot(io));
-      if (!reason) return;
-      const hookSpecificOutput = {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'deny',
-        permissionDecisionReason: reason,
-      };
-      io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+      const reason = guarded
+        ? guardSubagentCall(carnet, payload, scratchRoot(io))
+        : launch
+          ? guardMainLaunch(carnet, payload)
+          : handleToolStart(carnet, payload);
+      if (reason) denyToolCall(io, reason);
     });
   });
 }

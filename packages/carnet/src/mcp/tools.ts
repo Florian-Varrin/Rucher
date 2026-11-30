@@ -2,22 +2,24 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { AGENT_KINDS } from '../agents.ts';
+import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
   decideText,
-  finalAction,
+  kindAction,
   findingsText,
   finishWithItems,
   injectReport,
+  reportSummary,
   openQuestionsText,
   promoteText,
   reviewContext,
 } from '../kinds.ts';
 import { MAX_ALTERNATIVES } from '../questions.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
+import { sandboxRemovedSuffix } from '../sandbox.ts';
 import { hostById } from '../hosts/host.ts';
 import { memoryHalfLife, type Note, NOTE_KINDS } from '../notes.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
@@ -62,17 +64,22 @@ const agentStart = defineTool({
     name: agentName,
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
-      .enum(AGENT_KINDS)
-      .optional()
+      .enum(AGENT_KINDS, { error: KIND_REQUIRED })
       .describe(
-        'Agent type, always pass it: research (reads, reports for the main), analyze (plan and questions), implement (writes code), review (reads a diff, reports findings)',
+        'Agent type, required: research (reads, reports for the main), plan (plans a wanted change and asks its questions; a Rucher fork, never the built-in Plan subagent), implement (writes code, the only kind with a worktree), review (reads a diff, reports findings)',
       ),
     target: z
       .string()
       .optional()
       .describe('Review only, required there: the implement agent it reviews, or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
-    worktree: z.string().optional().describe('Worktree path when the fork has one'),
+    worktree: z.string().optional().describe('Implement only: worktree path when the fork has one'),
+    sandbox: z
+      .string()
+      .optional()
+      .describe(
+        "Research or plan only: throwaway folder under the run directory's sandboxes folder, created empty, writable by the agent, removed when it closes",
+      ),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -84,15 +91,17 @@ const agentStart = defineTool({
       target: args.target,
       baseCommit: args.base_commit,
       worktree: args.worktree,
+      sandbox: args.sandbox,
     });
+    const sandbox = agent.sandbox ? `\nSandbox: ${agent.sandbox}` : '';
     if (!workspace) {
       return {
-        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it`,
+        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${sandbox}`,
       };
     }
     mkdirSync(reportsDirectory(workspace), { recursive: true });
     return {
-      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}`,
+      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}${sandbox}`,
     };
   },
 });
@@ -129,6 +138,7 @@ const agentUpdate = defineTool({
       action: agent.blockedOn ? `→ ${agent.blockedOn}` : null,
       emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
       note: agent.note,
+      pinned: agent.queueOrder !== null,
     });
     return { text };
   },
@@ -217,14 +227,14 @@ const agentDrop = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
-    return { text: `${agent.name} closed` };
+    return { text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}` };
   },
 });
 
 const agentList = defineTool({
   name: 'agent_list',
   description:
-    'List the open agents of the session: kind, status, final action, note, task and report path.',
+    'List the open agents of the session: kind, status, next action, note, task and report path.',
   schema: z.object({
     kind: z.enum(AGENT_KINDS).optional().describe('Only agents of this kind'),
     session,
@@ -235,12 +245,13 @@ const agentList = defineTool({
       .filter((agent) => !args.kind || agent.kind === args.kind);
     const lines = agents.map((agent) => {
       const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
-      const action = agent.status === 'running' ? '' : ` → ${finalAction(agent)}`;
+      const action = agent.status === 'running' ? '' : ` → ${kindAction(agent)}`;
       const target = agent.target ? ` on ${agent.target}` : '';
       const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
       const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
-      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}`;
+      const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
+      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}`;
     });
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
@@ -259,7 +270,7 @@ const agentQuestions = defineTool({
 const agentAnswer = defineTool({
   name: 'agent_answer',
   description:
-    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: an analyze to 👀 review with its plan to validate, an implement to 📥 apply.",
+    "Main agent only. Record the human's answers, one or several at once. Appends them to the report. With the last answer, logs answered and moves the agent on: a plan agent to 👀 review with its plan to validate, an implement to 📥 apply.",
   schema: z.object({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
@@ -273,30 +284,52 @@ const agentAnswer = defineTool({
 const agentInject = defineTool({
   name: 'agent_inject',
   description:
-    "Main agent only, when the human asks. Returns a report section for your context: 'For the main' by default, the plan for an analyze or promoted agent. Logs injected; closes a research agent. Works on closed agents.",
+    "Main agent only, when the human asks. Returns a report section for your context: 'For the main' by default, the plan for a plan or promoted agent. Logs injected; closes a research agent. Works on closed agents.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
     full: z.boolean().optional().describe('The whole report, only when the human asks'),
+    echo: z
+      .boolean()
+      .optional()
+      .describe('false: only confirm, when agent_report already showed the section'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
-    text: injectReport(carnet, sessionId, args.name, { section: args.section, full: args.full }),
+    text: injectReport(carnet, sessionId, args.name, {
+      section: args.section,
+      full: args.full,
+      echo: args.echo,
+    }),
+  }),
+});
+
+const agentReport = defineTool({
+  name: 'agent_report',
+  description:
+    "Main agent only, when the human asks for an agent's report: a short summary built from its report by kind, read-only. Show it as is, then run the kind's next action.",
+  schema: z.object({ name: agentName, session }),
+  run: (carnet, sessionId, args) => ({
+    text: reportSummary(carnet, sessionId, args.name),
   }),
 });
 
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    'Main agent only, when the human validates a plan. Turns an analyze agent into implement (same agent, running) and keeps its plan next to the report. Create the worktree first and pass it, then resume the fork with the answers.',
+    "Main agent only, when the human asks. Continues the same agent under another kind: a research into plan or implement, a plan into implement, keeping the previous report beside the new one. For implement, create the worktree first and pass it. Then resume the fork under the new kind's contract.",
   schema: z.object({
     name: agentName,
+    kind: z
+      .enum(['plan', 'implement'], { error: PROMOTE_KIND_REQUIRED })
+      .describe('Kind the agent becomes: plan or implement'),
     worktree: z.string().optional().describe('Worktree created for the implementation'),
     base_commit: z.string().optional().describe('Commit the worktree starts from'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteText(carnet, sessionId, args.name, {
+      kind: args.kind,
       worktree: args.worktree,
       baseCommit: args.base_commit,
     }),
@@ -353,7 +386,7 @@ const reviewDecide = defineTool({
 const queueReorder = defineTool({
   name: 'queue_reorder',
   description:
-    "Main agent only. Set the order of the 'Waiting on you' list. Named agents come first in the given order, the others follow the default order (answer, review, rest).",
+    "Main agent only, when the human asks. Pin the order of 'Waiting on you': the named agents come first in the given order, each pin lasting until that agent's status changes. The others follow the default order: test, answer, validate, triage, apply, inject, the rest, longest waiting first.",
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
     session,
@@ -641,6 +674,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentQuestions,
   agentAnswer,
   agentInject,
+  agentReport,
   agentPromote,
   reviewContextTool,
   reviewFindings,

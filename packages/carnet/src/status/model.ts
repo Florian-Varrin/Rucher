@@ -32,7 +32,7 @@ export const LEGEND =
 
 export const KIND_ABBREVIATIONS = {
   research: 'rs',
-  analyze: 'an',
+  plan: 'pl',
   implement: 'im',
   review: 'rv',
 } as const;
@@ -42,9 +42,9 @@ export function kindTag(kind: keyof typeof KIND_ABBREVIATIONS): string {
   return `[${KIND_ABBREVIATIONS[kind]}]`;
 }
 
-export const KIND_TAG_PATTERN = /\[(?:rs|an|im|rv)\]/;
+export const KIND_TAG_PATTERN = /\[(?:rs|pl|im|rv)\]/;
 
-export const KIND_LEGEND = '[rs] research · [an] analyze · [im] implement · [rv] review';
+export const KIND_LEGEND = '[rs] research · [pl] plan · [im] implement · [rv] review';
 
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);

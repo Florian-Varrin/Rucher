@@ -47,6 +47,9 @@ export interface HostToolPayload {
   path?: string | undefined;
   file_path?: string | undefined;
   command?: string | undefined;
+  // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
+  subagent_type?: string | undefined;
+  launched_names?: string[] | undefined;
 }
 
 export interface ResumeCommand {

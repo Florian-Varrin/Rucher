@@ -36,7 +36,7 @@ const statusOf = (db: DatabaseSync, name: string) =>
 test('v12 moves commit and branch agents and table lines to test, and keeps their questions', () => {
   const db = v11Database();
   migrate(db);
-  expect(schemaVersion(db)).toBe(12);
+  expect(schemaVersion(db)).toBe(migrations.length);
   expect(statusOf(db, 'tested')).toBe('test');
   expect(statusOf(db, 'fork')).toBe('test');
   expect(statusOf(db, 'banner')).toBe('apply');
@@ -54,8 +54,8 @@ test('v12 refuses the removed statuses', () => {
     expect(() =>
       db
         .prepare(
-          `INSERT INTO agents (session, name, status, started_at, updated_at)
-           VALUES ('shop-1', ?, ?, ?, ?)`,
+          `INSERT INTO agents (session, name, status, kind, started_at, updated_at)
+           VALUES ('shop-1', ?, ?, 'plan', ?, ?)`,
         )
         .run(`x-${status}`, status, AT, AT),
     ).toThrow(/CHECK/);

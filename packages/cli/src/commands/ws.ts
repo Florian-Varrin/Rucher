@@ -267,6 +267,7 @@ export function workspaceDrop(name: string, io: Io, options: WorkspaceDropOption
     refuseLive(carnet, 'drop', options.isAlive ?? processIsAlive);
     const at = (options.now ?? (() => new Date()))().toISOString();
     const archived = archiveWorkspaceSessions(carnet.db, name, at);
+    carnet.releaseClosedSandboxes();
     const deletedNotes = options.purge ? deleteWorkspaceNotes(carnet.db, name) : 0;
     const workspace = dropWorkspace(name, { purge: options.purge, env: io.env });
     const lines = [

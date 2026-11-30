@@ -110,7 +110,7 @@ export function renderSections(view: StatusView, options: RenderOptions = {}): s
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = nameWidth(view.waiting);
   view.waiting.forEach((line, index) => {
-    out.push(`  ${index + 1}. ${renderAgentLine(line, waitingWidth)}`);
+    out.push(`  ${index + 1}.${line.pinned ? '📌' : ''} ${renderAgentLine(line, waitingWidth)}`);
   });
   if (view.blocked.length > 0) {
     out.push('', BLOCKED_HEADER);

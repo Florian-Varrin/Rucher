@@ -9,8 +9,8 @@ import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 function seeded() {
   const made = makeCarnet();
   const { carnet } = made;
-  carnet.agents.start(SESSION, { name: 'banner', task: 't' });
-  carnet.agents.start(SESSION, { name: 'dto', task: 't' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'dto', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'dto', { reportPath: 'r.md', hasQuestions: true });
   carnet.table.set(SESSION, { text: 'Step 1 — applying' });
   carnet.turn.start(SESSION);
@@ -28,12 +28,12 @@ test('renders the default session as plain text without color', () => {
     '  ⚙️ Step 1 — applying (main working)',
     '',
     'Waiting on you',
-    '  1. ❓ [an] dto  validate · questions',
+    '  1. ❓ [pl] dto  validate · questions',
     '',
     'Running',
-    '  ⏳ [an] banner',
+    '  ⏳ [pl] banner',
     '',
-    '[rs] research · [an] analyze · [im] implement · [rv] review',
+    '[rs] research · [pl] plan · [im] implement · [rv] review',
     '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
   ]);
 });
@@ -48,8 +48,8 @@ test('colors headers and the main working line when color is on', () => {
 test('dims the kind tag so the agent name stands out', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
-  expect(text).toContain('  ⏳ \x1b[2m[an]\x1b[22m banner');
-  expect(text).toContain('  1. ❓ \x1b[2m[an]\x1b[22m dto');
+  expect(text).toContain('  ⏳ \x1b[2m[pl]\x1b[22m banner');
+  expect(text).toContain('  1. ❓ \x1b[2m[pl]\x1b[22m dto');
 });
 
 test('leaves a kind tag cut by truncation plain', () => {
@@ -78,7 +78,7 @@ test('--session accepts a name and rejects unknown refs with the known names', (
   const { carnet } = seeded();
   carnet.sessions.name(SESSION, 'banner-work');
   expect(renderStatusView(carnet, makeIo(), { session: 'banner-work' })).toContain(
-    '⏳ [an] banner',
+    '⏳ [pl] banner',
   );
   try {
     renderStatusView(carnet, makeIo(), { session: 'nope' });
@@ -92,7 +92,7 @@ test('--session accepts a name and rejects unknown refs with the known names', (
 test('--all lists sessions with activity under a header, most recent first', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'plan' });
   carnet.sessions.upsertFromHook({ session_id: 'idle', cwd: root });
   const text = renderStatusView(carnet, makeIo(), { all: true });
   const headers = text
@@ -105,7 +105,7 @@ test('--all lists sessions with activity under a header, most recent first', () 
 test('--all shows the clock and the legend once, and a header on every block', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'plan' });
   const lines = renderStatusView(carnet, makeIo(), { all: true }).split('\n');
   expect(lines[0]).toMatch(/^\d\d:\d\d - test-workspace$/);
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
@@ -183,7 +183,7 @@ test('--all --watch picks up a session that starts after the watch', async () =>
     signal: controller.signal,
   });
   carnet.sessions.upsertFromHook({ session_id: 'later', cwd: root, session_title: 'shop-cart' });
-  carnet.agents.start('later', { name: 'cart', task: 't' });
+  carnet.agents.start('later', { name: 'cart', task: 't', kind: 'plan' });
   await new Promise((resolve) => setTimeout(resolve, 30));
   controller.abort();
   await done;
@@ -224,19 +224,19 @@ test('with a height, short content is padded so the legend holds the last rows',
   const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 20 }).split('\n');
   expect(lines).toHaveLength(20);
   expect(lines.at(-1)).toBe(LEGEND);
-  expect(lines.at(-2)).toBe('[rs] research · [an] analyze · [im] implement · [rv] review');
+  expect(lines.at(-2)).toBe('[rs] research · [pl] plan · [im] implement · [rv] review');
   expect(lines.at(-3)).toBe('');
 });
 
 test('with a height, tall content gives way above the legend, notes first', () => {
   const { carnet } = seeded();
   for (let index = 0; index < 8; index += 1) {
-    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't' });
+    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't', kind: 'plan' });
   }
   const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 16 }).split('\n');
   expect(lines).toHaveLength(16);
   expect(lines[0]).toMatch(/^\d\d:\d\d - /);
-  expect(lines).toContain('  1. ❓ [an] dto  validate · questions');
+  expect(lines).toContain('  1. ❓ [pl] dto  validate · questions');
   expect(lines.some((line) => /^ {2}… \d+ more$/.test(line))).toBe(true);
   expect(lines.at(-1)).toBe(LEGEND);
 });
@@ -255,7 +255,7 @@ test('without a height, the output is unchanged: no padding, legend on one line'
   const lines = renderStatusView(carnet, makeIo(), {}).split('\n');
   expect(lines.at(-1)).toBe(LEGEND);
   expect(lines.at(-3)).toBe('');
-  expect(lines.at(-4)).toBe('  ⏳ [an] banner');
+  expect(lines.at(-4)).toBe('  ⏳ [pl] banner');
 });
 
 test('watch with a height ends its frame on the last row and repaints on resize', async () => {

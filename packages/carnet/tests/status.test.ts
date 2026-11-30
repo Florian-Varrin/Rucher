@@ -18,10 +18,10 @@ test('formatClock pads hours and minutes', () => {
 
 test('waiting order is questions, then by next action, unless reordered', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'first-review', task: 't' });
-  carnet.agents.start(SESSION, { name: 'apply-me', task: 't' });
-  carnet.agents.start(SESSION, { name: 'ask', task: 't' });
-  carnet.agents.start(SESSION, { name: 'runner', task: 't' });
+  carnet.agents.start(SESSION, { name: 'first-review', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'apply-me', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'ask', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'runner', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'first-review', { reportPath: 'a.md', hasQuestions: false });
   carnet.agents.update(SESSION, 'apply-me', { status: 'apply' });
   carnet.agents.finish(SESSION, 'ask', { reportPath: 'b.md', hasQuestions: true });
@@ -51,8 +51,8 @@ test('table line keeps text and status, sanitized', () => {
 
 test('renderStatus matches the spec format', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'setParent fix (develop)', task: 't' });
-  carnet.agents.start(SESSION, { name: 'Step 13', task: 't' });
+  carnet.agents.start(SESSION, { name: 'setParent fix (develop)', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'Step 13', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'setParent fix (develop)', {
     reportPath: 'r.md',
     hasQuestions: false,
@@ -74,12 +74,12 @@ test('renderStatus matches the spec format', () => {
       '  ⚙️ Step 11 Preview/Run — applying (main working)',
       '',
       'Waiting on you',
-      '  1. 👀 [an] setParent fix (develop)  validate · plan — review, name branch',
+      '  1. 👀 [pl] setParent fix (develop)  validate · plan — review, name branch',
       '',
       'Running',
-      '  ⏳ [an] Step 13 — bricks moved to sidebar',
+      '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
-      '[rs] research · [an] analyze · [im] implement · [rv] review',
+      '[rs] research · [pl] plan · [im] implement · [rv] review',
       '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
     ].join('\n'),
   );
@@ -135,12 +135,23 @@ test('an agent named on the Main line leaves Waiting on you until the line moves
   const waiting = () =>
     carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
   expect(waiting()).toEqual(['cart', 'cart-badge']);
-  stepAgent(carnet, SESSION, { name: 'cart', step: 'applied' });
+  stepAgent(carnet, SESSION, { name: 'cart', step: 'applying' });
   expect(waiting()).toEqual(['cart-badge']);
   carnet.table.set(SESSION, { text: 'cart-badge review' });
   expect(waiting()).toEqual(['cart']);
-  carnet.table.clear(SESSION);
-  // cart now waits on a test, which comes after an apply.
+});
+
+test('an applied agent clears the Main line and waits first, under test', () => {
+  const { carnet } = withSession();
+  for (const name of ['cart', 'cart-badge']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'implement' });
+    carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
+  }
+  const waiting = () =>
+    carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
+  stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applying' });
+  stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applied' });
+  expect(carnet.table.get(SESSION)).toBeUndefined();
   expect(waiting()).toEqual(['cart-badge', 'cart']);
 });
 

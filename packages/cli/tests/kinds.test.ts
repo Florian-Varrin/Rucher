@@ -39,25 +39,36 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every kind has a start command, and finish covers every final action', () => {
+test('every kind has a start command, and report covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
     'agents/research.md',
     'agents/review.md',
-    'commands/start/analyze/SKILL.md',
     'commands/start/implement/SKILL.md',
+    'commands/start/plan/SKILL.md',
     'commands/start/research/SKILL.md',
     'commands/start/review/SKILL.md',
-    'skills/finish/SKILL.md',
+    'skills/report/SKILL.md',
   ]);
-  const finish = files.get('skills/finish/SKILL.md') ?? '';
+  const report = files.get('skills/report/SKILL.md') ?? '';
+  expect(report).toContain('agent_report(name)');
   for (const heading of [
     'research: inject',
-    'analyze: validate',
+    'plan: validate',
     'implement: apply',
     'review: triage',
   ]) {
-    expect(finish).toContain(`## ${heading}`);
+    expect(report).toContain(`## ${heading}`);
   }
+  expect(report).toContain('agent_promote(name, kind: plan)');
+  expect(report).toContain('with `kind: implement`');
+});
+
+test('launch descriptions route understanding to research and planned changes to plan', () => {
+  const description = (kind: string) =>
+    String(frontmatterOf(files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '').description);
+  expect(description('research')).toContain('how something works');
+  expect(description('plan')).toContain('for understanding alone, use research');
+  expect(description('plan')).toContain('never the built-in Plan subagent or plan mode');
 });
 
 test('frontmatter is valid and every command stays reachable by the model', () => {
@@ -85,7 +96,7 @@ test('a start command carries its contract', () => {
 
 test('writing the plugin removes the folders it no longer generates', () => {
   const plugin = mkdtempSync(join(tmpdir(), 'rucher-plugin-'));
-  for (const stale of ['skills/validate', 'skills/research', 'commands/start/old']) {
+  for (const stale of ['skills/validate', 'skills/research', 'commands/start/analyze']) {
     mkdirSync(join(plugin, stale), { recursive: true });
     writeFileSync(join(plugin, stale, 'SKILL.md'), 'stale');
   }
@@ -94,7 +105,7 @@ test('writing the plugin removes the folders it no longer generates', () => {
   writeKindFiles(plugin);
   expect(existsSync(join(plugin, 'skills/validate'))).toBe(false);
   expect(existsSync(join(plugin, 'skills/research'))).toBe(false);
-  expect(existsSync(join(plugin, 'commands/start/old'))).toBe(false);
+  expect(existsSync(join(plugin, 'commands/start/analyze'))).toBe(false);
   expect(readFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'utf8')).toBe('kept');
   expect(existsSync(join(plugin, 'commands/start/review/SKILL.md'))).toBe(true);
 });
@@ -114,6 +125,6 @@ test('cold agents keep the contract, a model, and no write tools', () => {
 test('a kind document must declare its kind and its three sections', () => {
   expect(() => parseKind('research', '---\nkind: analyze\n---\n')).toThrow(/declares kind/);
   expect(() => parseKind('research', '---\nkind: research\n---\n## Launch\n\nx\n')).toThrow(
-    /needs Launch, Contract and Final action/,
+    /needs Launch, Contract and Next action/,
   );
 });

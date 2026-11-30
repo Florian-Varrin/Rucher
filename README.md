@@ -9,7 +9,7 @@ Components and workflows for multi-agent development with coding agents. Claude 
 
 - **Workspaces:** one per set of related repos, with shared instructions, usable from anywhere.
 - **Sessions:** named, resumable Claude Code conversations, tracked in one SQLite database (Carnet).
-- **Agents:** research, analyze, implement and review agents, launched and handled one at a time.
+- **Agents:** research, plan, implement and review agents, launched and handled one at a time.
 - **A status pane** (`rucher status --watch`) and a line in Claude Code: what the main agent does, what waits on you, what runs.
 - **Memory:** what a workspace learned, decided or ruled out, brought into its sessions.
 

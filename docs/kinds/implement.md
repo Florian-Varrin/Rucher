@@ -35,12 +35,12 @@ Report sections, in this order:
 - `## Commit message`: one line.
 - `## Learnings`: candidate notes, or `none`.
 
-Questions for the human go through `agent_done` only, never in the report, with the same shape as an analyze agent's. Review findings sent back to you come as a list of fixes: handle them, then finish again.
+Questions for the human go through `agent_done` only, never in the report, with the same shape as a plan agent's. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.
 
-## Final action: apply
+## Next action: apply
 
-Only when the human asks: `/rucher:finish`, "apply <name>". Follow "Applying a fork" in the workflow. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+Only when the human asks: `/rucher:report`, "<name> report", "apply <name>". Follow "Applying a fork" in the workflow; the summary already showed what was done, so the presentation after the checks keeps to their results and the commit message. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
 
 **Conflict** the main agent can't resolve: revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then send the fork the new base with `SendMessage`. It rebases its worktree and finishes again.

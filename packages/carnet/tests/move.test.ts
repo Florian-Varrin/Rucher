@@ -14,8 +14,12 @@ function strayShopSession(): { source: Carnet; target: Carnet } {
   const source = shopWorkspace(db, 'shop-mobile');
   const target = shopWorkspace(db, 'shop');
   source.sessions.create({ id: SESSION, kind: 'active', name: 'shop-auth', cwd: '/shop' });
-  source.agents.start(SESSION, { name: 'login-form', task: 'Add the login form' });
-  source.agents.start(SESSION, { name: 'cart-badge', task: 'Show the cart count' });
+  source.agents.start(SESSION, { name: 'login-form', task: 'Add the login form', kind: 'plan' });
+  source.agents.start(SESSION, {
+    name: 'cart-badge',
+    task: 'Show the cart count',
+    kind: 'plan',
+  });
   source.events.log(SESSION, { type: 'answered', agent: 'login-form' });
   source.table.set(SESSION, { text: 'Review login-form' });
   source.notes.add({
@@ -69,7 +73,7 @@ test('a name taken in the target refuses the move, --merge joins them', () => {
   const { source, target } = strayShopSession();
   const other = 'bb9b338a-c4a7-4b3a-82d0-fc16193a7749';
   target.sessions.create({ id: other, kind: 'active', name: 'shop-auth', cwd: '/shop' });
-  target.agents.start(other, { name: 'login-form', task: 'Add the login form' });
+  target.agents.start(other, { name: 'login-form', task: 'Add the login form', kind: 'plan' });
   target.table.set(other, { text: 'Test cart-badge' });
   expect(codeOf(() => moveSession(source, SESSION, 'shop'))).toBe('SESSION_NAME_TAKEN');
   const result = moveSession(source, SESSION, 'shop', { merge: true });

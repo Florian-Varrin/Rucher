@@ -87,7 +87,7 @@ test('active days are counted per workspace', () => {
 test('the seams resolve and archive a workspace by name', () => {
   const { db, shop } = twoWorkspaces();
   shop.sessions.create({ id: SHOP, kind: 'active', name: 'auth', cwd: '/shop' });
-  shop.agents.start(SHOP, { name: 'cart', task: 'Show the cart' });
+  shop.agents.start(SHOP, { name: 'cart', task: 'Show the cart', kind: 'plan' });
   shop.notes.add({ kind: 'learning', text: 'The cart caches for a minute' });
   shop.notes.recordActiveDay();
   expect(sessionWorkspaceName(db, SHOP)).toBe('shop');

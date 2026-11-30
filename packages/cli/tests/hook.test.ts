@@ -99,7 +99,7 @@ test('subagent hooks flag a fork that stopped without agent_done', () => {
   const { root, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
-  carnet.agents.start(SESSION, { name: 'lost', task: 't' });
+  carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
   carnet.close();
   const io = makeIo({ env });
   const payload = (event: string) =>
@@ -157,8 +157,8 @@ test('a stop names its fork even when the starts arrived in the wrong order', ()
   const { root, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
-  carnet.agents.start(SESSION, { name: 'memory', task: 't' });
-  carnet.agents.start(SESSION, { name: 'launch', task: 't' });
+  carnet.agents.start(SESSION, { name: 'memory', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'launch', task: 't', kind: 'plan' });
   carnet.close();
   const io = makeIo({ env });
   const event = (name: string, agentId: string, extra: Record<string, unknown> = {}) =>

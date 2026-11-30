@@ -6,7 +6,7 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
 
-export const KIND_NAMES = ['research', 'analyze', 'implement', 'review'] as const;
+export const KIND_NAMES = ['research', 'plan', 'implement', 'review'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
@@ -16,21 +16,20 @@ export interface KindDoc {
   launch: string;
   contract: string;
   action: string;
-  finalAction: string;
+  nextAction: string;
 }
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
   research: '<question> [--cold]',
-  analyze: '<task>',
+  plan: '<task>',
   implement: '<task>',
   review: '<agent | main[:<range>]>',
 };
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
-    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use only when the human asks for a research agent.',
-  analyze:
-    'Launch a Rucher analyze agent: a fork that plans a task and asks its open questions, without implementing. Use only when the human asks for an analysis.',
+    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.',
+  plan: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
   implement:
     'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.',
   review:
@@ -73,11 +72,11 @@ export function parseKind(kind: KindName, text: string): KindDoc {
   const { meta, body } = parseFrontmatter(text);
   if (meta.kind !== kind) throw new Error(`docs/kinds/${kind}.md declares kind ${meta.kind}`);
   const parts = sections(body);
-  const actionTitle = [...parts.keys()].find((title) => title.startsWith('Final action: '));
+  const actionTitle = [...parts.keys()].find((title) => title.startsWith('Next action: '));
   const launch = parts.get('Launch');
   const contract = parts.get('Contract');
   if (!launch || !contract || !actionTitle) {
-    throw new Error(`docs/kinds/${kind}.md needs Launch, Contract and Final action sections`);
+    throw new Error(`docs/kinds/${kind}.md needs Launch, Contract and Next action sections`);
   }
   const intro = body
     .slice(0, body.search(/^## /m))
@@ -89,8 +88,8 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     intro,
     launch,
     contract,
-    action: actionTitle.slice('Final action: '.length),
-    finalAction: parts.get(actionTitle) ?? '',
+    action: actionTitle.slice('Next action: '.length),
+    nextAction: parts.get(actionTitle) ?? '',
   };
 }
 
@@ -136,28 +135,28 @@ ${doc.contract}
 
 const RESOLUTION = `Arguments: $ARGUMENTS
 
-Run a final action only when the human asked for it. Which agent:
+Run it only when the human asked for it. Which agent:
 
 - named: the agent whose name starts with it, when only one does; otherwise ask which one;
-- not named, one agent waiting on a final action (\`agent_list\` shows \`→ <action>\`): that one;
+- not named, one agent waiting on its next action (\`agent_list\` shows \`→ <action>\`): that one;
 - several: list them and let the human choose, with \`AskUserQuestion\` when possible, in no imposed order;
 - none: say so in one line.
 
-The agent's kind picks the action below. \`--text\` asks for the text mode of questions or findings.`;
+Then call \`agent_report(name)\` and show its text as is: the report's summary. Run the action of the agent's kind below right after it. \`--text\` asks for the text mode of questions or findings.`;
 
-export function renderFinishSkill(docs: KindDoc[]): string {
+export function renderReportSkill(docs: KindDoc[]): string {
   const actions = docs
-    .map((doc) => `## ${doc.kind}: ${doc.action}\n\n${doc.finalAction}`)
+    .map((doc) => `## ${doc.kind}: ${doc.action}\n\n${doc.nextAction}`)
     .join('\n\n');
   return `${frontmatter({
-    name: 'finish',
+    name: 'report',
     description:
-      "Run the final action of a finished Rucher agent, chosen by its kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks to handle, finish, inject, validate, apply or triage an agent.",
+      "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate a plan agent's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent.",
     'argument-hint': '[agent] [--text]',
   })}
 ${GENERATED('docs/kinds/*.md')}
 
-# Final action of an agent
+# Report of an agent
 
 ${RESOLUTION}
 
@@ -191,14 +190,14 @@ export function pluginFiles(docs: KindDoc[]): Map<string, string> {
     files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
-  files.set('skills/finish/SKILL.md', renderFinishSkill(docs));
+  files.set('skills/report/SKILL.md', renderReportSkill(docs));
   return files;
 }
 
 // Folders no longer generated: removed so a stale command never sits beside its new name.
 const RETIRED_FOLDERS = [
   ...KIND_NAMES.map((kind) => `skills/${kind}`),
-  ...['inject', 'validate', 'apply', 'triage'].map((action) => `skills/${action}`),
+  ...['inject', 'validate', 'apply', 'triage', 'finish'].map((action) => `skills/${action}`),
 ];
 
 export function writeKindFiles(pluginDirectory = PLUGIN_DIRECTORY): void {

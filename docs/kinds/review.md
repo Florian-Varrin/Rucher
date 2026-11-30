@@ -36,9 +36,9 @@ Findings go through `agent_done` only, never in the report: Carnet adds them to 
 
 End with `agent_done` (your name, the report path, `findings`) as your last tool action, then reply with one line: `<name> done, report written`.
 
-## Final action: triage
+## Next action: triage
 
-Only when the human asks: `/rucher:finish`, "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:report`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like a plan agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
 
 - **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
 - **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.

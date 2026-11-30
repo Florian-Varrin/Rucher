@@ -4,14 +4,14 @@ import { SESSION, withSession } from './helpers.ts';
 
 function fixture() {
   const { carnet } = withSession();
-  const start = (name: string, kind: 'research' | 'analyze' | 'implement' | 'review') =>
+  const start = (name: string, kind: 'research' | 'plan' | 'implement' | 'review') =>
     carnet.agents.start(SESSION, { name, task: 't', kind });
   start('webhook', 'implement');
   start('auth', 'research');
-  start('login', 'analyze');
-  start('cache', 'analyze');
+  start('login', 'plan');
+  start('cache', 'plan');
   start('billing', 'implement');
-  start('sso', 'analyze');
+  start('sso', 'plan');
   carnet.agents.start(SESSION, { name: 'webhook-rv', task: 't', kind: 'review', target: 'main' });
   carnet.agents.finish(SESSION, 'webhook', { reportPath: 'w.md', hasQuestions: false });
   carnet.agents.finish(SESSION, 'auth', { reportPath: 'a.md', hasQuestions: false });
@@ -26,7 +26,7 @@ function fixture() {
     { severity: 'blocking', location: 'route.ts:12', text: 'no auth' },
   ]);
   carnet.agents.finish(SESSION, 'webhook-rv', { reportPath: 'r.md', hasQuestions: false });
-  carnet.agents.promote(SESSION, 'sso', {});
+  carnet.agents.promote(SESSION, 'sso', { kind: 'implement' });
   return { carnet, session: carnet.sessions.require(SESSION) };
 }
 
@@ -38,15 +38,15 @@ test('each line shows the kind and, while it waits, the next action with its det
       '  idle',
       '',
       'Waiting on you',
-      '  1. ❓ [an] cache       validate · 2 questions',
-      '  2. 👀 [an] login       validate · plan',
+      '  1. ❓ [pl] cache       validate · 2 questions',
+      '  2. 👀 [pl] login       validate · plan',
       '  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → main',
-      '  4. 👀 [rs] auth        inject',
-      '  5. 📥 [im] webhook     apply',
+      '  4. 📥 [im] webhook     apply',
+      '  5. 👀 [rs] auth        inject',
       '',
       'Running',
       '  ⏳ [im] billing',
-      '  ⏳ [im] sso      promoted from analyze',
+      '  ⏳ [im] sso      promoted from plan',
     ].join('\n'),
   );
 });
@@ -60,20 +60,19 @@ test('the detail counts only what is still open', () => {
   expect(actions).toContain('triage · 1 finding → main');
 });
 
-test('human steps come after every handover, and queue_reorder still wins', () => {
+test('applied agents on test come first, then questions and handovers, and a pin wins', () => {
   const { carnet, session } = fixture();
   carnet.agents.update(SESSION, 'webhook', { status: 'test' });
   carnet.agents.update(SESSION, 'billing', { status: 'test' });
   const names = () => carnet.status.view(session).waiting.map((line) => line.name);
-  expect(names()).toEqual(['cache', 'login', 'webhook-rv', 'auth', 'webhook', 'billing']);
-  expect(carnet.status.view(session).waiting.at(-1)?.action).toBe('test');
-  carnet.agents.reorderQueue(SESSION, ['billing']);
-  expect(names()[0]).toBe('billing');
+  expect(names()).toEqual(['webhook', 'billing', 'cache', 'login', 'webhook-rv', 'auth']);
+  carnet.agents.reorderQueue(SESSION, ['auth']);
+  expect(names()[0]).toBe('auth');
 });
 
 test('the kind filter keeps only agents of that kind', () => {
   const { carnet, session } = fixture();
-  const view = carnet.status.view(session, { kind: 'analyze' });
+  const view = carnet.status.view(session, { kind: 'plan' });
   expect(view.waiting.map((line) => line.name)).toEqual(['cache', 'login']);
   expect(view.running).toEqual([]);
   expect(

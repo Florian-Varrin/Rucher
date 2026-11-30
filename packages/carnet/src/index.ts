@@ -8,15 +8,17 @@ export type {
 } from './agents.ts';
 export {
   AGENT_KINDS,
-  DEFAULT_AGENT_KIND,
+  KIND_REQUIRED,
   isAgentKind,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
+  SANDBOX_KINDS,
   statusWhenDone,
 } from './agents.ts';
 export {
   Carnet,
   type CarnetOptions,
+  type ClosedAgent,
   type OpenCarnetOptions,
   openCarnet,
   openWorkspaceCarnet,
@@ -85,6 +87,7 @@ export {
   promptsDirectory,
   reportPath,
   reportsDirectory,
+  sandboxesDirectory,
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
@@ -110,12 +113,14 @@ export {
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
 export {
+  guardMainLaunch,
   guardSubagentCall,
   handleToolStart,
   handleToolUse,
   WAITING_TOOL,
 } from './hook/post-tool-use.ts';
 export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
+export { BUILT_IN_PLAN_DENIED, guardLaunch, LAUNCH_TOOLS } from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
@@ -223,6 +228,7 @@ export {
   type RenderOptions,
 } from './status/render.ts';
 export {
+  labelStatusLine,
   renderStatusLine,
   STATUS_LINE_LABEL,
   type StatusLineOptions,

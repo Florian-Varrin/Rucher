@@ -4,21 +4,20 @@ import { logEvent, type LogEventInput } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
-export const AGENT_KINDS = ['research', 'analyze', 'implement', 'review'] as const;
+export const AGENT_KINDS = ['research', 'plan', 'implement', 'review'] as const;
 
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
-// A kind-less agent writes no code until it is promoted.
-export const DEFAULT_AGENT_KIND: AgentKind = 'analyze';
+export const KIND_REQUIRED = 'kind is required: research, plan, implement or review';
 
-export const FINAL_ACTIONS = {
+export const KIND_ACTIONS = {
   research: 'inject',
-  analyze: 'validate',
+  plan: 'validate',
   implement: 'apply',
   review: 'triage',
 } as const satisfies Record<AgentKind, string>;
 
-export type FinalAction = (typeof FINAL_ACTIONS)[AgentKind];
+export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
 
 export function isAgentKind(value: unknown): value is AgentKind {
   return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
@@ -46,22 +45,29 @@ export interface Agent {
   reportPath: string | null;
   baseCommit: string | null;
   worktree: string | null;
+  sandbox: string | null;
   queueOrder: number | null;
   hostAgentId: string | null;
   pendingStatus: AgentStatus | null;
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
+  // When the status last changed, so Waiting on you can put the longest waiting first.
+  statusSince: string;
 }
 
 export interface StartAgentInput {
   name: string;
   task: string;
-  kind?: AgentKind | undefined;
+  kind: AgentKind;
   target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
+  // Absolute, under the run directory's sandboxes folder.
+  sandbox?: string | undefined;
 }
+
+export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'plan'];
 
 export interface UpdateAgentInput {
   status: AgentStatus;
@@ -94,12 +100,14 @@ export interface AgentRow {
   report_path: string | null;
   base_commit: string | null;
   worktree: string | null;
+  sandbox: string | null;
   queue_order: number | null;
   host_agent_id: string | null;
   pending_status: AgentStatus | null;
   done_at: string | null;
   started_at: string;
   updated_at: string;
+  status_since: string | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -116,17 +124,29 @@ export function toAgent(row: AgentRow): Agent {
     reportPath: row.report_path,
     baseCommit: row.base_commit,
     worktree: row.worktree,
+    sandbox: row.sandbox,
     queueOrder: row.queue_order,
     hostAgentId: row.host_agent_id,
     pendingStatus: row.pending_status,
     doneAt: row.done_at,
     startedAt: row.started_at,
     updatedAt: row.updated_at,
+    statusSince: row.status_since ?? row.updated_at,
   };
 }
 
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
+
+// A pin and a waiting age belong to one status: both reset when it changes.
+function statusChangeSql(next: string): string {
+  return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
+    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END`;
+}
+
+function statusChangeArgs(next: string, at: string): string[] {
+  return [next, at, next];
+}
 
 export function publishPending(ctx: Ctx, session: string, name: string): void {
   const row = ctx.db
@@ -135,9 +155,10 @@ export function publishPending(ctx: Ctx, session: string, name: string): void {
   if (!row?.pending_status) return;
   ctx.db
     .prepare(
-      'UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL, updated_at = ? WHERE session = ? AND name = ?',
+      `UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL,
+         ${statusChangeSql('pending_status')}, updated_at = ? WHERE session = ? AND name = ?`,
     )
-    .run(nowIso(ctx), session, name);
+    .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { type: 'finished', agent: name, link: row.report_path ?? undefined });
 }
 
@@ -189,7 +210,14 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
-  const kind = input.kind ?? DEFAULT_AGENT_KIND;
+  const kind = input.kind;
+  if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+  if (input.worktree && kind !== 'implement') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or plan agent with agent_promote`,
+    );
+  }
   const target = input.target?.trim() || null;
   if (kind === 'review' && !target) {
     throw new CarnetError(
@@ -201,6 +229,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
   }
   if (target) checkReviewTarget(ctx, session, target);
+  if (input.sandbox) checkSandbox(ctx, session, name, kind, input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -212,8 +241,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         started_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+         sandbox, started_at, updated_at, status_since)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -223,11 +252,65 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.task,
       input.baseCommit ?? null,
       input.worktree ?? null,
+      input.sandbox ?? null,
+      at,
       at,
       at,
     );
   logEvent(ctx, session, { type: 'started', agent: name, note: input.task });
   return requireAgent(ctx, session, name);
+}
+
+function checkSandbox(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  kind: AgentKind,
+  sandbox: string,
+): void {
+  if (!SANDBOX_KINDS.includes(kind)) {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `Only a research or plan agent gets a sandbox; ${name} is ${kind}`,
+    );
+  }
+  const holder = ctx.db
+    .prepare(
+      `SELECT agents.name FROM agents JOIN sessions ON sessions.id = agents.session
+       WHERE agents.sandbox = ? AND sessions.workspace = (SELECT workspace FROM sessions WHERE id = ?)
+         AND NOT (agents.session = ? AND agents.name = ?)`,
+    )
+    .get(sandbox, session, session, name) as { name: string } | undefined;
+  if (holder) {
+    throw new CarnetError('INVALID_SANDBOX', `${sandbox} is already the sandbox of ${holder.name}`);
+  }
+}
+
+// Cleared once the folder is gone, so a later agent may take the same path.
+export function clearSandbox(ctx: Ctx, session: string, name: string): void {
+  ctx.db
+    .prepare('UPDATE agents SET sandbox = NULL WHERE session = ? AND name = ?')
+    .run(session, name);
+}
+
+// Without a session: every session of the workspace.
+export function closedSandboxes(
+  ctx: Ctx,
+  session?: string,
+): { session: string; name: string; sandbox: string }[] {
+  const where = session
+    ? 'agents.session = ?'
+    : 'agents.session IN (SELECT id FROM sessions WHERE workspace = ?)';
+  return ctx.db
+    .prepare(
+      `SELECT session, name, sandbox FROM agents
+       WHERE ${where} AND status = 'closed' AND sandbox IS NOT NULL`,
+    )
+    .all(session ?? ctx.workspace) as unknown as {
+    session: string;
+    name: string;
+    sandbox: string;
+  }[];
 }
 
 function checkBlocker(ctx: Ctx, session: string, name: string, blocker: string): void {
@@ -275,9 +358,19 @@ export function updateAgent(
   if (current.pendingStatus) publishPending(ctx, session, name);
   ctx.db
     .prepare(
-      'UPDATE agents SET note = ?, status = ?, report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?',
+      `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
+         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?`,
     )
-    .run(note, input.status, input.reportPath ?? null, blockedOn, nowIso(ctx), session, name);
+    .run(
+      note,
+      ...statusChangeArgs(input.status, nowIso(ctx)),
+      input.status,
+      input.reportPath ?? null,
+      blockedOn,
+      nowIso(ctx),
+      session,
+      name,
+    );
   return requireAgent(ctx, session, name);
 }
 
@@ -306,7 +399,7 @@ export function finishAgent(
   return requireAgent(ctx, session, name);
 }
 
-// Once the questions are answered, an analyze plan still waits for validation.
+// Once the questions are answered, a plan agent's plan still waits for validation.
 export function statusAfterAnswers(kind: AgentKind): 'apply' | 'review' {
   return kind === 'implement' ? 'apply' : 'review';
 }
@@ -320,9 +413,9 @@ export function closeAgent(
   requireAgent(ctx, session, name);
   ctx.db
     .prepare(
-      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, updated_at = ? WHERE session = ? AND name = ?",
+      "UPDATE agents SET status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL, status_since = ?, updated_at = ? WHERE session = ? AND name = ?",
     )
-    .run(nowIso(ctx), session, name);
+    .run(nowIso(ctx), nowIso(ctx), session, name);
   logEvent(ctx, session, { ...event, agent: name });
   return requireAgent(ctx, session, name);
 }
@@ -331,7 +424,16 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
   return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
 }
 
+const PROMOTIONS: Readonly<Partial<Record<AgentKind, readonly AgentKind[]>>> = {
+  research: ['plan', 'implement'],
+  plan: ['implement'],
+};
+
+export const PROMOTE_KIND_REQUIRED =
+  'kind is required: plan or implement for a research agent, implement for a plan one';
+
 export interface PromoteAgentInput {
+  kind: AgentKind | undefined;
   worktree?: string | undefined;
   baseCommit?: string | undefined;
 }
@@ -343,21 +445,41 @@ export function promoteAgent(
   input: PromoteAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  if (agent.kind !== 'analyze') {
+  const target = input.kind;
+  if (!isAgentKind(target)) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  const allowed = PROMOTIONS[agent.kind] ?? [];
+  if (!allowed.includes(target)) {
     throw new CarnetError(
       'INVALID_KIND',
-      `Only an analyze agent is promoted; ${name} is ${agent.kind}`,
+      allowed.length === 0
+        ? `A ${agent.kind} agent is never promoted; only research and plan are`
+        : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
+    );
+  }
+  if (input.worktree && target !== 'implement') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `A worktree means an implement agent: promote ${name} with kind implement`,
     );
   }
   ctx.db
     .prepare(
-      `UPDATE agents SET kind = 'implement', promoted_from = 'analyze', status = 'running',
+      `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), updated_at = ?
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?
        WHERE session = ? AND name = ?`,
     )
-    .run(input.worktree ?? null, input.baseCommit ?? null, nowIso(ctx), session, name);
-  logEvent(ctx, session, { type: 'promoted', agent: name, note: 'analyze to implement' });
+    .run(
+      target,
+      agent.kind,
+      input.worktree ?? null,
+      input.baseCommit ?? null,
+      nowIso(ctx),
+      nowIso(ctx),
+      session,
+      name,
+    );
+  logEvent(ctx, session, { type: 'promoted', agent: name, note: `${agent.kind} to ${target}` });
   return requireAgent(ctx, session, name);
 }
 

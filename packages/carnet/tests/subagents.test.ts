@@ -23,7 +23,7 @@ function setup() {
 test('pairs subagents with running agents in start order, once', () => {
   const { carnet, clock } = setup();
   for (const name of ['alpha', 'bravo', 'charlie']) {
-    carnet.agents.start(SESSION, { name, task: name });
+    carnet.agents.start(SESSION, { name, task: name, kind: 'plan' });
   }
   clock.advance(500);
   expect(carnet.agents.pairSubagent(SESSION, 'id-a')?.name).toBe('alpha');
@@ -36,18 +36,18 @@ test('pairs subagents with running agents in start order, once', () => {
 
 test('ignores agents started outside the pairing window or not running', () => {
   const { carnet, clock } = setup();
-  carnet.agents.start(SESSION, { name: 'old', task: 'old' });
+  carnet.agents.start(SESSION, { name: 'old', task: 'old', kind: 'plan' });
   clock.advance(61_000);
-  carnet.agents.start(SESSION, { name: 'answered', task: 't' });
+  carnet.agents.start(SESSION, { name: 'answered', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'answered', { status: 'answer' });
   expect(carnet.agents.pairSubagent(SESSION, 'id-x')).toBeUndefined();
-  carnet.agents.start(SESSION, { name: 'fresh', task: 't' });
+  carnet.agents.start(SESSION, { name: 'fresh', task: 't', kind: 'plan' });
   expect(carnet.agents.pairSubagent(SESSION, 'id-x')?.name).toBe('fresh');
 });
 
 test('a stop moves a paired agent still running to review and logs it', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'lost', task: 't' });
+  carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'lost', { status: 'running', note: 'halfway' });
   carnet.agents.pairSubagent(SESSION, 'id-l');
   expect(carnet.agents.stopSubagent(SESSION, 'id-l')).toMatchObject({
@@ -64,7 +64,7 @@ test('a stop moves a paired agent still running to review and logs it', () => {
 
 test('a stop publishes a finished agent once and leaves unknown agents alone', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'good', task: 't' });
+  carnet.agents.start(SESSION, { name: 'good', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-g');
   carnet.agents.finish(SESSION, 'good', { reportPath: '/r.md', hasQuestions: false });
   expect(carnet.agents.stopSubagent(SESSION, 'id-g')?.status).toBe('review');
@@ -75,7 +75,7 @@ test('a stop publishes a finished agent once and leaves unknown agents alone', (
 
 function pairedAgent() {
   const context = setup();
-  context.carnet.agents.start(SESSION, { name: 'fork', task: 'task' });
+  context.carnet.agents.start(SESSION, { name: 'fork', task: 'task', kind: 'plan' });
   context.carnet.agents.pairSubagent(SESSION, 'id-fork');
   context.carnet.agents.finish(SESSION, 'fork', { reportPath: '/r.md', hasQuestions: true });
   return context;
@@ -105,7 +105,7 @@ test('agent_done on a paired fork waits for SubagentStop to publish', () => {
 
 test('agent_done on an unpaired agent publishes at once', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'solo', task: 'task' });
+  carnet.agents.start(SESSION, { name: 'solo', task: 'task', kind: 'plan' });
   carnet.agents.finish(SESSION, 'solo', { reportPath: '/s.md', hasQuestions: false });
   expect(carnet.agents.get(SESSION, 'solo')).toMatchObject({ status: 'review', note: null });
   expect(finishedEvents(carnet)).toHaveLength(1);
@@ -141,8 +141,8 @@ test('the status view shows a reporting fork as running with its note', () => {
 
 test('a stop repairs a crosswise start-order pairing by name before acting', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'memory', task: 't' });
-  carnet.agents.start(SESSION, { name: 'launch', task: 't' });
+  carnet.agents.start(SESSION, { name: 'memory', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'launch', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-launch');
   carnet.agents.pairSubagent(SESSION, 'id-memory');
   expect(carnet.agents.get(SESSION, 'memory')?.hostAgentId).toBe('id-launch');
@@ -159,8 +159,8 @@ test('a stop repairs a crosswise start-order pairing by name before acting', () 
 
 test('a stop publishes the pending outcome of the fork it names', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'memory', task: 't' });
-  carnet.agents.start(SESSION, { name: 'launch', task: 't' });
+  carnet.agents.start(SESSION, { name: 'memory', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'launch', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-launch');
   carnet.agents.pairSubagent(SESSION, 'id-memory');
   carnet.agents.finish(SESSION, 'memory', { reportPath: '/r/memory.md', hasQuestions: true });
@@ -171,7 +171,7 @@ test('a stop publishes the pending outcome of the fork it names', () => {
 
 test('names that match no agent keep the start-order pairing', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'paths', task: 't' });
+  carnet.agents.start(SESSION, { name: 'paths', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-paths');
   expect(carnet.agents.stopSubagent(SESSION, 'id-paths', ['Fix release paths filter'])?.name).toBe(
     'paths',
@@ -180,7 +180,7 @@ test('names that match no agent keep the start-order pairing', () => {
 
 test('without names the stop uses the start-order pairing', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'solo', task: 't' });
+  carnet.agents.start(SESSION, { name: 'solo', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-solo');
   expect(carnet.agents.stopSubagent(SESSION, 'id-solo')?.name).toBe('solo');
 });

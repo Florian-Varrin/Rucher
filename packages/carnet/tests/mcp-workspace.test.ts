@@ -21,7 +21,7 @@ test('tools return NO_WORKSPACE from a repo of a workspace, since a repo never p
   await client.connect(clientTransport);
   const result = await client.callTool({
     name: 'agent_start',
-    arguments: { name: 'login-form', task: 'Add the login form' },
+    arguments: { name: 'login-form', task: 'Add the login form', kind: 'implement' },
   });
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result.content)).toMatch(/NO_WORKSPACE/);
