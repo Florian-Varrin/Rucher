@@ -1,0 +1,6 @@
+---
+'@rucher/carnet': minor
+'@rucher/cli': minor
+---
+
+Every session belongs to a workspace, taken from `--ws`, `RUCHER_WS`, the run directory or a picker, never from a repo. `rucher ws rename <old> <new>` renames a workspace with its run directory, its Claude Code project folder and trust entry, and its Carnet rows. `rucher ws merge <from> <into>` moves one workspace's sessions, notes, reports and files into another, renumbering its notes, then removes `from`; it shows its plan and asks for confirmation first (`--yes` skips it). Both back up the database first, undo their moves if a step fails, show what they would do with `--dry-run`, and are refused while a session of the workspace runs. A conversation Claude Code carries on under a new id stays the same Rucher session. Hooks record the plugin version and warn when the plugin is behind the CLI. The database moves to schema v15 on the first command after the update, safely when several sessions start at once; it stops if a session without a workspace still holds agents, notes or forks, and says how to give it one, and a database newer than the installed Rucher is refused with a message. Close or restart every Rucher session before updating, since sessions left open keep the old code.
