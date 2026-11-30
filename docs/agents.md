@@ -24,7 +24,7 @@ You launch agents; the main agent never does on its own. In Claude Code:
 | `/rucher:start:implement <task>`                                | an implement fork, in a git worktree when you allow worktrees                                                                                                |
 | `/rucher:start:review <agent \| main[:<range>]>`                | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
 
-Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, then starts it with its kind's contract in its prompt.
+Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, always with its kind (Carnet refuses a start without one, and a worktree on any kind but implement), then starts it with its kind's contract in its prompt.
 
 A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: its prompt carries everything it needs, so its view isn't shaped by the author's reasoning. That's why a review is always cold.
 

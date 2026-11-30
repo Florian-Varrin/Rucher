@@ -18,10 +18,10 @@ test('formatClock pads hours and minutes', () => {
 
 test('waiting order is questions, then by next action, unless reordered', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'first-review', task: 't' });
-  carnet.agents.start(SESSION, { name: 'apply-me', task: 't' });
-  carnet.agents.start(SESSION, { name: 'ask', task: 't' });
-  carnet.agents.start(SESSION, { name: 'runner', task: 't' });
+  carnet.agents.start(SESSION, { name: 'first-review', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'apply-me', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'ask', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'runner', task: 't', kind: 'analyze' });
   carnet.agents.finish(SESSION, 'first-review', { reportPath: 'a.md', hasQuestions: false });
   carnet.agents.update(SESSION, 'apply-me', { status: 'apply' });
   carnet.agents.finish(SESSION, 'ask', { reportPath: 'b.md', hasQuestions: true });
@@ -51,8 +51,8 @@ test('table line keeps text and status, sanitized', () => {
 
 test('renderStatus matches the spec format', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'setParent fix (develop)', task: 't' });
-  carnet.agents.start(SESSION, { name: 'Step 13', task: 't' });
+  carnet.agents.start(SESSION, { name: 'setParent fix (develop)', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'Step 13', task: 't', kind: 'analyze' });
   carnet.agents.finish(SESSION, 'setParent fix (develop)', {
     reportPath: 'r.md',
     hasQuestions: false,

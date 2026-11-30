@@ -46,7 +46,7 @@ test('it stays blocked while the blocker waits on the human, and comes back once
 
 test('a blocker must be another open agent, without a cycle', () => {
   const { carnet } = fixture();
-  carnet.agents.start(SESSION, { name: 'c', task: 't' });
+  carnet.agents.start(SESSION, { name: 'c', task: 't', kind: 'analyze' });
   const block = (name: string, blockedOn: string) =>
     carnet.agents.update(SESSION, name, { status: 'discussing', blockedOn });
   expect(() => block('theme-pass', 'theme-pass')).toThrow(/itself/);

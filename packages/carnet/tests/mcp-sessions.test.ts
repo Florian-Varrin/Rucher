@@ -58,7 +58,7 @@ test('session_list hides temporary sessions unless asked and marks the current o
 test('session_drop closes a session by name, unknown names are tool errors', async () => {
   carnet.sessions.ensure('other');
   carnet.sessions.name('other', 'shop-cart');
-  carnet.agents.start('other', { name: 'banner', task: 't' });
+  carnet.agents.start('other', { name: 'banner', task: 't', kind: 'analyze' });
   expect((await call('session_drop', { name: 'shop-cart' })).text).toBe(
     'Session shop-cart archived',
   );
@@ -72,7 +72,7 @@ test('session_drop closes a session by name, unknown names are tool errors', asy
 test('session_resume_info gives the state, last events and resume command', async () => {
   carnet.sessions.ensure('other');
   carnet.sessions.name('other', 'shop-cart', 'Cart page');
-  carnet.agents.start('other', { name: 'banner', task: 'Add banner' });
+  carnet.agents.start('other', { name: 'banner', task: 'Add banner', kind: 'analyze' });
   const info = await call('session_resume_info', { name: 'shop-cart' });
   expect(info.text).toContain('Rucher session shop-cart (Cart page)');
   expect(info.text).toContain('⏳ [an] banner');

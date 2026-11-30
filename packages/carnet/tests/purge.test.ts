@@ -37,14 +37,14 @@ test('purges idle empty temporary and dropped sessions, keeps the rest', () => {
   const { carnet, advance } = clockedCarnet();
   carnet.sessions.ensure('empty-temporary');
   carnet.sessions.ensure('temporary-with-agent');
-  carnet.agents.start('temporary-with-agent', { name: 'banner', task: 't' });
+  carnet.agents.start('temporary-with-agent', { name: 'banner', task: 't', kind: 'analyze' });
   carnet.sessions.ensure('temporary-with-event');
   carnet.events.log('temporary-with-event', { type: 'tested' });
   carnet.sessions.ensure('empty-dropped');
   carnet.table.set('empty-dropped', { text: 'leftover' });
   carnet.sessions.drop('empty-dropped');
   carnet.sessions.ensure('dropped-with-history');
-  carnet.agents.start('dropped-with-history', { name: 'old', task: 't' });
+  carnet.agents.start('dropped-with-history', { name: 'old', task: 't', kind: 'analyze' });
   carnet.sessions.drop('dropped-with-history');
   carnet.sessions.ensure('named');
   carnet.sessions.name('named', 'shop-auth');

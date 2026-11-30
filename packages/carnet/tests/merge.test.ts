@@ -9,9 +9,9 @@ function split() {
   const { carnet, root } = made;
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
   carnet.sessions.ensure(PROVISIONAL, root);
-  carnet.agents.start(SESSION, { name: 'shared', task: 'kept' });
-  carnet.agents.start(PROVISIONAL, { name: 'shared', task: 'duplicate' });
-  carnet.agents.start(PROVISIONAL, { name: 'moved', task: 'task' });
+  carnet.agents.start(SESSION, { name: 'shared', task: 'kept', kind: 'analyze' });
+  carnet.agents.start(PROVISIONAL, { name: 'shared', task: 'duplicate', kind: 'analyze' });
+  carnet.agents.start(PROVISIONAL, { name: 'moved', task: 'task', kind: 'analyze' });
   carnet.table.set(PROVISIONAL, { text: 'review moved', status: 'review' });
   return made;
 }

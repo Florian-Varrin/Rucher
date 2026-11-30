@@ -9,8 +9,8 @@ import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 function seeded() {
   const made = makeCarnet();
   const { carnet } = made;
-  carnet.agents.start(SESSION, { name: 'banner', task: 't' });
-  carnet.agents.start(SESSION, { name: 'dto', task: 't' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'analyze' });
+  carnet.agents.start(SESSION, { name: 'dto', task: 't', kind: 'analyze' });
   carnet.agents.finish(SESSION, 'dto', { reportPath: 'r.md', hasQuestions: true });
   carnet.table.set(SESSION, { text: 'Step 1 — applying' });
   carnet.turn.start(SESSION);
@@ -92,7 +92,7 @@ test('--session accepts a name and rejects unknown refs with the known names', (
 test('--all lists sessions with activity under a header, most recent first', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'analyze' });
   carnet.sessions.upsertFromHook({ session_id: 'idle', cwd: root });
   const text = renderStatusView(carnet, makeIo(), { all: true });
   const headers = text
@@ -105,7 +105,7 @@ test('--all lists sessions with activity under a header, most recent first', () 
 test('--all shows the clock and the legend once, and a header on every block', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'analyze' });
   const lines = renderStatusView(carnet, makeIo(), { all: true }).split('\n');
   expect(lines[0]).toMatch(/^\d\d:\d\d - test-workspace$/);
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
@@ -183,7 +183,7 @@ test('--all --watch picks up a session that starts after the watch', async () =>
     signal: controller.signal,
   });
   carnet.sessions.upsertFromHook({ session_id: 'later', cwd: root, session_title: 'shop-cart' });
-  carnet.agents.start('later', { name: 'cart', task: 't' });
+  carnet.agents.start('later', { name: 'cart', task: 't', kind: 'analyze' });
   await new Promise((resolve) => setTimeout(resolve, 30));
   controller.abort();
   await done;
@@ -231,7 +231,7 @@ test('with a height, short content is padded so the legend holds the last rows',
 test('with a height, tall content gives way above the legend, notes first', () => {
   const { carnet } = seeded();
   for (let index = 0; index < 8; index += 1) {
-    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't' });
+    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't', kind: 'analyze' });
   }
   const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 16 }).split('\n');
   expect(lines).toHaveLength(16);

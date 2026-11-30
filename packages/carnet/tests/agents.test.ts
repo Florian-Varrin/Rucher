@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import type { AgentKind, CarnetError } from '../src/index.ts';
+import type { AgentKind, CarnetError, StartAgentInput } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function codeOf(fn: () => unknown): string | undefined {
@@ -16,6 +16,7 @@ test('start, update, finish and drop follow the lifecycle and log events', () =>
   const started = carnet.agents.start(SESSION, {
     name: 'banner',
     task: 'Add banner',
+    kind: 'analyze',
     baseCommit: 'abc123',
   });
   expect(started).toMatchObject({ status: 'running', baseCommit: 'abc123', note: null });
@@ -58,8 +59,8 @@ test('finish picks the next status from the kind', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'build', task: 'b', kind: 'implement' });
   carnet.agents.update(SESSION, 'build', { status: 'apply' });
-  const finish = (kind: AgentKind | undefined, hasQuestions: boolean) => {
-    const name = `${kind ?? 'default'}-${hasQuestions}`;
+  const finish = (kind: AgentKind, hasQuestions: boolean) => {
+    const name = `${kind}-${hasQuestions}`;
     const target = kind === 'review' ? 'build' : undefined;
     carnet.agents.start(SESSION, { name, task: name, kind, target });
     return carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions }).status;
@@ -70,15 +71,36 @@ test('finish picks the next status from the kind', () => {
   expect(finish('implement', false)).toBe('apply');
   expect(finish('implement', true)).toBe('answer');
   expect(finish('review', false)).toBe('review');
-  expect(finish(undefined, false)).toBe('review');
 });
 
-test('an agent records its kind, analyze by default, and only a review takes a target', () => {
+test('an agent records its required kind, only a review takes a target, only an implement a worktree', () => {
   const { carnet } = withSession();
   expect(
     carnet.agents.start(SESSION, { name: 'look', task: 'look', kind: 'research' }),
   ).toMatchObject({ kind: 'research', promotedFrom: null, target: null });
-  expect(carnet.agents.start(SESSION, { name: 'plan', task: 'plan' }).kind).toBe('analyze');
+  expect(
+    codeOf(() =>
+      carnet.agents.start(SESSION, { name: 'plan', task: 'plan' } as unknown as StartAgentInput),
+    ),
+  ).toBe('INVALID_KIND');
+  expect(
+    codeOf(() =>
+      carnet.agents.start(SESSION, {
+        name: 'plan',
+        task: 'plan',
+        kind: 'analyze',
+        worktree: '/wt/plan',
+      }),
+    ),
+  ).toBe('INVALID_KIND');
+  expect(
+    carnet.agents.start(SESSION, {
+      name: 'build',
+      task: 'b',
+      kind: 'implement',
+      worktree: '/wt/build',
+    }),
+  ).toMatchObject({ kind: 'implement', worktree: '/wt/build' });
   expect(
     carnet.agents.start(SESSION, {
       name: 'check',
@@ -99,12 +121,14 @@ test('an agent records its kind, analyze by default, and only a review takes a t
 
 test('an open name cannot be reused, a closed one can', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'v1' });
-  expect(codeOf(() => carnet.agents.start(SESSION, { name: 'banner', task: 'v2' }))).toBe(
-    'AGENT_EXISTS',
-  );
+  carnet.agents.start(SESSION, { name: 'banner', task: 'v1', kind: 'analyze' });
+  expect(
+    codeOf(() => carnet.agents.start(SESSION, { name: 'banner', task: 'v2', kind: 'analyze' })),
+  ).toBe('AGENT_EXISTS');
   carnet.agents.drop(SESSION, 'banner');
-  expect(carnet.agents.start(SESSION, { name: 'banner', task: 'v2' }).task).toBe('v2');
+  expect(carnet.agents.start(SESSION, { name: 'banner', task: 'v2', kind: 'analyze' }).task).toBe(
+    'v2',
+  );
   expect(carnet.events.read(SESSION).filter((event) => event.type === 'started')).toHaveLength(2);
 });
 
@@ -113,7 +137,7 @@ test('invalid statuses and unknown agents are rejected', () => {
   expect(codeOf(() => carnet.agents.update(SESSION, 'ghost', { status: 'review' }))).toBe(
     'AGENT_NOT_FOUND',
   );
-  carnet.agents.start(SESSION, { name: 'a', task: 't' });
+  carnet.agents.start(SESSION, { name: 'a', task: 't', kind: 'analyze' });
   expect(codeOf(() => carnet.agents.update(SESSION, 'a', { status: 'closed' }))).toBe(
     'INVALID_STATUS',
   );
@@ -127,7 +151,8 @@ test('invalid statuses and unknown agents are rejected', () => {
 
 test('reorderQueue assigns positions to the named agents only', () => {
   const { carnet } = withSession();
-  for (const name of ['a', 'b', 'c']) carnet.agents.start(SESSION, { name, task: name });
+  for (const name of ['a', 'b', 'c'])
+    carnet.agents.start(SESSION, { name, task: name, kind: 'analyze' });
   const agents = carnet.agents.reorderQueue(SESSION, ['c', 'a']);
   expect(agents.map((agent) => [agent.name, agent.queueOrder])).toEqual([
     ['a', 2],
@@ -155,7 +180,7 @@ test('events.read orders by time, so events inserted late with earlier times com
 
 test('leaving running without a note clears the progress note', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'analyze' });
   carnet.agents.update(SESSION, 'banner', { status: 'running', note: 'checks' });
   expect(carnet.agents.update(SESSION, 'banner', { status: 'review' }).note).toBeNull();
   carnet.agents.update(SESSION, 'banner', { status: 'review', note: 'read part 2' });

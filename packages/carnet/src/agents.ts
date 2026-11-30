@@ -8,8 +8,7 @@ export const AGENT_KINDS = ['research', 'analyze', 'implement', 'review'] as con
 
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
-// A kind-less agent writes no code until it is promoted.
-export const DEFAULT_AGENT_KIND: AgentKind = 'analyze';
+export const KIND_REQUIRED = 'kind is required: research, analyze, implement or review';
 
 export const KIND_ACTIONS = {
   research: 'inject',
@@ -58,7 +57,7 @@ export interface Agent {
 export interface StartAgentInput {
   name: string;
   task: string;
-  kind?: AgentKind | undefined;
+  kind: AgentKind;
   target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
@@ -196,7 +195,14 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
-  const kind = input.kind ?? DEFAULT_AGENT_KIND;
+  const kind = input.kind;
+  if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+  if (input.worktree && kind !== 'implement') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `A worktree means an implement agent: start ${name} with kind implement, or promote an analyze with agent_promote`,
+    );
+  }
   const target = input.target?.trim() || null;
   if (kind === 'review' && !target) {
     throw new CarnetError(

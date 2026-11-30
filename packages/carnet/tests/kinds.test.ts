@@ -107,7 +107,7 @@ test('analyze: questions go to Carnet and the report, then answers move it to pl
 });
 
 test('questions refuse more than 3 alternatives and unknown numbers', async () => {
-  await call('agent_start', { name: 'q', task: 't' });
+  await call('agent_start', { name: 'q', task: 't', kind: 'analyze' });
   const many = [{ text: 'x', recommendation: 'a', alternatives: ['b', 'c', 'd', 'e'] }];
   expect(
     (await call('agent_done', { name: 'q', report_path: report('q', '# q'), questions: many }))
@@ -120,7 +120,7 @@ test('questions refuse more than 3 alternatives and unknown numbers', async () =
 });
 
 test('a revised plan replaces open questions and keeps numbering after the answered ones', async () => {
-  await call('agent_start', { name: 'rev', task: 't' });
+  await call('agent_start', { name: 'rev', task: 't', kind: 'analyze' });
   await call('agent_done', {
     name: 'rev',
     report_path: report('rev', '# r'),
@@ -171,7 +171,7 @@ test('inject returns the section for the main, closes a research agent, and work
 });
 
 test('inject gives the plan of an analyze agent and leaves it open', async () => {
-  await call('agent_start', { name: 'plan', task: 't' });
+  await call('agent_start', { name: 'plan', task: 't', kind: 'analyze' });
   await call('agent_done', {
     name: 'plan',
     report_path: report('plan', '## Understanding\n\nx\n\n## Implementation plan\n\n1. a\n2. b'),
@@ -183,7 +183,7 @@ test('inject gives the plan of an analyze agent and leaves it open', async () =>
 });
 
 test('promote turns an analyze into implement, keeps its plan, and refuses other kinds', async () => {
-  await call('agent_start', { name: 'sso', task: 't', base_commit: 'abc' });
+  await call('agent_start', { name: 'sso', task: 't', kind: 'analyze', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   const worktree = join(root, 'wt');
   expect((await call('agent_promote', { name: 'sso', worktree })).text).toBe(
@@ -364,7 +364,7 @@ test('findings belong to review agents, and a review of main cannot send finding
 
 test('agent_list filters by kind and shows the next action once the agent waits', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
-  await call('agent_start', { name: 'plan', task: 't' });
+  await call('agent_start', { name: 'plan', task: 't', kind: 'analyze' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   const listed = (await call('agent_list', { kind: 'research' })).text;
   expect(listed).toBe(`👀 auth research [review] → inject (report: ${destination('auth')})`);
@@ -395,7 +395,7 @@ test('agent_report summarises a research and inject echo false only confirms', a
 });
 
 test('agent_report gives an analyze its understanding, plan steps and open questions', async () => {
-  await call('agent_start', { name: 'plan', task: 't' });
+  await call('agent_start', { name: 'plan', task: 't', kind: 'analyze' });
   await call('agent_done', {
     name: 'plan',
     report_path: report(

@@ -91,7 +91,7 @@ test('default session is the most recently active non-dropped one', () => {
 test('dropping a session closes its agents', () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root });
-  carnet.agents.start(SESSION, { name: 'banner', task: 'do it' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'do it', kind: 'analyze' });
   carnet.sessions.drop(SESSION);
   expect(carnet.sessions.get(SESSION)?.status).toBe('archived');
   expect(carnet.agents.list(SESSION)).toEqual([]);

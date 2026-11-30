@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { AGENT_KINDS } from '../agents.ts';
+import { AGENT_KINDS, KIND_REQUIRED } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
@@ -64,17 +64,16 @@ const agentStart = defineTool({
     name: agentName,
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
-      .enum(AGENT_KINDS)
-      .optional()
+      .enum(AGENT_KINDS, { error: KIND_REQUIRED })
       .describe(
-        'Agent type, always pass it: research (reads, reports for the main), analyze (plan and questions), implement (writes code), review (reads a diff, reports findings)',
+        'Agent type, required: research (reads, reports for the main), analyze (plan and questions), implement (writes code, the only kind with a worktree), review (reads a diff, reports findings)',
       ),
     target: z
       .string()
       .optional()
       .describe('Review only, required there: the implement agent it reviews, or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
-    worktree: z.string().optional().describe('Worktree path when the fork has one'),
+    worktree: z.string().optional().describe('Implement only: worktree path when the fork has one'),
     sandbox: z
       .string()
       .optional()

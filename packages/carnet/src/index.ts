@@ -8,7 +8,7 @@ export type {
 } from './agents.ts';
 export {
   AGENT_KINDS,
-  DEFAULT_AGENT_KIND,
+  KIND_REQUIRED,
   isAgentKind,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
