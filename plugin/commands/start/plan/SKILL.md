@@ -30,7 +30,7 @@ Report sections, in this order:
 
 When the task asks for no change, say so in Understanding and answer it there, write Plan as `none: no change asked`, and ask no implementation question.
 
-When your prompt gives you a sandbox folder, you may write, install packages and commit there, never elsewhere, and never push or install globally. Start every writing shell command with `cd <sandbox> &&`, since each command starts outside it. Carnet removes the sandbox when you close: add a `## Cleanup` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
+When your prompt gives you a sandbox folder, you may write, install packages and commit there, never elsewhere, and never push or install globally. Start every writing shell command with `cd <sandbox> &&`, since each command starts outside it. To work on a copy of a repo, clone or copy it into the sandbox (`git clone <repo>`, `cp -al`), never `git worktree add` from a real repo, which writes into that repo. Carnet removes the sandbox when you close: add a `## Cleanup` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 
 Ask questions only for choices you can't settle alone, and only through `agent_done`, never in the report: Carnet adds them to it. Each question has a `text`, a `recommendation`, an optional short `context`, and at most 3 `alternatives`. With more options than that, ask an open question and list them in its context.
 

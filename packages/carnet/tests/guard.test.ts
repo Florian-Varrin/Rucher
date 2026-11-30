@@ -18,47 +18,32 @@ test('read-only kinds may write only in the scratchpad', () => {
   }
 });
 
-test('read-only kinds run reading shell commands but not writing ones', () => {
-  const bash = (command: string) =>
-    guardToolCall({ kind: 'plan', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
-  for (const command of [
-    'git diff HEAD~1',
-    'grep -rn foo src 2>/dev/null',
-    'pnpm test > /dev/null 2>&1',
-    `git log > ${scratchRoot}/x/log.txt`,
-    'pnpm exec vp test',
-    'ls -la',
-  ]) {
-    expect(bash(command), command).toBeUndefined();
-  }
-  for (const command of [
-    'rm -rf dist',
-    'echo x > src/a.ts',
-    'echo x >> notes.md',
-    "sed -i 's/a/b/' f",
-    'git commit -m x',
-    'git checkout main',
-    'pnpm install',
-    'cat a | tee b',
-  ]) {
-    expect(bash(command), command).toContain('the plan contract is read-only');
-  }
-});
-
-test('a > inside quotes or in => and >= is not a redirect', () => {
-  const bash = (command: string) =>
-    guardToolCall({ kind: 'plan', toolName: 'Bash', command, cwd: '/repo', scratchRoot });
-  for (const command of [
-    `node -e "const q = (s) => s; console.log(q('a'))"`,
-    `node -e 'if (a >= 2) console.log(a)'`,
-    "awk '$1 > 3' data.txt",
-    'grep -n "a > b" src/x.ts',
-    'test 3 -gt 2 && echo "x->y"',
-  ]) {
-    expect(bash(command), command).toBeUndefined();
-  }
-  for (const command of [`node -e "x" > out.txt`, `echo '>' > notes.md`]) {
-    expect(bash(command), command).toContain('the plan contract is read-only');
+test('read-only kinds run any shell command but git commit, push and stash', () => {
+  for (const kind of ['research', 'plan', 'review'] as const) {
+    const bash = (command: string) =>
+      guardToolCall({ kind, toolName: 'Bash', command, cwd: '/repo', scratchRoot });
+    for (const command of [
+      'git diff HEAD~1',
+      'rm -rf dist',
+      'echo x > src/a.ts',
+      "sed -i 's/a/b/' f",
+      'git checkout main',
+      'pnpm install',
+      'cat a | tee b',
+    ]) {
+      expect(bash(command), command).toBeUndefined();
+    }
+    for (const command of [
+      'git commit -m x',
+      'git push',
+      'git stash',
+      'git -C /repo commit -m x',
+      'git -c user.name=x commit -m x',
+    ]) {
+      expect(bash(command), command).toContain(
+        `the ${kind} contract forbids git commit, push and stash`,
+      );
+    }
   }
 });
 

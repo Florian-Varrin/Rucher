@@ -55,14 +55,14 @@ Each agent writes its report in its scratchpad, and `agent_done` copies it to `<
 
 A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
-| Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                                                                                 |
-| -------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| research, plan, review           | only under Claude Code's temporary folder, where scratchpads live | refused on writing commands: `rm`, `mv`, `cp`, `tee`, `sed -i`, git commands that change the repo, package installs, and redirects to a file (not inside quotes, not to `/dev/null`) |
-| research, plan with a sandbox    | also in its sandbox                                               | writing commands pass when they run in the sandbox (`cd <sandbox> && …`) and name no path outside it; `git push` and global installs are refused everywhere                          |
-| implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                                                                                  |
-| the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                                                                            |
+| Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| research, plan, review           | only under Claude Code's temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                                                                               |
+| research, plan with a sandbox    | also in its sandbox                                               | `git commit` and `git stash` pass in the sandbox only (by `git -C`, a leading `cd`, or the working folder); `git push` is refused |
+| implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                               |
+| the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                         |
 
-The contract in the agent's prompt stays the main protection: a shell command can write in ways no pattern catches.
+The guard checks only what it can check exactly: file paths and git publishing. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
 
 A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or plan agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit, a promotion to implement, or a session drop, so the report lists only what the agent left outside it.
 
