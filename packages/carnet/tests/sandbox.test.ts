@@ -7,15 +7,16 @@ import { injectReport } from '../src/kinds.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 const scratchRoot = '/tmp/claude-1000';
+const scratchRoots = [scratchRoot];
 const sandbox = '/runs/shop/sandboxes/spike';
 
 const bash = (command: string, cwd = '/runs/shop') =>
-  guardToolCall({ kind: 'research', toolName: 'Bash', command, cwd, sandbox, scratchRoot });
+  guardToolCall({ kind: 'research', toolName: 'Bash', command, cwd, sandbox, scratchRoots });
 
 test('a sandboxed agent writes files in its sandbox and the scratchpad only', () => {
   for (const kind of ['research', 'plan'] as const) {
     const write = (filePath: string) =>
-      guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoot });
+      guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoots });
     expect(write(`${sandbox}/spike.ts`)).toBeUndefined();
     expect(write(`${scratchRoot}/p/s/scratchpad/report.md`)).toBeUndefined();
     expect(write('/repo/src/a.ts')).toContain(`limits writes to its sandbox ${sandbox}`);
@@ -63,7 +64,7 @@ test('implement ignores a sandbox and keeps its worktree fence', () => {
       filePath: `${sandbox}/a.ts`,
       worktree: '/wt/x',
       sandbox,
-      scratchRoot,
+      scratchRoots,
     }),
   ).toContain('limits writes to its worktree');
 });

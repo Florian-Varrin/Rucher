@@ -149,6 +149,23 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
 });
 
+test("a cold agent's report passes under /tmp and under CLAUDE_CODE_TMPDIR, the repo stays denied", () => {
+  const { send, env } = started();
+  const custom = tempDirectory('claude-tmp-');
+  Object.assign(env, { CLAUDE_CODE_TMPDIR: custom });
+  const uid = process.getuid?.() ?? 0;
+  const write = (file_path: string) =>
+    send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path },
+    }).output.join('');
+  expect(write(`/tmp/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write(`${custom}/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write('/repo/src/a.ts')).toContain('deny');
+});
+
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {
   const { send, env, root } = started();
   const carnet = openCarnet({ cwd: root, env });

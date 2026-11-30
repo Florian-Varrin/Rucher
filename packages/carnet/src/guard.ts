@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { AgentKind } from './agents.ts';
 
 export const GUARDED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
@@ -14,8 +15,8 @@ export interface GuardInput {
   worktree?: string | null | undefined;
   // A research or plan agent's throwaway folder, where it may write, install and commit.
   sandbox?: string | null | undefined;
-  // Claude Code's per-session temporary folder, where agents write their reports.
-  scratchRoot: string;
+  // Claude Code's per-user temporary folders, where agents write their reports.
+  scratchRoots: string[];
 }
 
 const PUBLISH_BASH = /\bgit\s+(?:-[Cc]\s+\S+\s+)*(commit|push|stash)\b/;
@@ -23,8 +24,20 @@ const PUSH_BASH = /\bgit\s+(?:-[Cc]\s+\S+\s+)*push\b/;
 const GIT_DIRECTORY = /\bgit\s+(?:-c\s+\S+\s+)*-C\s+(\S+)/;
 const LEADING_CD = /^\s*cd\s+([^\s;&|]+)\s*(?:&&|;)/;
 
+// The real path of the longest existing prefix, since a file about to be written doesn't exist yet
+// and /tmp is a symlink on macOS.
+function realish(path: string): string {
+  const full = resolve(path);
+  const parent = dirname(full);
+  try {
+    return realpathSync(full);
+  } catch {
+    return parent === full ? full : join(realish(parent), basename(full));
+  }
+}
+
 function inside(path: string, folder: string): boolean {
-  const rest = relative(resolve(folder), resolve(path));
+  const rest = relative(realish(folder), realish(path));
   return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest));
 }
 
@@ -33,8 +46,12 @@ function absolute(path: string, cwd: string | undefined): string {
   return isAbsolute(path) ? path : resolve(cwd ?? '/', path);
 }
 
+function inScratch(path: string, input: GuardInput): boolean {
+  return input.scratchRoots.some((root) => inside(path, root));
+}
+
 function writable(path: string, input: GuardInput): boolean {
-  return inside(path, input.scratchRoot) || (!!input.sandbox && inside(path, input.sandbox));
+  return inScratch(path, input) || (!!input.sandbox && inside(path, input.sandbox));
 }
 
 function gitDirectory(command: string, cwd: string | undefined): string {
@@ -48,7 +65,7 @@ function fileToolViolation(input: GuardInput, contract: string): string | undefi
   if (input.kind === 'implement') {
     if (!input.worktree || !input.filePath) return undefined;
     const path = absolute(input.filePath, input.cwd);
-    if (inside(path, input.worktree) || inside(path, input.scratchRoot)) return undefined;
+    if (inside(path, input.worktree) || inScratch(path, input)) return undefined;
     return `${contract} limits writes to its worktree ${input.worktree}`;
   }
   if (input.filePath && writable(absolute(input.filePath, input.cwd), input)) return undefined;

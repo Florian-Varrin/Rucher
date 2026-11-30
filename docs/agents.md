@@ -55,12 +55,12 @@ Each agent writes its report in its scratchpad, and `agent_done` copies it to `<
 
 A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
-| Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                              |
-| -------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| research, plan, review           | only under Claude Code's temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                                                                               |
-| research, plan with a sandbox    | also in its sandbox                                               | `git commit` and `git stash` pass in the sandbox only (by `git -C`, a leading `cd`, or the working folder); `git push` is refused |
-| implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                               |
-| the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                         |
+| Kind                             | Edit, Write, NotebookEdit                                                  | Bash                                                                                                                              |
+| -------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| research, plan, review           | only under Claude Code's per-user temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                                                                               |
+| research, plan with a sandbox    | also in its sandbox                                                        | `git commit` and `git stash` pass in the sandbox only (by `git -C`, a leading `cd`, or the working folder); `git push` is refused |
+| implement                        | only in its worktree and the temporary folder                              | refused on `git commit`, `git push` and `git stash`                                                                               |
+| the main agent, an unknown agent | untouched                                                                  | untouched                                                                                                                         |
 
 The guard checks only what it can check exactly: file paths and git publishing. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
 
