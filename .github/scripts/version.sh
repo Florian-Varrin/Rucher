@@ -53,14 +53,7 @@ check_channel() {
 if [ "$channel" = "stable" ] || [ "${CARNET_BUMPED:-false}" = "true" ]; then check_channel "$carnet_version"; fi
 if [ "$channel" = "stable" ] || [ "${CLI_BUMPED:-false}" = "true" ]; then check_channel "$cli_version"; fi
 
-check_tag() {
-  if git rev-parse -q --verify "refs/tags/$1" >/dev/null; then
-    echo "::error::tag $1 already exists — this version was already released"
-    exit 1
-  fi
-}
-if [ "${CARNET_BUMPED:-false}" = "true" ]; then check_tag "carnet-v$carnet_version"; fi
-if [ "${CLI_BUMPED:-false}" = "true" ]; then check_tag "cli-v$cli_version"; fi
+RELEASE_CHANNEL="$channel" bash "$(dirname "$0")/release-guard.sh" version
 
 git add -A
 git diff --cached --binary > version-bump.patch

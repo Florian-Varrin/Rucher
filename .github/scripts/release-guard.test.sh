@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Runs release-guard.sh against throwaway repositories; needs bash, git and jq only.
+set -euo pipefail
+
+guard="$(cd "$(dirname "$0")" && pwd)/release-guard.sh"
+export MASTER_REF=main
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+failures=0
+
+repo() {
+  local dir="$root/$1"
+  mkdir -p "$dir/packages/carnet" "$dir/packages/cli" "$dir/.changeset"
+  cd "$dir"
+  git init -q -b main
+  git config user.name test
+  git config user.email test@example.invalid
+  set_version carnet 0.1.0
+  set_version cli 0.1.0
+  echo '# Changesets' > .changeset/README.md
+  git add -A
+  git commit -q -m init
+}
+
+set_version() {
+  printf '{"name": "@rucher/%s", "version": "%s"}\n' "$1" "$2" > "packages/$1/package.json"
+}
+
+expect() {
+  local outcome="$1" label="$2"
+  shift 2
+  if "$@" >/dev/null 2>&1; then got=pass; else got=fail; fi
+  if [ "$got" = "$outcome" ]; then
+    echo "ok   $label"
+  else
+    echo "FAIL $label (expected $outcome, got $got)"
+    failures=$((failures + 1))
+  fi
+}
+
+# Without any stable tag, every check passes.
+repo fresh
+expect pass 'synced with no stable tag' bash "$guard" synced
+expect pass 'changesets with no stable tag' bash "$guard" changesets
+
+# A stable release on main, and a branch forked before it.
+repo synced
+git checkout -q -b staging
+git checkout -q main
+echo '---' > .changeset/shipped.md
+git add -A && git commit -q -m 'add shipped'
+git checkout -q staging
+git merge -q main
+git checkout -q main
+set_version carnet 0.2.0
+set_version cli 0.2.0
+git rm -q .changeset/shipped.md
+git add -A && git commit -q -m 'CI : version bump [skip ci]'
+git tag carnet-v0.2.0 && git tag cli-v0.2.0
+expect pass 'synced on the release branch' bash "$guard" synced
+git checkout -q staging
+expect fail 'synced on a branch missing the release' bash "$guard" synced
+expect fail 'changesets: a shipped changeset still pending' bash "$guard" changesets
+git merge -q main
+expect pass 'synced after merging the release back' bash "$guard" synced
+expect pass 'changesets after merging the release back' bash "$guard" changesets
+
+# A beta bump moves a changeset into pre/: that does not release it.
+repo beta-move
+mkdir -p .changeset/pre
+echo '---' > .changeset/pending.md
+git add -A && git commit -q -m 'add pending'
+git mv .changeset/pending.md .changeset/pre/pending.md
+git commit -q -m 'CI : beta version bump [skip ci]'
+git mv .changeset/pre/pending.md .changeset/pending.md
+git commit -q -m 'back to the root'
+expect pass 'changesets ignore a beta move into pre/' bash "$guard" changesets
+
+# Versions against the last stable.
+repo versions
+set_version carnet 0.2.0 && git add -A && git commit -q -m release && git tag carnet-v0.2.0
+set_version carnet 0.2.0-beta.7
+expect fail 'beta of a released version' env RELEASE_CHANNEL=beta CARNET_BUMPED=true bash "$guard" version
+set_version carnet 0.3.0-beta.0
+expect pass 'beta above the last stable' env RELEASE_CHANNEL=beta CARNET_BUMPED=true bash "$guard" version
+set_version carnet 0.2.0
+expect fail 'stable equal to the last stable' env RELEASE_CHANNEL=stable CARNET_BUMPED=true bash "$guard" version
+set_version carnet 0.1.9
+expect fail 'stable below the last stable' env RELEASE_CHANNEL=stable CARNET_BUMPED=true bash "$guard" version
+set_version carnet 0.10.0
+expect pass 'stable above, compared as versions' env RELEASE_CHANNEL=stable CARNET_BUMPED=true bash "$guard" version
+set_version carnet 0.2.0-beta.7
+expect pass 'an unbumped package is not checked' env RELEASE_CHANNEL=beta CARNET_BUMPED=false bash "$guard" version
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures release-guard test(s) failed"
+  exit 1
+fi
+echo "release-guard: all tests passed"
