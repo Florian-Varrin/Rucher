@@ -69,6 +69,7 @@ test('each fork pairs to the agent its Agent call named, even launched out of or
   carnet.agents.start(SESSION, { name: 'first', task: 't', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'second', task: 't', kind: 'implement' });
   expect(guardMainLaunch(carnet, agentCall('fork', 'second'))).toBeUndefined();
+  expect(carnet.agents.pairSubagent(SESSION, 'id-helper', [], 'Explore')).toBeUndefined();
   expect(carnet.agents.pairSubagent(SESSION, 'id-2')?.name).toBe('second');
   expect(guardMainLaunch(carnet, agentCall('fork', 'first'))).toBeUndefined();
   expect(carnet.agents.pairSubagent(SESSION, 'id-1')?.name).toBe('first');

@@ -184,3 +184,33 @@ test('without names the stop uses the start-order pairing', () => {
   carnet.agents.pairSubagent(SESSION, 'id-solo');
   expect(carnet.agents.stopSubagent(SESSION, 'id-solo')?.name).toBe('solo');
 });
+
+test('a helper subagent never stands in for an agent, a fork or a Rucher cold agent does', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.agents.requestLaunch(SESSION, 'cache');
+  expect(carnet.agents.pairSubagent(SESSION, 'id-e', [], 'Explore')).toBeUndefined();
+  expect(carnet.agents.pairSubagent(SESSION, 'id-g', [], 'general-purpose')).toBeUndefined();
+  expect(carnet.agents.pairSubagent(SESSION, 'id-f', [], 'fork')?.name).toBe('cache');
+  carnet.agents.start(SESSION, { name: 'check', task: 't', kind: 'review', target: 'main' });
+  expect(carnet.agents.pairSubagent(SESSION, 'id-r', [], 'rucher:review')?.name).toBe('check');
+});
+
+test('a helper named like an agent still pairs by its name', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  expect(carnet.agents.pairSubagent(SESSION, 'id-e', ['cache'], 'Explore')?.name).toBe('cache');
+});
+
+test('the named fork takes its agent back from a fallback holder, whose stop then leaves it alone', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  expect(carnet.agents.pairSubagent(SESSION, 'id-side', [], 'fork')?.name).toBe('cache');
+  expect(carnet.agents.pairSubagent(SESSION, 'id-real', ['cache'], 'fork')?.name).toBe('cache');
+  expect(carnet.agents.byHostAgentId(SESSION, 'id-side')).toBeUndefined();
+  expect(carnet.agents.stopSubagent(SESSION, 'id-side')).toBeUndefined();
+  expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
+    status: 'running',
+    hostAgentId: 'id-real',
+  });
+});

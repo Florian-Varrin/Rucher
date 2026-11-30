@@ -70,4 +70,4 @@ A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/
 
 - `Agent` with the built-in `Plan` subagent type is denied in a Rucher session, with a pointer to `/rucher:start:plan`.
 - `EnterPlanMode` is denied while a plan agent is registered and its fork not launched yet. Plan mode you toggle yourself is not a tool call and is never touched.
-- An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use that kind's subagent type: `fork` for plan and implement, `fork` or the cold research agent for research, the review agent for review. When it passes, the next subagent pairs with that agent exactly.
+- An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use that kind's subagent type: `fork` for plan and implement, `fork` or the cold research agent for research, the review agent for review. When it passes, the next fork or Rucher cold agent pairs with that agent exactly; a helper subagent (Explore, general-purpose…) pairs only with an agent it names.

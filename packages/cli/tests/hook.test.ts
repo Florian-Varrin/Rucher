@@ -220,6 +220,32 @@ test('named sub-agents get the reporting rules, forks inherit them', () => {
   expect(fork.output).toEqual([]);
 });
 
+test('a helper subagent started next to a launch leaves the agent for its fork', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.close();
+  const event = (agentType: string) =>
+    JSON.stringify({
+      session_id: SESSION,
+      cwd: root,
+      agent_id: `a-${agentType}`,
+      agent_type: agentType,
+    });
+  const io = makeIo({ env });
+  expect(subagentStart(event('Explore'), io)).toBe(0);
+  expect(subagentStop(event('Explore'), io)).toBe(0);
+  expect(subagentStart(event('fork'), io)).toBe(0);
+  expect(io.errors).toEqual([]);
+  const after = openCarnet({ cwd: root, env });
+  expect(after.agents.get(SESSION, 'cache')).toMatchObject({
+    status: 'running',
+    hostAgentId: 'a-fork',
+  });
+  after.close();
+});
+
 test('post-tool-use adds a repo memory once, and stays silent otherwise', () => {
   const { root, api, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });

@@ -91,7 +91,12 @@ export function subagentStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.pairSubagent(payload.session_id, payload.agent_id, host.subagentNames(payload));
+      carnet.agents.pairSubagent(
+        payload.session_id,
+        payload.agent_id,
+        host.subagentNames(payload),
+        payload.agent_type,
+      );
     });
     if (host.subagentInheritsContext(payload)) return;
     const hookSpecificOutput = {

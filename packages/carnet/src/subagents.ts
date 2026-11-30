@@ -51,19 +51,48 @@ export function requestLaunch(ctx: Ctx, session: string, name: string): void {
     .run(nowIso(ctx), session, name);
 }
 
-// A name from the subagent, then the agent an Agent call announced, pair exactly. Only then
-// does the oldest unpaired, unblocked agent of the last minute stand in, and the stop corrects it by name.
+// Helpers (Explore, general-purpose) never stand in: only a fork or a Rucher cold agent can be
+// the launch an agent waits for. No type at all keeps the fallbacks for hosts that send none.
+export function pairsByFallback(agentType: string | undefined): boolean {
+  return agentType === undefined || agentType === 'fork' || /^rucher[\w-]*:/.test(agentType);
+}
+
+function openByName(ctx: Ctx, session: string, names: readonly string[]): AgentRow | undefined {
+  for (const name of names) {
+    const row = ctx.db
+      .prepare(`SELECT * FROM agents WHERE session = ? AND name = ? AND status != 'closed'`)
+      .get(session, name) as AgentRow | undefined;
+    if (row) return row;
+  }
+  return undefined;
+}
+
+function pairWith(ctx: Ctx, session: string, name: string, hostAgentId: string): Agent | undefined {
+  ctx.db
+    .prepare(
+      'UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL WHERE session = ? AND name = ?',
+    )
+    .run(hostAgentId, session, name);
+  return byHostAgentId(ctx, session, hostAgentId);
+}
+
+// A name from the subagent pairs exactly, taking the agent back from a fallback holder since two
+// subagents never carry one name. Then the agent an Agent call announced; only then does the oldest
+// unpaired, unblocked agent of the last minute stand in, and the stop corrects it by name.
 export function pairSubagent(
   ctx: Ctx,
   session: string,
   hostAgentId: string,
   names: readonly string[] = [],
+  agentType?: string,
 ): Agent | undefined {
   const paired = byHostAgentId(ctx, session, hostAgentId);
   if (paired) return paired;
+  const named = openByName(ctx, session, names);
+  if (named) return pairWith(ctx, session, named.name, hostAgentId);
+  if (!pairsByFallback(agentType)) return undefined;
   const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
   const row =
-    unpairedByName(ctx, session, names) ??
     (ctx.db
       .prepare(
         `SELECT * FROM agents
@@ -80,13 +109,7 @@ export function pairSubagent(
          ORDER BY started_at ASC, rowid ASC LIMIT 1`,
       )
       .get(session, since) as AgentRow | undefined);
-  if (!row) return undefined;
-  ctx.db
-    .prepare(
-      'UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL WHERE session = ? AND name = ?',
-    )
-    .run(hostAgentId, session, row.name);
-  return byHostAgentId(ctx, session, hostAgentId);
+  return row && pairWith(ctx, session, row.name, hostAgentId);
 }
 
 function byName(ctx: Ctx, session: string, name: string): Agent | undefined {
