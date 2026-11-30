@@ -122,6 +122,20 @@ export function suggestNotes(context: CompletionContext, complete: Complete): vo
   });
 }
 
+export function suggestAgents(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const carnet = openCarnet(inWorkspace(context));
+    try {
+      const session = carnet.sessions.default();
+      for (const agent of session ? carnet.agents.list(session.id, { includeClosed: true }) : []) {
+        complete(agent.name, agent.task ?? '');
+      }
+    } finally {
+      carnet.close();
+    }
+  });
+}
+
 // tab always disables the shell's file completion, so directories are listed here.
 export function suggestDirectories(context: CompletionContext, complete: Complete): void {
   quietly(() => {
@@ -151,6 +165,7 @@ const repoNames: Handler = (complete) => suggestRepoNames(processContext(), comp
 const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
 const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
+const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
@@ -158,6 +173,7 @@ export const completionConfig = {
   subCommands: {
     status: { options: { session: sessions, kind: agentKinds, ...workspace } },
     log: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    report: { args: { name: agents }, options: { session: sessions, ...workspace } },
     new: { options: workspace },
     tmp: { options: workspace },
     resume: { args: { session: sessions }, options: workspace },

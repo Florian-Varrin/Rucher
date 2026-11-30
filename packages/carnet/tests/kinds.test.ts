@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import type { Carnet } from '../src/index.ts';
+import { type Carnet, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
@@ -454,6 +454,14 @@ test('agent_report summarises a research and inject echo false only confirms', a
   expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('closed');
 });
 
+test('extractSection skips a heading inside a code fence', () => {
+  const markdown =
+    '## Plan\n\n### 1. Doc\n\n```\n## Understanding\n```\n\n### 2. Tool\n\n## Learnings\n\nnone';
+  expect(extractSection(markdown, ['plan'])).toBe(
+    '### 1. Doc\n\n```\n## Understanding\n```\n\n### 2. Tool',
+  );
+});
+
 test('agent_report gives a plan its understanding, plan steps and open questions', async () => {
   await call('agent_start', { name: 'plan', task: 't', kind: 'plan' });
   await call('agent_done', {
@@ -551,4 +559,57 @@ test('agent_report falls back to the top of a report without contract sections',
   expect((await call('agent_report', { name: 'odd' })).text).toBe(
     ['odd [rs] 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
   );
+});
+
+test('reportDocument gives a plan whole, each question beside its answer, without Learnings', async () => {
+  await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
+  await call('agent_done', {
+    name: 'cache',
+    report_path: report(
+      'cache',
+      '# cache\n\n## Understanding\n\nCache the list.\n\n## Plan\n\n### 1. Schema\n\nx\n\n## Learnings\n\n- learning y',
+    ),
+    questions: QUESTIONS,
+  });
+  await call('agent_answer', { name: 'cache', answers: [{ n: 1, answer: 'memory' }] });
+  const document = reportDocument(carnet, SESSION, 'cache');
+  expect(document.path).toBe(destination('cache'));
+  expect(document.text).toBe(
+    [
+      '# cache [pl]: the plan as answered',
+      '',
+      '## Understanding',
+      '',
+      'Cache the list.',
+      '',
+      '## Plan',
+      '',
+      '### 1. Schema',
+      '',
+      'x',
+      '',
+      '## Decisions',
+      '',
+      '1. Where is the key?',
+      '   Recommended: Redis',
+      '   Answered: memory',
+      '2. TTL?',
+      '   Recommended: 5 min',
+      '   Answered: open',
+      '3. Metrics?',
+      '   Recommended: yes',
+      '   Answered: open',
+    ].join('\n'),
+  );
+});
+
+test('reportDocument gives any other kind its whole report', async () => {
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  await call('agent_done', {
+    name: 'auth',
+    report_path: report('auth', '# auth\n\n## For the main\n\nx\n'),
+  });
+  expect(reportDocument(carnet, SESSION, 'auth').text).toBe('# auth\n\n## For the main\n\nx');
+  await call('agent_start', { name: 'late', task: 't', kind: 'plan' });
+  expect(() => reportDocument(carnet, SESSION, 'late')).toThrow('late has no report yet');
 });

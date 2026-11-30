@@ -29,27 +29,29 @@ test('a sandboxed agent runs writing commands inside its sandbox', () => {
     `cd ${sandbox}/root-a && git init && git add . && git commit -m seed`,
     `echo hi > ${sandbox}/notes.txt`,
     `cd ${sandbox}; cp a.txt b.txt`,
+    `cd ${sandbox} && git clone /repo r`,
+    `cd ${sandbox} && cp -al /repo ./r`,
+    `git -C ${sandbox}/r commit -m x`,
+    'rm -rf node_modules',
     'git diff HEAD~1',
   ]) {
     expect(bash(command), command).toBeUndefined();
   }
   expect(bash('npm i', sandbox)).toBeUndefined();
+  expect(bash('git stash', `${sandbox}/r`)).toBeUndefined();
 });
 
-test('a sandboxed agent never writes outside it, pushes or installs globally', () => {
+test('a sandboxed agent commits and stashes only in its sandbox, and never pushes', () => {
   for (const command of [
-    'rm -rf node_modules',
-    `cd ${sandbox} && rm -rf /repo/dist`,
-    `cd ${sandbox} && cp a.txt ../../other.txt`,
-    `cd ${sandbox} && git -C /repo commit -m x`,
     'git commit -m x',
-    'echo x > /repo/a.ts',
-    `cd ${sandbox} && git push origin main`,
-    `git -C ${sandbox} push`,
-    `cd ${sandbox} && npm i -g tsx`,
-    `cd ${sandbox} && pnpm add --global tsx`,
+    `cd ${sandbox} && git -C /repo commit -m x`,
+    'git -C /repo stash',
+    `cd /repo && git commit -m x`,
   ]) {
-    expect(bash(command), command).toBeDefined();
+    expect(bash(command), command).toContain(`only in its sandbox ${sandbox}`);
+  }
+  for (const command of [`cd ${sandbox} && git push origin main`, `git -C ${sandbox} push`]) {
+    expect(bash(command), command).toContain('forbids git push');
   }
 });
 

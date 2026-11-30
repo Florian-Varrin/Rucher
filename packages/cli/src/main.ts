@@ -39,6 +39,7 @@ import {
   startLaunch,
 } from './commands/launch.ts';
 import { pickSession } from './commands/picker.ts';
+import { reportOnce } from './commands/report.ts';
 import { serve } from './commands/serve.ts';
 import {
   sessionsClean,
@@ -190,6 +191,35 @@ const logCommand = defineCommand({
     } catch (error) {
       fail(io, error);
     }
+  },
+});
+
+const reportCommand = defineCommand({
+  meta: {
+    name: 'report',
+    description:
+      "Print an agent's report, a plan agent's plan with each answer beside its question",
+  },
+  args: {
+    name: { type: 'positional', description: 'Agent name', required: true },
+    ...sessionArgument,
+    edit: { type: 'boolean', default: false, description: 'Open the report in $EDITOR' },
+    path: { type: 'boolean', default: false, description: 'Print the report path alone' },
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    let code = 0;
+    withCarnet(io, args.ws, (carnet) => {
+      code = reportOnce(carnet, io, args.name, {
+        session: args.session,
+        edit: args.edit,
+        path: args.path,
+      });
+    });
+    if (code !== 0) process.exit(code);
   },
 });
 
@@ -890,6 +920,7 @@ export const main = defineCommand({
   subCommands: {
     status: statusCommand,
     log: logCommand,
+    report: reportCommand,
     new: newCommand,
     tmp: tmpCommand,
     resume: resumeCommand,

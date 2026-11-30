@@ -115,13 +115,18 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   const cold = decision(send(preToolUse, { ...edit, agent_id: 'c1', agent_type: 'rucher:review' }));
   expect(cold?.permissionDecision).toBe('deny');
   expect(cold?.permissionDecisionReason).toContain('the review contract is read-only');
-  const reading = send(preToolUse, {
-    tool_name: 'Bash',
-    agent_id: 'c1',
-    agent_type: 'rucher:review',
-    tool_input: { command: 'git diff' },
-  });
-  expect(decision(reading)).toBeUndefined();
+  const coldBash = (command: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Bash',
+        agent_id: 'c1',
+        agent_type: 'rucher:review',
+        tool_input: { command },
+      }),
+    );
+  expect(coldBash('git diff')).toBeUndefined();
+  expect(coldBash('rm -rf dist')).toBeUndefined();
+  expect(coldBash('git commit -m x')?.permissionDecisionReason).toContain('forbids git commit');
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
   expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };

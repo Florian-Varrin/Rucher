@@ -267,6 +267,39 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
   return lines.join('\n');
 }
 
+export interface ReportDocument {
+  text: string;
+  path: string;
+}
+
+function decisions(questions: readonly Question[]): string[] {
+  return questions.flatMap((question) => [
+    `${question.n}. ${question.text}`,
+    `   Recommended: ${question.recommendation}`,
+    `   Answered: ${question.answer ?? 'open'}`,
+  ]);
+}
+
+// What the human reads in full before validating: the plan as written, each question beside its answer.
+export function reportDocument(carnet: Carnet, session: string, name: string): ReportDocument {
+  const agent = requireAgent(carnet, session, name);
+  const report = readReport(agent.reportPath);
+  if (report === undefined || !agent.reportPath) {
+    throw new CarnetError('REPORT_MISSING', `${name} has no report yet`);
+  }
+  const understanding = extractSection(report, ['understanding']);
+  const plan = extractSection(report, PLAN);
+  if (agent.kind !== 'plan' || plan === undefined) {
+    return { text: report.trimEnd(), path: agent.reportPath };
+  }
+  const questions = carnet.questions.list(session, name);
+  const lines = [`# ${name} ${kindTag(agent.kind)}: the plan as answered`];
+  if (understanding !== undefined) lines.push('', '## Understanding', '', understanding);
+  lines.push('', '## Plan', '', plan);
+  if (questions.length > 0) lines.push('', '## Decisions', '', ...decisions(questions));
+  return { text: lines.join('\n'), path: agent.reportPath };
+}
+
 export function promoteText(
   carnet: Carnet,
   session: string,
