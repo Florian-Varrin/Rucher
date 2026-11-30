@@ -234,8 +234,12 @@ export class Carnet {
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
     byHostAgentId: (session: string, hostAgentId: string) =>
       byHostAgentId(this.ctx, session, hostAgentId),
-    pairSubagent: (session: string, hostAgentId: string, names?: readonly string[]) =>
-      pairSubagent(this.ctx, session, hostAgentId, names),
+    pairSubagent: (
+      session: string,
+      hostAgentId: string,
+      names?: readonly string[],
+      agentType?: string,
+    ) => pairSubagent(this.ctx, session, hostAgentId, names, agentType),
     unpaired: (session: string, names: readonly string[]) =>
       unpairedAgent(this.ctx, session, names),
     pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),

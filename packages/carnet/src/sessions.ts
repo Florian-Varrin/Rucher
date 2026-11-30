@@ -1,3 +1,4 @@
+import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent } from './events.ts';
@@ -310,7 +311,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
   if (!options.includeArchived) conditions.push("status != 'archived'");
   const rows = ctx.db
     .prepare(
-      `SELECT ${COLUMNS} FROM sessions WHERE ${conditions.join(' AND ')} ORDER BY last_active_at DESC`,
+      `SELECT ${COLUMNS} FROM sessions WHERE ${conditions.join(' AND ')} ORDER BY last_active_at DESC, rowid DESC`,
     )
     .all(ctx.workspace) as unknown as SessionRow[];
   return rows.map(toSession);
@@ -319,11 +320,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
 export function dropSession(ctx: Ctx, id: string): Session {
   requireSession(ctx, id);
   const at = nowIso(ctx);
-  ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'closed', updated_at = ? WHERE session = ? AND status != 'closed'",
-    )
-    .run(at, id);
+  closeAgentsWhere(ctx.db, 'session = ?', [id], at);
   ctx.db
     .prepare("UPDATE sessions SET status = 'archived', last_active_at = ? WHERE id = ?")
     .run(at, id);
@@ -334,7 +331,7 @@ export function defaultSession(ctx: Ctx): Session | undefined {
   const row = ctx.db
     .prepare(
       `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND status != 'archived'
-       ORDER BY last_active_at DESC LIMIT 1`,
+       ORDER BY last_active_at DESC, rowid DESC LIMIT 1`,
     )
     .get(ctx.workspace) as SessionRow | undefined;
   return row && toSession(row);
@@ -363,7 +360,7 @@ export function findSession(ctx: Ctx, reference: string): Session {
     const rows = ctx.db
       .prepare(
         `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND id LIKE ?
-         ORDER BY last_active_at DESC`,
+         ORDER BY last_active_at DESC, rowid DESC`,
       )
       .all(ctx.workspace, `${reference.toLowerCase()}%`) as unknown as SessionRow[];
     const [only, ...others] = rows;
@@ -392,7 +389,7 @@ export function sessionByHostProcess(
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
        WHERE host = ? AND host_pid = ? AND hooked_at IS NOT NULL
-       ORDER BY hooked_at DESC LIMIT 1`,
+       ORDER BY hooked_at DESC, rowid DESC LIMIT 1`,
     )
     .get(host, processId) as SessionRow | undefined;
   return row && toSession(row);
@@ -486,7 +483,7 @@ export function staleTempSessions(ctx: Ctx, olderThanMilliseconds: number): Sess
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
        WHERE workspace = ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
-       ORDER BY last_active_at ASC`,
+       ORDER BY last_active_at ASC, rowid ASC`,
     )
     .all(ctx.workspace, before) as unknown as SessionRow[];
   return rows.map(toSession);

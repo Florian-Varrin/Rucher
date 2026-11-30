@@ -16,6 +16,9 @@ import {
   workspaceList,
   workspacePath,
   workspaceRemove,
+  workspaceRename,
+  workspaceErrorsAsync,
+  workspaceMerge,
   workspaceShow,
   workspaceSync,
 } from '../src/commands/ws.ts';
@@ -245,4 +248,69 @@ test('ws drop archives the sessions and keeps notes and run directory; --purge d
   expect(empty.notes.list()).toHaveLength(0);
   empty.close();
   expect(readFileSync(join(loadWorkspace('shop', env).definition, 'CLAUDE.md'), 'utf8')).toBe('');
+});
+
+test('ws rename prints its plan on a dry run, then renames and names the backup', () => {
+  const { env } = setup();
+  const env2 = { ...env, CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const dry = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', dry, { dryRun: true, isAlive: () => false })).toBe(0);
+  expect(dry.output.join('')).toContain('would rename shop to store:');
+  expect(workspaceExists('shop', env2)).toBe(true);
+  const io = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', io, { isAlive: () => false })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('renamed shop to store');
+  expect(output).toContain('backup: ');
+  expect(output).toContain('rucher resume <session> --ws store');
+  expect(workspaceExists('store', env2)).toBe(true);
+  const taken = makeIo({ env: env2 });
+  expect(workspaceErrors(taken, () => workspaceRename('store', 'Bad', taken))).toBe(1);
+  expect(taken.errors.join('')).toContain('Invalid workspace name');
+});
+
+test('ws merge prints its plan, asks in a terminal, refuses without one, then merges and opens the instructions', async () => {
+  const { env } = setup();
+  const env2 = { ...env, CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  createWorkspace('store', { env: env2 });
+  const dry = makeIo({ env: env2 });
+  expect(await workspaceMerge('shop', 'store', dry, { dryRun: true, isAlive: () => false })).toBe(
+    0,
+  );
+  expect(dry.output.join('')).toContain('merge shop into store:');
+  const noTerminal = makeIo({ env: env2 });
+  expect(
+    await workspaceErrorsAsync(noTerminal, () =>
+      workspaceMerge('shop', 'store', noTerminal, { isAlive: () => false }),
+    ),
+  ).toBe(1);
+  expect(noTerminal.errors.join('')).toContain('pass --yes');
+  const declined = makeIo({ env: env2 });
+  const asked: string[] = [];
+  expect(
+    await workspaceMerge('shop', 'store', declined, {
+      isAlive: () => false,
+      confirm: async (question) => {
+        asked.push(question);
+        return false;
+      },
+    }),
+  ).toBe(1);
+  expect(asked).toEqual(['Merge shop into store? [y/N] ']);
+  expect(workspaceExists('shop', env2)).toBe(true);
+  const edited: string[] = [];
+  const io = makeIo({ env: env2 });
+  expect(
+    await workspaceMerge('shop', 'store', io, {
+      yes: true,
+      isAlive: () => false,
+      openEditor: (file) => {
+        edited.push(file);
+        return 0;
+      },
+    }),
+  ).toBe(0);
+  expect(io.output.join('')).toContain('merged shop into store');
+  expect(edited).toEqual([join(loadWorkspace('store', env2).definition, 'CLAUDE.md')]);
+  expect(workspaceExists('shop', env2)).toBe(false);
 });

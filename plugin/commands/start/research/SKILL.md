@@ -22,7 +22,7 @@ Arguments: $ARGUMENTS
 
 ## Contract to put in the prompt
 
-You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
 
 Report sections, in this order:
 

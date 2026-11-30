@@ -20,7 +20,7 @@ Understands a wanted change, finds the choices and risks, and writes an implemen
 
 ## Contract
 
-You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a plan agent: understand the task, check it against the real code, and plan its implementation. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path, `questions` when you have som
 
 ## Next action: validate
 
-Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+Only when the human asks: `/rucher:next`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
 
 **Questions.** `agent_questions(name)` lists the open ones.
 

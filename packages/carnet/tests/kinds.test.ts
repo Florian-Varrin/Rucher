@@ -462,6 +462,18 @@ test('extractSection skips a heading inside a code fence', () => {
   );
 });
 
+test('extractSection matches whole words and prefers an exact heading', () => {
+  expect(extractSection('## Explanation\n\nx\n\n## Plan\n\nsteps', ['plan'])).toBe('steps');
+  expect(extractSection('## Planned follow-up\n\nx', ['plan'])).toBeUndefined();
+  expect(extractSection('## Abandoned\n\nx\n\n## Done\n\nok', ['done'])).toBe('ok');
+  expect(extractSection('## Verification done\n\nx\n\n## Done\n\nok', ['done'])).toBe('ok');
+  expect(extractSection('## Implementation plan\n\nsteps', ['plan'])).toBe('steps');
+  expect(extractSection('## 1. Verdict: no-go\n\nwhy', ['verdict'])).toBe('why');
+  expect(extractSection('## Answers (2026-11-30)\n\na', ['answers'])).toBe('a');
+  expect(extractSection('## Commit messages\n\nm', ['commit message'])).toBe('m');
+  expect(extractSection('## **Plan**\n\ns', ['plan'])).toBe('s');
+});
+
 test('agent_report gives a plan its understanding, plan steps and open questions', async () => {
   await call('agent_start', { name: 'plan', task: 't', kind: 'plan' });
   await call('agent_done', {
@@ -550,6 +562,37 @@ test('agent_report keeps an implement short and counts a review by severity', as
       `report: ${destination('hook-rv')}`,
     ].join('\n'),
   );
+});
+
+test('agent_report without a name takes the first of Waiting on you, a pin first', async () => {
+  expect((await call('agent_report')).text).toBe('Nothing waiting on you.');
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
+  await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
+  await call('agent_done', {
+    name: 'cache',
+    report_path: report('cache', '# c\n\n## Plan\n\n1. x'),
+    questions: QUESTIONS,
+  });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
+  await call('agent_done', { name: 'hook', report_path: report('hook', '# h') });
+  carnet.agents.update(SESSION, 'hook', { status: 'test' });
+  expect((await call('agent_report')).text).toMatch(/^hook \[im\] 🧪/);
+  await call('queue_reorder', { names: ['auth'] });
+  expect((await call('agent_report')).text).toMatch(/^auth \[rs\] 👀/);
+});
+
+test('agent_report takes a unique name start and lists an ambiguous one', async () => {
+  for (const name of ['cache', 'cart']) {
+    await call('agent_start', { name, task: 't', kind: 'research' });
+    await call('agent_done', { name, report_path: report(name, '# r') });
+  }
+  expect((await call('agent_report', { name: 'cac' })).text).toMatch(/^cache \[rs\]/);
+  const ambiguous = await call('agent_report', { name: 'ca' });
+  expect(ambiguous.isError).toBe(true);
+  expect(ambiguous.text).toContain('AGENT_AMBIGUOUS');
+  expect(ambiguous.text).toContain('cache, cart');
+  expect((await call('agent_report', { name: 'zz' })).text).toContain('AGENT_NOT_FOUND');
 });
 
 test('agent_report falls back to the top of a report without contract sections', async () => {

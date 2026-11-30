@@ -39,7 +39,7 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every kind has a start command, and report covers every next action', () => {
+test('every kind has a start command, and next covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
     'agents/research.md',
     'agents/review.md',
@@ -47,10 +47,13 @@ test('every kind has a start command, and report covers every next action', () =
     'commands/start/plan/SKILL.md',
     'commands/start/research/SKILL.md',
     'commands/start/review/SKILL.md',
-    'skills/report/SKILL.md',
+    'skills/next/SKILL.md',
   ]);
-  const report = files.get('skills/report/SKILL.md') ?? '';
-  expect(report).toContain('agent_report(name)');
+  const report = files.get('skills/next/SKILL.md') ?? '';
+  expect(frontmatterOf(report).name).toBe('next');
+  expect(report).toContain('`agent_report(name?)`');
+  expect(report).toContain('the first agent of "Waiting on you"');
+  expect(report).toContain('**Commit (Recommended):**');
   for (const heading of [
     'research: inject',
     'plan: validate',
@@ -97,7 +100,12 @@ test('a start command carries its contract', () => {
 
 test('writing the plugin removes the folders it no longer generates', () => {
   const plugin = mkdtempSync(join(tmpdir(), 'rucher-plugin-'));
-  for (const stale of ['skills/validate', 'skills/research', 'commands/start/analyze']) {
+  for (const stale of [
+    'skills/validate',
+    'skills/report',
+    'skills/research',
+    'commands/start/analyze',
+  ]) {
     mkdirSync(join(plugin, stale), { recursive: true });
     writeFileSync(join(plugin, stale, 'SKILL.md'), 'stale');
   }
@@ -105,19 +113,21 @@ test('writing the plugin removes the folders it no longer generates', () => {
   writeFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'kept');
   writeKindFiles(plugin);
   expect(existsSync(join(plugin, 'skills/validate'))).toBe(false);
+  expect(existsSync(join(plugin, 'skills/report'))).toBe(false);
   expect(existsSync(join(plugin, 'skills/research'))).toBe(false);
   expect(existsSync(join(plugin, 'commands/start/analyze'))).toBe(false);
   expect(readFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'utf8')).toBe('kept');
   expect(existsSync(join(plugin, 'commands/start/review/SKILL.md'))).toBe(true);
 });
 
-test('cold agents keep the contract, a model, and no write tools', () => {
+test('cold agents keep the contract, a model, and Write only for their report', () => {
   for (const kind of ['research', 'review']) {
     const content = files.get(`agents/${kind}.md`) ?? '';
     const fields = frontmatterOf(content);
     expect(fields.name).toBe(kind);
     expect(fields.model).toMatch(/^(sonnet|opus|inherit)$/);
-    expect(fields.disallowedTools).toBe('Edit, Write, NotebookEdit');
+    expect(fields.disallowedTools).toBe('Edit, NotebookEdit');
+    expect(content).toContain('no Write except your report in the scratchpad');
     expect(content).toContain('agent_done');
   }
   expect(existsSync(`${PLUGIN_DIRECTORY}/agents/analyze.md`)).toBe(false);

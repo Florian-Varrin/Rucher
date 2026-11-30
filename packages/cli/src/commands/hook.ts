@@ -91,7 +91,12 @@ export function subagentStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.pairSubagent(payload.session_id, payload.agent_id, host.subagentNames(payload));
+      carnet.agents.pairSubagent(
+        payload.session_id,
+        payload.agent_id,
+        host.subagentNames(payload),
+        payload.agent_type,
+      );
     });
     if (host.subagentInheritsContext(payload)) return;
     const hookSpecificOutput = {
@@ -152,10 +157,16 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
-// Claude Code keeps each user's temporary files, scratchpads included, under this folder.
-function scratchRoot(io: Io): string {
-  const uid = process.getuid?.() ?? 0;
-  return join(io.env.CLAUDE_CODE_TMPDIR ?? tmpdir(), `claude-${uid}`);
+// Claude Code's versions and platforms differ on the parent of its per-user folder, so each known
+// one is accepted.
+function scratchRoots(io: Io): string[] {
+  const folder = `claude-${process.getuid?.() ?? 0}`;
+  const parents = [
+    io.env.CLAUDE_CODE_TMPDIR,
+    process.platform === 'win32' ? undefined : '/tmp',
+    tmpdir(),
+  ].filter((parent): parent is string => Boolean(parent));
+  return [...new Set(parents.map((parent) => join(parent, folder)))];
 }
 
 function denyToolCall(io: Io, reason: string): void {
@@ -177,7 +188,7 @@ export function preToolUse(stdinText: string, io: Io): number {
     if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
     withCarnet(payload, io, (carnet) => {
       const reason = guarded
-        ? guardSubagentCall(carnet, payload, scratchRoot(io))
+        ? guardSubagentCall(carnet, payload, scratchRoots(io))
         : launch
           ? guardMainLaunch(carnet, payload)
           : handleToolStart(carnet, payload);

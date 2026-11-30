@@ -4,7 +4,7 @@ What to do when the pane or a session doesn't behave as expected. For refused co
 
 ## The plugin is behind the CLI
 
-**Signs:** a yellow line under the clock, or the Claude Code status line, says `rucher plugin X is behind the CLI Y: update the plugin, then restart the session`; new commands such as `/rucher:start:research` or `/rucher:report` are missing.
+**Signs:** a yellow line under the clock, or the Claude Code status line, says `rucher plugin X is behind the CLI Y: update the plugin, then restart the session`; new commands such as `/rucher:start:research` or `/rucher:next` are missing.
 
 The CLI (`npm`) and the plugin (Claude Code's marketplace) update separately, and the marketplace only moves when you update it. Update both, then restart each session so it reloads its hooks:
 
@@ -17,7 +17,9 @@ In a running session, `/reload-plugins` reloads the plugin without a restart. Un
 
 ## ⚙️ stays on after the main agent stopped
 
-The turn ends on Claude Code's `Stop` hook. A session whose hooks were loaded from an older plugin never gets one: update the plugin and restart the session (see above). A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
+Claude Code runs no hook when you interrupt a turn (Esc): `Stop` is skipped on an interrupt, so the Main line and the status line keep `⚙️ main working`, or `⏸ waiting on you` if you dismissed a question, until your next prompt's turn ends. Nothing is wrong: send the next prompt, or ignore it.
+
+Otherwise, the turn ends on Claude Code's `Stop` hook. A session whose hooks were loaded from an older plugin never gets one: update the plugin and restart the session (see above). A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
 
 ## An agent stays on `reporting`
 

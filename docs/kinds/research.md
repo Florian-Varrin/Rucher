@@ -23,7 +23,7 @@ Answers one precise question by reading the code, the docs or the web. Changes n
 
 ## Contract
 
-You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a research agent: answer the question you were given. Read code, docs and the web; change nothing. No Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path) as your last tool action, the
 
 ## Next action: inject
 
-Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
+Only when the human asks: `/rucher:next`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
 
 A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
 

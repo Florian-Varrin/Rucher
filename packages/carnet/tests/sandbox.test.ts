@@ -7,15 +7,16 @@ import { injectReport } from '../src/kinds.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 const scratchRoot = '/tmp/claude-1000';
+const scratchRoots = [scratchRoot];
 const sandbox = '/runs/shop/sandboxes/spike';
 
 const bash = (command: string, cwd = '/runs/shop') =>
-  guardToolCall({ kind: 'research', toolName: 'Bash', command, cwd, sandbox, scratchRoot });
+  guardToolCall({ kind: 'research', toolName: 'Bash', command, cwd, sandbox, scratchRoots });
 
 test('a sandboxed agent writes files in its sandbox and the scratchpad only', () => {
   for (const kind of ['research', 'plan'] as const) {
     const write = (filePath: string) =>
-      guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoot });
+      guardToolCall({ kind, toolName: 'Write', filePath, sandbox, scratchRoots });
     expect(write(`${sandbox}/spike.ts`)).toBeUndefined();
     expect(write(`${scratchRoot}/p/s/scratchpad/report.md`)).toBeUndefined();
     expect(write('/repo/src/a.ts')).toContain(`limits writes to its sandbox ${sandbox}`);
@@ -34,6 +35,10 @@ test('a sandboxed agent runs writing commands inside its sandbox', () => {
     `git -C ${sandbox}/r commit -m x`,
     'rm -rf node_modules',
     'git diff HEAD~1',
+    `cd /repo | true; cd ${sandbox} && git commit -m x`,
+    `(cd /repo && git log); cd ${sandbox} && git commit -m x`,
+    `git -C ${sandbox}/r --no-pager commit -m x`,
+    `cd ${sandbox} && git -c alias.ci=commit ci -m x`,
   ]) {
     expect(bash(command), command).toBeUndefined();
   }
@@ -47,6 +52,18 @@ test('a sandboxed agent commits and stashes only in its sandbox, and never pushe
     `cd ${sandbox} && git -C /repo commit -m x`,
     'git -C /repo stash',
     `cd /repo && git commit -m x`,
+    `git -C ${sandbox} status && git commit -am x`,
+    `cd ${sandbox} && git status; cd /repo && git commit -am x`,
+    `git -C ${sandbox} -C ../.. commit -m x`,
+    `cd ${sandbox} && (cd /repo && git commit -m x)`,
+    `cd ${sandbox} && cd - && git commit -m x`,
+    `cd $WORK && git commit -m x`,
+    `cd ${sandbox} && GIT_DIR=/repo/.git git commit -m x`,
+    `cd ${sandbox} && GIT_DIR=$X git commit -m x`,
+    `cd ${sandbox} && export GIT_WORK_TREE=/repo; git commit -m x`,
+    `cd ${sandbox} && git --git-dir=/repo/.git commit -m x`,
+    `cd ${sandbox} && bash -c 'cd /repo && git commit -m x'`,
+    `cd ${sandbox} && echo $(cd /repo && git stash)`,
   ]) {
     expect(bash(command), command).toContain(`only in its sandbox ${sandbox}`);
   }
@@ -63,7 +80,7 @@ test('implement ignores a sandbox and keeps its worktree fence', () => {
       filePath: `${sandbox}/a.ts`,
       worktree: '/wt/x',
       sandbox,
-      scratchRoot,
+      scratchRoots,
     }),
   ).toContain('limits writes to its worktree');
 });

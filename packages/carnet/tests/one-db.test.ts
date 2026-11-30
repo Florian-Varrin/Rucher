@@ -167,3 +167,20 @@ test('v10 renames the columns and indexes of a v9 database, keeping rows and NUL
   expect(() => db.prepare(named).run(null)).toThrow(/UNIQUE/);
   expect(db.prepare(named).run('cart').changes).toBe(1);
 });
+
+test('archiving a workspace closes its agents with their pins and pending steps', () => {
+  const { db, shop } = twoWorkspaces();
+  shop.sessions.create({ id: SHOP, kind: 'active', name: 'auth', cwd: '/shop' });
+  shop.agents.start(SHOP, { name: 'cart', task: 'Show the cart', kind: 'plan' });
+  shop.agents.reorderQueue(SHOP, ['cart']);
+  db.prepare("UPDATE agents SET pending_status = 'review' WHERE name = 'cart'").run();
+  archiveWorkspaceSessions(db, 'shop', '2026-11-03T10:00:00.000Z');
+  expect(
+    db.prepare('SELECT status, pending_status, queue_order, status_since FROM agents').get(),
+  ).toEqual({
+    status: 'closed',
+    pending_status: null,
+    queue_order: null,
+    status_since: '2026-11-03T10:00:00.000Z',
+  });
+});

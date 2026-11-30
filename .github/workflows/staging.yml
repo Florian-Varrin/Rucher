@@ -61,6 +61,11 @@ jobs:
       - name: Create local master ref
         run: git branch -f master origin/master
 
+      - name: Staging contains the last stable release, and no changeset it shipped
+        run: |
+          bash .github/scripts/release-guard.sh synced
+          bash .github/scripts/release-guard.sh changesets
+
       - name: Detect changes via changeset status
         id: detect
         env:

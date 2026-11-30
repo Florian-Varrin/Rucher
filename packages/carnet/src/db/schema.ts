@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { CarnetError } from '../errors.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -461,17 +462,35 @@ function foreignKeyViolations(db: DatabaseSync): number {
   return db.prepare('PRAGMA foreign_key_check').all().length;
 }
 
+function knownVersion(db: DatabaseSync): number {
+  const version = schemaVersion(db);
+  if (version > migrations.length) {
+    throw new CarnetError(
+      'SCHEMA_TOO_NEW',
+      `The Carnet database is at schema v${version}, newer than this rucher (v${migrations.length}). ` +
+        'Update rucher and its plugin; sessions started before the update run the old version until they are restarted.',
+    );
+  }
+  return version;
+}
+
 export function migrate(db: DatabaseSync): void {
-  const current = schemaVersion(db);
-  if (current >= migrations.length) return;
+  if (knownVersion(db) >= migrations.length) return;
   const foreignKeys = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
   // Table rebuilds need foreign keys off, and SQLite ignores that pragma inside a transaction.
   db.exec('PRAGMA foreign_keys = OFF');
   try {
-    for (const [version, migration] of migrations.entries()) {
-      if (version < current) continue;
-      db.exec('BEGIN');
+    for (;;) {
+      // Several processes open the database at once after an update: reading the version under
+      // the write lock keeps a step another process already applied from running twice.
+      db.exec('BEGIN IMMEDIATE');
       try {
+        const version = knownVersion(db);
+        const migration = migrations[version];
+        if (migration === undefined) {
+          db.exec('COMMIT');
+          return;
+        }
         preconditions[version + 1]?.(db);
         db.exec(migration);
         if (foreignKeyViolations(db) > 0) {

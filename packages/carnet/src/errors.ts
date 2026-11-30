@@ -3,6 +3,8 @@ export type CarnetErrorCode =
   | 'WORKSPACE_EXISTS'
   | 'WORKSPACE_NOT_FOUND'
   | 'WORKSPACE_NAME_INVALID'
+  | 'WORKSPACE_BUSY'
+  | 'WORKSPACE_RELOCATE_FAILED'
   | 'REPO_NOT_FOUND'
   | 'REPO_NAME_TAKEN'
   | 'NOTE_NOT_FOUND'
@@ -23,6 +25,7 @@ export type CarnetErrorCode =
   | 'WORKSPACE_INSTRUCTIONS_CONFLICT'
   | 'AGENT_EXISTS'
   | 'AGENT_NOT_FOUND'
+  | 'AGENT_AMBIGUOUS'
   | 'INVALID_TARGET'
   | 'INVALID_BLOCKER'
   | 'INVALID_KIND'
@@ -35,7 +38,8 @@ export type CarnetErrorCode =
   | 'REPORT_MISSING'
   | 'INVALID_STATUS'
   | 'INVALID_EVENT_TYPE'
-  | 'COMMIT_REQUIRED';
+  | 'COMMIT_REQUIRED'
+  | 'SCHEMA_TOO_NEW';
 
 export class CarnetError extends Error {
   constructor(

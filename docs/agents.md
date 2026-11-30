@@ -33,14 +33,14 @@ A **fork** inherits the conversation, so it knows what was decided. A **cold age
 When an agent is done it waits in "Waiting on you" with its next action (see [the status pane](status-pane.md)). The main agent only says `<name> finished, report ready`, and does nothing with the report until you ask:
 
 ```text
-/rucher:report [agent] [--text]
+/rucher:next [agent] [--text]
 ```
 
-or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:report` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away; only a research asks first, since it can end or continue. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
+or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:next` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away; only a research asks first, since it can end or continue. Without a name it takes the first agent of "Waiting on you", the one the status line shows after `next:`. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
 
 - **Inject** first asks whether the research ends there or continues as the same agent: inject it into the main context (it closes), plan next, implement next, or later.
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later. To read the whole plan first, run `rucher report <name>` in a terminal: it prints Understanding and Plan, then each question with its recommendation and your answer; `--edit` opens the report in `$EDITOR`.
-- **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test; it closes when you commit. It warns first when a review of the agent is not triaged yet.
+- **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test. Once you have tested, `/rucher:next` on it asks to commit with the report's message; it closes with the commit. It warns first when a review of the agent is not triaged yet.
 - **Triage** records each finding as sent back, fixed in main or ignored (with a reason). Findings sent back resume the implement agent, which fixes them and finishes again.
 
 ## Agents waiting on other agents
@@ -55,14 +55,14 @@ Each agent writes its report in its scratchpad, and `agent_done` copies it to `<
 
 A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
-| Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                              |
-| -------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| research, plan, review           | only under Claude Code's temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                                                                               |
-| research, plan with a sandbox    | also in its sandbox                                               | `git commit` and `git stash` pass in the sandbox only (by `git -C`, a leading `cd`, or the working folder); `git push` is refused |
-| implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                               |
-| the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                         |
+| Kind                             | Edit, Write, NotebookEdit                                                  | Bash                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| research, plan, review           | only under Claude Code's per-user temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                          |
+| research, plan with a sandbox    | also in its sandbox                                                        | `git commit` and `git stash` pass in the sandbox only; `git push` is refused |
+| implement                        | only in its worktree and the temporary folder                              | refused on `git commit`, `git push` and `git stash`                          |
+| the main agent, an unknown agent | untouched                                                                  | untouched                                                                    |
 
-The guard checks only what it can check exactly: file paths and git publishing. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
+The guard checks only what it can check exactly: file paths and git publishing. It reads the Bash command just enough to find real `git` calls and the folder each one runs in, after its `cd`, `-C`, `--git-dir` or `GIT_DIR`, and one level into `bash -c`, `eval` and `xargs`. Text in quotes, comments and heredocs is not a call, and `git stash list` and `show` pass. A sandboxed commit whose folder can't be known, like after `cd -` or `cd $DIR`, is refused. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
 
 A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or plan agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit, a promotion to implement, or a session drop, so the report lists only what the agent left outside it.
 
@@ -70,4 +70,4 @@ A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/
 
 - `Agent` with the built-in `Plan` subagent type is denied in a Rucher session, with a pointer to `/rucher:start:plan`.
 - `EnterPlanMode` is denied while a plan agent is registered and its fork not launched yet. Plan mode you toggle yourself is not a tool call and is never touched.
-- An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use that kind's subagent type: `fork` for plan and implement, `fork` or the cold research agent for research, the review agent for review. When it passes, the next subagent pairs with that agent exactly.
+- An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use that kind's subagent type: `fork` for plan and implement, `fork` or the cold research agent for research, the review agent for review. When it passes, the next fork or Rucher cold agent pairs with that agent exactly; a helper subagent (Explore, general-purpose…) pairs only with an agent it names.

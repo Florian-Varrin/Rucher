@@ -67,6 +67,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: No pending changeset was already released
+        run: bash .github/scripts/release-guard.sh changesets
+
       - name: Detect changes via changeset status
         id: detect
         run: bash .github/scripts/detect-changes.sh
@@ -284,3 +287,15 @@ jobs:
       - name: Publish
         working-directory: packages/cli
         run: pnpm publish --tag latest --no-git-checks --access public
+
+  back-merge:
+    name: Remind the back-merge
+    needs: [publish-carnet, publish-cli]
+    if: always() && (needs.publish-carnet.result == 'success' || needs.publish-cli.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge master back into develop and staging
+        run: |
+          echo "::notice::Merge master back before the next push to develop or staging (the release guard fails until then):"
+          echo "::notice::git fetch origin && git checkout develop && git merge origin/master && git push"
+          echo "::notice::git checkout staging && git merge origin/master && git push"

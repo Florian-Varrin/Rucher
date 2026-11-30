@@ -37,7 +37,7 @@ export function handleToolStart(carnet: Carnet, payload: HostToolPayload): void 
 export function guardSubagentCall(
   carnet: Carnet,
   payload: HostToolPayload,
-  scratchRoot: string,
+  scratchRoots: string[],
 ): string | undefined {
   if (!payload.agent_id || !payload.tool_name) return undefined;
   const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
@@ -51,7 +51,7 @@ export function guardSubagentCall(
     cwd: payload.cwd,
     worktree: agent?.worktree,
     sandbox: agent?.sandbox,
-    scratchRoot,
+    scratchRoots,
   });
 }
 

@@ -1,0 +1,6 @@
+---
+'@rucher/carnet': minor
+'@rucher/cli': minor
+---
+
+Every agent has a kind, with its own contract, report and next action: research answers a question and changes nothing, plan plans a wanted change and asks its open questions, implement writes code in its own worktree, and review reviews a diff and reports findings. Launch them with `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review`; research also runs as a cold agent without the conversation (`--cold`), and review always does. The cold agents write their report with the Write tool, kept to their scratchpad. `agent_start` requires a kind and accepts a worktree for implement only. A research or plan agent can get a throwaway sandbox under the run directory (`--sandbox <name>`), where it may write, install and commit, and Carnet removes it when the agent closes. `agent_promote` turns a research into a plan or an implement, and a plan into an implement, keeping the same agent and its context. New MCP tools handle questions and answers (`agent_questions`, `agent_answer`), injecting a report (`agent_inject`), promotion (`agent_promote`) and reviews (`review_context`, `review_findings`, `review_decide`).

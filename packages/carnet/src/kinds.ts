@@ -29,6 +29,7 @@ import {
   keptReportPath,
   readReport,
 } from './report.ts';
+import { type Session, shortId } from './sessions.ts';
 import { EMOJI, kindTag } from './status/model.ts';
 
 export function kindAction(agent: Pick<Agent, 'kind'>): KindAction {
@@ -82,6 +83,47 @@ function requireAgent(carnet: Carnet, session: string, name: string): Agent {
   const agent = carnet.agents.get(session, name);
   if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
   return agent;
+}
+
+// The human reads a report from another terminal, so the asking session isn't always the most
+// recently active one: every open session is searched, and an open agent wins over a closed homonym.
+export function locateAgent(carnet: Carnet, name: string): { session: Session; agent: Agent } {
+  const found = carnet.sessions.list({ includeTemp: true }).flatMap((session) => {
+    const agent = carnet.agents.get(session.id, name);
+    return agent ? [{ session, agent }] : [];
+  });
+  const open = found.filter((entry) => entry.agent.status !== 'closed');
+  const only = found.length === 1 ? found[0] : open.length === 1 ? open[0] : undefined;
+  if (only) return only;
+  if (found.length === 0) {
+    throw new CarnetError(
+      'AGENT_NOT_FOUND',
+      `No agent "${name}" in the open sessions of this workspace`,
+    );
+  }
+  const labels = found.map((entry) => entry.session.name ?? shortId(entry.session.id));
+  throw new CarnetError(
+    'AGENT_AMBIGUOUS',
+    `"${name}" is in several sessions: ${labels.join(', ')}; pass --session`,
+  );
+}
+
+// The named agent (or the only one starting with it), else the first of Waiting on you, so the
+// model never sorts the queue itself.
+export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
+  if (!prefix) {
+    return carnet.status.view(carnet.sessions.require(session)).waiting[0]?.name;
+  }
+  if (carnet.agents.get(session, prefix)) return prefix;
+  const matches = carnet.agents
+    .list(session, { includeClosed: true })
+    .filter((agent) => agent.name.startsWith(prefix))
+    .map((agent) => agent.name);
+  if (matches.length === 1) return matches[0];
+  if (matches.length === 0) {
+    throw new CarnetError('AGENT_NOT_FOUND', `No agent "${prefix}" in this session`);
+  }
+  throw new CarnetError('AGENT_AMBIGUOUS', `"${prefix}" matches ${matches.join(', ')}: which one?`);
 }
 
 function formatQuestion(question: Question): string {

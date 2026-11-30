@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { type Carnet, reportDocument } from '@rucher/carnet';
+import { type Carnet, locateAgent, reportDocument } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, resolveSession } from '../session.ts';
@@ -29,7 +29,10 @@ function colorHeadings(text: string, io: Io): string {
 }
 
 export function reportOnce(carnet: Carnet, io: Io, name: string, options: ReportOptions): number {
-  const session = resolveSession(carnet, options.session);
+  const session =
+    options.session || carnet.sessions.list({ includeTemp: true }).length === 0
+      ? resolveSession(carnet, options.session)
+      : locateAgent(carnet, name).session;
   const document = reportDocument(carnet, session.id, name);
   if (options.path) {
     io.stdout(`${document.path}\n`);

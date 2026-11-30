@@ -7,7 +7,7 @@ A workspace is a set of related repos that you work on together, with their shar
 A workspace has two folders:
 
 - **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions), plus an optional `prompt.md` of rules for its sessions.
-- **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Its path never changes, since Claude Code files transcripts by cwd.
+- **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Claude Code files transcripts by cwd, so the path changes only through `rucher ws rename`, which moves the transcripts with it.
 
 The repos stay where they are and are referenced by path; nothing is written inside them. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`.
 
@@ -20,10 +20,49 @@ rucher ws sync                       # render the run directory from the definit
 rucher ws show                       # name, definition, run directory and repos
 cd "$(rucher ws path --ws shop)"     # the run directory (--def for the definition)
 rucher ws list                       # the workspaces, with repo and session counts
+rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
+rucher ws merge store shop           # merge store into shop, then remove store
 rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
 ```
 
 `workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `backends`: per host id (`claude-code`), `settings` merged into the generated settings. Two repos of a workspace can't share a name.
+
+## Renaming a workspace
+
+`rucher ws rename <old> <new>` moves, in this order:
+
+1. the definition, with the `name` in `workspace.json`;
+2. the run directory, with the reports and sandboxes inside it;
+3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
+4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory.
+
+The trust entry of `~/.claude.json` follows, and the run directory is synced.
+
+Inside the transcripts, the old `cwd` values stay as history, and so does the prompt history Claude Code keeps per folder.
+
+The rename is refused while a session of the workspace runs, and when the new name is taken, including by the notes or sessions a `ws drop` kept. Before anything moves, it saves a copy of the database in `~/.local/state/rucher/backups/`. If a step fails, the folders that moved are moved back and the database is left unchanged. `--dry-run` prints what would move and changes nothing.
+
+## Merging two workspaces
+
+`rucher ws merge <from> <into>` moves everything of `from` into `into`, then removes `from`:
+
+- **Carnet:**
+  - `from`'s sessions and active days move to `into`;
+  - `from`'s notes are numbered after `into`'s last one, in their order;
+  - a repo both workspaces hold under different names takes `into`'s name in the notes.
+- **Run directory:**
+  - reports and sandboxes move to `into`'s; a name already taken gets a `<from>-` prefix, and a report keeps its kept plan or research under the same prefix;
+  - other hand-written files keep their place, or go under `merged-<from>/` when taken;
+  - generated files are rendered again for `into`.
+- **Claude Code:** `from`'s conversations join `into`'s project folder. Its memory files join `into`'s, with a `<from>-` prefix on a taken name, and its `MEMORY.md` lines are appended under `## Ex-workspace <from>`. `from`'s trust entry is dropped.
+- **Definition:**
+  - the repos are united;
+  - every other setting of `workspace.json` is merged, `into`'s value winning;
+  - `from`'s instructions are appended to `into`'s under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that).
+
+The command first prints the plan, then asks `Merge <from> into <into>? [y/N]`. `--yes` skips the question, which a command without a terminal needs. `--dry-run` prints the plan only.
+
+The merge is refused while a session of either workspace runs, when a session name exists in both (rename it first with `rucher sessions rename`), when one repo name points to two paths, or when one workspace keeps its instructions in `AGENTS.md` and the other in `CLAUDE.md`. Its database copy, and `from`'s definition and run directory, end up in a backup folder under `~/.local/state/rucher/backups/`.
 
 ## Which workspace a command uses
 

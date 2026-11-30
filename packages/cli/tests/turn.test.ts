@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -127,10 +129,41 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   expect(coldBash('git diff')).toBeUndefined();
   expect(coldBash('rm -rf dist')).toBeUndefined();
   expect(coldBash('git commit -m x')?.permissionDecisionReason).toContain('forbids git commit');
+  const coldWrite = (file_path: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Write',
+        agent_id: 'c1',
+        agent_type: 'rucher:review',
+        tool_input: { file_path },
+      }),
+    );
+  const scratchpad = join(tmpdir(), `claude-${process.getuid?.() ?? 0}`, 'p', 's', 'scratchpad');
+  expect(coldWrite(join(scratchpad, 'c1.md'))).toBeUndefined();
+  expect(coldWrite('/repo/report.md')?.permissionDecisionReason).toContain(
+    'the review contract is read-only',
+  );
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
   expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
   expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
+});
+
+test("a cold agent's report passes under /tmp and under CLAUDE_CODE_TMPDIR, the repo stays denied", () => {
+  const { send, env } = started();
+  const custom = tempDirectory('claude-tmp-');
+  Object.assign(env, { CLAUDE_CODE_TMPDIR: custom });
+  const uid = process.getuid?.() ?? 0;
+  const write = (file_path: string) =>
+    send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path },
+    }).output.join('');
+  expect(write(`/tmp/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write(`${custom}/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write('/repo/src/a.ts')).toContain('deny');
 });
 
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {

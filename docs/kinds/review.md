@@ -24,7 +24,7 @@ Never launch a review on your own after an implement agent finishes: only the hu
 
 ## Contract
 
-You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with `git -C <worktree> diff <base>` for an agent, or `git diff` / `git diff <range>` in the main repo. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with `git -C <worktree> diff <base>` for an agent, or `git diff` / `git diff <range>` in the main repo. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
 
 Report sections, in this order:
 
@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path, `findings`) as your last tool
 
 ## Next action: triage
 
-Only when the human asks: `/rucher:report`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like a plan agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like a plan agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
 
 - **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
 - **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.
