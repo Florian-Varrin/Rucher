@@ -23,7 +23,7 @@ Never launch a review on your own after an implement agent finishes: only the hu
 
 ## Contract to put in the prompt
 
-You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with `git -C <worktree> diff <base>` for an agent, or `git diff` / `git diff <range>` in the main repo. Change nothing: no Edit, Write or NotebookEdit, no shell command that writes, no commit.
+You are a review agent: review the diff of your target and judge it against what was asked (the task, the plan, its answers), not against what the code claims to do. Read the diff with `git -C <worktree> diff <base>` for an agent, or `git diff` / `git diff <range>` in the main repo. Change nothing: no Edit or NotebookEdit, no Write except your report in the scratchpad, no shell command that writes, no commit.
 
 Report sections, in this order:
 

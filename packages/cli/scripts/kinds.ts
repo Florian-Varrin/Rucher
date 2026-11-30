@@ -171,7 +171,7 @@ export function renderColdAgent(doc: KindDoc): string {
     name: doc.kind,
     description,
     model,
-    disallowedTools: 'Edit, Write, NotebookEdit',
+    disallowedTools: 'Edit, NotebookEdit',
   })}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 

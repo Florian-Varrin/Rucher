@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -127,6 +129,20 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   expect(coldBash('git diff')).toBeUndefined();
   expect(coldBash('rm -rf dist')).toBeUndefined();
   expect(coldBash('git commit -m x')?.permissionDecisionReason).toContain('forbids git commit');
+  const coldWrite = (file_path: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Write',
+        agent_id: 'c1',
+        agent_type: 'rucher:review',
+        tool_input: { file_path },
+      }),
+    );
+  const scratchpad = join(tmpdir(), `claude-${process.getuid?.() ?? 0}`, 'p', 's', 'scratchpad');
+  expect(coldWrite(join(scratchpad, 'c1.md'))).toBeUndefined();
+  expect(coldWrite('/repo/report.md')?.permissionDecisionReason).toContain(
+    'the review contract is read-only',
+  );
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
   expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
