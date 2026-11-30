@@ -34,6 +34,14 @@ test('read-only kinds run any shell command but git commit, push and stash', () 
       'git checkout main',
       'pnpm install',
       'cat a | tee b',
+      'grep -rn "git commit" docs',
+      "rg 'git push' -g '*.md'",
+      'git stash list',
+      'git stash show -p stash@{0}',
+      'git commit-graph verify',
+      'echo git commit',
+      'ls # git commit',
+      `cat > ${report} <<'EOF'\nRun git commit -m x, then git push.\nEOF`,
     ]) {
       expect(bash(command), command).toBeUndefined();
     }
@@ -41,8 +49,23 @@ test('read-only kinds run any shell command but git commit, push and stash', () 
       'git commit -m x',
       'git push',
       'git stash',
+      'git stash pop',
       'git -C /repo commit -m x',
       'git -c user.name=x commit -m x',
+      'git --no-pager commit -m x',
+      'git -p push',
+      'git -c user.name="A B" commit -m x',
+      'git --git-dir=/repo/.git stash',
+      'ls && git commit -m x',
+      '(git push)',
+      'echo $(git stash)',
+      'GIT_DIR=x git push',
+      'env GIT_DIR=/r git commit',
+      'bash -c "git commit -m x"',
+      'eval git push',
+      'xargs git commit -m x < f',
+      'git -c alias.ci=commit ci -m x',
+      "git -c 'alias.p=!git push' p",
     ]) {
       expect(bash(command), command).toContain(
         `the ${kind} contract forbids git commit, push and stash`,
@@ -61,7 +84,8 @@ test('implement writes only in its worktree and never commits, pushes or stashes
   expect(implement('Edit', { filePath: '/repo/src/a.ts' })).toContain('its worktree /wt/hook');
   expect(implement('Bash', { command: 'pnpm install --frozen-lockfile' })).toBeUndefined();
   expect(implement('Bash', { command: 'git reset --hard abc' })).toBeUndefined();
-  for (const command of ['git commit -am x', 'git push', 'git stash']) {
+  expect(implement('Bash', { command: 'git stash list' })).toBeUndefined();
+  for (const command of ['git commit -am x', 'git push', 'git stash', 'git --no-pager commit']) {
     expect(implement('Bash', { command })).toContain('forbids git commit, push and stash');
   }
   expect(
