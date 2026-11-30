@@ -9,23 +9,23 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 
 - **Work can be parallel. Review stays sequential.** Forks work at the same time; the human handles their results one by one, in the order they choose.
 - **Nothing prints unless asked.** A fork that finishes is announced in one line. Its report waits in a file.
-- **The human keeps the hand.** Only the human launches agents, triggers their final action, applies, tests and commits. Agents propose, they never push.
+- **The human keeps the hand.** Only the human launches agents, asks for their report and its next action, applies, tests and commits. Agents propose, they never push.
 - **Data, not rewritten text.** Agent statuses, the Main line and the journal live in Carnet, written through tools. Nobody writes status files, nobody describes status updates in the chat. The human watches `rucher status --watch`.
 
 ## Agent kinds
 
-Every agent has a kind. The kind sets what it may do, the shape of its report and its final action.
+Every agent has a kind. The kind sets what it may do, the shape of its report and its next action.
 
-| Kind        | Role                                  | Writes code | Runs as                     | Final action |
-| ----------- | ------------------------------------- | ----------- | --------------------------- | ------------ |
-| `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject       |
-| `analyze`   | plans a task, asks its open questions | no          | fork                        | validate     |
-| `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply        |
-| `review`    | reviews an implement agent or main    | no          | cold, always                | triage       |
+| Kind        | Role                                  | Writes code | Runs as                     | Next action |
+| ----------- | ------------------------------------- | ----------- | --------------------------- | ----------- |
+| `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject      |
+| `analyze`   | plans a task, asks its open questions | no          | fork                        | validate    |
+| `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply       |
+| `review`    | reviews an implement agent or main    | no          | cold, always                | triage      |
 
 - **Launch:** `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
-- **Final action:** `/rucher:finish [agent] [--text]` runs it by kind. Requests in words go through it too: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
-- **Never on your own.** The main agent runs a final action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
+- **Report:** `/rucher:report [agent] [--text]` shows the report's summary from `agent_report`, then runs the next action by kind. Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
+- **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
 - **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review, except inside a research or analyze agent's sandbox, where only push and global installs stay refused; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation: its prompt carries everything it needs. A fork does.
 
@@ -68,10 +68,10 @@ Design work starts as an analyze agent and becomes an implement agent once its p
 
 ## When an agent finishes
 
-- The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it, or through its final action; the reports of other agents stay held, also when several finish together.
+- The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it (`/rucher:report`); the reports of other agents stay held, also when several finish together.
 - `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
 - The agent then waits on its next action: research 👀 (inject), analyze ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
-- When the human asks for a report, the main agent reads the report file instead of keeping reports in context.
+- When the human asks for a report, `agent_report` gives its summary instead of the main agent reading the whole file into context.
 - Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).
 
 ## Applying a fork
@@ -79,7 +79,7 @@ Design work starts as an analyze agent and becomes an implement agent once its p
 1. `agent_step applying` (implement agents only). The Main line names the agent, and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet.
 2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
-4. Present: a short summary of what was done, how to test, the open questions with recommendations, and a one-line commit message.
+4. Present: the check results, how to test, the open questions with recommendations, and a one-line commit message. The report's summary was already shown before the apply.
 5. `agent_step applied` (agent and Main line move to `test`). `tested` is optional: it logs the test and keeps the agent on `test` until the commit.
 6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
 
@@ -126,7 +126,7 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 
 <!-- skill:skip start -->
 
-- Agents, kinds and final actions for the human: [agents.md](agents.md). The pane: [status-pane.md](status-pane.md). Sessions: [sessions.md](sessions.md).
+- Agents, kinds and next actions for the human: [agents.md](agents.md). The pane: [status-pane.md](status-pane.md). Sessions: [sessions.md](sessions.md).
 
 <!-- skill:skip end -->
 
@@ -145,9 +145,9 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[an]` ana
 <!-- prompt:core start -->
 
 - Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
-- The human keeps the hand: only the human launches agents, triggers their final action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
 - Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
-- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its final action, even when answering about something else.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report (/rucher:report), even when answering about something else.
 - Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
 - To launch agents or handle their results, load the rucher skill: it holds the full workflow.
 

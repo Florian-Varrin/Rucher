@@ -35,7 +35,7 @@ rucher status --watch --ws shop   # in a side pane
 rucher new shop-auth --ws shop    # in another pane: Claude Code in the workspace's run directory
 ```
 
-Accept Claude Code's trust prompt in this first session (see [workspaces](workspaces.md#trust)). From there, ask the main agent for work, or launch agents yourself with `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review`, then handle each finished one with `/rucher:finish` (see [agents](agents.md)). Tomorrow, `rucher resume shop-auth` brings the session back with its status and last events.
+Accept Claude Code's trust prompt in this first session (see [workspaces](workspaces.md#trust)). From there, ask the main agent for work, or launch agents yourself with `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review`, then handle each finished one with `/rucher:report` (see [agents](agents.md)). Tomorrow, `rucher resume shop-auth` brings the session back with its status and last events.
 
 A typical day:
 

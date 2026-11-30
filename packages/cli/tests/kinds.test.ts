@@ -39,7 +39,7 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every kind has a start command, and finish covers every final action', () => {
+test('every kind has a start command, and report covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
     'agents/research.md',
     'agents/review.md',
@@ -47,16 +47,17 @@ test('every kind has a start command, and finish covers every final action', () 
     'commands/start/implement/SKILL.md',
     'commands/start/research/SKILL.md',
     'commands/start/review/SKILL.md',
-    'skills/finish/SKILL.md',
+    'skills/report/SKILL.md',
   ]);
-  const finish = files.get('skills/finish/SKILL.md') ?? '';
+  const report = files.get('skills/report/SKILL.md') ?? '';
+  expect(report).toContain('agent_report(name)');
   for (const heading of [
     'research: inject',
     'analyze: validate',
     'implement: apply',
     'review: triage',
   ]) {
-    expect(finish).toContain(`## ${heading}`);
+    expect(report).toContain(`## ${heading}`);
   }
 });
 
@@ -114,6 +115,6 @@ test('cold agents keep the contract, a model, and no write tools', () => {
 test('a kind document must declare its kind and its three sections', () => {
   expect(() => parseKind('research', '---\nkind: analyze\n---\n')).toThrow(/declares kind/);
   expect(() => parseKind('research', '---\nkind: research\n---\n## Launch\n\nx\n')).toThrow(
-    /needs Launch, Contract and Final action/,
+    /needs Launch, Contract and Next action/,
   );
 });

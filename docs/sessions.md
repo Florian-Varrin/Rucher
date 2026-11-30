@@ -112,7 +112,7 @@ When Claude Code carries a conversation on under a new id (Remote Control, its b
 
 ## Agents inside a session
 
-What agents are, their kinds and final actions: [agents.md](agents.md).
+What agents are, their kinds and next actions: [agents.md](agents.md).
 
 Each fork the main agent dispatches is an agent of the session: `agent_start` registers it, the fork reports progress with `agent_update` and ends with `agent_done` (which copies its report into the workspace) and a one-line reply. Until the fork has really stopped it shows as `⏳ name — reporting`, then moves to `❓` when it asks questions, otherwise to `📥` for an implement agent and `👀` for the others. The `SubagentStart` and `SubagentStop` hooks are a safety net: they pair each fork with its agent, and a fork that stops without calling `agent_done` moves to `👀 review` with the note `stopped without agent_done`. Pairing goes by name: the main agent calls `agent_start` in an earlier message than the launch, gives the fork the agent name as its Agent description, and starts its prompt with ``You are agent `<name>`.`` Start order is only a fallback.
 

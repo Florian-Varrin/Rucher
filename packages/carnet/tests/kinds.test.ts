@@ -362,11 +362,111 @@ test('findings belong to review agents, and a review of main cannot send finding
   ).toBe('mrv triaged: 0 sent, 1 fixed, 0 ignored, closed');
 });
 
-test('agent_list filters by kind and shows the final action once the agent waits', async () => {
+test('agent_list filters by kind and shows the next action once the agent waits', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_start', { name: 'plan', task: 't' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   const listed = (await call('agent_list', { kind: 'research' })).text;
   expect(listed).toBe(`👀 auth research [review] → inject (report: ${destination('auth')})`);
   expect((await call('agent_list', { kind: 'analyze' })).text).toBe('⏳ plan analyze [running]');
+});
+
+test('agent_report summarises a research and inject echo false only confirms', async () => {
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  const body =
+    '# auth\n\n## For the main\n\nTokens live 1 h.\n\n## Findings\n\nlong\n\n## Gaps\n\nNo load test.';
+  await call('agent_done', { name: 'auth', report_path: report('auth', body) });
+  expect((await call('agent_report', { name: 'auth' })).text).toBe(
+    [
+      'auth [rs] 👀 → inject',
+      'For the main:',
+      'Tokens live 1 h.',
+      'Gaps:',
+      'No load test.',
+      `report: ${destination('auth')}`,
+    ].join('\n'),
+  );
+  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('review');
+  expect(carnet.events.read(SESSION).some((event) => event.type === 'injected')).toBe(false);
+  expect((await call('agent_inject', { name: 'auth', echo: false })).text).toBe(
+    'auth injected (1 lines)',
+  );
+  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('closed');
+});
+
+test('agent_report gives an analyze its understanding, plan steps and open questions', async () => {
+  await call('agent_start', { name: 'plan', task: 't' });
+  await call('agent_done', {
+    name: 'plan',
+    report_path: report(
+      'plan',
+      '## Understanding\n\nCache the list.\n\nScope: api only.\n\n## Plan\n\n### 1. Schema\n\nx\n\n### 2. Tool\n\ny\n\n## Learnings\n\nnone',
+    ),
+    questions: QUESTIONS,
+  });
+  expect((await call('agent_report', { name: 'plan' })).text).toBe(
+    [
+      'plan [an] ❓ → validate',
+      'Understanding:',
+      'Cache the list.',
+      'Plan, 2 steps:',
+      '1. Schema',
+      '2. Tool',
+      'Questions: 3 open',
+      `report: ${destination('plan')}`,
+    ].join('\n'),
+  );
+});
+
+test('agent_report keeps an implement short and counts a review by severity', async () => {
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
+  const done = Array.from({ length: 10 }, (_, i) => `- file${i}.ts: change\n  - detail`).join('\n');
+  await call('agent_done', {
+    name: 'hook',
+    report_path: report(
+      'hook',
+      `## Done\n\n${done}\n\n## Deviations\n\nNone.\n\n## Risks\n\nLow.\n\n## Commit message\n\n\`\`\`\nAdd the hook\n\`\`\`\n`,
+    ),
+  });
+  const summary = (await call('agent_report', { name: 'hook' })).text.split('\n');
+  expect(summary[0]).toBe('hook [im] 📥 → apply');
+  expect(summary.filter((line) => line.startsWith('- file'))).toHaveLength(8);
+  expect(summary).not.toContain('  - detail');
+  expect(summary).toContain('…');
+  expect(summary.slice(-3)).toEqual([
+    'Commit message:',
+    'Add the hook',
+    `report: ${destination('hook')}`,
+  ]);
+
+  await call('agent_start', { name: 'hook-rv', task: 't', kind: 'review', target: 'hook' });
+  await call('agent_done', {
+    name: 'hook-rv',
+    report_path: report('hook-rv', '## Verdict\n\nNeeds rework\n\n## Not verified\n\nCI.'),
+    findings: [
+      { severity: 'blocking', text: 'a' },
+      { severity: 'suggestion', text: 'b' },
+      { severity: 'suggestion', text: 'c' },
+    ],
+  });
+  expect((await call('agent_report', { name: 'hook-rv' })).text).toBe(
+    [
+      'hook-rv [rv] 👀 → triage',
+      'Verdict:',
+      'Needs rework',
+      'Findings: 1 blocking, 2 suggestion',
+      'Not verified:',
+      'CI.',
+      `report: ${destination('hook-rv')}`,
+    ].join('\n'),
+  );
+});
+
+test('agent_report falls back to the top of a report without contract sections', async () => {
+  await call('agent_start', { name: 'odd', task: 't', kind: 'research' });
+  expect((await call('agent_report', { name: 'odd' })).text).toContain('REPORT_MISSING');
+  await call('agent_done', { name: 'odd', report_path: report('odd', '# odd\n\nfree text\n') });
+  expect((await call('agent_report', { name: 'odd' })).text).toBe(
+    ['odd [rs] 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
+  );
 });

@@ -1,4 +1,4 @@
-import { type Agent, type AgentKind, FINAL_ACTIONS, listAgents } from '../agents.ts';
+import { type Agent, type AgentKind, KIND_ACTIONS, listAgents } from '../agents.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
@@ -49,7 +49,7 @@ function plural(count: number, word: string): string {
 function actionWord(agent: Agent): string {
   const { kind, status } = agent;
   if (status === 'answer') return kind === 'analyze' ? 'validate' : 'answer';
-  if (status === 'review' && kind !== 'implement') return FINAL_ACTIONS[kind];
+  if (status === 'review' && kind !== 'implement') return KIND_ACTIONS[kind];
   if (status === 'apply' && kind === 'implement') return 'apply';
   if (status === 'test') return status;
   return status === 'discussing' ? 'discuss' : status;

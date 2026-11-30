@@ -36,9 +36,9 @@ When your prompt gives you a sandbox folder, you may write, install packages and
 
 End with `agent_done` (your name, the report path) as your last tool action, then reply with one line: `<name> done, report written`.
 
-## Final action: inject
+## Next action: inject
 
-Only when the human asks: `/rucher:finish`, "inject <name>", "take the context of <name>".
+Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>".
 
-1. `agent_inject(name)`: it returns the "For the main" section and closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true`.
+1. `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`.
 2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.

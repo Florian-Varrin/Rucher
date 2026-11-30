@@ -1,34 +1,34 @@
 ---
-name: finish
-description: "Run the final action of a finished Rucher agent, chosen by its kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks to handle, finish, inject, validate, apply or triage an agent."
+name: report
+description: "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate an analyze's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent."
 argument-hint: '[agent] [--text]'
 ---
 
 <!-- Generated from docs/kinds/*.md by pnpm run build. Do not edit. -->
 
-# Final action of an agent
+# Report of an agent
 
 Arguments: $ARGUMENTS
 
-Run a final action only when the human asked for it. Which agent:
+Run it only when the human asked for it. Which agent:
 
 - named: the agent whose name starts with it, when only one does; otherwise ask which one;
-- not named, one agent waiting on a final action (`agent_list` shows `→ <action>`): that one;
+- not named, one agent waiting on its next action (`agent_list` shows `→ <action>`): that one;
 - several: list them and let the human choose, with `AskUserQuestion` when possible, in no imposed order;
 - none: say so in one line.
 
-The agent's kind picks the action below. `--text` asks for the text mode of questions or findings.
+Then call `agent_report(name)` and show its text as is: the report's summary. Run the action of the agent's kind below right after it. `--text` asks for the text mode of questions or findings.
 
 ## research: inject
 
-Only when the human asks: `/rucher:finish`, "inject <name>", "take the context of <name>".
+Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>".
 
-1. `agent_inject(name)`: it returns the "For the main" section and closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true`.
+1. `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`.
 2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.
 
 ## analyze: validate
 
-Only when the human asks: `/rucher:finish`, "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
 
 **Questions.** `agent_questions(name)` lists the open ones.
 
@@ -53,13 +53,13 @@ Only when the human asks: `/rucher:finish`, "validate <name>", "ask me <name>'s 
 
 ## implement: apply
 
-Only when the human asks: `/rucher:finish`, "apply <name>". Follow "Applying a fork" in the workflow. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+Only when the human asks: `/rucher:report`, "<name> report", "apply <name>". Follow "Applying a fork" in the workflow; the summary already showed what was done, so the presentation after the checks keeps to their results and the commit message. `agent_step applying` warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
 
 **Conflict** the main agent can't resolve: revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then send the fork the new base with `SendMessage`. It rebases its worktree and finishes again.
 
 ## review: triage
 
-Only when the human asks: `/rucher:finish`, "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
+Only when the human asks: `/rucher:report`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the pending findings, blocking first. Present them like an analyze agent's questions: one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity and location in the question), or in one block with `--text`. For each finding:
 
 - **Send back to the agent** (recommended when the target is an implement agent not yet applied): the finding joins its list of fixes.
 - **Fix in main** (recommended once the work is applied): the main agent makes the fix, one finding at a time.

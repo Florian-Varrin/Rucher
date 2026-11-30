@@ -11,14 +11,14 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 // A kind-less agent writes no code until it is promoted.
 export const DEFAULT_AGENT_KIND: AgentKind = 'analyze';
 
-export const FINAL_ACTIONS = {
+export const KIND_ACTIONS = {
   research: 'inject',
   analyze: 'validate',
   implement: 'apply',
   review: 'triage',
 } as const satisfies Record<AgentKind, string>;
 
-export type FinalAction = (typeof FINAL_ACTIONS)[AgentKind];
+export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
 
 export function isAgentKind(value: unknown): value is AgentKind {
   return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);

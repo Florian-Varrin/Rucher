@@ -34,9 +34,9 @@ Ask questions only for choices you can't settle alone, and only through `agent_d
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.
 
-## Final action: validate
+## Next action: validate
 
-Only when the human asks: `/rucher:finish`, "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
 
 **Questions.** `agent_questions(name)` lists the open ones.
 

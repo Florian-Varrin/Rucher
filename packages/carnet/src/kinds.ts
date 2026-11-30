@@ -1,8 +1,8 @@
 import { copyFileSync, existsSync } from 'node:fs';
 import {
   type Agent,
-  FINAL_ACTIONS,
-  type FinalAction,
+  KIND_ACTIONS,
+  type KindAction,
   mainTargetRange,
   type PromoteAgentInput,
   statusAfterAnswers,
@@ -23,10 +23,10 @@ import {
   renderQuestions,
 } from './questions.ts';
 import { appendToReport, extractSection, hasSection, planPath, readReport } from './report.ts';
-import { EMOJI } from './status/model.ts';
+import { EMOJI, kindTag } from './status/model.ts';
 
-export function finalAction(agent: Pick<Agent, 'kind'>): FinalAction {
-  return FINAL_ACTIONS[agent.kind];
+export function kindAction(agent: Pick<Agent, 'kind'>): KindAction {
+  return KIND_ACTIONS[agent.kind];
 }
 
 export interface FinishWithItemsInput {
@@ -126,6 +126,7 @@ const PLAN = ['plan'];
 export interface InjectInput {
   full?: boolean | undefined;
   section?: string | undefined;
+  echo?: boolean | undefined;
 }
 
 export function injectReport(
@@ -163,7 +164,93 @@ export function injectReport(
   } else {
     carnet.events.log(session, { type: 'injected', agent: name, note });
   }
-  return `${name} injected (${lineCount} lines)${sandboxRemovedSuffix(removed)}\n${text}`;
+  const confirmation = `${name} injected (${lineCount} lines)${sandboxRemovedSuffix(removed)}`;
+  return input.echo === false ? confirmation : `${confirmation}\n${text}`;
+}
+
+function firstLines(text: string | undefined, max: number): string[] {
+  if (!text) return [];
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  return lines.length > max ? [...lines.slice(0, max), '…'] : lines;
+}
+
+function firstParagraph(text: string | undefined, max: number): string[] {
+  return firstLines(text?.split(/\n\s*\n/)[0], max);
+}
+
+const TOP_LEVEL_ITEM = /^(-|\*|\d+\.)\s|^\*\*/;
+
+function topLevelItems(text: string | undefined, max: number): string[] {
+  return firstLines(
+    text
+      ?.split('\n')
+      .filter((line) => TOP_LEVEL_ITEM.test(line))
+      .join('\n'),
+    max,
+  );
+}
+
+function planSteps(plan: string | undefined): string[] {
+  if (!plan) return [];
+  const headings = plan.split('\n').filter((line) => /^###\s/.test(line));
+  const steps =
+    headings.length > 0 ? headings : plan.split('\n').filter((line) => /^\d+\.\s/.test(line));
+  return steps.map((line) => line.replace(/^###\s+/, '').trim());
+}
+
+function block(title: string, lines: string[]): string[] {
+  return lines.length > 0 ? [`${title}:`, ...lines] : [];
+}
+
+// A preview before the kind's action, built from the sections each contract requires, so the
+// main agent never reads a whole report into its context.
+export function reportSummary(carnet: Carnet, session: string, name: string): string {
+  const agent = requireAgent(carnet, session, name);
+  const report = readReport(agent.reportPath);
+  if (report === undefined) {
+    throw new CarnetError('REPORT_MISSING', `${name} has no report yet`);
+  }
+  const section = (...names: string[]) => extractSection(report, names);
+  const emoji = agent.status === 'closed' ? '' : `${EMOJI[agent.status]} `;
+  const lines = [`${name} ${kindTag(agent.kind)} ${emoji}→ ${kindAction(agent)}`];
+  if (agent.kind === 'research') {
+    lines.push(
+      ...block('For the main', firstLines(section(...FOR_MAIN), 15)),
+      ...block('Gaps', firstLines(section('gaps'), 3)),
+    );
+  } else if (agent.kind === 'analyze') {
+    const steps = planSteps(section(...PLAN));
+    const open = carnet.questions.list(session, name, true).length;
+    lines.push(
+      ...block('Understanding', firstParagraph(section('understanding'), 5)),
+      ...block(`Plan, ${steps.length} steps`, steps),
+      `Questions: ${open} open`,
+    );
+  } else if (agent.kind === 'implement') {
+    lines.push(
+      ...block('Done', topLevelItems(section('done'), 8)),
+      ...block('Deviations', firstLines(section('deviations'), 6)),
+      ...block('Risks', firstLines(section('risks'), 6)),
+      ...block('Commit message', firstLines(section('commit message')?.replace(/```\w*/g, ''), 1)),
+    );
+  } else {
+    const pending = carnet.findings.list(session, name, true);
+    const bySeverity = ['blocking', 'to_fix', 'suggestion']
+      .map((severity) => [severity, pending.filter((f) => f.severity === severity).length] as const)
+      .filter(([, count]) => count > 0)
+      .map(([severity, count]) => `${count} ${severity.replace('_', ' ')}`);
+    lines.push(
+      ...block('Verdict', firstLines(section('verdict'), 1)),
+      `Findings: ${bySeverity.length > 0 ? bySeverity.join(', ') : 'none pending'}`,
+      ...block('Not verified', firstLines(section('not verified'), 3)),
+    );
+  }
+  const contractSections = [...FOR_MAIN, ...PLAN, 'understanding', 'done', 'verdict'];
+  if (!hasSection(report, contractSections)) {
+    lines.push(...block('Report', firstLines(report.replace(/^#[^\n]*\n/, ''), 10)));
+  }
+  lines.push(`report: ${agent.reportPath}`);
+  return lines.join('\n');
 }
 
 export function promoteText(

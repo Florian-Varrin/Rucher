@@ -1,10 +1,10 @@
 # Agents and kinds
 
-The main agent of a session hands work to agents: forks that see the conversation, or cold agents that don't. Every agent has a kind, which sets what it may do, the shape of its report, and the final action you trigger once it is done. The rules the main agent follows are in [workflow.md](workflow.md); each kind's full contract is in [kinds/](kinds/).
+The main agent of a session hands work to agents: forks that see the conversation, or cold agents that don't. Every agent has a kind, which sets what it may do, the shape of its report, and the next action you trigger once it is done. The rules the main agent follows are in [workflow.md](workflow.md); each kind's full contract is in [kinds/](kinds/).
 
 ## The four kinds
 
-| Kind        | Tag    | Role                                                    | Writes code | Runs as                     | Waits on you as            | Final action                                                                   |
+| Kind        | Tag    | Role                                                    | Writes code | Runs as                     | Waits on you as            | Next action                                                                    |
 | ----------- | ------ | ------------------------------------------------------- | ----------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
 | `research`  | `[rs]` | answers one question from the code, the docs or the web | no          | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
 | `analyze`   | `[an]` | plans a task and asks its open questions                | no          | fork                        | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
@@ -28,15 +28,15 @@ Asking in words ("start a research on …") works the same way. Each launch regi
 
 A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: its prompt carries everything it needs, so its view isn't shaped by the author's reasoning. That's why a review is always cold.
 
-## Final actions
+## Reports and next actions
 
 When an agent is done it waits in "Waiting on you" with its next action (see [the status pane](status-pane.md)). The main agent only says `<name> finished, report ready`, and does nothing with the report until you ask:
 
 ```text
-/rucher:finish [agent] [--text]
+/rucher:report [agent] [--text]
 ```
 
-or in words: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:finish` picks the action from the agent's kind. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
+or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:report` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
 
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later.
 - **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test; it closes when you commit. It warns first when a review of the agent is not triaged yet.

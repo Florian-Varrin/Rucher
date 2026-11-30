@@ -8,10 +8,11 @@ import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
   decideText,
-  finalAction,
+  kindAction,
   findingsText,
   finishWithItems,
   injectReport,
+  reportSummary,
   openQuestionsText,
   promoteText,
   reviewContext,
@@ -233,7 +234,7 @@ const agentDrop = defineTool({
 const agentList = defineTool({
   name: 'agent_list',
   description:
-    'List the open agents of the session: kind, status, final action, note, task and report path.',
+    'List the open agents of the session: kind, status, next action, note, task and report path.',
   schema: z.object({
     kind: z.enum(AGENT_KINDS).optional().describe('Only agents of this kind'),
     session,
@@ -244,7 +245,7 @@ const agentList = defineTool({
       .filter((agent) => !args.kind || agent.kind === args.kind);
     const lines = agents.map((agent) => {
       const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
-      const action = agent.status === 'running' ? '' : ` → ${finalAction(agent)}`;
+      const action = agent.status === 'running' ? '' : ` → ${kindAction(agent)}`;
       const target = agent.target ? ` on ${agent.target}` : '';
       const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
@@ -288,10 +289,28 @@ const agentInject = defineTool({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
     full: z.boolean().optional().describe('The whole report, only when the human asks'),
+    echo: z
+      .boolean()
+      .optional()
+      .describe('false: only confirm, when agent_report already showed the section'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
-    text: injectReport(carnet, sessionId, args.name, { section: args.section, full: args.full }),
+    text: injectReport(carnet, sessionId, args.name, {
+      section: args.section,
+      full: args.full,
+      echo: args.echo,
+    }),
+  }),
+});
+
+const agentReport = defineTool({
+  name: 'agent_report',
+  description:
+    "Main agent only, when the human asks for an agent's report: a short summary built from its report by kind, read-only. Show it as is, then run the kind's next action.",
+  schema: z.object({ name: agentName, session }),
+  run: (carnet, sessionId, args) => ({
+    text: reportSummary(carnet, sessionId, args.name),
   }),
 });
 
@@ -651,6 +670,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentQuestions,
   agentAnswer,
   agentInject,
+  agentReport,
   agentPromote,
   reviewContextTool,
   reviewFindings,
