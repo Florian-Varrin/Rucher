@@ -26,7 +26,7 @@ function fixture() {
     { severity: 'blocking', location: 'route.ts:12', text: 'no auth' },
   ]);
   carnet.agents.finish(SESSION, 'webhook-rv', { reportPath: 'r.md', hasQuestions: false });
-  carnet.agents.promote(SESSION, 'sso', {});
+  carnet.agents.promote(SESSION, 'sso', { kind: 'implement' });
   return { carnet, session: carnet.sessions.require(SESSION) };
 }
 

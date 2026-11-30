@@ -38,6 +38,6 @@ export function appendToReport(path: string | null, markdown: string): void {
 }
 
 // A promoted agent's next report replaces this one, and a review still needs the plan.
-export function planPath(report: string): string {
-  return report.replace(/(\.md)?$/, '.plan.md');
+export function keptReportPath(report: string, kind: 'research' | 'analyze'): string {
+  return report.replace(/(\.md)?$/, kind === 'analyze' ? '.plan.md' : '.research.md');
 }

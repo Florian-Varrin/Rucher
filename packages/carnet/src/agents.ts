@@ -200,7 +200,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (input.worktree && kind !== 'implement') {
     throw new CarnetError(
       'INVALID_KIND',
-      `A worktree means an implement agent: start ${name} with kind implement, or promote an analyze with agent_promote`,
+      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or analyze with agent_promote`,
     );
   }
   const target = input.target?.trim() || null;
@@ -398,7 +398,16 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
   return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
 }
 
+const PROMOTIONS: Readonly<Partial<Record<AgentKind, readonly AgentKind[]>>> = {
+  research: ['analyze', 'implement'],
+  analyze: ['implement'],
+};
+
+export const PROMOTE_KIND_REQUIRED =
+  'kind is required: analyze or implement for a research agent, implement for an analyze one';
+
 export interface PromoteAgentInput {
+  kind: AgentKind | undefined;
   worktree?: string | undefined;
   baseCommit?: string | undefined;
 }
@@ -410,21 +419,40 @@ export function promoteAgent(
   input: PromoteAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  if (agent.kind !== 'analyze') {
+  const target = input.kind;
+  if (!isAgentKind(target)) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  const allowed = PROMOTIONS[agent.kind] ?? [];
+  if (!allowed.includes(target)) {
     throw new CarnetError(
       'INVALID_KIND',
-      `Only an analyze agent is promoted; ${name} is ${agent.kind}`,
+      allowed.length === 0
+        ? `A ${agent.kind} agent is never promoted; only research and analyze are`
+        : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
+    );
+  }
+  if (input.worktree && target !== 'implement') {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `A worktree means an implement agent: promote ${name} with kind implement`,
     );
   }
   ctx.db
     .prepare(
-      `UPDATE agents SET kind = 'implement', promoted_from = 'analyze', status = 'running',
+      `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), updated_at = ?
        WHERE session = ? AND name = ?`,
     )
-    .run(input.worktree ?? null, input.baseCommit ?? null, nowIso(ctx), session, name);
-  logEvent(ctx, session, { type: 'promoted', agent: name, note: 'analyze to implement' });
+    .run(
+      target,
+      agent.kind,
+      input.worktree ?? null,
+      input.baseCommit ?? null,
+      nowIso(ctx),
+      session,
+      name,
+    );
+  logEvent(ctx, session, { type: 'promoted', agent: name, note: `${agent.kind} to ${target}` });
   return requireAgent(ctx, session, name);
 }
 

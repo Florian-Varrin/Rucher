@@ -39,7 +39,7 @@ Gathering information (how something works, why it behaves so, what exists) goes
 | ---------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Main agent | `agent_start`                          | right before launching an agent, with its kind                                                                                    |
 | Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                          |
-| Main agent | final-action tools                     | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
+| Main agent | next-action tools                      | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
 | Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
 | Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
 | Main agent | `queue_reorder`                        | to change the handling order                                                                                                      |
@@ -62,13 +62,13 @@ An agent works alone, writes its report to a file, updates its status, then wait
 - Only implement agents get a git worktree, and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
 - Remove the worktree and its branch once the work is committed in the main repo.
 
-### Promoting an analyze
+### Promoting an agent
 
-Design work starts as an analyze agent and becomes an implement agent once its plan is validated. The same agent keeps its name, its history and its context.
+An agent can continue under another kind: a research into analyze or implement, an analyze into implement once its plan is validated. The same agent keeps its name, its history and its context, and its previous report is kept beside the new one (`<name>.research.md`, `<name>.plan.md`). A sandbox stays on a promotion to analyze and is removed on a promotion to implement. Only a fork goes to implement, since a cold agent can't edit files.
 
-1. When the human allows worktrees, create one at the analysis base commit.
-2. `agent_promote(name, worktree, base_commit)`: the agent becomes implement and ⏳ running, and its plan is kept beside its report.
-3. `SendMessage` to the fork: the answers, the worktree, the first step (reset, frozen install), the implement contract from `/rucher:start:implement`, and to adjust the plan to the answers before implementing.
+1. For implement, when the human allows worktrees, create one at the base commit.
+2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given: the agent becomes that kind and ⏳ running.
+3. `SendMessage` to the fork: the new kind's contract from its `/rucher:start:<kind>` command, and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
 
 ## When an agent finishes
 

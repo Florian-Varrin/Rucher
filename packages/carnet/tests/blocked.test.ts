@@ -73,7 +73,7 @@ test('null, a step, a close and a promotion clear the blocker', () => {
   stepAgent(carnet, SESSION, { name: 'theme-pass', step: 'answered' });
   expect(blocked()).toBeNull();
   block();
-  carnet.agents.promote(SESSION, 'theme-pass', {});
+  carnet.agents.promote(SESSION, 'theme-pass', { kind: 'implement' });
   expect(blocked()).toBeNull();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'review', blockedOn: 'theme-vue' });
   carnet.agents.drop(SESSION, 'theme-pass');

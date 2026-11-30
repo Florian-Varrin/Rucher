@@ -186,7 +186,7 @@ test('promote turns an analyze into implement, keeps its plan, and refuses other
   await call('agent_start', { name: 'sso', task: 't', kind: 'analyze', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   const worktree = join(root, 'wt');
-  expect((await call('agent_promote', { name: 'sso', worktree })).text).toBe(
+  expect((await call('agent_promote', { name: 'sso', kind: 'implement', worktree })).text).toBe(
     [
       '⏳ sso promoted to implement',
       `plan kept: ${join(root, 'reports', 'sso.plan.md')}`,
@@ -202,7 +202,67 @@ test('promote turns an analyze into implement, keeps its plan, and refuses other
   });
   expect(existsSync(join(root, 'reports', 'sso.plan.md'))).toBe(true);
   expect(carnet.events.read(SESSION).some((event) => event.type === 'promoted')).toBe(true);
-  expect((await call('agent_promote', { name: 'sso' })).text).toContain('INVALID_KIND');
+  expect((await call('agent_promote', { name: 'sso', kind: 'implement' })).text).toContain(
+    'INVALID_KIND',
+  );
+});
+
+test('promote requires a kind and refuses moves outside the chain', async () => {
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  expect((await call('agent_promote', { name: 'look' })).text).toContain('kind is required');
+  expect(
+    (await call('agent_promote', { name: 'look', kind: 'analyze', worktree: '/wt' })).text,
+  ).toContain('INVALID_KIND');
+  await call('agent_start', { name: 'rv', task: 't', kind: 'review', target: 'main' });
+  expect((await call('agent_promote', { name: 'rv', kind: 'implement' })).text).toContain(
+    'INVALID_KIND',
+  );
+});
+
+test('promote turns a research into analyze, keeps its report, then into implement', async () => {
+  await call('agent_start', { name: 'cache', task: 't', kind: 'research' });
+  await call('agent_done', {
+    name: 'cache',
+    report_path: report('cache', '## For the main\n\nfound it'),
+  });
+  expect((await call('agent_promote', { name: 'cache', kind: 'analyze' })).text).toBe(
+    [
+      '⏳ cache promoted to analyze',
+      `research kept: ${join(root, 'reports', 'cache.research.md')}`,
+    ].join('\n'),
+  );
+  expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
+    kind: 'analyze',
+    promotedFrom: 'research',
+    status: 'running',
+  });
+  await call('agent_done', { name: 'cache', report_path: report('cache', '## Plan\n\n1. a') });
+  expect((await call('agent_inject', { name: 'cache' })).text).toBe(
+    'cache injected (1 lines)\n1. a',
+  );
+  await call('agent_promote', { name: 'cache', kind: 'implement', worktree: '/wt/cache' });
+  expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
+    kind: 'implement',
+    promotedFrom: 'analyze',
+  });
+  expect(existsSync(join(root, 'reports', 'cache.plan.md'))).toBe(true);
+  expect(
+    carnet.events
+      .read(SESSION)
+      .filter((event) => event.type === 'promoted')
+      .map((event) => event.note),
+  ).toEqual(['research to analyze', 'analyze to implement']);
+});
+
+test('promote turns a research straight into implement', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
+  expect(
+    (await call('agent_promote', { name: 'fix', kind: 'implement', worktree: '/wt/fix' })).text,
+  ).toBe(['⏳ fix promoted to implement', 'worktree: /wt/fix'].join('\n'));
+  expect(carnet.agents.get(SESSION, 'fix')).toMatchObject({
+    kind: 'implement',
+    promotedFrom: 'research',
+  });
 });
 
 test('agent_step refuses applying on a non-implement agent', async () => {
@@ -225,7 +285,7 @@ async function implementWithReview(): Promise<void> {
     questions: [{ text: 'Retry?', recommendation: '3 times' }],
   });
   await call('agent_answer', { name: 'hook', answers: [{ n: 1, answer: '5 times' }] });
-  await call('agent_promote', { name: 'hook', worktree: '/wt/hook' });
+  await call('agent_promote', { name: 'hook', kind: 'implement', worktree: '/wt/hook' });
   await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\nroute.ts') });
   await call('agent_start', { name: 'hook-rv', task: 'review', kind: 'review', target: 'hook' });
 }

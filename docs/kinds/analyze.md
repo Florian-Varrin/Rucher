@@ -56,7 +56,7 @@ Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", 
 
 **Plan.** Once no question is open, `agent_inject(name, section: "plan")` gives the plan. Show it short (steps, files), adjusted to the answers, then ask with `AskUserQuestion`:
 
-- **Implement (Recommended):** see "Promoting an analyze" in the workflow.
+- **Implement (Recommended):** see "Promoting an agent" in the workflow, with `kind: implement`.
 - **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.
 - **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable, and the sandbox is removed.
 - **Later:** nothing. The agent stays on 👀 review.

@@ -36,8 +36,9 @@ When an agent is done it waits in "Waiting on you" with its next action (see [th
 /rucher:report [agent] [--text]
 ```
 
-or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:report` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
+or in words: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one". `/rucher:report` shows a short summary of the report, built by Carnet from the sections the kind's contract requires, then runs the action of the agent's kind right away; only a research asks first, since it can end or continue. Without a name it takes the only agent waiting, or lists them for you to choose. Questions and findings come one at a time by default, through Claude Code's question dialog; `--text` shows them all in one block, to answer in one message.
 
+- **Inject** first asks whether the research ends there or continues as the same agent: inject it into the main context (it closes), analyze next, implement next, or later.
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later.
 - **Apply** puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test; it closes when you commit. It warns first when a review of the agent is not triaged yet.
 - **Triage** records each finding as sent back, fixed in main or ignored (with a reason). Findings sent back resume the implement agent, which fixes them and finishes again.
@@ -48,7 +49,7 @@ When an agent can't go on until another one is done, the main agent marks it `bl
 
 ## Reports
 
-Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>.md`, outside the repos and never committed. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's plan is kept beside it as `<name>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent may record (see [memory.md](memory.md)).
+Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>.md`, outside the repos and never committed. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's previous report is kept beside it as `<name>.research.md` or `<name>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent may record (see [memory.md](memory.md)).
 
 ## The guard
 
@@ -63,4 +64,4 @@ A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
 The contract in the agent's prompt stays the main protection: a shell command can write in ways no pattern catches.
 
-A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or analyze agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit after promotion, or a session drop, so the report lists only what the agent left outside it.
+A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or analyze agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit, a promotion to implement, or a session drop, so the report lists only what the agent left outside it.

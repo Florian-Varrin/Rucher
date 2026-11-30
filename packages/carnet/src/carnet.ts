@@ -217,8 +217,12 @@ export class Carnet {
       this.releaseSandbox(dropAgent(this.ctx, session, name, reason)),
     close: (session: string, name: string, event: Omit<LogEventInput, 'agent'>) =>
       this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
-    promote: (session: string, name: string, input: PromoteAgentInput) =>
-      promoteAgent(this.ctx, session, name, input),
+    promote: (session: string, name: string, input: PromoteAgentInput) => {
+      const agent = promoteAgent(this.ctx, session, name, input);
+      return agent.kind === 'implement'
+        ? this.releaseSandbox(agent)
+        : { ...agent, sandboxRemoved: false };
+    },
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
     byHostAgentId: (session: string, hostAgentId: string) =>

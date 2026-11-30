@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { AGENT_KINDS, KIND_REQUIRED } from '../agents.ts';
+import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
@@ -316,15 +316,19 @@ const agentReport = defineTool({
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    'Main agent only, when the human validates a plan. Turns an analyze agent into implement (same agent, running) and keeps its plan next to the report. Create the worktree first and pass it, then resume the fork with the answers.',
+    "Main agent only, when the human asks. Continues the same agent under another kind: a research into analyze or implement, an analyze into implement, keeping the previous report beside the new one. For implement, create the worktree first and pass it. Then resume the fork under the new kind's contract.",
   schema: z.object({
     name: agentName,
+    kind: z
+      .enum(['analyze', 'implement'], { error: PROMOTE_KIND_REQUIRED })
+      .describe('Kind the agent becomes: analyze or implement'),
     worktree: z.string().optional().describe('Worktree created for the implementation'),
     base_commit: z.string().optional().describe('Commit the worktree starts from'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteText(carnet, sessionId, args.name, {
+      kind: args.kind,
       worktree: args.worktree,
       baseCommit: args.base_commit,
     }),

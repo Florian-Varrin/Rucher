@@ -142,13 +142,14 @@ test('injecting a sandboxed research removes its sandbox', () => {
   expect(existsSync(path)).toBe(false);
 });
 
-test('a promoted analyze loses its sandbox when committed', () => {
-  const { carnet, path } = startSandboxed('plan', 'analyze');
-  carnet.agents.promote(SESSION, 'plan', {});
-  expect(stepAgent(carnet, SESSION, { name: 'plan', step: 'committed', commit: 'abc1234' })).toBe(
-    '✅ plan committed abc1234, closed, sandbox removed',
-  );
+test('a research promoted to analyze keeps its sandbox, and loses it once promoted to implement', () => {
+  const { carnet, path } = startSandboxed('spike');
+  carnet.agents.promote(SESSION, 'spike', { kind: 'analyze' });
+  expect(existsSync(path)).toBe(true);
+  expect(carnet.agents.get(SESSION, 'spike')?.sandbox).toBe(path);
+  expect(carnet.agents.promote(SESSION, 'spike', { kind: 'implement' }).sandboxRemoved).toBe(true);
   expect(existsSync(path)).toBe(false);
+  expect(carnet.agents.get(SESSION, 'spike')?.sandbox).toBeNull();
 });
 
 test('dropping the session removes the sandboxes of the agents it closes', () => {
