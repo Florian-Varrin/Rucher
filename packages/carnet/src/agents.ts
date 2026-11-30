@@ -46,6 +46,7 @@ export interface Agent {
   reportPath: string | null;
   baseCommit: string | null;
   worktree: string | null;
+  sandbox: string | null;
   queueOrder: number | null;
   hostAgentId: string | null;
   pendingStatus: AgentStatus | null;
@@ -61,7 +62,11 @@ export interface StartAgentInput {
   target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
+  // Absolute, under the run directory's sandboxes folder.
+  sandbox?: string | undefined;
 }
+
+export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'analyze'];
 
 export interface UpdateAgentInput {
   status: AgentStatus;
@@ -94,6 +99,7 @@ export interface AgentRow {
   report_path: string | null;
   base_commit: string | null;
   worktree: string | null;
+  sandbox: string | null;
   queue_order: number | null;
   host_agent_id: string | null;
   pending_status: AgentStatus | null;
@@ -116,6 +122,7 @@ export function toAgent(row: AgentRow): Agent {
     reportPath: row.report_path,
     baseCommit: row.base_commit,
     worktree: row.worktree,
+    sandbox: row.sandbox,
     queueOrder: row.queue_order,
     hostAgentId: row.host_agent_id,
     pendingStatus: row.pending_status,
@@ -201,6 +208,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
   }
   if (target) checkReviewTarget(ctx, session, target);
+  if (input.sandbox) checkSandbox(ctx, session, name, kind, input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -212,8 +220,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         started_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+         sandbox, started_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -223,11 +231,64 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.task,
       input.baseCommit ?? null,
       input.worktree ?? null,
+      input.sandbox ?? null,
       at,
       at,
     );
   logEvent(ctx, session, { type: 'started', agent: name, note: input.task });
   return requireAgent(ctx, session, name);
+}
+
+function checkSandbox(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  kind: AgentKind,
+  sandbox: string,
+): void {
+  if (!SANDBOX_KINDS.includes(kind)) {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `Only a research or analyze agent gets a sandbox; ${name} is ${kind}`,
+    );
+  }
+  const holder = ctx.db
+    .prepare(
+      `SELECT agents.name FROM agents JOIN sessions ON sessions.id = agents.session
+       WHERE agents.sandbox = ? AND sessions.workspace = (SELECT workspace FROM sessions WHERE id = ?)
+         AND NOT (agents.session = ? AND agents.name = ?)`,
+    )
+    .get(sandbox, session, session, name) as { name: string } | undefined;
+  if (holder) {
+    throw new CarnetError('INVALID_SANDBOX', `${sandbox} is already the sandbox of ${holder.name}`);
+  }
+}
+
+// Cleared once the folder is gone, so a later agent may take the same path.
+export function clearSandbox(ctx: Ctx, session: string, name: string): void {
+  ctx.db
+    .prepare('UPDATE agents SET sandbox = NULL WHERE session = ? AND name = ?')
+    .run(session, name);
+}
+
+// Without a session: every session of the workspace.
+export function closedSandboxes(
+  ctx: Ctx,
+  session?: string,
+): { session: string; name: string; sandbox: string }[] {
+  const where = session
+    ? 'agents.session = ?'
+    : 'agents.session IN (SELECT id FROM sessions WHERE workspace = ?)';
+  return ctx.db
+    .prepare(
+      `SELECT session, name, sandbox FROM agents
+       WHERE ${where} AND status = 'closed' AND sandbox IS NOT NULL`,
+    )
+    .all(session ?? ctx.workspace) as unknown as {
+    session: string;
+    name: string;
+    sandbox: string;
+  }[];
 }
 
 function checkBlocker(ctx: Ctx, session: string, name: string, blocker: string): void {

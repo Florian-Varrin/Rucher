@@ -286,3 +286,19 @@ test('a session needs a workspace, and agent_start without one has no report des
   expect(free.agents.get(SESSION, 'banner')?.status).toBe('running');
   free.close();
 });
+
+test('agent_start and agent_list show a sandbox, agent_drop says it is removed', async () => {
+  const started = await call('agent_start', {
+    name: 'sandboxed',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/sandboxed',
+  });
+  const path = join(made.root, 'sandboxes', 'sandboxed');
+  expect(started.text).toContain(`Sandbox: ${path}`);
+  expect((await call('agent_list')).text).toContain(`(sandbox: ${path})`);
+  expect((await call('agent_drop', { name: 'sandboxed' })).text).toBe(
+    'sandboxed closed, sandbox removed',
+  );
+  expect(existsSync(path)).toBe(false);
+});

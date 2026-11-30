@@ -36,7 +36,7 @@ const statusOf = (db: DatabaseSync, name: string) =>
 test('v12 moves commit and branch agents and table lines to test, and keeps their questions', () => {
   const db = v11Database();
   migrate(db);
-  expect(schemaVersion(db)).toBe(12);
+  expect(schemaVersion(db)).toBe(migrations.length);
   expect(statusOf(db, 'tested')).toBe('test');
   expect(statusOf(db, 'fork')).toBe('test');
   expect(statusOf(db, 'banner')).toBe('apply');

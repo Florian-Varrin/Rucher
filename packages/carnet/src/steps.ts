@@ -1,6 +1,7 @@
 import { statusAfterAnswers } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
+import { sandboxRemovedSuffix } from './sandbox.ts';
 import { EMOJI, OPEN_AGENT_STATUSES } from './status/model.ts';
 import { tableIsAbout } from './table.ts';
 
@@ -64,14 +65,15 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
     case 'committed': {
       if (!commit) throw new CarnetError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
-      carnet.agents.drop(session, name, `committed ${commit}`);
+      const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return `✅ ${name} committed ${commit}, closed`;
+      return `✅ ${name} committed ${commit}, closed${sandboxRemovedSuffix(closed.sandboxRemoved)}`;
     }
-    case 'dropped':
-      carnet.agents.drop(session, name, note);
+    case 'dropped': {
+      const closed = carnet.agents.drop(session, name, note);
       clearTableOf(carnet, session, name);
-      return `${name} dropped, closed`;
+      return `${name} dropped, closed${sandboxRemovedSuffix(closed.sandboxRemoved)}`;
+    }
     default: {
       const next =
         input.next ??

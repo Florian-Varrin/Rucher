@@ -23,7 +23,7 @@ The agent's kind picks the action below. `--text` asks for the text mode of ques
 
 Only when the human asks: `/rucher:finish`, "inject <name>", "take the context of <name>".
 
-1. `agent_inject(name)`: it returns the "For the main" section and closes the agent. "Inject all of <name>" passes `full: true`.
+1. `agent_inject(name)`: it returns the "For the main" section and closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true`.
 2. Confirm in one line: `<name> injected (<n> lines).` The detail stays in the report file.
 
 ## analyze: validate
@@ -48,7 +48,7 @@ Only when the human asks: `/rucher:finish`, "validate <name>", "ask me <name>'s 
 
 - **Implement (Recommended):** see "Promoting an analyze" in the workflow.
 - **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.
-- **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable.
+- **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable, and the sandbox is removed.
 - **Later:** nothing. The agent stays on 👀 review.
 
 ## implement: apply

@@ -385,6 +385,10 @@ CREATE INDEX agents_session_status ON agents(session, status);
 -- The CLI and the plugin update separately; the pane warns when the hooks lag behind.
 ALTER TABLE sessions ADD COLUMN plugin_version TEXT;
 `,
+  `
+-- A research or analyze agent's throwaway folder under the run directory, writable through the guard.
+ALTER TABLE agents ADD COLUMN sandbox TEXT;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

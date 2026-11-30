@@ -9,6 +9,7 @@ import {
 } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
+import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
   type DecisionInput,
   type FindingInput,
@@ -152,16 +153,17 @@ export function injectReport(
   }
   const lineCount = text.split('\n').length;
   const note = `${input.full ? 'full report' : names[0]}, ${lineCount} lines`;
+  let removed = false;
   if (agent.kind === 'research' && agent.status !== 'closed') {
-    carnet.agents.close(session, name, {
+    removed = carnet.agents.close(session, name, {
       type: 'injected',
       note,
       link: agent.reportPath ?? undefined,
-    });
+    }).sandboxRemoved;
   } else {
     carnet.events.log(session, { type: 'injected', agent: name, note });
   }
-  return `${name} injected (${lineCount} lines)\n${text}`;
+  return `${name} injected (${lineCount} lines)${sandboxRemovedSuffix(removed)}\n${text}`;
 }
 
 export function promoteText(

@@ -49,6 +49,7 @@ export function guardSubagentCall(
     command: payload.command,
     cwd: payload.cwd,
     worktree: agent?.worktree,
+    sandbox: agent?.sandbox,
     scratchRoot,
   });
 }

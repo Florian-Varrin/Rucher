@@ -28,7 +28,7 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 - **Launch:** `/rucher:start:research`, `/rucher:start:analyze`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
 - **Final action:** `/rucher:finish [agent] [--text]` runs it by kind. Requests in words go through it too: "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent runs a final action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
-- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids: writes outside the scratchpad and writing shell commands for research, analyze and review, except inside a research or analyze agent's sandbox, where only push and global installs stay refused; writes outside the worktree and commit, push or stash for implement. The contract stays the main protection, since a shell command can write in ways no pattern catches.
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation: its prompt carries everything it needs. A fork does.
 
 ## Roles and tools

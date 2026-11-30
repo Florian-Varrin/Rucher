@@ -17,12 +17,12 @@ An agent that doesn't say its kind is an `analyze` agent.
 
 You launch agents; the main agent never does on its own. In Claude Code:
 
-| Command                                          | Launches                                                                                                                                                     |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/rucher:start:research <question> [--cold]`     | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools)                                                                              |
-| `/rucher:start:analyze <task>`                   | an analyze fork                                                                                                                                              |
-| `/rucher:start:implement <task>`                 | an implement fork, in a git worktree when you allow worktrees                                                                                                |
-| `/rucher:start:review <agent \| main[:<range>]>` | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
+| Command                                                         | Launches                                                                                                                                                     |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/rucher:start:research <question> [--cold] [--sandbox <name>]` | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools); `--sandbox` gives it a throwaway folder to build and run things in          |
+| `/rucher:start:analyze <task> [--sandbox <name>]`               | an analyze fork, with a throwaway folder on `--sandbox`                                                                                                      |
+| `/rucher:start:implement <task>`                                | an implement fork, in a git worktree when you allow worktrees                                                                                                |
+| `/rucher:start:review <agent \| main[:<range>]>`                | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
 
 Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, then starts it with its kind's contract in its prompt.
 
@@ -57,7 +57,10 @@ A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 | Kind                             | Edit, Write, NotebookEdit                                         | Bash                                                                                                                                                                                 |
 | -------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | research, analyze, review        | only under Claude Code's temporary folder, where scratchpads live | refused on writing commands: `rm`, `mv`, `cp`, `tee`, `sed -i`, git commands that change the repo, package installs, and redirects to a file (not inside quotes, not to `/dev/null`) |
+| research, analyze with a sandbox | also in its sandbox                                               | writing commands pass when they run in the sandbox (`cd <sandbox> && …`) and name no path outside it; `git push` and global installs are refused everywhere                          |
 | implement                        | only in its worktree and the temporary folder                     | refused on `git commit`, `git push` and `git stash`                                                                                                                                  |
 | the main agent, an unknown agent | untouched                                                         | untouched                                                                                                                                                                            |
 
 The contract in the agent's prompt stays the main protection: a shell command can write in ways no pattern catches.
+
+A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/` when a research or analyze agent starts with `--sandbox <name>`, for work that needs to install or run something, like a spike. Carnet removes it when the agent closes, by inject, drop, commit after promotion, or a session drop, so the report lists only what the agent left outside it.

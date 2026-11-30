@@ -12,11 +12,13 @@ export {
   isAgentKind,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
+  SANDBOX_KINDS,
   statusWhenDone,
 } from './agents.ts';
 export {
   Carnet,
   type CarnetOptions,
+  type ClosedAgent,
   type OpenCarnetOptions,
   openCarnet,
   openWorkspaceCarnet,
@@ -85,6 +87,7 @@ export {
   promptsDirectory,
   reportPath,
   reportsDirectory,
+  sandboxesDirectory,
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';

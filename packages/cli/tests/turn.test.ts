@@ -127,3 +127,29 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
   expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
 });
+
+test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {
+  const { send, env, root } = started();
+  const carnet = openCarnet({ cwd: root, env });
+  const sandbox = carnet.agents.start(SESSION, {
+    name: 'spike',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/spike',
+  }).sandbox;
+  carnet.agents.pairSubagent(SESSION, 's1');
+  carnet.close();
+  const reason = (filePath: string) => {
+    const io = send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 's1',
+      tool_input: { file_path: filePath },
+    });
+    return io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput.permissionDecisionReason;
+  };
+  expect(reason(`${sandbox}/spike.ts`)).toBeUndefined();
+  expect(reason('/repo/src/a.ts')).toContain(`its sandbox ${sandbox}`);
+});

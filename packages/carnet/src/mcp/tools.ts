@@ -18,6 +18,7 @@ import {
 } from '../kinds.ts';
 import { MAX_ALTERNATIVES } from '../questions.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
+import { sandboxRemovedSuffix } from '../sandbox.ts';
 import { hostById } from '../hosts/host.ts';
 import { memoryHalfLife, type Note, NOTE_KINDS } from '../notes.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
@@ -73,6 +74,12 @@ const agentStart = defineTool({
       .describe('Review only, required there: the implement agent it reviews, or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
     worktree: z.string().optional().describe('Worktree path when the fork has one'),
+    sandbox: z
+      .string()
+      .optional()
+      .describe(
+        "Research or analyze only: throwaway folder under the run directory's sandboxes folder, created empty, writable by the agent, removed when it closes",
+      ),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -84,15 +91,17 @@ const agentStart = defineTool({
       target: args.target,
       baseCommit: args.base_commit,
       worktree: args.worktree,
+      sandbox: args.sandbox,
     });
+    const sandbox = agent.sandbox ? `\nSandbox: ${agent.sandbox}` : '';
     if (!workspace) {
       return {
-        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it`,
+        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${sandbox}`,
       };
     }
     mkdirSync(reportsDirectory(workspace), { recursive: true });
     return {
-      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}`,
+      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}${sandbox}`,
     };
   },
 });
@@ -217,7 +226,7 @@ const agentDrop = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
-    return { text: `${agent.name} closed` };
+    return { text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}` };
   },
 });
 
@@ -240,7 +249,8 @@ const agentList = defineTool({
       const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
       const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
-      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}`;
+      const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
+      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}`;
     });
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
