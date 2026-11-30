@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path, `questions` when you have som
 
 ## Next action: validate
 
-Only when the human asks: `/rucher:report`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
+Only when the human asks: `/rucher:next`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
 
 **Questions.** `agent_questions(name)` lists the open ones.
 

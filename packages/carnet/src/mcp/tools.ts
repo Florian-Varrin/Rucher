@@ -12,6 +12,7 @@ import {
   findingsText,
   finishWithItems,
   injectReport,
+  nextAgent,
   reportSummary,
   openQuestionsText,
   promoteText,
@@ -307,11 +308,19 @@ const agentInject = defineTool({
 const agentReport = defineTool({
   name: 'agent_report',
   description:
-    "Main agent only, when the human asks for an agent's report: a short summary built from its report by kind, read-only. Show it as is, then run the kind's next action.",
-  schema: z.object({ name: agentName, session }),
-  run: (carnet, sessionId, args) => ({
-    text: reportSummary(carnet, sessionId, args.name),
+    "Main agent only, when the human asks to handle an agent (/rucher:next): picks it (the named one, else the first of Waiting on you) and returns a short summary of its report by kind, read-only. Show it as is, then run the kind's next action.",
+  schema: z.object({
+    name: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Agent name or its start; omit for the first agent of Waiting on you'),
+    session,
   }),
+  run: (carnet, sessionId, args) => {
+    const name = nextAgent(carnet, sessionId, args.name);
+    return { text: name ? reportSummary(carnet, sessionId, name) : 'Nothing waiting on you.' };
+  },
 });
 
 const agentPromote = defineTool({

@@ -85,7 +85,7 @@ The plugin pins one line under Claude Code's prompt, beside your own status line
 rucher: ⚙️ working · next: ❓ [pl] cache validate · 2 questions · ❓1 👀2 · ⏳3 · ⛓1
 ```
 
-It holds the Main state, the first agent waiting on you with its next action, counts by status, then the running (`⏳`) and blocked (`⛓`) agents; a plugin behind the CLI replaces it with the update warning. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
+It holds the Main state, the first agent waiting on you with its next action (the one `/rucher:next` takes without a name), counts by status, then the running (`⏳`) and blocked (`⛓`) agents; a plugin behind the CLI replaces it with the update warning. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
 
 - **The plugin's mod** (`plugin/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
 - **In your own status line script**, add the line with `rucher statusline`, which reads Claude Code's status line JSON on stdin and prints the line for its `session_id`, prefixed with `rucher · `, or nothing:

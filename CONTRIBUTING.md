@@ -21,7 +21,7 @@ To use a local build instead of the published CLI: `ln -s "$PWD/packages/cli/dis
 
 ### Generated files
 
-- `plugin/skills/rucher/SKILL.md` and the core rules are generated from [docs/workflow.md](docs/workflow.md); the launch commands (`plugin/commands/start/*`), `plugin/skills/report/SKILL.md` and the cold agents (`plugin/agents/*`) from [docs/kinds/](docs/kinds/). Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift.
+- `plugin/skills/rucher/SKILL.md` and the core rules are generated from [docs/workflow.md](docs/workflow.md); the launch commands (`plugin/commands/start/*`), `plugin/skills/next/SKILL.md` and the cold agents (`plugin/agents/*`) from [docs/kinds/](docs/kinds/). Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift.
 - Docs describe the current state only; history lives in git and the changelogs.
 
 ## Releasing

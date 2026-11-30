@@ -135,28 +135,27 @@ ${doc.contract}
 
 const RESOLUTION = `Arguments: $ARGUMENTS
 
-Run it only when the human asked for it. Which agent:
+Run it only when the human asked for it. \`agent_report(name?)\` picks the agent and shows its summary:
 
-- named: the agent whose name starts with it, when only one does; otherwise ask which one;
-- not named, one agent waiting on its next action (\`agent_list\` shows \`→ <action>\`): that one;
-- several: list them and let the human choose, with \`AskUserQuestion\` when possible, in no imposed order;
-- none: say so in one line.
+- named: the agent whose name starts with it, when only one does; otherwise Carnet lists the matches, so ask which one;
+- not named: the first agent of "Waiting on you", the one the status line shows after \`next:\`;
+- nothing waiting: say so in one line.
 
-Then call \`agent_report(name)\` and show its text as is: the report's summary. Run the action of the agent's kind below right after it. \`--text\` asks for the text mode of questions or findings.`;
+Show its text as is, then run the action of the agent's kind below, right after it. \`--text\` asks for the text mode of questions or findings.`;
 
-export function renderReportSkill(docs: KindDoc[]): string {
+export function renderNextSkill(docs: KindDoc[]): string {
   const actions = docs
     .map((doc) => `## ${doc.kind}: ${doc.action}\n\n${doc.nextAction}`)
     .join('\n\n');
   return `${frontmatter({
-    name: 'report',
+    name: 'next',
     description:
-      "Show a finished Rucher agent's report summary, then run its next action by kind: inject a research, validate a plan agent's questions and plan, apply an implement, triage a review's findings. Use only when the human asks for an agent's report, or to handle, inject, validate, apply or triage an agent.",
+      "Run the next action of a finished Rucher agent, the top of Waiting on you when none is named: inject a research, validate a plan agent's questions and plan, apply an implement, commit a tested one, triage a review's findings. Use only when the human asks to handle the next agent, an agent's report, or to inject, validate, apply, commit or triage an agent.",
     'argument-hint': '[agent] [--text]',
   })}
 ${GENERATED('docs/kinds/*.md')}
 
-# Report of an agent
+# Next action of an agent
 
 ${RESOLUTION}
 
@@ -190,14 +189,16 @@ export function pluginFiles(docs: KindDoc[]): Map<string, string> {
     files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
-  files.set('skills/report/SKILL.md', renderReportSkill(docs));
+  files.set('skills/next/SKILL.md', renderNextSkill(docs));
   return files;
 }
 
 // Folders no longer generated: removed so a stale command never sits beside its new name.
 const RETIRED_FOLDERS = [
   ...KIND_NAMES.map((kind) => `skills/${kind}`),
-  ...['inject', 'validate', 'apply', 'triage', 'finish'].map((action) => `skills/${action}`),
+  ...['inject', 'validate', 'apply', 'triage', 'finish', 'report'].map(
+    (action) => `skills/${action}`,
+  ),
 ];
 
 export function writeKindFiles(pluginDirectory = PLUGIN_DIRECTORY): void {

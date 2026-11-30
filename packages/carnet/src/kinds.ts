@@ -84,6 +84,24 @@ function requireAgent(carnet: Carnet, session: string, name: string): Agent {
   return agent;
 }
 
+// The named agent (or the only one starting with it), else the first of Waiting on you, so the
+// model never sorts the queue itself.
+export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
+  if (!prefix) {
+    return carnet.status.view(carnet.sessions.require(session)).waiting[0]?.name;
+  }
+  if (carnet.agents.get(session, prefix)) return prefix;
+  const matches = carnet.agents
+    .list(session, { includeClosed: true })
+    .filter((agent) => agent.name.startsWith(prefix))
+    .map((agent) => agent.name);
+  if (matches.length === 1) return matches[0];
+  if (matches.length === 0) {
+    throw new CarnetError('AGENT_NOT_FOUND', `No agent "${prefix}" in this session`);
+  }
+  throw new CarnetError('AGENT_AMBIGUOUS', `"${prefix}" matches ${matches.join(', ')}: which one?`);
+}
+
 function formatQuestion(question: Question): string {
   const lines = [`${question.n}/${question.total} ${question.text}`];
   if (question.context) lines.push(`  context: ${question.context}`);

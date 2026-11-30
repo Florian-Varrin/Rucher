@@ -38,7 +38,7 @@ End with `agent_done` (your name, the report path) as your last tool action, the
 
 ## Next action: inject
 
-Only when the human asks: `/rucher:report`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
+Only when the human asks: `/rucher:next`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
 
 A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
 
