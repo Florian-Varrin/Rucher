@@ -13,7 +13,7 @@ claude plugin marketplace update rucher
 claude plugin update rucher@rucher          # or rucher-beta@rucher on the beta
 ```
 
-In a running session, `/reload-plugins` reloads the plugin without a restart. Until a session runs hooks that can end a turn, it shows no ⚙️ at all rather than a ⚙️ that never goes.
+In a running session, `/reload-plugins` reloads the plugin without a restart; the lag line clears at the next prompt. Until a session runs hooks that can end a turn, it shows no ⚙️ at all rather than a ⚙️ that never goes.
 
 ## ⚙️ stays on after the main agent stopped
 

@@ -57,6 +57,19 @@ function withCarnet(
   }
 }
 
+// /reload-plugins fires no SessionStart, so later hooks catch the plugin version up.
+function syncPluginVersion(
+  carnet: ReturnType<typeof openCarnet>,
+  sessionId: string,
+  version: string | null,
+): void {
+  if (!version) return;
+  const session = carnet.sessions.get(sessionId);
+  if (session && session.pluginVersion !== version) {
+    carnet.sessions.recordPluginVersion(sessionId, version);
+  }
+}
+
 export function sessionStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSessionPayload(stdinText);
@@ -120,9 +133,9 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parsePromptPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      handleUserPromptSubmit(carnet, host, payload, {
-        trackTurn: installedPlugin(io.env).endsTurns,
-      });
+      const plugin = installedPlugin(io.env);
+      syncPluginVersion(carnet, payload.session_id, plugin.version);
+      handleUserPromptSubmit(carnet, host, payload, { trackTurn: plugin.endsTurns });
     });
   });
 }
@@ -132,6 +145,8 @@ export function postToolUse(stdinText: string, io: Io): number {
     const payload = host.parseToolPayload(stdinText);
     if (payload.agent_id) return;
     withCarnet(payload, io, (carnet) => {
+      const plugin = installedPlugin(io.env);
+      syncPluginVersion(carnet, payload.session_id, plugin.version);
       const additionalContext = handleToolUse(
         carnet,
         payload,
@@ -139,7 +154,7 @@ export function postToolUse(stdinText: string, io: Io): number {
           RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
           RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
         },
-        { trackTurn: installedPlugin(io.env).endsTurns },
+        { trackTurn: plugin.endsTurns },
       );
       if (!additionalContext) return;
       const hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext };
