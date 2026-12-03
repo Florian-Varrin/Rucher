@@ -109,3 +109,17 @@ binaryTest('the old group commands fail', slow, () => {
     expect(run(...args).status).not.toBe(0);
   }
 });
+
+binaryTest('ws show, path and sync take the workspace as their argument', slow, () => {
+  const env = { ...withoutRucher(process.env), RUCHER_HOME: tempDirectory('home-'), NO_COLOR: '1' };
+  const run = (...args: string[]) =>
+    spawnSync('node', [bin, ...args], { cwd: tempDirectory('outside-'), env, encoding: 'utf8' });
+  run('ws', 'create', 'aa');
+  run('ws', 'create', 'bb');
+  expect(run('ws', 'show', 'bb').stdout).toMatch(/^bb\n/);
+  expect(run('ws', 'path', 'bb').stdout.trimEnd()).toMatch(/\/bb$/);
+  expect(run('ws', 'sync', 'bb').status).toBe(0);
+  const both = run('ws', 'show', 'bb', '--ws', 'aa');
+  expect(both.status).toBe(1);
+  expect(both.stderr).toContain('Two workspaces given: bb and --ws aa');
+});

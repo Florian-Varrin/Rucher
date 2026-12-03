@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -313,4 +314,36 @@ test('ws merge prints its plan, asks in a terminal, refuses without one, then me
   expect(io.output.join('')).toContain('merged shop into store');
   expect(edited).toEqual([join(loadWorkspace('store', env2).definition, 'CLAUDE.md')]);
   expect(workspaceExists('shop', env2)).toBe(false);
+});
+
+test('a merge plan lists each git tree on one line, with its repo and holder', async () => {
+  const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const api = tempDirectory('shop-api-');
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      stdio: 'pipe',
+    });
+  git(api, 'init', '-q', '-b', 'main');
+  writeFileSync(join(api, 'a.txt'), 'one\n');
+  git(api, 'add', 'a.txt');
+  git(api, 'commit', '-q', '-m', 'init');
+  const shop = createWorkspace('shop', { env, repos: [api] });
+  const tree = join(shop.runDirectory, 'worktrees', 'fix');
+  git(api, 'worktree', 'add', '-q', '-b', 'fix', tree);
+  const carnet = openWorkspaceCarnet(shop, { env });
+  carnet.sessions.upsertFromHook({
+    session_id: SESSION,
+    cwd: shop.runDirectory,
+    source: 'startup',
+  });
+  carnet.agents.start(SESSION, { name: 'fix', task: 't', kind: 'implement', worktree: tree });
+  carnet.close();
+  createWorkspace('store', { env });
+  const io = makeIo({ env });
+  expect(await workspaceMerge('shop', 'store', io, { dryRun: true, isAlive: () => false })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('git trees, moved whole:');
+  expect(output).toContain(`(worktree of ${api}, repaired, held by fix)`);
+  expect(output).not.toContain(join(tree, 'a.txt'));
 });

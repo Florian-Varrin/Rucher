@@ -73,8 +73,10 @@ import { terminalKeys } from './terminal-keys.ts';
 import {
   chooseWorkspace,
   forwardWorkspace,
+  namedWorkspace,
   openCliCarnet,
   workspaceArgument,
+  workspaceNameArgument,
 } from './workspace-option.ts';
 import { CliError } from './session.ts';
 
@@ -96,6 +98,20 @@ async function askWorkspace({ args }: { args: { ws?: string | undefined } }): Pr
   } catch (error) {
     fail(io, error);
   }
+}
+
+async function askNamedWorkspace({
+  args,
+}: {
+  args: { name?: string | undefined; ws?: string | undefined };
+}): Promise<void> {
+  let workspace: string | undefined;
+  try {
+    workspace = namedWorkspace(args);
+  } catch (error) {
+    fail(processIo(), error);
+  }
+  await askWorkspace({ args: { ws: workspace } });
 }
 
 const kindArgument = {
@@ -789,10 +805,12 @@ const wsCommand = defineCommand({
         name: 'show',
         description: 'Name, definition, run directory and repos of the workspace',
       },
-      args: { ...workspaceArgument, ...colorArgument },
-      setup: askWorkspace,
+      args: { ...workspaceNameArgument, ...workspaceArgument, ...colorArgument },
+      setup: askNamedWorkspace,
       run({ args }) {
-        process.exitCode = workspaceShow(processIo({ color: args.color }), { workspace: args.ws });
+        process.exitCode = workspaceShow(processIo({ color: args.color }), {
+          workspace: namedWorkspace(args),
+        });
       },
     }),
     add: defineCommand({
@@ -835,10 +853,12 @@ const wsCommand = defineCommand({
         description:
           "Render the workspace's run directory (instruction copies, generated settings)",
       },
-      args: { ...workspaceArgument, ...colorArgument },
-      setup: askWorkspace,
+      args: { ...workspaceNameArgument, ...workspaceArgument, ...colorArgument },
+      setup: askNamedWorkspace,
       run({ args }) {
-        process.exitCode = workspaceSync(processIo({ color: args.color }), { workspace: args.ws });
+        process.exitCode = workspaceSync(processIo({ color: args.color }), {
+          workspace: namedWorkspace(args),
+        });
       },
     }),
     edit: defineCommand({
@@ -847,13 +867,14 @@ const wsCommand = defineCommand({
         description: 'Open the instructions (or workspace.json with --json) in $EDITOR, then sync',
       },
       args: {
+        ...workspaceNameArgument,
         json: { type: 'boolean', default: false, description: 'Edit workspace.json instead' },
         ...workspaceArgument,
       },
-      setup: askWorkspace,
+      setup: askNamedWorkspace,
       async run({ args }) {
         process.exitCode = await workspaceEdit(processIo(), {
-          workspace: args.ws,
+          workspace: namedWorkspace(args),
           json: args.json,
           confirm: askYes,
         });
@@ -866,12 +887,16 @@ const wsCommand = defineCommand({
       },
       args: {
         def: { type: 'boolean', default: false, description: 'The definition folder instead' },
+        ...workspaceNameArgument,
         run: { type: 'boolean', default: false, description: 'The run directory (default)' },
         ...workspaceArgument,
       },
-      setup: askWorkspace,
+      setup: askNamedWorkspace,
       run({ args }) {
-        process.exitCode = workspacePath(processIo(), { workspace: args.ws, definition: args.def });
+        process.exitCode = workspacePath(processIo(), {
+          workspace: namedWorkspace(args),
+          definition: args.def,
+        });
       },
     }),
   },

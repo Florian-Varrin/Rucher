@@ -73,13 +73,19 @@ function rewritePrefix(
   );
 }
 
+const RUN_PATH_COLUMNS = [
+  ['sessions', 'cwd'],
+  ['agents', 'report_path'],
+  ['agents', 'sandbox'],
+  ['agents', 'worktree'],
+  ['events', 'link'],
+] as const;
+
 export function rewriteRunDirectory(db: DatabaseSync, from: string, to: string): number {
-  return [
-    ['sessions', 'cwd'],
-    ['agents', 'report_path'],
-    ['agents', 'sandbox'],
-    ['events', 'link'],
-  ].reduce((total, [table, column]) => total + rewritePrefix(db, table!, column!, from, to), 0);
+  return RUN_PATH_COLUMNS.reduce(
+    (total, [table, column]) => total + rewritePrefix(db, table, column, from, to),
+    0,
+  );
 }
 
 export interface WorkspaceRowCounts {
@@ -133,7 +139,7 @@ export function renameWorkspaceRows(
 export interface MergeRowsInput {
   names: { from: string; into: string };
   runDirectories: { from: string; into: string };
-  // Exact old → new paths for files renamed on collision, applied before the prefix rewrite.
+  // Old → new paths of what was renamed on collision, applied before the run directory rewrite.
   paths: ReadonlyMap<string, string>;
   // A repo of from known under another name in into: from's name → into's name.
   repos: ReadonlyMap<string, string>;
@@ -181,15 +187,7 @@ export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): Mer
       'INSERT OR IGNORE INTO active_days (workspace, day) SELECT ?, day FROM active_days WHERE workspace = ?',
     ).run(into, from);
     db.prepare('DELETE FROM active_days WHERE workspace = ?').run(from);
-    for (const [oldPath, newPath] of input.paths) {
-      for (const [table, column] of [
-        ['agents', 'report_path'],
-        ['agents', 'sandbox'],
-        ['events', 'link'],
-      ]) {
-        db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`).run(newPath, oldPath);
-      }
-    }
+    for (const [oldPath, newPath] of input.paths) rewriteRunDirectory(db, oldPath, newPath);
     rewriteRunDirectory(db, input.runDirectories.from, input.runDirectories.into);
     return { ...counts, firstNumber };
   });

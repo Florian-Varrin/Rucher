@@ -52,6 +52,13 @@ export {
   planWorkspaceMerge,
 } from './workspace/merge.ts';
 export { backupsDirectory } from './workspace/backup.ts';
+export {
+  findGitTrees,
+  type GitTree,
+  type GitTreeHolder,
+  type GitTreeKind,
+  type TreeMove,
+} from './workspace/git-trees.ts';
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';

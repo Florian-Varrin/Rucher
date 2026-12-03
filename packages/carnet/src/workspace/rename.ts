@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { CarnetError } from '../errors.ts';
 import { hostById } from '../hosts/host.ts';
 import { defaultRunDirectory, workspaceDefinition } from '../paths.ts';
@@ -13,6 +13,7 @@ import {
   type WorkspaceRowCounts,
 } from '../workspace-rows.ts';
 import { backupFolder, writeBackup } from './backup.ts';
+import { findGitTrees, moveWithTrees, treeHolders, type TreeMove } from './git-trees.ts';
 import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
   isWorkspaceName,
@@ -39,6 +40,8 @@ export interface RenamePlan {
   from: string;
   to: string;
   moves: FolderMove[];
+  // Git trees inside the run directory, which move with it.
+  trees: TreeMove[];
   rows: WorkspaceRowCounts;
   running: RunningSessionRow[];
 }
@@ -93,10 +96,16 @@ export function planWorkspaceRename(
   if (existsSync(workspace.runDirectory)) {
     moves.push({ what: 'run directory', from: workspace.runDirectory, to: runDirectory });
   }
+  const trees = findGitTrees(workspace.runDirectory).map((tree) => ({
+    ...tree,
+    to: join(runDirectory, relative(workspace.runDirectory, tree.path)),
+    holders: treeHolders(db, tree.path),
+  }));
   return {
     from,
     to,
     moves,
+    trees,
     rows: workspaceRowCounts(db, from),
     running: runningWorkspaceSessions(db, from).filter((row) => options.isAlive(row.hostPid)),
   };
@@ -133,7 +142,10 @@ export function renameWorkspace(
   const undo = new UndoList();
   let paths = 0;
   try {
-    for (const move of plan.moves) moveTracked(undo, move);
+    for (const move of plan.moves) {
+      if (move.what === 'run directory') moveWithTrees(undo, move, plan.trees);
+      else moveTracked(undo, move);
+    }
     rewriteName(workspaceDefinition(to, env), to);
     for (const host of hosts) {
       const relocation = host.relocateProject?.(runDirectories.from, runDirectories.to, env);
