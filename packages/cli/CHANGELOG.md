@@ -1,5 +1,16 @@
 # @rucher/cli
 
+## 0.3.0-beta.2
+
+### Minor Changes
+
+- 7dd0ea8: `rucher ws merge` and `rucher ws rename` move each git worktree or clone of a run directory as one folder, repair a linked worktree with `git worktree repair`, and point its agents at the new path; the plan shows one line per tree and names the agent holding it. `rucher ws show`, `path`, `sync` and `edit` take the workspace as an argument, and refuse a different `--ws`.
+
+### Patch Changes
+
+- Updated dependencies [7dd0ea8]
+  - @rucher/carnet@0.3.0-beta.2
+
 ## 0.3.0-beta.1
 
 ### Minor Changes
