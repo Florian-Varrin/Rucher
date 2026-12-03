@@ -3,7 +3,7 @@ import { expect, test } from 'vite-plus/test';
 import { workspaceChoices, workspaceLines } from '../src/commands/picker.ts';
 import { withoutWorkspaceOption } from '../src/main.ts';
 import { withWorkspace } from '../src/session.ts';
-import { chooseWorkspace, openCliCarnet } from '../src/workspace-option.ts';
+import { chooseWorkspace, namedWorkspace, openCliCarnet } from '../src/workspace-option.ts';
 import { makeIo, tempDirectory } from './helpers.ts';
 
 test('the workspace option and its value never read as positionals of a launch', () => {
@@ -73,4 +73,11 @@ test('nothing is asked with --ws, from a run directory, or without a terminal', 
 test('hints carry the workspace, since the directory no longer picks it', () => {
   expect(withWorkspace('rucher resume x', 'shop')).toBe('rucher resume x --ws shop');
   expect(withWorkspace('rucher resume x', null)).toBe('rucher resume x');
+});
+
+test('a workspace named as an argument and by --ws must agree', () => {
+  expect(namedWorkspace({ name: 'shop' })).toBe('shop');
+  expect(namedWorkspace({ ws: 'shop' })).toBe('shop');
+  expect(namedWorkspace({ name: 'shop', ws: 'shop' })).toBe('shop');
+  expect(() => namedWorkspace({ name: 'shop', ws: 'store' })).toThrow('Two workspaces given');
 });

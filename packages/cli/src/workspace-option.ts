@@ -8,6 +8,7 @@ import {
 } from '@rucher/carnet';
 import { pickWorkspace, type WorkspaceChoice, workspaceChoices } from './commands/picker.ts';
 import type { Io } from './io.ts';
+import { CliError } from './session.ts';
 
 export const workspaceArgument = {
   ws: {
@@ -15,6 +16,23 @@ export const workspaceArgument = {
     description: 'Workspace name (default: from RUCHER_WS or the run directory, else asked)',
   },
 } as const;
+
+export const workspaceNameArgument = {
+  name: { type: 'positional', required: false, description: 'Workspace name, or --ws' },
+} as const;
+
+export function namedWorkspace(args: {
+  name?: string | undefined;
+  ws?: string | undefined;
+}): string | undefined {
+  if (args.name && args.ws && args.name !== args.ws) {
+    throw new CliError(
+      `Two workspaces given: ${args.name} and --ws ${args.ws}`,
+      'pass the name or --ws, not both',
+    );
+  }
+  return args.name || args.ws;
+}
 
 // citty drops a parent's arguments when it runs a named subcommand.
 export function forwardWorkspace({ args }: { args: { ws?: string | undefined } }): void {

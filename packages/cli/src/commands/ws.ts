@@ -21,6 +21,7 @@ import {
   renameWorkspace,
   renderRunDirectory,
   type Session,
+  type TreeMove,
   type Workspace,
   WORKSPACE_FILE,
   workspaceSessionCounts,
@@ -323,6 +324,7 @@ export function workspaceRename(
       const lines = [
         `would rename ${from} to ${to}:`,
         ...moveLines(result),
+        ...treeList(result.trees),
         '  Claude Code project folder and trust entry, when they exist',
         rowLine(result),
         ...(result.running.length
@@ -338,6 +340,7 @@ export function workspaceRename(
     const lines = [
       `renamed ${from} to ${to}`,
       ...moveLines(done),
+      ...treeList(done.trees),
       rowLine(done),
       `  paths rewritten: ${done.paths}`,
       `  trust entry ${done.trustMoved ? 'moved' : 'not found, unchanged'}`,
@@ -368,6 +371,27 @@ function moveList(title: string, moves: { from: string; to: string }[]): string[
   return [`  ${title}:`, ...moves.map((move) => `    ${move.from} → ${move.to}`)];
 }
 
+const TREE_KIND: Record<TreeMove['kind'], string> = {
+  worktree: 'worktree',
+  orphan: 'orphan worktree, no repo registers it, moved as is',
+  clone: 'clone',
+};
+
+function treeList(trees: readonly TreeMove[]): string[] {
+  if (!trees.length) return [];
+  return [
+    '  git trees, moved whole:',
+    ...trees.map((tree) => {
+      const what =
+        tree.kind === 'worktree' ? `worktree of ${tree.repo}, repaired` : TREE_KIND[tree.kind];
+      const held = tree.holders.length
+        ? `, held by ${tree.holders.map((holder) => holder.name).join(', ')}`
+        : '';
+      return `    ${tree.path} → ${tree.to} (${what}${held})`;
+    }),
+  ];
+}
+
 function mergePlanLines(plan: MergePlan): string[] {
   const { sessions, notes, activeDays } = plan.rows;
   return [
@@ -381,6 +405,7 @@ function mergePlanLines(plan: MergePlan): string[] {
     `  Claude Code project folder of ${plan.from} merged into ${plan.into}'s (conversations, memory), trust entry dropped`,
     ...moveList('reports', plan.reports),
     ...moveList('sandboxes', plan.sandboxes),
+    ...treeList(plan.trees),
     ...moveList('other files', plan.files),
     `  then ${plan.from}'s definition and run directory go to the backup folder`,
   ];

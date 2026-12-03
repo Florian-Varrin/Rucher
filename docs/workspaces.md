@@ -17,8 +17,8 @@ rucher ws add ~/code/shop-infra      # add a repo
 rucher ws remove ~/code/shop-infra   # drop a repo
 rucher ws edit                       # the instructions in $EDITOR, then sync (--json for workspace.json)
 rucher ws sync                       # render the run directory from the definition
-rucher ws show                       # name, definition, run directory and repos
-cd "$(rucher ws path --ws shop)"     # the run directory (--def for the definition)
+rucher ws show shop                  # name, definition, run directory and repos
+cd "$(rucher ws path shop)"          # the run directory (--def for the definition)
 rucher ws list                       # the workspaces, with repo and session counts
 rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
 rucher ws merge store shop           # merge store into shop, then remove store
@@ -32,9 +32,9 @@ rucher ws drop store                 # archive its sessions, remove the definiti
 `rucher ws rename <old> <new>` moves, in this order:
 
 1. the definition, with the `name` in `workspace.json`;
-2. the run directory, with the reports and sandboxes inside it;
+2. the run directory, with the reports, sandboxes and git worktrees inside it; each worktree is repaired (`git worktree repair`) so its repo finds it at the new path;
 3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
-4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory.
+4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory, agents' worktrees included.
 
 The trust entry of `~/.claude.json` follows, and the run directory is synced.
 
@@ -52,6 +52,7 @@ The rename is refused while a session of the workspace runs, and when the new na
   - a repo both workspaces hold under different names takes `into`'s name in the notes.
 - **Run directory:**
   - reports and sandboxes move to `into`'s; a name already taken gets a `<from>-` prefix, and a report keeps its kept plan or research under the same prefix;
+  - a git tree (a folder holding `.git`: a worktree, a clone, or an orphan worktree no repo registers) moves whole and keeps its place, with a `<from>-` prefix when taken; a worktree is repaired at its new path, keeps its uncommitted changes, and the agent holding it follows; the plan lists each tree on one line;
   - other hand-written files keep their place, or go under `merged-<from>/` when taken;
   - generated files are rendered again for `into`.
 - **Claude Code:** `from`'s conversations join `into`'s project folder. Its memory files join `into`'s, with a `<from>-` prefix on a taken name, and its `MEMORY.md` lines are appended under `## Ex-workspace <from>`. `from`'s trust entry is dropped.

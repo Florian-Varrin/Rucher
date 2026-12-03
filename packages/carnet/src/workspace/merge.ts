@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { CarnetError } from '../errors.ts';
 import { hostById } from '../hosts/host.ts';
 import { renderRunDirectory } from '../render.ts';
@@ -24,6 +24,7 @@ import {
   type WorkspaceRowCounts,
 } from '../workspace-rows.ts';
 import { backupFolder, writeBackup } from './backup.ts';
+import { findGitTrees, moveWithTrees, treeHolders, type TreeMove } from './git-trees.ts';
 import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
   definitionInstructions,
@@ -58,6 +59,7 @@ export interface MergePlan {
   settingsConflicts: string[];
   reports: FileMove[];
   sandboxes: FileMove[];
+  trees: TreeMove[];
   files: FileMove[];
   instructions: string;
 }
@@ -170,14 +172,30 @@ function generated(path: string): boolean {
   return readFileSync(path, 'utf8').includes(GENERATED_MARKER);
 }
 
+const OWN_FOLDERS = ['reports', 'sandboxes'];
+
+// A git tree keeps its place (where worktrees are looked for), with the from- prefix if taken.
+function treeMoves(db: DatabaseSync, from: Workspace, into: Workspace): TreeMove[] {
+  return findGitTrees(from.runDirectory, OWN_FOLDERS).map((tree) => {
+    const rest = relative(from.runDirectory, tree.path);
+    const target = join(into.runDirectory, rest);
+    return {
+      ...tree,
+      to: existsSync(target) ? join(dirname(target), `${from.name}-${basename(target)}`) : target,
+      holders: treeHolders(db, tree.path),
+    };
+  });
+}
+
 // Hand-written files of the run directory; the generated ones are rendered again for into.
-function fileMoves(from: Workspace, into: Workspace): FileMove[] {
+function fileMoves(from: Workspace, into: Workspace, trees: readonly TreeMove[]): FileMove[] {
   const moves: FileMove[] = [];
+  const treePaths = new Set(trees.map((tree) => tree.path));
   const visit = (folder: string) => {
     for (const name of entries(folder)) {
       const path = join(folder, name);
       const rest = relative(from.runDirectory, path);
-      if (rest === 'reports' || rest === 'sandboxes') continue;
+      if (OWN_FOLDERS.includes(rest) || treePaths.has(path)) continue;
       if (lstatSync(path).isDirectory()) {
         visit(path);
         continue;
@@ -223,6 +241,7 @@ export function planWorkspaceMerge(
   }
   const rows = workspaceRowCounts(db, fromName);
   const firstNumber = nextNoteNumber(db, intoName);
+  const trees = treeMoves(db, from, into);
   const top = db
     .prepare('SELECT COALESCE(MAX(number), 0) AS top FROM notes WHERE workspace = ?')
     .get(fromName) as { top: number };
@@ -238,7 +257,8 @@ export function planWorkspaceMerge(
     settingsConflicts: conflicts(settingsOf(readFile(into)), settingsOf(readFile(from))),
     reports: reportMoves(from, into),
     sandboxes: sandboxMoves(from, into),
-    files: fileMoves(from, into),
+    trees,
+    files: fileMoves(from, into, trees),
     instructions,
   };
 }
@@ -322,12 +342,20 @@ export function mergeWorkspaces(
       projectMoves += relocation.moves.length;
       for (const step of relocation.undo) undo.push(step);
     }
+    for (const tree of plan.trees) {
+      mkdirSync(dirname(tree.to), { recursive: true });
+      moveWithTrees(undo, { from: tree.path, to: tree.to }, [tree]);
+    }
     for (const move of [...plan.reports, ...plan.sandboxes, ...plan.files]) {
       mkdirSync(dirname(move.to), { recursive: true });
       moveTracked(undo, move);
     }
     const renamed = new Map(
-      [...plan.reports, ...plan.sandboxes]
+      [
+        ...plan.reports,
+        ...plan.sandboxes,
+        ...plan.trees.map((tree) => ({ ...tree, from: tree.path })),
+      ]
         .filter(
           (move) => move.to !== join(into.runDirectory, relative(from.runDirectory, move.from)),
         )
