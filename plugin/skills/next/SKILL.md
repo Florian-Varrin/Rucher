@@ -86,7 +86,7 @@ Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "han
 - **Plan agent:** a new agent plans the fix, when it needs choices;
 - **Research agent:** a new agent confirms the cause, when it is not certain.
 
-With send back available, the four options are send back, in main, implement and plan; research goes through free text. For a new agent, propose a short name from the location in the option's description; free text gives another name, or `with <name>` to join an agent chosen earlier in this triage, so several findings share one agent.
+With send back available, the four options are send back, in main, implement and plan; research goes through free text. For a new agent, propose a short name from the location in the option's description, never with a kind word; free text gives another name, or `with <name>` to join an agent chosen earlier in this triage, so several findings share one agent.
 
 `--text` shows every pending finding with its route in one block; the human answers in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`, where `fix` alone takes the recommended route.
 

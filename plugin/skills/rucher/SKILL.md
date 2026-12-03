@@ -55,7 +55,7 @@ Update **before and after** each piece of work, never batched at the end of a tu
 
 An agent works alone, writes its report to a file, updates its status, then waits.
 
-- Pick a short name (what the human will read in the status pane) and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
+- Pick a short name for the task (what the human will read in the status pane), never a kind word like `plan` or `rv`, since an agent keeps its name when promoted (`INVALID_NAME`), and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
 - Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are agent `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, and it is unreliable when several start at once.
 - The prompt states: the agent name, the exact base commit, the kind's contract, where to write the report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action, followed by a one-line final message that carries no results (`<name> done, report written`). Questions and review findings go through `agent_done`, never in the report: Carnet adds them to it. The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
 - Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.

@@ -16,7 +16,7 @@ Arguments: $ARGUMENTS
 
 1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
 2. `review_context(target)` gathers the task, the plan and its answers, the report, the worktree and the base commit.
-3. Pick the name `<target>-rv` (`main-rv` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review` and `target`.
+3. Pick the name `<target>-check` (`main-check` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review` and `target`.
 4. In a later message, launch this plugin's `review` agent with the agent name as `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the `review_context` text, the contract below and the report path `<scratchpad>/<name>.md`. It does not see the conversation: the context is all it knows.
 
 Never launch a review on your own after an implement agent finishes: only the human does.

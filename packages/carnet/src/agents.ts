@@ -24,6 +24,37 @@ export function isAgentKind(value: unknown): value is AgentKind {
   return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
 }
 
+// An agent keeps its name when promoted, so a kind in its name would turn false.
+const KIND_WORDS = new Set([
+  ...AGENT_KINDS,
+  'rs',
+  'pl',
+  'im',
+  'rv',
+  'impl',
+  'implementation',
+  'planning',
+  'analyze',
+  'analysis',
+  'an',
+]);
+
+export function kindWordIn(name: string): string | undefined {
+  return name
+    .toLowerCase()
+    .split(/[-_.\s]+/)
+    .find((segment) => KIND_WORDS.has(segment));
+}
+
+function kindInNameText(name: string, word: string): string {
+  const rest = name
+    .split(/[-_.\s]+/)
+    .filter((segment) => segment.toLowerCase() !== word)
+    .join('-');
+  const example = rest && !kindWordIn(rest) ? rest : 'cache-ttl';
+  return `Agent name "${name}" holds the kind word "${word}", but an agent keeps its name when promoted: name it after its task, like "${example}"`;
+}
+
 const MAIN_TARGET = /^main(?::(.+))?$/;
 
 export function mainTargetRange(target: string): string | null | undefined {
@@ -246,6 +277,8 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
+  const word = kindWordIn(name);
+  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word));
   const kind = input.kind;
   if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
   if (input.worktree && kind !== 'implement') {

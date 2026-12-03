@@ -60,7 +60,7 @@ test('finish picks the next status from the kind', () => {
   carnet.agents.start(SESSION, { name: 'build', task: 'b', kind: 'implement' });
   carnet.agents.update(SESSION, 'build', { status: 'apply' });
   const finish = (kind: AgentKind, hasQuestions: boolean) => {
-    const name = `${kind}-${hasQuestions}`;
+    const name = `${kind.slice(0, 3)}x-${hasQuestions}`;
     const target = kind === 'review' ? 'build' : undefined;
     carnet.agents.start(SESSION, { name, task: name, kind, target });
     return carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions }).status;
@@ -80,13 +80,13 @@ test('an agent records its required kind, only a review takes a target, only an 
   ).toMatchObject({ kind: 'research', promotedFrom: null, target: null });
   expect(
     codeOf(() =>
-      carnet.agents.start(SESSION, { name: 'plan', task: 'plan' } as unknown as StartAgentInput),
+      carnet.agents.start(SESSION, { name: 'design', task: 'plan' } as unknown as StartAgentInput),
     ),
   ).toBe('INVALID_KIND');
   expect(
     codeOf(() =>
       carnet.agents.start(SESSION, {
-        name: 'plan',
+        name: 'design',
         task: 'plan',
         kind: 'plan',
         worktree: '/wt/plan',
@@ -185,4 +185,17 @@ test('leaving running without a note clears the progress note', () => {
   expect(carnet.agents.update(SESSION, 'banner', { status: 'review' }).note).toBeNull();
   carnet.agents.update(SESSION, 'banner', { status: 'review', note: 'read part 2' });
   expect(carnet.agents.update(SESSION, 'banner', { status: 'test' }).note).toBe('read part 2');
+});
+
+test('a name holding a kind word is refused, since an agent keeps its name when promoted', () => {
+  const { carnet } = withSession();
+  const start = (name: string) => () =>
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'plan' });
+  for (const name of ['mc493-plan', 'cache_rv', 'Review-auth', 'impl-guard', 'analyze-x', 'plan']) {
+    expect(codeOf(start(name)), name).toBe('INVALID_NAME');
+  }
+  expect(() => start('mc493-plan')()).toThrow('like "mc493"');
+  for (const name of ['planet-sync', 'reviewer-ui', 'anchor', 'impl2', 'rsvp-form', 'main-check']) {
+    expect(codeOf(start(name)), name).toBeUndefined();
+  }
 });

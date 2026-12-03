@@ -212,10 +212,10 @@ test('agent_start records the kind, refused when omitted, and a review target', 
   await call('agent_start', { name: 'plain', task: 't', kind: 'plan' });
   await call('agent_start', { name: 'built', task: 't', kind: 'implement' });
   carnet.agents.update(SESSION, 'built', { status: 'apply' });
-  await call('agent_start', { name: 'rv', task: 't', kind: 'review', target: 'built' });
+  await call('agent_start', { name: 'audit', task: 't', kind: 'review', target: 'built' });
   expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
   expect(carnet.agents.get(SESSION, 'plain')?.kind).toBe('plan');
-  expect(carnet.agents.get(SESSION, 'rv')?.target).toBe('built');
+  expect(carnet.agents.get(SESSION, 'audit')?.target).toBe('built');
   expect(
     (await call('agent_start', { name: 'r3', task: 't', kind: 'review', target: 'look' })).text,
   ).toContain('INVALID_TARGET');

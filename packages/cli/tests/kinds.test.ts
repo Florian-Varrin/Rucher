@@ -71,6 +71,13 @@ test('every kind has a start command, and next covers every next action', () => 
   expect(report).toContain('`review_brief(name, findings, kind)`');
 });
 
+test('start commands ask for a task name without a kind word, and a review is named <target>-check', () => {
+  for (const kind of ['research', 'plan', 'implement']) {
+    expect(files.get(`commands/start/${kind}/SKILL.md`)).toContain('without a kind word');
+  }
+  expect(files.get('commands/start/review/SKILL.md')).toContain('`<target>-check`');
+});
+
 test('launch descriptions route understanding to research and planned changes to plan', () => {
   const description = (kind: string) =>
     String(frontmatterOf(files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '').description);

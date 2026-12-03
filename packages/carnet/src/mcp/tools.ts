@@ -63,7 +63,9 @@ const agentStart = defineTool({
   description:
     'Main agent only. Register a fork before dispatching it (launch it in a later message). Logs `started`. The result gives the report destination in the workspace, where agent_done copies the report.',
   schema: z.object({
-    name: agentName,
+    name: agentName.describe(
+      'Short name for the task, no paths and no kind word (plan, rv, impl…): it stays when the agent is promoted',
+    ),
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
       .enum(AGENT_KINDS, { error: KIND_REQUIRED })

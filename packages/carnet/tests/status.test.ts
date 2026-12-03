@@ -18,24 +18,24 @@ test('formatClock pads hours and minutes', () => {
 
 test('waiting order is questions, then by next action, unless reordered', () => {
   const { carnet } = withSession();
-  carnet.agents.start(SESSION, { name: 'first-review', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'first-check', task: 't', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'apply-me', task: 't', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'ask', task: 't', kind: 'plan' });
   carnet.agents.start(SESSION, { name: 'runner', task: 't', kind: 'plan' });
-  carnet.agents.finish(SESSION, 'first-review', { reportPath: 'a.md', hasQuestions: false });
+  carnet.agents.finish(SESSION, 'first-check', { reportPath: 'a.md', hasQuestions: false });
   carnet.agents.update(SESSION, 'apply-me', { status: 'apply' });
   carnet.agents.finish(SESSION, 'ask', { reportPath: 'b.md', hasQuestions: true });
 
   const session = carnet.sessions.require(SESSION);
   const view = carnet.status.view(session);
-  expect(view.waiting.map((line) => line.name)).toEqual(['ask', 'first-review', 'apply-me']);
+  expect(view.waiting.map((line) => line.name)).toEqual(['ask', 'first-check', 'apply-me']);
   expect(view.running.map((line) => line.name)).toEqual(['runner']);
 
   carnet.agents.reorderQueue(SESSION, ['apply-me', 'ask']);
   expect(carnet.status.view(session).waiting.map((line) => line.name)).toEqual([
     'apply-me',
     'ask',
-    'first-review',
+    'first-check',
   ]);
 });
 

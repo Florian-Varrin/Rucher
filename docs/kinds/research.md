@@ -15,7 +15,7 @@ Answers one precise question by reading the code, the docs or the web. Changes n
 
 `/rucher:start:research <question> [--cold] [--sandbox <name>]`
 
-1. Pick a short agent name and call `agent_start` with the name, the question as task, and `kind: research`.
+1. Pick a short agent name for the task, without a kind word, and call `agent_start` with the name, the question as task, and `kind: research`.
 2. In a later message, launch it with the agent name as the Agent tool `description` and a prompt that starts with ``You are agent `<name>`.``, followed by the question, the contract below, the base commit when code matters, and the report path `<scratchpad>/<name>.md`.
    - **Default: a fork** (`subagent_type: fork`), which knows the conversation: what was decided and ruled out.
    - **`--cold`:** this plugin's `research` agent, a cheaper model with web tools that does not see the conversation. Use it for questions that stand on their own (library docs, an external API). Its prompt must carry everything it needs.

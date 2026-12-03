@@ -20,7 +20,7 @@ Main
 Waiting on you
   1. ❓ [pl] cache       validate · 2 questions
   2. 👀 [pl] login       validate · plan
-  3. 👀 [rv] webhook-rv  triage · 2 findings (1 blocking) → webhook
+  3. 👀 [rv] webhook-check  triage · 2 findings (1 blocking) → webhook
   4. 👀 [rs] auth        inject
   5. 📥 [im] webhook     apply
 
