@@ -21,7 +21,7 @@ function session(pluginEnv: Record<string, string>) {
   const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
   const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
   const root = workspace.runDirectory;
-  const env = {
+  const env: Record<string, string> = {
     ...home,
     ...pluginEnv,
     RUCHER_SESSION_ID: SESSION,
@@ -80,6 +80,20 @@ test('a lagging plugin is recorded, told at SessionStart and shown in the pane',
     return renderStatusView(carnet, makeIo({ columns: 200 }), { session: SESSION });
   });
   expect(pane.split('\n')[1]).toContain(notice);
+});
+
+test('a reloaded plugin clears the lag line at the next prompt', () => {
+  const { send, read, env } = session({
+    CLAUDE_PLUGIN_ROOT: pluginRoot('0.0.1-beta.1', ['SessionStart', 'Stop']),
+  });
+  send(sessionStart, { source: 'startup' });
+  env.CLAUDE_PLUGIN_ROOT = pluginRoot(CLI_VERSION, ['SessionStart', 'UserPromptSubmit', 'Stop']);
+  send(userPromptSubmit, { prompt: 'work' });
+  const pane = read((carnet) => {
+    expect(carnet.sessions.require(SESSION).pluginVersion).toBe(CLI_VERSION);
+    return renderStatusView(carnet, makeIo({ columns: 200 }), { session: SESSION });
+  });
+  expect(pane).not.toContain('is behind the CLI');
 });
 
 test('a current plugin tracks turns and adds no warning', () => {

@@ -63,7 +63,9 @@ const agentStart = defineTool({
   description:
     'Main agent only. Register a fork before dispatching it (launch it in a later message). Logs `started`. The result gives the report destination in the workspace, where agent_done copies the report.',
   schema: z.object({
-    name: agentName,
+    name: agentName.describe(
+      'Short name for the task, no paths and no kind word (plan, rv, impl…): it stays when the agent is promoted',
+    ),
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
       .enum(AGENT_KINDS, { error: KIND_REQUIRED })
@@ -360,7 +362,7 @@ const reviewContextTool = defineTool({
 const reviewFindings = defineTool({
   name: 'review_findings',
   description:
-    "Main agent only. A review's findings, blocking first, numbered n/total, each pending one with its recommended route (send back, in main, implement, plan, research). Pending ones only by default.",
+    "Main agent only. A review's open findings, blocking first, numbered n/total, in two groups each with its recommended route (send back, in main, implement, plan, research): to decide (no decision yet) and to route (fix chosen, route pending). The last line names the next pass. Open ones only by default.",
   schema: z.object({
     name: agentName,
     all: z.boolean().optional().describe('Also the findings already decided'),
@@ -374,7 +376,7 @@ const reviewFindings = defineTool({
 const reviewDecide = defineTool({
   name: 'review_decide',
   description:
-    "Main agent only. Record the human's decision on findings, one or several at once: sent (back to the implement agent), fixed (in main, or by a new agent: reason '<kind> agent <name>'), ignored (reason required). A finding left for later stays pending. With the last one, logs triaged, closes the review and lists the findings to send to the target.",
+    "Main agent only. Record the human's decision on findings, one or several at once: fix (chosen, route decided in a second pass), then sent (back to the implement agent) or fixed (in main, or by a new agent: reason '<kind> agent <name>'); ignored (reason required) at either pass. A finding left for later stays to decide. Once nothing is left to decide or route, logs triaged, closes the review and lists the findings to send to the target.",
   schema: z.object({
     name: agentName,
     decisions: z

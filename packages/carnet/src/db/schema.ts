@@ -435,6 +435,29 @@ CREATE INDEX agents_session_status ON agents(session, status);
 ALTER TABLE agents ADD COLUMN status_since TEXT;
 UPDATE agents SET status_since = updated_at;
 `,
+  `
+-- 'fix': the human chose to fix the finding, its route comes in a second pass.
+CREATE TABLE review_findings_new (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  severity TEXT NOT NULL CHECK (severity IN ('blocking', 'to_fix', 'suggestion')),
+  location TEXT,
+  text TEXT NOT NULL,
+  fix TEXT,
+  decision TEXT CHECK (decision IN ('fix', 'sent', 'fixed', 'ignored')),
+  reason TEXT,
+  decided_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+INSERT INTO review_findings_new (session, agent, n, severity, location, text, fix, decision,
+  reason, decided_at)
+SELECT session, agent, n, severity, location, text, fix, decision, reason, decided_at
+FROM review_findings;
+DROP TABLE review_findings;
+ALTER TABLE review_findings_new RENAME TO review_findings;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

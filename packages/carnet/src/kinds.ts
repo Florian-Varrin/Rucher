@@ -13,7 +13,9 @@ import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
   type DecisionInput,
   type FindingInput,
+  type Finding,
   formatFinding,
+  isOpen,
   recommendedRoute,
   renderFindings,
   SPAWN_KINDS,
@@ -298,9 +300,11 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       .map((severity) => [severity, pending.filter((f) => f.severity === severity).length] as const)
       .filter(([, count]) => count > 0)
       .map(([severity, count]) => `${count} ${severity.replace('_', ' ')}`);
+    const toRoute = pending.filter((finding) => finding.decision === 'fix').length;
+    const routing = toRoute > 0 ? ` · ${toRoute} to route` : '';
     lines.push(
       ...block('Verdict', firstLines(section('verdict'), 1)),
-      `Findings: ${bySeverity.length > 0 ? bySeverity.join(', ') : 'none pending'}`,
+      `Findings: ${bySeverity.length > 0 ? bySeverity.join(', ') + routing : 'none pending'}`,
       ...block('Not verified', firstLines(section('not verified'), 3)),
     );
   }
@@ -410,19 +414,37 @@ export function findingsText(
   const findings = carnet.findings.list(session, name, pendingOnly);
   const all = carnet.findings.list(session, name);
   if (!findings.length) return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
-  const pending = all.filter((finding) => finding.decision === null).length;
+  const toDecide = all.filter((finding) => finding.decision === null).length;
+  const toRoute = all.filter((finding) => finding.decision === 'fix').length;
   const target = agent.target ? ` · target ${agent.target}` : '';
-  const header = `${name}: ${pending} of ${all.length} pending${target}`;
+  const header = `${name}: ${toDecide} to decide, ${toRoute} to route of ${all.length}${target}`;
   const sendable = canSendBack(carnet, session, agent.target);
-  return [
-    header,
-    ...findings.map((finding) => {
-      const after = finding.decision
+  const line = (finding: Finding) => {
+    const after =
+      finding.decision && finding.decision !== 'fix'
         ? ` → ${finding.decision}${finding.reason ? ` (${finding.reason})` : ''}`
         : ` · route: ${recommendedRoute(finding.severity, sendable)}`;
-      return `${formatFinding(finding)}${after}`;
-    }),
-  ].join('\n');
+    return `${formatFinding(finding)}${after}`;
+  };
+  const group = (title: string, items: Finding[]) =>
+    items.length ? [`${title}:`, ...items.map(line)] : [];
+  const lines = [
+    header,
+    ...group(
+      'To decide',
+      findings.filter((finding) => finding.decision === null),
+    ),
+    ...group(
+      'To route',
+      findings.filter((finding) => finding.decision === 'fix'),
+    ),
+    ...group(
+      'Decided',
+      findings.filter((finding) => !isOpen(finding)),
+    ),
+  ];
+  if (toDecide + toRoute > 0) lines.push(`next: ${toDecide > 0 ? 'decide' : 'route'}`);
+  return lines.join('\n');
 }
 
 function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -493,8 +515,11 @@ export function decideText(
     );
   }
   const findings = carnet.findings.decide(session, name, decisions);
-  const pending = findings.filter((finding) => finding.decision === null).length;
-  if (pending) return `decided ${decisions.length} · ${pending} of ${findings.length} pending`;
+  const toDecide = findings.filter((finding) => finding.decision === null).length;
+  const toRoute = findings.filter((finding) => finding.decision === 'fix').length;
+  if (toDecide + toRoute > 0) {
+    return `decided ${decisions.length} · ${toDecide} to decide, ${toRoute} to route of ${findings.length}`;
+  }
   const count = (decision: string) =>
     findings.filter((finding) => finding.decision === decision).length;
   const note = `${count('sent')} sent, ${count('fixed')} fixed, ${count('ignored')} ignored`;
