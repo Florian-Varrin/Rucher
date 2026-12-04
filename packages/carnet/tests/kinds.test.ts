@@ -353,10 +353,12 @@ test('review findings: blocking first, triage closes the review and lists what t
   );
   expect((await call('review_findings', { name: 'hook-check' })).text).toBe(
     [
-      'hook-check: 3 of 3 pending · target hook',
+      'hook-check: 3 to decide, 0 to route of 3 · target hook',
+      'To decide:',
       '1/3 [blocking] route.ts:12 — no auth (fix: check token) · route: send back',
       '2/3 [to_fix] route.ts:30 — leak · route: send back',
       '3/3 [suggestion] — rename x · route: send back',
+      'next: decide',
     ].join('\n'),
   );
   expect(
@@ -372,18 +374,40 @@ test('review findings: blocking first, triage closes the review and lists what t
       await call('review_decide', {
         name: 'hook-check',
         decisions: [
-          { n: 1, decision: 'sent' },
+          { n: 1, decision: 'fix' },
           { n: 3, decision: 'ignored', reason: 'naming is fine' },
         ],
       })
     ).text,
-  ).toBe('decided 2 · 1 of 3 pending');
+  ).toBe('decided 2 · 1 to decide, 1 to route of 3');
   expect((await call('review_findings', { name: 'hook-check' })).text).toBe(
-    'hook-check: 1 of 3 pending · target hook\n2/3 [to_fix] route.ts:30 — leak · route: send back',
+    [
+      'hook-check: 1 to decide, 1 to route of 3 · target hook',
+      'To decide:',
+      '2/3 [to_fix] route.ts:30 — leak · route: send back',
+      'To route:',
+      '1/3 [blocking] route.ts:12 — no auth (fix: check token) · route: send back',
+      'next: decide',
+    ].join('\n'),
   );
   expect(
-    (await call('review_decide', { name: 'hook-check', decisions: [{ n: 2, decision: 'sent' }] }))
+    (await call('review_decide', { name: 'hook-check', decisions: [{ n: 2, decision: 'fix' }] }))
       .text,
+  ).toBe('decided 1 · 0 to decide, 2 to route of 3');
+  expect((await call('review_findings', { name: 'hook-check' })).text).toMatch(/next: route$/);
+  expect((await call('agent_report', { name: 'hook-check' })).text).toContain(
+    'Findings: 1 blocking, 1 to fix · 2 to route',
+  );
+  expect(
+    (
+      await call('review_decide', {
+        name: 'hook-check',
+        decisions: [
+          { n: 1, decision: 'sent' },
+          { n: 2, decision: 'sent' },
+        ],
+      })
+    ).text,
   ).toBe(
     [
       'hook-check triaged: 2 sent, 0 fixed, 1 ignored, closed',
@@ -420,6 +444,28 @@ test('findings belong to review agents, and a review of main cannot send finding
   expect(
     (await call('review_decide', { name: 'mrv', decisions: [{ n: 1, decision: 'fixed' }] })).text,
   ).toBe('mrv triaged: 0 sent, 1 fixed, 0 ignored, closed');
+});
+
+test('a finding chosen for a fix can still be ignored when routed, with its reason', async () => {
+  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main' });
+  await call('agent_done', {
+    name: 'mrv',
+    report_path: report('mrv', '# m'),
+    findings: [{ severity: 'to_fix', text: 'x' }],
+  });
+  await call('review_decide', { name: 'mrv', decisions: [{ n: 1, decision: 'fix' }] });
+  expect(carnet.agents.get(SESSION, 'mrv')?.status).toBe('review');
+  expect(
+    (await call('review_decide', { name: 'mrv', decisions: [{ n: 1, decision: 'ignored' }] })).text,
+  ).toContain('REASON_REQUIRED');
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        decisions: [{ n: 1, decision: 'ignored', reason: 'not worth it' }],
+      })
+    ).text,
+  ).toBe('mrv triaged: 0 sent, 0 fixed, 1 ignored, closed');
 });
 
 test('agent_list filters by kind and shows the next action once the agent waits', async () => {
@@ -670,10 +716,12 @@ test('once the work is applied, findings are routed to the main agent or a new a
   });
   expect((await call('review_findings', { name: 'mrv' })).text).toBe(
     [
-      'mrv: 3 of 3 pending · target main:a..b',
+      'mrv: 3 to decide, 0 to route of 3 · target main:a..b',
+      'To decide:',
       '1/3 [blocking] guard.ts:21 — text match (fix: parse) · route: implement',
       '2/3 [to_fix] guard.ts:68 — one dir · route: implement',
       '3/3 [suggestion] a.ts:1 — rename · route: in main',
+      'next: decide',
     ].join('\n'),
   );
   await call('review_decide', {

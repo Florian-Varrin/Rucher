@@ -4,7 +4,7 @@ import { CarnetError } from './errors.ts';
 export const FINDING_SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
 export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
 
-export const FINDING_DECISIONS = ['sent', 'fixed', 'ignored'] as const;
+export const FINDING_DECISIONS = ['fix', 'sent', 'fixed', 'ignored'] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
 export const FINDING_ROUTES = ['send back', 'in main', 'implement', 'plan', 'research'] as const;
@@ -54,6 +54,10 @@ interface FindingRow {
   reason: string | null;
 }
 
+export function isOpen(finding: { decision: FindingDecision | null }): boolean {
+  return finding.decision === null || finding.decision === 'fix';
+}
+
 export function listFindings(
   ctx: Ctx,
   session: string,
@@ -64,9 +68,7 @@ export function listFindings(
     .prepare('SELECT * FROM review_findings WHERE session = ? AND agent = ? ORDER BY n')
     .all(session, agent) as unknown as FindingRow[];
   const total = rows.length;
-  return rows
-    .filter((row) => !pendingOnly || row.decision === null)
-    .map((row) => ({ ...row, total }));
+  return rows.filter((row) => !pendingOnly || isOpen(row)).map((row) => ({ ...row, total }));
 }
 
 // Numbered blocking first, so the order findings are handled in is their numbering.

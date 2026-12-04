@@ -47,7 +47,7 @@ Notes
 - **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
 - **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: notes first, then running, then waiting, each cut to `… N more`.
 
-Each agent line shows its kind as a tag (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review), dimmed in a terminal, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the pending findings and the target for a review, `inject` for a research, `apply` for an implement, then `test`. See [agents.md](agents.md) for what each action does.
+Each agent line shows its kind as a tag (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review), dimmed in a terminal, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the open findings (to decide or to route) and the target for a review, `inject` for a research, `apply` for an implement, then `test`. See [agents.md](agents.md) for what each action does.
 
 On a narrow terminal only the workspace is cut on the clock line, never the clock or the name; a note line keeps its `similar to #N` warning and cuts its text.
 
