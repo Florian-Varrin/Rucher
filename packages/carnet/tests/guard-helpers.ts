@@ -12,6 +12,7 @@ export interface GuardInput {
   worktree?: string | null | undefined;
   sandbox?: string | null | undefined;
   scratchRoots: string[];
+  unpaired?: boolean | undefined;
 }
 
 export function guardToolCall(input: GuardInput): string | undefined {

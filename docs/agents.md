@@ -55,12 +55,14 @@ Each agent writes its report in its scratchpad, and `agent_done` copies it to `<
 
 A `PreToolUse` hook enforces each kind's limits on an agent's own tool calls:
 
-| Kind                             | Edit, Write, NotebookEdit                                                  | Bash                                                                         |
-| -------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| research, plan, review           | only under Claude Code's per-user temporary folder, where scratchpads live | refused on `git commit`, `git push` and `git stash`                          |
-| research, plan with a sandbox    | also in its sandbox                                                        | `git commit` and `git stash` pass in the sandbox only; `git push` is refused |
-| implement                        | only in its worktree and the temporary folder                              | refused on `git commit`, `git push` and `git stash`                          |
-| the main agent, an unknown agent | untouched                                                                  | untouched                                                                    |
+| Kind                             | Edit, Write, NotebookEdit                                                                        | Bash                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| research, plan, review           | only under Claude Code's per-user temporary folder, where scratchpads live                       | refused on `git commit`, `git push` and `git stash`                          |
+| research, plan with a sandbox    | also in its sandbox                                                                              | `git commit` and `git stash` pass in the sandbox only; `git push` is refused |
+| implement                        | only in its worktree and the temporary folder; a cold one with no row, only the temporary folder | refused on `git commit`, `git push` and `git stash`                          |
+| the main agent, an unknown agent | untouched                                                                                        | untouched                                                                    |
+
+An implement agent that has a row and no worktree writes in the main repo. A cold implement with no Carnet row may write only in the temporary folder. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied Edit, Write, NotebookEdit and Bash. Another agent type is untouched. If that also left the session unrecorded, the main agent's `EnterPlanMode` and built-in `Plan` launch are denied. A cold type (`rucher:<kind>`) is still judged as that kind.
 
 The guard checks only what it can check exactly: file paths and git publishing. It reads the Bash command just enough to find real `git` calls and the folder each one runs in, after its `cd`, `-C`, `--git-dir` or `GIT_DIR`, and one level into `bash -c`, `eval` and `xargs`. Text in quotes, comments and heredocs is not a call, and `git stash list` and `show` pass. A sandboxed commit whose folder can't be known, like after `cd -` or `cd $DIR`, is refused. Any other shell write is the contract's job: the agent's prompt forbids it, since no pattern catches every way a command can write.
 

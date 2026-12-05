@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -19,8 +27,12 @@ const notAlive = () => false;
 const FROM_SESSION = '11111111-1111-4111-8111-111111111111';
 const INTO_SESSION = '22222222-2222-4222-8222-222222222222';
 
-function homes() {
+function homes(linked = false) {
   const root = tempDirectory('ws-merge-');
+  if (linked) {
+    mkdirSync(join(root, 'real'));
+    symlinkSync(join(root, 'real'), join(root, 'rucher'));
+  }
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: join(root, 'rucher'),
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
@@ -66,8 +78,8 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
   return workspace;
 }
 
-function setup() {
-  const { root, env } = homes();
+function setup(linked = false) {
+  const { root, env } = homes(linked);
   const api = join(root, 'shop-api');
   const web = join(root, 'shop-web');
   mkdirSync(api);
@@ -175,6 +187,18 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
   });
   expect(existsSync(join(result.backup, 'carnet.db'))).toBe(true);
   expect(existsSync(join(result.backup, 'definition', 'workspace.json'))).toBe(true);
+});
+
+test('a merge follows a renamed report stored under its real path when the data directory is a symlink', () => {
+  const { env, carnet, shop, store } = setup(true);
+  const report = join(shop.runDirectory, 'reports', 'cache.md');
+  carnet.db
+    .prepare(`UPDATE reference_docs SET path = ? WHERE session = '${FROM_SESSION}'`)
+    .run(realpathSync(report));
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  expect(rows(carnet, `SELECT path FROM reference_docs WHERE session = '${FROM_SESSION}'`)).toEqual(
+    [{ path: join(store.runDirectory, 'reports', 'shop-cache.md') }],
+  );
 });
 
 test('the plan names the renumbering and every renamed file, and writes nothing', () => {

@@ -18,6 +18,7 @@ import {
   mainLaunchVerdict,
   openCarnet,
   openResolvedCarnet,
+  type WorkspaceResolution,
   scratchRoots,
   SUBAGENT_RULES,
   subagentVerdict,
@@ -43,7 +44,7 @@ function runHook(io: Io, run: () => void): number {
 function withCarnet(
   payload: { cwd?: string | undefined; session_id?: string | undefined },
   io: Io,
-  use: (carnet: ReturnType<typeof openCarnet>) => void,
+  use: (carnet: ReturnType<typeof openCarnet>, resolution: WorkspaceResolution) => void,
   { guard = false }: { guard?: boolean } = {},
 ): void {
   const { carnet, resolution } = openResolvedCarnet({
@@ -55,11 +56,11 @@ function withCarnet(
   try {
     // The plugin's hooks run in every Claude Code session: only workspace sessions are Rucher's,
     // including known ones whose workspace definition is gone. The guard also runs when a named
-    // workspace can't be read, so a broken file never lets an agent's writes through.
+    // workspace can't be read, so a broken file never lets an agent's writes or a plan launch through.
     const known = payload.session_id ? carnet.sessions.get(payload.session_id) : undefined;
     const named = resolution.origin === 'option' || resolution.origin === 'env';
     if (!carnet.workspace && !known && !(guard && named)) return;
-    use(carnet);
+    use(carnet, resolution);
     if (payload.session_id) refreshStatusLine(carnet, payload.session_id, io.env);
   } finally {
     carnet.close();
@@ -226,17 +227,25 @@ export function preToolUse(stdinText: string, io: Io): number {
     withCarnet(
       payload,
       io,
-      (carnet) => {
+      (carnet, resolution) => {
         if (!guarded && !launch) {
           handleToolStart(carnet, payload);
           return;
         }
+        const namedUnreadable =
+          !carnet.workspace && (resolution.origin === 'option' || resolution.origin === 'env');
         const verdict = guarded
-          ? subagentVerdict(carnet, payload, scratchRoots(io.env), subagentToolNames(payload))
-          : mainLaunchVerdict(carnet, payload);
+          ? subagentVerdict(
+              carnet,
+              payload,
+              scratchRoots(io.env),
+              subagentToolNames(payload),
+              namedUnreadable,
+            )
+          : mainLaunchVerdict(carnet, payload, namedUnreadable);
         if (!verdict.allow) denyToolCall(io, verdict.reason);
       },
-      { guard: guarded },
+      { guard: guarded || launch },
     );
   });
 }

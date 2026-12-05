@@ -1,9 +1,9 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { handleSessionStart, MEMORY_DB, migrate, schemaVersion } from '../src/index.ts';
-import { SESSION, withSession } from './helpers.ts';
+import { SESSION, tempDirectory, withSession } from './helpers.ts';
 
 const OTHER = '7b1e0c3a-0000-4000-8000-000000000009';
 
@@ -32,6 +32,16 @@ test('v19 adds reference_docs, one active session document per path', () => {
       "INSERT INTO reference_docs (session, scope, path, added_at) VALUES ('s1', 'session', '/a.md', 'a')",
     ),
   ).toThrow('UNIQUE');
+});
+
+test('a document added through a symlinked path and its real path is one row', () => {
+  const { carnet } = withSession();
+  const outside = tempDirectory();
+  const real = doc(outside, 'spec.md', '# Spec\n');
+  symlinkSync(join(outside, 'docs'), join(outside, 'linked'));
+  const first = carnet.references.add(SESSION, join(outside, 'linked', 'spec.md'));
+  expect(carnet.references.add(SESSION, real).id).toBe(first.id);
+  expect(first.path).toBe(realpathSync(real));
 });
 
 test('a reference title stops at the first heading', () => {

@@ -58,7 +58,10 @@ test('worktree access writes its worktree and never commits, even with a sandbox
   expect(ruleOf('worktree', write('/wt/a/src/x.ts'), ctx)).toBe('allow');
   expect(ruleOf('worktree', write(report), ctx)).toBe('allow');
   expect(ruleOf('worktree', write('/repo/x.ts'), ctx)).toBe('write-outside-worktree');
+  expect(ruleOf('worktree', write(report))).toBe('allow');
   expect(ruleOf('worktree', write('/repo/x.ts'))).toBe('allow');
+  expect(ruleOf('worktree', write(report), { unpaired: true })).toBe('allow');
+  expect(ruleOf('worktree', write('/repo/x.ts'), { unpaired: true })).toBe('write-read-only');
   expect(ruleOf('worktree', bash('git stash', '/sandboxes/a'), ctx)).toBe('git-publish');
 });
 

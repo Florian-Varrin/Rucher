@@ -198,6 +198,8 @@ export interface InjectInput {
   full?: boolean | undefined;
   section?: string | undefined;
   echo?: boolean | undefined;
+  // False when the caller named a session to read: return the section and leave the agent open.
+  close?: boolean | undefined;
 }
 
 export function injectReport(
@@ -228,7 +230,7 @@ export function injectReport(
   const lineCount = text.split('\n').length;
   const note = `${input.full ? 'full report' : planOutline ? 'plan outline' : names[0]}, ${lineCount} lines`;
   let removed = false;
-  if (agent.kind === 'research' && agent.status !== 'closed') {
+  if (input.close !== false && agent.kind === 'research' && agent.status !== 'closed') {
     removed = carnet.agents.close(session, name, {
       type: 'injected',
       note,

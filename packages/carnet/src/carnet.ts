@@ -241,7 +241,7 @@ export class Carnet {
     byId: (id: number) => getAgentById(this.ctx, id),
     kindHistory: (id: number) => kindHistory(this.ctx, id),
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
-      resolveAttachments(this.ctx, session, inputs),
+      resolveAttachments(this.ctx, session, inputs, this.workspace?.runDirectory),
     // A doc attachment adds a reference row before the start's own checks, which may still fail.
     startWith: (
       session: string,
@@ -252,7 +252,7 @@ export class Carnet {
       try {
         const agent = this.agents.start(session, {
           ...input,
-          attachments: attachments && resolveAttachments(this.ctx, session, attachments),
+          attachments: attachments && this.agents.resolveAttachments(session, attachments),
         });
         this.ctx.db.exec('COMMIT');
         return agent;
@@ -402,6 +402,7 @@ export class Carnet {
         path,
         scope: agent ? 'agent' : 'session',
         cwd: options.cwd,
+        runDirectory: this.workspace?.runDirectory,
       });
       if (agent) addAttachments(this.ctx, agent.id, [{ type: 'ref', id: reference.id }]);
       return reference;
@@ -416,7 +417,8 @@ export class Carnet {
       );
       return listReferences(this.ctx, session, { ids, all: options.all });
     },
-    remove: (session: string, idOrPath: string) => removeReference(this.ctx, session, idOrPath),
+    remove: (session: string, idOrPath: string) =>
+      removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory),
   };
 
   // The first read of a brief is logged once, with what it held.
