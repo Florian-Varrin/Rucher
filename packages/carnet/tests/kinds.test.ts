@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import { type Carnet, reportDocument } from '../src/index.ts';
+import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
+import { KIND_CONTRACTS } from '../src/prompt/kind-contracts.ts';
+import { NEXT_STEPS } from '../src/prompt/next-actions.ts';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -35,6 +37,9 @@ beforeEach(async () => {
   client = new Client({ name: 'test', version: '0.0.0' });
   await client.connect(clientTransport);
 });
+
+// Next steps come from the kind documents; the summary tests check what comes before them.
+const withoutNext = (text: string) => text.split('\n\nNext:\n')[0] ?? text;
 
 function report(name: string, body: string): string {
   const path = join(root, `${name}-scratch.md`);
@@ -185,6 +190,38 @@ test('inject gives the plan of a plan agent and leaves it open', async () => {
   expect(carnet.agents.get(SESSION, 'design')?.status).toBe('review');
 });
 
+test('a plan inject is an outline of steps and files; full gives the whole plan', async () => {
+  await call('agent_start', { name: 'ring', task: 't', kind: 'plan' });
+  const plan = [
+    '## Plan',
+    '',
+    '### 1. Hash ring',
+    '',
+    'Edit `packages/carnet/src/ring.ts` and its test `tests/ring.test.ts`.',
+    '',
+    '### 2. Docs',
+    '',
+    'Update `docs/ring.md`, then `packages/carnet/src/ring.ts` again.',
+  ].join('\n');
+  await call('agent_done', { name: 'ring', report_path: report('ring', plan) });
+  expect((await call('agent_inject', { name: 'ring' })).text).toBe(
+    [
+      'ring injected (3 lines)',
+      '1. Hash ring',
+      '2. Docs',
+      'Files: packages/carnet/src/ring.ts, tests/ring.test.ts, docs/ring.md',
+    ].join('\n'),
+  );
+  expect((await call('agent_inject', { name: 'ring', full: true })).text).toContain(
+    'Edit `packages/carnet/src/ring.ts`',
+  );
+  const notes = carnet.events
+    .read(SESSION)
+    .filter((event) => event.type === 'injected')
+    .map((event) => event.note);
+  expect(notes[0]).toBe('plan outline, 3 lines');
+});
+
 test('promote turns a plan into implement, keeps its plan, and refuses other kinds', async () => {
   await call('agent_start', { name: 'sso', task: 't', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
@@ -195,6 +232,7 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
       `plan kept: ${kept('sso', 'plan')}`,
       `worktree: ${worktree}`,
       'base: abc',
+      'message: You are now an implement agent: read your contract with agent_brief.',
     ].join('\n'),
   );
   expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({
@@ -235,7 +273,11 @@ test('promote turns a research into plan, keeps its report, then into implement'
     report_path: report('cache', '## For the main\n\nfound it'),
   });
   expect((await call('agent_promote', { name: 'cache', kind: 'plan' })).text).toBe(
-    ['⏳ cache promoted to plan', `research kept: ${kept('cache', 'research')}`].join('\n'),
+    [
+      '⏳ cache promoted to plan',
+      `research kept: ${kept('cache', 'research')}`,
+      'message: You are now a plan agent: read your contract with agent_brief.',
+    ].join('\n'),
   );
   expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
     kind: 'plan',
@@ -264,7 +306,13 @@ test('promote turns a research straight into implement', async () => {
   await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
   expect(
     (await call('agent_promote', { name: 'fix', kind: 'implement', worktree: '/wt/fix' })).text,
-  ).toBe(['⏳ fix promoted to implement', 'worktree: /wt/fix'].join('\n'));
+  ).toBe(
+    [
+      '⏳ fix promoted to implement',
+      'worktree: /wt/fix',
+      'message: You are now an implement agent: read your contract with agent_brief.',
+    ].join('\n'),
+  );
   expect(carnet.agents.get(SESSION, 'fix')).toMatchObject({
     kind: 'implement',
     promotedFrom: 'research',
@@ -553,7 +601,7 @@ test('agent_report summarises a research and inject echo false only confirms', a
   const body =
     '# auth\n\n## For the main\n\nTokens live 1 h.\n\n## Findings\n\nlong\n\n## Gaps\n\nNo load test.';
   await call('agent_done', { name: 'auth', report_path: report('auth', body) });
-  expect((await call('agent_report', { name: 'auth' })).text).toBe(
+  expect(withoutNext((await call('agent_report', { name: 'auth' })).text)).toBe(
     [
       'auth [rs] 👀 → inject',
       'For the main:',
@@ -601,7 +649,7 @@ test('agent_report gives a plan its understanding, plan steps and open questions
     ),
     questions: QUESTIONS,
   });
-  expect((await call('agent_report', { name: 'design' })).text).toBe(
+  expect(withoutNext((await call('agent_report', { name: 'design' })).text)).toBe(
     [
       'design [pl] ❓ → validate',
       'Understanding:',
@@ -624,7 +672,7 @@ test('agent_report shows a plan without a plan its whole understanding', async (
       '## Understanding\n\nNo change asked.\n\nThe cache expires after 60 s.\n\n## Plan\n\nnone: no change asked\n\n## Learnings\n\nnone',
     ),
   });
-  expect((await call('agent_report', { name: 'how' })).text).toBe(
+  expect(withoutNext((await call('agent_report', { name: 'how' })).text)).toBe(
     [
       'how [pl] 👀 → validate',
       'Understanding:',
@@ -647,7 +695,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
       `## Done\n\n${done}\n\n## Deviations\n\nNone.\n\n## Risks\n\nLow.\n\n## Commit message\n\n\`\`\`\nAdd the hook\n\`\`\`\n`,
     ),
   });
-  const summary = (await call('agent_report', { name: 'hook' })).text.split('\n');
+  const summary = withoutNext((await call('agent_report', { name: 'hook' })).text).split('\n');
   expect(summary[0]).toBe('hook [im] 📥 → apply');
   expect(summary.filter((line) => line.startsWith('- file'))).toHaveLength(8);
   expect(summary).not.toContain('  - detail');
@@ -674,7 +722,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
       { severity: 'suggestion', text: 'c' },
     ],
   });
-  expect((await call('agent_report', { name: 'hook-check' })).text).toBe(
+  expect(withoutNext((await call('agent_report', { name: 'hook-check' })).text)).toBe(
     [
       'hook-check [rv] 👀 → triage',
       'Verdict:',
@@ -722,7 +770,7 @@ test('agent_report falls back to the top of a report without contract sections',
   await call('agent_start', { name: 'odd', task: 't', kind: 'research' });
   expect((await call('agent_report', { name: 'odd' })).text).toContain('REPORT_MISSING');
   await call('agent_done', { name: 'odd', report_path: report('odd', '# odd\n\nfree text\n') });
-  expect((await call('agent_report', { name: 'odd' })).text).toBe(
+  expect(withoutNext((await call('agent_report', { name: 'odd' })).text)).toBe(
     ['odd [rs] 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
   );
 });
@@ -1004,6 +1052,10 @@ test('a spawned finding records its planned agent and links to it at start', asy
       '',
       'fix',
       '',
+      '## Contract',
+      '',
+      KIND_CONTRACTS.implement,
+      '',
       '## Findings 1 of mrv',
       `file: ${destination('mrv')}`,
       '',
@@ -1052,4 +1104,46 @@ test("the reviewer's route wins, send back only while the target takes it", asyn
       })
     ).isError,
   ).toBe(true);
+});
+
+test('agent_report ends with the next steps of the agent state only', async () => {
+  const nextOf = async (name: string) =>
+    (await call('agent_report', { name })).text.split('\n\nNext:\n')[1];
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  await call('agent_done', { name: 'auth', report_path: report('auth', '## For the main\n\nx') });
+  expect(await nextOf('auth')).toBe(NEXT_STEPS.research?.inject);
+
+  await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
+  await call('agent_done', {
+    name: 'design',
+    report_path: report('design', '## Plan\n\n1. a'),
+    questions: QUESTIONS,
+  });
+  expect(await nextOf('design')).toBe(
+    `${NEXT_STEPS.plan?.questions}\n\n${NEXT_STEPS.plan?.validate}`,
+  );
+
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
+  await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\n- x') });
+  expect(await nextOf('hook')).toBe(NEXT_STEPS.implement?.apply);
+  await call('agent_step', { name: 'hook', step: 'applied' });
+  expect(await nextOf('hook')).toBe(NEXT_STEPS.implement?.commit);
+  await call('agent_step', { name: 'hook', step: 'committed', commit: 'abc' });
+  expect(await nextOf('hook')).toBeUndefined();
+});
+
+test('a fork reads its contract in its brief and at start; a cold agent has it in its definition', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'implement' });
+  await call('agent_start', {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'm',
+  });
+  expect(carnet.brief(SESSION, 'fix').contract).toBe(KIND_CONTRACTS.implement);
+  expect(carnet.brief(SESSION, 'look').contract).toBeUndefined();
+  const start = forkStartContext({ name: 'fix', kind: 'implement' }) ?? '';
+  expect(start).toMatch(/^You are agent `fix`, an implement agent\. Your contract:/);
+  expect(start).toContain(KIND_CONTRACTS.implement ?? 'missing');
 });

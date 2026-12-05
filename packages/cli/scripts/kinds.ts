@@ -1,10 +1,12 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
+export const CARNET_PROMPT_DIRECTORY = `${repositoryRoot}packages/carnet/src/prompt`;
 
 export const KIND_NAMES = ['research', 'plan', 'implement', 'review'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
@@ -17,6 +19,7 @@ export interface KindDoc {
   contract: string;
   action: string;
   nextAction: string;
+  nextSteps: Record<string, string>;
 }
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
@@ -90,7 +93,22 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     contract,
     action: actionTitle.slice('Next action: '.length),
     nextAction: parts.get(actionTitle) ?? '',
+    nextSteps: nextStepParts(kind, parts.get(actionTitle) ?? ''),
   };
+}
+
+const NEXT_MARKER = /^<!-- next:(\w+) -->$/m;
+
+// The text before the first marker is for human readers; Carnet returns only the marked parts.
+function nextStepParts(kind: KindName, nextAction: string): Record<string, string> {
+  const pieces = nextAction.split(NEXT_MARKER);
+  if (pieces.length < 3)
+    throw new Error(`docs/kinds/${kind}.md has no <!-- next:<state> --> marker`);
+  const steps: Record<string, string> = {};
+  for (let index = 1; index < pieces.length; index += 2) {
+    steps[pieces[index] ?? ''] = (pieces[index + 1] ?? '').trim();
+  }
+  return steps;
 }
 
 export function readKinds(): KindDoc[] {
@@ -126,27 +144,10 @@ ${doc.intro}
 Arguments: $ARGUMENTS
 
 ${doc.launch}
-
-## Contract to put in the prompt
-
-${doc.contract}
 `;
 }
 
-const RESOLUTION = `Arguments: $ARGUMENTS
-
-Run it only when the human asked for it. \`agent_report(name?)\` picks the agent and shows its summary:
-
-- named: the agent whose name starts with it, when only one does; otherwise Carnet lists the matches, so ask which one;
-- not named: the first agent of "Waiting on you", the one the status line shows after \`next:\`;
-- nothing waiting: say so in one line.
-
-Show its text as is, then run the action of the agent's kind below, right after it. \`--text\` asks for the text mode of questions or findings.`;
-
-export function renderNextSkill(docs: KindDoc[]): string {
-  const actions = docs
-    .map((doc) => `## ${doc.kind}: ${doc.action}\n\n${doc.nextAction}`)
-    .join('\n\n');
+export function renderNextSkill(): string {
   return `${frontmatter({
     name: 'next',
     description:
@@ -157,10 +158,41 @@ ${GENERATED('docs/kinds/*.md')}
 
 # Next action of an agent
 
-${RESOLUTION}
+Arguments: $ARGUMENTS
 
-${actions}
+Only when the human asked. Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on you". Show its summary as is, then follow its \`Next:\` steps right after it; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
 `;
+}
+
+const GENERATED_TS = (source: string) =>
+  `// Generated from ${source} by pnpm run build. Do not edit.`;
+
+export function renderNextSteps(docs: KindDoc[]): string {
+  const kinds = docs.map((doc) => {
+    const states = Object.entries(doc.nextSteps).map(
+      ([state, text]) => `    ${state}: ${templateLiteral(text)},`,
+    );
+    return `  ${doc.kind}: {\n${states.join('\n')}\n  },`;
+  });
+  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const NEXT_STEPS: Record<string, Record<string, string>> = {\n${kinds.join('\n')}\n};\n`;
+}
+
+export function renderKindContracts(docs: KindDoc[]): string {
+  const kinds = docs.map((doc) => `  ${doc.kind}: ${templateLiteral(doc.contract)},`);
+  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const KIND_CONTRACTS: Record<string, string> = {\n${kinds.join('\n')}\n};\n`;
+}
+
+export function carnetPromptFiles(docs: KindDoc[]): Map<string, string> {
+  return new Map([
+    ['next-actions.ts', renderNextSteps(docs)],
+    ['kind-contracts.ts', renderKindContracts(docs)],
+  ]);
+}
+
+export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
+  for (const [file, content] of carnetPromptFiles(readKinds())) {
+    writeFileSync(`${directory}/${file}`, content);
+  }
 }
 
 const COLD_BRIEF =
@@ -193,7 +225,7 @@ export function pluginFiles(docs: KindDoc[]): Map<string, string> {
     files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
-  files.set('skills/next/SKILL.md', renderNextSkill(docs));
+  files.set('skills/next/SKILL.md', renderNextSkill());
   return files;
 }
 

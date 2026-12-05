@@ -82,7 +82,13 @@ export {
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';
-export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export {
+  forkStartContext,
+  locateAgent,
+  nextAgent,
+  type ReportDocument,
+  reportDocument,
+} from './kinds.ts';
 export {
   type AgentEventType,
   type CarnetEvent,

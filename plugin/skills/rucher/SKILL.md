@@ -27,28 +27,13 @@ Every agent has a kind. The kind sets what it may do, the shape of its report an
 
 Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork started with `agent_start` (`kind: plan`), never Claude Code's built-in `Plan` subagent or plan mode.
 
-- **Launch:** `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure and the contract to put in the agent's prompt. A request in words ("start a research on …") goes through the same skill.
+- **Launch:** `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure. The kind's contract reaches the agent from Carnet, never through the prompt: a fork gets it from its start hook and `agent_brief`, a cold agent from its definition. A request in words ("start a research on …") goes through the same skill.
 - **Next:** `/rucher:next [agent] [--text]` shows the summary of the agent's report from `agent_report`, then runs its next action by kind; without a name, it takes the first agent of "Waiting on you". Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
-- **Guard:** a `PreToolUse` hook denies what a kind forbids, where an exact check exists: Edit, Write and NotebookEdit outside the scratchpad (and a research or plan agent's sandbox) or outside an implement agent's worktree, and a `git commit`, `push` or `stash` call from any fork (a real call, not text that mentions one), except commit and stash run inside a sandbox. Other shell writes are the contract's job, since no pattern catches them all. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type.
+
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation. The main writes it a `mission` of a few lines and passes what it starts from as `attachments` to `agent_start`, by reference: documents by path, another agent's plan or "For the main", findings, notes. It never pastes them. The agent reads the whole with `agent_brief`, with the session's reference documents and the workspace notes. A fork sees the conversation.
 
 ## Roles and tools
-
-| Who        | Calls                                  | When                                                                                                                              |
-| ---------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Main agent | `agent_start`                          | right before launching an agent, with its kind                                                                                    |
-| Main agent | `agent_step`                           | at each step of an agent's work: answered, applying, applied, tested, committed, dropped                                          |
-| Main agent | next-action tools                      | when the human asks: `agent_inject`, `agent_questions` and `agent_answer`, `agent_promote`, `review_findings` and `review_decide` |
-| Main agent | `table_set` / `table_clear`            | the Main line: what the main agent works on when no agent names it                                                                |
-| Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
-| Main agent | `queue_reorder`                        | to pin the handling order when the human asks                                                                                     |
-| Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
-| Main agent | `note_add` / `note_drop`               | at the end of a step: what was learned, decided or ruled out                                                                      |
-| Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
-| Agent      | `agent_brief`                          | first, when its prompt says so (every cold agent): its mission, the documents to read and what the main attached                  |
-| Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
-| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                                                               |
 
 Update **before and after** each piece of work, never batched at the end of a turn. The hooks show ⚙️ whenever the main agent works and ⏸ while it waits on an answer, so a forgotten `table_set` only loses the label. Notes and Main line text stay under 60 characters, without paths or backticks. When you start work of your own that the Main line doesn't name, `table_set` its text.
 
@@ -58,7 +43,7 @@ An agent works alone, writes its report to a file, updates its status, then wait
 
 - Pick a short name for the task (what the human will read in the status pane), never a kind word like `plan` or `rv`, since an agent keeps its name when promoted (`INVALID_NAME`), and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
 - Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are agent `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, and it is unreliable when several start at once.
-- The prompt states: the agent name, the exact base commit, the kind's contract, where to write the report (`<scratchpad>/<name>.md`), and that `agent_done` must be its last tool action, followed by a one-line final message that carries no results (`<name> done, report written`). Questions and review findings go through `agent_done`, never in the report: Carnet adds them to it. The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
+- The prompt states: the agent name, the task, the exact base commit, where to write the report (`<scratchpad>/<name>.md`), and ``Your contract and brief: `agent_brief` with your name.``. The contract says the rest: the report sections, questions and findings through `agent_done` only (Carnet adds them to the report), `agent_done` as the last tool action, then a one-line final message without results (`<name> done, report written`). The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
 - Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.
 - Only implement agents get a git worktree, and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
 - Remove the worktree and its branch once the work is committed in the main repo.
@@ -69,7 +54,7 @@ An agent can continue under another kind: a research into plan or implement, a p
 
 1. For implement, when the human allows worktrees, create one at the base commit.
 2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given: the agent becomes that kind and ⏳ running.
-3. `SendMessage` to the fork: the new kind's contract from its `/rucher:start:<kind>` command, and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
+3. `SendMessage` to the fork: the `message` line `agent_promote` returned (its new contract comes from `agent_brief`), and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
 
 ## When an agent finishes
 
@@ -81,14 +66,17 @@ An agent can continue under another kind: a research into plan or implement, a p
 
 ## Applying a fork
 
-1. `agent_step applying` (implement agents only). The Main line names the agent, and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet.
-2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
-3. Run typecheck and tests in the main repo. Audit the comments.
-4. Present: the check results, how to test, the open questions with recommendations, and a one-line commit message. The report's summary was already shown before the apply.
-5. `agent_step applied` (the agent moves to `test` and leaves the Main line, first in "Waiting on you"). `tested` is optional: it logs the test and keeps the agent on `test` until the commit.
-6. After the commit: `agent_step committed` with the sha closes the agent and clears its Main line. Promote the report's `Learnings` with `note_add`, remove the worktree.
+An implement agent's work is applied through `/rucher:next`: `agent_report` gives the steps, from [kinds/implement.md](kinds/implement.md).
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
+
+## Keeping the main lean
+
+Every fork inherits the main's context, on every turn: what the main holds, each fork pays again.
+
+- Brief agents by reference: report, spec and plan paths, attachments, never pasted text.
+- After `agent_report`, ask the decision without restating its summary; after a commit, one line with the sha.
+- Keep `AskUserQuestion` to the decision and its context.
 
 ## Memory
 
@@ -99,32 +87,3 @@ The workspace's notes outlive sessions: what was learned, decided or ruled out. 
 - **Before trying an approach**, check the notes in context, and `note_list` with `query` when in doubt: a `dead_end` exists to stop the next session from hitting the same wall.
 - **`note_drop`** when a note proves wrong or outdated, with the reason; add the corrected note first and pass it as `replaced_by`.
 - **`note_cite`**, for agents and the main agent alike, only when a note changed what you did, with what it changed (`avoided the Workers migration, #14`). Never for a plain read.
-
-```text
-## Learnings
-
-dead_end [shop-api] sessions on Workers: the cold start breaks the SSR cache
-decision auth stays in a cookie session: partner SSO requires cookies
-```
-
-## Status reference
-
-| Status     | Emoji | Who acts | Meaning                                    |
-| ---------- | ----- | -------- | ------------------------------------------ |
-| running    | ⏳    | agent    | working in the background                  |
-| discussing | 💬    | human    | under discussion                           |
-| answer     | ❓    | human    | questions waiting                          |
-| review     | 👀    | human    | to inject, to validate, findings to triage |
-| apply      | 📥    | human    | ready to apply                             |
-| test       | 🧪    | human    | applied, to test and commit                |
-| closed     | —     | —        | finished, hidden, kept in the journal      |
-
-The kind is shown as a tag before each agent's name: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
-
-"Waiting on you" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
-
-## What the human sees
-
-- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on you" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on you" once that agent closes), the running agents, and the legends pinned to the bottom.
-- `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, triaged, dropped, with report links and commit shas.
-- Nothing about status in the chat.

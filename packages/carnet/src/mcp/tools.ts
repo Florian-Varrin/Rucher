@@ -340,7 +340,7 @@ const agentAnswer = defineTool({
 const agentInject = defineTool({
   name: 'agent_inject',
   description:
-    "Main only, when asked. A report section for your context ('For the main', or the plan); closes a research.",
+    "Main only, when asked. A report section for your context ('For the main', a plan's outline); closes a research.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
@@ -360,7 +360,7 @@ const agentInject = defineTool({
 const agentReport = defineTool({
   name: 'agent_report',
   description:
-    "Main only, on /rucher:next: summary of an agent's report (named, else first waiting). Show it as is, then run the kind's next action.",
+    "Main only, on /rucher:next: summary of an agent's report (named, else first waiting), then the steps of its next action. Show the summary as is, follow the steps.",
   schema: z.object({
     name: z.string().min(1).optional().describe('Name or its start; omit for the first waiting'),
     session,
@@ -374,7 +374,7 @@ const agentReport = defineTool({
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    'Main only, when asked. Continue an agent as plan or implement (pass the worktree for implement), then resume the fork under that contract.',
+    'Main only, when asked. Continue an agent as plan or implement (pass the worktree for implement), then send the fork the message line it returns.',
   schema: z.object({
     name: agentName,
     kind: z
@@ -440,7 +440,7 @@ const reviewDecide = defineTool({
 const agentBrief = defineTool({
   name: 'agent_brief',
   description:
-    'Your brief, read first when your prompt says so: mission, documents to open, what the main attached.',
+    "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
   schema: z.object({ name: agentName }),
   run: (carnet, sessionId, args) => ({ text: renderBrief(carnet.brief(sessionId, args.name)) }),
 });

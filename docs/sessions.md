@@ -132,7 +132,7 @@ Each fork the main agent dispatches is an agent of the session: `agent_start` re
 
 ## The rules a session runs with
 
-A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), plus the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`) and one line naming the session. Forks inherit them; named sub-agents get short reporting rules from the `SubagentStart` hook.
+A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), plus the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`) and one line naming the session. Forks inherit them and get their kind's contract from the `SubagentStart` hook; named sub-agents get short reporting rules from it.
 
 Claude Code keeps a session's system prompt until the conversation is compacted, so:
 

@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   createWorkspace,
   databasePath,
+  forkStartContext,
   migrations,
   openCarnet,
   OUTSIDE_RUCHER_NOTICE,
@@ -232,6 +233,26 @@ test('named sub-agents get the reporting rules, forks inherit them', () => {
   const fork = makeIo({ env });
   expect(subagentStart(event('fork'), fork)).toBe(0);
   expect(fork.output).toEqual([]);
+});
+
+test('a fork paired with its agent gets its contract at start, outside the main context', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'a-fork',
+    agent_type: 'fork',
+    description: 'cache',
+  });
+  expect(subagentStart(event, io)).toBe(0);
+  const context = JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string;
+  expect(context).toBe(forkStartContext({ name: 'cache', kind: 'plan' }));
+  expect(context).toContain('You are a plan agent');
 });
 
 test('a helper subagent started next to a launch leaves the agent for its fork', () => {

@@ -2,6 +2,7 @@ import {
   CarnetError,
   claudeCode,
   claudeCodeHooks,
+  forkStartContext,
   GUARDED_TOOLS,
   handleSessionEnd,
   handleSessionStart,
@@ -103,19 +104,20 @@ export function sessionStart(stdinText: string, io: Io): number {
 export function subagentStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
+    let contract: string | undefined;
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.pairSubagent(
+      const agent = carnet.agents.pairSubagent(
         payload.session_id,
         payload.agent_id,
         host.subagentNames(payload),
         payload.agent_type,
       );
+      contract = agent && forkStartContext(agent);
     });
-    if (host.subagentInheritsContext(payload)) return;
-    const hookSpecificOutput = {
-      hookEventName: 'SubagentStart',
-      additionalContext: SUBAGENT_RULES,
-    };
+    const inherits = host.subagentInheritsContext(payload);
+    if (inherits && !contract) return;
+    const additionalContext = inherits ? contract : SUBAGENT_RULES;
+    const hookSpecificOutput = { hookEventName: 'SubagentStart', additionalContext };
     io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
   });
 }

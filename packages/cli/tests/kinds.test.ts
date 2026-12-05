@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
+  CARNET_PROMPT_DIRECTORY,
+  carnetPromptFiles,
   KIND_NAMES,
   LAUNCH_DIRECTORY,
   parseKind,
@@ -49,28 +51,39 @@ test('every kind has a start command, and next covers every next action', () => 
     'commands/start/review/SKILL.md',
     'skills/next/SKILL.md',
   ]);
-  const report = files.get('skills/next/SKILL.md') ?? '';
-  expect(frontmatterOf(report).name).toBe('next');
-  expect(report).toContain('`agent_report(name?)`');
-  expect(report).toContain('the first agent of "Waiting on you"');
-  expect(report).toContain('**Commit (Recommended):**');
-  for (const heading of [
-    'research: inject',
-    'plan: validate',
-    'implement: apply',
-    'review: triage',
-  ]) {
-    expect(report).toContain(`## ${heading}`);
+  const next = files.get('skills/next/SKILL.md') ?? '';
+  expect(frontmatterOf(next).name).toBe('next');
+  expect(next).toContain('`agent_report`');
+  expect(next).toContain('the first agent of "Waiting on you"');
+  expect(next).toContain('`Next:` steps');
+  expect(next.length).toBeLessThan(1000);
+});
+
+test('Carnet holds every next step and contract, generated from docs/kinds', () => {
+  const docs = readKinds();
+  for (const [file, content] of carnetPromptFiles(docs)) {
+    expect(readFileSync(`${CARNET_PROMPT_DIRECTORY}/${file}`, 'utf8')).toBe(content);
   }
-  expect(report).toContain('agent_promote(name, kind: plan)');
-  expect(report).toContain('with `kind: implement`');
-  expect(report).toContain('`rucher report <name> --edit`');
-  expect(report).toContain('**Pass 1, what:**');
-  expect(report).toContain('**Accept all recommended (Recommended);**');
-  expect(report).toContain('**Discuss:**');
-  expect(report).toContain('**Later:**');
-  expect(report).toContain("attachments: [{type: 'findings', review: <review name>, n: [..]}]");
-  expect(report).not.toContain('review_brief');
+  const steps = Object.fromEntries(docs.map((doc) => [doc.kind, Object.keys(doc.nextSteps)]));
+  expect(steps).toEqual({
+    research: ['inject'],
+    plan: ['questions', 'validate'],
+    implement: ['apply', 'commit'],
+    review: ['triage', 'decide', 'route', 'after'],
+  });
+  const review = docs.find((doc) => doc.kind === 'review')?.nextSteps ?? {};
+  expect(review.decide).toContain('**Pass 1, what:**');
+  expect(review.route).toContain('**Accept all recommended (Recommended);**');
+  expect(review.after).toContain(
+    "attachments: [{type: 'findings', review: <review name>, n: [..]}]",
+  );
+  expect(Object.values(review).join('\n')).not.toContain('review_brief');
+  expect(docs.find((doc) => doc.kind === 'implement')?.nextSteps.commit).toContain(
+    '**Commit (Recommended):**',
+  );
+  expect(docs.find((doc) => doc.kind === 'plan')?.nextSteps.validate).toContain(
+    '`rucher report <name> --edit`',
+  );
 });
 
 test('start commands ask for a task name without a kind word, and a review is named <target>-check', () => {
@@ -105,10 +118,16 @@ test('frontmatter is valid and every command stays reachable by the model', () =
   }
 });
 
-test('a start command carries its contract', () => {
-  const research = files.get(`${LAUNCH_DIRECTORY}/research/SKILL.md`) ?? '';
-  expect(research).toContain('## Contract to put in the prompt');
-  expect(research).toContain('`## For the main`');
+test('a start command leaves the contract to Carnet; a cold agent keeps it in its definition', () => {
+  for (const kind of KIND_NAMES) {
+    const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
+    expect(launch).not.toContain('## Contract');
+    expect(launch).not.toContain('the contract below');
+  }
+  expect(files.get(`${LAUNCH_DIRECTORY}/implement/SKILL.md`)).toContain(
+    'Your contract and brief: `agent_brief` with your name.',
+  );
+  expect(files.get('agents/research.md')).toContain('`## For the main`');
 });
 
 test('writing the plugin removes the folders it no longer generates', () => {

@@ -10,6 +10,8 @@ import {
 import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
+import { KIND_CONTRACTS } from './prompt/kind-contracts.ts';
+import { NEXT_STEPS } from './prompt/next-actions.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
   type DecisionInput,
@@ -35,6 +37,15 @@ import {
 } from './report.ts';
 import { type Session, shortId } from './sessions.ts';
 import { EMOJI, kindTag } from './status/model.ts';
+
+const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
+
+// Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
+export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | undefined {
+  const contract = KIND_CONTRACTS[agent.kind];
+  if (!contract) return undefined;
+  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+}
 
 export function kindAction(agent: Pick<Agent, 'kind'>): KindAction {
   return KIND_ACTIONS[agent.kind];
@@ -198,7 +209,9 @@ export function injectReport(
     : agent.kind === 'plan' || agent.promotedFrom === 'plan'
       ? PLAN
       : FOR_MAIN;
-  const text = input.full ? report.trim() : extractSection(report, names);
+  const planOutline = !input.full && !input.section && names === PLAN;
+  const section = input.full ? report.trim() : extractSection(report, names);
+  const text = planOutline && section !== undefined ? outline(section) : section;
   if (text === undefined) {
     throw new CarnetError(
       'SECTION_NOT_FOUND',
@@ -206,7 +219,7 @@ export function injectReport(
     );
   }
   const lineCount = text.split('\n').length;
-  const note = `${input.full ? 'full report' : names[0]}, ${lineCount} lines`;
+  const note = `${input.full ? 'full report' : planOutline ? 'plan outline' : names[0]}, ${lineCount} lines`;
   let removed = false;
   if (agent.kind === 'research' && agent.status !== 'closed') {
     removed = carnet.agents.close(session, name, {
@@ -219,6 +232,18 @@ export function injectReport(
   }
   const confirmation = `${name} injected (${lineCount} lines)${sandboxRemovedSuffix(removed)}`;
   return input.echo === false ? confirmation : `${confirmation}\n${text}`;
+}
+
+const FILE_PATH = /`((?:[\w.@-]+\/)*[\w.@-]+\.(?:ts|tsx|js|mjs|json|md|yml|yaml|sh|sql))`/g;
+
+// The main validates and applies from steps and files; the full plan stays with the agent that
+// wrote it, or reaches a cold implementer through its brief.
+function outline(plan: string): string {
+  const steps = planSteps(plan);
+  const files = [...new Set([...plan.matchAll(FILE_PATH)].map((match) => match[1]))];
+  const lines = steps.length > 0 ? steps : firstLines(plan, 15);
+  if (files.length > 0) lines.push(`Files: ${files.join(', ')}`);
+  return lines.join('\n');
 }
 
 function firstLines(text: string | undefined, max: number): string[] {
@@ -314,7 +339,35 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
     lines.push(...block('Report', firstLines(report.replace(/^#[^\n]*\n/, ''), 10)));
   }
   lines.push(`report: ${agent.reportPath}`);
+  const steps = nextSteps(carnet, session, agent);
+  if (steps) lines.push('', 'Next:', steps);
   return lines.join('\n');
+}
+
+// Only the part of the kind's next action that fits the agent's state, so the main never loads
+// every kind's procedure to handle one agent.
+function nextStates(carnet: Carnet, session: string, agent: Agent): string[] {
+  if (agent.kind === 'research') return ['inject'];
+  if (agent.kind === 'plan') {
+    const open = carnet.questions.list(session, agent.name, true).length;
+    return open > 0 ? ['questions', 'validate'] : ['validate'];
+  }
+  if (agent.kind === 'implement') return agent.status === 'test' ? ['commit'] : ['apply'];
+  const toDecide = carnet.findings
+    .list(session, agent.name, 'open')
+    .filter((finding) => finding.decision !== 'fix').length;
+  return toDecide > 0 ? ['triage', 'decide', 'route', 'after'] : ['triage', 'route', 'after'];
+}
+
+function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  const parts = NEXT_STEPS[agent.kind];
+  if (!parts) return undefined;
+  const text = nextStates(carnet, session, agent)
+    .map((state) => parts[state])
+    .filter(Boolean)
+    .join('\n\n');
+  return text || undefined;
 }
 
 export interface ReportDocument {
@@ -361,6 +414,9 @@ export function promoteText(
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
+  lines.push(
+    `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
+  );
   return lines.join('\n');
 }
 

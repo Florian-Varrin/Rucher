@@ -16,7 +16,7 @@ Reviews a diff and reports on the code: bugs, gaps against the task or the plan,
 
 1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
 2. Pick the name `<target>-check` (`main-check` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review`, `target`, and a `mission`: a few lines on what to judge it against that the discussion settled. Add `attachments` for documents it needs (`{type: 'doc', path}`), and `model` only when the human gave `--model`. Carnet gives the reviewer its target itself: task, plan and answers, report, worktree and base commit.
-3. In a later message, launch this plugin's `review` agent with the agent name as `description`, the Agent tool `model` set to the model named on the `Model:` line `agent_start` returned, when there is one, and a prompt that starts with ``You are agent `<name>`.``, followed by the mission, the contract below and the report path `<scratchpad>/<name>.md`. It does not see the conversation: it reads its brief with `agent_brief`.
+3. In a later message, launch this plugin's `review` agent with the agent name as `description`, the Agent tool `model` set to the model named on the `Model:` line `agent_start` returned, when there is one, and a prompt that starts with ``You are agent `<name>`.``, followed by the mission and the report path `<scratchpad>/<name>.md`. Its contract is in its agent definition. It does not see the conversation: it reads its brief with `agent_brief`.
 
 Never launch a review on your own after an implement agent finishes: only the human does.
 
@@ -36,7 +36,13 @@ End with `agent_done` (your name, the report path, `findings`) as your last tool
 
 ## Next action: triage
 
-Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "handle the review of <target>". `review_findings(name)` lists the open findings in two groups, each finding with its recommended route: the reviewer's when it gave one (`send back` only while possible), else `send back` while the target is an implement agent not yet applied, else `in main` for a suggestion and `implement` for the rest. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked `deferred`; **To route** those chosen for a fix whose route is not set. Its last line, `next: decide` or `next: route`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with `review_decide(name, [{n, decision, reason?, agent?, kind?}])`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.
+Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "handle the review of <target>".
+
+<!-- next:triage -->
+
+`review_findings(name)` lists the open findings in two groups, each finding with its recommended route: the reviewer's when it gave one (`send back` only while possible), else `send back` while the target is an implement agent not yet applied, else `in main` for a suggestion and `implement` for the rest. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked `deferred`; **To route** those chosen for a fix whose route is not set. Its last line, `next: decide` or `next: route`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with `review_decide(name, [{n, decision, reason?, agent?, kind?}])`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.
+
+<!-- next:decide -->
 
 **Pass 1, what:** one question per finding to decide, one at a time by default (`AskUserQuestion`, header `R <n>/<total>`, the severity, location, text and proposed fix in the question, and `deferred earlier` for a deferred one):
 
@@ -44,6 +50,8 @@ Only when the human asks: `/rucher:next`, "<name> report", "triage <name>", "han
 - **Ignore,** with a short reason: record `ignored`;
 - **Discuss:** talk the finding over with the human, then ask it again;
 - **Later:** record `deferred`. The finding comes back the next time the human handles the review, which stays open; a review with only deferred findings waits last in "Waiting on you".
+
+<!-- next:route -->
 
 **Pass 2, how,** right after pass 1, for every finding to route. One `AskUserQuestion` lists them, each with its recommended route and, for a new agent, a short name from its location, never with a kind word; one agent per finding. Options:
 
@@ -65,10 +73,12 @@ A decided finding is refused (`FINDING_DECIDED`); pass `override: true` only to 
 
 `--text` shows every open finding with its route in one block; the human answers both passes in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`, where `fix` alone takes the recommended route and `later` records `deferred`. A finding to route takes `ok` for its recommended route, or another route.
 
+<!-- next:after -->
+
 A round ends once nothing is left to decide or route. The result then lists the sent findings not delivered yet, under `send to <target>:`. With deferred findings left, it reads `<name>: N deferred, stays open`; otherwise the review is closed and `triaged` logged. Then:
 
 - **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
-- **New agents,** all at once after the last finding was routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, the mission, and "Read your brief with `agent_brief` first.": the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
+- **New agents,** all at once after the last finding was routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, the mission, and "Your contract and brief: `agent_brief` with your name.": the fork's start hook also gives its contract, and the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
 
 A new review of the same target can follow.

@@ -16,6 +16,7 @@ function partLines(part: BriefPart): string[] {
 export function renderBrief(brief: Brief): string {
   const lines = [`# Brief of ${brief.name} (${brief.kind})`, ''];
   lines.push('## Mission', '', brief.mission ?? brief.task ?? 'none given', '');
+  if (brief.contract) lines.push('## Contract', '', brief.contract, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
     lines.push('## Documents to read', '', ...references.flatMap(partLines), '');
