@@ -21,7 +21,7 @@ export interface CompletionContext {
   typedWords: string[];
 }
 
-const hiddenCommands = new Set(['hook', 'serve']);
+const hiddenCommands = new Set(['hook', 'mcp', 'serve']);
 
 // Suggestions are printed on the shell line: any error must stay silent.
 function quietly(suggest: () => void): void {

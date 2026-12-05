@@ -513,7 +513,12 @@ const sessionNew = defineTool({
   run: (carnet, sessionId, args) => {
     const named = carnet.sessions.name(sessionId, args.name, args.purpose);
     return {
-      text: `Session named ${named.name}. ${hostById(named.host).renameInstruction(named.name ?? args.name)}`,
+      text: [
+        `Session named ${named.name}.`,
+        hostById(named.host).launch?.renameInstruction(named.name ?? args.name),
+      ]
+        .filter(Boolean)
+        .join(' '),
     };
   },
 });

@@ -91,7 +91,7 @@ export function resolveWorkspace({
   if (workspace) return { workspace: namedWorkspace(workspace, env), origin: 'option' };
   if (env.RUCHER_WS) return { workspace: namedWorkspace(env.RUCHER_WS, env), origin: 'env' };
   const projectDirectories = allHosts()
-    .map((host) => host.projectDirectory(env))
+    .map((host) => host.hooks?.projectDirectory(env))
     .filter((directory): directory is string => directory !== undefined);
   const directories = [resolve(cwd), ...projectDirectories.map((directory) => resolve(directory))];
   const runDirectoryWorkspace = byRunDirectory(listWorkspaces(env), directories);

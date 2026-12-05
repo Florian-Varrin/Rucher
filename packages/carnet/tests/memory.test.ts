@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   Carnet,
-  claudeCode,
+  claudeCodeHooks,
   handleSessionStart,
   handleToolUse,
   handleUserPromptSubmit,
@@ -54,7 +54,9 @@ function start(carnet: Carnet, cwd: string, source: string, session = SESSION) {
 }
 
 function toolUse(carnet: Carnet, input: Record<string, unknown>) {
-  const payload = claudeCode.parseToolPayload(JSON.stringify({ session_id: SESSION, ...input }));
+  const payload = claudeCodeHooks.parseToolPayload(
+    JSON.stringify({ session_id: SESSION, ...input }),
+  );
   return handleToolUse(carnet, payload, {});
 }
 
@@ -104,7 +106,7 @@ test('each tool points at a path: file_path, path, else the cwd', () => {
     toolUse(carnet, { cwd: root, tool_name: 'Glob', tool_input: { pattern: '*.ts', path: web } }),
   ).toContain('repo shop-web');
   const payload = (tool: string, input: Record<string, unknown>) =>
-    claudeCode.parseToolPayload(
+    claudeCodeHooks.parseToolPayload(
       JSON.stringify({ session_id: SESSION, cwd: root, tool_name: tool, tool_input: input }),
     ).path;
   expect(payload('Edit', { file_path: '/x/a.ts' })).toBe('/x/a.ts');
@@ -236,7 +238,7 @@ test('memory budget falls back to 2000 characters', () => {
 test('every prompt marks the day as active once', () => {
   const { carnet, db, root } = shop();
   const prompt = { session_id: SESSION, cwd: root };
-  handleUserPromptSubmit(carnet, claudeCode, prompt);
-  handleUserPromptSubmit(carnet, claudeCode, prompt);
+  handleUserPromptSubmit(carnet, claudeCodeHooks, prompt);
+  handleUserPromptSubmit(carnet, claudeCodeHooks, prompt);
   expect(db.prepare('SELECT day FROM active_days').all()).toEqual([{ day: '2026-11-03' }]);
 });

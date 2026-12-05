@@ -29,7 +29,7 @@ import {
 } from './commands/notes.ts';
 import {
   finishLaunch,
-  type LaunchPlan,
+  type CliLaunch,
   planFork,
   planNew,
   planResume,
@@ -40,7 +40,7 @@ import {
 } from './commands/launch.ts';
 import { pickSession } from './commands/picker.ts';
 import { reportOnce } from './commands/report.ts';
-import { serve } from './commands/serve.ts';
+import { runMcp } from './commands/mcp.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -84,7 +84,7 @@ function fail(io: Io, error: unknown): never {
   if (error instanceof CliError) {
     io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
   } else if (error instanceof CarnetError) {
-    io.stderr(`error: ${error.message}\n`);
+    io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
   } else {
     io.stderr(`error: ${error instanceof Error ? error.message : String(error)}\n`);
   }
@@ -542,7 +542,7 @@ const notesCommand = defineCommand({
 async function launch(
   io: Io,
   workspace: string | undefined,
-  plan: (carnet: Carnet) => LaunchPlan | Promise<LaunchPlan>,
+  plan: (carnet: Carnet) => CliLaunch | Promise<CliLaunch>,
 ): Promise<void> {
   try {
     const carnet = openCliCarnet(io, workspace);
@@ -997,10 +997,10 @@ const statusLineCommand = defineCommand({
   },
 });
 
-const serveCommand = defineCommand({
-  meta: { name: 'serve', description: 'Run the Carnet MCP server over stdio' },
+const mcpCommand = defineCommand({
+  meta: { name: 'mcp', description: 'Run the Carnet MCP server over stdio' },
   run() {
-    serve(processIo());
+    runMcp(processIo());
   },
 });
 
@@ -1023,6 +1023,8 @@ export const main = defineCommand({
     ws: wsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
-    serve: serveCommand,
+    mcp: mcpCommand,
+    // Kept for plugins that still start the server as rucher serve.
+    serve: mcpCommand,
   },
 });

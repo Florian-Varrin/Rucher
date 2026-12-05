@@ -47,7 +47,8 @@ function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Sess
   const parent = parentId && parentId !== session.id ? carnet.sessions.get(parentId) : undefined;
   if (!parent) return undefined;
   const hostEnv = env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
-  if (!hostById(session.host).continues(parent, session.id, hostEnv)) return undefined;
+  const launch = hostById(session.host).launch;
+  if (!launch?.continues(parent, session.id, hostEnv)) return undefined;
   carnet.memory.copyRepos(parent.id, session.id);
   let merged = carnet.sessions.merge(parent.id, session.id).session;
   merged = carnet.sessions.recordPromptVersion(merged.id, parent.promptVersion);
@@ -97,7 +98,7 @@ export function handleSessionStart(
   const launchedVersion = env.RUCHER_PROMPT_VERSION || null;
   const contextParts: string[] = [];
   const notices: string[] = [];
-  if (hostById(session.host).rendersSystemPrompt(source)) {
+  if (hostById(session.host).hooks?.rendersSystemPrompt(source)) {
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
   if (source === 'resume') contextParts.push(resumeContext(carnet, session));

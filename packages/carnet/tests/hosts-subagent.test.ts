@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { claudeCode } from '../src/index.ts';
+import { claudeCodeHooks } from '../src/index.ts';
 import { SESSION, tempDirectory } from './helpers.ts';
 
 function payload(extra: Record<string, unknown>) {
@@ -9,7 +9,7 @@ function payload(extra: Record<string, unknown>) {
 }
 
 test('the own background task description names the subagent', () => {
-  const parsed = claudeCode.parseSubagentPayload(
+  const parsed = claudeCodeHooks.parseSubagentPayload(
     payload({
       background_tasks: [
         { id: 'id-b', description: 'bravo' },
@@ -17,7 +17,7 @@ test('the own background task description names the subagent', () => {
       ],
     }),
   );
-  expect(claudeCode.subagentNames(parsed)).toEqual(['alpha']);
+  expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['alpha']);
 });
 
 test('metadata and prompt in the subagent transcript name it when the payload does not', () => {
@@ -28,14 +28,18 @@ test('metadata and prompt in the subagent transcript name it when the payload do
     transcript,
     `${JSON.stringify({ type: 'user', message: { content: 'You are fork `shop-auth`. Do it.' } })}\n`,
   );
-  const parsed = claudeCode.parseSubagentPayload(payload({ agent_transcript_path: transcript }));
-  expect(claudeCode.subagentNames(parsed)).toEqual(['shop-auth']);
+  const parsed = claudeCodeHooks.parseSubagentPayload(
+    payload({ agent_transcript_path: transcript }),
+  );
+  expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['shop-auth']);
   writeFileSync(join(directory, 'agent-id-a.meta.json'), JSON.stringify({ description: 'Audit' }));
-  expect(claudeCode.subagentNames(parsed)).toEqual(['Audit', 'shop-auth']);
+  expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['Audit', 'shop-auth']);
 });
 
 test('no name source gives no names', () => {
-  expect(claudeCode.subagentNames(claudeCode.parseSubagentPayload(payload({})))).toEqual([]);
+  expect(claudeCodeHooks.subagentNames(claudeCodeHooks.parseSubagentPayload(payload({})))).toEqual(
+    [],
+  );
 });
 
 test('the prompt names the agent with either pairing phrase', () => {
@@ -46,6 +50,8 @@ test('the prompt names the agent with either pairing phrase', () => {
     transcript,
     `${JSON.stringify({ type: 'user', message: { content: 'You are agent `scout`. Look.' } })}\n`,
   );
-  const parsed = claudeCode.parseSubagentPayload(payload({ agent_transcript_path: transcript }));
-  expect(claudeCode.subagentNames(parsed)).toEqual(['scout']);
+  const parsed = claudeCodeHooks.parseSubagentPayload(
+    payload({ agent_transcript_path: transcript }),
+  );
+  expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['scout']);
 });

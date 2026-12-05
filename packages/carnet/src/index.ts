@@ -160,6 +160,8 @@ export {
   memoryMaxCharacters,
   renderMemory,
 } from './memory.ts';
+export { claudeCodeHooks } from './hosts/claude-code-hooks.ts';
+export { claudeCodeLaunch } from './hosts/claude-code-launch.ts';
 export {
   claudeCode,
   claudeConfigFile,
@@ -170,19 +172,42 @@ export {
 export {
   allHosts,
   DEFAULT_HOST,
+  type HookHost,
   type Host,
+  type HostCommand,
   type HostRender,
   hostById,
+  hookHost,
+  type LaunchHost,
+  launchHost,
+  type Orchestration,
   type HostPromptPayload,
   type HostSessionEndPayload,
   type HostToolPayload,
   type HostSessionPayload,
   type HostSubagentPayload,
-  type LaunchOptions,
   type ProjectRelocation,
   type RelocatedFolder,
-  type ResumeCommand,
 } from './hosts/host.ts';
+export { rucherServer } from './hosts/rucher.ts';
+export {
+  buildLaunchPlan,
+  checkForkOptions,
+  launchEnded,
+  type LaunchMode,
+  type LaunchPlan,
+  type LaunchPlanInput,
+  launchStarted,
+  type McpServerEntry,
+  prepareFork,
+  type PrepareForkOptions,
+  prepareNew,
+  type PrepareNewOptions,
+  prepareResume,
+  type PreparedResume,
+  type SystemAppend,
+  withWorkspace,
+} from './launch-plan.ts';
 export { type MergeResult } from './merge.ts';
 export { DEFAULT_PURGE_DAYS, purgeDays } from './purge.ts';
 export {

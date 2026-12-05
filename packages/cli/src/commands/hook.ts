@@ -1,6 +1,7 @@
 import {
   CarnetError,
   claudeCode,
+  claudeCodeHooks,
   GUARDED_TOOLS,
   guardMainLaunch,
   guardSubagentCall,
@@ -10,7 +11,7 @@ import {
   handleToolStart,
   handleToolUse,
   handleUserPromptSubmit,
-  type Host,
+  type HookHost,
   LAUNCH_TOOLS,
   openCarnet,
   SUBAGENT_RULES,
@@ -23,7 +24,7 @@ import { installedPlugin, pluginLagNotice } from '../plugin.ts';
 import { refreshStatusLine } from '../status-line.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
-const host: Host = claudeCode;
+const host: HookHost = claudeCodeHooks;
 
 function runHook(io: Io, run: () => void): number {
   try {
@@ -75,7 +76,7 @@ export function sessionStart(stdinText: string, io: Io): number {
     const payload = host.parseSessionPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       const { additionalContext, notices } = handleSessionStart(carnet, payload, {
-        host: host.id,
+        host: claudeCode.id,
         processId: host.processId(io.env),
         RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
         RUCHER_HOME: io.env.RUCHER_HOME,

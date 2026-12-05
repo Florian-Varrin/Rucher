@@ -157,7 +157,7 @@ export function sessionsDemote(carnet: Carnet, reference: string, io: Io): void 
 }
 
 function purgeTranscripts(session: Session, io: Io): void {
-  const files = hostById(session.host).transcriptFiles(session, io.env);
+  const files = hostById(session.host).launch?.transcriptFiles(session, io.env) ?? [];
   for (const file of files) {
     rmSync(file, { recursive: true, force: true });
     io.stdout(`  deleted ${file}\n`);

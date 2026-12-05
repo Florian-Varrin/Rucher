@@ -10,6 +10,9 @@ export type CarnetErrorCode =
   | 'NOTE_NOT_FOUND'
   | 'INVALID_NOTE'
   | 'UNKNOWN_HOST'
+  | 'HOST_WITHOUT_HOOKS'
+  | 'HOST_CANNOT_LAUNCH'
+  | 'NO_CONVERSATION'
   | 'NO_SESSION'
   | 'SESSION_NOT_FOUND'
   | 'SESSION_AMBIGUOUS'
@@ -46,6 +49,7 @@ export class CarnetError extends Error {
   constructor(
     readonly code: CarnetErrorCode,
     message: string,
+    readonly hint?: string,
   ) {
     super(message);
     this.name = 'CarnetError';

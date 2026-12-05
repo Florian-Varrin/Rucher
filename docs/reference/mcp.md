@@ -2,7 +2,7 @@
 
 The tools the Carnet MCP server gives the agents, and the statuses it enforces. For how the agents use them see [workflow.md](../workflow.md) and [agents.md](../agents.md); for the error codes see [errors.md](errors.md).
 
-The Carnet MCP server (`rucher serve`, wired by the plugin) gives the agents these tools. All take `session` as an optional override (name, id or id prefix). Each returns short text only, no structured content, so results stay small in the model's context; rule violations come back as tool errors with a code. Through the plugin, Claude Code names them `mcp__plugin_rucher_carnet__<tool>`.
+The Carnet MCP server (`rucher mcp`, wired by the plugin) gives the agents these tools. All take `session` as an optional override (name, id or id prefix). Each returns short text only, no structured content, so results stay small in the model's context; rule violations come back as tool errors with a code. Through the plugin, Claude Code names them `mcp__plugin_rucher_carnet__<tool>`.
 
 **Agents**
 

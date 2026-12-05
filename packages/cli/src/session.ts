@@ -1,4 +1,4 @@
-import { type Carnet, CarnetError, type Session } from '@rucher/carnet';
+import { type Carnet, CarnetError, type Session, withWorkspace } from '@rucher/carnet';
 
 export class CliError extends Error {
   constructor(
@@ -10,10 +10,7 @@ export class CliError extends Error {
   }
 }
 
-// Hints are run from anywhere, where the directory no longer picks the workspace.
-export function withWorkspace(command: string, workspace: string | null | undefined): string {
-  return workspace ? `${command} --ws ${workspace}` : command;
-}
+export { withWorkspace } from '@rucher/carnet';
 
 export function findSession(carnet: Carnet, reference: string): Session {
   try {
