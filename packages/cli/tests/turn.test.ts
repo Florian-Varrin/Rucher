@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
@@ -293,4 +293,32 @@ test("the main agent's launches are guarded: built-in Plan, plan mode, wrong sub
     );
   expect(launch('general-purpose')?.permissionDecision).toBe('deny');
   expect(launch('fork')).toBeUndefined();
+});
+
+test('a fork paired with a sibling by start order is judged as itself from its first call', () => {
+  const { send, env, root } = started();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement', worktree: '/wt/a' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement', worktree: '/wt/b' });
+  expect(carnet.agents.pairSubagent(SESSION, 'f-b')?.name).toBe('alpha');
+  carnet.close();
+  const transcripts = tempDirectory('transcripts-');
+  const subagents = join(transcripts, SESSION, 'subagents');
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(join(subagents, 'agent-f-b.meta.json'), JSON.stringify({ description: 'bravo' }));
+  const write = (filePath: string) => {
+    const io = send(preToolUse, {
+      tool_name: 'Write',
+      tool_input: { file_path: filePath },
+      agent_id: 'f-b',
+      agent_type: 'fork',
+      transcript_path: join(transcripts, `${SESSION}.jsonl`),
+    });
+    return io.output.join('');
+  };
+  expect(write('/wt/b/report.md')).toBe('');
+  expect(write('/wt/a/src.ts')).toContain('its worktree /wt/b');
+  const after = openCarnet({ cwd: root, env });
+  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  after.close();
 });

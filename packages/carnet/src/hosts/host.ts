@@ -27,6 +27,8 @@ export interface HostSubagentPayload {
   cwd?: string | undefined;
   description?: string | undefined;
   agent_transcript_path?: string | undefined;
+  // The main session's transcript, from which the subagent's own files are found at its start.
+  transcript_path?: string | undefined;
 }
 
 export interface HostStopPayload {
@@ -62,6 +64,7 @@ export interface HostToolPayload {
   tool_name?: string | undefined;
   agent_id?: string | undefined;
   agent_type?: string | undefined;
+  transcript_path?: string | undefined;
   path?: string | undefined;
   file_path?: string | undefined;
   command?: string | undefined;

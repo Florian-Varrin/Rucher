@@ -120,6 +120,8 @@ import { type RenderOptions, renderSections, renderStatus } from './status/rende
 import { buildStatusView, type StatusViewOptions } from './status/view.ts';
 import {
   byHostAgentId,
+  confirmSubagent,
+  fallbackCandidates,
   pairSubagent,
   pendingPlanAgent,
   requestLaunch,
@@ -308,6 +310,9 @@ export class Carnet {
       names?: readonly string[],
       agentType?: string,
     ) => pairSubagent(this.ctx, session, hostAgentId, names, agentType),
+    confirmSubagent: (session: string, hostAgentId: string, names: string[]) =>
+      confirmSubagent(this.ctx, session, hostAgentId, names),
+    fallbackCandidates: (session: string) => fallbackCandidates(this.ctx, session),
     unpaired: (session: string, names: readonly string[]) =>
       unpairedAgent(this.ctx, session, names),
     pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),

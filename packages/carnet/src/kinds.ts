@@ -50,6 +50,10 @@ export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | 
   return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
 }
 
+// Given instead of a contract when the pairing is only a guess between sibling launches.
+export const AGENT_BRIEF_HINT =
+  'Your contract: call `agent_brief` with the agent name your prompt gives you.';
+
 export function kindAction(agent: Pick<Agent, 'kind'>): KindAction {
   return KIND_ACTIONS[agent.kind];
 }

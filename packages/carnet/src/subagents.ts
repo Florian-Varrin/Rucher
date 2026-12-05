@@ -158,6 +158,33 @@ function repairByName(ctx: Ctx, session: string, hostAgentId: string, names: str
   setHostAgentId(ctx, named.id, hostAgentId);
 }
 
+// A launch in parallel can be paired by start order with a sibling's agent; its name, readable once
+// it runs, puts it back on its own before the guard judges its calls.
+export function confirmSubagent(
+  ctx: Ctx,
+  session: string,
+  hostAgentId: string,
+  names: string[],
+): Agent | undefined {
+  repairByName(ctx, session, hostAgentId, names);
+  return byHostAgentId(ctx, session, hostAgentId);
+}
+
+// Agents the start-order fallback could still pick: more than none means a pairing just made by it
+// may belong to a sibling.
+export function fallbackCandidates(ctx: Ctx, session: string): number {
+  const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
+  const row = ctx.db
+    .prepare(
+      `SELECT COUNT(*) AS count FROM agents
+       WHERE session = ? AND host_agent_id IS NULL AND status != 'closed'
+         AND (launch_requested_at >= ?
+           OR (status = 'running' AND blocked_on IS NULL AND started_at >= ?))`,
+    )
+    .get(session, since, since) as { count: number };
+  return Number(row.count);
+}
+
 export function stopSubagent(
   ctx: Ctx,
   session: string,

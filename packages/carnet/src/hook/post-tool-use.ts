@@ -25,9 +25,10 @@ export function subagentVerdict(
   carnet: Carnet,
   payload: HostToolPayload,
   scratchRoots: string[],
+  names: string[] = [],
 ): Verdict {
   if (!payload.agent_id || !payload.tool_name) return ALLOW;
-  const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
+  const agent = carnet.agents.confirmSubagent(payload.session_id, payload.agent_id, names);
   const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
   if (!kind) return ALLOW;
   return checkToolCall(
