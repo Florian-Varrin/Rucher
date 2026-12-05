@@ -68,3 +68,11 @@ test('the stop of a paired agent records its token use on the finished event', (
   expect(finished && eventUsage(finished)).toEqual(usage);
   expect(formatUsage(usage!)).toBe('120k in · 2k out · starts at 120k · 1 turns');
 });
+
+test('messages without an id each count as a turn', () => {
+  const line = JSON.stringify({
+    type: 'assistant',
+    message: { usage: { input_tokens: 1, output_tokens: 2 } },
+  });
+  expect(claudeTranscriptUsage(transcript([line, line]))?.turns).toBe(2);
+});

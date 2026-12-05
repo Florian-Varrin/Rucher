@@ -1,7 +1,8 @@
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { TranscriptUsage } from './host.ts';
 
 const TAIL_BYTES = 512 * 1024;
+const CHUNK_BYTES = 1024 * 1024;
 
 interface Usage {
   input: number;
@@ -46,15 +47,33 @@ function assistantUsage(line: string): { id: string; usage: Usage } | undefined 
 
 const contextOf = (usage: Usage) => usage.input + usage.cacheRead + usage.cacheCreation;
 
+// A subagent transcript can hold tens of megabytes: it is read by chunks, never whole.
+function* fileLines(path: string): Generator<string> {
+  const descriptor = openSync(path, 'r');
+  try {
+    const buffer = Buffer.alloc(CHUNK_BYTES);
+    let rest = Buffer.alloc(0);
+    for (;;) {
+      const read = readSync(descriptor, buffer, 0, CHUNK_BYTES, null);
+      if (read === 0) break;
+      let data = Buffer.concat([rest, buffer.subarray(0, read)]);
+      let newline = data.indexOf(10);
+      while (newline !== -1) {
+        yield data.subarray(0, newline).toString('utf8');
+        data = data.subarray(newline + 1);
+        newline = data.indexOf(10);
+      }
+      rest = Buffer.from(data);
+    }
+    if (rest.length) yield rest.toString('utf8');
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 // Claude Code writes one line per content block of a message, each repeating the message's usage,
 // so a message counts once.
 export function claudeTranscriptUsage(path: string): TranscriptUsage | undefined {
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
   const seen = new Set<string>();
   const total: TranscriptUsage = {
     turns: 0,
@@ -65,17 +84,24 @@ export function claudeTranscriptUsage(path: string): TranscriptUsage | undefined
     firstContext: 0,
     lastContext: 0,
   };
-  for (const line of text.split('\n')) {
-    const found = assistantUsage(line);
-    if (!found || seen.has(found.id)) continue;
-    seen.add(found.id);
-    total.turns += 1;
-    total.input += found.usage.input;
-    total.cacheRead += found.usage.cacheRead;
-    total.cacheCreation += found.usage.cacheCreation;
-    total.output += found.usage.output;
-    if (total.turns === 1) total.firstContext = contextOf(found.usage);
-    total.lastContext = contextOf(found.usage);
+  try {
+    for (const line of fileLines(path)) {
+      const found = assistantUsage(line);
+      if (!found) continue;
+      if (found.id) {
+        if (seen.has(found.id)) continue;
+        seen.add(found.id);
+      }
+      total.turns += 1;
+      total.input += found.usage.input;
+      total.cacheRead += found.usage.cacheRead;
+      total.cacheCreation += found.usage.cacheCreation;
+      total.output += found.usage.output;
+      if (total.turns === 1) total.firstContext = contextOf(found.usage);
+      total.lastContext = contextOf(found.usage);
+    }
+  } catch {
+    return undefined;
   }
   return total.turns ? total : undefined;
 }

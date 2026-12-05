@@ -144,7 +144,7 @@ function indexTranscript(
   for (const chunk of slice.chunks) {
     if (indexed + chunk.text.length > SEARCH_LIMITS.sessionTranscriptCharacters) {
       partial = 1;
-      continue;
+      break;
     }
     indexed += chunk.text.length;
     saveDoc(ctx, {

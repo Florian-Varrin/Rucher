@@ -29,7 +29,9 @@ export function socketTransport(socket: Socket): Transport {
   });
   return {
     send(line) {
-      if (!socket.destroyed) socket.write(line);
+      if (socket.destroyed) return false;
+      socket.write(line);
+      return true;
     },
     onLine(listener) {
       lineListeners.push(listener);

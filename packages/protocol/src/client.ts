@@ -149,7 +149,11 @@ export function createClient(transport: Transport, options: ClientOptions = {}):
           reject,
           timer,
         });
-        transport.send(encodeLine(request(id, method, wire as Request['params'])));
+        if (!transport.send(encodeLine(request(id, method, wire as Request['params'])))) {
+          clearTimeout(timer);
+          pending.delete(id);
+          reject(new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'Connection closed'));
+        }
       });
     },
     on(event, listener) {

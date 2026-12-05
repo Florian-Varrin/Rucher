@@ -86,3 +86,14 @@ test('the handshake refuses another protocol version', async () => {
   expect(error.code).toBe(ERROR_CODES.PROTOCOL_MISMATCH);
   expect(error.data).toEqual({ server: 2, client: 1 });
 });
+
+test('a request the transport could not send fails at once', async () => {
+  const client = createClient({
+    send: () => false,
+    onLine: () => {},
+    onClose: () => {},
+    close: () => {},
+  });
+  const error = await rejection(client.request('server.status', {}, { timeoutMs: 60_000 }));
+  expect(error.code).toBe(ERROR_CODES.SERVER_UNAVAILABLE);
+});

@@ -1,5 +1,6 @@
 export interface Transport {
-  send(line: string): void;
+  // False when the connection is already gone, so the caller fails at once.
+  send(line: string): boolean;
   onLine(listener: (line: string) => void): void;
   onClose(listener: (error?: Error) => void): void;
   close(): void;
@@ -30,11 +31,12 @@ function memoryEnd(): MemoryEnd {
     transport: {
       send(line) {
         const peer = end.peer;
-        if (end.closed || !peer) return;
+        if (end.closed || !peer) return false;
         queueMicrotask(() => {
           if (peer.closed) return;
           for (const listener of peer.lineListeners) listener(line.replace(/\n$/, ''));
         });
+        return true;
       },
       onLine(listener) {
         end.lineListeners.push(listener);

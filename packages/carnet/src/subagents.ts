@@ -167,6 +167,7 @@ export function stopSubagent(
 ): Agent | undefined {
   repairByName(ctx, session, hostAgentId, names);
   const agent = byHostAgentId(ctx, session, hostAgentId);
+  if (agent && agent.status !== 'running' && usage) attachUsage(ctx, agent.id, usage);
   if (!agent || agent.status !== 'running') return undefined;
   const payload = usage ? { usage } : undefined;
   if (agent.pendingStatus) {
@@ -182,4 +183,19 @@ export function stopSubagent(
     payload,
   });
   return byHostAgentId(ctx, session, hostAgentId);
+}
+
+// The stop can arrive after the fallback published the agent: its finished event still gets the usage.
+function attachUsage(ctx: Ctx, agentId: number, usage: TranscriptUsage): void {
+  const row = ctx.db
+    .prepare(
+      "SELECT id, payload FROM events WHERE agent_id = ? AND type = 'finished' ORDER BY id DESC LIMIT 1",
+    )
+    .get(agentId) as { id: number; payload: string | null } | undefined;
+  if (!row) return;
+  const payload = row.payload === null ? {} : (JSON.parse(row.payload) as Record<string, unknown>);
+  if (payload.usage) return;
+  ctx.db
+    .prepare('UPDATE events SET payload = ? WHERE id = ?')
+    .run(JSON.stringify({ ...payload, usage }), row.id);
 }
