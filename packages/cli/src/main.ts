@@ -42,9 +42,11 @@ import {
 } from './commands/notes.ts';
 import {
   finishLaunch,
+  type AttachLaunch,
   type CliLaunch,
   planFork,
   planNew,
+  liveAttach,
   planResume,
   positionals,
   spawnLaunch,
@@ -671,11 +673,16 @@ const refCommand = defineCommand({
 async function launch(
   io: Io,
   workspace: string | undefined,
-  plan: (carnet: Carnet) => CliLaunch | Promise<CliLaunch>,
+  plan: (carnet: Carnet) => CliLaunch | AttachLaunch | Promise<CliLaunch | AttachLaunch>,
 ): Promise<void> {
   try {
     const carnet = openCliCarnet(io, workspace);
     const launchPlan = await plan(carnet);
+    if ('attach' in launchPlan) {
+      carnet.close();
+      process.exitCode = spawnLaunch(launchPlan, io.env);
+      return;
+    }
     startLaunch(carnet, launchPlan);
     carnet.close();
     const exitCode = spawnLaunch(launchPlan, io.env);
@@ -760,7 +767,7 @@ const resumeCommand = defineCommand({
     await launch(io, args.ws, async (carnet) => {
       const reference =
         positionals(withoutWorkspaceOption(own))[0] ?? (await pickSession(carnet)).id;
-      return planResume(carnet, io, reference, passthrough);
+      return liveAttach(carnet, io, reference) ?? planResume(carnet, io, reference, passthrough);
     });
   },
 });

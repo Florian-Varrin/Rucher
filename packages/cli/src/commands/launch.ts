@@ -6,13 +6,14 @@ import {
   launchHost,
   type LaunchPlan,
   launchStarted,
+  type LiveSession,
   prepareFork,
   prepareNew,
   prepareResume,
   type SessionKind,
 } from '@rucher/carnet';
 import type { Io } from '../io.ts';
-import { findSession } from '../session.ts';
+import { CliError, findSession } from '../session.ts';
 
 export interface CliLaunch {
   command: string;
@@ -20,6 +21,15 @@ export interface CliLaunch {
   cwd: string;
   env: Record<string, string>;
   plan: LaunchPlan;
+}
+
+// A session the host still runs elsewhere: opened as it is, never tracked as a new launch.
+export interface AttachLaunch {
+  attach: true;
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
 }
 
 export interface SplitArguments {
@@ -80,6 +90,31 @@ export function planResume(
   return hostLaunch(plan, passthrough);
 }
 
+export type LiveCheck = (sessionId: string) => LiveSession | undefined;
+
+// Resuming a session the host still runs would fail, or open it twice.
+export function liveAttach(
+  carnet: Carnet,
+  io: Io,
+  reference: string,
+  live?: LiveCheck,
+): AttachLaunch | undefined {
+  const session = findSession(carnet, reference);
+  const host = launchHost(session.host);
+  const found = (live ?? ((id) => host.liveSession?.(id, io.env)))(session.id);
+  if (!found) return undefined;
+  const label = session.name ?? session.id.slice(0, 8);
+  if (found.kind === 'interactive' || !host.attachCommand) {
+    throw new CliError(
+      `Session ${label} is already open in another terminal`,
+      `switch to that terminal, or branch a copy: rucher fork ${label}`,
+    );
+  }
+  const command = host.attachCommand(found.id);
+  io.stderr(`${label} is running in the background: attaching\n`);
+  return { attach: true, ...command, cwd: io.cwd };
+}
+
 export interface ForkOptions {
   name?: string | undefined;
   active?: boolean | undefined;
@@ -112,7 +147,7 @@ export function finishLaunch(carnet: Carnet, launch: CliLaunch): void {
   launchEnded(carnet, launch.plan);
 }
 
-export function spawnLaunch(launch: CliLaunch, env: NodeJS.ProcessEnv): number {
+export function spawnLaunch(launch: CliLaunch | AttachLaunch, env: NodeJS.ProcessEnv): number {
   const result = spawnSync(launch.command, launch.args, {
     cwd: launch.cwd,
     stdio: 'inherit',

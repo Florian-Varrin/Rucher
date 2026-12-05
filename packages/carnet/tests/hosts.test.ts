@@ -4,6 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import {
   type CarnetError,
   claudeCodeLaunch,
+  claudeLiveSession,
   createWorkspace,
   DEFAULT_HOST,
   workspaceHosts,
@@ -59,4 +60,16 @@ test('claude-code finds a conversation in any project directory, none before the
   expect(claudeCodeLaunch.hasConversation(session, env)).toBe(false);
   writeFileSync(join(other, 'abc-123.jsonl'), '{}\n');
   expect(claudeCodeLaunch.hasConversation(session, env)).toBe(true);
+});
+
+test('claude agents output tells a background session from an interactive one, and fails open', () => {
+  const json = JSON.stringify([
+    { id: '12b4ac0b', kind: 'background', sessionId: 'bg-session', state: 'blocked' },
+    { pid: 42, kind: 'interactive', sessionId: 'open-session', status: 'busy' },
+  ]);
+  expect(claudeLiveSession(json, 'bg-session')).toEqual({ kind: 'background', id: '12b4ac0b' });
+  expect(claudeLiveSession(json, 'open-session')).toEqual({ kind: 'interactive' });
+  expect(claudeLiveSession(json, 'other')).toBeUndefined();
+  expect(claudeLiveSession('not json', 'bg-session')).toBeUndefined();
+  expect(claudeLiveSession('{}', 'bg-session')).toBeUndefined();
 });

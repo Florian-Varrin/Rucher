@@ -49,6 +49,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
 - **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
+- **Claude Code refuses to resume a session it still runs in the background** ("running in the background … claude attach"). `rucher resume` checks `claude agents --json` first and attaches instead; a launch that never ran must not go through `finishLaunch`, which marks the session ended.
 
 ## CLI and tests
 

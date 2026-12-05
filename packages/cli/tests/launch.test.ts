@@ -5,6 +5,7 @@ import { expect, test } from 'vite-plus/test';
 import { sessionEnd, sessionStart } from '../src/commands/hook.ts';
 import {
   finishLaunch,
+  liveAttach,
   planFork,
   planNew,
   planResume,
@@ -279,4 +280,27 @@ test('fork refuses a session with no conversation yet and points to resume', () 
     message: 'Session shop-auth has no conversation yet, nothing to fork',
     hint: 'rucher resume shop-auth --ws shop',
   });
+});
+
+test('resume attaches to a session the host runs in the background, without marking a launch', () => {
+  const { carnet, env } = shopWorkspace();
+  const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  const id = created.plan.sessionId ?? '';
+  startLaunch(carnet, created);
+  const io = makeIo({ env });
+  const attach = liveAttach(carnet, io, 'shop-auth', (sessionId) =>
+    sessionId === id ? { kind: 'background', id: 'abc123' } : undefined,
+  );
+  expect(attach).toMatchObject({ attach: true, command: 'claude', args: ['attach', 'abc123'] });
+  expect(io.errors.join('')).toContain('shop-auth is running in the background: attaching');
+  expect(carnet.sessions.require(id).status).toBe('running');
+});
+
+test('resume refuses a session open in another terminal, and resumes one not live', () => {
+  const { carnet, env } = shopWorkspace();
+  planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  expect(() =>
+    liveAttach(carnet, makeIo({ env }), 'shop-auth', () => ({ kind: 'interactive' })),
+  ).toThrowError(/already open in another terminal/);
+  expect(liveAttach(carnet, makeIo({ env }), 'shop-auth', () => undefined)).toBeUndefined();
 });

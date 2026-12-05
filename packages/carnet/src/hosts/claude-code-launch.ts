@@ -1,7 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LaunchPlan } from '../launch-plan.ts';
-import type { LaunchHost } from './host.ts';
+import type { LaunchHost, LiveSession } from './host.ts';
 import {
   claudeProjectFolder,
   continuesConversation,
@@ -14,6 +15,30 @@ function modeArguments(plan: LaunchPlan): string[] {
   if (plan.mode === 'fork') return ['--resume', plan.parentId ?? '', '--fork-session'];
   if (plan.mode === 'resume') return ['--resume', plan.sessionId ?? ''];
   return ['--session-id', plan.sessionId ?? ''];
+}
+
+const AGENTS_TIMEOUT_MILLISECONDS = 3000;
+
+// `claude agents --json` lists the live sessions, interactive and background; its shape is not a
+// documented contract, so anything unexpected reads as not live.
+export function claudeLiveSession(json: string, sessionId: string): LiveSession | undefined {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(entries)) return undefined;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    if (record.sessionId !== sessionId) continue;
+    if (record.kind === 'background' && typeof record.id === 'string') {
+      return { kind: 'background', id: record.id };
+    }
+    if (record.kind === 'interactive') return { kind: 'interactive' };
+  }
+  return undefined;
 }
 
 export const claudeCodeLaunch: LaunchHost = {
@@ -32,6 +57,19 @@ export const claudeCodeLaunch: LaunchHost = {
       // Repos are added directories: without it Claude Code skips their CLAUDE.md.
       env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' },
     };
+  },
+  liveSession(sessionId, env = process.env) {
+    const result = spawnSync('claude', ['agents', '--json'], {
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: AGENTS_TIMEOUT_MILLISECONDS,
+    });
+    if (result.error || result.status !== 0 || !result.stdout) return undefined;
+    return claudeLiveSession(result.stdout, sessionId);
+  },
+  attachCommand(id) {
+    return { command: 'claude', args: ['attach', id], env: {} };
   },
   // Claude Code keeps each conversation under a project directory derived from its cwd.
   transcriptFiles(session, env = process.env) {
