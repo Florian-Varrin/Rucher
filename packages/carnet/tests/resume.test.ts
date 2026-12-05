@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { handleSessionStart, resumeContext, rulesVersion } from '../src/index.ts';
+import { handleSessionStart, resumeContext, resumeSummary, rulesVersion } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 test('resume context keeps the status and drops the oldest events to fit', () => {
@@ -42,7 +42,7 @@ test('a session started by rucher gets context only on resume', () => {
     undefined,
   );
   const resumed = handleSessionStart(carnet, { ...base, source: 'resume' }, env);
-  expect(resumed.additionalContext).toContain('state when resumed');
+  expect(resumed.additionalContext).toContain('resumed: no open agent');
 });
 
 test('resume context shows the session notes as a summary line', () => {
@@ -55,4 +55,19 @@ test('resume context shows the session notes as a summary line', () => {
   const context = resumeContext(carnet, carnet.sessions.require(SESSION));
   expect(context).toContain('Notes  1 added');
   expect(context).not.toContain('+ #1');
+});
+
+test('the resume summary is one line naming what waits, what runs and the last step', () => {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'plan' });
+  carnet.agents.finish(SESSION, 'theme-pass', { reportPath: 'p.md', hasQuestions: false });
+  carnet.table.set(SESSION, { text: 'Reviewing the theme' });
+  const summary = resumeSummary(carnet, carnet.sessions.require(SESSION));
+  expect(summary).not.toContain('\n');
+  expect(summary).toMatch(/^Rucher session .+ resumed: Main: Reviewing the theme; /);
+  expect(summary).toContain('1 waiting on you, first theme-pass (plan validate');
+  expect(summary).toContain('1 running');
+  expect(summary).toMatch(/last event \d\d:\d\d {2}finished {2}theme-pass/);
+  expect(summary.endsWith('Full state: session_resume_info.')).toBe(true);
 });

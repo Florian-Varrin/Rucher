@@ -28,19 +28,19 @@ const LAUNCH_ARGUMENTS: Record<KindName, string> = {
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
-    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.',
-  plan: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
+    'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.',
+  plan: 'Launch a Rucher plan agent (a fork, never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
   implement:
-    'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.',
+    'Launch a Rucher implement agent: a fork coding in its own worktree. Only when the human asks for one.',
   review:
-    'Launch a Rucher review agent: a cold agent that reviews an implement agent or the main repo. Use only when the human asks for a review.',
+    'Launch a Rucher review agent: a cold agent reviewing an implement agent or the main repo. Only when the human asks.',
 };
 
 const COLD_DESCRIPTIONS: Partial<Record<KindName, string>> = {
   research:
-    'Rucher research agent without the conversation: answers one question from code, docs and the web, changes nothing. Launched only through /rucher:start:research --cold.',
+    'Cold Rucher research agent: answers one question, changes nothing. Only through /rucher:start:research --cold.',
   review:
-    'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:start:review.',
+    'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.',
 };
 
 const article = (kind: KindName) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -150,7 +150,7 @@ export function renderNextSkill(docs: KindDoc[]): string {
   return `${frontmatter({
     name: 'next',
     description:
-      "Run the next action of a finished Rucher agent, the top of Waiting on you when none is named: inject a research, validate a plan agent's questions and plan, apply an implement, commit a tested one, triage a review's findings. Use only when the human asks to handle the next agent, an agent's report, or to inject, validate, apply, commit or triage an agent.",
+      'Next action of a finished Rucher agent (first waiting when none is named): inject, validate, apply, commit or triage. Only when the human asks.',
     'argument-hint': '[agent] [--text]',
   })}
 ${GENERATED('docs/kinds/*.md')}

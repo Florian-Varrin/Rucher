@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import {
   AGENT_KINDS,
   type AgentKind,
@@ -23,6 +24,13 @@ import { configCheck, configPath, configShow } from './commands/config.ts';
 import { findOnce } from './commands/find.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
+import {
+  hookDebugPath,
+  hookDebugRows,
+  readHookDebug,
+  renderHookDebug,
+  runHookCommand,
+} from './hook-debug.ts';
 import {
   notesAdd,
   notesDrop,
@@ -1070,13 +1078,23 @@ const hookCommand = defineCommand({
     'session-start': defineCommand({
       meta: { name: 'session-start', description: 'SessionStart hook: records the session' },
       async run() {
-        process.exitCode = sessionStart(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'session-start',
+          sessionStart,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'session-end': defineCommand({
       meta: { name: 'session-end', description: 'SessionEnd hook: marks the session idle' },
       async run() {
-        process.exitCode = sessionEnd(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'session-end',
+          sessionEnd,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'pre-tool-use': defineCommand({
@@ -1085,13 +1103,18 @@ const hookCommand = defineCommand({
         description: 'PreToolUse hook: marks the main turn as waiting on the human',
       },
       async run() {
-        process.exitCode = preToolUse(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'pre-tool-use',
+          preToolUse,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     stop: defineCommand({
       meta: { name: 'stop', description: "Stop hook: ends the main agent's turn" },
       async run() {
-        process.exitCode = stopHook(await readStdin(), processIo());
+        process.exitCode = runHookCommand('stop', stopHook, await readStdin(), processIo());
       },
     }),
     'post-tool-use': defineCommand({
@@ -1101,7 +1124,12 @@ const hookCommand = defineCommand({
           "PostToolUse hook: marks the main turn working, adds a repo's notes the first time a tool touches it",
       },
       async run() {
-        process.exitCode = postToolUse(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'post-tool-use',
+          postToolUse,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'user-prompt-submit': defineCommand({
@@ -1111,7 +1139,12 @@ const hookCommand = defineCommand({
           'UserPromptSubmit hook: starts the main turn, names the session after a /rename',
       },
       async run() {
-        process.exitCode = userPromptSubmit(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'user-prompt-submit',
+          userPromptSubmit,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'subagent-start': defineCommand({
@@ -1120,7 +1153,32 @@ const hookCommand = defineCommand({
         description: 'SubagentStart hook: pairs the fork with its agent',
       },
       async run() {
-        process.exitCode = subagentStart(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'subagent-start',
+          subagentStart,
+          await readStdin(),
+          processIo(),
+        );
+      },
+    }),
+    debug: defineCommand({
+      meta: {
+        name: 'debug',
+        description:
+          'What the hooks injected while RUCHER_HOOK_DEBUG=1: calls, bytes and estimated tokens per hook',
+      },
+      args: {
+        session: { type: 'string', description: 'Only this session (id or id prefix)' },
+        clear: { type: 'boolean', description: 'Empty the debug log' },
+      },
+      run({ args }) {
+        const io = processIo();
+        if (args.clear) {
+          rmSync(hookDebugPath(io.env), { force: true });
+          return;
+        }
+        io.stdout(renderHookDebug(hookDebugRows(readHookDebug(io.env, args.session))));
+        io.stdout(`log: ${hookDebugPath(io.env)}\n`);
       },
     }),
     'subagent-stop': defineCommand({
@@ -1129,7 +1187,12 @@ const hookCommand = defineCommand({
         description: 'SubagentStop hook: flags a fork that never called agent_done',
       },
       async run() {
-        process.exitCode = subagentStop(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'subagent-stop',
+          subagentStop,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
   },

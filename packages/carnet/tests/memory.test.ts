@@ -171,13 +171,13 @@ test('resume and compact bring back the notes already entered, after the resume 
   toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(web, 'a.ts') } });
   const resumed = start(carnet, root, 'resume');
   expect(resumed.contextParts).toHaveLength(2);
-  expect(resumed.contextParts[0]).toContain('state when resumed');
+  expect(resumed.contextParts[0]).toContain('session_resume_info');
   expect(resumed.contextParts[1]).toContain('(2 notes');
   expect(resumed.contextParts[1]).toContain('SSR cache');
   expect(resumed.contextParts[1]).not.toContain('REDIS_URL');
   const compacted = start(carnet, root, 'compact');
   expect(compacted.contextParts).toContain(resumed.contextParts[1]);
-  expect(compacted.contextParts.join('\n')).not.toContain('state when resumed');
+  expect(compacted.contextParts.join('\n')).not.toContain('session_resume_info');
 });
 
 test('a fork gets no memory part but keeps its parent repos for later', () => {

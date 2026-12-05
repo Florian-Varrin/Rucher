@@ -1,6 +1,6 @@
 ---
 name: research
-description: 'Rucher research agent without the conversation: answers one question from code, docs and the web, changes nothing. Launched only through /rucher:start:research --cold.'
+description: 'Cold Rucher research agent: answers one question, changes nothing. Only through /rucher:start:research --cold.'
 disallowedTools: Edit, NotebookEdit
 ---
 

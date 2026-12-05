@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:start:review.'
+description: 'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.'
 disallowedTools: Edit, NotebookEdit
 ---
 

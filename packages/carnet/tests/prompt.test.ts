@@ -126,7 +126,7 @@ test('a resume keeps the recorded version and tells when the rules changed since
   });
   const resumed = run('resume', {});
   expect(resumed.session.promptVersion).toBe('oldversion00');
-  expect(resumed.contextParts[0]).toContain('state when resumed');
+  expect(resumed.contextParts[0]).toContain('session_resume_info');
   expect(resumed.additionalContext).not.toContain('started without rucher');
   expect(resumed.notices).toEqual([RULES_UPDATED_NOTICE]);
   const current = rulesVersion(carnet.requireWorkspace(), home);

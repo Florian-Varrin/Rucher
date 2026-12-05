@@ -1,6 +1,6 @@
 ---
 name: rucher
-description: Rucher multi-agent workflow for Claude Code. Dispatch forks (sub-agents) in parallel, track them in Carnet, then apply, test and commit their work one at a time. Use when the user asks to start, run, review or apply forks, to work in parallel, to see what is waiting, or invokes /rucher.
+description: Rucher multi-agent workflow. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
 ---
 
 <!-- Generated from docs/workflow.md by pnpm run build. Do not edit. -->

@@ -106,7 +106,7 @@ test('on resume it prints the session state as additional context', () => {
     hookSpecificOutput: { hookEventName: string; additionalContext: string };
   };
   expect(output.hookSpecificOutput.hookEventName).toBe('SessionStart');
-  expect(output.hookSpecificOutput.additionalContext).toContain('state when resumed');
+  expect(output.hookSpecificOutput.additionalContext).toContain('Full state: session_resume_info');
 });
 
 test('subagent hooks flag a fork that stopped without agent_done', () => {

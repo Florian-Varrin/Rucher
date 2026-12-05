@@ -1,6 +1,6 @@
 ---
 name: research
-description: 'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.'
+description: 'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.'
 argument-hint: '<question> [--cold [--model <model>]] [--sandbox <name>]'
 ---
 

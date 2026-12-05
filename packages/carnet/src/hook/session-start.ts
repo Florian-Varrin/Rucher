@@ -11,7 +11,7 @@ import { hostById } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
 import { memoryHalfLife } from '../notes.ts';
 import { purgeDays } from '../purge.ts';
-import { resumeContext } from '../resume.ts';
+import { resumeSummary } from '../resume.ts';
 import type { HookEnv, HookSessionPayload, Session } from '../sessions.ts';
 
 export interface SessionStartResult {
@@ -101,7 +101,7 @@ export function handleSessionStart(
   if (hostById(session.host).hooks?.rendersSystemPrompt(source)) {
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
-  if (source === 'resume') contextParts.push(resumeContext(carnet, session));
+  if (source === 'resume') contextParts.push(resumeSummary(carnet, session));
   const memory = startMemory(carnet, session, source, env);
   if (memory) contextParts.push(memory);
   if (source === 'compact' && !launchedVersion) {

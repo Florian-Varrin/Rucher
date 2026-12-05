@@ -116,7 +116,7 @@ rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--act
 
 `rucher fork <session> [<name>] [--active]` resumes the session with `--fork-session`: Claude Code gives the branch a new id, and the `SessionStart` hook records it as a child of the original. The branch is `temp` unless `--active` is given, which needs a name.
 
-On resume, the `SessionStart` hook adds context to the conversation: the session's status view and its last 20 journal events, capped at about 2000 characters (oldest events dropped first). Claude picks up where it stopped without you pasting anything.
+On resume, the `SessionStart` hook adds one line to the conversation: the Main line, what waits on you first, the number of running and blocked agents, and the last journal event. The resumed conversation already holds its history; the main agent calls `session_resume_info` for the full status view and the last 20 events when it needs them.
 
 The other ways back in also stay in the same Carnet session: `claude --resume <id>`, `claude --continue`, the resume picker and `/resume`. The MCP server follows the session the hooks last recorded for its Claude process, so tool calls land where the conversation is.
 

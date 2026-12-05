@@ -1,6 +1,6 @@
 ---
 name: next
-description: "Run the next action of a finished Rucher agent, the top of Waiting on you when none is named: inject a research, validate a plan agent's questions and plan, apply an implement, commit a tested one, triage a review's findings. Use only when the human asks to handle the next agent, an agent's report, or to inject, validate, apply, commit or triage an agent."
+description: 'Next action of a finished Rucher agent (first waiting when none is named): inject, validate, apply, commit or triage. Only when the human asks.'
 argument-hint: '[agent] [--text]'
 ---
 

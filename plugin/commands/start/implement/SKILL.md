@@ -1,6 +1,6 @@
 ---
 name: implement
-description: 'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.'
+description: 'Launch a Rucher implement agent: a fork coding in its own worktree. Only when the human asks for one.'
 argument-hint: <task>
 ---
 

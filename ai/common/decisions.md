@@ -7,6 +7,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **The human keeps the hand.** Only the human launches agents, asks for a report and its next action, applies, tests and commits; agents propose and never commit, push or stash. Reason: review stays sequential (`docs/manifesto.md`).
 - **On top of Claude Code, not instead of it.** Rucher drives the official `claude` binary, its sessions, forks, hooks and MCP, with the user's own subscription. It never reads or reuses the OAuth token and has no hosted version (`README.md`).
 - **Logic in Carnet, few model tokens.** Tools infer state and defaults, one call per step, short text results. The model never maintains state or views by hand.
+- **Injected context is a budget.** Every session rereads the plugin's MCP texts, skill descriptions and hook output on each turn. Hooks inject only what the conversation lacks (resume: one line, repo notes once per repo, nothing on prompts), full state is one tool call away, and a test caps the MCP instructions and tool definitions. `RUCHER_HOOK_DEBUG=1` with `rucher hook debug` measures the hooks.
 - **Carnet is always faithful.** "Main working" comes from hooks (turn start and main tool use set it, Stop clears it), never from a model-driven flag, which goes stale when a call is forgotten.
 - **No commit, apply or orchestration kind for forks.** Applying stays the main agent's step, one fork at a time.
 

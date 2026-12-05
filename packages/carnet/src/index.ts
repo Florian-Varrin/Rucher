@@ -321,6 +321,7 @@ export {
   RESUME_EVENTS,
   RESUME_MAX_CHARACTERS,
   resumeContext,
+  resumeSummary,
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';

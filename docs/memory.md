@@ -78,7 +78,7 @@ At start (`rucher hook session-start`):
 | Source             | Brought in                                                                   |
 | ------------------ | ---------------------------------------------------------------------------- |
 | `startup`, `clear` | the general notes, and the notes of the session's repo when it starts in one |
-| `resume`           | after the resume context, the notes the session already had                  |
+| `resume`           | after the resume summary, the notes the session already had                  |
 | `compact`          | the notes the session already had                                            |
 
 A session started in its workspace's run directory has no repo yet. A repo's notes come in the first time a tool touches a file of that repo (`rucher hook post-tool-use`, on `Read`, `Edit`, `Write`, `Grep`, `Glob` and `Bash`): the file path, the search path, or the shell's working directory for `Bash` (commands are not parsed). Once per repo and per session; a note shared with a repo already brought in is not repeated. Forks run in their parent's context, so they get nothing of their own.
@@ -92,6 +92,6 @@ Learnings
   #21  [shop-web] the preview build needs NODE_ENV=production
 ```
 
-Inside each kind, notes come by weight, newest first on a tie. Each injection stays under `RUCHER_MEMORY_MAX_CHARACTERS` (default 2000), on its own budget, separate from the resume context: learnings are cut first, then decisions, dead ends last, the lowest weight first inside a kind, and the header says how many were left out. Every message also marks the day as active (`active_days`), for the weights.
+Inside each kind, notes come by weight, newest first on a tie. Each injection stays under `RUCHER_MEMORY_MAX_CHARACTERS` (default 2000), on its own budget: learnings are cut first, then decisions, dead ends last, the lowest weight first inside a kind, and the header says how many were left out. Every message also marks the day as active (`active_days`), for the weights.
 
 To unfold, read and drop notes from the pane, see [its keys](status-pane.md#keys-in---watch).

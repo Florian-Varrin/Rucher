@@ -1,6 +1,6 @@
 ---
 name: plan
-description: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.'
+description: 'Launch a Rucher plan agent (a fork, never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.'
 argument-hint: <task>
 ---
 

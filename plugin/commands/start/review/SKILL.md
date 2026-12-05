@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Launch a Rucher review agent: a cold agent that reviews an implement agent or the main repo. Use only when the human asks for a review.'
+description: 'Launch a Rucher review agent: a cold agent reviewing an implement agent or the main repo. Only when the human asks.'
 argument-hint: '<agent | main[:<range>]> [--model <model>]'
 ---
 
