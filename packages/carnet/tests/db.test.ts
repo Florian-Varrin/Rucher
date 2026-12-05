@@ -11,11 +11,13 @@ test('migrates an in-memory database to the latest version', () => {
     .all() as unknown as { name: string }[];
   expect(tables.map((table) => table.name)).toEqual([
     'active_days',
+    'agent_questions',
     'agents',
     'events',
     'note_citations',
     'note_repos',
     'notes',
+    'review_findings',
     'session_repos',
     'sessions',
     'table_items',
@@ -118,7 +120,7 @@ test('a fresh database refuses the paused status', () => {
   expect(() =>
     db
       .prepare(
-        "INSERT INTO sessions (id, status, created_at, last_active_at) VALUES ('s', 'paused', 'x', 'x')",
+        "INSERT INTO sessions (id, workspace, status, created_at, last_active_at) VALUES ('s', 'w', 'paused', 'x', 'x')",
       )
       .run(),
   ).toThrowError(/CHECK/);

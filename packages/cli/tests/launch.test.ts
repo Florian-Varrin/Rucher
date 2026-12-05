@@ -194,7 +194,7 @@ test('the picker lists named sessions first, then temp ones by short id', () => 
   expect(lines[1]).toMatch(/^2 {2}[0-9a-f]{8} +temp +running/);
 });
 
-test('rucher new renders the run directory before launching, and stays in place without a workspace', () => {
+test('rucher new renders the run directory before launching, and needs a workspace', () => {
   const { root, carnet } = shopWorkspace();
   rmSync(root, { recursive: true });
   const plan = planNew(carnet, makeIo(), { kind: 'temp' });
@@ -204,12 +204,10 @@ test('rucher new renders the run directory before launching, and stays in place 
 
   const env = { RUCHER_HOME: tempDirectory('home-') };
   const free = openCarnet({ env, cwd: tempDirectory('free-') });
-  const here = tempDirectory('here-');
-  const solo = planNew(free, makeIo({ cwd: here, env }), { kind: 'temp' });
-  expect(solo.cwd).toBe(here);
-  expect(solo.args).not.toContain('--add-dir');
-  expect(solo.env.RUCHER_WS).toBeUndefined();
-  expect(solo.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD).toBe('1');
+  expect(() =>
+    planNew(free, makeIo({ cwd: tempDirectory('here-'), env }), { kind: 'temp' }),
+  ).toThrow(/pass --ws/);
+  expect(free.sessions.list({ includeTemp: true })).toEqual([]);
 });
 
 test('resume and fork re-render the workspace of the session and keep its directory', () => {
@@ -280,6 +278,6 @@ test('fork refuses a session with no conversation yet and points to resume', () 
   expect(error).toBeInstanceOf(CliError);
   expect(error).toMatchObject({
     message: 'Session shop-auth has no conversation yet, nothing to fork',
-    hint: 'rucher resume shop-auth',
+    hint: 'rucher resume shop-auth --ws shop',
   });
 });

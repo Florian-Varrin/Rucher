@@ -1,34 +1,115 @@
-import { type Agent, type AgentRow, publishPending, toAgent } from './agents.ts';
+import { type Agent, type AgentRow, moveAgentStatus, publishPending, toAgent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
 export const STOPPED_NOTE = 'stopped without agent_done';
 
-function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
+export function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
   const row = ctx.db
     .prepare('SELECT * FROM agents WHERE session = ? AND host_agent_id = ?')
     .get(session, hostAgentId) as AgentRow | undefined;
   return row && toAgent(row);
 }
 
-// SubagentStart carries no name, so this pairing is provisional: the stop corrects it by name.
-export function pairSubagent(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
-  const paired = byHostAgentId(ctx, session, hostAgentId);
-  if (paired) return paired;
-  const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
+function unpairedByName(ctx: Ctx, session: string, names: readonly string[]): AgentRow | undefined {
+  for (const name of names) {
+    const row = ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND name = ? AND status != 'closed' AND host_agent_id IS NULL`,
+      )
+      .get(session, name) as AgentRow | undefined;
+    if (row) return row;
+  }
+  return undefined;
+}
+
+export function unpairedAgent(
+  ctx: Ctx,
+  session: string,
+  names: readonly string[],
+): Agent | undefined {
+  const row = unpairedByName(ctx, session, names);
+  return row && toAgent(row);
+}
+
+export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
   const row = ctx.db
     .prepare(
       `SELECT * FROM agents
-       WHERE session = ? AND status = 'running' AND host_agent_id IS NULL AND started_at >= ?
+       WHERE session = ? AND kind = 'plan' AND status = 'running' AND host_agent_id IS NULL
        ORDER BY started_at ASC, rowid ASC LIMIT 1`,
     )
-    .get(session, since) as AgentRow | undefined;
-  if (!row) return undefined;
+    .get(session) as AgentRow | undefined;
+  return row && toAgent(row);
+}
+
+export function requestLaunch(ctx: Ctx, session: string, name: string): void {
   ctx.db
-    .prepare('UPDATE agents SET host_agent_id = ? WHERE session = ? AND name = ?')
-    .run(hostAgentId, session, row.name);
+    .prepare('UPDATE agents SET launch_requested_at = ? WHERE session = ? AND name = ?')
+    .run(nowIso(ctx), session, name);
+}
+
+// Helpers (Explore, general-purpose) never stand in: only a fork or a Rucher cold agent can be
+// the launch an agent waits for. No type at all keeps the fallbacks for hosts that send none.
+export function pairsByFallback(agentType: string | undefined): boolean {
+  return agentType === undefined || agentType === 'fork' || /^rucher[\w-]*:/.test(agentType);
+}
+
+function openByName(ctx: Ctx, session: string, names: readonly string[]): AgentRow | undefined {
+  for (const name of names) {
+    const row = ctx.db
+      .prepare(`SELECT * FROM agents WHERE session = ? AND name = ? AND status != 'closed'`)
+      .get(session, name) as AgentRow | undefined;
+    if (row) return row;
+  }
+  return undefined;
+}
+
+function pairWith(ctx: Ctx, session: string, name: string, hostAgentId: string): Agent | undefined {
+  ctx.db
+    .prepare(
+      'UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL WHERE session = ? AND name = ?',
+    )
+    .run(hostAgentId, session, name);
   return byHostAgentId(ctx, session, hostAgentId);
+}
+
+// A name from the subagent pairs exactly, taking the agent back from a fallback holder since two
+// subagents never carry one name. Then the agent an Agent call announced; only then does the oldest
+// unpaired, unblocked agent of the last minute stand in, and the stop corrects it by name.
+export function pairSubagent(
+  ctx: Ctx,
+  session: string,
+  hostAgentId: string,
+  names: readonly string[] = [],
+  agentType?: string,
+): Agent | undefined {
+  const paired = byHostAgentId(ctx, session, hostAgentId);
+  if (paired) return paired;
+  const named = openByName(ctx, session, names);
+  if (named) return pairWith(ctx, session, named.name, hostAgentId);
+  if (!pairsByFallback(agentType)) return undefined;
+  const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
+  const row =
+    (ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND status != 'closed' AND host_agent_id IS NULL
+           AND launch_requested_at >= ?
+         ORDER BY launch_requested_at ASC, rowid ASC LIMIT 1`,
+      )
+      .get(session, since) as AgentRow | undefined) ??
+    (ctx.db
+      .prepare(
+        `SELECT * FROM agents
+         WHERE session = ? AND status = 'running' AND host_agent_id IS NULL AND blocked_on IS NULL
+           AND started_at >= ?
+         ORDER BY started_at ASC, rowid ASC LIMIT 1`,
+      )
+      .get(session, since) as AgentRow | undefined);
+  return row && pairWith(ctx, session, row.name, hostAgentId);
 }
 
 function byName(ctx: Ctx, session: string, name: string): Agent | undefined {
@@ -67,11 +148,7 @@ export function stopSubagent(
     publishPending(ctx, session, agent.name);
     return byHostAgentId(ctx, session, hostAgentId);
   }
-  ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'review', note = ?, updated_at = ? WHERE session = ? AND name = ?",
-    )
-    .run(STOPPED_NOTE, nowIso(ctx), session, agent.name);
+  moveAgentStatus(ctx, session, agent.name, 'review', STOPPED_NOTE);
   logEvent(ctx, session, { type: 'finished', agent: agent.name, note: STOPPED_NOTE });
   return byHostAgentId(ctx, session, hostAgentId);
 }

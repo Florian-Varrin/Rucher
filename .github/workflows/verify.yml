@@ -2,6 +2,9 @@ name: Verify
 
 on:
   pull_request:
+  push:
+    branches:
+      - develop
 
 permissions:
   contents: read
@@ -23,6 +26,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Release guard tests
+        run: bash .github/scripts/release-guard.test.sh
+
+      - name: Branch contains the last stable release
+        run: bash .github/scripts/release-guard.sh synced
 
       - name: pnpm version matches devEngines
         run: |

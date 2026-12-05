@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -16,6 +17,9 @@ import {
   workspaceList,
   workspacePath,
   workspaceRemove,
+  workspaceRename,
+  workspaceErrorsAsync,
+  workspaceMerge,
   workspaceShow,
   workspaceSync,
 } from '../src/commands/ws.ts';
@@ -32,22 +36,19 @@ function setup() {
 test('ws show names the workspace, its definition, run directory and repos', () => {
   const { env, api, workspace } = setup();
   const io = makeIo({ env, cwd: api });
-  expect(workspaceShow(io)).toBe(0);
+  expect(workspaceShow(io, { workspace: 'shop' })).toBe(0);
   const output = io.output.join('');
   expect(output).toContain(`definition: ${workspace.definition}`);
   expect(output).toContain(`run directory: ${workspace.runDirectory}`);
   expect(output).toContain(api);
-  const outside = makeIo({ env });
-  expect(workspaceShow(outside)).toBe(1);
-  expect(outside.errors.join('')).toContain('error:');
+  const fromRepo = makeIo({ env, cwd: api });
+  expect(workspaceShow(fromRepo)).toBe(1);
+  expect(fromRepo.errors.join('')).toContain('error: No Rucher workspace here: pass --ws <name>');
 });
 
-test('the workspace comes from --ws first, and a guess from the directory is said on stderr', () => {
+test('the workspace comes from --ws first, and a guess from the run directory is said on stderr', () => {
   const { env, api } = setup();
   createWorkspace('blog', { env });
-  const fromRepo = makeIo({ env, cwd: api });
-  expect(workspacePath(fromRepo)).toBe(0);
-  expect(fromRepo.errors.join('')).toMatch(/^workspace shop \(from shop-api-/);
   const named = makeIo({ env, cwd: api });
   expect(workspacePath(named, { workspace: 'blog' })).toBe(0);
   expect(named.output.join('')).toBe(`${loadWorkspace('blog', env).runDirectory}\n`);
@@ -248,4 +249,101 @@ test('ws drop archives the sessions and keeps notes and run directory; --purge d
   expect(empty.notes.list()).toHaveLength(0);
   empty.close();
   expect(readFileSync(join(loadWorkspace('shop', env).definition, 'CLAUDE.md'), 'utf8')).toBe('');
+});
+
+test('ws rename prints its plan on a dry run, then renames and names the backup', () => {
+  const { env } = setup();
+  const env2 = { ...env, CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const dry = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', dry, { dryRun: true, isAlive: () => false })).toBe(0);
+  expect(dry.output.join('')).toContain('would rename shop to store:');
+  expect(workspaceExists('shop', env2)).toBe(true);
+  const io = makeIo({ env: env2 });
+  expect(workspaceRename('shop', 'store', io, { isAlive: () => false })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('renamed shop to store');
+  expect(output).toContain('backup: ');
+  expect(output).toContain('rucher resume <session> --ws store');
+  expect(workspaceExists('store', env2)).toBe(true);
+  const taken = makeIo({ env: env2 });
+  expect(workspaceErrors(taken, () => workspaceRename('store', 'Bad', taken))).toBe(1);
+  expect(taken.errors.join('')).toContain('Invalid workspace name');
+});
+
+test('ws merge prints its plan, asks in a terminal, refuses without one, then merges and opens the instructions', async () => {
+  const { env } = setup();
+  const env2 = { ...env, CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  createWorkspace('store', { env: env2 });
+  const dry = makeIo({ env: env2 });
+  expect(await workspaceMerge('shop', 'store', dry, { dryRun: true, isAlive: () => false })).toBe(
+    0,
+  );
+  expect(dry.output.join('')).toContain('merge shop into store:');
+  const noTerminal = makeIo({ env: env2 });
+  expect(
+    await workspaceErrorsAsync(noTerminal, () =>
+      workspaceMerge('shop', 'store', noTerminal, { isAlive: () => false }),
+    ),
+  ).toBe(1);
+  expect(noTerminal.errors.join('')).toContain('pass --yes');
+  const declined = makeIo({ env: env2 });
+  const asked: string[] = [];
+  expect(
+    await workspaceMerge('shop', 'store', declined, {
+      isAlive: () => false,
+      confirm: async (question) => {
+        asked.push(question);
+        return false;
+      },
+    }),
+  ).toBe(1);
+  expect(asked).toEqual(['Merge shop into store? [y/N] ']);
+  expect(workspaceExists('shop', env2)).toBe(true);
+  const edited: string[] = [];
+  const io = makeIo({ env: env2 });
+  expect(
+    await workspaceMerge('shop', 'store', io, {
+      yes: true,
+      isAlive: () => false,
+      openEditor: (file) => {
+        edited.push(file);
+        return 0;
+      },
+    }),
+  ).toBe(0);
+  expect(io.output.join('')).toContain('merged shop into store');
+  expect(edited).toEqual([join(loadWorkspace('store', env2).definition, 'CLAUDE.md')]);
+  expect(workspaceExists('shop', env2)).toBe(false);
+});
+
+test('a merge plan lists each git tree on one line, with its repo and holder', async () => {
+  const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const api = tempDirectory('shop-api-');
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      stdio: 'pipe',
+    });
+  git(api, 'init', '-q', '-b', 'main');
+  writeFileSync(join(api, 'a.txt'), 'one\n');
+  git(api, 'add', 'a.txt');
+  git(api, 'commit', '-q', '-m', 'init');
+  const shop = createWorkspace('shop', { env, repos: [api] });
+  const tree = join(shop.runDirectory, 'worktrees', 'fix');
+  git(api, 'worktree', 'add', '-q', '-b', 'fix', tree);
+  const carnet = openWorkspaceCarnet(shop, { env });
+  carnet.sessions.upsertFromHook({
+    session_id: SESSION,
+    cwd: shop.runDirectory,
+    source: 'startup',
+  });
+  carnet.agents.start(SESSION, { name: 'fix', task: 't', kind: 'implement', worktree: tree });
+  carnet.close();
+  createWorkspace('store', { env });
+  const io = makeIo({ env });
+  expect(await workspaceMerge('shop', 'store', io, { dryRun: true, isAlive: () => false })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('git trees, moved whole:');
+  expect(output).toContain(`(worktree of ${api}, repaired, held by fix)`);
+  expect(output).not.toContain(join(tree, 'a.txt'));
 });

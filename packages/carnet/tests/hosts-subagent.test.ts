@@ -37,3 +37,15 @@ test('metadata and prompt in the subagent transcript name it when the payload do
 test('no name source gives no names', () => {
   expect(claudeCode.subagentNames(claudeCode.parseSubagentPayload(payload({})))).toEqual([]);
 });
+
+test('the prompt names the agent with either pairing phrase', () => {
+  const directory = tempDirectory();
+  mkdirSync(directory, { recursive: true });
+  const transcript = join(directory, 'agent-id-b.jsonl');
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({ type: 'user', message: { content: 'You are agent `scout`. Look.' } })}\n`,
+  );
+  const parsed = claudeCode.parseSubagentPayload(payload({ agent_transcript_path: transcript }));
+  expect(claudeCode.subagentNames(parsed)).toEqual(['scout']);
+});

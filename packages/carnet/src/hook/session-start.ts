@@ -40,6 +40,20 @@ function adoptFork(carnet: Carnet, session: Session, env: HookEnv): Session {
   return fork;
 }
 
+// Claude Code carrying the conversation on under a new id is the same session, not a fork:
+// the new id takes the parent's name, agents, Main line and journal.
+function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Session | undefined {
+  const parentId = env.RUCHER_SESSION_ID;
+  const parent = parentId && parentId !== session.id ? carnet.sessions.get(parentId) : undefined;
+  if (!parent) return undefined;
+  const hostEnv = env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
+  if (!hostById(session.host).continues(parent, session.id, hostEnv)) return undefined;
+  carnet.memory.copyRepos(parent.id, session.id);
+  let merged = carnet.sessions.merge(parent.id, session.id).session;
+  merged = carnet.sessions.recordPromptVersion(merged.id, parent.promptVersion);
+  return parent.parentId ? carnet.sessions.setParent(merged.id, parent.parentId) : merged;
+}
+
 // A fork inherits its parent's conversation, notes included.
 function startMemory(
   carnet: Carnet,
@@ -62,11 +76,21 @@ export function handleSessionStart(
   env: HookEnv,
 ): SessionStartResult {
   let session = carnet.sessions.upsertFromHook(payload, env);
-  const source = payload.source ?? '';
-  if (source === 'fork') session = adoptFork(carnet, session, env);
+  let source = payload.source ?? '';
+  if (source === 'fork') {
+    const continued = adoptContinuation(carnet, session, env);
+    if (continued) {
+      session = continued;
+      source = 'resume';
+    } else {
+      session = adoptFork(carnet, session, env);
+    }
+  }
   const event = SOURCE_EVENTS[source];
   if (event) carnet.events.log(session.id, { type: event });
   session = carnet.sessions.setStatus(session.id, 'running');
+  // A compaction happens inside a turn; any other start follows a turn that may have died unseen.
+  if (source !== 'compact') carnet.turn.end(session.id);
   carnet.sessions.purge(session.id, purgeDays(env.RUCHER_PURGE_DAYS));
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };

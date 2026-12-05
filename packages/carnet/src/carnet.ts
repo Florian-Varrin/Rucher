@@ -2,12 +2,19 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  type Agent,
+  type AgentKind,
+  clearSandbox,
+  closeAgent,
+  closedSandboxes,
   dropAgent,
   finishAgent,
   type FinishAgentInput,
   getAgent,
   listAgents,
   type ListAgentsOptions,
+  promoteAgent,
+  type PromoteAgentInput,
   reorderQueue,
   startAgent,
   type StartAgentInput,
@@ -18,6 +25,20 @@ import type { Ctx } from './context.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
 import { databasePath } from './paths.ts';
 import { logEvent, type LogEventInput, readEvents } from './events.ts';
+import {
+  type DecisionInput,
+  decideFindings,
+  type FindingInput,
+  listFindings,
+  replaceFindings,
+} from './findings.ts';
+import {
+  type AnswerInput,
+  addQuestions,
+  answerQuestions,
+  listQuestions,
+  type QuestionInput,
+} from './questions.ts';
 import {
   type Workspace,
   type WorkspaceResolution,
@@ -32,6 +53,7 @@ import {
   sessionStartMemory,
 } from './memory.ts';
 import { mergeSessions } from './merge.ts';
+import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import {
   type AddNoteInput,
   addNote,
@@ -64,6 +86,7 @@ import {
   adoptTitle,
   requireSession,
   findSession,
+  recordPluginVersion,
   recordPromptVersion,
   type Session,
   type SessionKind,
@@ -82,12 +105,24 @@ import {
   upsertFromHook,
 } from './sessions.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
-import { buildStatusView } from './status/view.ts';
-import { pairSubagent, stopSubagent } from './subagents.ts';
+import { buildStatusView, type StatusViewOptions } from './status/view.ts';
+import {
+  byHostAgentId,
+  pairSubagent,
+  pendingPlanAgent,
+  requestLaunch,
+  stopSubagent,
+  unpairedAgent,
+} from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
+import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
+}
+
+export interface ClosedAgent extends Agent {
+  sandboxRemoved: boolean;
 }
 
 export class Carnet {
@@ -103,6 +138,10 @@ export class Carnet {
     this.ctx = { db, now: options.now ?? (() => new Date()), workspace: workspace?.name ?? null };
   }
 
+  now(): Date {
+    return this.ctx.now();
+  }
+
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
@@ -116,16 +155,27 @@ export class Carnet {
     upsertFromHook: (payload: HookSessionPayload, env?: HookEnv) =>
       upsertFromHook(this.ctx, this.workspace, payload, env),
     touch: (id: string) => touchSession(this.ctx, id),
-    merge: (fromId: string, intoId: string) => mergeSessions(this.ctx, fromId, intoId),
+    merge: (fromId: string, intoId: string) => {
+      const result = mergeSessions(this.ctx, fromId, intoId);
+      this.releaseClosedSandboxes(fromId);
+      this.releaseClosedSandboxes(intoId);
+      return result;
+    },
     purge: (keepId: string, days: number) => purgeSessions(this.ctx, keepId, days),
     name: (id: string, name: string, purpose?: string) => nameSession(this.ctx, id, name, purpose),
     adoptTitle: (id: string, title: string | undefined) => adoptTitle(this.ctx, id, title),
     list: (options?: ListSessionsOptions) => listSessions(this.ctx, options),
-    drop: (id: string) => dropSession(this.ctx, id),
+    drop: (id: string) => {
+      const session = dropSession(this.ctx, id);
+      this.releaseClosedSandboxes(id);
+      return session;
+    },
     default: () => defaultSession(this.ctx),
     byName: (name: string) => sessionByName(this.ctx, name),
     byHostProcess: (host: string, processId: number) =>
       sessionByHostProcess(this.ctx, host, processId),
+    recordPluginVersion: (id: string, version: string | null) =>
+      recordPluginVersion(this.ctx, id, version),
     recordPromptVersion: (id: string, version: string | null) =>
       recordPromptVersion(this.ctx, id, version),
     setParent: (id: string, parentId: string) => setParent(this.ctx, id, parentId),
@@ -142,21 +192,78 @@ export class Carnet {
     resetDead: (isAlive: (processId: number) => boolean) => resetDeadSessions(this.ctx, isAlive),
   };
 
+  private releaseSandbox(agent: Agent): ClosedAgent {
+    if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
+    const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
+    clearSandbox(this.ctx, agent.session, agent.name);
+    return { ...agent, sandbox: null, sandboxRemoved };
+  }
+
+  releaseClosedSandboxes(session?: string): number {
+    let removed = 0;
+    for (const row of closedSandboxes(this.ctx, session)) {
+      if (removeSandbox(this.workspace, row.sandbox)) removed += 1;
+      clearSandbox(this.ctx, row.session, row.name);
+    }
+    return removed;
+  }
+
   readonly agents = {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
-    start: (session: string, input: StartAgentInput) => startAgent(this.ctx, session, input),
+    start: (session: string, input: StartAgentInput) => {
+      const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
+      const agent = startAgent(this.ctx, session, { ...input, sandbox });
+      if (sandbox) createSandbox(sandbox);
+      return agent;
+    },
     update: (session: string, name: string, input: UpdateAgentInput) =>
       updateAgent(this.ctx, session, name, input),
     finish: (session: string, name: string, input: FinishAgentInput) =>
       finishAgent(this.ctx, session, name, input),
     drop: (session: string, name: string, reason?: string) =>
-      dropAgent(this.ctx, session, name, reason),
+      this.releaseSandbox(dropAgent(this.ctx, session, name, reason)),
+    close: (session: string, name: string, event: Omit<LogEventInput, 'agent'>) =>
+      this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
+    promote: (session: string, name: string, input: PromoteAgentInput) => {
+      const agent = promoteAgent(this.ctx, session, name, input);
+      return agent.kind === 'implement'
+        ? this.releaseSandbox(agent)
+        : { ...agent, sandboxRemoved: false };
+    },
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
-    pairSubagent: (session: string, hostAgentId: string) =>
-      pairSubagent(this.ctx, session, hostAgentId),
+    byHostAgentId: (session: string, hostAgentId: string) =>
+      byHostAgentId(this.ctx, session, hostAgentId),
+    pairSubagent: (
+      session: string,
+      hostAgentId: string,
+      names?: readonly string[],
+      agentType?: string,
+    ) => pairSubagent(this.ctx, session, hostAgentId, names, agentType),
+    unpaired: (session: string, names: readonly string[]) =>
+      unpairedAgent(this.ctx, session, names),
+    pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),
+    requestLaunch: (session: string, name: string) => requestLaunch(this.ctx, session, name),
     stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>
       stopSubagent(this.ctx, session, hostAgentId, names),
+  };
+
+  readonly questions = {
+    list: (session: string, agent: string, openOnly?: boolean) =>
+      listQuestions(this.ctx, session, agent, openOnly),
+    add: (session: string, agent: string, inputs: readonly QuestionInput[]) =>
+      addQuestions(this.ctx, session, agent, inputs),
+    answer: (session: string, agent: string, answers: readonly AnswerInput[]) =>
+      answerQuestions(this.ctx, session, agent, answers),
+  };
+
+  readonly findings = {
+    list: (session: string, agent: string, pendingOnly?: boolean) =>
+      listFindings(this.ctx, session, agent, pendingOnly),
+    replace: (session: string, agent: string, inputs: readonly FindingInput[]) =>
+      replaceFindings(this.ctx, session, agent, inputs),
+    decide: (session: string, agent: string, decisions: readonly DecisionInput[]) =>
+      decideFindings(this.ctx, session, agent, decisions),
   };
 
   readonly table = {
@@ -165,10 +272,18 @@ export class Carnet {
     clear: (session: string) => clearTable(this.ctx, session),
   };
 
+  readonly turn = {
+    get: (session: string) => getTurn(this.ctx, session),
+    start: (session: string) => startTurn(this.ctx, session),
+    wait: (session: string) => waitTurn(this.ctx, session),
+    fail: (session: string) => failTurn(this.ctx, session),
+    end: (session: string) => endTurn(this.ctx, session),
+  };
+
   readonly events = {
     log: (session: string, input: LogEventInput) => logEvent(this.ctx, session, input),
-    read: (session: string, limit?: number, agentOnly?: boolean) =>
-      readEvents(this.ctx, { session, limit, agentOnly }),
+    read: (session: string, limit?: number, agentOnly?: boolean, kind?: AgentKind) =>
+      readEvents(this.ctx, { session, limit, agentOnly, kind }),
   };
 
   readonly notes = {
@@ -194,9 +309,10 @@ export class Carnet {
   };
 
   readonly status = {
-    view: (session: Session) => buildStatusView(this.ctx, session),
-    render: (session: Session, options?: RenderOptions) =>
-      renderStatus(buildStatusView(this.ctx, session), options),
+    view: (session: Session, options?: StatusViewOptions) =>
+      buildStatusView(this.ctx, session, options),
+    render: (session: Session, options?: RenderOptions & StatusViewOptions) =>
+      renderStatus(buildStatusView(this.ctx, session, options), options),
     sections: (session: Session) => renderSections(buildStatusView(this.ctx, session)),
   };
 

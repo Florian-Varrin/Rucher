@@ -9,10 +9,11 @@ import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 function seeded() {
   const made = makeCarnet();
   const { carnet } = made;
-  carnet.agents.start(SESSION, { name: 'banner', task: 't' });
-  carnet.agents.start(SESSION, { name: 'dto', task: 't' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'dto', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'dto', { reportPath: 'r.md', hasQuestions: true });
-  carnet.table.set(SESSION, { text: 'Step 1 — applying', mainWorking: true });
+  carnet.table.set(SESSION, { text: 'Step 1 — applying' });
+  carnet.turn.start(SESSION);
   return made;
 }
 
@@ -23,16 +24,17 @@ test('renders the default session as plain text without color', () => {
   expect(lines[0]).toMatch(/^\d\d:\d\d - 0360889d · test-workspace$/);
   expect(lines.slice(1)).toEqual([
     '',
-    'On the table',
-    '  ⚙️ Step 1 — applying (main working, not ready)',
+    'Main',
+    '  ⚙️ Step 1 — applying (main working)',
     '',
     'Waiting on you',
-    '  1. ❓ dto',
+    '  1. ❓ [pl] dto  validate · questions',
     '',
     'Running',
-    '  ⏳ banner',
+    '  ⏳ [pl] banner',
     '',
-    '⚙️ main working · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ✅ commit · 🌿 branch · ⏳ running',
+    '[rs] research · [pl] plan · [im] implement · [rv] review',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
   ]);
 });
 
@@ -40,7 +42,27 @@ test('colors headers and the main working line when color is on', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
   expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
-  expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working, not ready)\x1b[39m');
+  expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
+});
+
+test('dims the kind tag so the agent name stands out', () => {
+  const { carnet } = seeded();
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('  ⏳ \x1b[2m[pl]\x1b[22m banner');
+  expect(text).toContain('  1. ❓ \x1b[2m[pl]\x1b[22m dto');
+});
+
+test('leaves a kind tag cut by truncation plain', () => {
+  const { carnet } = seeded();
+  const text = renderStatusView(carnet, makeIo({ color: true, columns: 6 }), {});
+  expect(text).not.toContain('\x1b[2m[a');
+});
+
+test('colors a failed turn red', () => {
+  const { carnet } = seeded();
+  carnet.turn.fail(SESSION);
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('\x1b[31m  ⚠ Step 1 — applying (turn failed)\x1b[39m');
 });
 
 test('truncates lines to the terminal width', () => {
@@ -55,7 +77,9 @@ test('truncates lines to the terminal width', () => {
 test('--session accepts a name and rejects unknown refs with the known names', () => {
   const { carnet } = seeded();
   carnet.sessions.name(SESSION, 'banner-work');
-  expect(renderStatusView(carnet, makeIo(), { session: 'banner-work' })).toContain('⏳ banner');
+  expect(renderStatusView(carnet, makeIo(), { session: 'banner-work' })).toContain(
+    '⏳ [pl] banner',
+  );
   try {
     renderStatusView(carnet, makeIo(), { session: 'nope' });
     expect.unreachable();
@@ -68,20 +92,20 @@ test('--session accepts a name and rejects unknown refs with the known names', (
 test('--all lists sessions with activity under a header, most recent first', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'plan' });
   carnet.sessions.upsertFromHook({ session_id: 'idle', cwd: root });
   const text = renderStatusView(carnet, makeIo(), { all: true });
   const headers = text
     .split('\n')
     .filter((line) => line.startsWith('other-work') || line.startsWith('0360889d'));
   expect(headers).toEqual(['other-work', '0360889d']);
-  expect(text).not.toContain('idle');
+  expect(text.split('\n')).not.toContain('idle');
 });
 
 test('--all shows the clock and the legend once, and a header on every block', () => {
   const { carnet, root } = seeded();
   carnet.sessions.upsertFromHook({ session_id: 'other', cwd: root, session_title: 'other-work' });
-  carnet.agents.start('other', { name: 'x', task: 't' });
+  carnet.agents.start('other', { name: 'x', task: 't', kind: 'plan' });
   const lines = renderStatusView(carnet, makeIo(), { all: true }).split('\n');
   expect(lines[0]).toMatch(/^\d\d:\d\d - test-workspace$/);
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
@@ -90,7 +114,7 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => line === 'Waiting on you')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
-      line !== '' && (lines[index + 1] === 'Waiting on you' || lines[index + 1] === 'On the table'),
+      line !== '' && (lines[index + 1] === 'Waiting on you' || lines[index + 1] === 'Main'),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });
@@ -159,7 +183,7 @@ test('--all --watch picks up a session that starts after the watch', async () =>
     signal: controller.signal,
   });
   carnet.sessions.upsertFromHook({ session_id: 'later', cwd: root, session_title: 'shop-cart' });
-  carnet.agents.start('later', { name: 'cart', task: 't' });
+  carnet.agents.start('later', { name: 'cart', task: 't', kind: 'plan' });
   await new Promise((resolve) => setTimeout(resolve, 30));
   controller.abort();
   await done;
@@ -181,4 +205,83 @@ test('a narrow terminal cuts the workspace, never the clock or the session name'
   expect(renderStatusView(carnet, makeIo({ columns: 10 }), {}).split('\n')[0]).toMatch(
     /^\d\d:\d\d - shop-auth$/,
   );
+});
+
+test('--kind keeps only the agents of that kind, also with --all', () => {
+  const { carnet } = seeded();
+  carnet.agents.start(SESSION, { name: 'scout', task: 't', kind: 'research' });
+  const text = renderStatusView(carnet, makeIo(), { kind: 'research' });
+  expect(text).toContain('⏳ [rs] scout');
+  expect(text).not.toContain('banner');
+  expect(text).not.toContain('dto');
+  expect(renderStatusView(carnet, makeIo(), { all: true, kind: 'research' })).not.toContain(
+    'banner',
+  );
+});
+
+test('with a height, short content is padded so the legend holds the last rows', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 20 }).split('\n');
+  expect(lines).toHaveLength(20);
+  expect(lines.at(-1)).toBe(LEGEND);
+  expect(lines.at(-2)).toBe('[rs] research · [pl] plan · [im] implement · [rv] review');
+  expect(lines.at(-3)).toBe('');
+});
+
+test('with a height, tall content gives way above the legend, notes first', () => {
+  const { carnet } = seeded();
+  for (let index = 0; index < 8; index += 1) {
+    carnet.agents.start(SESSION, { name: `run-${index}`, task: 't', kind: 'plan' });
+  }
+  const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 16 }).split('\n');
+  expect(lines).toHaveLength(16);
+  expect(lines[0]).toMatch(/^\d\d:\d\d - /);
+  expect(lines).toContain('  1. ❓ [pl] dto  validate · questions');
+  expect(lines.some((line) => /^ {2}… \d+ more$/.test(line))).toBe(true);
+  expect(lines.at(-1)).toBe(LEGEND);
+});
+
+test('a narrow pane wraps the legend at its separators and keeps it at the bottom', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo({ columns: 40 }), { rows: 30 }).split('\n');
+  expect(lines).toHaveLength(30);
+  const legend = lines.slice(lines.findIndex((line) => line.startsWith('[rs] research')) + 1);
+  expect(legend.join(' · ')).toBe(LEGEND);
+  expect(legend.length).toBeGreaterThan(1);
+});
+
+test('without a height, the output is unchanged: no padding, legend on one line', () => {
+  const { carnet } = seeded();
+  const lines = renderStatusView(carnet, makeIo(), {}).split('\n');
+  expect(lines.at(-1)).toBe(LEGEND);
+  expect(lines.at(-3)).toBe('');
+  expect(lines.at(-4)).toBe('  ⏳ [pl] banner');
+});
+
+test('watch with a height ends its frame on the last row and repaints on resize', async () => {
+  const { carnet } = seeded();
+  const io = makeIo({ columns: 200, rows: 20 });
+  const controller = new AbortController();
+  let resize = () => {};
+  let unsubscribed = false;
+  const done = statusWatch(carnet, io, {
+    intervalMilliseconds: 1000,
+    signal: controller.signal,
+    onResize: (listener) => {
+      resize = listener;
+      return () => {
+        unsubscribed = true;
+      };
+    },
+  });
+  const frames = () => io.output.filter((output) => output.startsWith('\x1b[H\x1b[2J'));
+  expect(frames()).toHaveLength(1);
+  expect(frames()[0]?.endsWith(LEGEND)).toBe(true);
+  io.rows = 24;
+  resize();
+  expect(frames()).toHaveLength(2);
+  expect(frames()[1]?.split('\n')).toHaveLength(24);
+  controller.abort();
+  await done;
+  expect(unsubscribed).toBe(true);
 });

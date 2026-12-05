@@ -15,7 +15,7 @@ import {
   type SessionKind,
 } from '@rucher/carnet';
 import type { Io } from '../io.ts';
-import { CliError, findSession } from '../session.ts';
+import { CliError, findSession, withWorkspace } from '../session.ts';
 
 export interface LaunchPlan {
   command: string;
@@ -67,28 +67,32 @@ export interface NewSessionOptions {
 
 export function planNew(carnet: Carnet, io: Io, options: NewSessionOptions): LaunchPlan {
   if (options.kind === 'active' && !options.name) {
-    throw new CliError('An active session needs a name', 'rucher new <name>');
+    throw new CliError(
+      'An active session needs a name',
+      withWorkspace('rucher new <name>', carnet.workspace?.name),
+    );
   }
+  const workspace = carnet.requireWorkspace();
   const session = carnet.sessions.create({
     id: randomUUID(),
     kind: options.kind,
     name: options.name,
-    cwd: carnet.workspace?.runDirectory ?? io.cwd,
-    repo: repoNameFor(carnet.workspace, io.cwd),
+    cwd: workspace.runDirectory,
+    repo: repoNameFor(workspace, io.cwd),
   });
   const host = hostById(session.host);
-  if (carnet.workspace) renderRunDirectory(carnet.workspace, { env: io.env, host: session.host });
-  const prompt = appendPromptFile(carnet.workspace, session, io.env);
+  renderRunDirectory(workspace, { env: io.env, host: session.host });
+  const prompt = appendPromptFile(workspace, session, io.env);
   const command = host.launchCommand(session.id, {
     name: session.name,
     appendPromptFile: prompt.path,
-    directories: repoDirectories(carnet.workspace),
+    directories: repoDirectories(workspace),
     passthrough: options.passthrough,
   });
   return {
     ...command,
-    cwd: carnet.workspace?.runDirectory ?? io.cwd,
-    env: launchEnv(carnet.workspace, session, prompt.version),
+    cwd: workspace.runDirectory,
+    env: launchEnv(workspace, session, prompt.version),
     sessionId: session.id,
   };
 }
@@ -103,7 +107,7 @@ function sessionWorkspace(
   session: Session,
   env: NodeJS.ProcessEnv,
 ): Workspace | null {
-  if (!session.workspace || !isWorkspaceName(session.workspace)) return null;
+  if (!isWorkspaceName(session.workspace)) return null;
   return carnet.workspace?.name === session.workspace
     ? carnet.workspace
     : loadWorkspace(session.workspace, env);
@@ -176,7 +180,10 @@ export function planFork(
   options: ForkOptions = {},
 ): LaunchPlan {
   if (options.active && !options.name) {
-    throw new CliError('An active fork needs a name', 'rucher fork <session> <name> --active');
+    throw new CliError(
+      'An active fork needs a name',
+      withWorkspace('rucher fork <session> <name> --active', carnet.workspace?.name),
+    );
   }
   if (options.name && carnet.sessions.byName(options.name)) {
     throw new CliError(`A session named "${options.name}" already exists`);
@@ -186,7 +193,7 @@ export function planFork(
     const label = sessionLabel(parent);
     throw new CliError(
       `Session ${label} has no conversation yet, nothing to fork`,
-      `rucher resume ${label}`,
+      withWorkspace(`rucher resume ${label}`, parent.workspace),
     );
   }
   const workspace = prepareSession(carnet, parent, io.env);

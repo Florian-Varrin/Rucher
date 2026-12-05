@@ -1,0 +1,77 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+
+const HEADING = /^##\s+(.+?)\s*$/;
+const FENCE = /^\s*(```|~~~)/;
+
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+export function hasSection(markdown: string, names: readonly string[]): boolean {
+  return extractSection(markdown, names) !== undefined;
+}
+
+// A `## ` line inside a code fence is an example, not a section of the report.
+function headings(lines: readonly string[]): (string | undefined)[] {
+  let fenced = false;
+  return lines.map((line) => {
+    if (FENCE.test(line)) fenced = !fenced;
+    return fenced ? undefined : HEADING.exec(line)?.[1];
+  });
+}
+
+function headingTitle(heading: string): string {
+  const [title = ''] = normalize(heading)
+    .replace(/^\d+[.)]\s*/, '')
+    .replace(/[*_`]/g, '')
+    .split(/[:(]/);
+  return title.trim();
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchRank(heading: string, names: readonly string[]): number {
+  const title = headingTitle(heading);
+  if (names.some((name) => title === name || title === `${name}s`)) return 1;
+  const word = names.some((name) =>
+    new RegExp(`(^|[^a-z0-9])${escape(name)}s?($|[^a-z0-9])`).test(title),
+  );
+  return word ? 2 : 0;
+}
+
+export function extractSection(markdown: string, names: readonly string[]): string | undefined {
+  const wanted = names.map(normalize);
+  const lines = markdown.split('\n');
+  const titles = headings(lines);
+  const ranks = titles.map((heading) => (heading === undefined ? 0 : matchRank(heading, wanted)));
+  // An exact heading wins over one that only contains the name: `## Done` over `## Verification done`.
+  const exact = ranks.indexOf(1);
+  const start = exact !== -1 ? exact : ranks.indexOf(2);
+  if (start === -1) return undefined;
+  const end = titles.findIndex((heading, index) => index > start && heading !== undefined);
+  return lines
+    .slice(start + 1, end === -1 ? undefined : end)
+    .join('\n')
+    .trim();
+}
+
+export function readReport(path: string | null): string | undefined {
+  return path && existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+}
+
+export function appendToReport(path: string | null, markdown: string): void {
+  const current = readReport(path);
+  if (current === undefined || !path) return;
+  const separator = current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+  appendFileSync(path, `${separator}${markdown.trimEnd()}\n`);
+}
+
+// A promoted agent's next report replaces this one, and a review still needs the plan.
+export function keptReportPath(report: string, kind: 'research' | 'plan'): string {
+  return report.replace(/(\.md)?$/, kind === 'plan' ? '.plan.md' : '.research.md');
+}

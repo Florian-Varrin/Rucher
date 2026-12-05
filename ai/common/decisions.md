@@ -1,0 +1,41 @@
+# Decisions
+
+Choices that hold today, with their reason. A decision that changes is edited here in the same commit as the code.
+
+## Product
+
+- **The human keeps the hand.** Only the human launches agents, asks for a report and its next action, applies, tests and commits; agents propose and never commit, push or stash. Reason: review stays sequential (`docs/manifesto.md`).
+- **On top of Claude Code, not instead of it.** Rucher drives the official `claude` binary, its sessions, forks, hooks and MCP, with the user's own subscription. It never reads or reuses the OAuth token and has no hosted version (`README.md`).
+- **Logic in Carnet, few model tokens.** Tools infer state and defaults, one call per step, short text results. The model never maintains state or views by hand.
+- **Carnet is always faithful.** "Main working" comes from hooks (turn start and main tool use set it, Stop clears it), never from a model-driven flag, which goes stale when a call is forgotten.
+- **No commit, apply or orchestration kind for forks.** Applying stays the main agent's step, one fork at a time.
+
+## Workspaces and sessions
+
+- **Nothing is written inside a repo.** A workspace's definition and run directory live in the user's config and data dirs; repos are referenced by path (`docs/workspaces.md`).
+- **A repo never picks the workspace.** Resolution order is option, env (`RUCHER_WS`), run directory, then a picker in a terminal or an error, since a repo can belong to several workspaces.
+- **A session's cwd is set once at launch** and never by later hooks, since Claude Code files the transcript under the launch cwd. The run directory path changes only through `rucher ws rename`, which moves the transcripts too.
+- **`ws rename` and `ws merge` refuse while a session of either workspace runs**, with no force: a running MCP server holds the old name.
+- **A workspace source holds `AGENTS.md` or `CLAUDE.md`, never both**, so rendering never has to choose silently.
+- **Sessions started without `rucher` get the full core rules at SessionStart**, so the MCP server instructions stay limited to tool selection.
+
+## Agents
+
+- **Every agent has a kind**, and `agent_start` refuses a start without one, or a worktree on any kind but implement. A model that forgot the kind used to get a silent default.
+- **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher fork, never the built-in `Plan` subagent or plan mode; the guard denies those launches.
+- **Research is a fork by default**, cold only on request, since a cold agent misses the decisions made in the conversation. **Review is always cold**, for an independent view.
+- **An agent name never holds a kind word or tag** (`agent_start` refuses it), since an agent keeps its name when promoted. Reviews are named `<target>-check`.
+- **The guard keeps only exact checks:** file-tool paths, `git commit/push/stash`, main launches. Other shell writes are the contract's job, since a regex cannot tell a writing command.
+- **Read-only kinds may write under Claude Code's per-user temp folder**, because the hook cannot see an agent's own scratchpad path.
+- **A research or plan sandbox lives only under the run directory's `sandboxes/`** and Carnet removes it on close, so deleting it can never reach a repo or the human's files.
+- **Cold plugin agents deny write tools** instead of listing allowed ones, since Carnet tool names change with the plugin's install name.
+- **Waiting on another agent is `blocked_on`, a derived view, not a status**, so no release write can be missed.
+- **Waiting on you is ordered by Carnet**: test first (an applied agent ties up the main repo), then answer, validate, triage, apply, inject, the rest; inside a rank, the longest waiting first (`status_since`). A `queue_reorder` pin lasts until the agent's status changes. `/rucher:next` without a name takes the first of this list as Carnet resolves it, not the model.
+- **Questions and findings are numbered at storage**, findings blocking first, so the numbers the human answers match the display.
+- **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later keeps the review open.
+- **Every `agents.status` write goes through `statusChangeSql` or the shared close clause** (`packages/carnet/src/agents.ts`): a bulk close that set only `status` once let a pending status reopen the agent.
+- **MCP tool results are text only**: Claude Code shows the model `structuredContent` instead of text when both are present.
+
+## Releases
+
+- **Two packages, independent versions; the plugin takes the CLI's.** Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).

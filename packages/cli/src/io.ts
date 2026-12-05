@@ -5,6 +5,7 @@ export interface Io {
   env: NodeJS.ProcessEnv;
   color: boolean;
   columns: number;
+  rows?: number | undefined;
 }
 
 export interface ProcessIoOptions {
@@ -20,7 +21,13 @@ export function processIo(options: ProcessIoOptions = {}): Io {
     cwd: process.cwd(),
     env: process.env,
     color: tty && colorWanted && !process.env.NO_COLOR,
-    columns: process.stdout.columns ?? 80,
+    // Read on access, so a watch repaint follows a resized terminal.
+    get columns() {
+      return process.stdout.columns ?? 80;
+    },
+    get rows() {
+      return tty ? process.stdout.rows : undefined;
+    },
   };
 }
 

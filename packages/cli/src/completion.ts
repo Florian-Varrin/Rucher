@@ -6,6 +6,7 @@ import {
   workspaceRepoNames,
   listWorkspaces,
   NOTE_KINDS,
+  AGENT_KINDS,
   openCarnet,
   resolveWorkspace,
   shortId,
@@ -106,11 +107,34 @@ export function suggestNoteKinds(complete: Complete): void {
   for (const kind of NOTE_KINDS) complete(kind, '');
 }
 
+export function suggestAgentKinds(complete: Complete): void {
+  for (const kind of AGENT_KINDS) complete(kind, '');
+}
+
 export function suggestNotes(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const carnet = openCarnet(inWorkspace(context));
     try {
       for (const note of carnet.notes.list()) complete(String(note.id), note.text.slice(0, 60));
+    } finally {
+      carnet.close();
+    }
+  });
+}
+
+export function suggestAgents(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const carnet = openCarnet(inWorkspace(context));
+    try {
+      const seen = new Set<string>();
+      for (const session of carnet.sessions.list({ includeTemp: true })) {
+        const label = session.name ?? shortId(session.id);
+        for (const agent of carnet.agents.list(session.id, { includeClosed: true })) {
+          if (seen.has(agent.name)) continue;
+          seen.add(agent.name);
+          complete(agent.name, agent.task ? `${agent.task} · ${label}` : label);
+        }
+      }
     } finally {
       carnet.close();
     }
@@ -144,14 +168,17 @@ const repos: Handler = (complete) => suggestRepos(processContext(), complete);
 const directories: Handler = (complete) => suggestDirectories(processContext(), complete);
 const repoNames: Handler = (complete) => suggestRepoNames(processContext(), complete);
 const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
+const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
+const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
 export const completionConfig = {
   subCommands: {
-    status: { options: { session: sessions, ...workspace } },
-    log: { options: { session: sessions, ...workspace } },
+    status: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    log: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    report: { args: { name: agents }, options: { session: sessions, ...workspace } },
     new: { options: workspace },
     tmp: { options: workspace },
     resume: { args: { session: sessions }, options: workspace },
@@ -181,13 +208,15 @@ export const completionConfig = {
     ws: {
       options: workspace,
       subCommands: {
+        rename: { args: { old: workspaces } },
+        merge: { args: { from: workspaces, into: workspaces } },
         drop: { args: { name: workspaces } },
-        show: { options: workspace },
+        show: { args: { name: workspaces }, options: workspace },
         add: { args: { path: directories }, options: workspace },
         remove: { args: { path: repos }, options: workspace },
-        sync: { options: workspace },
-        edit: { options: workspace },
-        path: { options: workspace },
+        sync: { args: { name: workspaces }, options: workspace },
+        edit: { args: { name: workspaces }, options: workspace },
+        path: { args: { name: workspaces }, options: workspace },
       },
     },
   },
@@ -206,6 +235,7 @@ export const uncompletedArguments = [
   'sessions clean --older-than',
   'ws create name',
   'ws create --repos',
+  'ws rename new',
 ];
 
 export async function setupCompletion(main: CommandDef): Promise<void> {

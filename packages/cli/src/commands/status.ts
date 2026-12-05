@@ -1,7 +1,13 @@
 import {
+  type AgentKind,
   type Carnet,
   workspaceLabel,
+  BLOCKED_HEADER,
+  KIND_LEGEND,
+  KIND_TAG_PATTERN,
   LEGEND,
+  MAIN_HEADER,
+  MAIN_IDLE,
   NOTES_HEADER,
   type NotesMode,
   SIMILAR_PREFIX,
@@ -11,16 +17,28 @@ import {
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
+import { pluginLagNotice } from '../plugin.ts';
+import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
 import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watch-keys.ts';
 
 export interface StatusOptions {
   session?: string | undefined;
   all?: boolean | undefined;
+  kind?: AgentKind | undefined;
   interaction?: WatchState | undefined;
+  rows?: number | undefined;
 }
 
-const SECTION_HEADERS = new Set(['On the table', 'Waiting on you', 'Running', NOTES_HEADER]);
+const SECTION_HEADERS = new Set([
+  MAIN_HEADER,
+  'Waiting on you',
+  BLOCKED_HEADER,
+  'Running',
+  NOTES_HEADER,
+]);
+
+const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
 
 function truncate(line: string, columns: number): string {
   const chars = Array.from(line);
@@ -32,8 +50,9 @@ function colorizeLine(line: string, io: Io): string {
   if (line === LEGEND) return colors.dim(line);
   const cut = truncate(line, io.columns);
   if (SECTION_HEADERS.has(line)) return colors.bold(cut);
-  if (line.startsWith('  ⚙️')) return colors.yellow(cut);
-  if (line === '  nothing') return colors.dim(cut);
+  if (line.startsWith('  ⚠')) return colors.red(cut);
+  if (line.startsWith('  ⚙️') || line.startsWith('  ⏸')) return colors.yellow(cut);
+  if (line === '  nothing' || line === `  ${MAIN_IDLE}`) return colors.dim(cut);
   if (cut.startsWith(`${NOTES_HEADER}  `)) {
     return `${colors.bold(NOTES_HEADER)}${cut.slice(NOTES_HEADER.length)}`;
   }
@@ -43,6 +62,8 @@ function colorizeLine(line: string, io: Io): string {
     const end = start + marker[1].length;
     return `${cut.slice(0, start)}${colors.yellow(cut.slice(start, end))}${cut.slice(end)}`;
   }
+  // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
+  if (AGENT_LINE.test(cut)) return cut.replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
   return cut;
 }
 
@@ -141,9 +162,47 @@ function sessionBlock(session: Session, view: StatusView, io: Io): string {
   return [sessionHeader(session, io), ...sessionLines(session, view, io, 'summary')].join('\n');
 }
 
-function singleView(carnet: Carnet, session: Session, io: Io, state?: WatchState): string {
+const CUT_ORDER = ['Notes', 'Running', 'Waiting on agents', 'Waiting on you'];
+// Browsing notes keeps them on screen: the other sections give way first.
+const NOTES_OPEN_CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on you', 'Notes'];
+
+function legendLines(io: Io, fit: boolean): string[] {
   const colors = paint(io);
-  const view = carnet.status.view(session);
+  const legend = fit ? wrapLegend(LEGEND, io.columns) : [LEGEND];
+  return [colors.dim(truncate(KIND_LEGEND, io.columns)), ...legend.map((line) => colors.dim(line))];
+}
+
+function layout(
+  io: Io,
+  rows: number | undefined,
+  parts: { head: string[]; body: string[]; footer: string[]; cutOrder: readonly string[] },
+): string {
+  if (rows === undefined) {
+    return [...parts.head, ...parts.body, '', ...parts.footer, ...legendLines(io, false)].join(
+      '\n',
+    );
+  }
+  const colors = paint(io);
+  return fitToRows({
+    head: parts.head,
+    body: parts.body,
+    bottom: [...parts.footer, ...legendLines(io, true)],
+    rows,
+    cutOrder: parts.cutOrder,
+    more: (count) => colors.dim(`  … ${count} more`),
+  }).join('\n');
+}
+
+function singleView(
+  carnet: Carnet,
+  session: Session,
+  io: Io,
+  kind: AgentKind | undefined,
+  state?: WatchState,
+  rows?: number,
+): string {
+  const colors = paint(io);
+  const view = carnet.status.view(session, { kind });
   const separator = ' - ';
   const label = sessionLabel(carnet, session, io.columns - view.time.length - separator.length);
   const title = `${colors.dim(view.time)}${separator}${colors.cyan(label)}`;
@@ -151,7 +210,13 @@ function singleView(carnet: Carnet, session: Session, io: Io, state?: WatchState
     ? interactiveLines(carnet, session, view, io, state)
     : sessionLines(session, view, io);
   const footer = footerLine(view, io, state);
-  return [title, '', ...body, '', ...(footer ? [footer] : []), colors.dim(LEGEND)].join('\n');
+  const lag = pluginLagNotice(session.pluginVersion);
+  return layout(io, rows, {
+    head: [title, ...(lag ? [colors.yellow(truncate(lag, io.columns))] : []), ''],
+    body,
+    footer: footer ? [footer] : [],
+    cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,
+  });
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
@@ -161,11 +226,18 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
         .filter((session) => hasSomethingToShow(carnet, session))
     : [];
   if (sessions.length === 0) {
-    return singleView(carnet, resolveSession(carnet, options.session), io, options.interaction);
+    return singleView(
+      carnet,
+      resolveSession(carnet, options.session),
+      io,
+      options.kind,
+      options.interaction,
+      options.rows,
+    );
   }
   let time = '';
   const blocks = sessions.map((session) => {
-    const view = carnet.status.view(session);
+    const view = carnet.status.view(session, { kind: options.kind });
     time ||= view.time;
     return sessionBlock(session, view, io);
   });
@@ -176,7 +248,12 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     io.columns - time.length - separator.length,
   );
   const title = `${colors.dim(time)}${separator}${colors.cyan(workspace)}`;
-  return [title, '', blocks.join('\n\n'), '', colors.dim(LEGEND)].join('\n');
+  return layout(io, options.rows, {
+    head: [title, ''],
+    body: blocks.join('\n\n').split('\n'),
+    footer: [],
+    cutOrder: [],
+  });
 }
 
 export function statusOnce(carnet: Carnet, io: Io, options: StatusOptions): void {
@@ -192,6 +269,7 @@ export interface WatchOptions extends StatusOptions {
   intervalMilliseconds: number;
   signal?: AbortSignal;
   keys?: KeySource | undefined;
+  onResize?: ((listener: () => void) => () => void) | undefined;
 }
 
 function dropSelected(carnet: Carnet, options: WatchOptions, index: number, reason: string) {
@@ -229,23 +307,27 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
         text = renderStatusView(carnet, io, {
           ...options,
           interaction: interactive ? state : undefined,
+          rows: io.rows,
         });
       } catch (error) {
         text = paint(io).dim(error instanceof Error ? error.message : String(error));
       }
       if (text === last) return;
       last = text;
-      io.stdout(`${CLEAR}${text}\n`);
+      // A full-height frame ends on its last row: a trailing newline would scroll the top line away.
+      io.stdout(`${CLEAR}${text}${io.rows === undefined ? '\n' : ''}`);
     };
     // Typing a reason pauses the refresh so the prompt line stays put.
     const timer = setInterval(() => {
       if (state.reason === null) repaint();
     }, options.intervalMilliseconds);
+    const offResize = options.onResize?.(repaint);
     let stopped = false;
     const stop = () => {
       if (stopped) return;
       stopped = true;
       clearInterval(timer);
+      offResize?.();
       options.keys?.close();
       io.stdout(SHOW_CURSOR);
       resolve();

@@ -1,3 +1,4 @@
+import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent } from './events.ts';
@@ -9,7 +10,7 @@ export type SessionStatus = 'running' | 'idle' | 'archived';
 
 export interface Session {
   id: string;
-  workspace: string | null;
+  workspace: string;
   name: string | null;
   purpose: string | null;
   kind: SessionKind;
@@ -22,6 +23,7 @@ export interface Session {
   lastTitle: string | null;
   parentId: string | null;
   promptVersion: string | null;
+  pluginVersion: string | null;
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
@@ -29,7 +31,7 @@ export interface Session {
 
 interface SessionRow {
   id: string;
-  workspace: string | null;
+  workspace: string;
   name: string | null;
   purpose: string | null;
   kind: SessionKind;
@@ -42,6 +44,7 @@ interface SessionRow {
   last_title: string | null;
   parent_id: string | null;
   prompt_version: string | null;
+  plugin_version: string | null;
   created_at: string;
   last_active_at: string;
   ended_at: string | null;
@@ -60,6 +63,7 @@ export interface HookEnv {
   RUCHER_PROMPT_VERSION?: string | undefined;
   RUCHER_MEMORY_MAX_CHARACTERS?: string | undefined;
   RUCHER_MEMORY_HALF_LIFE_DAYS?: string | undefined;
+  CLAUDE_CONFIG_DIR?: string | undefined;
 }
 
 export interface CreateSessionInput {
@@ -77,7 +81,7 @@ export interface ListSessionsOptions {
 }
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid, hooked_at, last_title,
-  parent_id, prompt_version, created_at, last_active_at, ended_at`;
+  parent_id, prompt_version, plugin_version, created_at, last_active_at, ended_at`;
 
 function toSession(row: SessionRow): Session {
   return {
@@ -95,10 +99,16 @@ function toSession(row: SessionRow): Session {
     lastTitle: row.last_title,
     parentId: row.parent_id,
     promptVersion: row.prompt_version,
+    pluginVersion: row.plugin_version,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
   };
+}
+
+function workspaceOf(ctx: Ctx): string {
+  if (ctx.workspace !== null) return ctx.workspace;
+  throw new CarnetError('NO_WORKSPACE', 'A session belongs to a workspace: there is none here');
 }
 
 export function getSession(ctx: Ctx, id: string): Session | undefined {
@@ -127,7 +137,7 @@ export function ensureSession(
     .prepare(
       'INSERT INTO sessions (id, workspace, cwd, repo, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .run(id, ctx.workspace, cwd ?? null, workspace ? repoNameFor(workspace, cwd) : null, at, at);
+    .run(id, workspaceOf(ctx), cwd ?? null, workspace ? repoNameFor(workspace, cwd) : null, at, at);
   return requireSession(ctx, id);
 }
 
@@ -152,7 +162,7 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
       )
       .run(
         input.id,
-        ctx.workspace,
+        workspaceOf(ctx),
         input.name ?? null,
         input.kind,
         input.cwd,
@@ -239,7 +249,17 @@ export function upsertFromHook(
            last_active_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(payload.session_id, ctx.workspace, payload.cwd ?? null, repo, host, hostPid, at, at, at);
+      .run(
+        payload.session_id,
+        workspaceOf(ctx),
+        payload.cwd ?? null,
+        repo,
+        host,
+        hostPid,
+        at,
+        at,
+        at,
+      );
   } else {
     ctx.db
       .prepare(
@@ -286,12 +306,12 @@ export function nameSession(ctx: Ctx, id: string, name: string, purpose?: string
 }
 
 export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Session[] {
-  const conditions: string[] = ['workspace IS ?'];
+  const conditions: string[] = ['workspace = ?'];
   if (!options.includeTemp) conditions.push("kind != 'temp'");
   if (!options.includeArchived) conditions.push("status != 'archived'");
   const rows = ctx.db
     .prepare(
-      `SELECT ${COLUMNS} FROM sessions WHERE ${conditions.join(' AND ')} ORDER BY last_active_at DESC`,
+      `SELECT ${COLUMNS} FROM sessions WHERE ${conditions.join(' AND ')} ORDER BY last_active_at DESC, rowid DESC`,
     )
     .all(ctx.workspace) as unknown as SessionRow[];
   return rows.map(toSession);
@@ -300,11 +320,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
 export function dropSession(ctx: Ctx, id: string): Session {
   requireSession(ctx, id);
   const at = nowIso(ctx);
-  ctx.db
-    .prepare(
-      "UPDATE agents SET status = 'closed', updated_at = ? WHERE session = ? AND status != 'closed'",
-    )
-    .run(at, id);
+  closeAgentsWhere(ctx.db, 'session = ?', [id], at);
   ctx.db
     .prepare("UPDATE sessions SET status = 'archived', last_active_at = ? WHERE id = ?")
     .run(at, id);
@@ -314,8 +330,8 @@ export function dropSession(ctx: Ctx, id: string): Session {
 export function defaultSession(ctx: Ctx): Session | undefined {
   const row = ctx.db
     .prepare(
-      `SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND status != 'archived'
-       ORDER BY last_active_at DESC LIMIT 1`,
+      `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND status != 'archived'
+       ORDER BY last_active_at DESC, rowid DESC LIMIT 1`,
     )
     .get(ctx.workspace) as SessionRow | undefined;
   return row && toSession(row);
@@ -323,7 +339,7 @@ export function defaultSession(ctx: Ctx): Session | undefined {
 
 export function sessionByName(ctx: Ctx, name: string): Session | undefined {
   const row = ctx.db
-    .prepare(`SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND name = ?`)
+    .prepare(`SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND name = ?`)
     .get(ctx.workspace, name) as SessionRow | undefined;
   return row && toSession(row);
 }
@@ -343,8 +359,8 @@ export function findSession(ctx: Ctx, reference: string): Session {
   if (isIdPrefix && reference.length >= MINIMUM_ID_PREFIX) {
     const rows = ctx.db
       .prepare(
-        `SELECT ${COLUMNS} FROM sessions WHERE workspace IS ? AND id LIKE ?
-         ORDER BY last_active_at DESC`,
+        `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND id LIKE ?
+         ORDER BY last_active_at DESC, rowid DESC`,
       )
       .all(ctx.workspace, `${reference.toLowerCase()}%`) as unknown as SessionRow[];
     const [only, ...others] = rows;
@@ -373,10 +389,14 @@ export function sessionByHostProcess(
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
        WHERE host = ? AND host_pid = ? AND hooked_at IS NOT NULL
-       ORDER BY hooked_at DESC LIMIT 1`,
+       ORDER BY hooked_at DESC, rowid DESC LIMIT 1`,
     )
     .get(host, processId) as SessionRow | undefined;
   return row && toSession(row);
+}
+
+export function recordPluginVersion(ctx: Ctx, id: string, version: string | null): void {
+  ctx.db.prepare('UPDATE sessions SET plugin_version = ? WHERE id = ?').run(version, id);
 }
 
 export function recordPromptVersion(ctx: Ctx, id: string, version: string | null): Session {
@@ -462,8 +482,8 @@ export function staleTempSessions(ctx: Ctx, olderThanMilliseconds: number): Sess
   const rows = ctx.db
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
-       WHERE workspace IS ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
-       ORDER BY last_active_at ASC`,
+       WHERE workspace = ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
+       ORDER BY last_active_at ASC, rowid ASC`,
     )
     .all(ctx.workspace, before) as unknown as SessionRow[];
   return rows.map(toSession);

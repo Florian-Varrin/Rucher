@@ -16,6 +16,7 @@ export const SERVER_VERSION = '0.0.0';
 
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
+  afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
 }
 
 function errorResult(error: CarnetError): CallToolResult {
@@ -43,6 +44,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           const { carnet, resolver } = open();
           const sessionId = resolver.resolve(args.session as string | undefined);
           const out = tool.run(carnet, sessionId, args);
+          options.afterTool?.(carnet, sessionId);
           return { content: [{ type: 'text', text: out.text }] };
         } catch (error) {
           if (error instanceof CarnetError) return errorResult(error);
@@ -57,12 +59,20 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
 export interface ServeCarnetOptions extends OpenCarnetOptions {
   carnet?: Carnet;
   ppid?: number;
+  afterTool?: CarnetServerOptions['afterTool'];
 }
 
 export function serveCarnet(options: ServeCarnetOptions = {}): StdioServerHandle {
   const carnet = options.carnet ?? (() => openCarnet(options));
   return serveStdio(
-    () => createCarnetServer({ carnet, env: options.env, ppid: options.ppid, cwd: options.cwd }),
+    () =>
+      createCarnetServer({
+        carnet,
+        env: options.env,
+        ppid: options.ppid,
+        cwd: options.cwd,
+        afterTool: options.afterTool,
+      }),
     { onerror: (error) => console.error(`[carnet] ${error.message}`) },
   );
 }

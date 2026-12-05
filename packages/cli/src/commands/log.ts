@@ -1,7 +1,9 @@
 import {
+  type AgentKind,
   type Carnet,
   type CarnetEvent,
   formatClock,
+  kindTag,
   workspaceLabel,
   type Session,
 } from '@rucher/carnet';
@@ -14,16 +16,25 @@ export interface LogOptions {
   count: number;
   md?: boolean | undefined;
   agents?: boolean | undefined;
+  kind?: AgentKind | undefined;
 }
 
-export function formatEvents(events: CarnetEvent[], io: Io): string {
+export type AgentKinds = ReadonlyMap<string, AgentKind>;
+
+function kindOf(event: CarnetEvent, kinds: AgentKinds): AgentKind | undefined {
+  return event.agent ? kinds.get(event.agent) : undefined;
+}
+
+export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = new Map()): string {
   const colors = paint(io);
   if (events.length === 0) return colors.dim('no events yet');
   return events
     .map((event) => {
+      const kind = kindOf(event, kinds);
       const parts = [
         colors.dim(formatClock(new Date(event.at))),
         colors.bold(event.type.padEnd(9)),
+        kind ? colors.dim(kindTag(kind)) : '',
         event.agent ?? '',
         event.link ?? event.note ?? '',
         event.commit ? colors.cyan(event.commit.slice(0, 7)) : '',
@@ -39,8 +50,10 @@ function formatDay(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function markdownEvent(event: CarnetEvent): string {
+function markdownEvent(event: CarnetEvent, kinds: AgentKinds): string {
   const parts = [`${formatClock(new Date(event.at))} **${event.type}**`];
+  const kind = kindOf(event, kinds);
+  if (kind) parts.push(kind);
   if (event.agent) parts.push(`\`${event.agent}\``);
   const detail = [
     event.note,
@@ -52,7 +65,11 @@ function markdownEvent(event: CarnetEvent): string {
   return `- ${parts.join(' ')}${detail ? `: ${detail}` : ''}`;
 }
 
-export function formatEventsMarkdown(events: CarnetEvent[], title: string): string {
+export function formatEventsMarkdown(
+  events: CarnetEvent[],
+  title: string,
+  kinds: AgentKinds = new Map(),
+): string {
   const lines = [`# Journal: ${title}`];
   if (events.length === 0) return `${lines[0]}\n\nNo events yet.`;
   let day = '';
@@ -62,7 +79,7 @@ export function formatEventsMarkdown(events: CarnetEvent[], title: string): stri
       day = current;
       lines.push('', `## ${day}`, '');
     }
-    lines.push(markdownEvent(event));
+    lines.push(markdownEvent(event, kinds));
   }
   return lines.join('\n');
 }
@@ -73,8 +90,13 @@ function sessionTitle(carnet: Carnet, session: Session): string {
 
 export function logOnce(carnet: Carnet, io: Io, options: LogOptions): void {
   const session = resolveSession(carnet, options.session);
-  const events = carnet.events.read(session.id, options.count, options.agents);
+  const events = carnet.events.read(session.id, options.count, options.agents, options.kind);
+  const kinds: AgentKinds = new Map(
+    carnet.agents
+      .list(session.id, { includeClosed: true })
+      .map((agent) => [agent.name, agent.kind]),
+  );
   io.stdout(
-    `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session)) : formatEvents(events, io)}\n`,
+    `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session), kinds) : formatEvents(events, io, kinds)}\n`,
   );
 }

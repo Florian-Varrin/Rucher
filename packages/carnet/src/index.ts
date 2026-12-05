@@ -1,14 +1,24 @@
 export type {
   Agent,
+  AgentKind,
   FinishAgentInput,
   ListAgentsOptions,
   StartAgentInput,
   UpdateAgentInput,
 } from './agents.ts';
-export { PUBLISH_FALLBACK_MILLISECONDS, REPORTING_NOTE } from './agents.ts';
+export {
+  AGENT_KINDS,
+  KIND_REQUIRED,
+  isAgentKind,
+  PUBLISH_FALLBACK_MILLISECONDS,
+  REPORTING_NOTE,
+  SANDBOX_KINDS,
+  statusWhenDone,
+} from './agents.ts';
 export {
   Carnet,
   type CarnetOptions,
+  type ClosedAgent,
   type OpenCarnetOptions,
   openCarnet,
   openWorkspaceCarnet,
@@ -19,12 +29,46 @@ export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   archiveWorkspaceSessions,
   deleteWorkspaceNotes,
+  workspaceLastActive,
   workspaceSessionCounts,
   sessionWorkspaceName,
+  type RunningSessionRow,
+  type WorkspaceRowCounts,
 } from './workspace-rows.ts';
+export {
+  type FolderMove,
+  planWorkspaceRename,
+  type RenamePlan,
+  type RenameResult,
+  renameWorkspace,
+  type RenameWorkspaceOptions,
+} from './workspace/rename.ts';
+export {
+  type FileMove,
+  type MergePlan,
+  type MergeResult as WorkspaceMergeResult,
+  mergeWorkspaces,
+  type MergeWorkspacesOptions,
+  planWorkspaceMerge,
+} from './workspace/merge.ts';
+export { backupsDirectory } from './workspace/backup.ts';
+export {
+  findGitTrees,
+  type GitTree,
+  type GitTreeHolder,
+  type GitTreeKind,
+  type TreeMove,
+} from './workspace/git-trees.ts';
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';
+export {
+  findingsBrief,
+  locateAgent,
+  nextAgent,
+  type ReportDocument,
+  reportDocument,
+} from './kinds.ts';
 export {
   type AgentEventType,
   type CarnetEvent,
@@ -57,7 +101,6 @@ export {
   definitionInstructions,
 } from './workspace/workspace.ts';
 export {
-  ambiguousWorkspaceContext,
   workspaceLabel,
   type WorkspaceOrigin,
   type WorkspaceResolution,
@@ -77,10 +120,11 @@ export {
   promptsDirectory,
   reportPath,
   reportsDirectory,
+  sandboxesDirectory,
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
-export { handleSessionEnd } from './hook/session-end.ts';
+export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
 export {
   type AppendPromptFile,
@@ -101,14 +145,28 @@ export {
 } from './prompt/prompt.ts';
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
-export { handleToolUse } from './hook/post-tool-use.ts';
+export {
+  guardMainLaunch,
+  guardSubagentCall,
+  handleToolStart,
+  handleToolUse,
+  WAITING_TOOL,
+} from './hook/post-tool-use.ts';
+export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
+export { BUILT_IN_PLAN_DENIED, guardLaunch, LAUNCH_TOOLS } from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
   memoryMaxCharacters,
   renderMemory,
 } from './memory.ts';
-export { claudeCode, workspaceSettings, transcriptTitle } from './hosts/claude-code.ts';
+export {
+  claudeCode,
+  claudeConfigFile,
+  claudeProjectFolder,
+  workspaceSettings,
+  transcriptTitle,
+} from './hosts/claude-code.ts';
 export {
   allHosts,
   DEFAULT_HOST,
@@ -121,6 +179,8 @@ export {
   type HostSessionPayload,
   type HostSubagentPayload,
   type LaunchOptions,
+  type ProjectRelocation,
+  type RelocatedFolder,
   type ResumeCommand,
 } from './hosts/host.ts';
 export { type MergeResult } from './merge.ts';
@@ -175,18 +235,30 @@ export {
   EMOJI,
   isAgentStatus,
   isUserActionStatus,
+  KIND_ABBREVIATIONS,
+  KIND_LEGEND,
+  KIND_TAG_PATTERN,
+  kindTag,
   LEGEND,
+  MAIN_FAILED_EMOJI,
+  MAIN_WAITING_EMOJI,
   MAIN_WORKING_EMOJI,
   USER_ACTION_STATUSES,
   type UserActionStatus,
 } from './status/model.ts';
 export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
+  MAIN_FAILED_SUFFIX,
+  MAIN_HEADER,
+  MAIN_IDLE,
+  MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderSections,
   renderStatus,
+  renderMainLine,
   renderTableLine,
+  BLOCKED_HEADER,
   NOTES_FOLD_LINES,
   NOTES_HEADER,
   type NotesMode,
@@ -196,8 +268,23 @@ export {
   SIMILAR_PREFIX,
   type RenderOptions,
 } from './status/render.ts';
-export { buildStatusView, formatClock, type StatusLine, type StatusView } from './status/view.ts';
+export {
+  labelStatusLine,
+  renderStatusLine,
+  STATUS_LINE_LABEL,
+  type StatusLineOptions,
+  statusLinePath,
+  writeStatusLine,
+} from './status/line.ts';
+export {
+  buildStatusView,
+  formatClock,
+  type StatusLine,
+  type StatusView,
+  type StatusViewOptions,
+} from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
+export { type Turn, type TurnOptions, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

@@ -2,13 +2,16 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { writeFileSync } from 'node:fs';
 import {
+  Carnet,
   CarnetError,
+  MEMORY_DB,
+  openDatabase,
   handleSessionStart,
   handleUserPromptSubmit,
   claudeCode,
   transcriptTitle,
 } from '../src/index.ts';
-import { makeCarnet, SESSION, tempDirectory } from './helpers.ts';
+import { makeCarnet, SESSION, tempDirectory, testWorkspace } from './helpers.ts';
 
 test('hook upsert creates a temporary session and records repo and pid', () => {
   const { carnet, root } = makeCarnet();
@@ -91,7 +94,7 @@ test('default session is the most recently active non-dropped one', () => {
 test('dropping a session closes its agents', () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root });
-  carnet.agents.start(SESSION, { name: 'banner', task: 'do it' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'do it', kind: 'plan' });
   carnet.sessions.drop(SESSION);
   expect(carnet.sessions.get(SESSION)?.status).toBe('archived');
   expect(carnet.agents.list(SESSION)).toEqual([]);
@@ -207,4 +210,18 @@ test('the prompt hook leaves a session without any title untouched', () => {
   const { carnet, root } = makeCarnet();
   const session = handleUserPromptSubmit(carnet, claudeCode, { session_id: SESSION, cwd: root });
   expect(session).toMatchObject({ name: null, kind: 'temp' });
+});
+
+test('sessions active in the same millisecond come newest first', () => {
+  const root = tempDirectory();
+  const frozen = new Date('2026-11-30T12:00:00.000Z');
+  const carnet = new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), { now: () => frozen });
+  const later = 'b7d2e9c4-0000-4000-8000-000000000000';
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root });
+  carnet.sessions.upsertFromHook({ session_id: later, cwd: root });
+  expect(carnet.sessions.default()?.id).toBe(later);
+  expect(carnet.sessions.list({ includeTemp: true }).map((session) => session.id)).toEqual([
+    later,
+    SESSION,
+  ]);
 });

@@ -39,11 +39,15 @@ test("instructions fit Claude Code's limit and tools are listed", async () => {
   const { tools } = await client.listTools();
   expect(tools.map((tool) => tool.name).sort()).toEqual(TOOLS.map((tool) => tool.name).sort());
   const start = tools.find((tool) => tool.name === 'agent_start');
-  expect(start?.inputSchema).toMatchObject({ type: 'object', required: ['name', 'task'] });
+  expect(start?.inputSchema).toMatchObject({ type: 'object', required: ['name', 'task', 'kind'] });
 });
 
 test('main and fork lifecycle through the protocol', async () => {
-  const started = await call('agent_start', { name: 'banner', task: 'Add banner' });
+  const started = await call('agent_start', {
+    name: 'banner',
+    task: 'Add banner',
+    kind: 'plan',
+  });
   const destination = join(made.root, 'reports', 'banner.md');
   expect(started.text).toBe(
     `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}`,
@@ -52,7 +56,7 @@ test('main and fork lifecycle through the protocol', async () => {
   expect(existsSync(dirname(destination))).toBe(true);
   expect(
     (await call('agent_update', { name: 'banner', status: 'running', note: 'halfway' })).text,
-  ).toBe('⏳ banner — halfway');
+  ).toBe('⏳ [pl] banner — halfway');
   expect(
     (
       await call('agent_done', {
@@ -62,8 +66,8 @@ test('main and fork lifecycle through the protocol', async () => {
       })
     ).text,
   ).toBe('❓ banner needs answers');
-  expect((await call('table_set', { text: 'Step 1 — applying', main_working: true })).text).toBe(
-    '⚙️ Step 1 — applying (main working, not ready)',
+  expect((await call('table_set', { text: 'Step 1 — applying' })).text).toBe(
+    '💬 Step 1 — applying',
   );
   expect(
     (await call('log_event', { type: 'committed', agent: 'banner', commit: 'abc123' })).text,
@@ -75,13 +79,13 @@ test('main and fork lifecycle through the protocol', async () => {
     report_path: '/repo/forks/banner.md',
   });
   const list = await call('agent_list');
-  expect(list.text).toBe('❓ banner [answer] (report: /repo/forks/banner.md)');
+  expect(list.text).toBe('❓ banner plan [answer] → validate (report: /repo/forks/banner.md)');
 
   expect((await call('agent_drop', { name: 'banner', reason: 'merged' })).text).toBe(
     'banner closed',
   );
   expect((await call('agent_list')).text).toBe('no open agents');
-  expect((await call('table_clear')).text).toBe('On the table cleared');
+  expect((await call('table_clear')).text).toBe('Main line cleared');
 
   expect(carnet.events.read(SESSION).map((event) => event.type)).toEqual([
     'started',
@@ -93,20 +97,30 @@ test('main and fork lifecycle through the protocol', async () => {
 });
 
 test('queue_reorder reports the waiting order', async () => {
-  await call('agent_start', { name: 'a', task: 't' });
-  await call('agent_start', { name: 'b', task: 't' });
+  await call('agent_start', { name: 'a', task: 't', kind: 'plan' });
+  await call('agent_start', { name: 'b', task: 't', kind: 'plan' });
   await call('agent_done', { name: 'a', report_path: 'a.md', has_questions: false });
   await call('agent_done', { name: 'b', report_path: 'b.md', has_questions: true });
   expect((await call('queue_reorder', { names: ['a'] })).text).toBe('Waiting order: a, b');
 });
 
 test('carnet errors come back as tool errors, validation errors too', async () => {
-  const dup = await call('agent_start', { name: 'a', task: 'again' });
+  const dup = await call('agent_start', { name: 'a', task: 'again', kind: 'plan' });
   expect(dup.isError).toBe(true);
   expect(dup.text).toContain('AGENT_EXISTS');
-  const bad = await call('table_set', { text: 'x', main_working: true, status: 'review' });
+  const kindless = await call('agent_start', { name: 'k', task: 't' });
+  expect(kindless.isError).toBe(true);
+  expect(kindless.text).toContain('kind is required: research, plan, implement or review');
+  const planWithWorktree = await call('agent_start', {
+    name: 'p',
+    task: 't',
+    kind: 'plan',
+    worktree: '/wt/p',
+  });
+  expect(planWithWorktree.text).toContain('INVALID_KIND');
+  const bad = await call('table_set', { text: 'x', status: 'closed' });
   expect(bad.isError).toBe(true);
-  expect(bad.text).toContain('TABLE_STATUS_WITH_MAIN_WORKING');
+  expect(bad.text).toContain('Input validation error');
   const invalid = await call('agent_update', { name: 'a', status: 'closed' });
   expect(invalid.isError).toBe(true);
   expect(invalid.text).toContain('Input validation error');
@@ -114,7 +128,12 @@ test('carnet errors come back as tool errors, validation errors too', async () =
 
 test('an explicit session targets another session by full id or id prefix', async () => {
   const otherId = '9cd374b8-9225-4ad8-8407-f38398966ed3';
-  const other = await call('agent_start', { name: 'x', task: 't', session: otherId });
+  const other = await call('agent_start', {
+    name: 'x',
+    task: 't',
+    kind: 'plan',
+    session: otherId,
+  });
   expect(other.isError).toBe(false);
   const byPrefix = await call('agent_update', { name: 'x', status: 'review', session: '9cd374b8' });
   expect(byPrefix.isError).toBe(false);
@@ -179,7 +198,7 @@ test('notes through the protocol: add, duplicate warning, list, cite, drop', asy
 });
 
 test('agent_done copies the report to the workspace destination', async () => {
-  await call('agent_start', { name: 'copied', task: 't' });
+  await call('agent_start', { name: 'copied', task: 't', kind: 'plan' });
   const source = join(made.root, 'copied-scratch.md');
   writeFileSync(source, '# copied report');
   await call('agent_done', { name: 'copied', report_path: source, has_questions: false });
@@ -188,17 +207,32 @@ test('agent_done copies the report to the workspace destination', async () => {
   expect(carnet.agents.get(SESSION, 'copied')?.reportPath).toBe(destination);
 });
 
-test('table_set keeps main_working when omitted, and a status clears it', async () => {
-  await call('table_set', { text: 'shop fix', main_working: true });
-  expect((await call('table_set', { text: 'shop fix, step 2' })).text).toContain('main working');
-  expect(carnet.table.get(SESSION)?.mainWorking).toBe(true);
+test('agent_start records the kind, refused when omitted, and a review target', async () => {
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  await call('agent_start', { name: 'plain', task: 't', kind: 'plan' });
+  await call('agent_start', { name: 'built', task: 't', kind: 'implement' });
+  carnet.agents.update(SESSION, 'built', { status: 'apply' });
+  await call('agent_start', { name: 'audit', task: 't', kind: 'review', target: 'built' });
+  expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
+  expect(carnet.agents.get(SESSION, 'plain')?.kind).toBe('plan');
+  expect(carnet.agents.get(SESSION, 'audit')?.target).toBe('built');
+  expect(
+    (await call('agent_start', { name: 'r3', task: 't', kind: 'review', target: 'look' })).text,
+  ).toContain('INVALID_TARGET');
+  expect((await call('agent_start', { name: 'odd', task: 't', kind: 'other' })).isError).toBe(true);
+  expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
+});
+
+test('table_set sets text and status only, the turn stays with the hooks', async () => {
+  carnet.turn.start(SESSION);
   await call('table_set', { text: 'shop fix', status: 'test' });
-  expect(carnet.table.get(SESSION)).toMatchObject({ mainWorking: false, status: 'test' });
+  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'shop fix', status: 'test' });
+  expect(carnet.turn.get(SESSION)).toBe('working');
   await call('table_clear');
 });
 
 test('agent_step walks a fork from answers to commit in one call per step', async () => {
-  await call('agent_start', { name: 'cart', task: 't' });
+  await call('agent_start', { name: 'cart', task: 't', kind: 'implement' });
   await call('agent_done', { name: 'cart', report_path: 'cart.md', has_questions: true });
   expect((await call('agent_step', { name: 'cart', step: 'answered', note: 'yes' })).text).toBe(
     'logged answered · 📥 cart apply',
@@ -206,12 +240,13 @@ test('agent_step walks a fork from answers to commit in one call per step', asyn
   expect((await call('agent_step', { name: 'cart', step: 'applying' })).text).toBe(
     '⚙️ cart applying',
   );
-  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'cart applying', mainWorking: true });
+  expect(carnet.table.get(SESSION)).toMatchObject({ text: 'cart applying', status: null });
   await call('agent_step', { name: 'cart', step: 'applied' });
   expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('test');
-  expect(carnet.table.get(SESSION)).toMatchObject({ status: 'test', mainWorking: false });
+  expect(carnet.table.get(SESSION)).toBeUndefined();
   await call('agent_step', { name: 'cart', step: 'tested' });
-  expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('commit');
+  expect(carnet.agents.get(SESSION, 'cart')?.status).toBe('test');
+  expect(carnet.table.get(SESSION)).toBeUndefined();
   expect((await call('agent_step', { name: 'cart', step: 'committed' })).text).toContain(
     'COMMIT_REQUIRED',
   );
@@ -236,7 +271,7 @@ test('agent_step walks a fork from answers to commit in one call per step', asyn
 });
 
 test('agent_step next overrides the status, dropped closes with the reason', async () => {
-  await call('agent_start', { name: 'promo', task: 't' });
+  await call('agent_start', { name: 'promo', task: 't', kind: 'plan' });
   await call('agent_done', { name: 'promo', report_path: 'promo.md', has_questions: true });
   await call('table_set', { text: 'promo: report, questions', status: 'answer' });
   await call('agent_step', { name: 'promo', step: 'answered', next: 'running' });
@@ -251,14 +286,42 @@ test('agent_step next overrides the status, dropped closes with the reason', asy
   );
 });
 
-test('agent_start works outside any workspace, with no report destination', () => {
-  const free = openCarnet({ env: testHome(), cwd: tempDirectory('free-') });
-  free.sessions.ensure(SESSION);
+test('a session needs a workspace, and agent_start without one has no report destination', () => {
+  const env = testHome();
+  const free = openCarnet({ env, cwd: tempDirectory('free-') });
+  expect(() => free.sessions.ensure(SESSION)).toThrowError(
+    expect.objectContaining({ code: 'NO_WORKSPACE' }),
+  );
+  free.db
+    .prepare(
+      "INSERT INTO sessions (id, workspace, created_at, last_active_at) VALUES (?, 'gone', 'x', 'x')",
+    )
+    .run(SESSION);
   const start = TOOLS.find((tool) => tool.name === 'agent_start');
-  const result = start?.run(free, SESSION, { name: 'banner', task: 'Add banner' }) as {
+  const result = start?.run(free, SESSION, {
+    name: 'banner',
+    task: 'Add banner',
+    kind: 'plan',
+  }) as {
     text: string;
   };
   expect(result.text).toContain('banner started outside any workspace');
   expect(free.agents.get(SESSION, 'banner')?.status).toBe('running');
   free.close();
+});
+
+test('agent_start and agent_list show a sandbox, agent_drop says it is removed', async () => {
+  const started = await call('agent_start', {
+    name: 'sandboxed',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/sandboxed',
+  });
+  const path = join(made.root, 'sandboxes', 'sandboxed');
+  expect(started.text).toContain(`Sandbox: ${path}`);
+  expect((await call('agent_list')).text).toContain(`(sandbox: ${path})`);
+  expect((await call('agent_drop', { name: 'sandboxed' })).text).toBe(
+    'sandboxed closed, sandbox removed',
+  );
+  expect(existsSync(path)).toBe(false);
 });

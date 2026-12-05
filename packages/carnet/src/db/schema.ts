@@ -1,4 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { CarnetError } from '../errors.ts';
+
+// Before v11, sessions started outside any workspace had none. Those that hold no work go;
+// the others stop the migration, since their workspace can't be guessed.
+const DISPOSABLE_SESSION = `workspace IS NULL
+  AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.session = sessions.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
+  )
+  AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
+  AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
 
 export const migrations: readonly string[] = [
   `
@@ -238,7 +250,231 @@ CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name)
   WHERE workspace IS NOT NULL AND name IS NOT NULL;
 CREATE UNIQUE INDEX notes_workspace_number ON notes(workspace, number);
 `,
+  `
+DELETE FROM events WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM table_items WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM session_repos WHERE session IN (SELECT id FROM sessions WHERE ${DISPOSABLE_SESSION});
+DELETE FROM sessions WHERE ${DISPOSABLE_SESSION};
+
+CREATE TABLE sessions_new (
+  id TEXT PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  name TEXT,
+  purpose TEXT,
+  kind TEXT NOT NULL DEFAULT 'temp' CHECK (kind IN ('active', 'temp')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'archived')),
+  cwd TEXT,
+  repo TEXT,
+  host TEXT NOT NULL DEFAULT 'claude-code',
+  host_pid INTEGER,
+  hooked_at TEXT,
+  last_title TEXT,
+  parent_id TEXT REFERENCES sessions(id),
+  prompt_version TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT NOT NULL,
+  ended_at TEXT,
+  turn TEXT CHECK (turn IN ('working', 'waiting', 'failed')),
+  turn_started_at TEXT,
+  CHECK (kind = 'temp' OR name IS NOT NULL)
+);
+INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at)
+SELECT id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at
+FROM sessions;
+DROP TABLE sessions;
+ALTER TABLE sessions_new RENAME TO sessions;
+CREATE INDEX sessions_host_pid ON sessions(host, host_pid, hooked_at);
+CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
+CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+
+ALTER TABLE table_items DROP COLUMN main_working;
+
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'analyze'
+  CHECK (kind IN ('research', 'analyze', 'implement', 'review'));
+ALTER TABLE agents ADD COLUMN promoted_from TEXT
+  CHECK (promoted_from IN ('research', 'analyze', 'implement', 'review'));
+ALTER TABLE agents ADD COLUMN target TEXT;
+-- Older agents waiting on code steps, or given a worktree, wrote code.
+UPDATE agents SET kind = 'implement'
+WHERE (status IN ('apply', 'test', 'commit')) OR worktree IS NOT NULL;
+
+CREATE TABLE agent_questions (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  text TEXT NOT NULL,
+  context TEXT,
+  recommendation TEXT NOT NULL,
+  alternatives TEXT NOT NULL DEFAULT '[]',
+  answer TEXT,
+  answered_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE review_findings (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  severity TEXT NOT NULL CHECK (severity IN ('blocking', 'to_fix', 'suggestion')),
+  location TEXT,
+  text TEXT NOT NULL,
+  fix TEXT,
+  decision TEXT CHECK (decision IN ('sent', 'fixed', 'ignored')),
+  reason TEXT,
+  decided_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE events_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  at TEXT NOT NULL,
+  type TEXT NOT NULL
+    CHECK (type IN ('started', 'finished', 'answered', 'applied', 'tested', 'committed', 'dropped',
+      'injected', 'promoted', 'triaged',
+      'session.started', 'session.resumed', 'session.ended', 'session.forked')),
+  agent TEXT,
+  commit_sha TEXT,
+  link TEXT,
+  note TEXT
+);
+INSERT INTO events_new SELECT id, session, at, type, agent, commit_sha, link, note FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+CREATE INDEX events_session_at ON events(session, at);
+`,
+  `
+-- Testing and committing are one human step, and no step ever led to branch.
+UPDATE agents SET status = 'test' WHERE status IN ('commit', 'branch');
+UPDATE agents SET pending_status = 'test' WHERE pending_status IN ('commit', 'branch');
+UPDATE table_items SET status = 'test' WHERE status IN ('commit', 'branch');
+CREATE TABLE agents_new (
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL DEFAULT 'analyze'
+    CHECK (kind IN ('research', 'analyze', 'implement', 'review')),
+  promoted_from TEXT CHECK (promoted_from IN ('research', 'analyze', 'implement', 'review')),
+  target TEXT,
+  blocked_on TEXT,
+  PRIMARY KEY (session, name)
+);
+INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from, target)
+SELECT session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from, target
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE INDEX agents_session_status ON agents(session, status);
+-- The CLI and the plugin update separately; the pane warns when the hooks lag behind.
+ALTER TABLE sessions ADD COLUMN plugin_version TEXT;
+`,
+  `
+-- A research or analyze agent's throwaway folder under the run directory, writable through the guard.
+ALTER TABLE agents ADD COLUMN sandbox TEXT;
+`,
+  `
+-- The analyze kind is now plan. launch_requested_at marks the Agent call that launches an agent,
+-- so the next subagent pairs with it rather than with an older registered one.
+CREATE TABLE agents_new (
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('research', 'plan', 'implement', 'review')),
+  promoted_from TEXT CHECK (promoted_from IN ('research', 'plan', 'implement', 'review')),
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  PRIMARY KEY (session, name)
+);
+INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox)
+SELECT session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at,
+  CASE kind WHEN 'analyze' THEN 'plan' ELSE kind END,
+  CASE promoted_from WHEN 'analyze' THEN 'plan' ELSE promoted_from END,
+  target, blocked_on, sandbox
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE INDEX agents_session_status ON agents(session, status);
+`,
+  `
+-- When the status last changed; rows from before it start from their last update.
+ALTER TABLE agents ADD COLUMN status_since TEXT;
+UPDATE agents SET status_since = updated_at;
+`,
+  `
+-- 'fix': the human chose to fix the finding, its route comes in a second pass.
+CREATE TABLE review_findings_new (
+  session TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  severity TEXT NOT NULL CHECK (severity IN ('blocking', 'to_fix', 'suggestion')),
+  location TEXT,
+  text TEXT NOT NULL,
+  fix TEXT,
+  decision TEXT CHECK (decision IN ('fix', 'sent', 'fixed', 'ignored')),
+  reason TEXT,
+  decided_at TEXT,
+  PRIMARY KEY (session, agent, n),
+  FOREIGN KEY (session, agent) REFERENCES agents(session, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+INSERT INTO review_findings_new (session, agent, n, severity, location, text, fix, decision,
+  reason, decided_at)
+SELECT session, agent, n, severity, location, text, fix, decision, reason, decided_at
+FROM review_findings;
+DROP TABLE review_findings;
+ALTER TABLE review_findings_new RENAME TO review_findings;
+`,
 ];
+
+const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+  11: (db) => {
+    const kept = db
+      .prepare(
+        `SELECT id, name FROM sessions WHERE workspace IS NULL AND NOT (${DISPOSABLE_SESSION})`,
+      )
+      .all() as { id: string; name: string | null }[];
+    if (kept.length === 0) return;
+    const list = kept.map((row) => row.name ?? row.id).join(', ');
+    throw new Error(
+      `Every session now needs a workspace, and these sessions without one hold agents, notes or forks: ${list}. ` +
+        "Give each one a workspace with the previous rucher (rucher sessions move), or in SQL: UPDATE sessions SET workspace = '<name>' WHERE id = '<id>'",
+    );
+  },
+};
 
 export function schemaVersion(db: DatabaseSync): number {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
@@ -249,17 +485,36 @@ function foreignKeyViolations(db: DatabaseSync): number {
   return db.prepare('PRAGMA foreign_key_check').all().length;
 }
 
+function knownVersion(db: DatabaseSync): number {
+  const version = schemaVersion(db);
+  if (version > migrations.length) {
+    throw new CarnetError(
+      'SCHEMA_TOO_NEW',
+      `The Carnet database is at schema v${version}, newer than this rucher (v${migrations.length}). ` +
+        'Update rucher and its plugin; sessions started before the update run the old version until they are restarted.',
+    );
+  }
+  return version;
+}
+
 export function migrate(db: DatabaseSync): void {
-  const current = schemaVersion(db);
-  if (current >= migrations.length) return;
+  if (knownVersion(db) >= migrations.length) return;
   const foreignKeys = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
   // Table rebuilds need foreign keys off, and SQLite ignores that pragma inside a transaction.
   db.exec('PRAGMA foreign_keys = OFF');
   try {
-    for (const [version, migration] of migrations.entries()) {
-      if (version < current) continue;
-      db.exec('BEGIN');
+    for (;;) {
+      // Several processes open the database at once after an update: reading the version under
+      // the write lock keeps a step another process already applied from running twice.
+      db.exec('BEGIN IMMEDIATE');
       try {
+        const version = knownVersion(db);
+        const migration = migrations[version];
+        if (migration === undefined) {
+          db.exec('COMMIT');
+          return;
+        }
+        preconditions[version + 1]?.(db);
         db.exec(migration);
         if (foreignKeyViolations(db) > 0) {
           throw new Error(`Migration ${version + 1} broke foreign keys`);

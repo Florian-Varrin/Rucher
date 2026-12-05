@@ -10,7 +10,7 @@ function strayShopSession() {
   createWorkspace('shop-mobile', { env, repos: [api] });
   const source = openCarnet({ workspace: 'shop-mobile', env });
   source.sessions.create({ id: SESSION, kind: 'active', name: 'shop-auth', cwd: api });
-  source.agents.start(SESSION, { name: 'login-form', task: 'Add the login form' });
+  source.agents.start(SESSION, { name: 'login-form', task: 'Add the login form', kind: 'plan' });
   return { env, source };
 }
 

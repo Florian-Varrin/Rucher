@@ -9,10 +9,10 @@ function split() {
   const { carnet, root } = made;
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
   carnet.sessions.ensure(PROVISIONAL, root);
-  carnet.agents.start(SESSION, { name: 'shared', task: 'kept' });
-  carnet.agents.start(PROVISIONAL, { name: 'shared', task: 'duplicate' });
-  carnet.agents.start(PROVISIONAL, { name: 'moved', task: 'task' });
-  carnet.table.set(PROVISIONAL, { text: 'review moved', mainWorking: false, status: 'review' });
+  carnet.agents.start(SESSION, { name: 'shared', task: 'kept', kind: 'plan' });
+  carnet.agents.start(PROVISIONAL, { name: 'shared', task: 'duplicate', kind: 'plan' });
+  carnet.agents.start(PROVISIONAL, { name: 'moved', task: 'task', kind: 'plan' });
+  carnet.table.set(PROVISIONAL, { text: 'review moved', status: 'review' });
   return made;
 }
 
@@ -50,7 +50,7 @@ test('merge moves agents, events and the table line, then drops the source', () 
 
 test('merge keeps the target table line and name when it has them', () => {
   const { carnet } = split();
-  carnet.table.set(SESSION, { text: 'own line', mainWorking: true });
+  carnet.table.set(SESSION, { text: 'own line' });
   carnet.sessions.name(SESSION, 'main-name');
   carnet.sessions.name(PROVISIONAL, 'other-name');
   const result = carnet.sessions.merge(PROVISIONAL, SESSION);
@@ -74,4 +74,25 @@ test('merge refuses itself and unknown sessions', () => {
   expect(codeOf(() => carnet.sessions.merge('missing', SESSION))).toBe('SESSION_NOT_FOUND');
   expect(codeOf(() => carnet.sessions.merge(PROVISIONAL, 'missing'))).toBe('SESSION_NOT_FOUND');
   expect(carnet.agents.list(PROVISIONAL)).toHaveLength(2);
+});
+
+test('merge closes the duplicates of the source fully, pins and pending steps included', () => {
+  const { carnet } = split();
+  carnet.agents.reorderQueue(PROVISIONAL, ['shared']);
+  carnet.agents.finish(PROVISIONAL, 'shared', { reportPath: 'r.md', hasQuestions: false });
+  carnet.db
+    .prepare("UPDATE agents SET pending_status = 'review' WHERE session = ? AND name = 'shared'")
+    .run(PROVISIONAL);
+  carnet.sessions.merge(PROVISIONAL, SESSION);
+  const row = carnet.db
+    .prepare(
+      'SELECT status, pending_status, queue_order, blocked_on FROM agents WHERE session = ? AND name = ?',
+    )
+    .get(PROVISIONAL, 'shared');
+  expect(row).toEqual({
+    status: 'closed',
+    pending_status: null,
+    queue_order: null,
+    blocked_on: null,
+  });
 });

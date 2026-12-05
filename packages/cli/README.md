@@ -12,4 +12,4 @@ rucher resume shop-auth   # back into a named session
 rucher serve              # the Carnet MCP server, started by the Claude Code plugin
 ```
 
-Install: `npm install -g @rucher/cli`. See the repository [README](https://github.com/Florian-Varrin/Rucher#readme) for the Claude Code plugin and workspaces, and [`docs/reference.md`](https://github.com/Florian-Varrin/Rucher/blob/master/docs/reference.md) for every command.
+Install: `npm install -g @rucher/cli`. See the repository [README](https://github.com/Florian-Varrin/Rucher#readme) for the Claude Code plugin and workspaces, and the [CLI reference](https://github.com/Florian-Varrin/Rucher/blob/master/docs/reference/cli.md) for every command.

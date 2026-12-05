@@ -2,6 +2,7 @@ import { CarnetError } from '../errors.ts';
 import type { Workspace } from '../workspace/locate.ts';
 import type { Session } from '../sessions.ts';
 import { claudeCode } from './claude-code.ts';
+import type { UndoStep } from '../workspace/undo.ts';
 
 export interface HostSessionPayload {
   session_id: string;
@@ -26,6 +27,12 @@ export interface HostSubagentPayload {
   agent_transcript_path?: string | undefined;
 }
 
+export interface HostStopPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  failed: boolean;
+}
+
 export interface HostSessionEndPayload {
   session_id: string;
   cwd?: string | undefined;
@@ -37,7 +44,13 @@ export interface HostToolPayload {
   cwd?: string | undefined;
   tool_name?: string | undefined;
   agent_id?: string | undefined;
+  agent_type?: string | undefined;
   path?: string | undefined;
+  file_path?: string | undefined;
+  command?: string | undefined;
+  // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
+  subagent_type?: string | undefined;
+  launched_names?: string[] | undefined;
 }
 
 export interface ResumeCommand {
@@ -57,6 +70,17 @@ export interface HostRender {
   removed: string[];
 }
 
+export interface RelocatedFolder {
+  from: string;
+  to: string;
+}
+
+export interface ProjectRelocation {
+  moves: RelocatedFolder[];
+  // In the order applied, so they undo in reverse.
+  undo: UndoStep[];
+}
+
 export interface Host {
   id: string;
   displayName: string;
@@ -64,6 +88,7 @@ export interface Host {
   sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
   projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
   parseSessionPayload(json: string): HostSessionPayload;
+  parseStopPayload(json: string): HostStopPayload;
   parsePromptPayload(json: string): HostPromptPayload;
   parseSubagentPayload(json: string): HostSubagentPayload;
   parseSessionEndPayload(json: string): HostSessionEndPayload;
@@ -78,7 +103,17 @@ export interface Host {
   renameInstruction(name: string): string;
   transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
   hasConversation(session: Session, env?: NodeJS.ProcessEnv): boolean;
+  // True when the host carried the parent's conversation on under childId, rather than forking it.
+  continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
   renderRunDirectory(workspace: Workspace): HostRender;
+  // The host's own files kept per run directory, moved when a workspace is renamed.
+  relocateProject?(
+    from: string,
+    to: string,
+    env: NodeJS.ProcessEnv,
+    mode?: 'move' | 'merge',
+  ): ProjectRelocation | null;
+  moveTrust?(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean;
 }
 
 export const DEFAULT_HOST = 'claude-code';

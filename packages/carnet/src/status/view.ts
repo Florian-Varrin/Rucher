@@ -1,30 +1,97 @@
-import { type Agent, listAgents } from '../agents.ts';
+import { type Agent, type AgentKind, KIND_ACTIONS, listAgents } from '../agents.ts';
 import type { Ctx } from '../context.ts';
+import { listFindings } from '../findings.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
+import { listQuestions } from '../questions.ts';
 import type { Session } from '../sessions.ts';
-import { getTable, type TableItem } from '../table.ts';
+import { getTable, type TableItem, tableIsAbout } from '../table.ts';
+import { getTurn, type Turn } from '../turn.ts';
 import { type AgentStatus, EMOJI, isUserActionStatus } from './model.ts';
 
 export interface StatusLine {
   name: string;
+  kind: AgentKind;
   status: AgentStatus;
   emoji: string;
+  // What the human does next, or what a running agent is, with its detail.
+  action: string | null;
   note: string | null;
+  pinned: boolean;
 }
 
 export interface StatusView {
   time: string;
   sessionName: string | null;
   table: TableItem | null;
+  turn: Turn | null;
   waiting: StatusLine[];
+  blocked: StatusLine[];
   running: StatusLine[];
   notes: NoteActivity[];
 }
 
-const BUCKET: Partial<Record<AgentStatus, number>> = { answer: 0, review: 1 };
+export interface StatusViewOptions {
+  kind?: AgentKind | undefined;
+}
 
-function bucketOf(status: AgentStatus): number {
-  return BUCKET[status] ?? 2;
+// A test ties the main repo up, so it comes first; then what resumes a fork; then new main-repo work;
+// then what nothing waits on.
+const ACTION_RANK: Record<string, number> = {
+  test: 0,
+  answer: 1,
+  validate: 2,
+  triage: 3,
+  apply: 4,
+  inject: 5,
+};
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+function actionWord(agent: Agent): string {
+  const { kind, status } = agent;
+  if (status === 'answer') return kind === 'plan' ? 'validate' : 'answer';
+  if (status === 'review' && kind !== 'implement') return KIND_ACTIONS[kind];
+  if (status === 'apply' && kind === 'implement') return 'apply';
+  if (status === 'test') return status;
+  return status === 'discussing' ? 'discuss' : status;
+}
+
+function actionDetail(ctx: Ctx, agent: Agent, word: string): string | null {
+  if (word === 'validate' || word === 'answer') {
+    const open = listQuestions(ctx, agent.session, agent.name, true).length;
+    if (open > 0) return plural(open, 'question');
+    // Questions asked only in the report prose have no count to show.
+    if (agent.status === 'answer') return 'questions';
+    return 'plan';
+  }
+  if (word === 'triage') {
+    const pending = listFindings(ctx, agent.session, agent.name, true);
+    const blocking = pending.filter((finding) => finding.severity === 'blocking').length;
+    const parts = [
+      pending.length > 0 ? plural(pending.length, 'finding') : null,
+      blocking > 0 ? `(${blocking} blocking)` : null,
+      agent.target ? `→ ${agent.target}` : null,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' ') : null;
+  }
+  return null;
+}
+
+function waitingAction(ctx: Ctx, agent: Agent): string {
+  const word = actionWord(agent);
+  const detail = actionDetail(ctx, agent, word);
+  return detail ? `${word} · ${detail}` : word;
+}
+
+function runningAction(agent: Agent): string | null {
+  return agent.promotedFrom ? `promoted from ${agent.promotedFrom}` : null;
+}
+
+function rankOf(agent: Agent): number {
+  if (agent.status === 'answer') return ACTION_RANK.answer as number;
+  return ACTION_RANK[actionWord(agent)] ?? Object.keys(ACTION_RANK).length;
 }
 
 function compareWaiting(left: Agent, right: Agent): number {
@@ -34,16 +101,21 @@ function compareWaiting(left: Agent, right: Agent): number {
     return left.queueOrder - right.queueOrder;
   }
   return (
-    bucketOf(left.status) - bucketOf(right.status) || left.startedAt.localeCompare(right.startedAt)
+    rankOf(left) - rankOf(right) ||
+    left.statusSince.localeCompare(right.statusSince) ||
+    left.name.localeCompare(right.name)
   );
 }
 
-function toLine(agent: Agent): StatusLine {
+function toLine(agent: Agent, action: string | null): StatusLine {
   return {
     name: agent.name,
+    kind: agent.kind,
     status: agent.status,
     emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
+    action,
     note: agent.note,
+    pinned: agent.queueOrder !== null,
   };
 }
 
@@ -53,18 +125,35 @@ export function formatClock(date: Date): string {
   return `${hours}:${minutes}`;
 }
 
-export function buildStatusView(ctx: Ctx, session: Session): StatusView {
-  const agents = listAgents(ctx, session.id);
-  const waiting = agents
-    .filter((agent) => isUserActionStatus(agent.status))
+export function buildStatusView(
+  ctx: Ctx,
+  session: Session,
+  options: StatusViewOptions = {},
+): StatusView {
+  const all = listAgents(ctx, session.id);
+  const open = new Set(all.map((agent) => agent.name));
+  // Nothing releases a blocked agent: it waits only while its blocker is still open.
+  const isBlocked = (agent: Agent) => agent.blockedOn !== null && open.has(agent.blockedOn);
+  const agents = all.filter((agent) => !options.kind || agent.kind === options.kind);
+  const table = getTable(ctx, session.id) ?? null;
+  const handed = agents.filter((agent) => isUserActionStatus(agent.status));
+  // An agent named on the Main line is the main agent's business, not waiting on the human.
+  const waiting = handed
+    .filter((agent) => !isBlocked(agent) && !tableIsAbout(table, agent.name))
     .sort(compareWaiting)
-    .map(toLine);
-  const running = agents.filter((agent) => agent.status === 'running').map(toLine);
+    .map((agent) => toLine(agent, waitingAction(ctx, agent)));
+  // Whatever its status, even one registered as running before its launch.
+  const blocked = agents.filter(isBlocked).map((agent) => toLine(agent, `→ ${agent.blockedOn}`));
+  const running = agents
+    .filter((agent) => agent.status === 'running' && !isBlocked(agent))
+    .map((agent) => toLine(agent, runningAction(agent)));
   return {
     time: formatClock(ctx.now()),
     sessionName: session.name,
-    table: getTable(ctx, session.id) ?? null,
+    table,
+    turn: getTurn(ctx, session.id),
     waiting,
+    blocked,
     running,
     notes: sessionNoteActivity(ctx, session.id),
   };

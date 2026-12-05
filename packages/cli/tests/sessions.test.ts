@@ -1,26 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Carnet, MEMORY_DB, openDatabase } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import { planResume } from '../src/commands/launch.ts';
 import { sessionsMerge, sessionsOnce } from '../src/commands/sessions.ts';
 import { CliError } from '../src/session.ts';
 import { makeCarnet, makeIo, SESSION, writeConversation } from './helpers.ts';
-
-test('sessions without a workspace hints on stderr and keeps stdout for workspace-less sessions', () => {
-  const carnet = new Carnet(openDatabase(MEMORY_DB), null);
-  const empty = makeIo();
-  sessionsOnce(carnet, empty);
-  expect(empty.output).toEqual([]);
-  expect(empty.errors).toEqual(['no workspace here: pass --ws\n']);
-
-  carnet.sessions.ensure('loose');
-  carnet.sessions.name('loose', 'loose-one');
-  const listed = makeIo();
-  sessionsOnce(carnet, listed);
-  expect(listed.output.join('')).toContain('loose-one');
-  expect(listed.errors).toEqual(['no workspace here: pass --ws\n']);
-});
 
 test('sessions lists active sessions, --all adds temp and archived ones', () => {
   const { carnet } = makeCarnet();
@@ -31,7 +15,7 @@ test('sessions lists active sessions, --all adds temp and archived ones', () => 
   );
 
   carnet.sessions.name(SESSION, 'shop-auth', 'Login flow');
-  carnet.agents.start(SESSION, { name: 'banner', task: 't' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
   carnet.sessions.ensure('other');
   carnet.sessions.name('other', 'shop-cart');
   carnet.sessions.drop('other');
@@ -101,7 +85,7 @@ test('resume refuses a session whose directory is gone, warns on archived, refus
 test('sessions merge moves everything into the target and reports it', () => {
   const { carnet } = makeCarnet();
   carnet.sessions.ensure('provisional');
-  carnet.agents.start('provisional', { name: 'lost', task: 'task' });
+  carnet.agents.start('provisional', { name: 'lost', task: 'task', kind: 'plan' });
   carnet.sessions.name(SESSION, 'shop-auth');
   const io = makeIo();
   sessionsMerge(carnet, 'provisional', 'shop-auth', io);
@@ -115,7 +99,7 @@ test('sessions merge and resume accept the short ids shown by rucher sessions', 
   const { carnet, root } = makeCarnet();
   const split = '8c2fce7d-d378-4abf-a791-cbe8a499d65c';
   carnet.sessions.ensure(split);
-  carnet.agents.start(split, { name: 'lost', task: 'task' });
+  carnet.agents.start(split, { name: 'lost', task: 'task', kind: 'plan' });
   sessionsMerge(carnet, '8c2fce7d', SESSION.slice(0, 8), makeIo());
   expect(carnet.agents.get(SESSION, 'lost')?.status).toBe('running');
   const io = makeIo();

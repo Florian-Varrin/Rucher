@@ -120,7 +120,7 @@ test('after a --continue style resume, forks are paired in the real session', ()
     ppid: 7,
     cwd: root,
   });
-  carnet.agents.start(resolver.resolve(), { name: 'lost', task: 'task' });
+  carnet.agents.start(resolver.resolve(), { name: 'lost', task: 'task', kind: 'plan' });
   expect(carnet.agents.pairSubagent(SESSION, 'agent-1')?.name).toBe('lost');
   expect(carnet.agents.stopSubagent(SESSION, 'agent-1')?.status).toBe('review');
 });

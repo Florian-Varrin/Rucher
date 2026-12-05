@@ -14,9 +14,9 @@ import {
   shortId,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
-import { warnNoWorkspace } from '../workspace-option.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
+import { refreshStatusLine } from '../status-line.ts';
 
 export interface SessionsOptions {
   all?: boolean | undefined;
@@ -49,10 +49,9 @@ export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = 
     includeTemp: options.all,
     includeArchived: options.all,
   });
-  warnNoWorkspace(carnet, io);
   if (sessions.length === 0) {
     const hint = options.all ? '' : ' (temp and archived ones are hidden, use --all)';
-    if (carnet.workspace) io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
+    io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
     return;
   }
   const now = options.now ?? new Date();
@@ -84,6 +83,7 @@ export function sessionsMerge(
   const from = findSession(carnet, fromReference);
   const into = findSession(carnet, intoReference);
   const result = carnet.sessions.merge(from.id, into.id);
+  for (const session of [from, into]) refreshStatusLine(carnet, session.id, io.env);
   const label = (session: Session) => session.name ?? session.id.slice(0, 8);
   const lines = [
     `merged ${label(from)} into ${label(result.session)}`,
@@ -92,7 +92,7 @@ export function sessionsMerge(
       ? [`  agents closed (name already used): ${result.closedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
-    `  table line moved: ${result.movedTable ? 'yes' : 'no'}`,
+    `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
   ];
   io.stdout(`${lines.join('\n')}\n`);
 }
@@ -126,7 +126,7 @@ export function sessionsMove(
       ? [`  agents left out (name already used): ${result.skippedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
-    `  table line moved: ${result.movedTable ? 'yes' : 'no'}`,
+    `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
     ...(result.keptNotes
       ? [`  notes kept in ${workspaceLabel(carnet.workspace)}: ${result.keptNotes}`]
       : []),

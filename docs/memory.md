@@ -1,6 +1,6 @@
 # Memory
 
-What a workspace has learned, shared by every session of the workspace. For the journal see [sessions.md](sessions.md); for commands, tools and files see [reference.md](reference.md).
+What a workspace has learned, shared by every session of the workspace. For the journal see [sessions.md](sessions.md); for every command see the [CLI reference](reference/cli.md).
 
 ## Why
 
@@ -10,7 +10,7 @@ Sessions start blind. The journal records what happened in one session; a new se
 
 | Kind    | Holds                                | Lifecycle                            | Where                    |
 | ------- | ------------------------------------ | ------------------------------------ | ------------------------ |
-| State   | where things stand now               | overwritten                          | agents, the table line   |
+| State   | where things stand now               | overwritten                          | agents, the Main line    |
 | Journal | what happened, dated                 | append-only                          | events, per session      |
 | Memory  | what was learned, decided, ruled out | distilled, short, dropped when wrong | notes, per **workspace** |
 
@@ -36,7 +36,7 @@ A dropped note is never deleted: `rucher notes --all` shows it with its reason. 
 
 ## Who writes
 
-Forks never call `note_add`: their report ends with a `## Learnings` section, one candidate note per line (`dead_end [shop-api] <text>`). The main agent records notes once per step, at its end: the `Learnings` of a fork when its work is applied or dropped (a dropped fork is the best source of dead ends), and what it learned itself. Nobody confirms a note: you see them in `rucher status` and correct afterwards with `rucher notes drop`, or `rucher notes add` by hand. The full rules are in the [workflow](workflow.md#memory).
+Agents never call `note_add`: their report ends with a `## Learnings` section, one candidate note per line (`dead_end [shop-api] <text>`). The main agent records notes once per step, at its end: the `Learnings` of an agent when its work is applied, injected, closed or dropped (a dropped agent is the best source of dead ends), and what it learned itself. Nobody confirms a note: you see them in `rucher status` and correct afterwards with `rucher notes drop`, or `rucher notes add` by hand. The full rules are in the [workflow](workflow.md#memory).
 
 ## Citations and weight
 
@@ -94,21 +94,4 @@ Learnings
 
 Inside each kind, notes come by weight, newest first on a tie. Each injection stays under `RUCHER_MEMORY_MAX_CHARACTERS` (default 2000), on its own budget, separate from the resume context: learnings are cut first, then decisions, dead ends last, the lowest weight first inside a kind, and the header says how many were left out. Every message also marks the day as active (`active_days`), for the weights.
 
-### Keys in `rucher status --watch`
-
-When the pane is a terminal, `rucher status --watch` reads a few keys for the displayed session (not with `--all`, where only `q` works):
-
-| Key     | Does                                                                              |
-| ------- | --------------------------------------------------------------------------------- |
-| `n`     | unfold the Notes section (never folded while open), or fold it back               |
-| `↑` `↓` | select a note in the unfolded section                                             |
-| `enter` | show the note under its line: full text, repos, weight, citations; again to close |
-| `esc`   | close the detail, or cancel a drop                                                |
-| `d`     | drop the selected note: type the reason, `enter` to drop, `esc` to cancel         |
-| `q`     | quit (`ctrl-c` too)                                                               |
-
-The refresh pauses while you type a reason. The drop is recorded for the displayed session. Without a terminal (a pipe, CI) `--watch` stays read-only.
-
-## Coming next
-
-- Notes for sub-agents: a fork that touches a repo first gets that repo's notes too.
+To unfold, read and drop notes from the pane, see [its keys](status-pane.md#keys-in---watch).

@@ -1,0 +1,97 @@
+# Workspaces
+
+A workspace is a set of related repos that you work on together, with their shared instructions. Every Rucher session belongs to one. For the commands see the [CLI reference](reference/cli.md); for every file see [files and environment](reference/files-and-env.md).
+
+## Definition and run directory
+
+A workspace has two folders:
+
+- **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions), plus an optional `prompt.md` of rules for its sessions.
+- **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Claude Code files transcripts by cwd, so the path changes only through `rucher ws rename`, which moves the transcripts with it.
+
+The repos stay where they are and are referenced by path; nothing is written inside them. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`.
+
+```bash
+rucher ws create shop --repos ~/code/shop-api,~/code/shop-web
+rucher ws add ~/code/shop-infra      # add a repo
+rucher ws remove ~/code/shop-infra   # drop a repo
+rucher ws edit                       # the instructions in $EDITOR, then sync (--json for workspace.json)
+rucher ws sync                       # render the run directory from the definition
+rucher ws show shop                  # name, definition, run directory and repos
+cd "$(rucher ws path shop)"          # the run directory (--def for the definition)
+rucher ws list                       # the workspaces, with repo and session counts
+rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
+rucher ws merge store shop           # merge store into shop, then remove store
+rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
+```
+
+`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `backends`: per host id (`claude-code`), `settings` merged into the generated settings. Two repos of a workspace can't share a name.
+
+## Renaming a workspace
+
+`rucher ws rename <old> <new>` moves, in this order:
+
+1. the definition, with the `name` in `workspace.json`;
+2. the run directory, with the reports, sandboxes and git worktrees inside it; each worktree is repaired (`git worktree repair`) so its repo finds it at the new path;
+3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
+4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory, agents' worktrees included.
+
+The trust entry of `~/.claude.json` follows, and the run directory is synced.
+
+Inside the transcripts, the old `cwd` values stay as history, and so does the prompt history Claude Code keeps per folder.
+
+The rename is refused while a session of the workspace runs, and when the new name is taken, including by the notes or sessions a `ws drop` kept. Before anything moves, it saves a copy of the database in `~/.local/state/rucher/backups/`. If a step fails, the folders that moved are moved back and the database is left unchanged. `--dry-run` prints what would move and changes nothing.
+
+## Merging two workspaces
+
+`rucher ws merge <from> <into>` moves everything of `from` into `into`, then removes `from`:
+
+- **Carnet:**
+  - `from`'s sessions and active days move to `into`;
+  - `from`'s notes are numbered after `into`'s last one, in their order;
+  - a repo both workspaces hold under different names takes `into`'s name in the notes.
+- **Run directory:**
+  - reports and sandboxes move to `into`'s; a name already taken gets a `<from>-` prefix, and a report keeps its kept plan or research under the same prefix;
+  - a git tree (a folder holding `.git`: a worktree, a clone, or an orphan worktree no repo registers) moves whole and keeps its place, with a `<from>-` prefix when taken; a worktree is repaired at its new path, keeps its uncommitted changes, and the agent holding it follows; the plan lists each tree on one line;
+  - other hand-written files keep their place, or go under `merged-<from>/` when taken;
+  - generated files are rendered again for `into`.
+- **Claude Code:** `from`'s conversations join `into`'s project folder. Its memory files join `into`'s, with a `<from>-` prefix on a taken name, and its `MEMORY.md` lines are appended under `## Ex-workspace <from>`. `from`'s trust entry is dropped.
+- **Definition:**
+  - the repos are united;
+  - every other setting of `workspace.json` is merged, `into`'s value winning;
+  - `from`'s instructions are appended to `into`'s under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that).
+
+The command first prints the plan, then asks `Merge <from> into <into>? [y/N]`. `--yes` skips the question, which a command without a terminal needs. `--dry-run` prints the plan only.
+
+The merge is refused while a session of either workspace runs, when a session name exists in both (rename it first with `rucher sessions rename`), when one repo name points to two paths, or when one workspace keeps its instructions in `AGENTS.md` and the other in `CLAUDE.md`. Its database copy, and `from`'s definition and run directory, end up in a backup folder under `~/.local/state/rucher/backups/`.
+
+## Which workspace a command uses
+
+Commands and hooks find the workspace in this order:
+
+1. the session itself, by its id, for hooks and the Carnet server;
+2. `--ws <name>`;
+3. `RUCHER_WS`, set by `rucher new`, `tmp`, `resume` and `fork`;
+4. the run directory containing the working directory;
+5. for a command you type in a terminal, a list of the workspaces to pick from, most recently used first (fzf when installed, a numbered list otherwise). `cd "$(rucher ws path)"` from anywhere is a quick way to jump to one.
+
+A repo never picks the workspace, since one repo can belong to several. Without a terminal, a command with no workspace fails: `No Rucher workspace here: pass --ws <name>`. When the run directory decided, a command you type says so on stderr: `workspace shop (from its run directory)`. Hints that name a command add `--ws <name>`.
+
+## Rendering the run directory
+
+At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Rucher renders the run directory:
+
+- creates it and its `reports/` folder;
+- copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
+- when the definition holds `AGENTS.md` instead of `CLAUDE.md`, generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
+- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `backends["claude-code"].settings` merged over them (lists joined without duplicates);
+- touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
+
+A definition holds `AGENTS.md` or `CLAUDE.md`, not both: rendering fails with `WORKSPACE_INSTRUCTIONS_CONFLICT` and names the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.
+
+## Trust
+
+Claude Code asks you to trust a folder before it applies its settings or lets the session work there.
+
+- **The run directory:** accept the trust prompt in the first session of a new workspace. Until then its `.claude/settings.json` is ignored, and `rucher` still passes the repos with `--add-dir`.
+- **Each repo:** a repo you never trusted shows an "Adding a new directory" prompt at every session start, since that answer lasts for the session only. Trust is stored per git root, and a trusted parent folder doesn't count. See [troubleshooting](troubleshooting.md#a-trust-prompt-for-every-repo-at-each-start).

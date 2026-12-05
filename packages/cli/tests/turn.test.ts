@@ -1,0 +1,226 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
+import { expect, test } from 'vite-plus/test';
+import {
+  postToolUse,
+  preToolUse,
+  sessionEnd,
+  sessionStart,
+  stopHook,
+  userPromptSubmit,
+} from '../src/commands/hook.ts';
+import { makeIo, SESSION, tempDirectory } from './helpers.ts';
+
+function started() {
+  const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
+  const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
+  const root = workspace.runDirectory;
+  const env = {
+    ...home,
+    RUCHER_SESSION_ID: SESSION,
+    RUCHER_PROMPT_VERSION: rulesVersion(workspace, home),
+  };
+  const send = (hook: (stdin: string, io: ReturnType<typeof makeIo>) => number, extra = {}) => {
+    const io = makeIo({ env });
+    expect(hook(JSON.stringify({ session_id: SESSION, cwd: root, ...extra }), io)).toBe(0);
+    return io;
+  };
+  const turn = () => {
+    const carnet = openCarnet({ cwd: root, env });
+    try {
+      return carnet.turn.get(SESSION);
+    } finally {
+      carnet.close();
+    }
+  };
+  send(sessionStart, { source: 'startup' });
+  return { send, turn, env, root };
+}
+
+test('a prompt starts the main turn and Stop ends it', () => {
+  const { send, turn } = started();
+  expect(turn()).toBeNull();
+  send(userPromptSubmit, { prompt: 'fix it' });
+  expect(turn()).toBe('working');
+  const stop = send(stopHook, { hook_event_name: 'Stop' });
+  expect([...stop.output, ...stop.errors]).toEqual([]);
+  expect(turn()).toBeNull();
+});
+
+test('StopFailure leaves a failed mark that the next prompt, tool call or Stop clears', () => {
+  const { send, turn } = started();
+  send(userPromptSubmit, { prompt: 'work' });
+  send(stopHook, { hook_event_name: 'StopFailure' });
+  expect(turn()).toBe('failed');
+  send(userPromptSubmit, { prompt: 'again' });
+  expect(turn()).toBe('working');
+  send(stopHook, { hook_event_name: 'StopFailure' });
+  send(postToolUse, { tool_name: 'Bash', tool_input: { command: 'ls' } });
+  expect(turn()).toBe('working');
+  send(stopHook, { hook_event_name: 'StopFailure' });
+  send(stopHook, { hook_event_name: 'Stop' });
+  expect(turn()).toBeNull();
+});
+
+test("a main tool call starts the turn, a subagent's does not", () => {
+  const { send, turn } = started();
+  send(postToolUse, { tool_name: 'Bash', agent_id: 'sub-1', tool_input: { command: 'ls' } });
+  expect(turn()).toBeNull();
+  send(postToolUse, { tool_name: 'Bash', tool_input: { command: 'ls' } });
+  expect(turn()).toBe('working');
+});
+
+test('AskUserQuestion makes the turn wait, its answer makes it work again', () => {
+  const { send, turn } = started();
+  send(userPromptSubmit, { prompt: 'ask me' });
+  send(preToolUse, { tool_name: 'AskUserQuestion', agent_id: 'sub-1' });
+  expect(turn()).toBe('working');
+  const asked = send(preToolUse, { tool_name: 'AskUserQuestion' });
+  expect([...asked.output, ...asked.errors]).toEqual([]);
+  expect(turn()).toBe('waiting');
+  send(postToolUse, { tool_name: 'AskUserQuestion' });
+  expect(turn()).toBe('working');
+});
+
+test('SessionEnd ends the turn, and a new start resets one left over, but not a compaction', () => {
+  const { send, turn } = started();
+  send(userPromptSubmit, { prompt: 'work' });
+  send(sessionStart, { source: 'compact' });
+  expect(turn()).toBe('working');
+  send(sessionStart, { source: 'resume' });
+  expect(turn()).toBeNull();
+  send(userPromptSubmit, { prompt: 'work' });
+  send(sessionEnd, { reason: 'exit' });
+  expect(turn()).toBeNull();
+});
+
+test('a subagent call its kind forbids is denied, the main agent is never guarded', () => {
+  const { send, env, root } = started();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, {
+    name: 'hook',
+    task: 't',
+    kind: 'implement',
+    worktree: '/wt/hook',
+  });
+  carnet.agents.pairSubagent(SESSION, 'f1');
+  carnet.close();
+  const decision = (io: ReturnType<typeof makeIo>) =>
+    io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput;
+  const edit = { tool_name: 'Edit', tool_input: { file_path: '/repo/src/a.ts' } };
+  expect(decision(send(preToolUse, edit))).toBeUndefined();
+  expect(decision(send(preToolUse, { ...edit, agent_id: 'unknown' }))).toBeUndefined();
+  const cold = decision(send(preToolUse, { ...edit, agent_id: 'c1', agent_type: 'rucher:review' }));
+  expect(cold?.permissionDecision).toBe('deny');
+  expect(cold?.permissionDecisionReason).toContain('the review contract is read-only');
+  const coldBash = (command: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Bash',
+        agent_id: 'c1',
+        agent_type: 'rucher:review',
+        tool_input: { command },
+      }),
+    );
+  expect(coldBash('git diff')).toBeUndefined();
+  expect(coldBash('rm -rf dist')).toBeUndefined();
+  expect(coldBash('git commit -m x')?.permissionDecisionReason).toContain('forbids git commit');
+  const coldWrite = (file_path: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Write',
+        agent_id: 'c1',
+        agent_type: 'rucher:review',
+        tool_input: { file_path },
+      }),
+    );
+  const scratchpad = join(tmpdir(), `claude-${process.getuid?.() ?? 0}`, 'p', 's', 'scratchpad');
+  expect(coldWrite(join(scratchpad, 'c1.md'))).toBeUndefined();
+  expect(coldWrite('/repo/report.md')?.permissionDecisionReason).toContain(
+    'the review contract is read-only',
+  );
+  const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
+  expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
+  const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
+  expect(decision(send(preToolUse, { ...inside, agent_id: 'f1' }))).toBeUndefined();
+});
+
+test("a cold agent's report passes under /tmp and under CLAUDE_CODE_TMPDIR, the repo stays denied", () => {
+  const { send, env } = started();
+  const custom = tempDirectory('claude-tmp-');
+  Object.assign(env, { CLAUDE_CODE_TMPDIR: custom });
+  const uid = process.getuid?.() ?? 0;
+  const write = (file_path: string) =>
+    send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path },
+    }).output.join('');
+  expect(write(`/tmp/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write(`${custom}/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
+  expect(write('/repo/src/a.ts')).toContain('deny');
+});
+
+test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {
+  const { send, env, root } = started();
+  const carnet = openCarnet({ cwd: root, env });
+  const sandbox = carnet.agents.start(SESSION, {
+    name: 'spike',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/spike',
+  }).sandbox;
+  carnet.agents.pairSubagent(SESSION, 's1');
+  carnet.close();
+  const reason = (filePath: string) => {
+    const io = send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 's1',
+      tool_input: { file_path: filePath },
+    });
+    return io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput.permissionDecisionReason;
+  };
+  expect(reason(`${sandbox}/spike.ts`)).toBeUndefined();
+  expect(reason('/repo/src/a.ts')).toContain(`its sandbox ${sandbox}`);
+});
+
+test("the main agent's launches are guarded: built-in Plan, plan mode, wrong subagent type", () => {
+  const { send, env, root } = started();
+  const decision = (io: ReturnType<typeof makeIo>) =>
+    io.output.length === 0
+      ? undefined
+      : (JSON.parse(io.output.join('')) as { hookSpecificOutput: Record<string, string> })
+          .hookSpecificOutput;
+  const plan = decision(
+    send(preToolUse, {
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'Plan', description: 'design', prompt: 'p' },
+    }),
+  );
+  expect(plan?.permissionDecision).toBe('deny');
+  expect(plan?.permissionDecisionReason).toContain('/rucher:start:plan');
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.close();
+  expect(
+    decision(send(preToolUse, { tool_name: 'EnterPlanMode', tool_input: {} }))
+      ?.permissionDecisionReason,
+  ).toContain('cache is a Rucher plan agent waiting for its fork');
+  const launch = (subagent_type: string) =>
+    decision(
+      send(preToolUse, {
+        tool_name: 'Agent',
+        tool_input: { subagent_type, description: 'cache', prompt: 'You are agent `cache`.' },
+      }),
+    );
+  expect(launch('general-purpose')?.permissionDecision).toBe('deny');
+  expect(launch('fork')).toBeUndefined();
+});

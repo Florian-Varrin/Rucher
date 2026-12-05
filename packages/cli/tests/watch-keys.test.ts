@@ -150,7 +150,7 @@ test('typing a reason pauses the refresh', async () => {
   keys.press({ name: 'n' });
   keys.press({ name: 'd' });
   const paints = io.output.length;
-  carnet.agents.start(SESSION, { name: 'banner', task: 't' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
   await tick();
   expect(io.output.length).toBe(paints);
   keys.press({ name: 'escape' });

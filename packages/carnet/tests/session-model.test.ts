@@ -60,7 +60,7 @@ test('an active session must have a name', () => {
   expect(() =>
     db
       .prepare(
-        "INSERT INTO sessions (id, kind, created_at, last_active_at) VALUES ('s', 'active', 'x', 'x')",
+        "INSERT INTO sessions (id, workspace, kind, created_at, last_active_at) VALUES ('s', 'w', 'active', 'x', 'x')",
       )
       .run(),
   ).toThrowError(/CHECK/);

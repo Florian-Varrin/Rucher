@@ -4,7 +4,7 @@ import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 
 test('formats events with time, type, agent, link and short commit', () => {
   const { carnet } = makeCarnet();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'plan' });
   carnet.events.log(SESSION, { type: 'committed', agent: 'banner', commit: 'abcdef1234567' });
   const text = formatEvents(carnet.events.read(SESSION), makeIo());
   const lines = text.split('\n');
@@ -38,7 +38,7 @@ test('logOnce shows events by time, not by insertion order', () => {
 
 test('--md renders the journal as markdown grouped by day', () => {
   const { carnet } = makeCarnet();
-  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'plan' });
   carnet.agents.finish(SESSION, 'banner', { reportPath: '/r/banner.md', hasQuestions: false });
   carnet.events.log(SESSION, { type: 'committed', agent: 'banner', commit: 'abcdef1234567' });
   const lines = formatEventsMarkdown(carnet.events.read(SESSION), 'shop · main').split('\n');
@@ -53,4 +53,24 @@ test('--md renders the journal as markdown grouped by day', () => {
   logOnce(carnet, io, { count: 20, md: true });
   expect(io.output.join('')).toMatch(/^# Journal: test-workspace · 0360889d\n/);
   expect(formatEventsMarkdown([], 'x')).toBe('# Journal: x\n\nNo events yet.');
+});
+
+test('lines carry the agent kind, and --kind filters by it', () => {
+  const { carnet } = makeCarnet();
+  carnet.agents.start(SESSION, { name: 'scout', task: 'Look', kind: 'research' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 'Add banner', kind: 'implement' });
+  const io = makeIo();
+  logOnce(carnet, io, { count: 20 });
+  expect(io.output.join('')).toMatch(
+    /started {4}\[rs\]  scout  Look\n.*started {4}\[im\]  banner  Add banner\n$/,
+  );
+  const colored = makeIo({ color: true });
+  logOnce(carnet, colored, { count: 20 });
+  expect(colored.output.join('')).toContain('\x1b[2m[rs]\x1b[22m  scout');
+  const filtered = makeIo();
+  logOnce(carnet, filtered, { count: 20, kind: 'implement' });
+  expect(filtered.output.join('')).not.toContain('scout');
+  const markdown = makeIo();
+  logOnce(carnet, markdown, { count: 20, md: true });
+  expect(markdown.output.join('')).toContain('**started** research `scout`: Look');
 });

@@ -5,8 +5,13 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  mkdirSync,
   readSync,
+  renameSync,
   rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -29,15 +34,20 @@ import type {
   HostRender,
   HostPromptPayload,
   HostSessionEndPayload,
+  HostStopPayload,
   HostToolPayload,
   HostSessionPayload,
   HostSubagentPayload,
   LaunchOptions,
+  ProjectRelocation,
 } from './host.ts';
+import { CarnetError } from '../errors.ts';
+import { shellQuote, type UndoStep } from '../workspace/undo.ts';
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+const TRANSCRIPT_HEAD_BYTES = 64 * 1024;
 const TITLE_PATTERN = /"type":"custom-title","customTitle":("(?:[^"\\]|\\.)*")/g;
-const FORK_NAME_PATTERN = /You are fork `([^`]+)`/;
+const FORK_NAME_PATTERN = /You are (?:agent|fork) `([^`]+)`/;
 
 function payloadObject(json: string): Record<string, unknown> {
   const data = JSON.parse(json) as Record<string, unknown>;
@@ -89,6 +99,13 @@ function subagentMetadataDescription(transcriptPath: string): string | undefined
   }
 }
 
+function launchedNames(toolInput: Record<string, unknown>): string[] | undefined {
+  const prompt = text(toolInput, 'prompt');
+  const names = [text(toolInput, 'description'), prompt && FORK_NAME_PATTERN.exec(prompt)?.[1]];
+  const found = names.filter((name): name is string => Boolean(name));
+  return found.length > 0 ? [...new Set(found)] : undefined;
+}
+
 function subagentPromptName(transcriptPath: string): string | undefined {
   try {
     const firstLine = readFileSync(transcriptPath, 'utf8').split('\n', 1)[0] ?? '';
@@ -98,22 +115,65 @@ function subagentPromptName(transcriptPath: string): string | undefined {
   }
 }
 
-export function transcriptTitle(path: string): string | undefined {
+// A slice of the file, so a long transcript is never read whole.
+function readSlice(path: string, from: 'start' | 'end', bytes: number): string | undefined {
   let descriptor: number | undefined;
   try {
     descriptor = openSync(path, 'r');
     const size = fstatSync(descriptor).size;
-    const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+    const length = Math.min(size, bytes);
     const buffer = Buffer.alloc(length);
-    readSync(descriptor, buffer, 0, length, size - length);
-    const matches = [...buffer.toString('utf8').matchAll(TITLE_PATTERN)];
-    const last = matches.at(-1)?.[1];
-    return last === undefined ? undefined : (JSON.parse(last) as string);
+    readSync(descriptor, buffer, 0, length, from === 'end' ? size - length : 0);
+    return buffer.toString('utf8');
   } catch {
     return undefined;
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+}
+
+export function transcriptTitle(path: string): string | undefined {
+  const tail = readSlice(path, 'end', TRANSCRIPT_TAIL_BYTES);
+  if (tail === undefined) return undefined;
+  const last = [...tail.matchAll(TITLE_PATTERN)].at(-1)?.[1];
+  return last === undefined ? undefined : (JSON.parse(last) as string);
+}
+
+function records(text: string | undefined): Record<string, unknown>[] {
+  return (text ?? '').split('\n').flatMap((line) => {
+    try {
+      const value = JSON.parse(line) as unknown;
+      return value && typeof value === 'object' ? [value as Record<string, unknown>] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Claude Code hands a conversation over to a new id (Remote Control, its daemon) by forking it:
+// the old transcript ends with continued-in, the new one opens with derived-from.
+function continuesConversation(
+  parentFile: string,
+  childFile: string,
+  parentId: string,
+  childId: string,
+): boolean {
+  const handedOver = records(readSlice(parentFile, 'end', TRANSCRIPT_TAIL_BYTES)).some(
+    (record) => record.type === 'continued-in' && record.continuedInSessionId === childId,
+  );
+  if (handedOver) return true;
+  return records(readSlice(childFile, 'start', TRANSCRIPT_HEAD_BYTES)).some(
+    (record) =>
+      record.type === 'derived-from' &&
+      Array.isArray(record.sessions) &&
+      record.sessions.some(
+        (source: unknown) =>
+          !!source &&
+          typeof source === 'object' &&
+          (source as Record<string, unknown>).id === parentId &&
+          (source as Record<string, unknown>).via === 'resume',
+      ),
+  );
 }
 
 const SETTINGS_FILE = join('.claude', 'settings.json');
@@ -217,6 +277,133 @@ function projectsDirectory(env: NodeJS.ProcessEnv): string {
   return join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
 }
 
+// Folder names are prefixes of each other (shop, shop-web): always compute the exact one.
+export function claudeProjectFolder(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(projectsDirectory(env), cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+}
+
+export function claudeConfigFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CLAUDE_CONFIG_DIR
+    ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
+    : join(env.HOME || homedir(), '.claude.json');
+}
+
+function renameStep(from: string, to: string): UndoStep {
+  return {
+    command: `mv ${shellQuote(to)} ${shellQuote(from)}`,
+    run: () => renameSync(to, from),
+  };
+}
+
+function moveProject(source: string, target: string): ProjectRelocation {
+  if (existsSync(target)) {
+    throw new CarnetError(
+      'WORKSPACE_EXISTS',
+      `Claude Code already has a project folder: ${target}`,
+    );
+  }
+  renameSync(source, target);
+  return { moves: [{ from: source, to: target }], undo: [renameStep(source, target)] };
+}
+
+const MEMORY_INDEX = 'MEMORY.md';
+
+// Conversations are named by uuid and never collide; memory files can, so they take a prefix.
+function mergeProject(source: string, target: string, prefix: string): ProjectRelocation {
+  const relocation: ProjectRelocation = { moves: [], undo: [] };
+  const move = (from: string, to: string) => {
+    if (existsSync(to)) {
+      throw new CarnetError('WORKSPACE_EXISTS', `Claude Code project file already exists: ${to}`);
+    }
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(from, to);
+    relocation.moves.push({ from, to });
+    relocation.undo.push(renameStep(from, to));
+  };
+  for (const entry of readdirSync(source)) {
+    if (entry !== 'memory') move(join(source, entry), join(target, entry));
+  }
+  const memory = join(source, 'memory');
+  if (!existsSync(memory)) return removeEmpty(relocation, [source]);
+  const renamed = new Map<string, string>();
+  for (const entry of readdirSync(memory)) {
+    if (entry === MEMORY_INDEX) continue;
+    const name = existsSync(join(target, 'memory', entry)) ? `${prefix}-${entry}` : entry;
+    if (name !== entry) renamed.set(entry, name);
+    move(join(memory, entry), join(target, 'memory', name));
+  }
+  const fromIndex = join(memory, MEMORY_INDEX);
+  if (existsSync(fromIndex)) {
+    const intoIndex = join(target, 'memory', MEMORY_INDEX);
+    if (!existsSync(intoIndex)) move(fromIndex, intoIndex);
+    else {
+      const original = readFileSync(intoIndex, 'utf8');
+      const added = [...renamed].reduce(
+        (text, [from, to]) => text.replaceAll(`(${from})`, `(${to})`),
+        readFileSync(fromIndex, 'utf8'),
+      );
+      const separator = original.endsWith('\n') || original === '' ? '' : '\n';
+      writeFileSync(intoIndex, `${original}${separator}\n## Ex-workspace ${prefix}\n\n${added}`);
+      const fromText = readFileSync(fromIndex, 'utf8');
+      unlinkSync(fromIndex);
+      relocation.undo.push({
+        command: `# restore ${shellQuote(intoIndex)} and ${shellQuote(fromIndex)} by hand`,
+        run: () => {
+          writeFileSync(fromIndex, fromText);
+          writeFileSync(intoIndex, original);
+        },
+      });
+    }
+  }
+  return removeEmpty(relocation, [memory, source]);
+}
+
+// The emptied folders go too; the undo recreates them before moving the files back.
+function removeEmpty(relocation: ProjectRelocation, folders: string[]): ProjectRelocation {
+  for (const folder of folders) {
+    if (readdirSync(folder).length > 0) continue;
+    rmdirSync(folder);
+    relocation.undo.push({
+      command: `mkdir -p ${shellQuote(folder)}`,
+      run: () => mkdirSync(folder, { recursive: true }),
+    });
+  }
+  return relocation;
+}
+
+function relocateProject(
+  from: string,
+  to: string,
+  env: NodeJS.ProcessEnv,
+  mode: 'move' | 'merge' = 'move',
+): ProjectRelocation | null {
+  const source = claudeProjectFolder(from, env);
+  const target = claudeProjectFolder(to, env);
+  if (!existsSync(source)) return null;
+  if (mode === 'move') return moveProject(source, target);
+  if (!existsSync(target)) return moveProject(source, target);
+  return mergeProject(source, target, basename(from));
+}
+
+// Every running Claude session rewrites this file, so it is re-read right before the write and
+// only the trust entry changes. Without a target, the entry is dropped.
+function moveTrust(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean {
+  const file = claudeConfigFile(env);
+  if (!existsSync(file)) return false;
+  const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, unknown> };
+  const projects = config.projects;
+  if (!projects || !(from in projects) || (to !== null && to in projects)) return false;
+  config.projects = Object.fromEntries(
+    Object.entries(projects).flatMap(([key, value]) =>
+      key !== from ? [[key, value]] : to === null ? [] : [[to, value]],
+    ),
+  );
+  const temporary = `${file}.rucher-${process.pid}`;
+  writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: statSync(file).mode });
+  renameSync(temporary, file);
+  return true;
+}
+
 export const claudeCode: Host = {
   id: 'claude-code',
   displayName: 'Claude Code',
@@ -237,6 +424,14 @@ export const claudeCode: Host = {
       cwd: text(data, 'cwd'),
       source: text(data, 'source'),
       session_title: text(data, 'session_title'),
+    };
+  },
+  parseStopPayload(json): HostStopPayload {
+    const data = payloadObject(json);
+    return {
+      session_id: data.session_id as string,
+      cwd: text(data, 'cwd'),
+      failed: data.hook_event_name === 'StopFailure',
     };
   },
   parsePromptPayload(json): HostPromptPayload {
@@ -273,12 +468,21 @@ export const claudeCode: Host = {
     const data = payloadObject(json);
     const toolName = text(data, 'tool_name');
     const cwd = text(data, 'cwd');
+    const toolInput =
+      typeof data.tool_input === 'object' && data.tool_input !== null
+        ? (data.tool_input as Record<string, unknown>)
+        : {};
     return {
       session_id: data.session_id as string,
       cwd,
       tool_name: toolName,
       agent_id: text(data, 'agent_id'),
+      agent_type: text(data, 'agent_type'),
       path: touchedPath(toolName, data.tool_input, cwd),
+      file_path: text(toolInput, 'file_path') ?? text(toolInput, 'notebook_path'),
+      command: text(toolInput, 'command'),
+      subagent_type: text(toolInput, 'subagent_type'),
+      launched_names: launchedNames(toolInput),
     };
   },
   subagentInheritsContext(payload) {
@@ -322,7 +526,7 @@ export const claudeCode: Host = {
   // Claude Code keeps each conversation under a project directory derived from its cwd.
   transcriptFiles(session, env = process.env) {
     if (!session.cwd) return [];
-    const project = join(projectsDirectory(env), session.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+    const project = claudeProjectFolder(session.cwd, env);
     return [join(project, `${session.id}.jsonl`), join(project, session.id)].filter((path) =>
       existsSync(path),
     );
@@ -336,8 +540,20 @@ export const claudeCode: Host = {
       existsSync(join(projects, project, `${session.id}.jsonl`)),
     );
   },
+  continues(parent, childId, env = process.env) {
+    if (!parent.cwd) return false;
+    const project = claudeProjectFolder(parent.cwd, env);
+    return continuesConversation(
+      join(project, `${parent.id}.jsonl`),
+      join(project, `${childId}.jsonl`),
+      parent.id,
+      childId,
+    );
+  },
   renameInstruction(name) {
     return `Ask the human to run /rename ${name} in Claude Code so the titles match.`;
   },
   renderRunDirectory: renderClaudeRunDirectory,
+  relocateProject,
+  moveTrust,
 };
