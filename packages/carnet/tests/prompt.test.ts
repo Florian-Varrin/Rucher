@@ -64,6 +64,20 @@ test('the version follows the rules, not the session identity', () => {
   expect(rulesVersion(workspace, env)).not.toBe(named.version);
 });
 
+test('personal repo instructions follow the rules in the prompt and count in its version', () => {
+  const { root, env, workspace } = setup();
+  const before = rulesVersion(workspace, env);
+  mkdirSync(join(root, 'definition', 'repos'), { recursive: true });
+  writeFileSync(join(root, 'definition', 'repos', 'api.md'), 'api tests need REDIS_URL\n');
+  const { text } = assemblePrompt(workspace, { id: SESSION, name: 'a', kind: 'active' }, env);
+  const rules = text.indexOf(CORE_RULES);
+  const repo = text.indexOf(`## Repo api (${join(root, 'api')})\n\napi tests need REDIS_URL`);
+  expect(repo).toBeGreaterThan(rules);
+  expect(text.indexOf('This is the Rucher session')).toBeGreaterThan(repo);
+  expect(rulesVersion(workspace, env)).not.toBe(before);
+  expect(outsideRucherContext(workspace, env)).toContain('api tests need REDIS_URL');
+});
+
 test('the append file is written per session in the state directory', () => {
   const { env, workspace } = setup();
   const { path, version } = appendPromptFile(

@@ -63,6 +63,8 @@ function column(carnet: ReturnType<typeof shop>['carnet'], sql: string): unknown
 
 test('ws rename moves the definition, run directory, Claude Code project folder, rows and paths', () => {
   const { env, workspace, carnet } = shop();
+  mkdirSync(join(workspace.definition, 'repos'), { recursive: true });
+  writeFileSync(join(workspace.definition, 'repos', 'api.md'), 'mine\n');
   const result = renameWorkspace(carnet.db, 'shop', 'store', {
     env,
     isAlive: notAlive,
@@ -93,6 +95,7 @@ test('ws rename moves the definition, run directory, Claude Code project folder,
   expect(existsSync(join(result.backup, 'carnet.db'))).toBe(true);
   expect(result.backup.startsWith(backupsDirectory(env))).toBe(true);
   expect(existsSync(join(store.runDirectory, '.claude', 'settings.json'))).toBe(true);
+  expect(readFileSync(join(store.definition, 'repos', 'api.md'), 'utf8')).toBe('mine\n');
 });
 
 test('a dry run writes nothing and still runs while a session runs', () => {

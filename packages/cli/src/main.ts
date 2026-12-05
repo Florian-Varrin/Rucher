@@ -804,7 +804,8 @@ const wsCommand = defineCommand({
     show: defineCommand({
       meta: {
         name: 'show',
-        description: 'Name, definition, run directory and repos of the workspace',
+        description:
+          'Name, definition, run directory, repos and instruction files of the workspace',
       },
       args: { ...workspaceNameArgument, ...workspaceArgument, ...colorArgument },
       setup: askNamedWorkspace,
@@ -865,11 +866,16 @@ const wsCommand = defineCommand({
     edit: defineCommand({
       meta: {
         name: 'edit',
-        description: 'Open the instructions (or workspace.json with --json) in $EDITOR, then sync',
+        description:
+          "Open the instructions (a repo's with --repo, workspace.json with --json) in $EDITOR, then sync",
       },
       args: {
         ...workspaceNameArgument,
         json: { type: 'boolean', default: false, description: 'Edit workspace.json instead' },
+        repo: {
+          type: 'string',
+          description: 'Edit your own instructions for this repo of the workspace instead',
+        },
         ...workspaceArgument,
       },
       setup: askNamedWorkspace,
@@ -877,6 +883,7 @@ const wsCommand = defineCommand({
         process.exitCode = await workspaceEdit(processIo(), {
           workspace: namedWorkspace(args),
           json: args.json,
+          repo: args.repo,
           confirm: askYes,
         });
       },

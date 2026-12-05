@@ -6,7 +6,7 @@ A workspace is a set of related repos that you work on together, with their shar
 
 A workspace has two folders:
 
-- **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos) and `CLAUDE.md` or `AGENTS.md` (the shared instructions), plus an optional `prompt.md` of rules for its sessions.
+- **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos), `AGENTS.md` (the shared instructions, in no backend's format), `repos/<repo>.md` (your own instructions for one repo, optional) and an optional `prompt.md` of rules for its sessions.
 - **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Claude Code files transcripts by cwd, so the path changes only through `rucher ws rename`, which moves the transcripts with it.
 
 The repos stay where they are and are referenced by path; nothing is written inside them. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`.
@@ -16,8 +16,9 @@ rucher ws create shop --repos ~/code/shop-api,~/code/shop-web
 rucher ws add ~/code/shop-infra      # add a repo
 rucher ws remove ~/code/shop-infra   # drop a repo
 rucher ws edit                       # the instructions in $EDITOR, then sync (--json for workspace.json)
+rucher ws edit --repo shop-api       # your own instructions for that repo
 rucher ws sync                       # render the run directory from the definition
-rucher ws show shop                  # name, definition, run directory and repos
+rucher ws show shop                  # name, definition, run directory, repos and instruction files
 cd "$(rucher ws path shop)"          # the run directory (--def for the definition)
 rucher ws list                       # the workspaces, with repo and session counts
 rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
@@ -59,11 +60,12 @@ The rename is refused while a session of the workspace runs, and when the new na
 - **Definition:**
   - the repos are united;
   - every other setting of `workspace.json` is merged, `into`'s value winning;
-  - `from`'s instructions are appended to `into`'s under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that).
+  - `from`'s instructions are appended to `into`'s `AGENTS.md` under `## Ex-workspace <from>`, then open in `$EDITOR` to tidy (`--no-edit` skips that);
+  - `from`'s `repos/<repo>.md` are appended the same way to `into`'s, under `into`'s name for a repo both hold.
 
 The command first prints the plan, then asks `Merge <from> into <into>? [y/N]`. `--yes` skips the question, which a command without a terminal needs. `--dry-run` prints the plan only.
 
-The merge is refused while a session of either workspace runs, when a session name exists in both (rename it first with `rucher sessions rename`), when one repo name points to two paths, or when one workspace keeps its instructions in `AGENTS.md` and the other in `CLAUDE.md`. Its database copy, and `from`'s definition and run directory, end up in a backup folder under `~/.local/state/rucher/backups/`.
+The merge is refused while a session of either workspace runs, when a session name exists in both (rename it first with `rucher sessions rename`), or when one repo name points to two paths. Its database copy, and `from`'s definition and run directory, end up in a backup folder under `~/.local/state/rucher/backups/`.
 
 ## Which workspace a command uses
 
@@ -83,11 +85,24 @@ At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Ruc
 
 - creates it and its `reports/` folder;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
-- when the definition holds `AGENTS.md` instead of `CLAUDE.md`, generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
+- renames a `CLAUDE.md` left in the definition to `AGENTS.md`, and says so;
+- generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
 - writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `hosts["claude-code"].settings` merged over them (lists joined without duplicates);
 - touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 
-A definition holds `AGENTS.md` or `CLAUDE.md`, not both: rendering fails with `WORKSPACE_INSTRUCTIONS_CONFLICT` and names the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.
+A definition with both `AGENTS.md` and `CLAUDE.md` fails to render with `WORKSPACE_INSTRUCTIONS_CONFLICT`, naming the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.
+
+## Instruction files
+
+A session gets, from the most general to the most specific, the more specific winning:
+
+1. the Rucher rules, and the workspace's `prompt.md`;
+2. the workspace's `AGENTS.md`, through the run directory's generated `CLAUDE.md`;
+3. your own instructions for a repo, `repos/<repo>.md` of the definition, in the system prompt under the repo's name. They add to the repo's own file without replacing it, and stay per workspace: one repo can get different ones in two workspaces;
+4. the repo's own `CLAUDE.md`, which Claude Code loads since `rucher` sets `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, or its `AGENTS.md` when it has no `CLAUDE.md`, imported by the generated `CLAUDE.md`;
+5. the session files attached to the task.
+
+None of them overrides the contract of an agent's kind. Rucher only reads the repos: nothing is written in them. A change to `repos/<repo>.md` applies to the next session, or after the next compaction, like a change of the rules. `rucher ws show` lists every file and how it is loaded; a `repos/<repo>.md` whose repo left the workspace stays, marked `(no such repo)`.
 
 ## Trust
 

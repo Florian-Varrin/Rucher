@@ -99,7 +99,12 @@ export {
   isWorkspaceName,
   listWorkspaces,
   loadWorkspace,
+  migrateInstructions,
   removeWorkspaceRepo,
+  REPO_INSTRUCTIONS_DIRECTORY,
+  repoInstructionFiles,
+  repoInstructionsPath,
+  type RepoInstructionsFile,
   definitionInstructions,
 } from './workspace/workspace.ts';
 export {
@@ -126,6 +131,19 @@ export {
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
+export {
+  CLAUDE_BACKEND_NOTES,
+  CLAUDE_NATIVE_FILES,
+  contextAppend,
+  type ContextAppendOptions,
+  type ContextOptions,
+  type ContextText,
+  REPO_INSTRUCTION_FILES,
+  type RepoContext,
+  type RepoOwnFile,
+  type WorkspaceContext,
+  workspaceContext,
+} from './context-files.ts';
 export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
 export {
@@ -135,6 +153,7 @@ export {
   type AssembledPrompt,
   baseRules,
   compactReminder,
+  contextText,
   workspaceRules,
   outsideRucherContext,
   OUTSIDE_RUCHER_NOTICE,

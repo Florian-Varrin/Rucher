@@ -215,7 +215,7 @@ export const completionConfig = {
         add: { args: { path: directories }, options: workspace },
         remove: { args: { path: repos }, options: workspace },
         sync: { args: { name: workspaces }, options: workspace },
-        edit: { args: { name: workspaces }, options: workspace },
+        edit: { args: { name: workspaces }, options: { repo: repoNames, ...workspace } },
         path: { args: { name: workspaces }, options: workspace },
       },
     },

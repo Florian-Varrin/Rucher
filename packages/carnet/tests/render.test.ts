@@ -31,32 +31,33 @@ const settingsPath = (workspace: Workspace) =>
 const settings = (workspace: Workspace) =>
   JSON.parse(readFileSync(settingsPath(workspace), 'utf8'));
 
-test('render copies the instructions with the marker and generates the settings', () => {
+test('render copies the instructions with the marker, generates CLAUDE.md and the settings', () => {
   const { workspace, api } = shop();
-  writeFileSync(join(workspace.definition, 'CLAUDE.md'), 'Shop rules\n@glossary.md\n');
+  writeFileSync(join(workspace.definition, 'AGENTS.md'), 'Shop rules\n@glossary.md\n');
   writeFileSync(join(workspace.definition, 'glossary.md'), 'Cart: a basket\n');
   writeFileSync(join(workspace.definition, 'prompt.md'), 'appended, not copied');
   const result = renderRunDirectory(workspace);
   expect(result).toEqual({
     runDirectory: workspace.runDirectory,
-    written: ['CLAUDE.md', 'glossary.md', join('.claude', 'settings.json')],
+    written: ['AGENTS.md', 'CLAUDE.md', 'glossary.md', join('.claude', 'settings.json')],
     removed: [],
+    notices: [],
   });
-  const instructions = join(workspace.runDirectory, 'CLAUDE.md');
+  const instructions = join(workspace.runDirectory, 'AGENTS.md');
   expect(lstatSync(instructions).isFile()).toBe(true);
   expect(readFileSync(instructions, 'utf8')).toBe(`${MARKDOWN_MARKER}Shop rules\n@glossary.md\n`);
-  expect(readFileSync(join(workspace.runDirectory, 'glossary.md'), 'utf8')).toBe(
-    `${MARKDOWN_MARKER}Cart: a basket\n`,
-  );
+  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}@AGENTS.md\n`);
+  expect(runDirectoryFile(workspace, 'glossary.md')).toBe(`${MARKDOWN_MARKER}Cart: a basket\n`);
   expect(existsSync(join(workspace.runDirectory, 'prompt.md'))).toBe(false);
   expect(existsSync(join(workspace.runDirectory, 'reports'))).toBe(true);
   expect(settings(workspace)).toEqual({
     '//': GENERATED_MARKER,
     permissions: {
       additionalDirectories: [api],
-      deny: ['Edit(/CLAUDE.md)', 'Edit(/glossary.md)'],
+      deny: ['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)', 'Edit(/glossary.md)'],
     },
   });
+  expect(renderRunDirectory(workspace).written).toEqual([]);
 });
 
 test('a second render writes nothing and leaves other run directory files alone', () => {
@@ -71,6 +72,7 @@ test('a second render writes nothing and leaves other run directory files alone'
     runDirectory: workspace.runDirectory,
     written: [],
     removed: [],
+    notices: [],
   });
   expect(statSync(settingsPath(workspace)).mtimeMs).toBe(before);
   expect(readFileSync(mine, 'utf8')).toBe('{"mine":true}');
@@ -84,15 +86,13 @@ test('a definition change rewrites its copy, and a removed definition file loses
   renderRunDirectory(workspace);
   writeFileSync(join(workspace.definition, 'glossary.md'), 'v2');
   expect(renderRunDirectory(workspace).written).toEqual(['glossary.md']);
-  expect(readFileSync(join(workspace.runDirectory, 'glossary.md'), 'utf8')).toBe(
-    `${MARKDOWN_MARKER}v2`,
-  );
+  expect(runDirectoryFile(workspace, 'glossary.md')).toBe(`${MARKDOWN_MARKER}v2`);
   rmSync(join(workspace.definition, 'glossary.md'));
   const result = renderRunDirectory(workspace);
   expect(result.removed).toEqual(['glossary.md']);
   expect(result.written).toEqual([join('.claude', 'settings.json')]);
   expect(existsSync(join(workspace.runDirectory, 'glossary.md'))).toBe(false);
-  expect(settings(workspace).permissions.deny).toEqual(['Edit(/CLAUDE.md)']);
+  expect(settings(workspace).permissions.deny).toEqual(['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)']);
 });
 
 test('host settings merge over the generated ones', () => {
@@ -110,7 +110,7 @@ test('host settings merge over the generated ones', () => {
   renderRunDirectory(loadWorkspace('shop', env));
   expect(settings(workspace).permissions).toEqual({
     additionalDirectories: [api, '/srv/shared'],
-    deny: ['Edit(/CLAUDE.md)'],
+    deny: ['Edit(/AGENTS.md)', 'Edit(/CLAUDE.md)'],
     allow: ['Bash(pnpm test:*)'],
   });
 });
@@ -118,8 +118,8 @@ test('host settings merge over the generated ones', () => {
 test('render replaces a link left by a previous render and its own files, never hand-written ones', () => {
   const { workspace } = shop();
   mkdirSync(workspace.runDirectory, { recursive: true });
-  const instructions = join(workspace.runDirectory, 'CLAUDE.md');
-  symlinkSync(join(workspace.definition, 'CLAUDE.md'), instructions);
+  const instructions = join(workspace.runDirectory, 'AGENTS.md');
+  symlinkSync(join(workspace.definition, 'AGENTS.md'), instructions);
   renderRunDirectory(workspace);
   expect(lstatSync(instructions).isFile()).toBe(true);
 
@@ -144,39 +144,42 @@ test('settings merge concatenates arrays without duplicates and nests objects', 
   ).toEqual({ permissions: { allow: ['a', 'b'], deny: ['x'] }, model: 'opus', env: { A: '1' } });
 });
 
-function agentsWorkspace(): { workspace: Workspace; env: NodeJS.ProcessEnv; api: string } {
-  const made = shop();
-  rmSync(join(made.workspace.definition, 'CLAUDE.md'));
-  writeFileSync(join(made.workspace.definition, 'AGENTS.md'), 'Shop rules\n@glossary.md\n');
-  writeFileSync(join(made.workspace.definition, 'glossary.md'), 'Cart: a basket\n');
-  return made;
-}
+test('a CLAUDE.md definition is renamed to AGENTS.md at the next render, with a notice', () => {
+  const { workspace } = shop();
+  rmSync(join(workspace.definition, 'AGENTS.md'));
+  writeFileSync(join(workspace.definition, 'CLAUDE.md'), 'Shop rules\n');
+  expect(definitionInstructions(workspace)).toBe('CLAUDE.md');
+  const result = renderRunDirectory(workspace);
+  expect(result.notices).toEqual(['renamed CLAUDE.md to AGENTS.md in the definition of shop']);
+  expect(existsSync(join(workspace.definition, 'CLAUDE.md'))).toBe(false);
+  expect(readFileSync(join(workspace.definition, 'AGENTS.md'), 'utf8')).toBe('Shop rules\n');
+  expect(runDirectoryFile(workspace, 'AGENTS.md')).toBe(`${MARKDOWN_MARKER}Shop rules\n`);
+  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}@AGENTS.md\n`);
+  expect(renderRunDirectory(workspace).notices).toEqual([]);
+});
+
+test('a definition without instructions generates no CLAUDE.md', () => {
+  const { workspace } = shop();
+  rmSync(join(workspace.definition, 'AGENTS.md'));
+  renderRunDirectory(workspace);
+  expect(existsSync(join(workspace.runDirectory, 'CLAUDE.md'))).toBe(false);
+});
+
+test('repos/ personal instructions stay in the definition, never copied', () => {
+  const { workspace, api } = shop();
+  mkdirSync(join(workspace.definition, 'repos'));
+  writeFileSync(join(workspace.definition, 'repos', 'x.md'), 'mine');
+  renderRunDirectory(workspace);
+  expect(existsSync(join(workspace.runDirectory, 'repos'))).toBe(false);
+  expect(existsSync(join(workspace.runDirectory, 'x.md'))).toBe(false);
+  expect(existsSync(join(api, 'AGENTS.md'))).toBe(false);
+});
 
 const runDirectoryFile = (workspace: Workspace, name: string) =>
   readFileSync(join(workspace.runDirectory, name), 'utf8');
 
-test('an AGENTS.md definition renders a copy and a generated CLAUDE.md importing it', () => {
-  const { workspace } = agentsWorkspace();
-  expect(renderRunDirectory(workspace).written).toEqual([
-    'AGENTS.md',
-    'CLAUDE.md',
-    'glossary.md',
-    join('.claude', 'settings.json'),
-  ]);
-  expect(runDirectoryFile(workspace, 'AGENTS.md')).toBe(
-    `${MARKDOWN_MARKER}Shop rules\n@glossary.md\n`,
-  );
-  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}@AGENTS.md\n`);
-  expect(settings(workspace).permissions.deny).toEqual([
-    'Edit(/AGENTS.md)',
-    'Edit(/CLAUDE.md)',
-    'Edit(/glossary.md)',
-  ]);
-  expect(renderRunDirectory(workspace).written).toEqual([]);
-});
-
 test('backends/claude.md is copied, imported and denied, then removed with its definition', () => {
-  const { workspace } = agentsWorkspace();
+  const { workspace } = shop();
   mkdirSync(join(workspace.definition, 'backends'));
   writeFileSync(join(workspace.definition, 'backends', 'claude.md'), 'Claude only\n');
   renderRunDirectory(workspace);
@@ -193,23 +196,15 @@ test('backends/claude.md is copied, imported and denied, then removed with its d
 });
 
 test('a hand-written file in the run directory backends folder stays', () => {
-  const { workspace } = agentsWorkspace();
+  const { workspace } = shop();
   mkdirSync(join(workspace.runDirectory, 'backends'), { recursive: true });
   writeFileSync(join(workspace.runDirectory, 'backends', 'mine.md'), 'hand-written');
   expect(renderRunDirectory(workspace).removed).toEqual([]);
   expect(existsSync(join(workspace.runDirectory, 'backends', 'mine.md'))).toBe(true);
 });
 
-test('backends/claude.md is ignored with a CLAUDE.md definition', () => {
-  const { workspace } = shop();
-  mkdirSync(join(workspace.definition, 'backends'));
-  writeFileSync(join(workspace.definition, 'backends', 'claude.md'), 'Claude only\n');
-  renderRunDirectory(workspace);
-  expect(existsSync(join(workspace.runDirectory, 'backends'))).toBe(false);
-});
-
 test('a repo with only an AGENTS.md is imported, checked on every render', () => {
-  const { workspace, api } = agentsWorkspace();
+  const { workspace, api } = shop();
   writeFileSync(join(api, 'AGENTS.md'), 'API rules\n');
   renderRunDirectory(workspace);
   expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(
@@ -222,7 +217,7 @@ test('a repo with only an AGENTS.md is imported, checked on every render', () =>
 
 test('both AGENTS.md and CLAUDE.md in the definition is an error naming the file to remove', () => {
   const { workspace } = shop();
-  writeFileSync(join(workspace.definition, 'AGENTS.md'), 'rules');
+  writeFileSync(join(workspace.definition, 'CLAUDE.md'), 'rules');
   expect(() => renderRunDirectory(workspace)).toThrow(
     /both AGENTS\.md and CLAUDE\.md.*remove CLAUDE\.md/,
   );
@@ -231,24 +226,8 @@ test('both AGENTS.md and CLAUDE.md in the definition is an error naming the file
   );
 });
 
-test('switching the definition between CLAUDE.md and AGENTS.md re-renders both ways', () => {
-  const { workspace } = shop();
-  writeFileSync(join(workspace.definition, 'CLAUDE.md'), 'Shop rules\n');
-  renderRunDirectory(workspace);
-  rmSync(join(workspace.definition, 'CLAUDE.md'));
-  writeFileSync(join(workspace.definition, 'AGENTS.md'), 'Shop rules\n');
-  renderRunDirectory(workspace);
-  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}@AGENTS.md\n`);
-  rmSync(join(workspace.definition, 'AGENTS.md'));
-  writeFileSync(join(workspace.definition, 'CLAUDE.md'), 'Shop rules\n');
-  const result = renderRunDirectory(workspace);
-  expect(result.removed).toEqual(['AGENTS.md']);
-  expect(runDirectoryFile(workspace, 'CLAUDE.md')).toBe(`${MARKDOWN_MARKER}Shop rules\n`);
-  expect(existsSync(join(workspace.runDirectory, 'AGENTS.md'))).toBe(false);
-});
-
 test('a hand-written AGENTS.md or CLAUDE.md in the run directory is refused', () => {
-  const { workspace } = agentsWorkspace();
+  const { workspace } = shop();
   writeFileSync(join(workspace.runDirectory, 'AGENTS.md'), 'hand-written');
   expect(() => renderRunDirectory(workspace)).toThrow(
     expect.objectContaining({ code: 'RUN_DIRECTORY_FILE_CONFLICT' }),

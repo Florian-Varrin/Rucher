@@ -68,7 +68,7 @@ test('createWorkspace writes the definition and the run directory, the file syst
   expect(workspace.definition).toBe(join(home, 'config', 'workspaces', 'shop'));
   expect(workspace.runDirectory).toBe(join(home, 'data', 'workspaces', 'shop'));
   expect(existsSync(workspace.runDirectory)).toBe(true);
-  expect(readFileSync(join(workspace.definition, 'CLAUDE.md'), 'utf8')).toBe('');
+  expect(readFileSync(join(workspace.definition, 'AGENTS.md'), 'utf8')).toBe('');
   expect(JSON.parse(readFileSync(join(workspace.definition, 'workspace.json'), 'utf8'))).toEqual({
     name: 'shop',
     repos: [{ path: api, name: workspace.repos[0]?.name }],

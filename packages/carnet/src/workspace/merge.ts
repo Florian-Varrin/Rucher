@@ -27,8 +27,12 @@ import { backupFolder, writeBackup } from './backup.ts';
 import { findGitTrees, moveWithTrees, treeHolders, type TreeMove } from './git-trees.ts';
 import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
+  AGENTS_FILE,
   definitionInstructions,
   loadWorkspace,
+  migrateInstructions,
+  repoInstructionFiles,
+  repoInstructionsPath,
   type Workspace,
   WORKSPACE_FILE,
   type WorkspaceFile,
@@ -63,7 +67,9 @@ export interface MergePlan {
   sandboxes: FileMove[];
   trees: TreeMove[];
   files: FileMove[];
+  // from's instruction file, appended to into's AGENTS.md.
   instructions: string;
+  repoInstructions: FileMove[];
 }
 
 export interface MergeResult extends MergePlan {
@@ -237,12 +243,7 @@ export function planWorkspaceMerge(
   }
   const repos = repoPlan(from, into);
   const instructions = definitionInstructions(from);
-  if (instructions !== definitionInstructions(into)) {
-    throw new CarnetError(
-      'WORKSPACE_INSTRUCTIONS_CONFLICT',
-      `${fromName} keeps its instructions in ${instructions} and ${intoName} in ${definitionInstructions(into)}: use the same file in both first`,
-    );
-  }
+  definitionInstructions(into);
   const rows = workspaceRowCounts(db, fromName);
   const firstNumber = nextNoteNumber(db, intoName);
   const trees = treeMoves(db, from, into);
@@ -264,7 +265,21 @@ export function planWorkspaceMerge(
     trees,
     files: fileMoves(from, into, trees),
     instructions,
+    repoInstructions: repoInstructionMoves(from, into, repos.renamed),
   };
+}
+
+// A repo both workspaces hold under different names takes into's name, like in the notes.
+function repoInstructionMoves(
+  from: Workspace,
+  into: Workspace,
+  renamed: readonly [string, string][],
+): FileMove[] {
+  const names = new Map(renamed);
+  return repoInstructionFiles(from).map((file) => ({
+    from: file.path,
+    to: repoInstructionsPath(into, names.get(file.repo) ?? file.repo),
+  }));
 }
 
 function appendUnder(target: string, source: string, heading: string): void {
@@ -292,11 +307,13 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
   };
   writeFileSync(join(into.definition, WORKSPACE_FILE), serializeWorkspaceFile(merged));
   const heading = `## Ex-workspace ${from.name}`;
+  migrateInstructions(into);
   appendUnder(
-    join(into.definition, plan.instructions),
+    join(into.definition, AGENTS_FILE),
     join(from.definition, plan.instructions),
     heading,
   );
+  for (const move of plan.repoInstructions) appendUnder(move.to, move.from, heading);
   appendUnder(
     join(into.definition, BACKENDS_NOTES),
     join(from.definition, BACKENDS_NOTES),
@@ -401,7 +418,7 @@ export function mergeWorkspaces(
     backup,
     projectMoves,
     trustDropped,
-    instructionsPath: join(into.definition, plan.instructions),
+    instructionsPath: join(into.definition, AGENTS_FILE),
     warnings,
   };
 }

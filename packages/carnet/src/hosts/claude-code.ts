@@ -17,6 +17,7 @@ import {
   definitionInstructions,
 } from '../workspace/workspace.ts';
 import { PROMPT_FILE } from '../prompt/prompt.ts';
+import { CLAUDE_NATIVE_FILES, workspaceContext } from '../context-files.ts';
 import {
   GENERATED_MARKER,
   markdownCopy,
@@ -47,14 +48,9 @@ export function instructionFiles(workspace: Workspace): string[] {
 }
 
 function repoAgentsImports(workspace: Workspace): string[] {
-  return workspace.repos
-    .filter(
-      (repo) =>
-        existsSync(join(repo.path, AGENTS_FILE)) &&
-        !existsSync(join(repo.path, INSTRUCTIONS_FILE)) &&
-        !existsSync(join(repo.path, '.claude', INSTRUCTIONS_FILE)),
-    )
-    .map((repo) => `@${join(repo.path, AGENTS_FILE)}`);
+  return workspaceContext(workspace, { nativeFiles: CLAUDE_NATIVE_FILES }).repos.flatMap((repo) =>
+    repo.own.filter((own) => own.loading === 'listed').map((own) => `@${own.path}`),
+  );
 }
 
 // Claude Code has no reliable native AGENTS.md loading, so a generated CLAUDE.md imports it.
@@ -65,13 +61,13 @@ function runDirectoryCopies(workspace: Workspace): Map<string, string> {
     instructionFiles(workspace).map((name) => [name, markdownCopy(read(name))]),
   );
   if (!agents) return copies;
-  const imports = [`@${AGENTS_FILE}`];
+  const imports = copies.has(AGENTS_FILE) ? [`@${AGENTS_FILE}`] : [];
   if (existsSync(join(workspace.definition, BACKEND_NOTES))) {
     copies.set(BACKEND_NOTES, markdownCopy(read(BACKEND_NOTES)));
     imports.push(`@${BACKEND_NOTES}`);
   }
   imports.push(...repoAgentsImports(workspace));
-  copies.set(INSTRUCTIONS_FILE, markdownCopy(`${imports.join('\n')}\n`));
+  if (imports.length) copies.set(INSTRUCTIONS_FILE, markdownCopy(`${imports.join('\n')}\n`));
   return copies;
 }
 

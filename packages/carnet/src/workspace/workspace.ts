@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { workspaceConfig } from '../config/load.ts';
@@ -32,6 +40,7 @@ export interface WorkspaceFile extends ConfigFile {
 export const WORKSPACE_FILE = 'workspace.json';
 export const INSTRUCTIONS_FILE = 'CLAUDE.md';
 export const AGENTS_FILE = 'AGENTS.md';
+export const REPO_INSTRUCTIONS_DIRECTORY = 'repos';
 const WORKSPACE_NAME = /^[a-z0-9-]+$/;
 
 export function isWorkspaceName(name: string): boolean {
@@ -150,20 +159,54 @@ export function createWorkspace(name: string, options: CreateWorkspaceOptions = 
   mkdirSync(definition, { recursive: true });
   mkdirSync(runDirectory, { recursive: true });
   writeWorkspaceFile(name, { name, repos, hosts: {} }, env);
-  const instructions = join(definition, INSTRUCTIONS_FILE);
+  const instructions = join(definition, AGENTS_FILE);
   if (!existsSync(instructions)) writeFileSync(instructions, '');
   return loadWorkspace(name, env);
 }
 
+// CLAUDE.md is the legacy name, kept until migrateInstructions renames it.
 export function definitionInstructions(workspace: Workspace): string {
-  const agents = existsSync(join(workspace.definition, AGENTS_FILE));
-  if (agents && existsSync(join(workspace.definition, INSTRUCTIONS_FILE))) {
+  const legacy = existsSync(join(workspace.definition, INSTRUCTIONS_FILE));
+  if (legacy && existsSync(join(workspace.definition, AGENTS_FILE))) {
     throw new CarnetError(
       'WORKSPACE_INSTRUCTIONS_CONFLICT',
       `Workspace ${workspace.name} has both ${AGENTS_FILE} and ${INSTRUCTIONS_FILE} in ${workspace.definition}: remove ${INSTRUCTIONS_FILE}`,
     );
   }
-  return agents ? AGENTS_FILE : INSTRUCTIONS_FILE;
+  return legacy ? INSTRUCTIONS_FILE : AGENTS_FILE;
+}
+
+export function migrateInstructions(workspace: Workspace): boolean {
+  if (definitionInstructions(workspace) !== INSTRUCTIONS_FILE) return false;
+  renameSync(
+    join(workspace.definition, INSTRUCTIONS_FILE),
+    join(workspace.definition, AGENTS_FILE),
+  );
+  return true;
+}
+
+export function repoInstructionsPath(workspace: Workspace, repoName: string): string {
+  return join(workspace.definition, REPO_INSTRUCTIONS_DIRECTORY, `${repoName}.md`);
+}
+
+export interface RepoInstructionsFile {
+  repo: string;
+  path: string;
+  // No repo of the workspace has this name any more.
+  orphan: boolean;
+}
+
+export function repoInstructionFiles(workspace: Workspace): RepoInstructionsFile[] {
+  const directory = join(workspace.definition, REPO_INSTRUCTIONS_DIRECTORY);
+  if (!existsSync(directory)) return [];
+  const names = new Set(workspace.repos.map((repo) => repo.name));
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((item) => item.isFile() && item.name.endsWith('.md'))
+    .map((item) => {
+      const repo = item.name.slice(0, -'.md'.length);
+      return { repo, path: join(directory, item.name), orphan: !names.has(repo) };
+    })
+    .sort((a, b) => a.repo.localeCompare(b.repo));
 }
 
 export function addWorkspaceRepo(name: string, repo: string, env?: NodeJS.ProcessEnv): Workspace {
