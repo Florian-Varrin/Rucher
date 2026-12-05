@@ -338,7 +338,7 @@ jobs:
         run: pnpm publish --tag latest --no-git-checks --access public
 
   back-merge:
-    name: Remind the back-merge
+    name: Merge master back
     needs: [publish-protocol, publish-carnet, publish-cli]
     if: |
       always() &&
@@ -347,8 +347,18 @@ jobs:
       needs.publish-cli.result == 'success')
     runs-on: ubuntu-latest
     steps:
-      - name: Merge master back into develop and staging
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PAT }}
+
+      - name: Configure git identity
         run: |
-          echo "::notice::Merge master back before the next push to develop or staging (the release guard fails until then):"
-          echo "::notice::git fetch origin && git checkout develop && git merge origin/master && git push"
-          echo "::notice::git checkout staging && git merge origin/master && git push"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # develop's push runs verify; staging's would start a beta release with no new changeset.
+      - name: Merge master into develop and staging
+        run: bash .github/scripts/back-merge.sh develop staging:skip-ci
