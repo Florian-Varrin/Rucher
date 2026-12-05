@@ -19,6 +19,7 @@ import {
   userPromptSubmit,
 } from './commands/hook.ts';
 import { configCheck, configPath, configShow } from './commands/config.ts';
+import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
 import {
   notesAdd,
@@ -962,6 +963,58 @@ const configCommand = defineCommand({
   },
 });
 
+const profilesCommand = defineCommand({
+  meta: {
+    name: 'profiles',
+    description: "Autonomy profiles: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Profiles of the workspace, with their layer and notes' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = profilesList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved keys of a profile, the definition that set each one, and its notes',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Profile name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = profilesShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your profiles and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = profilesCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const hookCommand = defineCommand({
   meta: {
     name: 'hook',
@@ -1082,6 +1135,7 @@ export const main = defineCommand({
     notes: notesCommand,
     ws: wsCommand,
     config: configCommand,
+    profiles: profilesCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,

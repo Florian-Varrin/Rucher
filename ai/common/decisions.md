@@ -41,3 +41,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 ## Releases
 
 - **Two packages, independent versions; the plugin takes the CLI's.** Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
+
+## Configuration
+
+- **Config files are JSON; definitions are markdown with YAML frontmatter**, parsed at runtime by the `yaml` package (frontmatter only). Profiles, kinds and workflows need nested values (`gestures: { commit: human }`, `then: [a, b]`), which a hand-written subset parser would have to cover anyway.

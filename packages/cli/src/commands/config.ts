@@ -5,7 +5,9 @@ import {
   effectiveRun,
   globalConfigPath,
   loadGlobalConfig,
+  loadProfiles,
   loadWorkspace,
+  profileLookup,
   resolveConfig,
   resolveWorkspace,
   type RunPair,
@@ -17,6 +19,7 @@ import {
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
+import { profileProblems } from './profiles.ts';
 
 export interface ConfigShowOptions {
   workspace?: string | undefined;
@@ -62,6 +65,7 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     const resolved = resolveConfig({
       global: loadGlobalConfig(io.env),
       workspace: workspace?.config,
+      profiles: profileLookup(loadProfiles(io.env, workspace)),
     });
     const kinds = options.kind ? [options.kind] : [...AGENT_KINDS];
     const runs = kinds.map((kind) => ({ kind, ...effectiveRun(resolved, kind) }));
@@ -143,10 +147,15 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
   const global = attempt(errors, () => loadGlobalConfig(io.env));
   warnings.push(...unknownKinds(global, globalPath));
   const checked = [globalPath];
+  const workspaces: Workspace[] = [];
   const reported = new Set<string>();
   const resolveFor = (label: string, workspace?: Workspace) => {
     const resolved = attempt(errors, () =>
-      resolveConfig({ global: global ?? new Map(), workspace: workspace?.config }),
+      resolveConfig({
+        global: global ?? new Map(),
+        workspace: workspace?.config,
+        profiles: profileLookup(loadProfiles(io.env, workspace)),
+      }),
     );
     for (const problem of resolved?.problems ?? []) {
       if (reported.has(problem)) continue;
@@ -159,9 +168,12 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
     const workspace = attempt(errors, () => loadWorkspace(name, io.env));
     checked.push(`workspace ${name}`);
     if (!workspace) continue;
+    workspaces.push(workspace);
     warnings.push(...unknownKinds(workspace.config, `workspace ${name}`));
     resolveFor(`workspace ${name}`, workspace);
   }
+  errors.push(...profileProblems(io.env, workspaces));
+  checked.push('profiles');
   for (const warning of warnings) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;

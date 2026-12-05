@@ -29,6 +29,11 @@ Claude Code specifics (payload parsing, session ids, transcript paths, settings 
 - **Reports:** forks write in their scratchpad; `agent_done` copies the report into `<run directory>/reports/<name>.md`, and Carnet appends questions, findings, answers and decisions. A promoted agent's previous report is kept as `<name>.<kind>.md`.
 - **Kinds** are hard-coded in Carnet (`agents.ts`, `kinds.ts`, `status/model.ts`, `findings.ts`) and their contracts are the `docs/kinds/*.md` files.
 
+## Configuration
+
+- `packages/carnet/src/config/`: one zod schema flattened to dotted keys, and one pure resolver stacking defaults, global, workspace and launch, last write winning per key (`docs/config.md`). The resolver gets profiles through a lookup function, so it never reads files.
+- Layered definitions (built-in, then user, then workspace, with `extends`) go through one loader, `packages/carnet/src/layers.ts`, over markdown files whose YAML frontmatter `frontmatter.ts` parses. Autonomy profiles use it (`config/profiles.ts`); kinds and workflows are meant to reuse it rather than copy it.
+
 ## Generated files
 
 `pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, and the launch commands, the `next` skill and the cold agents from `docs/kinds/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).

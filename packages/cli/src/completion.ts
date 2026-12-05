@@ -5,6 +5,7 @@ import tab from '@bomb.sh/tab/citty';
 import {
   workspaceRepoNames,
   listWorkspaces,
+  loadProfiles,
   NOTE_KINDS,
   AGENT_KINDS,
   openCarnet,
@@ -107,6 +108,15 @@ export function suggestNoteKinds(complete: Complete): void {
   for (const kind of NOTE_KINDS) complete(kind, '');
 }
 
+export function suggestProfiles(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const definition of loadProfiles(context.env, workspace).top.values()) {
+      complete(definition.name, definition.layer);
+    }
+  });
+}
+
 export function suggestAgentKinds(complete: Complete): void {
   for (const kind of AGENT_KINDS) complete(kind, '');
 }
@@ -171,6 +181,7 @@ const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
 const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
+const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
@@ -222,6 +233,13 @@ export const completionConfig = {
     config: {
       subCommands: {
         show: { options: { kind: agentKinds, ...workspace } },
+        check: { options: workspace },
+      },
+    },
+    profiles: {
+      subCommands: {
+        list: { options: workspace },
+        show: { args: { name: profiles }, options: workspace },
         check: { options: workspace },
       },
     },

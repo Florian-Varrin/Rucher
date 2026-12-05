@@ -1,5 +1,5 @@
 import { CarnetError } from '../errors.ts';
-import { profileSource, RUCHER_DEFAULTS } from './defaults.ts';
+import { builtInProfileSource, RUCHER_DEFAULTS } from './defaults.ts';
 import {
   type Backend,
   DECIDER_PROVIDERS,
@@ -23,10 +23,14 @@ export interface ResolvedConfig {
   problems: string[];
 }
 
+export type ProfileLookup = (name: string) => Source;
+
 export interface ConfigLevels {
   global?: Source | undefined;
   workspace?: Source | undefined;
   session?: Source | undefined;
+  /** Built-in profiles only when omitted. */
+  profiles?: ProfileLookup | undefined;
 }
 
 const DEFAULTS = parseConfig(RUCHER_DEFAULTS, 'Rucher defaults');
@@ -35,36 +39,45 @@ function isPair(key: string): boolean {
   return key === 'run.default' || key.startsWith('run.kinds.');
 }
 
+/** The value a key takes when `value` is written over `below`. */
+export function overlay(key: string, below: unknown, value: unknown): unknown {
+  // A pair naming only a model keeps the backend below it, so a model never lands on another backend.
+  return isPair(key) && below && (value as RunPair).backend === undefined
+    ? { ...(below as RunPair), ...(value as RunPair) }
+    : value;
+}
+
 function write(resolved: ResolvedConfig, source: Source, level: ConfigLevel, origin: string): void {
   for (const [key, value] of source) {
-    const below = resolved.values.get(key) as RunPair | undefined;
-    // A pair naming only a model keeps the backend below it, so a model never lands on another backend.
-    const merged =
-      isPair(key) && below && (value as RunPair).backend === undefined
-        ? { ...below, ...(value as RunPair) }
-        : value;
-    resolved.values.set(key, merged);
+    resolved.values.set(key, overlay(key, resolved.values.get(key), value));
     resolved.sources.set(key, { level, origin });
   }
 }
 
-function writeLevel(resolved: ResolvedConfig, source: Source, level: ConfigLevel): void {
+function writeLevel(
+  resolved: ResolvedConfig,
+  source: Source,
+  level: ConfigLevel,
+  profiles: ProfileLookup,
+): void {
   const profile = source.get('autonomy.profile');
-  if (typeof profile === 'string')
-    write(resolved, profileSource(profile), level, `profile ${profile}`);
+  if (typeof profile === 'string') write(resolved, profiles(profile), level, `profile ${profile}`);
   write(resolved, source, level, level === 'default' ? 'default' : 'key');
 }
 
-function crossChecks(values: Map<string, unknown>): string[] {
-  const problems: string[] = [];
+/** Nothing commits or pushes the main branch: checked on resolved configs and on profiles. */
+export function branchProblems(values: Map<string, unknown>): string[] {
   const onBranch = values.get('apply.target') === 'branch';
-  for (const gesture of ['commit', 'push']) {
-    if (values.get(`autonomy.gestures.${gesture}`) === 'auto' && !onBranch) {
-      problems.push(
+  return ['commit', 'push']
+    .filter((gesture) => values.get(`autonomy.gestures.${gesture}`) === 'auto' && !onBranch)
+    .map(
+      (gesture) =>
         `autonomy.gestures.${gesture}: auto needs apply.target: branch, nothing commits or pushes the main branch`,
-      );
-    }
-  }
+    );
+}
+
+function crossChecks(values: Map<string, unknown>): string[] {
+  const problems = branchProblems(values);
   const decider = values.get('decide.model');
   if (typeof decider === 'string' && decider !== 'none') {
     const provider = decider.slice(0, decider.indexOf('/'));
@@ -81,10 +94,11 @@ function crossChecks(values: Map<string, unknown>): string[] {
 /** Levels stack from Rucher defaults to the session; per key the last write wins */
 export function resolveConfig(levels: ConfigLevels = {}): ResolvedConfig {
   const resolved: ResolvedConfig = { values: new Map(), sources: new Map(), problems: [] };
-  writeLevel(resolved, DEFAULTS, 'default');
+  const profiles = levels.profiles ?? builtInProfileSource;
+  writeLevel(resolved, DEFAULTS, 'default', profiles);
   for (const level of ['global', 'workspace', 'session'] as const) {
     const source = levels[level];
-    if (source) writeLevel(resolved, source, level);
+    if (source) writeLevel(resolved, source, level, profiles);
   }
   resolved.problems = crossChecks(resolved.values);
   return resolved;

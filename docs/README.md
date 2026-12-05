@@ -10,8 +10,9 @@ In reading order:
 6. [The status pane](status-pane.md): `rucher status --watch`, the Main line, its keys, and the status line in Claude Code.
 7. [Memory](memory.md): the notes a workspace keeps, and how they reach a session.
 8. [Configuration](config.md): backend and model per kind, autonomy profiles, how levels resolve.
-9. [Workflow](workflow.md): the rules the main agent follows; the plugin's `rucher` skill is generated from it.
-10. [Troubleshooting](troubleshooting.md): plugin behind the CLI, ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
+9. [Autonomy profiles](profiles.md): the built-in profiles, writing your own, their checks.
+10. [Workflow](workflow.md): the rules the main agent follows; the plugin's `rucher` skill is generated from it.
+11. [Troubleshooting](troubleshooting.md): plugin behind the CLI, ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
 
 Reference:
 

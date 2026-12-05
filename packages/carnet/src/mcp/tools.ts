@@ -4,6 +4,7 @@ import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { loadGlobalConfig } from '../config/load.ts';
+import { loadProfiles, profileLookup } from '../config/profiles.ts';
 import { resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
@@ -117,7 +118,11 @@ const agentStart = defineTool({
       context: cold ? 'cold' : 'fork',
       override: { backend: args.backend, model: args.model },
       host: 'claude-code',
-      config: { global: loadGlobalConfig(carnet.env), workspace: workspace?.config },
+      config: {
+        global: loadGlobalConfig(carnet.env),
+        workspace: workspace?.config,
+        profiles: profileLookup(loadProfiles(carnet.env, workspace)),
+      },
     });
     const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
     const agent = carnet.agents.start(sessionId, {

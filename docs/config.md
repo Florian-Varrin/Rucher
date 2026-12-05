@@ -81,16 +81,12 @@ The claude-code host runs `claude` only. A cold agent resolved to another backen
 
 ## Profiles
 
-| Key                                                                            | `off`   | `assist` | `auto` | `bot`  |
-| ------------------------------------------------------------------------------ | ------- | -------- | ------ | ------ |
-| `decide.decisions.permission.mode`                                             | off     | shadow   | on     | on     |
-| `decide.decisions.{launch,routing,findings,notify}.mode`                       | off     | on       | on     | on     |
-| gestures `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply` | human   | human    | auto   | auto   |
-| gestures `commit`, `push`, `pr`                                                | human   | human    | human  | auto   |
-| `apply.target`                                                                 | main    | main     | main   | branch |
-| `waves.launch`                                                                 | confirm | confirm  | auto   | auto   |
+`autonomy` names a profile: the built-in `off`, `assist`, `auto` and `bot`, or one of your own in `~/.config/rucher/profiles/` or the workspace's `profiles/`. See [Autonomy profiles](profiles.md) for what each one sets and how to write your own.
+
+## Checks
 
 `rucher config check` checks the global file and every workspace with the global one. It refuses:
 
 - `gestures.commit` or `gestures.push` set to `auto` without `apply.target: branch`, since nothing commits or pushes the main branch;
-- a decider whose provider is neither built in nor declared under `providers`.
+- a decider whose provider is neither built in nor declared under `providers`;
+- an unknown or invalid profile, with the [profile checks](profiles.md#checks).

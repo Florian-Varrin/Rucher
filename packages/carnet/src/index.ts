@@ -394,7 +394,31 @@ export {
   type RunPair,
   type Source,
 } from './config/schema.ts';
-export { BUILT_IN_PROFILE_NAMES, DEFAULT_PROFILE, profileSource } from './config/defaults.ts';
+export {
+  BUILT_IN_PROFILE_NAMES,
+  BUILT_IN_PROFILE_NOTES,
+  builtInProfileSource,
+  DEFAULT_PROFILE,
+} from './config/defaults.ts';
+export {
+  loadProfiles,
+  profileDirectories,
+  profileLookup,
+  PROFILES_DIRECTORY,
+  profileSource,
+  profileValues,
+} from './config/profiles.ts';
+export { type Frontmatter, parseFrontmatter } from './frontmatter.ts';
+export {
+  type Definition,
+  type Layer,
+  type Layered,
+  type LayeredOptions,
+  type LayerProblem,
+  LAYERS,
+  loadLayered,
+  type Resolved,
+} from './layers.ts';
 export {
   CONFIG_FILE,
   globalConfigPath,
@@ -406,8 +430,11 @@ export {
   CONFIG_LEVELS,
   type ConfigLevel,
   type ConfigLevels,
+  branchProblems,
   effectiveRun,
   type KeySource,
+  overlay,
+  type ProfileLookup,
   type ResolvedConfig,
   type ResolvedRun,
   resolveConfig,

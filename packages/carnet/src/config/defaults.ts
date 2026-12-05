@@ -45,7 +45,7 @@ function profile(options: {
 }
 
 // Every built-in profile fixes the same keys, so choosing one overwrites all of them.
-const BUILT_IN_PROFILES: Record<string, ConfigFile> = {
+export const BUILT_IN_PROFILES: Record<string, ConfigFile> = {
   off: profile({
     permissionMode: 'off',
     otherModes: 'off',
@@ -64,7 +64,14 @@ const BUILT_IN_PROFILES: Record<string, ConfigFile> = {
 
 export const BUILT_IN_PROFILE_NAMES = Object.keys(BUILT_IN_PROFILES);
 
-export function profileSource(name: string): Source {
+export const BUILT_IN_PROFILE_NOTES: Record<string, string> = {
+  off: 'Every gesture is yours and the decider is off.',
+  assist: 'The decider shadows permissions and runs elsewhere; every gesture stays yours.',
+  auto: 'The supervisor takes every gesture up to apply; commit, push and PR stay yours.',
+  bot: 'Everything is automatic on a task branch: commits and pushes there, a PR at the end.',
+};
+
+export function builtInProfileSource(name: string): Source {
   const file = BUILT_IN_PROFILES[name];
   if (!file) {
     throw new CarnetError(
