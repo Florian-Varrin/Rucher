@@ -60,7 +60,7 @@ function defineTool<Schema extends z.ZodObject>(
 const session = z
   .string()
   .optional()
-  .describe('Another session (name or id prefix); omit for this one');
+  .describe('Another session to read (name or id prefix); omit for this one');
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
 
@@ -106,7 +106,6 @@ const agentStart = defineTool({
       .describe(
         'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}, notes {ids|query}; after triage, findings {review, n: [..]} spawned for this name',
       ),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const workspace = carnet.workspace;
@@ -175,7 +174,6 @@ const agentUpdate = defineTool({
       .nullable()
       .optional()
       .describe('Open agent it waits on, out of Waiting on you until that one closes; null clears'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.update(sessionId, args.name, {
@@ -255,7 +253,6 @@ const agentDone = defineTool({
       .describe('Choices for the human, each with a recommendation'),
     findings: z.array(findingInput).optional().describe('Review agents only'),
     has_questions: z.boolean().optional().describe('Only when the report asks outside questions'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const agent = finishWithItems(carnet, sessionId, args.name, {
@@ -279,7 +276,6 @@ const agentDrop = defineTool({
   schema: z.object({
     name: agentName,
     reason: z.string().optional().describe('Why it is closed, for the journal'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
@@ -327,7 +323,6 @@ const agentAnswer = defineTool({
   schema: z.object({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
-    session,
   }),
   run: (carnet, sessionId, args) => ({
     text: answerQuestionsText(carnet, sessionId, args.name, args.answers),
@@ -379,7 +374,6 @@ const agentPromote = defineTool({
       .describe('plan or implement'),
     worktree: z.string().optional().describe('Worktree for implement'),
     base_commit: z.string().optional().describe('Worktree base commit'),
-    session,
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteText(carnet, sessionId, args.name, {
@@ -429,7 +423,6 @@ const reviewDecide = defineTool({
       .boolean()
       .optional()
       .describe('Only to correct a mistake: re-decide findings already decided'),
-    session,
   }),
   run: (carnet, sessionId, args) => ({
     text: decideText(carnet, sessionId, args.name, args.decisions, args.override === true),
@@ -440,7 +433,7 @@ const agentBrief = defineTool({
   name: 'agent_brief',
   description:
     'Your brief, read first when your prompt says so: mission, documents to open, what the main attached.',
-  schema: z.object({ name: agentName, session }),
+  schema: z.object({ name: agentName }),
   run: (carnet, sessionId, args) => ({ text: renderBrief(carnet.brief(sessionId, args.name)) }),
 });
 
@@ -450,7 +443,6 @@ const refList = defineTool({
     'Reference documents of the session, or also of one agent: title, path, size. Read them by path.',
   schema: z.object({
     name: agentName.optional().describe('An agent: also its own documents'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const references = carnet.references.list(sessionId, { agent: args.name });
@@ -466,7 +458,6 @@ const queueReorder = defineTool({
     'Main only, when asked. Pin agents first in Waiting on you, each until its status changes.',
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     carnet.agents.reorderQueue(sessionId, args.names);
@@ -485,7 +476,6 @@ const tableSet = defineTool({
   schema: z.object({
     text: z.string().min(1).describe('Under 60 characters, no paths, no backticks'),
     status: z.enum(USER_ACTION_STATUSES).optional().describe('Default discussing'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const item = carnet.table.set(sessionId, { text: args.text, status: args.status });
@@ -503,7 +493,6 @@ const agentStep = defineTool({
     commit: z.string().optional().describe('Commit sha, for committed'),
     note: z.string().optional().describe('Journal note; the reason for dropped'),
     next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Override the next status, e.g. running'),
-    session,
   }),
   run: (carnet, sessionId, args) => ({ text: stepAgent(carnet, sessionId, args) }),
 });
@@ -511,7 +500,7 @@ const agentStep = defineTool({
 const tableClear = defineTool({
   name: 'table_clear',
   description: 'Main only. Empty the Main line.',
-  schema: z.object({ session }),
+  schema: z.object({}),
   run: (carnet, sessionId) => {
     carnet.table.clear(sessionId);
     return { text: 'Main line cleared' };
@@ -527,7 +516,6 @@ const logEvent = defineTool({
     commit: z.string().optional().describe('Commit sha'),
     link: z.string().optional().describe('Report path or URL'),
     note: z.string().optional(),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const event = carnet.events.log(sessionId, {
@@ -551,7 +539,6 @@ const sessionNew = defineTool({
   schema: z.object({
     name: sessionName,
     purpose: z.string().optional().describe('One line: what this session is for'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const named = carnet.sessions.name(sessionId, args.name, args.purpose);
@@ -572,7 +559,6 @@ const sessionList = defineTool({
   schema: z.object({
     include_temp: z.boolean().optional(),
     include_archived: z.boolean().optional(),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const sessions = carnet.sessions.list({
@@ -592,7 +578,6 @@ const sessionDrop = defineTool({
   description: 'Main only, when asked. Archive a session and close its open agents.',
   schema: z.object({
     name: z.string().trim().min(1).describe('Session name, id or id prefix'),
-    session,
   }),
   run: (carnet, _sessionId, args) => {
     const dropped = carnet.sessions.drop(carnet.sessions.find(args.name).id);
@@ -606,7 +591,6 @@ const sessionResumeInfo = defineTool({
     'Full state of a session (this one by default): status view, last events, resume command.',
   schema: z.object({
     name: z.string().trim().min(1).optional().describe('Session name, id or id prefix'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const target = args.name ? carnet.sessions.find(args.name) : carnet.sessions.require(sessionId);
@@ -651,7 +635,6 @@ const noteAdd = defineTool({
       .describe('One claim with its reason, under 200 characters, no markdown'),
     repos: z.array(z.string().min(1)).optional().describe('Omit for a general note'),
     agent: z.string().optional().describe('Fork the note comes from'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const { note, similar } = carnet.notes.add({
@@ -677,7 +660,6 @@ const noteList = defineTool({
     general: z.boolean().optional().describe('Only notes without repo'),
     query: z.string().optional().describe('Substring of the text'),
     include_dropped: z.boolean().optional(),
-    session,
   }),
   run: (carnet, _sessionId, args) => {
     const notes = carnet.notes.list({
@@ -702,7 +684,6 @@ const noteDrop = defineTool({
     id: noteId,
     reason: z.string().min(1).describe('Why the note is no longer true'),
     replaced_by: z.number().int().positive().optional().describe('Id of the note replacing it'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const note = carnet.notes.drop(args.id, {
@@ -723,7 +704,6 @@ const noteCite = defineTool({
     id: noteId,
     why: z.string().min(1).describe('What the note changed, short'),
     agent: z.string().optional().describe('Fork citing it, when not the main agent'),
-    session,
   }),
   run: (carnet, sessionId, args) => {
     const citation = carnet.notes.cite(args.id, {

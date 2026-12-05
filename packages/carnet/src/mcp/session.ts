@@ -32,7 +32,7 @@ export function createSessionResolver({
     if (fromEnvironment) return carnet.sessions.ensure(fromEnvironment, cwd).id;
     throw new CarnetError(
       'NO_SESSION',
-      `Cannot tell which ${host.displayName} session this is: pass \`session\`, or install the rucher SessionStart hook`,
+      `Cannot tell which ${host.displayName} session this is: start it with rucher, or install the rucher SessionStart hook`,
     );
   }
 
