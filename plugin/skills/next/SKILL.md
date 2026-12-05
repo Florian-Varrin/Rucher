@@ -20,11 +20,12 @@ Show its text as is, then run the action of the agent's kind below, right after 
 
 ## research: inject
 
-Only when the human asks: `/rucher:next`, "<name> report", "inject <name>", "take the context of <name>", "plan <name> next", "implement <name> next".
+Only when the human asks: `/rucher:next`, "<name> report", "inject <name>", "take the context of <name>", "inject and summarize <name>", "summarize <name>", "plan <name> next", "implement <name> next".
 
 A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
 
 - **Inject (Recommended):** `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`. Confirm in one line: `<name> injected (<n> lines).`
+- **Inject and summarize:** `agent_inject(name)` closes the agent and returns the whole "For the main", which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with `agent_inject(name, section)` only when "For the main" lacks what the summary needs; "inject all of <name> and summarize" passes `full: true`.
 - **Plan next:** ask what to plan, unless the human said it. `agent_promote(name, kind: plan)`, then `SendMessage` to the agent: the plan contract from `/rucher:start:plan` and what to plan. It keeps its sandbox.
 - **Implement next,** for a fork only, since a cold agent can't edit files: see "Promoting an agent" in the workflow, with `kind: implement`.
 - **Later:** nothing. The agent stays waiting.
