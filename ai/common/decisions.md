@@ -30,9 +30,11 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **A research or plan sandbox lives only under the run directory's `sandboxes/`** and Carnet removes it on close, so deleting it can never reach a repo or the human's files.
 - **Cold plugin agents deny write tools** instead of listing allowed ones, since Carnet tool names change with the plugin's install name.
 - **Waiting on another agent is `blocked_on`, a derived view, not a status**, so no release write can be missed.
-- **Waiting on you is ordered by Carnet**: test first (an applied agent ties up the main repo), then answer, validate, triage, apply, inject, the rest; inside a rank, the longest waiting first (`status_since`). A `queue_reorder` pin lasts until the agent's status changes. `/rucher:next` without a name takes the first of this list as Carnet resolves it, not the model.
+- **Waiting on you is ordered by Carnet**: test first (an applied agent ties up the main repo), then answer, validate, triage, apply, inject, the rest, then reviews whose open findings are all deferred; inside a rank, the longest waiting first (`status_since`). A `queue_reorder` pin lasts until the agent's status changes. `/rucher:next` without a name takes the first of this list as Carnet resolves it, not the model.
 - **Questions and findings are numbered at storage**, findings blocking first, so the numbers the human answers match the display.
-- **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later keeps the review open.
+- **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later records `deferred`: the review stays open, and its sent findings are delivered at the end of each round (`delivered_at`), not only at the close.
+- **A finding routed to a new agent is `spawned`** with the planned name and kind; the agent started with a `findings` attachment is linked to it (`spawned_agent`). `fixed` means fixed in main.
+- **The reviewer may propose a route** per finding; it is the recommended one, `send back` only while the target takes it.
 - **Every `agents.status` write goes through `statusChangeSql` or the shared close clause** (`packages/carnet/src/agents.ts`): a bulk close that set only `status` once let a pending status reopen the agent.
 - **MCP tool results are text only**: Claude Code shows the model `structuredContent` instead of text when both are present.
 

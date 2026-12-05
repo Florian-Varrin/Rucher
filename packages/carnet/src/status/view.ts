@@ -44,6 +44,9 @@ const ACTION_RANK: Record<string, number> = {
   apply: 4,
   inject: 5,
 };
+const REST_RANK = Object.keys(ACTION_RANK).length;
+// The human already put these off once: they come back only when nothing else waits.
+const DEFERRED_RANK = REST_RANK + 1;
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -67,10 +70,13 @@ function actionDetail(ctx: Ctx, agent: Agent, word: string): string | null {
     return 'plan';
   }
   if (word === 'triage') {
-    const pending = listFindings(ctx, agent.session, agent.name, true);
+    const pending = listFindings(ctx, agent.session, agent.name, 'open');
     const blocking = pending.filter((finding) => finding.severity === 'blocking').length;
+    const deferred = pending.filter((finding) => finding.decision === 'deferred').length;
+    const onlyDeferred = deferred > 0 && deferred === pending.length;
     const parts = [
-      pending.length > 0 ? plural(pending.length, 'finding') : null,
+      onlyDeferred ? `${deferred} deferred` : null,
+      !onlyDeferred && pending.length > 0 ? plural(pending.length, 'finding') : null,
       blocking > 0 ? `(${blocking} blocking)` : null,
       agent.target ? `→ ${agent.target}` : null,
     ].filter(Boolean);
@@ -89,19 +95,28 @@ function runningAction(agent: Agent): string | null {
   return agent.promotedFrom ? `promoted from ${agent.promotedFrom}` : null;
 }
 
-function rankOf(agent: Agent): number {
-  if (agent.status === 'answer') return ACTION_RANK.answer as number;
-  return ACTION_RANK[actionWord(agent)] ?? Object.keys(ACTION_RANK).length;
+function onlyDeferred(ctx: Ctx, agent: Agent): boolean {
+  const open = listFindings(ctx, agent.session, agent.name, 'open');
+  return open.length > 0 && open.every((finding) => finding.decision === 'deferred');
 }
 
-function compareWaiting(left: Agent, right: Agent): number {
+function rankOf(ctx: Ctx, agent: Agent): number {
+  if (agent.status === 'answer') return ACTION_RANK.answer as number;
+  const word = actionWord(agent);
+  if (word === 'triage' && agent.status === 'review' && onlyDeferred(ctx, agent)) {
+    return DEFERRED_RANK;
+  }
+  return ACTION_RANK[word] ?? REST_RANK;
+}
+
+function compareWaiting(ranks: Map<number, number>, left: Agent, right: Agent): number {
   if (left.queueOrder !== null || right.queueOrder !== null) {
     if (left.queueOrder === null) return 1;
     if (right.queueOrder === null) return -1;
     return left.queueOrder - right.queueOrder;
   }
   return (
-    rankOf(left) - rankOf(right) ||
+    (ranks.get(left.id) as number) - (ranks.get(right.id) as number) ||
     left.statusSince.localeCompare(right.statusSince) ||
     left.name.localeCompare(right.name)
   );
@@ -138,9 +153,10 @@ export function buildStatusView(
   const table = getTable(ctx, session.id) ?? null;
   const handed = agents.filter((agent) => isUserActionStatus(agent.status));
   // An agent named on the Main line is the main agent's business, not waiting on the human.
+  const ranks = new Map(handed.map((agent) => [agent.id, rankOf(ctx, agent)]));
   const waiting = handed
     .filter((agent) => !isBlocked(agent) && !tableIsAbout(table, agent.name))
-    .sort(compareWaiting)
+    .sort((left, right) => compareWaiting(ranks, left, right))
     .map((agent) => toLine(agent, waitingAction(ctx, agent)));
   // Whatever its status, even one registered as running before its launch.
   const blocked = agents.filter(isBlocked).map((agent) => toLine(agent, `→ ${agent.blockedOn}`));

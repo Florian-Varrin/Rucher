@@ -31,6 +31,6 @@ Report sections, in this order:
 - `## Not verified`: what you could not judge (tests not run, external services).
 - `## Learnings`: candidate notes, or `none`.
 
-Findings go through `agent_done` only, never in the report: Carnet adds them to it, blocking first. Each finding has a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, and a proposed `fix`.
+Findings go through `agent_done` only, never in the report: Carnet adds them to it, blocking first. Each finding has a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, a proposed `fix` and, when you have a view on how it should be fixed, a `route`: `send back` (to the implement agent, only before it is applied), `in main`, or a new `implement`, `plan` or `research` agent.
 
 End with `agent_done` (your name, the report path, `findings`) as your last tool action, then reply with one line: `<name> done, report written`.

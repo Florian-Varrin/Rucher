@@ -7,7 +7,8 @@ import { loadGlobalConfig } from '../config/load.ts';
 import { resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
-import { FINDING_DECISIONS, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
+import { attachmentInput } from '../agent-json.ts';
+import { FINDING_DECISIONS, FINDING_ROUTES, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
 import {
   answerQuestionsText,
   decideText,
@@ -100,6 +101,12 @@ const agentStart = defineTool({
       .enum(BACKENDS)
       .optional()
       .describe('Cold agents only, when the human gave --backend: launch override of the backend'),
+    attachments: z
+      .array(attachmentInput)
+      .optional()
+      .describe(
+        "What the agent starts from. After triage, an agent started for findings gets {type: 'findings', review: <review name>, n: [..]}: those findings must be spawned for this name, and Carnet links them to it",
+      ),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -124,6 +131,8 @@ const agentStart = defineTool({
       backend: run.backend,
       model: run.model,
       context: cold ? 'cold' : 'fork',
+      attachments:
+        args.attachments && carnet.agents.resolveAttachments(sessionId, args.attachments),
     });
     const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${model}`;
     if (!workspace) {
@@ -202,6 +211,12 @@ const findingInput = z.object({
   location: z.string().optional().describe('file:line'),
   text: z.string().min(1),
   fix: z.string().optional().describe('Proposed fix, short'),
+  route: z
+    .enum(FINDING_ROUTES)
+    .optional()
+    .describe(
+      'How you would fix it, when you have a view: send back (to the implement agent, only before it is applied), in main, or a new implement, plan or research agent',
+    ),
 });
 
 const DONE_WORDS: Partial<Record<AgentStatus, string>> = {
@@ -391,7 +406,7 @@ const reviewContextTool = defineTool({
 const reviewFindings = defineTool({
   name: 'review_findings',
   description:
-    "Main agent only. A review's open findings, blocking first, numbered n/total, in two groups each with its recommended route (send back, in main, implement, plan, research): to decide (no decision yet) and to route (fix chosen, route pending). The last line names the next pass. Open ones only by default.",
+    "Main agent only. A review's open findings, numbered n/total, in two groups each with its recommended route (send back, in main, implement, plan, research; the reviewer's when it gave one): to decide (no decision yet, blocking first, then the deferred ones, marked deferred) and to route (fix chosen, route pending). The last line names the next pass. Open ones only by default.",
   schema: z.object({
     name: agentName,
     all: z.boolean().optional().describe('Also the findings already decided'),
@@ -405,7 +420,7 @@ const reviewFindings = defineTool({
 const reviewDecide = defineTool({
   name: 'review_decide',
   description:
-    "Main agent only. Record the human's decision on findings, one or several at once: fix (chosen, route decided in a second pass), then sent (back to the implement agent) or fixed (in main, or by a new agent: reason '<kind> agent <name>'); ignored (reason required) at either pass. A finding left for later stays to decide. Once nothing is left to decide or route, logs triaged, closes the review and lists the findings to send to the target.",
+    "Main agent only. Record the human's decision on findings, one or several at once. Pass 1: fix (chosen, routed in pass 2), deferred (Later: asked again next time, the review stays open) or ignored (reason required). Pass 2: sent (back to the implement agent), fixed (in main), spawned (a new agent: its planned agent name and kind) or ignored. At the end of a round, lists the sent findings not yet delivered; once no finding is open, logs triaged and closes the review.",
   schema: z.object({
     name: agentName,
     decisions: z
@@ -414,13 +429,23 @@ const reviewDecide = defineTool({
           n: z.number().int().min(1),
           decision: z.enum(FINDING_DECISIONS),
           reason: z.string().optional(),
+          agent: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Spawned only: the name of the agent planned for it'),
+          kind: z.enum(SPAWN_KINDS).optional().describe('Spawned only: its kind'),
         }),
       )
       .min(1),
+    override: z
+      .boolean()
+      .optional()
+      .describe('Only to correct a mistake: re-decide findings already decided'),
     session,
   }),
   run: (carnet, sessionId, args) => ({
-    text: decideText(carnet, sessionId, args.name, args.decisions),
+    text: decideText(carnet, sessionId, args.name, args.decisions, args.override === true),
   }),
 });
 
@@ -442,7 +467,7 @@ const reviewBrief = defineTool({
 const queueReorder = defineTool({
   name: 'queue_reorder',
   description:
-    "Main agent only, when the human asks. Pin the order of 'Waiting on you': the named agents come first in the given order, each pin lasting until that agent's status changes. The others follow the default order: test, answer, validate, triage, apply, inject, the rest, longest waiting first.",
+    "Main agent only, when the human asks. Pin the order of 'Waiting on you': the named agents come first in the given order, each pin lasting until that agent's status changes. The others follow the default order: test, answer, validate, triage, apply, inject, the rest, then reviews with only deferred findings, longest waiting first.",
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
     session,

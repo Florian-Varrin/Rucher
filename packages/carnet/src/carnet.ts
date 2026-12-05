@@ -23,15 +23,22 @@ import {
   getAgentById,
   kindHistory,
   requireAgent,
+  resolveAttachments,
 } from './agents.ts';
+import type { AttachmentInput } from './agent-json.ts';
 import type { Ctx } from './context.ts';
+import { sanitizeNote } from './status/note.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
 import { databasePath } from './paths.ts';
 import { logEvent, type LogEventInput, readEvents } from './events.ts';
 import {
   type DecisionInput,
   decideFindings,
+  deliverSent,
+  type FindingFilter,
   type FindingInput,
+  checkSpawnLink,
+  linkSpawned,
   listFindings,
   replaceFindings,
 } from './findings.ts';
@@ -218,10 +225,21 @@ export class Carnet {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
     require: (session: string, name: string) => requireAgent(this.ctx, session, name),
     byId: (id: number) => getAgentById(this.ctx, id),
+    resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
+      resolveAttachments(this.ctx, session, inputs),
     kindHistory: (id: number) => kindHistory(this.ctx, id),
     start: (session: string, input: StartAgentInput) => {
       const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
+      const spawnedFrom = (input.attachments ?? []).filter(
+        (attachment) => attachment.type === 'findings',
+      );
+      for (const findings of spawnedFrom) {
+        checkSpawnLink(this.ctx, findings.review, findings.n, sanitizeNote(input.name));
+      }
       const agent = startAgent(this.ctx, session, { ...input, sandbox });
+      for (const findings of spawnedFrom) {
+        linkSpawned(this.ctx, findings.review, findings.n, agent.id);
+      }
       if (sandbox) createSandbox(sandbox);
       return agent;
     },
@@ -267,12 +285,17 @@ export class Carnet {
   };
 
   readonly findings = {
-    list: (session: string, agent: string, pendingOnly?: boolean) =>
-      listFindings(this.ctx, session, agent, pendingOnly),
+    list: (session: string, agent: string, filter?: FindingFilter) =>
+      listFindings(this.ctx, session, agent, filter),
     replace: (session: string, agent: string, inputs: readonly FindingInput[]) =>
       replaceFindings(this.ctx, session, agent, inputs),
-    decide: (session: string, agent: string, decisions: readonly DecisionInput[]) =>
-      decideFindings(this.ctx, session, agent, decisions),
+    decide: (
+      session: string,
+      agent: string,
+      decisions: readonly DecisionInput[],
+      override?: boolean,
+    ) => decideFindings(this.ctx, session, agent, decisions, override),
+    deliverSent: (session: string, agent: string) => deliverSent(this.ctx, session, agent),
   };
 
   readonly table = {

@@ -774,3 +774,194 @@ test('an applied target no longer takes findings back', async () => {
     (await call('review_brief', { name: 'hook-check', findings: [1], kind: 'implement' })).text,
   ).toContain('target hook (implement, promoted from plan, test)');
 });
+
+test('a deferred finding keeps the review open; sent ones go out once per round', async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-check',
+    report_path: report('hook-check', '## Verdict\n\nTo redo'),
+    findings: [
+      { severity: 'blocking', text: 'no auth' },
+      { severity: 'to_fix', text: 'leak' },
+      { severity: 'suggestion', text: 'rename' },
+    ],
+  });
+  await call('review_decide', {
+    name: 'hook-check',
+    decisions: [
+      { n: 1, decision: 'fix' },
+      { n: 2, decision: 'deferred' },
+      { n: 3, decision: 'deferred' },
+    ],
+  });
+  expect((await call('agent_report', { name: 'hook-check' })).text).toContain(
+    'Findings: 1 blocking, 1 to fix, 1 suggestion · 1 to route · 2 deferred',
+  );
+  expect(
+    (await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'sent' }] }))
+      .text,
+  ).toBe(
+    ['hook-check: 2 deferred, stays open', 'send to hook:', '1/3 [blocking] — no auth'].join('\n'),
+  );
+  expect(carnet.agents.get(SESSION, 'hook-check')?.status).toBe('review');
+  expect(carnet.events.read(SESSION).some((event) => event.type === 'triaged')).toBe(false);
+  expect((await call('review_findings', { name: 'hook-check' })).text).toBe(
+    [
+      'hook-check: 2 to decide (2 deferred), 0 to route of 3 · target hook',
+      'To decide:',
+      '2/3 [to_fix] — leak · deferred · route: send back',
+      '3/3 [suggestion] — rename · deferred · route: send back',
+      'next: decide',
+    ].join('\n'),
+  );
+  await call('review_decide', {
+    name: 'hook-check',
+    decisions: [
+      { n: 2, decision: 'fix' },
+      { n: 3, decision: 'ignored', reason: 'fine' },
+    ],
+  });
+  expect(
+    (await call('review_decide', { name: 'hook-check', decisions: [{ n: 2, decision: 'sent' }] }))
+      .text,
+  ).toBe(
+    [
+      'hook-check triaged: 2 sent, 0 fixed, 1 ignored, closed',
+      'send to hook:',
+      '2/3 [to_fix] — leak',
+    ].join('\n'),
+  );
+  expect(carnet.events.read(SESSION).filter((event) => event.type === 'triaged')).toHaveLength(1);
+});
+
+test('a decided finding is refused unless overridden', async () => {
+  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main' });
+  await call('agent_done', {
+    name: 'mrv',
+    report_path: report('mrv', '# m'),
+    findings: [
+      { severity: 'to_fix', text: 'x' },
+      { severity: 'to_fix', text: 'y' },
+    ],
+  });
+  await call('review_decide', {
+    name: 'mrv',
+    decisions: [{ n: 1, decision: 'ignored', reason: 'no' }],
+  });
+  expect(
+    (await call('review_decide', { name: 'mrv', decisions: [{ n: 1, decision: 'fix' }] })).text,
+  ).toContain('FINDING_DECIDED');
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        decisions: [{ n: 1, decision: 'fix' }],
+        override: true,
+      })
+    ).text,
+  ).toBe('decided 1 · 1 to decide, 1 to route of 2');
+});
+
+test('a spawned finding records its planned agent and links to it at start', async () => {
+  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main:a..b' });
+  await call('agent_done', {
+    name: 'mrv',
+    report_path: report('mrv', '# m'),
+    findings: [
+      { severity: 'blocking', location: 'guard.ts:21', text: 'text match' },
+      { severity: 'to_fix', location: 'guard.ts:68', text: 'one dir' },
+    ],
+  });
+  await call('review_decide', {
+    name: 'mrv',
+    decisions: [
+      { n: 1, decision: 'fix' },
+      { n: 2, decision: 'fix' },
+    ],
+  });
+  expect(
+    (await call('review_decide', { name: 'mrv', decisions: [{ n: 1, decision: 'spawned' }] })).text,
+  ).toContain('INVALID_DECISION');
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        decisions: [{ n: 1, decision: 'fixed', agent: 'guard-git', kind: 'implement' }],
+      })
+    ).text,
+  ).toContain('INVALID_DECISION');
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        decisions: [
+          { n: 1, decision: 'spawned', agent: 'guard-git', kind: 'implement' },
+          { n: 2, decision: 'fixed' },
+        ],
+      })
+    ).text,
+  ).toBe('mrv triaged: 0 sent, 1 fixed, 1 spawned, 0 ignored, closed');
+  expect((await call('review_findings', { name: 'mrv', all: true })).text).toContain(
+    '1/2 [blocking] guard.ts:21 — text match → spawned implement agent guard-git',
+  );
+  expect(
+    (
+      await call('agent_start', {
+        name: 'guard-dir',
+        task: 'fix',
+        kind: 'implement',
+        attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
+      })
+    ).text,
+  ).toContain('INVALID_ATTACHMENT');
+  expect(carnet.agents.get(SESSION, 'guard-dir')).toBeUndefined();
+  await call('agent_start', {
+    name: 'guard-git',
+    task: 'fix',
+    kind: 'implement',
+    attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
+  });
+  const agent = carnet.agents.require(SESSION, 'guard-git');
+  const review = carnet.agents.require(SESSION, 'mrv');
+  expect(agent.attachments).toEqual([{ type: 'findings', review: review.id, n: [1] }]);
+  expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
+  expect(
+    (
+      await call('agent_start', {
+        name: 'other',
+        task: 'fix',
+        kind: 'implement',
+        attachments: [{ type: 'findings', review: 'guard-git', n: [1] }],
+      })
+    ).text,
+  ).toContain('INVALID_ATTACHMENT');
+});
+
+test("the reviewer's route wins, send back only while the target takes it", async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-check',
+    report_path: report('hook-check', '## Verdict\n\nok'),
+    findings: [
+      { severity: 'to_fix', text: 'leak', route: 'plan' },
+      { severity: 'suggestion', text: 'rename', route: 'send back' },
+    ],
+  });
+  expect((await call('review_findings', { name: 'hook-check' })).text).toContain(
+    '1/2 [to_fix] — leak · route: plan\n2/2 [suggestion] — rename · route: send back',
+  );
+  await call('agent_step', { name: 'hook', step: 'applying' });
+  await call('agent_step', { name: 'hook', step: 'applied' });
+  expect((await call('review_findings', { name: 'hook-check' })).text).toContain(
+    '2/2 [suggestion] — rename · route: in main',
+  );
+  expect(
+    (
+      await call('agent_done', {
+        name: 'hook-check',
+        report_path: report('hook-check', '## Verdict\n\nok'),
+        findings: [{ severity: 'to_fix', text: 'x', route: 'teleport' }],
+      })
+    ).isError,
+  ).toBe(true);
+});

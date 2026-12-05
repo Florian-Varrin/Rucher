@@ -296,13 +296,14 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...block('Commit message', firstLines(section('commit message')?.replace(/```\w*/g, ''), 1)),
     );
   } else {
-    const pending = carnet.findings.list(session, name, true);
+    const pending = carnet.findings.list(session, name, 'open');
     const bySeverity = ['blocking', 'to_fix', 'suggestion']
       .map((severity) => [severity, pending.filter((f) => f.severity === severity).length] as const)
       .filter(([, count]) => count > 0)
       .map(([severity, count]) => `${count} ${severity.replace('_', ' ')}`);
     const toRoute = pending.filter((finding) => finding.decision === 'fix').length;
-    const routing = toRoute > 0 ? ` · ${toRoute} to route` : '';
+    const deferred = pending.filter((finding) => finding.decision === 'deferred').length;
+    const routing = `${toRoute > 0 ? ` · ${toRoute} to route` : ''}${deferred > 0 ? ` · ${deferred} deferred` : ''}`;
     lines.push(
       ...block('Verdict', firstLines(section('verdict'), 1)),
       `Findings: ${bySeverity.length > 0 ? bySeverity.join(', ') + routing : 'none pending'}`,
@@ -409,43 +410,53 @@ export function findingsText(
   carnet: Carnet,
   session: string,
   name: string,
-  pendingOnly: boolean,
+  openOnly: boolean,
 ): string {
   const agent = requireAgent(carnet, session, name);
-  const findings = carnet.findings.list(session, name, pendingOnly);
   const all = carnet.findings.list(session, name);
-  if (!findings.length) return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
-  const toDecide = all.filter((finding) => finding.decision === null).length;
-  const toRoute = all.filter((finding) => finding.decision === 'fix').length;
+  const open = carnet.findings.list(session, name, 'open');
+  if (!(openOnly ? open : all).length) {
+    return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
+  }
+  const toDecide = open.filter((finding) => finding.decision !== 'fix');
+  const toRoute = open.filter((finding) => finding.decision === 'fix');
+  const deferred = toDecide.filter((finding) => finding.decision === 'deferred').length;
   const target = agent.target ? ` · target ${agent.target}` : '';
-  const header = `${name}: ${toDecide} to decide, ${toRoute} to route of ${all.length}${target}`;
+  const later = deferred > 0 ? ` (${deferred} deferred)` : '';
+  const header = `${name}: ${toDecide.length} to decide${later}, ${toRoute.length} to route of ${all.length}${target}`;
   const sendable = canSendBack(carnet, session, agent.target);
   const line = (finding: Finding) => {
-    const after =
-      finding.decision && finding.decision !== 'fix'
-        ? ` → ${finding.decision}${finding.reason ? ` (${finding.reason})` : ''}`
-        : ` · route: ${recommendedRoute(finding.severity, sendable)}`;
+    const after = isOpen(finding)
+      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${recommendedRoute(finding.severity, sendable, finding.route)}`
+      : ` → ${decisionLabel(finding)}`;
     return `${formatFinding(finding)}${after}`;
   };
   const group = (title: string, items: Finding[]) =>
     items.length ? [`${title}:`, ...items.map(line)] : [];
   const lines = [
     header,
-    ...group(
-      'To decide',
-      findings.filter((finding) => finding.decision === null),
-    ),
-    ...group(
-      'To route',
-      findings.filter((finding) => finding.decision === 'fix'),
-    ),
-    ...group(
-      'Decided',
-      findings.filter((finding) => !isOpen(finding)),
-    ),
+    ...group('To decide', toDecide),
+    ...group('To route', toRoute),
+    ...(openOnly
+      ? []
+      : group(
+          'Decided',
+          all.filter((finding) => !isOpen(finding)),
+        )),
   ];
-  if (toDecide + toRoute > 0) lines.push(`next: ${toDecide > 0 ? 'decide' : 'route'}`);
+  if (toDecide.length + toRoute.length > 0) {
+    lines.push(`next: ${toDecide.length > 0 ? 'decide' : 'route'}`);
+  }
   return lines.join('\n');
+}
+
+function decisionLabel(finding: Finding): string {
+  const spawn =
+    finding.decision === 'spawned' && finding.spawnName
+      ? ` ${[finding.spawnKind, 'agent', finding.spawnName].filter(Boolean).join(' ')}`
+      : '';
+  const reason = finding.reason ? ` (${finding.reason})` : '';
+  return `${finding.decision}${spawn}${reason}`;
 }
 
 function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -500,6 +511,7 @@ export function decideText(
   session: string,
   name: string,
   decisions: readonly DecisionInput[],
+  override = false,
 ): string {
   const agent = requireAgent(carnet, session, name);
   if (agent.kind !== 'review') {
@@ -515,22 +527,33 @@ export function decideText(
       `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
     );
   }
-  const findings = carnet.findings.decide(session, name, decisions);
+  const findings = carnet.findings.decide(session, name, decisions, override);
   const toDecide = findings.filter((finding) => finding.decision === null).length;
   const toRoute = findings.filter((finding) => finding.decision === 'fix').length;
   if (toDecide + toRoute > 0) {
     return `decided ${decisions.length} · ${toDecide} to decide, ${toRoute} to route of ${findings.length}`;
   }
-  const count = (decision: string) =>
-    findings.filter((finding) => finding.decision === decision).length;
-  const note = `${count('sent')} sent, ${count('fixed')} fixed, ${count('ignored')} ignored`;
-  carnet.agents.close(session, name, {
-    type: 'triaged',
-    note,
-    link: agent.reportPath ?? undefined,
-  });
-  const lines = [`${name} triaged: ${note}, closed`];
-  const sent = findings.filter((finding) => finding.decision === 'sent');
+  // The end of a round: what was sent goes to the target now, even while deferred findings keep
+  // the review open.
+  const sent = carnet.findings.deliverSent(session, name);
+  const deferred = findings.filter((finding) => finding.decision === 'deferred').length;
+  const lines: string[] = [];
+  if (deferred > 0) {
+    lines.push(`${name}: ${deferred} deferred, stays open`);
+  } else if (agent.status === 'closed') {
+    lines.push(`${name}: corrected, already closed`);
+  } else {
+    const count = (decision: string) =>
+      findings.filter((finding) => finding.decision === decision).length;
+    const spawned = count('spawned');
+    const note = `${count('sent')} sent, ${count('fixed')} fixed, ${spawned > 0 ? `${spawned} spawned, ` : ''}${count('ignored')} ignored`;
+    carnet.agents.close(session, name, {
+      type: 'triaged',
+      note,
+      link: agent.reportPath ?? undefined,
+    });
+    lines.push(`${name} triaged: ${note}, closed`);
+  }
   if (sent.length && agent.target) {
     lines.push(`send to ${agent.target}:`, ...sent.map(formatFinding));
   }

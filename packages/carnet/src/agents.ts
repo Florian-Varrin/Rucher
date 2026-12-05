@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   type Attachment,
+  type AttachmentInput,
   attachments as attachmentsSchema,
   fromJsonColumn,
   type Produced,
@@ -418,6 +419,41 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
   return agentById(ctx, id);
+}
+
+// Agents named in attachments resolve in this session, a closed one included: a review is closed
+// by the triage that spawns agents for its findings.
+export function resolveAttachments(
+  ctx: Ctx,
+  session: string,
+  inputs: readonly AttachmentInput[],
+): Attachment[] {
+  const idOf = (agent: number | string): number =>
+    typeof agent === 'number' ? agent : requireAgentId(ctx, session, agent);
+  return inputs.map((input): Attachment => {
+    switch (input.type) {
+      case 'doc':
+        throw new CarnetError(
+          'INVALID_ATTACHMENT',
+          `A doc attachment (${input.path}) needs references, which this version does not have`,
+        );
+      case 'deliverable':
+      case 'for_main':
+        return { ...input, agent: idOf(input.agent) };
+      case 'findings': {
+        const review = getAgentById(ctx, idOf(input.review));
+        if (review?.kind !== 'review' || review.session !== session) {
+          throw new CarnetError(
+            'INVALID_ATTACHMENT',
+            `Findings come from a review agent of this session, not ${String(input.review)}`,
+          );
+        }
+        return { ...input, review: review.id };
+      }
+      default:
+        return input;
+    }
+  });
 }
 
 function checkSandbox(
