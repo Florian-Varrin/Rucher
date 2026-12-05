@@ -12,6 +12,7 @@ import { memoryMaxCharacters } from '../memory.ts';
 import { memoryHalfLife } from '../notes.ts';
 import { purgeDays } from '../purge.ts';
 import { resumeSummary } from '../resume.ts';
+import { referenceLine } from '../references.ts';
 import type { HookEnv, HookSessionPayload, Session } from '../sessions.ts';
 
 export interface SessionStartResult {
@@ -71,6 +72,18 @@ function startMemory(
   return undefined;
 }
 
+const LISTED_REFERENCES = 10;
+
+function referencesContext(carnet: Carnet, session: string): string | undefined {
+  const references = carnet.references.list(session);
+  if (!references.length) return undefined;
+  const more = references.length > LISTED_REFERENCES ? ', ref_list for the rest' : '';
+  return [
+    `Reference documents of this session (${references.length}${more}), read them when the work needs them:`,
+    ...references.slice(0, LISTED_REFERENCES).map((reference) => `  ${referenceLine(reference)}`),
+  ].join('\n');
+}
+
 export function handleSessionStart(
   carnet: Carnet,
   payload: HookSessionPayload,
@@ -104,6 +117,8 @@ export function handleSessionStart(
   if (source === 'resume') contextParts.push(resumeSummary(carnet, session));
   const memory = startMemory(carnet, session, source, env);
   if (memory) contextParts.push(memory);
+  const references = referencesContext(carnet, session.id);
+  if (references) contextParts.push(references);
   if (source === 'compact' && !launchedVersion) {
     contextParts.push(compactReminder(carnet.workspace, promptEnv));
   } else if (!env.RUCHER_SESSION_ID && !session.promptVersion) {

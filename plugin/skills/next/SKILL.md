@@ -102,6 +102,6 @@ A round ends once nothing is left to decide or route. The result then lists the 
 
 - **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
-- **New agents,** all at once after the last finding was routed: for each, `review_brief(name, findings, kind)` gives its brief; `agent_start` it with `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, and the brief. Choosing Fix with an agent is the human's request to launch it.
+- **New agents,** all at once after the last finding was routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, the mission, and "Read your brief with `agent_brief` first.": the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
 
 A new review of the same target can follow.

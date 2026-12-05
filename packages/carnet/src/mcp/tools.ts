@@ -14,7 +14,6 @@ import {
   answerQuestionsText,
   decideText,
   kindAction,
-  findingsBrief,
   findingsText,
   finishWithItems,
   injectReport,
@@ -22,9 +21,11 @@ import {
   reportSummary,
   openQuestionsText,
   promoteText,
-  reviewContext,
 } from '../kinds.ts';
 import { MAX_ALTERNATIVES } from '../questions.ts';
+import { referenceLine } from '../references.ts';
+import { CarnetError } from '../errors.ts';
+import { renderBrief } from './brief.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
 import { sandboxRemovedSuffix } from '../sandbox.ts';
 import { hostById } from '../hosts/host.ts';
@@ -93,11 +94,17 @@ const agentStart = defineTool({
       .describe('Research only: cold launch (--cold); a review is always cold'),
     model: z.string().min(1).optional().describe('Cold agents only: --model override'),
     backend: z.enum(BACKENDS).optional().describe('Cold agents only: --backend override'),
+    mission: z
+      .string()
+      .optional()
+      .describe(
+        'A few lines: goal, what was settled, what to return. Required when cold; attach, never paste',
+      ),
     attachments: z
       .array(attachmentInput)
       .optional()
       .describe(
-        "After triage, an agent for findings: {type: 'findings', review, n: [..]}, findings spawned for this name",
+        'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}, notes {ids|query}; after triage, findings {review, n: [..]} spawned for this name',
       ),
     session,
   }),
@@ -115,6 +122,12 @@ const agentStart = defineTool({
         profiles: profileLookup(loadProfiles(carnet.env, workspace)),
       },
     });
+    if (cold && !args.mission?.trim()) {
+      throw new CarnetError(
+        'MISSION_REQUIRED',
+        `${args.name} runs cold and does not see the conversation: pass a mission`,
+      );
+    }
     const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
     const agent = carnet.agents.start(sessionId, {
       name: args.name,
@@ -127,10 +140,15 @@ const agentStart = defineTool({
       backend: run.backend,
       model: run.model,
       context: cold ? 'cold' : 'fork',
+      mission: args.mission,
       attachments:
         args.attachments && carnet.agents.resolveAttachments(sessionId, args.attachments),
     });
-    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${model}`;
+    const briefLine =
+      agent.mission || agent.attachments?.length
+        ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
+        : '';
+    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}`;
     if (!workspace) {
       return {
         text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
@@ -372,16 +390,6 @@ const agentPromote = defineTool({
   }),
 });
 
-const reviewContextTool = defineTool({
-  name: 'review_context',
-  description: 'Main only, before a review: what the reviewer needs about its target.',
-  schema: z.object({
-    target: z.string().min(1).describe('Implement agent name, or main[:<range>]'),
-    session,
-  }),
-  run: (carnet, sessionId, args) => ({ text: reviewContext(carnet, sessionId, args.target) }),
-});
-
 const reviewFindings = defineTool({
   name: 'review_findings',
   description:
@@ -428,19 +436,28 @@ const reviewDecide = defineTool({
   }),
 });
 
-const reviewBrief = defineTool({
-  name: 'review_brief',
+const agentBrief = defineTool({
+  name: 'agent_brief',
   description:
-    'Main only, after triage. Brief for an agent started from findings; put it in its prompt after the contract.',
+    'Your brief, read first when your prompt says so: mission, documents to open, what the main attached.',
+  schema: z.object({ name: agentName, session }),
+  run: (carnet, sessionId, args) => ({ text: renderBrief(carnet.brief(sessionId, args.name)) }),
+});
+
+const refList = defineTool({
+  name: 'ref_list',
+  description:
+    'Reference documents of the session, or also of one agent: title, path, size. Read them by path.',
   schema: z.object({
-    name: agentName.describe('The review agent'),
-    findings: z.array(z.number().int().min(1)).min(1).describe('Finding numbers of this agent'),
-    kind: z.enum(SPAWN_KINDS).describe('Kind of the agent started for them'),
+    name: agentName.optional().describe('An agent: also its own documents'),
     session,
   }),
-  run: (carnet, sessionId, args) => ({
-    text: findingsBrief(carnet, sessionId, args.name, args.findings, args.kind),
-  }),
+  run: (carnet, sessionId, args) => {
+    const references = carnet.references.list(sessionId, { agent: args.name });
+    return {
+      text: references.length ? references.map(referenceLine).join('\n') : 'No reference documents',
+    };
+  },
 });
 
 const queueReorder = defineTool({
@@ -730,10 +747,10 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentInject,
   agentReport,
   agentPromote,
-  reviewContextTool,
   reviewFindings,
   reviewDecide,
-  reviewBrief,
+  agentBrief,
+  refList,
   queueReorder,
   tableSet,
   tableClear,

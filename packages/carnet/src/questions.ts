@@ -44,7 +44,10 @@ export function listQuestions(
   openOnly = false,
 ): Question[] {
   const id = agentIdOf(ctx, session, agent);
-  if (id === undefined) return [];
+  return id === undefined ? [] : questionsOf(ctx, id, openOnly);
+}
+
+export function questionsOf(ctx: Ctx, id: number, openOnly = false): Question[] {
   const rows = ctx.db
     .prepare('SELECT * FROM agent_questions WHERE agent_id = ? ORDER BY n')
     .all(id) as unknown as QuestionRow[];

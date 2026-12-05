@@ -1,3 +1,4 @@
+import { mergeReferences } from './references.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
@@ -51,6 +52,7 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     ctx.db
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
+    mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
     );

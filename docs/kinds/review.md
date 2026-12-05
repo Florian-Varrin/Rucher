@@ -15,9 +15,8 @@ Reviews a diff and reports on the code: bugs, gaps against the task or the plan,
 `/rucher:start:review <agent | main[:<range>]> [--model <model>]`
 
 1. The target is an implement agent that has finished, neither running nor closed, whose worktree holds the diff; or `main` for the main repo's uncommitted changes; or `main:<range>` for a range of commits. Prefer an implement agent before it is applied: its fixes then stay with the agent that wrote the code.
-2. `review_context(target)` gathers the task, the plan and its answers, the report, the worktree and the base commit.
-3. Pick the name `<target>-check` (`main-check` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review` and `target`, plus `model` only when the human gave `--model`.
-4. In a later message, launch this plugin's `review` agent with the agent name as `description`, the Agent tool `model` set to the model named on the `Model:` line `agent_start` returned, when there is one, and a prompt that starts with ``You are agent `<name>`.``, followed by the `review_context` text, the contract below and the report path `<scratchpad>/<name>.md`. It does not see the conversation: the context is all it knows.
+2. Pick the name `<target>-check` (`main-check` for main) and call `agent_start` with the name, the task `review <target>`, `kind: review`, `target`, and a `mission`: a few lines on what to judge it against that the discussion settled. Add `attachments` for documents it needs (`{type: 'doc', path}`), and `model` only when the human gave `--model`. Carnet gives the reviewer its target itself: task, plan and answers, report, worktree and base commit.
+3. In a later message, launch this plugin's `review` agent with the agent name as `description`, the Agent tool `model` set to the model named on the `Model:` line `agent_start` returned, when there is one, and a prompt that starts with ``You are agent `<name>`.``, followed by the mission, the contract below and the report path `<scratchpad>/<name>.md`. It does not see the conversation: it reads its brief with `agent_brief`.
 
 Never launch a review on your own after an implement agent finishes: only the human does.
 
@@ -70,6 +69,6 @@ A round ends once nothing is left to decide or route. The result then lists the 
 
 - **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
-- **New agents,** all at once after the last finding was routed: for each, `review_brief(name, findings, kind)` gives its brief; `agent_start` it with `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, and the brief. Choosing Fix with an agent is the human's request to launch it.
+- **New agents,** all at once after the last finding was routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with ``You are agent `<name>`.``, its kind's contract from its start command, the mission, and "Read your brief with `agent_brief` first.": the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
 
 A new review of the same target can follow.

@@ -37,6 +37,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **Questions and findings are numbered at storage**, findings blocking first, so the numbers the human answers match the display.
 - **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later records `deferred`: the review stays open, and its sent findings are delivered at the end of each round (`delivered_at`), not only at the close.
 - **A finding routed to a new agent is `spawned`** with the planned name and kind; the agent started with a `findings` attachment is linked to it (`spawned_agent`). `fixed` means fixed in main.
+- **A cold agent's brief is a mission plus attachments by reference, read by the agent itself** (`agent_brief`), never pasted by the main: the main's tokens are paid once for a few lines, not twice for a whole context (`docs/references.md`). `review_brief` and `review_context` were removed for it.
+- **Attachments store agent ids, never names**, so a later agent with the same name never changes a brief. A review's target is not an attachment: the brief reads `agents.target`.
+- **Reference documents are stored by path and read live, never inlined in a brief**: title, path and size only; the agent opens what it needs. An agent's own documents are scope `agent` rows its `ref` attachments point to, the one link, like `spawned_agent` for findings.
 - **The reviewer may propose a route** per finding; it is the recommended one, `send back` only while the target takes it.
 - **Every `agents.status` write goes through `statusChangeSql` or the shared close clause** (`packages/carnet/src/agents.ts`): a bulk close that set only `status` once let a pending status reopen the agent.
 - **MCP tool results are text only**: Claude Code shows the model `structuredContent` instead of text when both are present.

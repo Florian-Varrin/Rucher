@@ -163,6 +163,9 @@ ${actions}
 `;
 }
 
+const COLD_BRIEF =
+  'You do not see the conversation. Your first call is `agent_brief` with your name: your mission, the documents to read (open them from their path when the work needs them), and what the main attached.';
+
 export function renderColdAgent(doc: KindDoc): string {
   const description = COLD_DESCRIPTIONS[doc.kind];
   if (!description) throw new Error(`${doc.kind} has no cold agent`);
@@ -173,6 +176,8 @@ export function renderColdAgent(doc: KindDoc): string {
     disallowedTools: 'Edit, NotebookEdit',
   })}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
+
+${COLD_BRIEF}
 
 ${doc.contract}
 `;

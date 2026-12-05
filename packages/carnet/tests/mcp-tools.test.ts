@@ -214,35 +214,58 @@ test('agent_start records the kind, refused when omitted, and a review target', 
   await call('agent_start', { name: 'plain', task: 't', kind: 'plan' });
   await call('agent_start', { name: 'built', task: 't', kind: 'implement' });
   carnet.agents.update(SESSION, 'built', { status: 'apply' });
-  await call('agent_start', { name: 'audit', task: 't', kind: 'review', target: 'built' });
+  await call('agent_start', {
+    name: 'audit',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'built',
+  });
   expect(carnet.agents.get(SESSION, 'look')?.kind).toBe('research');
   expect(carnet.agents.get(SESSION, 'plain')?.kind).toBe('plan');
   expect(carnet.agents.get(SESSION, 'audit')?.target).toBe('built');
   expect(
-    (await call('agent_start', { name: 'r3', task: 't', kind: 'review', target: 'look' })).text,
+    (
+      await call('agent_start', {
+        name: 'r3',
+        task: 't',
+        kind: 'review',
+        mission: 'Check it',
+        target: 'look',
+      })
+    ).text,
   ).toContain('INVALID_TARGET');
   expect((await call('agent_start', { name: 'odd', task: 't', kind: 'other' })).isError).toBe(true);
-  expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
+  expect(
+    (await call('agent_start', { name: 'r2', task: 't', kind: 'review', mission: 'Check it' }))
+      .isError,
+  ).toBe(true);
 });
 
 test('agent_start gives a cold agent its model from the config, a fork none, and refuses what cannot run', async () => {
   const lastLine = async (args: Record<string, unknown>) =>
     (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-1);
-  expect(await lastLine({ name: 'web-docs', kind: 'research', cold: true })).toBe(
-    'Model: sonnet (default)',
-  );
+  expect(
+    await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
+  ).toBe('Model: sonnet (default)');
   expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain('Report destination');
   const path = globalConfigPath(carnet.env);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify({ run: { review: 'claude/opus' } }));
   carnet.agents.start(SESSION, { name: 'made', task: 't', kind: 'implement' });
   carnet.agents.update(SESSION, 'made', { status: 'apply' });
-  expect(await lastLine({ name: 'made-check', kind: 'review', target: 'made' })).toBe(
-    'Model: opus (global · key)',
-  );
-  expect(await lastLine({ name: 'web-api', kind: 'research', cold: true, model: 'haiku' })).toBe(
-    'Model: haiku (session · key)',
-  );
+  expect(
+    await lastLine({ name: 'made-check', kind: 'review', mission: 'Check it', target: 'made' }),
+  ).toBe('Model: opus (global · key)');
+  expect(
+    await lastLine({
+      name: 'web-api',
+      kind: 'research',
+      cold: true,
+      mission: 'Check it',
+      model: 'haiku',
+    }),
+  ).toBe('Model: haiku (session · key)');
   const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
   expect(fork.text).toContain("A fork keeps the main's backend and model");
   expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();
@@ -359,4 +382,34 @@ test('agent_start and agent_list show a sandbox, agent_drop says it is removed',
     'sandboxed closed, sandbox removed',
   );
   expect(existsSync(path)).toBe(false);
+});
+
+test('agent_start stores a mission and doc attachments that ref_list and agent_brief give back', async () => {
+  const folder = tempDirectory();
+  const spec = join(folder, 'spec.md');
+  writeFileSync(spec, '# Shard spec\n');
+  const started = await call('agent_start', {
+    name: 'shard',
+    task: 'shard the cache',
+    kind: 'research',
+    cold: true,
+    mission: 'Compare two sharding options.',
+    attachments: [{ type: 'doc', path: spec }],
+  });
+  expect(started.text).toContain('Brief: 1 attachments, the agent reads it with agent_brief');
+  expect((await call('ref_list', {})).text).toBe('No reference documents');
+  expect((await call('ref_list', { name: 'shard' })).text).toContain(`Shard spec · ${spec} · 13 B`);
+  const brief = (await call('agent_brief', { name: 'shard' })).text;
+  expect(brief).toContain('Compare two sharding options.');
+  expect(brief).toContain(`## Documents to read\n\n- Shard spec: ${spec} · 13 B`);
+  expect(
+    (
+      await call('agent_start', {
+        name: 'other',
+        task: 't',
+        kind: 'plan',
+        attachments: [{ type: 'doc', path: join(folder, 'none.md') }],
+      })
+    ).text,
+  ).toContain('INVALID_REFERENCE');
 });

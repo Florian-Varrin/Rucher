@@ -217,6 +217,14 @@ export const completionConfig = {
         drop: { args: { id: notes }, options: { 'replaced-by': notes, ...workspace } },
       },
     },
+    ref: {
+      options: workspace,
+      subCommands: {
+        list: { options: { agent: agents, session: sessions, ...workspace } },
+        add: { options: { agent: agents, session: sessions, ...workspace } },
+        remove: { options: { session: sessions, ...workspace } },
+      },
+    },
     ws: {
       options: workspace,
       subCommands: {
@@ -257,6 +265,8 @@ export const uncompletedArguments = [
   'fork name',
   'notes add text',
   'notes drop --reason',
+  'ref add paths',
+  'ref remove ref',
   'sessions rename name',
   'sessions promote name',
   'sessions clean --older-than',

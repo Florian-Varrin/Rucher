@@ -594,6 +594,22 @@ UPDATE sessions SET backend = 'claude' WHERE host = 'claude-code';
   `${SEARCH_TABLES}
 ${SEARCH_TRIGGERS}
 ${SEARCH_BACKFILL}`,
+  // `references` is an SQL keyword. An agent's own documents are scope 'agent' rows that its
+  // attachments point to; session documents go into every brief of the session.
+  `
+CREATE TABLE reference_docs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL CHECK (scope IN ('session', 'agent')),
+  path TEXT NOT NULL,
+  title TEXT,
+  added_at TEXT NOT NULL,
+  removed_at TEXT
+);
+CREATE UNIQUE INDEX reference_docs_session_path ON reference_docs(session, path)
+  WHERE scope = 'session' AND removed_at IS NULL;
+CREATE INDEX reference_docs_session ON reference_docs(session);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

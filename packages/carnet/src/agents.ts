@@ -14,6 +14,8 @@ import {
 } from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
+import { getNote } from './notes.ts';
+import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -433,10 +435,24 @@ export function resolveAttachments(
   return inputs.map((input): Attachment => {
     switch (input.type) {
       case 'doc':
-        throw new CarnetError(
-          'INVALID_ATTACHMENT',
-          `A doc attachment (${input.path}) needs references, which this version does not have`,
-        );
+        return {
+          type: 'ref',
+          id: addReference(ctx, session, { path: input.path, scope: 'agent' }).id,
+        };
+      case 'ref': {
+        const reference = getReference(ctx, input.id);
+        if (reference?.session !== session || reference.removedAt) {
+          throw new CarnetError('INVALID_ATTACHMENT', `No reference ${input.id} in this session`);
+        }
+        return input;
+      }
+      case 'notes': {
+        const unknown = (input.ids ?? []).filter((id) => !getNote(ctx, id));
+        if (unknown.length) {
+          throw new CarnetError('INVALID_ATTACHMENT', `No note ${unknown.join(', ')}`);
+        }
+        return input;
+      }
       case 'deliverable':
       case 'for_main':
         return { ...input, agent: idOf(input.agent) };
@@ -450,10 +466,23 @@ export function resolveAttachments(
         }
         return { ...input, review: review.id };
       }
-      default:
-        return input;
     }
   });
+}
+
+// Adds to what an open agent starts from, skipping what it already has.
+export function addAttachments(ctx: Ctx, id: number, added: readonly Attachment[]): Agent {
+  const agent = agentById(ctx, id);
+  const current = agent.attachments ?? [];
+  const known = new Set(current.map((attachment) => JSON.stringify(attachment)));
+  const next = [
+    ...current,
+    ...added.filter((attachment) => !known.has(JSON.stringify(attachment))),
+  ];
+  ctx.db
+    .prepare('UPDATE agents SET attachments = ? WHERE id = ?')
+    .run(toJsonColumn(attachmentsSchema, next, 'attachments'), id);
+  return agentById(ctx, id);
 }
 
 function checkSandbox(

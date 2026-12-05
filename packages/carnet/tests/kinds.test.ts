@@ -216,7 +216,13 @@ test('promote requires a kind and refuses moves outside the chain', async () => 
   expect(
     (await call('agent_promote', { name: 'look', kind: 'plan', worktree: '/wt' })).text,
   ).toContain('INVALID_KIND');
-  await call('agent_start', { name: 'audit', task: 't', kind: 'review', target: 'main' });
+  await call('agent_start', {
+    name: 'audit',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main',
+  });
   expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
     'INVALID_KIND',
   );
@@ -287,13 +293,27 @@ async function implementWithReview(): Promise<void> {
   await call('agent_answer', { name: 'hook', answers: [{ n: 1, answer: '5 times' }] });
   await call('agent_promote', { name: 'hook', kind: 'implement', worktree: '/wt/hook' });
   await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\nroute.ts') });
-  await call('agent_start', { name: 'hook-check', task: 'review', kind: 'review', target: 'hook' });
+  await call('agent_start', {
+    name: 'hook-check',
+    task: 'review',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'hook',
+  });
 }
 
-test('review_context gathers the target for a cold reviewer', async () => {
+test('the brief of a cold reviewer gives its mission and its target', async () => {
   await implementWithReview();
-  expect((await call('review_context', { target: 'hook' })).text).toBe(
+  expect((await call('agent_brief', { name: 'hook-check' })).text).toBe(
     [
+      '# Brief of hook-check (review)',
+      '',
+      '## Mission',
+      '',
+      'Check it',
+      '',
+      '## Target hook',
+      '',
       'target hook (implement, promoted from plan, apply)',
       'task: Add webhook',
       `report: ${destination('hook')}`,
@@ -304,25 +324,55 @@ test('review_context gathers the target for a cold reviewer', async () => {
       '  1. Retry? → 5 times',
     ].join('\n'),
   );
-  expect((await call('review_context', { target: 'main:HEAD~2..' })).text).toBe(
+  await call('agent_start', {
+    name: 'range-check',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main:HEAD~2..',
+  });
+  expect((await call('agent_brief', { name: 'range-check' })).text).toContain(
     'target main, commits HEAD~2..',
   );
-  expect((await call('review_context', { target: 'main' })).text).toBe(
-    'target main, the uncommitted changes of the main repo',
-  );
+  expect(
+    (await call('agent_start', { name: 'bare', task: 't', kind: 'review', target: 'main' })).text,
+  ).toContain('MISSION_REQUIRED');
 });
 
 test('a review target must be a finished implement agent or main', async () => {
   await call('agent_start', { name: 'busy', task: 't', kind: 'implement' });
   expect(
-    (await call('agent_start', { name: 'r', task: 't', kind: 'review', target: 'busy' })).text,
+    (
+      await call('agent_start', {
+        name: 'r',
+        task: 't',
+        kind: 'review',
+        mission: 'Check it',
+        target: 'busy',
+      })
+    ).text,
   ).toContain('still running');
   expect(
-    (await call('agent_start', { name: 'r', task: 't', kind: 'review', target: 'nobody' })).text,
+    (
+      await call('agent_start', {
+        name: 'r',
+        task: 't',
+        kind: 'review',
+        mission: 'Check it',
+        target: 'nobody',
+      })
+    ).text,
   ).toContain('INVALID_TARGET');
   expect(
-    (await call('agent_start', { name: 'r', task: 't', kind: 'review', target: 'main:a..b' }))
-      .isError,
+    (
+      await call('agent_start', {
+        name: 'r',
+        task: 't',
+        kind: 'review',
+        mission: 'Check it',
+        target: 'main:a..b',
+      })
+    ).isError,
   ).toBe(false);
 });
 
@@ -432,7 +482,13 @@ test('findings belong to review agents, and a review of main cannot send finding
       })
     ).text,
   ).toContain('INVALID_KIND');
-  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main' });
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main',
+  });
   await call('agent_done', {
     name: 'mrv',
     report_path: report('mrv', '# m'),
@@ -447,7 +503,13 @@ test('findings belong to review agents, and a review of main cannot send finding
 });
 
 test('a finding chosen for a fix can still be ignored when routed, with its reason', async () => {
-  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main' });
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main',
+  });
   await call('agent_done', {
     name: 'mrv',
     report_path: report('mrv', '# m'),
@@ -587,7 +649,13 @@ test('agent_report keeps an implement short and counts a review by severity', as
     `report: ${destination('hook')}`,
   ]);
 
-  await call('agent_start', { name: 'hook-check', task: 't', kind: 'review', target: 'hook' });
+  await call('agent_start', {
+    name: 'hook-check',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'hook',
+  });
   await call('agent_done', {
     name: 'hook-check',
     report_path: report('hook-check', '## Verdict\n\nNeeds rework\n\n## Not verified\n\nCI.'),
@@ -704,7 +772,13 @@ test('reportDocument gives any other kind its whole report', async () => {
 });
 
 test('once the work is applied, findings are routed to the main agent or a new agent', async () => {
-  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main:a..b' });
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main:a..b',
+  });
   await call('agent_done', {
     name: 'mrv',
     report_path: report('mrv', '# m'),
@@ -731,30 +805,6 @@ test('once the work is applied, findings are routed to the main agent or a new a
   expect((await call('review_findings', { name: 'mrv', all: true })).text).toContain(
     '1/3 [blocking] guard.ts:21 — text match (fix: parse) → fixed (implement agent guard-fix)',
   );
-  expect(
-    (await call('review_brief', { name: 'mrv', findings: [1, 2], kind: 'implement' })).text,
-  ).toBe(
-    [
-      `From review mrv of main:a..b (report: ${destination('mrv')}).`,
-      'target main, commits a..b',
-      'Findings to fix:',
-      '1. [blocking] guard.ts:21 — text match',
-      '   Proposed fix: parse',
-      '2. [to_fix] guard.ts:68 — one dir',
-    ].join('\n'),
-  );
-  expect((await call('review_brief', { name: 'mrv', findings: [2], kind: 'plan' })).text).toContain(
-    'Findings to plan the fix of:',
-  );
-  expect(
-    (await call('review_brief', { name: 'mrv', findings: [3], kind: 'research' })).text,
-  ).toContain('Findings to confirm the cause of:');
-  expect((await call('review_brief', { name: 'mrv', findings: [9], kind: 'plan' })).text).toContain(
-    'FINDING_NOT_FOUND',
-  );
-  expect((await call('review_brief', { name: 'mrv', findings: [1], kind: 'review' })).isError).toBe(
-    true,
-  );
   expect(carnet.events.read(SESSION).some((event) => event.type === 'triaged')).toBe(false);
 });
 
@@ -770,9 +820,9 @@ test('an applied target no longer takes findings back', async () => {
   expect((await call('review_findings', { name: 'hook-check' })).text).toContain(
     '1/1 [to_fix] — leak · route: implement',
   );
-  expect(
-    (await call('review_brief', { name: 'hook-check', findings: [1], kind: 'implement' })).text,
-  ).toContain('target hook (implement, promoted from plan, test)');
+  expect((await call('agent_brief', { name: 'hook-check' })).text).toContain(
+    'target hook (implement, promoted from plan, test)',
+  );
 });
 
 test('a deferred finding keeps the review open; sent ones go out once per round', async () => {
@@ -835,7 +885,13 @@ test('a deferred finding keeps the review open; sent ones go out once per round'
 });
 
 test('a decided finding is refused unless overridden', async () => {
-  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main' });
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main',
+  });
   await call('agent_done', {
     name: 'mrv',
     report_path: report('mrv', '# m'),
@@ -863,7 +919,13 @@ test('a decided finding is refused unless overridden', async () => {
 });
 
 test('a spawned finding records its planned agent and links to it at start', async () => {
-  await call('agent_start', { name: 'mrv', task: 't', kind: 'review', target: 'main:a..b' });
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main:a..b',
+  });
   await call('agent_done', {
     name: 'mrv',
     report_path: report('mrv', '# m'),
@@ -925,6 +987,23 @@ test('a spawned finding records its planned agent and links to it at start', asy
   const review = carnet.agents.require(SESSION, 'mrv');
   expect(agent.attachments).toEqual([{ type: 'findings', review: review.id, n: [1] }]);
   expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
+  expect((await call('agent_brief', { name: 'guard-git' })).text).toBe(
+    [
+      '# Brief of guard-git (implement)',
+      '',
+      '## Mission',
+      '',
+      'fix',
+      '',
+      '## Findings 1 of mrv',
+      `file: ${destination('mrv')}`,
+      '',
+      'From review mrv of main:a..b.',
+      'target main, commits a..b',
+      'Findings:',
+      '1. [blocking] guard.ts:21 — text match',
+    ].join('\n'),
+  );
   expect(
     (
       await call('agent_start', {

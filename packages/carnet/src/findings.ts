@@ -124,7 +124,7 @@ function toFinding(row: FindingRow, total: number): Finding {
   };
 }
 
-function findingsOf(ctx: Ctx, id: number): Finding[] {
+export function findingsOf(ctx: Ctx, id: number): Finding[] {
   const rows = ctx.db
     .prepare(`SELECT ${FINDING_COLUMNS} FROM review_findings WHERE agent_id = ? ORDER BY n`)
     .all(id) as unknown as FindingRow[];

@@ -137,6 +137,18 @@ export function repoMemory(
   return renderMemory({ title: `Rucher memory, repo ${repo}`, notes }, options.maxCharacters);
 }
 
+// What a session start would give, without recording the repos: a cold agent sees no SessionStart.
+export function briefNotes(
+  ctx: Ctx,
+  session: { id: string; repo: string | null },
+  halfLifeDays = DEFAULT_HALF_LIFE_DAYS,
+): WeightedNote[] {
+  const repos = [
+    ...new Set([...(session.repo ? [session.repo] : []), ...injectedRepos(ctx, session.id)]),
+  ];
+  return notesFor(ctx, repos, true, halfLifeDays);
+}
+
 export function copyInjectedRepos(ctx: Ctx, from: string, into: string): void {
   for (const repo of injectedRepos(ctx, from)) recordRepo(ctx, into, repo);
 }

@@ -82,13 +82,7 @@ export {
 export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';
-export {
-  findingsBrief,
-  locateAgent,
-  nextAgent,
-  type ReportDocument,
-  reportDocument,
-} from './kinds.ts';
+export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
 export {
   type AgentEventType,
   type CarnetEvent,
@@ -223,6 +217,22 @@ export {
   memoryMaxCharacters,
   renderMemory,
 } from './memory.ts';
+export {
+  type Brief,
+  type BriefOptions,
+  type BriefPart,
+  type BriefPartType,
+  buildBrief,
+  planAsAnswered,
+} from './brief.ts';
+export {
+  formatBytes,
+  type ListReferencesOptions,
+  type Reference,
+  referenceLine,
+  REFERENCE_SCOPES,
+  type ReferenceScope,
+} from './references.ts';
 export { claudeCodeHooks } from './hosts/claude-code-hooks.ts';
 export { claudeCodeLaunch } from './hosts/claude-code-launch.ts';
 export {

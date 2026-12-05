@@ -14,6 +14,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 | Workspaces (definition + run directory)                                                      | `packages/carnet/src/workspace`                                     | `docs/workspaces.md`, `docs/reference/files-and-env.md` |
 | Sessions                                                                                     | `packages/carnet/src/sessions.ts`                                   | `docs/sessions.md`                                      |
 | Memory (workspace notes)                                                                     | `packages/carnet/src/notes.ts`, `memory.ts`                         | `docs/memory.md`                                        |
+| Briefs and reference documents                                                               | `packages/carnet/src/brief.ts`, `references.ts`                     | `docs/references.md`                                    |
 | Status pane and status line                                                                  | `packages/carnet/src/status`, `packages/cli/src/commands/status.ts` | `docs/status-pane.md`                                   |
 
 ## Vocabulary

@@ -24,7 +24,12 @@ import {
   kindHistory,
   requireAgent,
   resolveAttachments,
+  addAttachments,
 } from './agents.ts';
+import { type Brief, buildBrief } from './brief.ts';
+import { addReference, listReferences, removeReference } from './references.ts';
+import { memoryHalfLife } from './notes.ts';
+import { CarnetError } from './errors.ts';
 import type { AttachmentInput } from './agent-json.ts';
 import type { Ctx } from './context.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -56,6 +61,7 @@ import {
   resolveWorkspace,
 } from './workspace/locate.ts';
 import {
+  memoryMaxCharacters,
   copyInjectedRepos,
   type MemoryOptions,
   repoMemory,
@@ -348,6 +354,67 @@ export class Carnet {
       repoMemory(this.ctx, session, repo, options),
     copyRepos: (from: string, into: string) => copyInjectedRepos(this.ctx, from, into),
   };
+
+  readonly references = {
+    // With an agent, the document goes into that open agent's brief only.
+    add: (
+      session: string,
+      path: string,
+      options: { agent?: string | undefined; cwd?: string | undefined } = {},
+    ) => {
+      const agent = options.agent ? requireAgent(this.ctx, session, options.agent) : undefined;
+      if (agent?.status === 'closed') {
+        throw new CarnetError('INVALID_ATTACHMENT', `${agent.name} is closed`);
+      }
+      const reference = addReference(this.ctx, session, {
+        path,
+        scope: agent ? 'agent' : 'session',
+        cwd: options.cwd,
+      });
+      if (agent) addAttachments(this.ctx, agent.id, [{ type: 'ref', id: reference.id }]);
+      return reference;
+    },
+    list: (
+      session: string,
+      options: { agent?: string | undefined; all?: boolean | undefined } = {},
+    ) => {
+      const agent = options.agent ? requireAgent(this.ctx, session, options.agent) : undefined;
+      const ids = (agent?.attachments ?? []).flatMap((attachment) =>
+        attachment.type === 'ref' ? [attachment.id] : [],
+      );
+      return listReferences(this.ctx, session, { ids, all: options.all });
+    },
+    remove: (session: string, idOrPath: string) => removeReference(this.ctx, session, idOrPath),
+  };
+
+  // The first read of a brief is logged once, with what it held.
+  brief(session: string, name: string): Brief {
+    const agent = requireAgent(this.ctx, session, name);
+    const brief = buildBrief(this.ctx, agent.id, {
+      maxCharacters: memoryMaxCharacters(this.env.RUCHER_MEMORY_MAX_CHARACTERS),
+      halfLifeDays: memoryHalfLife(this.env.RUCHER_MEMORY_HALF_LIFE_DAYS),
+    });
+    const logged = this.ctx.db
+      .prepare("SELECT 1 FROM events WHERE agent_id = ? AND type = 'briefed'")
+      .get(agent.id);
+    if (!logged) {
+      logEvent(this.ctx, session, {
+        type: 'briefed',
+        agent: agent.name,
+        agentId: agent.id,
+        note: `${brief.parts.length} part${brief.parts.length === 1 ? '' : 's'}`,
+        payload: {
+          parts: brief.parts.map((part) => ({
+            type: part.type,
+            chars: part.text?.length ?? 0,
+            bytes: part.bytes ?? null,
+            missing: part.missing ?? false,
+          })),
+        },
+      });
+    }
+    return brief;
+  }
 
   readonly search = {
     index: (session: string, options: IndexOptions = {}) =>

@@ -17,6 +17,7 @@ test('migrates an in-memory database to the latest version', () => {
     'note_citations',
     'note_repos',
     'notes',
+    'reference_docs',
     'review_findings',
     'search_docs',
     'search_index',

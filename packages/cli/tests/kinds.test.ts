@@ -69,7 +69,8 @@ test('every kind has a start command, and next covers every next action', () => 
   expect(report).toContain('**Accept all recommended (Recommended);**');
   expect(report).toContain('**Discuss:**');
   expect(report).toContain('**Later:**');
-  expect(report).toContain('`review_brief(name, findings, kind)`');
+  expect(report).toContain("attachments: [{type: 'findings', review: <review name>, n: [..]}]");
+  expect(report).not.toContain('review_brief');
 });
 
 test('start commands ask for a task name without a kind word, and a review is named <target>-check', () => {

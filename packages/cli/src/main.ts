@@ -51,6 +51,7 @@ import {
   startLaunch,
 } from './commands/launch.ts';
 import { pickSession } from './commands/picker.ts';
+import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
 import { runMcp } from './commands/mcp.ts';
 import {
@@ -593,6 +594,66 @@ const notesCommand = defineCommand({
     add: notesAddCommand,
     drop: notesDropCommand,
   },
+});
+
+const refAddCommand = defineCommand({
+  meta: { name: 'add', description: 'Attach markdown documents to the session, or to one agent' },
+  args: {
+    paths: { type: 'positional', description: 'Markdown files', required: true },
+    agent: { type: 'string', description: 'An open agent: only its brief gets the documents' },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) =>
+      refAdd(carnet, io, args._, { session: args.session, agent: args.agent }),
+    );
+  },
+});
+
+const refListCommand = defineCommand({
+  meta: { name: 'list', description: 'Reference documents of the session: title, path, size' },
+  args: {
+    agent: { type: 'string', description: 'Also the documents of this agent' },
+    all: { type: 'boolean', default: false, description: 'Include removed documents' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    withCarnet(io, args.ws, (carnet) =>
+      refList(carnet, io, { session: args.session, agent: args.agent, all: args.all }),
+    );
+  },
+});
+
+const refRemoveCommand = defineCommand({
+  meta: { name: 'remove', description: 'Detach a reference document, by number or path' },
+  args: {
+    ref: { type: 'positional', description: 'Reference number or path', required: true },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => refRemove(carnet, io, args.ref, { session: args.session }));
+  },
+});
+
+const refCommand = defineCommand({
+  meta: {
+    name: 'ref',
+    description: 'Reference documents (specs, tickets) agents read by path, never copied',
+  },
+  args: { ...workspaceArgument },
+  setup: forwardWorkspace,
+  default: 'list',
+  subCommands: { list: refListCommand, add: refAddCommand, remove: refRemoveCommand },
 });
 
 async function launch(
@@ -1243,6 +1304,7 @@ export const main = defineCommand({
     fork: forkCommand,
     sessions: sessionsCommand,
     notes: notesCommand,
+    ref: refCommand,
     ws: wsCommand,
     config: configCommand,
     profiles: profilesCommand,
