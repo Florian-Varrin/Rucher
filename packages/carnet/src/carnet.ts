@@ -20,6 +20,9 @@ import {
   type StartAgentInput,
   updateAgent,
   type UpdateAgentInput,
+  getAgentById,
+  kindHistory,
+  requireAgent,
 } from './agents.ts';
 import type { Ctx } from './context.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
@@ -198,7 +201,7 @@ export class Carnet {
   private releaseSandbox(agent: Agent): ClosedAgent {
     if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
-    clearSandbox(this.ctx, agent.session, agent.name);
+    clearSandbox(this.ctx, agent.id);
     return { ...agent, sandbox: null, sandboxRemoved };
   }
 
@@ -206,13 +209,16 @@ export class Carnet {
     let removed = 0;
     for (const row of closedSandboxes(this.ctx, session)) {
       if (removeSandbox(this.workspace, row.sandbox)) removed += 1;
-      clearSandbox(this.ctx, row.session, row.name);
+      clearSandbox(this.ctx, row.id);
     }
     return removed;
   }
 
   readonly agents = {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
+    require: (session: string, name: string) => requireAgent(this.ctx, session, name),
+    byId: (id: number) => getAgentById(this.ctx, id),
+    kindHistory: (id: number) => kindHistory(this.ctx, id),
     start: (session: string, input: StartAgentInput) => {
       const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
       const agent = startAgent(this.ctx, session, { ...input, sandbox });
@@ -225,7 +231,7 @@ export class Carnet {
       finishAgent(this.ctx, session, name, input),
     drop: (session: string, name: string, reason?: string) =>
       this.releaseSandbox(dropAgent(this.ctx, session, name, reason)),
-    close: (session: string, name: string, event: Omit<LogEventInput, 'agent'>) =>
+    close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
     promote: (session: string, name: string, input: PromoteAgentInput) => {
       const agent = promoteAgent(this.ctx, session, name, input);

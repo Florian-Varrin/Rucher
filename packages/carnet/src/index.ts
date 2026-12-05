@@ -1,6 +1,8 @@
 export type {
   Agent,
+  AgentContext,
   AgentKind,
+  KindStep,
   FinishAgentInput,
   ListAgentsOptions,
   StartAgentInput,
@@ -8,6 +10,7 @@ export type {
 } from './agents.ts';
 export {
   AGENT_KINDS,
+  CLAUDE_BACKEND,
   KIND_REQUIRED,
   isAgentKind,
   PUBLISH_FALLBACK_MILLISECONDS,
@@ -15,6 +18,23 @@ export {
   SANDBOX_KINDS,
   statusWhenDone,
 } from './agents.ts';
+export {
+  type Attachment,
+  type AttachmentInput,
+  attachment,
+  attachmentInput,
+  attachments,
+  attachmentsInput,
+  DELIVERABLES,
+  type Deliverable,
+  deliverable,
+  type Produced,
+  produced,
+  type RecommendedThen,
+  recommendedThen,
+  type Snapshot,
+  snapshot,
+} from './agent-json.ts';
 export {
   Carnet,
   type CarnetOptions,

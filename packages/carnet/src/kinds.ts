@@ -124,11 +124,12 @@ export function nextAgent(carnet: Carnet, session: string, prefix?: string): str
     .list(session, { includeClosed: true })
     .filter((agent) => agent.name.startsWith(prefix))
     .map((agent) => agent.name);
-  if (matches.length === 1) return matches[0];
-  if (matches.length === 0) {
+  const names = [...new Set(matches)];
+  if (names.length === 1) return names[0];
+  if (names.length === 0) {
     throw new CarnetError('AGENT_NOT_FOUND', `No agent "${prefix}" in this session`);
   }
-  throw new CarnetError('AGENT_AMBIGUOUS', `"${prefix}" matches ${matches.join(', ')}: which one?`);
+  throw new CarnetError('AGENT_AMBIGUOUS', `"${prefix}" matches ${names.join(', ')}: which one?`);
 }
 
 function formatQuestion(question: Question): string {

@@ -1,4 +1,5 @@
-import { closeAgentsWhere } from './agents.ts';
+import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
+import { CLAUDE_BACKEND, closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent } from './events.ts';
@@ -27,6 +28,13 @@ export interface Session {
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
+  // The main agent's backend and model; backendRef is its id there when it differs from id.
+  backend: string | null;
+  model: string | null;
+  backendRef: string | null;
+  profile: string | null;
+  // The resolved profile and where each setting came from, frozen for the session.
+  profileDef: Snapshot | null;
 }
 
 interface SessionRow {
@@ -48,6 +56,11 @@ interface SessionRow {
   created_at: string;
   last_active_at: string;
   ended_at: string | null;
+  backend: string | null;
+  model: string | null;
+  backend_ref: string | null;
+  profile: string | null;
+  profile_def: string | null;
 }
 
 export type HookSessionPayload = HostSessionPayload;
@@ -81,7 +94,13 @@ export interface ListSessionsOptions {
 }
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid, hooked_at, last_title,
-  parent_id, prompt_version, plugin_version, created_at, last_active_at, ended_at`;
+  parent_id, prompt_version, plugin_version, created_at, last_active_at, ended_at, backend, model,
+  backend_ref, profile, profile_def`;
+
+// The claude-code host only runs Claude; other hosts set their backend themselves.
+function hostBackend(host: string): string | null {
+  return host === DEFAULT_HOST ? CLAUDE_BACKEND : null;
+}
 
 function toSession(row: SessionRow): Session {
   return {
@@ -103,6 +122,11 @@ function toSession(row: SessionRow): Session {
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
+    backend: row.backend,
+    model: row.model,
+    backendRef: row.backend_ref,
+    profile: row.profile,
+    profileDef: fromJsonColumn(snapshot, row.profile_def),
   };
 }
 
@@ -135,9 +159,18 @@ export function ensureSession(
   const at = nowIso(ctx);
   ctx.db
     .prepare(
-      'INSERT INTO sessions (id, workspace, cwd, repo, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO sessions (id, workspace, cwd, repo, backend, created_at, last_active_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, workspaceOf(ctx), cwd ?? null, workspace ? repoNameFor(workspace, cwd) : null, at, at);
+    .run(
+      id,
+      workspaceOf(ctx),
+      cwd ?? null,
+      workspace ? repoNameFor(workspace, cwd) : null,
+      hostBackend(DEFAULT_HOST),
+      at,
+      at,
+    );
   return requireSession(ctx, id);
 }
 
@@ -156,9 +189,9 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
   try {
     ctx.db
       .prepare(
-        `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, host, last_title,
-           created_at, last_active_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, host, backend,
+           last_title, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -168,6 +201,7 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
         input.cwd,
         input.repo ?? null,
         input.host ?? DEFAULT_HOST,
+        hostBackend(input.host ?? DEFAULT_HOST),
         input.name ?? null,
         at,
         at,
@@ -245,9 +279,9 @@ export function upsertFromHook(
   if (!existing) {
     ctx.db
       .prepare(
-        `INSERT INTO sessions (id, workspace, cwd, repo, host, host_pid, hooked_at, created_at,
-           last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, workspace, cwd, repo, host, backend, host_pid, hooked_at,
+           created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         payload.session_id,
@@ -255,6 +289,7 @@ export function upsertFromHook(
         payload.cwd ?? null,
         repo,
         host,
+        hostBackend(host),
         hostPid,
         at,
         at,

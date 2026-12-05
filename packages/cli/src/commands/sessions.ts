@@ -89,7 +89,7 @@ export function sessionsMerge(
     `merged ${label(from)} into ${label(result.session)}`,
     `  agents moved: ${result.movedAgents.join(', ') || 'none'}`,
     ...(result.closedAgents.length
-      ? [`  agents closed (name already used): ${result.closedAgents.join(', ')}`]
+      ? [`  agents closed (name already open): ${result.closedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
     `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
@@ -123,7 +123,7 @@ export function sessionsMove(
     `${options.dryRun ? 'would move' : 'moved'} ${label(session)} from ${workspaceLabel(carnet.workspace)} to ${target}${into}`,
     `  agents moved: ${result.movedAgents.join(', ') || 'none'}`,
     ...(result.skippedAgents.length
-      ? [`  agents left out (name already used): ${result.skippedAgents.join(', ')}`]
+      ? [`  agents closed (name already open): ${result.skippedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
     `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,

@@ -149,7 +149,7 @@ rucher sessions move shop-auth --to shop             # agents, Main line, journa
 rucher sessions move shop-auth --to shop --merge     # when shop already has the session
 ```
 
-`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: agents whose name the target already uses stay out, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
+`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: every agent moves, closed ones included, and an open agent whose name is open in the target is closed, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
 
 ## Housekeeping
 

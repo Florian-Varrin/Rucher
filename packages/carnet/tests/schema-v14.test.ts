@@ -30,8 +30,8 @@ function v13Database(): DatabaseSync {
 
 test('v14 renames the analyze kind to plan and keeps every column and question', () => {
   const db = v13Database();
-  migrate(db);
-  expect(schemaVersion(db)).toBe(migrations.length);
+  migrate(db, 16);
+  expect(schemaVersion(db)).toBe(16);
   expect(
     db
       .prepare('SELECT name, kind, promoted_from, blocked_on, sandbox FROM agents ORDER BY name')

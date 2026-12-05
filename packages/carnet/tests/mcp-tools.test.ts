@@ -48,7 +48,8 @@ test('main and fork lifecycle through the protocol', async () => {
     task: 'Add banner',
     kind: 'plan',
   });
-  const destination = join(made.root, 'reports', 'banner.md');
+  const id = carnet.agents.require(SESSION, 'banner').id;
+  const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
     `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}`,
   );
@@ -202,7 +203,8 @@ test('agent_done copies the report to the workspace destination', async () => {
   const source = join(made.root, 'copied-scratch.md');
   writeFileSync(source, '# copied report');
   await call('agent_done', { name: 'copied', report_path: source, has_questions: false });
-  const destination = join(made.root, 'reports', 'copied.md');
+  const id = carnet.agents.require(SESSION, 'copied').id;
+  const destination = join(made.root, 'reports', `copied-${id}.md`);
   expect(readFileSync(destination, 'utf8')).toBe('# copied report');
   expect(carnet.agents.get(SESSION, 'copied')?.reportPath).toBe(destination);
 });

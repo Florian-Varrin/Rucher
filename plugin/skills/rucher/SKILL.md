@@ -73,7 +73,7 @@ An agent can continue under another kind: a research into plan or implement, a p
 ## When an agent finishes
 
 - The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it (`/rucher:next`); the reports of other agents stay held, also when several finish together.
-- `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
+- `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>-<id>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
 - The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
 - When the human asks for a report, `agent_report` gives its summary instead of the main agent reading the whole file into context. The human reads a report in full with `rucher report <name>` in a terminal, outside the conversation.
 - Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).

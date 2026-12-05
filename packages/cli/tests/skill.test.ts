@@ -13,5 +13,5 @@ test('the skill leaves out the human-only sections', () => {
   expect(skill).not.toContain('## Workspaces on disk');
   expect(skill).toContain('## Launching an agent');
   expect(skill).toContain('## Agent kinds');
-  expect(skill).toContain('<run directory>/reports/<name>.md');
+  expect(skill).toContain('<run directory>/reports/<name>-<id>.md');
 });

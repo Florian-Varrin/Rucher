@@ -1,4 +1,16 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import {
+  type Attachment,
+  attachments as attachmentsSchema,
+  fromJsonColumn,
+  type Produced,
+  produced as producedSchema,
+  type RecommendedThen,
+  recommendedThen as recommendedThenSchema,
+  type Snapshot,
+  snapshot,
+  toJsonColumn,
+} from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { logEvent, type LogEventInput } from './events.ts';
@@ -62,7 +74,12 @@ export function mainTargetRange(target: string): string | null | undefined {
   return match ? (match[1]?.trim() ?? null) : undefined;
 }
 
+export type AgentContext = 'fork' | 'cold';
+
+export const CLAUDE_BACKEND = 'claude';
+
 export interface Agent {
+  id: number;
   session: string;
   name: string;
   kind: AgentKind;
@@ -86,6 +103,17 @@ export interface Agent {
   updatedAt: string;
   // When the status last changed, so Waiting on you can put the longest waiting first.
   statusSince: string;
+  backend: string | null;
+  model: string | null;
+  // The backend's own id for the agent: an SDK session, a Cursor agent.
+  backendRef: string | null;
+  // The resolved kind as launched or last promoted, so a kind edited later never changes it.
+  kindDef: Snapshot | null;
+  context: AgentContext | null;
+  mission: string | null;
+  attachments: Attachment[] | null;
+  produced: Produced | null;
+  recommendedThen: RecommendedThen | null;
 }
 
 export interface StartAgentInput {
@@ -97,6 +125,12 @@ export interface StartAgentInput {
   worktree?: string | undefined;
   // Absolute, under the run directory's sandboxes folder.
   sandbox?: string | undefined;
+  context?: AgentContext | undefined;
+  mission?: string | undefined;
+  attachments?: Attachment[] | undefined;
+  kindDef?: Snapshot | undefined;
+  backend?: string | undefined;
+  model?: string | undefined;
 }
 
 export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'plan'];
@@ -113,6 +147,8 @@ export interface UpdateAgentInput {
 export interface FinishAgentInput {
   reportPath: string;
   hasQuestions: boolean;
+  produced?: Produced | undefined;
+  recommendedThen?: RecommendedThen | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -120,6 +156,7 @@ export interface ListAgentsOptions {
 }
 
 export interface AgentRow {
+  id: number;
   session: string;
   name: string;
   kind: AgentKind;
@@ -140,10 +177,20 @@ export interface AgentRow {
   started_at: string;
   updated_at: string;
   status_since: string | null;
+  backend: string | null;
+  model: string | null;
+  backend_ref: string | null;
+  kind_def: string | null;
+  context: AgentContext | null;
+  mission: string | null;
+  attachments: string | null;
+  produced: string | null;
+  recommended_then: string | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
   return {
+    id: Number(row.id),
     session: row.session,
     name: row.name,
     kind: row.kind,
@@ -164,6 +211,15 @@ export function toAgent(row: AgentRow): Agent {
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     statusSince: row.status_since ?? row.updated_at,
+    backend: row.backend,
+    model: row.model,
+    backendRef: row.backend_ref,
+    kindDef: fromJsonColumn(snapshot, row.kind_def),
+    context: row.context,
+    mission: row.mission,
+    attachments: fromJsonColumn(attachmentsSchema, row.attachments),
+    produced: fromJsonColumn(producedSchema, row.produced),
+    recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
   };
 }
 
@@ -200,8 +256,7 @@ export function closeAgentsWhere(
 
 export function moveAgentStatus(
   ctx: Ctx,
-  session: string,
-  name: string,
+  id: number,
   status: AgentStatus,
   note: string | null,
 ): void {
@@ -209,24 +264,29 @@ export function moveAgentStatus(
   ctx.db
     .prepare(
       `UPDATE agents SET status = ?, note = ?, ${statusChangeSql('?')}, updated_at = ?
-       WHERE session = ? AND name = ?`,
+       WHERE id = ?`,
     )
-    .run(status, note, ...statusChangeArgs(status, at), at, session, name);
+    .run(status, note, ...statusChangeArgs(status, at), at, id);
 }
 
-export function publishPending(ctx: Ctx, session: string, name: string): void {
+export function publishPending(ctx: Ctx, id: number): void {
   const row = ctx.db
-    .prepare('SELECT pending_status, report_path FROM agents WHERE session = ? AND name = ?')
-    .get(session, name) as Pick<AgentRow, 'pending_status' | 'report_path'> | undefined;
+    .prepare('SELECT session, name, pending_status, report_path FROM agents WHERE id = ?')
+    .get(id) as Pick<AgentRow, 'session' | 'name' | 'pending_status' | 'report_path'> | undefined;
   if (!row?.pending_status) return;
   ctx.db
     .prepare(
       `UPDATE agents SET status = pending_status, pending_status = NULL, note = NULL,
          ${statusChangeSql('pending_status')}, updated_at = ?
-       WHERE session = ? AND name = ? AND status != 'closed'`,
+       WHERE id = ? AND status != 'closed'`,
     )
-    .run(nowIso(ctx), nowIso(ctx), session, name);
-  logEvent(ctx, session, { type: 'finished', agent: name, link: row.report_path ?? undefined });
+    .run(nowIso(ctx), nowIso(ctx), id);
+  logEvent(ctx, row.session, {
+    type: 'finished',
+    agent: row.name,
+    agentId: id,
+    link: row.report_path ?? undefined,
+  });
 }
 
 // Covers a paired fork whose SubagentStop never arrives (crash, hook timeout).
@@ -234,18 +294,43 @@ function publishOverdue(ctx: Ctx, session: string): void {
   const before = new Date(ctx.now().getTime() - PUBLISH_FALLBACK_MILLISECONDS).toISOString();
   const rows = ctx.db
     .prepare(
-      "SELECT name FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'",
+      "SELECT id FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'",
     )
-    .all(session, before) as unknown as Pick<AgentRow, 'name'>[];
-  for (const row of rows) publishPending(ctx, session, row.name);
+    .all(session, before) as unknown as Pick<AgentRow, 'id'>[];
+  for (const row of rows) publishPending(ctx, Number(row.id));
 }
+
+// Closed agents keep their rows, so a name can match several: the open one, else the latest.
+export const AGENT_BY_NAME_SQL = `SELECT * FROM agents WHERE session = ? AND name = ?
+  ORDER BY status = 'closed', id DESC LIMIT 1`;
 
 export function getAgent(ctx: Ctx, session: string, name: string): Agent | undefined {
   publishOverdue(ctx, session);
-  const row = ctx.db
-    .prepare('SELECT * FROM agents WHERE session = ? AND name = ?')
-    .get(session, name) as AgentRow | undefined;
+  const row = ctx.db.prepare(AGENT_BY_NAME_SQL).get(session, name) as AgentRow | undefined;
   return row && toAgent(row);
+}
+
+export function agentIdOf(ctx: Ctx, session: string, name: string): number | undefined {
+  const row = ctx.db.prepare(AGENT_BY_NAME_SQL).get(session, name) as AgentRow | undefined;
+  return row && Number(row.id);
+}
+
+export function requireAgentId(ctx: Ctx, session: string, name: string): number {
+  const id = agentIdOf(ctx, session, name);
+  if (id === undefined)
+    throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+  return id;
+}
+
+export function getAgentById(ctx: Ctx, id: number): Agent | undefined {
+  const row = ctx.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined;
+  return row && toAgent(row);
+}
+
+function agentById(ctx: Ctx, id: number): Agent {
+  const agent = getAgentById(ctx, id);
+  if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent with id ${id}`);
+  return agent;
 }
 
 export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
@@ -303,15 +388,13 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
-  if (existing) {
-    ctx.db.prepare('DELETE FROM agents WHERE session = ? AND name = ?').run(session, name);
-  }
   const at = nowIso(ctx);
-  ctx.db
+  const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at, status_since)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`,
+         sandbox, started_at, updated_at, status_since, backend, model, context, mission,
+         attachments, kind_def)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -325,9 +408,16 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       at,
       at,
+      input.backend ?? CLAUDE_BACKEND,
+      input.model ?? null,
+      input.context ?? (kind === 'review' ? 'cold' : null),
+      input.mission?.trim() || null,
+      toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
+      toJsonColumn(snapshot, input.kindDef, 'kind_def'),
     );
-  logEvent(ctx, session, { type: 'started', agent: name, note: input.task });
-  return requireAgent(ctx, session, name);
+  const id = Number(result.lastInsertRowid);
+  logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
+  return agentById(ctx, id);
 }
 
 function checkSandbox(
@@ -347,7 +437,7 @@ function checkSandbox(
     .prepare(
       `SELECT agents.name FROM agents JOIN sessions ON sessions.id = agents.session
        WHERE agents.sandbox = ? AND sessions.workspace = (SELECT workspace FROM sessions WHERE id = ?)
-         AND NOT (agents.session = ? AND agents.name = ?)`,
+         AND NOT (agents.session = ? AND agents.name = ? AND agents.status != 'closed')`,
     )
     .get(sandbox, session, session, name) as { name: string } | undefined;
   if (holder) {
@@ -356,26 +446,25 @@ function checkSandbox(
 }
 
 // Cleared once the folder is gone, so a later agent may take the same path.
-export function clearSandbox(ctx: Ctx, session: string, name: string): void {
-  ctx.db
-    .prepare('UPDATE agents SET sandbox = NULL WHERE session = ? AND name = ?')
-    .run(session, name);
+export function clearSandbox(ctx: Ctx, id: number): void {
+  ctx.db.prepare('UPDATE agents SET sandbox = NULL WHERE id = ?').run(id);
 }
 
 // Without a session: every session of the workspace.
 export function closedSandboxes(
   ctx: Ctx,
   session?: string,
-): { session: string; name: string; sandbox: string }[] {
+): { id: number; session: string; name: string; sandbox: string }[] {
   const where = session
     ? 'agents.session = ?'
     : 'agents.session IN (SELECT id FROM sessions WHERE workspace = ?)';
   return ctx.db
     .prepare(
-      `SELECT session, name, sandbox FROM agents
+      `SELECT id, session, name, sandbox FROM agents
        WHERE ${where} AND status = 'closed' AND sandbox IS NOT NULL`,
     )
     .all(session ?? ctx.workspace) as unknown as {
+    id: number;
     session: string;
     name: string;
     sandbox: string;
@@ -424,11 +513,11 @@ export function updateAgent(
     blockedOn = input.blockedOn === null ? null : sanitizeNote(input.blockedOn);
     if (blockedOn) checkBlocker(ctx, session, name, blockedOn);
   }
-  if (current.pendingStatus) publishPending(ctx, session, name);
+  if (current.pendingStatus) publishPending(ctx, current.id);
   ctx.db
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
-         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE session = ? AND name = ?`,
+         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE id = ?`,
     )
     .run(
       note,
@@ -437,10 +526,9 @@ export function updateAgent(
       input.reportPath ?? null,
       blockedOn,
       nowIso(ctx),
-      session,
-      name,
+      current.id,
     );
-  return requireAgent(ctx, session, name);
+  return agentById(ctx, current.id);
 }
 
 // A review's findings wait in 👀 review for triage.
@@ -461,11 +549,22 @@ export function finishAgent(
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
     .prepare(
-      'UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ? WHERE session = ? AND name = ?',
+      `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
+         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then)
+       WHERE id = ?`,
     )
-    .run(status, REPORTING_NOTE, input.reportPath, at, at, session, name);
-  if (!agent.hostAgentId) publishPending(ctx, session, name);
-  return requireAgent(ctx, session, name);
+    .run(
+      status,
+      REPORTING_NOTE,
+      input.reportPath,
+      at,
+      at,
+      toJsonColumn(producedSchema, input.produced, 'produced'),
+      toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
+      agent.id,
+    );
+  if (!agent.hostAgentId) publishPending(ctx, agent.id);
+  return agentById(ctx, agent.id);
 }
 
 // Once the questions are answered, a plan agent's plan still waits for validation.
@@ -477,14 +576,14 @@ export function closeAgent(
   ctx: Ctx,
   session: string,
   name: string,
-  event: Omit<LogEventInput, 'agent'>,
+  event: Omit<LogEventInput, 'agent' | 'agentId'>,
 ): Agent {
-  requireAgent(ctx, session, name);
+  const agent = requireAgent(ctx, session, name);
   ctx.db
-    .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE session = ? AND name = ?`)
-    .run(nowIso(ctx), nowIso(ctx), session, name);
-  logEvent(ctx, session, { ...event, agent: name });
-  return requireAgent(ctx, session, name);
+    .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
+    .run(nowIso(ctx), nowIso(ctx), agent.id);
+  logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
+  return agentById(ctx, agent.id);
 }
 
 export function dropAgent(ctx: Ctx, session: string, name: string, reason?: string): Agent {
@@ -503,6 +602,8 @@ export interface PromoteAgentInput {
   kind: AgentKind | undefined;
   worktree?: string | undefined;
   baseCommit?: string | undefined;
+  // The target kind resolved; the previous snapshot goes to the promoted event.
+  kindDef?: Snapshot | undefined;
 }
 
 export function promoteAgent(
@@ -529,12 +630,14 @@ export function promoteAgent(
       `A worktree means an implement agent: promote ${name} with kind implement`,
     );
   }
+  // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
       `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?
-       WHERE session = ? AND name = ?`,
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
+         kind_def = ?, produced = NULL, recommended_then = NULL
+       WHERE id = ?`,
     )
     .run(
       target,
@@ -543,11 +646,48 @@ export function promoteAgent(
       input.baseCommit ?? null,
       nowIso(ctx),
       nowIso(ctx),
-      session,
-      name,
+      toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      agent.id,
     );
-  logEvent(ctx, session, { type: 'promoted', agent: name, note: `${agent.kind} to ${target}` });
-  return requireAgent(ctx, session, name);
+  logEvent(ctx, session, {
+    type: 'promoted',
+    agent: agent.name,
+    agentId: agent.id,
+    note: `${agent.kind} to ${target}`,
+    payload: {
+      from: agent.kind,
+      to: target,
+      kind_def: agent.kindDef,
+      produced: agent.produced,
+      recommended_then: agent.recommendedThen,
+    },
+  });
+  return agentById(ctx, agent.id);
+}
+
+export interface KindStep {
+  kind: string;
+  kindDef: Snapshot | null;
+  at: string | null;
+}
+
+// Every kind the agent held, oldest first, each with the contract it ran under.
+export function kindHistory(ctx: Ctx, id: number): KindStep[] {
+  const agent = agentById(ctx, id);
+  const rows = ctx.db
+    .prepare("SELECT at, payload FROM events WHERE agent_id = ? AND type = 'promoted' ORDER BY id")
+    .all(id) as { at: string; payload: string | null }[];
+  const steps: KindStep[] = [];
+  let since: string | null = agent.startedAt;
+  for (const row of rows) {
+    const payload = fromJsonColumn(snapshot, row.payload);
+    const kind = typeof payload?.from === 'string' ? payload.from : (agent.promotedFrom ?? '');
+    const kindDef = snapshot.safeParse(payload?.kind_def);
+    steps.push({ kind, kindDef: kindDef.success ? kindDef.data : null, at: since });
+    since = row.at;
+  }
+  steps.push({ kind: agent.kind, kindDef: agent.kindDef, at: since });
+  return steps;
 }
 
 export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions = {}): Agent[] {
@@ -563,7 +703,7 @@ export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[
   const at = nowIso(ctx);
   ctx.db.prepare('UPDATE agents SET queue_order = NULL WHERE session = ?').run(session);
   const update = ctx.db.prepare(
-    'UPDATE agents SET queue_order = ?, updated_at = ? WHERE session = ? AND name = ?',
+    "UPDATE agents SET queue_order = ?, updated_at = ? WHERE session = ? AND name = ? AND status != 'closed'",
   );
   names.forEach((name, index) => {
     update.run(index + 1, at, session, sanitizeNote(name));

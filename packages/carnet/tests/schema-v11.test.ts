@@ -48,9 +48,9 @@ function tableSql(db: DatabaseSync, name: string): string {
 
 test('v11 keeps agents and events, adds kinds and questions, and deletes empty sessions without a workspace', () => {
   const db = v10Database();
-  migrate(db);
+  migrate(db, 16);
 
-  expect(schemaVersion(db)).toBe(migrations.length);
+  expect(schemaVersion(db)).toBe(16);
   expect(db.prepare('SELECT id, workspace FROM sessions').all()).toEqual([
     { id: 'shop-1', workspace: 'shop' },
   ]);
@@ -103,7 +103,7 @@ test('v11 keeps agents and events, adds kinds and questions, and deletes empty s
 
 test('v11 review findings follow their agent and check severity and decision', () => {
   const db = v10Database();
-  migrate(db);
+  migrate(db, 16);
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`INSERT INTO agents (session, name, kind, target, task, status, started_at, updated_at)
     VALUES ('shop-1', 'banner-rv', 'review', 'banner', 't', 'review', 'x', 'x')`);
@@ -121,7 +121,7 @@ test('v11 review findings follow their agent and check severity and decision', (
 
 test('v11 questions follow their agent', () => {
   const db = v10Database();
-  migrate(db);
+  migrate(db, 16);
   db.exec('PRAGMA foreign_keys = ON');
   db.prepare(
     `INSERT INTO agent_questions (session, agent, n, text, recommendation, alternatives)

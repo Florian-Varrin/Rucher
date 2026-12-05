@@ -1,4 +1,12 @@
-import { type Agent, type AgentRow, moveAgentStatus, publishPending, toAgent } from './agents.ts';
+import {
+  AGENT_BY_NAME_SQL,
+  type Agent,
+  type AgentContext,
+  type AgentRow,
+  moveAgentStatus,
+  publishPending,
+  toAgent,
+} from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 
@@ -7,7 +15,10 @@ export const STOPPED_NOTE = 'stopped without agent_done';
 
 export function byHostAgentId(ctx: Ctx, session: string, hostAgentId: string): Agent | undefined {
   const row = ctx.db
-    .prepare('SELECT * FROM agents WHERE session = ? AND host_agent_id = ?')
+    .prepare(
+      `SELECT * FROM agents WHERE session = ? AND host_agent_id = ?
+       ORDER BY status = 'closed', id DESC LIMIT 1`,
+    )
     .get(session, hostAgentId) as AgentRow | undefined;
   return row && toAgent(row);
 }
@@ -39,7 +50,7 @@ export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
     .prepare(
       `SELECT * FROM agents
        WHERE session = ? AND kind = 'plan' AND status = 'running' AND host_agent_id IS NULL
-       ORDER BY started_at ASC, rowid ASC LIMIT 1`,
+       ORDER BY started_at ASC, id ASC LIMIT 1`,
     )
     .get(session) as AgentRow | undefined;
   return row && toAgent(row);
@@ -47,7 +58,9 @@ export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
 
 export function requestLaunch(ctx: Ctx, session: string, name: string): void {
   ctx.db
-    .prepare('UPDATE agents SET launch_requested_at = ? WHERE session = ? AND name = ?')
+    .prepare(
+      "UPDATE agents SET launch_requested_at = ? WHERE session = ? AND name = ? AND status != 'closed'",
+    )
     .run(nowIso(ctx), session, name);
 }
 
@@ -67,12 +80,25 @@ function openByName(ctx: Ctx, session: string, names: readonly string[]): AgentR
   return undefined;
 }
 
-function pairWith(ctx: Ctx, session: string, name: string, hostAgentId: string): Agent | undefined {
+// Only the host knows how the agent was really launched.
+function contextOf(agentType: string | undefined): AgentContext | null {
+  if (agentType === 'fork') return 'fork';
+  return agentType !== undefined && /^rucher[\w-]*:/.test(agentType) ? 'cold' : null;
+}
+
+function pairWith(
+  ctx: Ctx,
+  session: string,
+  id: number,
+  hostAgentId: string,
+  agentType: string | undefined,
+): Agent | undefined {
   ctx.db
     .prepare(
-      'UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL WHERE session = ? AND name = ?',
+      `UPDATE agents SET host_agent_id = ?, launch_requested_at = NULL, context = COALESCE(?, context)
+       WHERE id = ?`,
     )
-    .run(hostAgentId, session, name);
+    .run(hostAgentId, contextOf(agentType), id);
   return byHostAgentId(ctx, session, hostAgentId);
 }
 
@@ -89,7 +115,7 @@ export function pairSubagent(
   const paired = byHostAgentId(ctx, session, hostAgentId);
   if (paired) return paired;
   const named = openByName(ctx, session, names);
-  if (named) return pairWith(ctx, session, named.name, hostAgentId);
+  if (named) return pairWith(ctx, session, Number(named.id), hostAgentId, agentType);
   if (!pairsByFallback(agentType)) return undefined;
   const since = new Date(ctx.now().getTime() - PAIRING_WINDOW_MILLISECONDS).toISOString();
   const row =
@@ -98,7 +124,7 @@ export function pairSubagent(
         `SELECT * FROM agents
          WHERE session = ? AND status != 'closed' AND host_agent_id IS NULL
            AND launch_requested_at >= ?
-         ORDER BY launch_requested_at ASC, rowid ASC LIMIT 1`,
+         ORDER BY launch_requested_at ASC, id ASC LIMIT 1`,
       )
       .get(session, since) as AgentRow | undefined) ??
     (ctx.db
@@ -106,23 +132,19 @@ export function pairSubagent(
         `SELECT * FROM agents
          WHERE session = ? AND status = 'running' AND host_agent_id IS NULL AND blocked_on IS NULL
            AND started_at >= ?
-         ORDER BY started_at ASC, rowid ASC LIMIT 1`,
+         ORDER BY started_at ASC, id ASC LIMIT 1`,
       )
       .get(session, since) as AgentRow | undefined);
-  return row && pairWith(ctx, session, row.name, hostAgentId);
+  return row && pairWith(ctx, session, Number(row.id), hostAgentId, agentType);
 }
 
 function byName(ctx: Ctx, session: string, name: string): Agent | undefined {
-  const row = ctx.db
-    .prepare('SELECT * FROM agents WHERE session = ? AND name = ?')
-    .get(session, name) as AgentRow | undefined;
+  const row = ctx.db.prepare(AGENT_BY_NAME_SQL).get(session, name) as AgentRow | undefined;
   return row && toAgent(row);
 }
 
-function setHostAgentId(ctx: Ctx, session: string, name: string, hostAgentId: string | null) {
-  ctx.db
-    .prepare('UPDATE agents SET host_agent_id = ? WHERE session = ? AND name = ?')
-    .run(hostAgentId, session, name);
+function setHostAgentId(ctx: Ctx, id: number, hostAgentId: string | null) {
+  ctx.db.prepare('UPDATE agents SET host_agent_id = ? WHERE id = ?').run(hostAgentId, id);
 }
 
 // A name only overrides the provisional pair when it designates an existing agent, so a
@@ -131,8 +153,8 @@ function repairByName(ctx: Ctx, session: string, hostAgentId: string, names: str
   const named = names.map((name) => byName(ctx, session, name)).find(Boolean);
   if (!named || named.hostAgentId === hostAgentId) return;
   const holder = byHostAgentId(ctx, session, hostAgentId);
-  if (holder) setHostAgentId(ctx, session, holder.name, named.hostAgentId);
-  setHostAgentId(ctx, session, named.name, hostAgentId);
+  if (holder) setHostAgentId(ctx, holder.id, named.hostAgentId);
+  setHostAgentId(ctx, named.id, hostAgentId);
 }
 
 export function stopSubagent(
@@ -145,10 +167,15 @@ export function stopSubagent(
   const agent = byHostAgentId(ctx, session, hostAgentId);
   if (!agent || agent.status !== 'running') return undefined;
   if (agent.pendingStatus) {
-    publishPending(ctx, session, agent.name);
+    publishPending(ctx, agent.id);
     return byHostAgentId(ctx, session, hostAgentId);
   }
-  moveAgentStatus(ctx, session, agent.name, 'review', STOPPED_NOTE);
-  logEvent(ctx, session, { type: 'finished', agent: agent.name, note: STOPPED_NOTE });
+  moveAgentStatus(ctx, agent.id, 'review', STOPPED_NOTE);
+  logEvent(ctx, session, {
+    type: 'finished',
+    agent: agent.name,
+    agentId: agent.id,
+    note: STOPPED_NOTE,
+  });
   return byHostAgentId(ctx, session, hostAgentId);
 }

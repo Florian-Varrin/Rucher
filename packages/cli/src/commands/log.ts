@@ -19,10 +19,14 @@ export interface LogOptions {
   kind?: AgentKind | undefined;
 }
 
-export type AgentKinds = ReadonlyMap<string, AgentKind>;
+// By agent id; by name for an event with no agent id.
+export type AgentKinds = ReadonlyMap<string | number, AgentKind>;
 
 function kindOf(event: CarnetEvent, kinds: AgentKinds): AgentKind | undefined {
-  return event.agent ? kinds.get(event.agent) : undefined;
+  return (
+    (event.agentId !== null ? kinds.get(event.agentId) : undefined) ??
+    (event.agent ? kinds.get(event.agent) : undefined)
+  );
 }
 
 export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = new Map()): string {
@@ -92,9 +96,7 @@ export function logOnce(carnet: Carnet, io: Io, options: LogOptions): void {
   const session = resolveSession(carnet, options.session);
   const events = carnet.events.read(session.id, options.count, options.agents, options.kind);
   const kinds: AgentKinds = new Map(
-    carnet.agents
-      .list(session.id, { includeClosed: true })
-      .map((agent) => [agent.name, agent.kind]),
+    carnet.agents.list(session.id, { includeClosed: true }).map((agent) => [agent.id, agent.kind]),
   );
   io.stdout(
     `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session), kinds) : formatEvents(events, io, kinds)}\n`,

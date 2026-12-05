@@ -43,6 +43,8 @@ export type CarnetErrorCode =
   | 'INVALID_STATUS'
   | 'INVALID_EVENT_TYPE'
   | 'COMMIT_REQUIRED'
+  | 'INVALID_JSON'
+  | 'INVALID_DECISION'
   | 'SCHEMA_TOO_NEW'
   | 'CONFIG_INVALID'
   | 'RUN_FIXED'

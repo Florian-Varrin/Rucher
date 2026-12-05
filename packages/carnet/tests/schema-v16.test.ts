@@ -28,8 +28,8 @@ function v15Database(): DatabaseSync {
 
 test('v16 keeps every finding and accepts a fix still to route', () => {
   const db = v15Database();
-  migrate(db);
-  expect(schemaVersion(db)).toBe(migrations.length);
+  migrate(db, 16);
+  expect(schemaVersion(db)).toBe(16);
   expect(db.prepare('SELECT n, decision, reason FROM review_findings ORDER BY n').all()).toEqual([
     { n: 1, decision: 'ignored', reason: 'fine' },
     { n: 2, decision: null, reason: null },

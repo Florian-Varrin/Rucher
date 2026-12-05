@@ -42,7 +42,10 @@ function report(name: string, body: string): string {
   return path;
 }
 
-const destination = (name: string) => join(root, 'reports', `${name}.md`);
+const destination = (name: string) =>
+  join(root, 'reports', `${name}-${carnet.agents.require(SESSION, name).id}.md`);
+const kept = (name: string, kind: 'plan' | 'research') =>
+  destination(name).replace(/\.md$/, `.${kind}.md`);
 
 const QUESTIONS = [
   { text: 'Where is the key?', recommendation: 'Redis', alternatives: ['memory', 'DB'] },
@@ -189,7 +192,7 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
   expect((await call('agent_promote', { name: 'sso', kind: 'implement', worktree })).text).toBe(
     [
       '⏳ sso promoted to implement',
-      `plan kept: ${join(root, 'reports', 'sso.plan.md')}`,
+      `plan kept: ${kept('sso', 'plan')}`,
       `worktree: ${worktree}`,
       'base: abc',
     ].join('\n'),
@@ -200,7 +203,7 @@ test('promote turns a plan into implement, keeps its plan, and refuses other kin
     status: 'running',
     worktree,
   });
-  expect(existsSync(join(root, 'reports', 'sso.plan.md'))).toBe(true);
+  expect(existsSync(kept('sso', 'plan'))).toBe(true);
   expect(carnet.events.read(SESSION).some((event) => event.type === 'promoted')).toBe(true);
   expect((await call('agent_promote', { name: 'sso', kind: 'implement' })).text).toContain(
     'INVALID_KIND',
@@ -226,10 +229,7 @@ test('promote turns a research into plan, keeps its report, then into implement'
     report_path: report('cache', '## For the main\n\nfound it'),
   });
   expect((await call('agent_promote', { name: 'cache', kind: 'plan' })).text).toBe(
-    [
-      '⏳ cache promoted to plan',
-      `research kept: ${join(root, 'reports', 'cache.research.md')}`,
-    ].join('\n'),
+    ['⏳ cache promoted to plan', `research kept: ${kept('cache', 'research')}`].join('\n'),
   );
   expect(carnet.agents.get(SESSION, 'cache')).toMatchObject({
     kind: 'plan',
@@ -245,7 +245,7 @@ test('promote turns a research into plan, keeps its report, then into implement'
     kind: 'implement',
     promotedFrom: 'plan',
   });
-  expect(existsSync(join(root, 'reports', 'cache.plan.md'))).toBe(true);
+  expect(existsSync(kept('cache', 'plan'))).toBe(true);
   expect(
     carnet.events
       .read(SESSION)
@@ -299,7 +299,7 @@ test('review_context gathers the target for a cold reviewer', async () => {
       `report: ${destination('hook')}`,
       'worktree: /wt/hook',
       'base: b1',
-      `plan: ${join(root, 'reports', 'hook.plan.md')}`,
+      `plan: ${kept('hook', 'plan')}`,
       'answers:',
       '  1. Retry? → 5 times',
     ].join('\n'),

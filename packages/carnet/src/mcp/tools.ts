@@ -121,6 +121,9 @@ const agentStart = defineTool({
       baseCommit: args.base_commit,
       worktree: args.worktree,
       sandbox: args.sandbox,
+      backend: run.backend,
+      model: run.model,
+      context: cold ? 'cold' : 'fork',
     });
     const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${model}`;
     if (!workspace) {
@@ -130,7 +133,7 @@ const agentStart = defineTool({
     }
     mkdirSync(reportsDirectory(workspace), { recursive: true });
     return {
-      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}${extra}`,
+      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name, agent.id)}${extra}`,
     };
   },
 });
@@ -173,9 +176,10 @@ const agentUpdate = defineTool({
   },
 });
 
-function copyReport(carnet: Carnet, name: string, reportFile: string): string {
+function copyReport(carnet: Carnet, sessionId: string, name: string, reportFile: string): string {
   if (!carnet.workspace) return reportFile;
-  const destination = reportPath(carnet.workspace, name);
+  const agent = carnet.agents.require(sessionId, name);
+  const destination = reportPath(carnet.workspace, agent.name, agent.id);
   if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
   mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
   copyFileSync(reportFile, destination);
@@ -231,7 +235,7 @@ const agentDone = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const agent = finishWithItems(carnet, sessionId, args.name, {
-      reportPath: copyReport(carnet, args.name, args.report_path),
+      reportPath: copyReport(carnet, sessionId, args.name, args.report_path),
       questions: args.questions,
       findings: args.findings,
       hasQuestions: args.has_questions,

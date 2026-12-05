@@ -1,10 +1,18 @@
+import { agentIdOf, requireAgentId } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
 export const FINDING_SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
 export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
 
-export const FINDING_DECISIONS = ['fix', 'sent', 'fixed', 'ignored'] as const;
+export const FINDING_DECISIONS = [
+  'fix',
+  'sent',
+  'fixed',
+  'ignored',
+  'spawned',
+  'deferred',
+] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
 export const FINDING_ROUTES = ['send back', 'in main', 'implement', 'plan', 'research'] as const;
@@ -54,9 +62,16 @@ interface FindingRow {
   reason: string | null;
 }
 
-export function isOpen(finding: { decision: FindingDecision | null }): boolean {
-  return finding.decision === null || finding.decision === 'fix';
+export function isFindingDecision(value: unknown): value is FindingDecision {
+  return typeof value === 'string' && (FINDING_DECISIONS as readonly string[]).includes(value);
 }
+
+// A deferred finding is put off, not settled: its review stays open.
+export function isOpen(finding: { decision: FindingDecision | null }): boolean {
+  return finding.decision === null || finding.decision === 'fix' || finding.decision === 'deferred';
+}
+
+const FINDING_COLUMNS = 'n, severity, location, text, fix, decision, reason';
 
 export function listFindings(
   ctx: Ctx,
@@ -64,9 +79,11 @@ export function listFindings(
   agent: string,
   pendingOnly = false,
 ): Finding[] {
+  const id = agentIdOf(ctx, session, agent);
+  if (id === undefined) return [];
   const rows = ctx.db
-    .prepare('SELECT * FROM review_findings WHERE session = ? AND agent = ? ORDER BY n')
-    .all(session, agent) as unknown as FindingRow[];
+    .prepare(`SELECT ${FINDING_COLUMNS} FROM review_findings WHERE agent_id = ? ORDER BY n`)
+    .all(id) as unknown as FindingRow[];
   const total = rows.length;
   return rows.filter((row) => !pendingOnly || isOpen(row)).map((row) => ({ ...row, total }));
 }
@@ -81,15 +98,15 @@ export function replaceFindings(
   const sorted = [...inputs].sort(
     (a, b) => FINDING_SEVERITIES.indexOf(a.severity) - FINDING_SEVERITIES.indexOf(b.severity),
   );
-  ctx.db.prepare('DELETE FROM review_findings WHERE session = ? AND agent = ?').run(session, agent);
+  const id = requireAgentId(ctx, session, agent);
+  ctx.db.prepare('DELETE FROM review_findings WHERE agent_id = ?').run(id);
   const insert = ctx.db.prepare(
-    `INSERT INTO review_findings (session, agent, n, severity, location, text, fix)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO review_findings (agent_id, n, severity, location, text, fix)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   sorted.forEach((input, index) => {
     insert.run(
-      session,
-      agent,
+      id,
       index + 1,
       input.severity,
       input.location?.trim() || null,
@@ -114,6 +131,13 @@ export function decideFindings(
       `No finding ${missing.join(', ')} for ${agent}; review_findings lists them`,
     );
   }
+  const unknown = decisions.filter((item) => !isFindingDecision(item.decision));
+  if (unknown.length) {
+    throw new CarnetError(
+      'INVALID_DECISION',
+      `Unknown decision ${unknown.map((item) => `"${String(item.decision)}"`).join(', ')}: use ${FINDING_DECISIONS.join(', ')}`,
+    );
+  }
   const unexplained = decisions.filter(
     (item) => item.decision === 'ignored' && !item.reason?.trim(),
   );
@@ -123,12 +147,13 @@ export function decideFindings(
       `Ignoring finding ${unexplained.map((item) => item.n).join(', ')} needs a short reason`,
     );
   }
+  const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);
   const update = ctx.db.prepare(
-    'UPDATE review_findings SET decision = ?, reason = ?, decided_at = ? WHERE session = ? AND agent = ? AND n = ?',
+    'UPDATE review_findings SET decision = ?, reason = ?, decided_at = ? WHERE agent_id = ? AND n = ?',
   );
   for (const item of decisions) {
-    update.run(item.decision, item.reason?.trim() || null, at, session, agent, item.n);
+    update.run(item.decision, item.reason?.trim() || null, at, id, item.n);
   }
   return listFindings(ctx, session, agent);
 }
