@@ -18,6 +18,8 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **`ws rename` and `ws merge` refuse while a session of either workspace runs**, with no force: a running MCP server holds the old name.
 - **A workspace source holds `AGENTS.md` or `CLAUDE.md`, never both**, so rendering never has to choose silently.
 - **Sessions started without `rucher` get the full core rules at SessionStart**, so the MCP server instructions stay limited to tool selection.
+- **Conversation text is searched by default**, text only (no tool calls or outputs, thinking, images or injected reminders), capped per message and per session; `RUCHER_SEARCH_TRANSCRIPTS=0` opts out. The index stays on the machine with the transcripts it comes from.
+- **`rucher find` computes each session's recap when it shows it** (Main line, agents waiting, last journal events) rather than storing one: a stored recap goes stale on resume. `sessions.summary` is kept for a model-written summary.
 
 ## Agents
 

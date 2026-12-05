@@ -4,6 +4,7 @@ import {
   CarnetError,
   type Carnet,
   isAgentKind,
+  openResolvedCarnet,
   openWorkspaceCarnet,
 } from '@rucher/carnet';
 import { defineCommand } from 'citty';
@@ -19,6 +20,7 @@ import {
   userPromptSubmit,
 } from './commands/hook.ts';
 import { configCheck, configPath, configShow } from './commands/config.ts';
+import { findOnce } from './commands/find.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
 import {
@@ -209,6 +211,50 @@ const logCommand = defineCommand({
         agents: args.agents,
         kind: agentKind(args.kind),
       });
+    } catch (error) {
+      fail(io, error);
+    }
+  },
+});
+
+const findCommand = defineCommand({
+  meta: {
+    name: 'find',
+    description: 'Find the sessions that talked about something, with where each one stands',
+  },
+  args: {
+    question: { type: 'positional', description: 'What to look for', required: false },
+    all: { type: 'boolean', default: false, description: 'Search every workspace' },
+    limit: { type: 'string', default: '5', description: 'Number of sessions shown' },
+    json: { type: 'boolean', default: false, description: 'JSON output' },
+    reindex: {
+      type: 'boolean',
+      default: false,
+      description: 'Rebuild the index of the workspace (every workspace with --all) first',
+    },
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  async setup({ args }) {
+    if (!args.all) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    try {
+      const carnet = args.all
+        ? openResolvedCarnet({ cwd: io.cwd, env: io.env, workspace: args.ws }).carnet
+        : openCliCarnet(io, args.ws);
+      try {
+        findOnce(carnet, io, {
+          question: args.question,
+          all: args.all,
+          limit: Math.max(1, Number(args.limit) || 5),
+          json: args.json,
+          reindex: args.reindex,
+        });
+      } finally {
+        carnet.close();
+      }
     } catch (error) {
       fail(io, error);
     }
@@ -1126,6 +1172,7 @@ export const main = defineCommand({
   subCommands: {
     status: statusCommand,
     log: logCommand,
+    find: findCommand,
     report: reportCommand,
     new: newCommand,
     tmp: tmpCommand,

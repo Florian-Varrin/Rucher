@@ -105,6 +105,7 @@ export const claudeCodeHooks: HookHost = {
       session_id: data.session_id as string,
       cwd: text(data, 'cwd'),
       failed: data.hook_event_name === 'StopFailure',
+      transcript_path: text(data, 'transcript_path'),
     };
   },
   parsePromptPayload(json): HostPromptPayload {
@@ -135,6 +136,7 @@ export const claudeCodeHooks: HookHost = {
       session_id: data.session_id as string,
       cwd: text(data, 'cwd'),
       reason: text(data, 'reason'),
+      transcript_path: text(data, 'transcript_path'),
     };
   },
   parseToolPayload(json): HostToolPayload {

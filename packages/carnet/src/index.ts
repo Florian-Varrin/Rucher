@@ -251,6 +251,8 @@ export {
   type HostSubagentPayload,
   type ProjectRelocation,
   type RelocatedFolder,
+  type TranscriptChunk,
+  type TranscriptSlice,
 } from './hosts/host.ts';
 export { rucherServer } from './hosts/rucher.ts';
 export {
@@ -273,6 +275,22 @@ export {
 } from './launch-plan.ts';
 export { type MergeResult } from './merge.ts';
 export { DEFAULT_PURGE_DAYS, purgeDays } from './purge.ts';
+export {
+  type IndexOptions,
+  type NoteMatch,
+  SEARCH_LIMITS,
+  type SearchHit,
+  type SearchOptions,
+  type SearchResults,
+  type SearchSource,
+  type SessionMatch,
+  SNIPPET_CLOSE,
+  SNIPPET_OPEN,
+  searchQuery,
+  transcriptsIndexed,
+} from './search.ts';
+export { SEARCH_TRIGGER_NAMES, SEARCH_TRIGGERS } from './db/search-schema.ts';
+export { readClaudeTranscript } from './hosts/claude-code-transcript.ts';
 export {
   type AddNoteInput,
   type AddNoteResult,

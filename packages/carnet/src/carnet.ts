@@ -125,6 +125,15 @@ import {
   unpairedAgent,
 } from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
+import {
+  forgetTranscript,
+  indexSession,
+  type IndexOptions,
+  refreshIndex,
+  reindex,
+  searchSessions,
+  type SearchOptions,
+} from './search.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
 export interface CarnetOptions {
@@ -338,6 +347,16 @@ export class Carnet {
     forRepo: (session: Session, repo: string, options?: MemoryOptions) =>
       repoMemory(this.ctx, session, repo, options),
     copyRepos: (from: string, into: string) => copyInjectedRepos(this.ctx, from, into),
+  };
+
+  readonly search = {
+    index: (session: string, options: IndexOptions = {}) =>
+      indexSession(this.ctx, session, { env: this.env, ...options }),
+    refresh: (all = false) => refreshIndex(this.ctx, { all, env: this.env }),
+    reindex: (all = false) => reindex(this.ctx, { all, env: this.env }),
+    forgetTranscript: (session: string) => forgetTranscript(this.ctx, session),
+    find: (question: string, options?: SearchOptions) =>
+      searchSessions(this.ctx, question, options),
   };
 
   readonly status = {

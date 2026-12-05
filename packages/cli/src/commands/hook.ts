@@ -163,11 +163,27 @@ export function postToolUse(stdinText: string, io: Io): number {
   });
 }
 
+// Search must never cost the hook its main work, so its failure is only reported.
+function indexForSearch(
+  carnet: ReturnType<typeof openCarnet>,
+  payload: { session_id: string; transcript_path?: string | undefined },
+  io: Io,
+): void {
+  try {
+    carnet.search.index(payload.session_id, { transcriptPath: payload.transcript_path });
+  } catch (error) {
+    io.stderr(
+      `rucher hook: search index: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
+}
+
 export function sessionEnd(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSessionEndPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleSessionEnd(carnet, payload);
+      indexForSearch(carnet, payload, io);
     });
   });
 }
@@ -207,6 +223,7 @@ export function stopHook(stdinText: string, io: Io): number {
     const payload = host.parseStopPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleStop(carnet, payload);
+      indexForSearch(carnet, payload, io);
     });
   });
 }

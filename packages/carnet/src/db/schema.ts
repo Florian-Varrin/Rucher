@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
+import { SEARCH_BACKFILL, SEARCH_TABLES, SEARCH_TRIGGERS } from './search-schema.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -590,6 +591,9 @@ ALTER TABLE sessions ADD COLUMN profile TEXT;
 ALTER TABLE sessions ADD COLUMN profile_def TEXT;
 UPDATE sessions SET backend = 'claude' WHERE host = 'claude-code';
 `,
+  `${SEARCH_TABLES}
+${SEARCH_TRIGGERS}
+${SEARCH_BACKFILL}`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

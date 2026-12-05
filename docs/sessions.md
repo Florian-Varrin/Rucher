@@ -90,6 +90,20 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
+## Find a session by its topic
+
+```bash
+rucher find "which session talked about the cache"
+rucher find cache --all       # every workspace
+rucher find --reindex         # rebuild the workspace's index, then search if a question is given
+```
+
+`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, status, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on you, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
+
+What is searched: session names, purposes and titles, agent names and tasks, notes still active, questions and their answers, review findings, the journal's notes, agent reports, and the text of the conversation itself. Carnet rows are indexed as they are written; reports and the conversation are read at the end of each turn (the `Stop` hook), when the session ends, and by `find` itself for what no hook caught (a turn interrupted before its end). From the conversation, only what you and Claude wrote is kept: tool calls and their outputs, thinking, images and injected reminders are left out, each message is cut at 8 KB, and a session's indexed conversation stops at 4 MB (`find` then says it is partly indexed). Each end of turn reads at most 2 MB, and one `find` catches up at most 16 MB: when more is left, it says so and `rucher find --reindex` reads it all.
+
+The index lives in `carnet.db`, on your machine, like the transcripts it comes from; it also ends up in the backups `ws rename` and `ws merge` take. Set `RUCHER_SEARCH_TRANSCRIPTS=0` in the environment Claude Code runs in to keep conversations out of it: the next end of turn removes the session's conversation from the index, and `rucher find --reindex` removes them all. `rucher sessions drop --purge` removes the session's conversation from the index with its transcript.
+
 ## Resume it
 
 ```bash

@@ -7,6 +7,7 @@ import {
   continuesConversation,
   projectsDirectory,
 } from './claude-code-store.ts';
+import { readClaudeTranscript } from './claude-code-transcript.ts';
 
 function modeArguments(plan: LaunchPlan): string[] {
   if (plan.mode === 'fork') return ['--resume', plan.parentId ?? '', '--fork-session'];
@@ -39,6 +40,7 @@ export const claudeCodeLaunch: LaunchHost = {
       existsSync(path),
     );
   },
+  readTranscript: readClaudeTranscript,
   // Claude Code writes no transcript before the first message. Every project directory is
   // searched, so a conversation filed under another cwd is never shadowed by a fresh one.
   hasConversation(session, env = process.env) {

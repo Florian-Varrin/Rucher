@@ -189,6 +189,7 @@ export const completionConfig = {
   subCommands: {
     status: { options: { session: sessions, kind: agentKinds, ...workspace } },
     log: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    find: { options: workspace },
     report: { args: { name: agents }, options: { session: sessions, ...workspace } },
     new: { options: workspace },
     tmp: { options: workspace },
@@ -249,6 +250,8 @@ export const completionConfig = {
 export const uncompletedArguments = [
   'status --interval',
   'log --count',
+  'find question',
+  'find --limit',
   'new name',
   'tmp name',
   'fork name',

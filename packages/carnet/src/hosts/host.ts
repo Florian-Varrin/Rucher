@@ -33,12 +33,27 @@ export interface HostStopPayload {
   session_id: string;
   cwd?: string | undefined;
   failed: boolean;
+  transcript_path?: string | undefined;
 }
 
 export interface HostSessionEndPayload {
   session_id: string;
   cwd?: string | undefined;
   reason?: string | undefined;
+  transcript_path?: string | undefined;
+}
+
+// One exchange of a conversation: a prompt and the text answered to it.
+export interface TranscriptChunk {
+  offset: number;
+  at: string | null;
+  text: string;
+}
+
+export interface TranscriptSlice {
+  chunks: TranscriptChunk[];
+  nextOffset: number;
+  size: number;
 }
 
 export interface HostToolPayload {
@@ -99,6 +114,7 @@ export interface LaunchHost {
   command(plan: LaunchPlan, passthrough?: readonly string[]): HostCommand;
   renameInstruction(name: string): string;
   transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
+  readTranscript?(path: string, fromOffset: number, maxBytes: number): TranscriptSlice;
   hasConversation(session: Session, env?: NodeJS.ProcessEnv): boolean;
   // True when the host carried the parent's conversation on under childId, rather than forking it.
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;

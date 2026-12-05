@@ -17,6 +17,10 @@ How the parts fit together today. Commands, files and statuses are described in 
 
 Views (status pane, status line, `agent_report`) are computed from the database, never maintained by the model.
 
+## Search
+
+`rucher find` reads an FTS5 index in Carnet (`search_docs` holds the text, `search_index` is its external-content FTS table, `search_sources` the read offsets of files; `packages/carnet/src/search.ts`, `db/search-schema.ts`). Carnet rows (sessions, agents, notes, questions, findings, journal notes) reach it through SQL triggers, so no write site knows about search. Files are read by code: agent reports when their mtime changes, and the host transcript incrementally from its last offset (`LaunchHost.readTranscript`), at Stop and SessionEnd and by `find` itself within a byte budget. The index has no foreign keys, so it can never make a Carnet write fail; a session delete trigger cleans it. The workspace of a hit is resolved at query time through `sessions` or `notes`, so workspace renames and merges need no index update. `sessions.summary` exists for a later model-written summary and is indexed; nothing writes it yet, and `find` computes each session's recap when it shows it.
+
 ## Hosts
 
 Claude Code specifics (payload parsing, session ids, transcript paths, settings rendering) are isolated in `packages/carnet/src/hosts/`. `sessions.host` and workspace `backends` are keyed by host id (`claude-code`).
