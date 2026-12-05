@@ -171,10 +171,31 @@ export {
   guardSubagentCall,
   handleToolStart,
   handleToolUse,
+  mainLaunchVerdict,
+  subagentVerdict,
   WAITING_TOOL,
 } from './hook/post-tool-use.ts';
-export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
-export { BUILT_IN_PLAN_DENIED, guardLaunch, LAUNCH_TOOLS } from './launch.ts';
+export {
+  type Access,
+  type CallContext,
+  checkToolCall,
+  type DenyRule,
+  GUARDED_TOOLS,
+  guardToolCall,
+  KIND_ACCESS,
+  kindOfAgentType,
+  scratchRoots,
+  type ToolCall,
+  toolCallOf,
+  type Verdict,
+} from './guard.ts';
+export {
+  BUILT_IN_PLAN_DENIED,
+  guardLaunch,
+  LAUNCH_TOOLS,
+  type LaunchCall,
+  launchVerdict,
+} from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,

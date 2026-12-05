@@ -3,8 +3,6 @@ import {
   claudeCode,
   claudeCodeHooks,
   GUARDED_TOOLS,
-  guardMainLaunch,
-  guardSubagentCall,
   handleSessionEnd,
   handleSessionStart,
   handleStop,
@@ -13,12 +11,13 @@ import {
   handleUserPromptSubmit,
   type HookHost,
   LAUNCH_TOOLS,
+  mainLaunchVerdict,
   openCarnet,
+  scratchRoots,
   SUBAGENT_RULES,
+  subagentVerdict,
   WAITING_TOOL,
 } from '@rucher/carnet';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Io } from '../io.ts';
 import { installedPlugin, pluginLagNotice } from '../plugin.ts';
 import { refreshStatusLine } from '../status-line.ts';
@@ -173,18 +172,6 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
-// Claude Code's versions and platforms differ on the parent of its per-user folder, so each known
-// one is accepted.
-function scratchRoots(io: Io): string[] {
-  const folder = `claude-${process.getuid?.() ?? 0}`;
-  const parents = [
-    io.env.CLAUDE_CODE_TMPDIR,
-    process.platform === 'win32' ? undefined : '/tmp',
-    tmpdir(),
-  ].filter((parent): parent is string => Boolean(parent));
-  return [...new Set(parents.map((parent) => join(parent, folder)))];
-}
-
 function denyToolCall(io: Io, reason: string): void {
   const hookSpecificOutput = {
     hookEventName: 'PreToolUse',
@@ -203,12 +190,14 @@ export function preToolUse(stdinText: string, io: Io): number {
     // The main agent's writes are never guarded, so only its questions and launches open the database.
     if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
     withCarnet(payload, io, (carnet) => {
-      const reason = guarded
-        ? guardSubagentCall(carnet, payload, scratchRoots(io))
-        : launch
-          ? guardMainLaunch(carnet, payload)
-          : handleToolStart(carnet, payload);
-      if (reason) denyToolCall(io, reason);
+      if (!guarded && !launch) {
+        handleToolStart(carnet, payload);
+        return;
+      }
+      const verdict = guarded
+        ? subagentVerdict(carnet, payload, scratchRoots(io.env))
+        : mainLaunchVerdict(carnet, payload);
+      if (!verdict.allow) denyToolCall(io, verdict.reason);
     });
   });
 }

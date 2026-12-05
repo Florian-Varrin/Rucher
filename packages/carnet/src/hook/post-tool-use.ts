@@ -1,6 +1,12 @@
 import type { Carnet } from '../carnet.ts';
-import { guardToolCall, kindOfAgentType } from '../guard.ts';
-import { guardLaunch } from '../launch.ts';
+import {
+  ALLOW,
+  checkToolCall,
+  denyReason,
+  KIND_ACCESS,
+  kindOfAgentType,
+  type Verdict,
+} from '../guard.ts';
 import { repoNameFor } from '../workspace/locate.ts';
 import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
@@ -34,44 +40,65 @@ export function handleToolStart(carnet: Carnet, payload: HostToolPayload): void 
   carnet.turn.wait(payload.session_id);
 }
 
+export function subagentVerdict(
+  carnet: Carnet,
+  payload: HostToolPayload,
+  scratchRoots: string[],
+): Verdict {
+  if (!payload.agent_id || !payload.tool_name) return ALLOW;
+  const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
+  const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
+  if (!kind) return ALLOW;
+  return checkToolCall(
+    KIND_ACCESS[kind],
+    {
+      tool: payload.tool_name,
+      filePath: payload.file_path,
+      command: payload.command,
+      cwd: payload.cwd,
+    },
+    {
+      label: `the ${kind} contract`,
+      worktree: agent?.worktree,
+      sandbox: agent?.sandbox,
+      scratchRoots,
+    },
+  );
+}
+
 export function guardSubagentCall(
   carnet: Carnet,
   payload: HostToolPayload,
   scratchRoots: string[],
 ): string | undefined {
-  if (!payload.agent_id || !payload.tool_name) return undefined;
-  const agent = carnet.agents.byHostAgentId(payload.session_id, payload.agent_id);
-  const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
-  if (!kind) return undefined;
-  return guardToolCall({
-    kind,
-    toolName: payload.tool_name,
-    filePath: payload.file_path,
-    command: payload.command,
-    cwd: payload.cwd,
-    worktree: agent?.worktree,
-    sandbox: agent?.sandbox,
-    scratchRoots,
-  });
+  return denyReason(subagentVerdict(carnet, payload, scratchRoots));
 }
 
 // The main agent's launches: the built-in Plan subagent and plan mode never stand in for a Rucher
 // plan agent, and an Agent call naming a registered agent must use that kind's subagent type.
-export function guardMainLaunch(carnet: Carnet, payload: HostToolPayload): string | undefined {
-  if (payload.agent_id || !payload.tool_name) return undefined;
-  if (!carnet.sessions.get(payload.session_id)) return undefined;
+export function mainLaunchVerdict(carnet: Carnet, payload: HostToolPayload): Verdict {
+  if (payload.agent_id || !payload.tool_name) return ALLOW;
+  if (!carnet.sessions.get(payload.session_id)) return ALLOW;
   const named = carnet.agents.unpaired(payload.session_id, payload.launched_names ?? []);
-  const reason = guardLaunch({
-    toolName: payload.tool_name,
-    subagentType: payload.subagent_type,
-    named,
-    pendingPlan:
-      payload.tool_name === 'EnterPlanMode'
-        ? carnet.agents.pendingPlan(payload.session_id)
-        : undefined,
-  });
-  if (!reason && named && payload.tool_name !== 'EnterPlanMode') {
+  const planMode = payload.tool_name === 'EnterPlanMode';
+  const verdict = checkToolCall(
+    'main',
+    { tool: payload.tool_name, subagentType: payload.subagent_type },
+    {
+      label: 'the main session',
+      scratchRoots: [],
+      launch: {
+        named,
+        pendingPlan: planMode ? carnet.agents.pendingPlan(payload.session_id) : undefined,
+      },
+    },
+  );
+  if (verdict.allow && named && !planMode) {
     carnet.agents.requestLaunch(payload.session_id, named.name);
   }
-  return reason;
+  return verdict;
+}
+
+export function guardMainLaunch(carnet: Carnet, payload: HostToolPayload): string | undefined {
+  return denyReason(mainLaunchVerdict(carnet, payload));
 }
