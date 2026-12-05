@@ -1,0 +1,43 @@
+# Conventions
+
+## Language and naming
+
+- Everything committed is in English: code, comments, docs, commit messages, `ai/`.
+- Single quotes (Oxfmt `singleQuote`, `vite.config.ts`).
+- No abbreviations in names, except `io`, `env`, `id`, `db`, `ctx`.
+- Examples in docs, tests and fixtures use the made-up `shop` workspace (`shop-api`, `shop-web`), never real projects or people.
+
+## Code
+
+- Push logic into Carnet: tools infer state and defaults, take few required parameters, and return short text (see `decisions.md`).
+- Comments: as few as possible, only to explain a non-obvious why, never how; never refer to a function's call site; never refer to files outside Git.
+- Code and comments describe the present; history lives in Git.
+- Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
+
+## Docs
+
+- `docs/` describes the current state only; history lives in Git and the changelogs.
+- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files, then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- A behaviour change updates `docs/` and `ai/common/` in the same change.
+
+## Checks and tests
+
+- `pnpm run ready` (build, check, test), or `pnpm run build && pnpm exec vp check --fix && pnpm -r test`. Commands: `CONTRIBUTING.md`.
+- Tests use a temporary database and never a real location: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR` (and `XDG_*`, `HOME` where a code path reads them), inherited `RUCHER_*` variables stripped. Helpers: `packages/carnet/tests/helpers.ts`.
+
+## Local data
+
+- A development build must run with a temporary `RUCHER_HOME`: it would otherwise migrate the user's real database ahead of the installed CLI.
+- The user's real Carnet database, Rucher config, state and Claude Code config are shared by sessions running in parallel. Never change them without telling the human first and waiting for their go. Read-only copies (`VACUUM INTO` a temporary file) are fine.
+
+## Scope
+
+- Work in this repository changes this repository only. Other repos of a workspace are read-only references: never plan, propose or list changes for them.
+
+## Branches and commits
+
+- Work lands on `develop`. `staging` (betas) and `master` (stable) are release branches the human merges into; never commit on them.
+- Check `git branch --show-current` before applying or committing, and branch worktrees from `develop`.
+- Only the human commits. Agents never commit, push or stash.
+- Commit messages: one subject line, a plain sentence saying what changed and why, no conventional prefix, no body.
+- A change that ships (`packages/`, `plugin/`, root manifests, lockfile) needs a changeset before it reaches `staging` or `master` (`CONTRIBUTING.md`, "Releasing"). The human decides when to add one.
