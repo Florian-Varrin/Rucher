@@ -183,6 +183,29 @@ test('a bad workspace file never opens the fork guard', () => {
   expect(io.errors).toEqual([]);
 });
 
+test("a session's own workspace file, unreadable or of the wrong shape, never opens the fork guard", () => {
+  const { send, workspace } = started();
+  const file = join(workspace.definition, 'workspace.json');
+  const valid = readFileSync(file, 'utf8');
+  const write = () =>
+    send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path: '/repo/src/a.ts' },
+    });
+  for (const broken of [
+    valid.slice(0, 10),
+    JSON.stringify({ ...JSON.parse(valid), repos: 'api' }),
+    'null',
+  ]) {
+    writeFileSync(file, broken);
+    const io = write();
+    expect(io.output.join('')).toContain('deny');
+    expect(io.errors).toEqual([]);
+  }
+});
+
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {
   const { send, env, root } = started();
   const carnet = openCarnet({ cwd: root, env });

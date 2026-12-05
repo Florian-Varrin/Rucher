@@ -129,8 +129,8 @@ export function usableWorkspaceConfig(workspace: Workspace | null | undefined): 
   return workspace?.config;
 }
 
-// One unreadable workspace.json must not hide the other workspaces from the hooks.
-function loadableWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace | undefined {
+// An unreadable workspace.json must not take the hooks down, the fork guard above all.
+export function loadableWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace | undefined {
   try {
     return loadWorkspace(name, env);
   } catch {

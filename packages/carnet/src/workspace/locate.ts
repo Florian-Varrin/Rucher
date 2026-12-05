@@ -8,6 +8,7 @@ import {
   type WorkspaceRepo,
   workspaceExists,
   listWorkspaces,
+  loadableWorkspace,
   loadWorkspace,
 } from './workspace.ts';
 
@@ -85,7 +86,7 @@ export function resolveWorkspace({
   if (db && sessionId) {
     const name = sessionWorkspaceName(db, sessionId);
     if (name !== undefined && workspaceExists(name, env)) {
-      return { workspace: loadWorkspace(name, env), origin: 'session' };
+      return { workspace: loadableWorkspace(name, env) ?? null, origin: 'session' };
     }
   }
   if (workspace) return { workspace: namedWorkspace(workspace, env), origin: 'option' };

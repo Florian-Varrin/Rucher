@@ -183,6 +183,26 @@ test('an unreadable or misconfigured workspace never hides the others', () => {
   );
 });
 
+test('a session whose workspace file is unreadable resolves to no workspace instead of failing', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  const carnet = openCarnet({ workspace: 'shop', env });
+  try {
+    carnet.sessions.create({ id: 'session-1', kind: 'temp', cwd: shop.runDirectory });
+    const file = join(shop.definition, 'workspace.json');
+    const valid = readFileSync(file, 'utf8');
+    for (const broken of ['{ "repos": [', JSON.stringify({ ...JSON.parse(valid), repos: 'api' })]) {
+      writeFileSync(file, broken);
+      expect(resolveWorkspace({ db: carnet.db, sessionId: 'session-1', env })).toEqual({
+        workspace: null,
+        origin: 'session',
+      });
+    }
+  } finally {
+    carnet.close();
+  }
+});
+
 test('dropWorkspace removes the definition, and the run directory with purge', () => {
   const { env } = setup();
   const kept = createWorkspace('shop', { env });
