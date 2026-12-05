@@ -48,6 +48,7 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
     reportPath: join(reports, 'cache.md'),
     hasQuestions: false,
   });
+  carnet.references.add(session, join(reports, 'cache.md'));
   carnet.agents.start(session, {
     name: 'spike',
     task: 't',
@@ -141,6 +142,9 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
     { report_path: null, sandbox: join(store.runDirectory, 'sandboxes', 'shop-spike') },
   ]);
   expect(existsSync(join(store.runDirectory, 'sandboxes', 'shop-spike'))).toBe(true);
+  expect(rows(carnet, `SELECT path FROM reference_docs WHERE session = '${FROM_SESSION}'`)).toEqual(
+    [{ path: join(reports, 'shop-cache.md') }],
+  );
   expect(readFileSync(join(store.runDirectory, 'merged-shop', 'notes.txt'), 'utf8')).toBe(
     'shop notes\n',
   );

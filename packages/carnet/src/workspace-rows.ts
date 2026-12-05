@@ -79,6 +79,7 @@ const RUN_PATH_COLUMNS = [
   ['agents', 'sandbox'],
   ['agents', 'worktree'],
   ['events', 'link'],
+  ['reference_docs', 'path'],
 ] as const;
 
 export function rewriteRunDirectory(db: DatabaseSync, from: string, to: string): number {
