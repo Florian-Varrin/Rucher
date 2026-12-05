@@ -1,0 +1,38 @@
+# Architecture
+
+How the parts fit together today. Commands, files and statuses are described in `docs/`; this file gives the shape and the reasons.
+
+## One database, one library
+
+- `@rucher/carnet` holds all logic and state: one SQLite database per user (`node:sqlite`, WAL, no native dependency, Node 24+), shared by every workspace. Paths follow XDG; `RUCHER_HOME` puts everything under one folder (`docs/reference/files-and-env.md`).
+- Schema migrations are an array in `packages/carnet/src/db/schema.ts`, versioned by `PRAGMA user_version`, run under `BEGIN IMMEDIATE` on the first open by any command. A newer database than the code is refused (`SCHEMA_TOO_NEW`).
+- Data access is one function per operation taking a `Ctx { db, now }`; errors are one `CarnetError` with a code union (`docs/reference/errors.md`).
+- The CLI is a thin layer: citty parses, commands are plain functions taking an `Io` object, so tests run without spawning processes.
+
+## Three writers into Carnet
+
+1. **The MCP server** (`packages/carnet/src/mcp/`, started by `rucher serve`, registered by the plugin as server `carnet`): the tools the main agent and its forks call. The server finds its session by the parent `claude` process recorded by the SessionStart hook, then by the host's session env variable, else `NO_SESSION`; it never caches the answer.
+2. **Hooks** (`plugin/hooks/hooks.json` → `rucher hook <event>` → `packages/carnet/src/hook/`): session start and end, prompt submit, Stop/StopFailure, Pre/PostToolUse, SubagentStart/Stop. They record sessions, the main turn, fork pairing and run the guard. A hook never blocks a Claude Code session on its own error.
+3. **The CLI** (`rucher ws`, `sessions`, `notes`, `new`/`resume`/`fork`): workspace and session management, launches.
+
+Views (status pane, status line, `agent_report`) are computed from the database, never maintained by the model.
+
+## Hosts
+
+Claude Code specifics (payload parsing, session ids, transcript paths, settings rendering) are isolated in `packages/carnet/src/hosts/`. `sessions.host` and workspace `backends` are keyed by host id (`claude-code`).
+
+## Agents
+
+- An agent row is keyed by `(session, name)`; it has a kind, a status (the human's next action), an optional worktree, sandbox, report path and `blocked_on`.
+- **Pairing:** `agent_start` registers the agent; the PreToolUse hook on the `Agent` call marks the launch, and SubagentStart pairs the Claude Code subagent id (`host_agent_id`) with the agent named in the call. The oldest unpaired running agent is only a fallback.
+- **Guard:** PreToolUse hooks check each agent's own calls against its kind (`packages/carnet/src/guard.ts`, `launch.ts`, `shell.ts`): file-tool paths, `git commit/push/stash`, and the main agent's launches (no built-in `Plan` subagent, a launch must fit the named agent's kind). The row is read on every call, so a promotion changes the fence at once. Table in `docs/agents.md`.
+- **Reports:** forks write in their scratchpad; `agent_done` copies the report into `<run directory>/reports/<name>.md`, and Carnet appends questions, findings, answers and decisions. A promoted agent's previous report is kept as `<name>.<kind>.md`.
+- **Kinds** are hard-coded in Carnet (`agents.ts`, `kinds.ts`, `status/model.ts`, `findings.ts`) and their contracts are the `docs/kinds/*.md` files.
+
+## Generated files
+
+`pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, and the launch commands, the `next` skill and the cold agents from `docs/kinds/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
+
+## Status line
+
+Claude Code mods cannot open SQLite, so Carnet rewrites a one-line status file per session on every change, read by `rucher statusline` and the plugin's mod.

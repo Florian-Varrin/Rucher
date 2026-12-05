@@ -1,0 +1,65 @@
+# Pitfalls
+
+Traps met while building Rucher. Each one says what goes wrong and what to do.
+
+## SQLite and migrations
+
+- **CHECK constraints need a rebuild.** `agents.kind`, `agents.promoted_from`, `agents.status`, `events.type` and `review_findings.decision` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value needs a table-rebuild migration, not only a zod enum change.
+- **Several sessions migrate at once** after an install, from their hooks: migrations run under `BEGIN IMMEDIATE` with the version re-read inside.
+- **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install.
+- **A migration that must refuse some rows needs a check before the SQL**: a NOT NULL rebuild alone fails with an unhelpful constraint error.
+- **WAL:** copying only `carnet.db` can miss recent data. Back up with `VACUUM INTO`.
+- **A table rebuild keeps foreign keys that reference it by name valid**, since the parent is resolved when the child is checked.
+- **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
+- **NULLs are distinct in UNIQUE**: unique names among NULL keys need a second partial unique index.
+- **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
+- **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
+- **Reads write:** `getAgent`/`listAgents` publish overdue agents and MCP calls touch the session, so a read-only client would trigger writes.
+
+## Agents and reports
+
+- **Reusing an agent name deletes the closed agent of that name**, and its questions and findings cascade: the history is lost.
+- **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole and run `git worktree repair` from the new path.
+- **A report family** (`x.md`, `x.plan.md`, `x.research.md`) is renamed as a whole on a merge collision, since the kept paths derive from `report_path`.
+- **Report sections end at the next `##` outside code fences**: a fenced example heading must not cut a section.
+- **Forks ignore a model override** and always run on the session's model; a per-launch model only applies to cold agents.
+- **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
+- **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
+- **A reboot clears `/tmp`**, scratchpads and any worktree there: put implement worktrees beside the repo.
+
+## Claude Code behaviour
+
+- **Plugin hooks run in every Claude Code session on the machine**: outside a workspace they stay silent unless `rucher` launched the session.
+- **The CLI and the plugin update separately**: a new CLI can run under old plugin hooks, so a state set by one hook needs its clearing hook registered too. Claude Code keeps old plugin versions under its plugin cache; `installed_plugins.json` says which one is installed.
+- **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
+- **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
+- **Claude Code writes a transcript only at the first message**: a session closed before it has a Carnet row but nothing to resume.
+- **Continuing a conversation under a new id** writes `continued-in` in the old transcript and `derived-from` in the new; Carnet merges the parent into the new id.
+- **PreToolUse cannot tell the main agent from a subagent by matcher**; inside subagents the payload carries `agent_id` and `agent_type`, which find the Carnet agent through `host_agent_id`.
+- **Kind confusion with a built-in subagent type happens before any skill body loads**: only descriptions, MCP instructions and core rules steer it; the PreToolUse deny on `Agent` is the backstop.
+- **Scratchpads sit under `/tmp/claude-<uid>` on Linux whatever `TMPDIR` says**, and macOS `/tmp` is `/private/tmp`: the guard compares real paths across all known roots.
+- **Pattern guards on Bash judge text, not effects**: quotes, comments and heredocs must be parsed as text; git global options (`-C`, `-c`) must be matched.
+- **Plugin command names follow their folder under `commands/`** (`start/review` gives `rucher:start:review`); `skills/` is read one level deep.
+- **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
+- **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
+- **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
+
+## CLI and tests
+
+- **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
+- **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
+- **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
+- **Shell completion never sees options typed after the cursor.**
+- **`styleText` needs `{ validateStream: false }`**, or Node strips colours itself when stdout is not a TTY.
+- **The pane colours lines after truncation**: dimming a token must check it survived the cut.
+- **Node warns on stderr when `NO_COLOR` and `FORCE_COLOR` are both set**: binary tests cannot assert exact stderr.
+- **Use `pnpm exec vp check --fix`**, not `npx vp`, which does not pick the workspace's Vite+.
+- **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails.
+
+## Git and releases
+
+- **After a stable release, merge `master` back into `develop` and `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it.
+- **`verify.yml` runs only on `develop` pushes and pull requests**: another pushed branch gets no CI without a pull request.
+- **Check the current branch before applying or committing**: after a release the checkout may be left on `staging`.
+- **Two forks reformatting the same Markdown table conflict on the whole table**: take one side and reapply the other's edits by hand.
+- **Merging duplicated commits:** a commit restoring a line to the merge base lets git keep the other side silently; diff the result against the source. `git patch-id` shows whether a conflicted side has anything left to keep.
