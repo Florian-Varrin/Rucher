@@ -90,6 +90,20 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
+## Find a session by its topic
+
+```bash
+rucher find "which session talked about the cache"
+rucher find cache --all       # every workspace
+rucher find --reindex         # rebuild the workspace's index, then search if a question is given
+```
+
+`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, status, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on you, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
+
+What is searched: session names, purposes and titles, agent names and tasks, notes still active, questions and their answers, review findings, the journal's notes, agent reports, and the text of the conversation itself. Carnet rows are indexed as they are written; reports and the conversation are read at the end of each turn (the `Stop` hook), when the session ends, and by `find` itself for what no hook caught (a turn interrupted before its end). From the conversation, only what you and Claude wrote is kept: tool calls and their outputs, thinking, images and injected reminders are left out, each message is cut at 8 KB, and a session's indexed conversation stops at 4 MB (`find` then says it is partly indexed). Each end of turn reads at most 2 MB, and one `find` catches up at most 16 MB: when more is left, it says so and `rucher find --reindex` reads it all.
+
+The index lives in `carnet.db`, on your machine, like the transcripts it comes from; it also ends up in the backups `ws rename` and `ws merge` take. Set `RUCHER_SEARCH_TRANSCRIPTS=0` in the environment Claude Code runs in to keep conversations out of it: the next end of turn removes the session's conversation from the index, and `rucher find --reindex` removes them all. `rucher sessions drop --purge` removes the session's conversation from the index with its transcript.
+
 ## Resume it
 
 ```bash
@@ -102,7 +116,7 @@ rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--act
 
 `rucher fork <session> [<name>] [--active]` resumes the session with `--fork-session`: Claude Code gives the branch a new id, and the `SessionStart` hook records it as a child of the original. The branch is `temp` unless `--active` is given, which needs a name.
 
-On resume, the `SessionStart` hook adds context to the conversation: the session's status view and its last 20 journal events, capped at about 2000 characters (oldest events dropped first). Claude picks up where it stopped without you pasting anything.
+On resume, the `SessionStart` hook adds one line to the conversation: the Main line, what waits on you first, the number of running and blocked agents, and the last journal event. The resumed conversation already holds its history; the main agent calls `session_resume_info` for the full status view and the last 20 events when it needs them.
 
 The other ways back in also stay in the same Carnet session: `claude --resume <id>`, `claude --continue`, the resume picker and `/resume`. The MCP server follows the session the hooks last recorded for its Claude process, so tool calls land where the conversation is.
 
@@ -118,7 +132,7 @@ Each fork the main agent dispatches is an agent of the session: `agent_start` re
 
 ## The rules a session runs with
 
-A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), plus the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`) and one line naming the session. Forks inherit them; named sub-agents get short reporting rules from the `SubagentStart` hook.
+A session started with `rucher` gets the Rucher core rules appended to its system prompt (see [workflow.md](workflow.md#where-the-rules-live)), plus the workspace's own rules from `prompt.md` in its definition (`~/.config/rucher/workspaces/<name>/`) and one line naming the session. Forks inherit them and get their kind's contract from the `SubagentStart` hook; named sub-agents get short reporting rules from it.
 
 Claude Code keeps a session's system prompt until the conversation is compacted, so:
 
@@ -149,7 +163,7 @@ rucher sessions move shop-auth --to shop             # agents, Main line, journa
 rucher sessions move shop-auth --to shop --merge     # when shop already has the session
 ```
 
-`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: agents whose name the target already uses stay out, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
+`--to` takes a workspace name. The session changes workspace; its agents, its Main line and its journal follow it, and its notes stay in the workspace they were written in. Without `--merge`, a target with a session of the same name is refused. With `--merge`, the two are joined: every agent moves, closed ones included, and an open agent whose name is open in the target is closed, and the target keeps its Main line when it has one. Report files are not moved: copy them to the target's `reports/` by hand.
 
 ## Housekeeping
 

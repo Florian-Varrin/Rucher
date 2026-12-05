@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -48,6 +48,7 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
     reportPath: join(reports, 'cache.md'),
     hasQuestions: false,
   });
+  carnet.references.add(session, join(reports, 'cache.md'));
   carnet.agents.start(session, {
     name: 'spike',
     task: 't',
@@ -60,7 +61,7 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
   writeFileSync(join(project, `${session}.jsonl`), '{}\n');
   writeFileSync(join(project, 'memory', 'shared.md'), `${name} memory\n`);
   writeFileSync(join(project, 'memory', 'MEMORY.md'), `- [Shared](shared.md) — ${name}\n`);
-  writeFileSync(join(workspace.definition, 'CLAUDE.md'), `${name} instructions\n`);
+  writeFileSync(join(workspace.definition, 'AGENTS.md'), `${name} instructions\n`);
   carnet.close();
   return workspace;
 }
@@ -73,13 +74,22 @@ function setup() {
   mkdirSync(web);
   const shop = populate(env, 'shop', FROM_SESSION, [api, web]);
   const store = populate(env, 'store', INTO_SESSION, [api]);
+  // shop still keeps its instructions under the legacy name.
+  renameSync(join(shop.definition, 'AGENTS.md'), join(shop.definition, 'CLAUDE.md'));
+  mkdirSync(join(shop.definition, 'repos'));
+  writeFileSync(join(shop.definition, 'repos', 'shop-api.md'), 'shop api notes\n');
+  writeFileSync(join(shop.definition, 'repos', 'shop-web.md'), 'shop web notes\n');
+  mkdirSync(join(store.definition, 'repos'));
+  writeFileSync(join(store.definition, 'repos', 'api.md'), 'store api notes\n');
   const intoFile = join(store.definition, 'workspace.json');
   const file = JSON.parse(readFileSync(intoFile, 'utf8'));
   file.repos[0].name = 'api';
-  file.backends = { 'claude-code': { settings: { model: 'opus' } } };
+  file.hosts = { 'claude-code': { settings: { model: 'opus' } } };
   writeFileSync(intoFile, JSON.stringify(file));
   const fromFile = join(shop.definition, 'workspace.json');
   const from = JSON.parse(readFileSync(fromFile, 'utf8'));
+  // An older workspace.json, still under backends.
+  delete from.hosts;
   from.backends = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
   writeFileSync(fromFile, JSON.stringify(from));
   const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
@@ -132,6 +142,9 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
     { report_path: null, sandbox: join(store.runDirectory, 'sandboxes', 'shop-spike') },
   ]);
   expect(existsSync(join(store.runDirectory, 'sandboxes', 'shop-spike'))).toBe(true);
+  expect(rows(carnet, `SELECT path FROM reference_docs WHERE session = '${FROM_SESSION}'`)).toEqual(
+    [{ path: join(reports, 'shop-cache.md') }],
+  );
   expect(readFileSync(join(store.runDirectory, 'merged-shop', 'notes.txt'), 'utf8')).toBe(
     'shop notes\n',
   );
@@ -145,10 +158,18 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
   expect(existsSync(claudeProjectFolder(shop.runDirectory, env))).toBe(false);
   const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
   expect(definition.repos.map((repo: { name?: string }) => repo.name)).toEqual(['api', 'shop-web']);
-  expect(definition.backends['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
-  expect(result.settingsConflicts).toEqual(['backends.claude-code.settings.model']);
-  const instructions = readFileSync(join(store.definition, 'CLAUDE.md'), 'utf8');
+  expect(definition.backends).toBeUndefined();
+  expect(definition.hosts['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
+  expect(result.settingsConflicts).toEqual(['hosts.claude-code.settings.model']);
+  const instructions = readFileSync(join(store.definition, 'AGENTS.md'), 'utf8');
   expect(instructions).toBe('store instructions\n\n## Ex-workspace shop\n\nshop instructions\n');
+  expect(result.instructionsPath).toBe(join(store.definition, 'AGENTS.md'));
+  expect(readFileSync(join(store.definition, 'repos', 'api.md'), 'utf8')).toBe(
+    'store api notes\n\n## Ex-workspace shop\n\nshop api notes\n',
+  );
+  expect(readFileSync(join(store.definition, 'repos', 'shop-web.md'), 'utf8')).toBe(
+    '## Ex-workspace shop\n\nshop web notes\n',
+  );
   expect(JSON.parse(readFileSync(claudeConfigFile(env), 'utf8')).projects).toEqual({
     [store.runDirectory]: { t: 2 },
   });
@@ -162,6 +183,11 @@ test('the plan names the renumbering and every renamed file, and writes nothing'
   expect([plan.firstNumber, plan.lastNumber]).toEqual([2, 3]);
   expect(plan.reposAdded).toHaveLength(1);
   expect(plan.reposRenamed).toEqual([['shop-api', 'api']]);
+  expect(plan.instructions).toBe('CLAUDE.md');
+  expect(plan.repoInstructions.map((move) => move.to.split('/').pop())).toEqual([
+    'api.md',
+    'shop-web.md',
+  ]);
   expect(plan.reports.map((move) => move.to.split('/').pop())).toEqual([
     'shop-cache.md',
     'shop-cache.plan.md',
@@ -205,6 +231,90 @@ test('a session name in both, a repo name at two paths or a running session stop
     code(() => mergeWorkspaces(carnet.db, 'a', 'b', { env: third.env, isAlive: notAlive })),
   ).toBe('REPO_NAME_TAKEN');
   expect(workspaceExists('a', third.env)).toBe(true);
+});
+
+test('a workspace merge replaces a run leaf whole and keeps a leaf the destination lacks', () => {
+  const { root, env } = homes();
+  const api = join(root, 'shop-api');
+  const web = join(root, 'shop-web');
+  mkdirSync(api);
+  mkdirSync(web);
+  const shop = createWorkspace('shop', { env, repos: [api] });
+  const store = createWorkspace('store', { env, repos: [web] });
+  const write = (definition: string, run: unknown, decide: unknown) => {
+    const path = join(definition, 'workspace.json');
+    const file = JSON.parse(readFileSync(path, 'utf8'));
+    file.run = run;
+    file.decide = decide;
+    writeFileSync(path, JSON.stringify(file));
+  };
+  write(
+    shop.definition,
+    {
+      default: { backend: 'cursor', model: 'grok' },
+      kinds: {
+        review: { backend: 'cursor', model: 'grok' },
+        implement: { backend: 'cursor', model: 'grok' },
+      },
+    },
+    { model: 'cloudflare/clef-flash', fallback: 'none' },
+  );
+  write(
+    store.definition,
+    { default: { backend: 'claude' }, kinds: { review: 'claude/opus' } },
+    { model: 'none' },
+  );
+  const carnet = openWorkspaceCarnet(null, { env });
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
+  expect(definition.run).toEqual({
+    default: { backend: 'claude' },
+    kinds: {
+      review: 'claude/opus',
+      implement: { backend: 'cursor', model: 'grok' },
+    },
+  });
+  expect(definition.decide).toEqual({ model: 'none', fallback: 'none' });
+});
+
+test('a workspace merge replaces a run shorthand leaf whole', () => {
+  const { root, env } = homes();
+  mkdirSync(join(root, 'shop-api'));
+  mkdirSync(join(root, 'shop-web'));
+  const shop = createWorkspace('shop', { env, repos: [join(root, 'shop-api')] });
+  const store = createWorkspace('store', { env, repos: [join(root, 'shop-web')] });
+  const write = (definition: string, run: unknown) => {
+    const path = join(definition, 'workspace.json');
+    const file = JSON.parse(readFileSync(path, 'utf8'));
+    file.run = run;
+    writeFileSync(path, JSON.stringify(file));
+  };
+  write(shop.definition, { review: { backend: 'cursor', model: 'grok' } });
+  write(store.definition, { review: { backend: 'claude' } });
+  const carnet = openWorkspaceCarnet(null, { env });
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
+  expect(definition.run).toEqual({ kinds: { review: { backend: 'claude' } } });
+});
+
+test('a workspace merge keeps only the destination when shorthand and kinds name the same pair', () => {
+  const { root, env } = homes();
+  mkdirSync(join(root, 'shop-api'));
+  mkdirSync(join(root, 'shop-web'));
+  const shop = createWorkspace('shop', { env, repos: [join(root, 'shop-api')] });
+  const store = createWorkspace('store', { env, repos: [join(root, 'shop-web')] });
+  const write = (definition: string, run: unknown) => {
+    const path = join(definition, 'workspace.json');
+    const file = JSON.parse(readFileSync(path, 'utf8'));
+    file.run = run;
+    writeFileSync(path, JSON.stringify(file));
+  };
+  write(shop.definition, { kinds: { review: { backend: 'cursor', model: 'grok' } } });
+  write(store.definition, { review: { backend: 'claude' } });
+  const carnet = openWorkspaceCarnet(null, { env });
+  mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
+  expect(definition.run).toEqual({ kinds: { review: { backend: 'claude' } } });
 });
 
 test('an undo step that fails lists the commands left to run and the backup', () => {

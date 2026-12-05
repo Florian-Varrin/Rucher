@@ -1,3 +1,5 @@
+import { mergeReferences } from './references.ts';
+import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
@@ -11,13 +13,29 @@ export interface MergeResult {
   movedTable: boolean;
 }
 
-function namesOf(ctx: Ctx, session: string): string[] {
-  const rows = ctx.db
-    .prepare('SELECT name FROM agents WHERE session = ?')
-    .all(session) as unknown as {
-    name: string;
-  }[];
-  return rows.map((row) => row.name);
+export interface AgentMergePlan {
+  moved: string[];
+  // Open in both sessions: the source's agent is closed, since a name is unique among open agents.
+  closed: { id: number; name: string }[];
+}
+
+// Every agent follows its session, closed ones included, so none loses its history.
+export function agentMergePlan(db: DatabaseSync, fromId: string, intoId: string): AgentMergePlan {
+  const rows = db
+    .prepare(
+      `SELECT id, name, status != 'closed' AND EXISTS (
+         SELECT 1 FROM agents other
+         WHERE other.session = ? AND other.name = agents.name AND other.status != 'closed'
+       ) AS collides
+       FROM agents WHERE session = ? ORDER BY started_at, id`,
+    )
+    .all(intoId, fromId) as { id: number; name: string; collides: number }[];
+  return {
+    moved: [...new Set(rows.filter((row) => !row.collides).map((row) => row.name))],
+    closed: rows
+      .filter((row) => row.collides)
+      .map((row) => ({ id: Number(row.id), name: row.name })),
+  };
 }
 
 export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeResult {
@@ -27,17 +45,14 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
   const from = requireSession(ctx, fromId);
   const into = requireSession(ctx, intoId);
   const at = nowIso(ctx);
-  const taken = new Set(namesOf(ctx, intoId));
-  const fromNames = namesOf(ctx, fromId);
-  const movedAgents = fromNames.filter((name) => !taken.has(name));
-  const closedAgents = fromNames.filter((name) => taken.has(name));
+  const plan = agentMergePlan(ctx.db, fromId, intoId);
   ctx.db.exec('BEGIN');
   try {
-    const moveAgent = ctx.db.prepare(
-      'UPDATE agents SET session = ?, updated_at = ? WHERE session = ? AND name = ?',
-    );
-    for (const name of movedAgents) moveAgent.run(intoId, at, fromId, name);
-    closeAgentsWhere(ctx.db, 'session = ?', [fromId], at);
+    for (const agent of plan.closed) closeAgentsWhere(ctx.db, 'id = ?', [agent.id], at);
+    ctx.db
+      .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
+      .run(intoId, at, fromId);
+    mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
     );
@@ -67,8 +82,8 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
     ctx.db.exec('COMMIT');
     return {
       session: requireSession(ctx, intoId),
-      movedAgents,
-      closedAgents,
+      movedAgents: plan.moved,
+      closedAgents: plan.closed.map((agent) => agent.name),
       movedEvents,
       movedTable,
     };

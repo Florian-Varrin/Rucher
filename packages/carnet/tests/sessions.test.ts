@@ -8,7 +8,7 @@ import {
   openDatabase,
   handleSessionStart,
   handleUserPromptSubmit,
-  claudeCode,
+  claudeCodeHooks,
   transcriptTitle,
 } from '../src/index.ts';
 import { makeCarnet, SESSION, tempDirectory, testWorkspace } from './helpers.ts';
@@ -110,7 +110,7 @@ test('ensure creates a temporary row when the hook was missed', () => {
 
 test('the Claude Code session payload is validated and handleSessionStart upserts', () => {
   const { carnet, root } = makeCarnet();
-  const payload = claudeCode.parseSessionPayload(
+  const payload = claudeCodeHooks.parseSessionPayload(
     JSON.stringify({
       session_id: SESSION,
       cwd: root,
@@ -125,7 +125,7 @@ test('the Claude Code session payload is validated and handleSessionStart upsert
     session_title: undefined,
   });
   expect(handleSessionStart(carnet, payload, { processId: 7 }).session.hostPid).toBe(7);
-  expect(() => claudeCode.parseSessionPayload('{}')).toThrowError(TypeError);
+  expect(() => claudeCodeHooks.parseSessionPayload('{}')).toThrowError(TypeError);
 });
 
 test('find accepts a name, a full id or a unique id prefix, names first', () => {
@@ -179,14 +179,14 @@ test('a title taken by another session is not adopted', () => {
 test('the prompt hook names the session from the payload title', () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root });
-  const payload = claudeCode.parsePromptPayload(
+  const payload = claudeCodeHooks.parsePromptPayload(
     JSON.stringify({ session_id: SESSION, cwd: root, session_title: 'shop-auth', prompt: 'hi' }),
   );
-  expect(handleUserPromptSubmit(carnet, claudeCode, payload)).toMatchObject({
+  expect(handleUserPromptSubmit(carnet, claudeCodeHooks, payload)).toMatchObject({
     name: 'shop-auth',
     kind: 'active',
   });
-  const unchanged = handleUserPromptSubmit(carnet, claudeCode, payload);
+  const unchanged = handleUserPromptSubmit(carnet, claudeCodeHooks, payload);
   expect(unchanged.name).toBe('shop-auth');
 });
 
@@ -198,7 +198,7 @@ test('without a payload title the prompt hook reads the last transcript title', 
   writeFileSync(transcript, `${line('shop-old')}\n{"type":"user"}\n${line('shop-cart')}\n`);
   expect(transcriptTitle(transcript)).toBe('shop-cart');
   expect(transcriptTitle(join(root, 'missing.jsonl'))).toBeUndefined();
-  const session = handleUserPromptSubmit(carnet, claudeCode, {
+  const session = handleUserPromptSubmit(carnet, claudeCodeHooks, {
     session_id: SESSION,
     cwd: root,
     transcript_path: transcript,
@@ -208,7 +208,10 @@ test('without a payload title the prompt hook reads the last transcript title', 
 
 test('the prompt hook leaves a session without any title untouched', () => {
   const { carnet, root } = makeCarnet();
-  const session = handleUserPromptSubmit(carnet, claudeCode, { session_id: SESSION, cwd: root });
+  const session = handleUserPromptSubmit(carnet, claudeCodeHooks, {
+    session_id: SESSION,
+    cwd: root,
+  });
   expect(session).toMatchObject({ name: null, kind: 'temp' });
 });
 

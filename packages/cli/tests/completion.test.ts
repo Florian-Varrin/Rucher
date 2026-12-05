@@ -158,7 +158,7 @@ async function argumentPaths(command: CommandDef, path: string[]): Promise<strin
   const subCommands = (await resolve(command.subCommands)) ?? {};
   const nested = await Promise.all(
     Object.entries(subCommands)
-      .filter(([name]) => !['hook', 'serve', 'complete'].includes(name))
+      .filter(([name]) => !['hook', 'mcp', 'serve', 'complete'].includes(name))
       .map(async ([name, sub]) => argumentPaths(await resolve(sub), [...path, name])),
   );
   return [...own, ...nested.flat()];
@@ -194,4 +194,10 @@ test('report suggests the agents of every open session once, closed ones include
     'auth',
     'cache',
   ]);
+});
+
+test('rucher mcp runs the Carnet MCP server, rucher serve stays an alias of it', () => {
+  const subCommands = main.subCommands as Record<string, unknown>;
+  expect(subCommands.mcp).toBeDefined();
+  expect(subCommands.serve).toBe(subCommands.mcp);
 });

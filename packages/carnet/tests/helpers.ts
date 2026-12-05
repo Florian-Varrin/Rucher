@@ -22,7 +22,8 @@ export function workspaceAt(root: string, name: string, repos: readonly string[]
     definition: join(root, 'definition'),
     runDirectory: root,
     repos: repos.map((path) => ({ path, name: basename(path) })),
-    backends: {},
+    hosts: {},
+    config: new Map(),
   };
 }
 
@@ -34,7 +35,10 @@ export function makeCarnet(): { carnet: Carnet; root: string } {
   const root = tempDirectory();
   mkdirSync(join(root, 'api'));
   return {
-    carnet: new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), { now: makeClock() }),
+    carnet: new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), {
+      now: makeClock(),
+      env: testHome(),
+    }),
     root,
   };
 }

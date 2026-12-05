@@ -3,6 +3,7 @@ import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server
 import type { Carnet } from '../carnet.ts';
 import { openCarnet, type OpenCarnetOptions } from '../carnet.ts';
 import { CarnetError } from '../errors.ts';
+import * as z from 'zod/v4';
 import { INSTRUCTIONS } from './instructions.ts';
 import {
   createSessionResolver,
@@ -17,6 +18,54 @@ export const SERVER_VERSION = '0.0.0';
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
+}
+
+type JsonSchema = Record<string, unknown>;
+
+// Zod's int bounds, the $schema URL and a type beside a const tell the model nothing, yet Claude
+// Code keeps every tool definition in context: drop them from what tools/list advertises, while
+// validation stays Zod's.
+function leanJsonSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(leanJsonSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out: JsonSchema = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === '$schema') continue;
+    if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) continue;
+    if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) continue;
+    if (key === 'type' && 'const' in node) continue;
+    out[key] = leanJsonSchema(value);
+  }
+  return out;
+}
+
+function leanInputSchema(advertised: z.ZodObject, validating: z.ZodObject): z.ZodObject {
+  const standard = advertised['~standard'];
+  const lean =
+    (convert: (options: { target: string }) => JsonSchema) => (options: { target: string }) =>
+      leanJsonSchema(convert(options)) as JsonSchema;
+  return {
+    '~standard': {
+      ...validating['~standard'],
+      jsonSchema: {
+        input: lean(standard.jsonSchema.input),
+        output: lean(standard.jsonSchema.output),
+      },
+    },
+  } as unknown as z.ZodObject;
+}
+
+// Older plugins told the model to pass session on write tools; stripped silently, the write
+// would land on the current session instead of the one named.
+function takesSession(schema: z.ZodObject): boolean {
+  return 'session' in schema.shape;
+}
+
+function sessionOutdated(name: string): CarnetError {
+  return new CarnetError(
+    'PLUGIN_OUTDATED',
+    `${name} takes no session argument: this plugin is older than the rucher CLI. Update the plugin and restart the session.`,
+  );
 }
 
 function errorResult(error: CarnetError): CallToolResult {
@@ -36,11 +85,17 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     { instructions: INSTRUCTIONS },
   );
   for (const tool of TOOLS) {
+    const validating = takesSession(tool.schema)
+      ? tool.schema
+      : tool.schema.extend({ session: z.unknown().optional() });
     server.registerTool(
       tool.name,
-      { description: tool.description, inputSchema: tool.schema },
+      { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
       (args: Record<string, unknown>): CallToolResult => {
         try {
+          if (!takesSession(tool.schema) && args.session !== undefined) {
+            throw sessionOutdated(tool.name);
+          }
           const { carnet, resolver } = open();
           const sessionId = resolver.resolve(args.session as string | undefined);
           const out = tool.run(carnet, sessionId, args);

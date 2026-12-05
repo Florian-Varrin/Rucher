@@ -27,7 +27,7 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
       .prepare(`SELECT id FROM sessions WHERE ${PURGEABLE}`)
       .all(ctx.workspace, keepId, cutoff) as unknown as { id: string }[];
     const ids = rows.map((row) => row.id);
-    for (const table of ['table_items', 'agents', 'events']) {
+    for (const table of ['table_items', 'reference_docs', 'agents', 'events']) {
       const statement = ctx.db.prepare(`DELETE FROM ${table} WHERE session = ?`);
       for (const id of ids) statement.run(id);
     }

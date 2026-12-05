@@ -28,11 +28,11 @@ export function createSessionResolver({
   function resolveOwn(): string {
     const hooked = carnet.sessions.byHostProcess(host.id, ppid);
     if (hooked) return hooked.id;
-    const fromEnvironment = host.sessionIdFromEnvironment(env);
+    const fromEnvironment = host.hooks?.sessionIdFromEnvironment(env);
     if (fromEnvironment) return carnet.sessions.ensure(fromEnvironment, cwd).id;
     throw new CarnetError(
       'NO_SESSION',
-      `Cannot tell which ${host.displayName} session this is: pass \`session\`, or install the rucher SessionStart hook`,
+      `Cannot tell which ${host.displayName} session this is: start it with rucher, or install the rucher SessionStart hook`,
     );
   }
 

@@ -89,7 +89,7 @@ export function sessionsMerge(
     `merged ${label(from)} into ${label(result.session)}`,
     `  agents moved: ${result.movedAgents.join(', ') || 'none'}`,
     ...(result.closedAgents.length
-      ? [`  agents closed (name already used): ${result.closedAgents.join(', ')}`]
+      ? [`  agents closed (name already open): ${result.closedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
     `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
@@ -123,7 +123,7 @@ export function sessionsMove(
     `${options.dryRun ? 'would move' : 'moved'} ${label(session)} from ${workspaceLabel(carnet.workspace)} to ${target}${into}`,
     `  agents moved: ${result.movedAgents.join(', ') || 'none'}`,
     ...(result.skippedAgents.length
-      ? [`  agents left out (name already used): ${result.skippedAgents.join(', ')}`]
+      ? [`  agents closed (name already open): ${result.skippedAgents.join(', ')}`]
       : []),
     `  events moved: ${result.movedEvents}`,
     `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
@@ -156,8 +156,9 @@ export function sessionsDemote(carnet: Carnet, reference: string, io: Io): void 
   io.stdout(`${label(session)} is now temp, cleaned by rucher sessions clean once idle\n`);
 }
 
-function purgeTranscripts(session: Session, io: Io): void {
-  const files = hostById(session.host).transcriptFiles(session, io.env);
+function purgeTranscripts(carnet: Carnet, session: Session, io: Io): void {
+  carnet.search.forgetTranscript(session.id);
+  const files = hostById(session.host).launch?.transcriptFiles(session, io.env) ?? [];
   for (const file of files) {
     rmSync(file, { recursive: true, force: true });
     io.stdout(`  deleted ${file}\n`);
@@ -184,7 +185,7 @@ export function sessionsDrop(
   }
   carnet.sessions.drop(session.id);
   io.stdout(`archived ${label(session)}\n`);
-  if (options.purge) purgeTranscripts(session, io);
+  if (options.purge) purgeTranscripts(carnet, session, io);
 }
 
 const UNIT_MILLISECONDS: Readonly<Record<string, number>> = {
@@ -238,6 +239,6 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
     }
     carnet.sessions.drop(session.id);
     io.stdout(`archived ${label(session)}\n`);
-    if (options.purge) purgeTranscripts(session, io);
+    if (options.purge) purgeTranscripts(carnet, session, io);
   }
 }

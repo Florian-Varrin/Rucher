@@ -4,7 +4,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## SQLite and migrations
 
-- **CHECK constraints need a rebuild.** `agents.kind`, `agents.promoted_from`, `agents.status`, `events.type` and `review_findings.decision` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value needs a table-rebuild migration, not only a zod enum change.
+- **CHECK constraints need a rebuild.** `agents.status`, `agents.context` and `review_findings.severity` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value there needs a table-rebuild migration. Kinds, finding decisions and event types are checked in code only.
 - **Several sessions migrate at once** after an install, from their hooks: migrations run under `BEGIN IMMEDIATE` with the version re-read inside.
 - **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install.
 - **A migration that must refuse some rows needs a check before the SQL**: a NOT NULL rebuild alone fails with an unhelpful constraint error.
@@ -13,23 +13,28 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
 - **NULLs are distinct in UNIQUE**: unique names among NULL keys need a second partial unique index.
 - **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
+- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` again, or search stops following that table (a test checks every trigger exists at the latest version).
+- **An upsert into `search_docs` uses `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`**: REPLACE deletes without firing delete triggers, which leaves the FTS index out of sync.
+- **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
 - **Reads write:** `getAgent`/`listAgents` publish overdue agents and MCP calls touch the session, so a read-only client would trigger writes.
 
 ## Agents and reports
 
-- **Reusing an agent name deletes the closed agent of that name**, and its questions and findings cascade: the history is lost.
+- **A name lookup returns the open agent, else the latest closed one**: closed agents keep their history under a reused name, so every write goes by agent id.
 - **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole and run `git worktree repair` from the new path.
 - **A report family** (`x.md`, `x.plan.md`, `x.research.md`) is renamed as a whole on a merge collision, since the kept paths derive from `report_path`.
 - **Report sections end at the next `##` outside code fences**: a fenced example heading must not cut a section.
 - **Forks ignore a model override** and always run on the session's model; a per-launch model only applies to cold agents.
 - **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
+- **Subagents share the main's working directory**: a cold implement agent reaches its worktree by absolute paths and `cd <worktree> &&`, as a fork does; the guard checks writes against the agent's worktree, not the cwd.
 - **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
 - **A reboot clears `/tmp`**, scratchpads and any worktree there: put implement worktrees beside the repo.
 
 ## Claude Code behaviour
 
 - **Plugin hooks run in every Claude Code session on the machine**: outside a workspace they stay silent unless `rucher` launched the session.
+- **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (it is ignored and recorded), and one unreadable `workspace.json` is skipped, never fatal to the list.
 - **The CLI and the plugin update separately**: a new CLI can run under old plugin hooks, so a state set by one hook needs its clearing hook registered too. Claude Code keeps old plugin versions under its plugin cache; `installed_plugins.json` says which one is installed.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.

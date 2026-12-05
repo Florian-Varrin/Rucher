@@ -2,7 +2,9 @@ import {
   type AgentKind,
   type Carnet,
   type CarnetEvent,
+  eventUsage,
   formatClock,
+  formatUsage,
   kindTag,
   workspaceLabel,
   type Session,
@@ -19,10 +21,14 @@ export interface LogOptions {
   kind?: AgentKind | undefined;
 }
 
-export type AgentKinds = ReadonlyMap<string, AgentKind>;
+// By agent id; by name for an event with no agent id.
+export type AgentKinds = ReadonlyMap<string | number, AgentKind>;
 
 function kindOf(event: CarnetEvent, kinds: AgentKinds): AgentKind | undefined {
-  return event.agent ? kinds.get(event.agent) : undefined;
+  return (
+    (event.agentId !== null ? kinds.get(event.agentId) : undefined) ??
+    (event.agent ? kinds.get(event.agent) : undefined)
+  );
 }
 
 export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = new Map()): string {
@@ -38,10 +44,16 @@ export function formatEvents(events: CarnetEvent[], io: Io, kinds: AgentKinds = 
         event.agent ?? '',
         event.link ?? event.note ?? '',
         event.commit ? colors.cyan(event.commit.slice(0, 7)) : '',
+        usageText(event, (text) => colors.dim(text)),
       ];
       return parts.filter(Boolean).join('  ');
     })
     .join('\n');
+}
+
+function usageText(event: CarnetEvent, style: (text: string) => string = (text) => text): string {
+  const usage = eventUsage(event);
+  return usage ? style(formatUsage(usage)) : '';
 }
 
 function formatDay(date: Date): string {
@@ -59,6 +71,7 @@ function markdownEvent(event: CarnetEvent, kinds: AgentKinds): string {
     event.note,
     event.link ? `[report](${event.link})` : null,
     event.commit ? `\`${event.commit.slice(0, 7)}\`` : null,
+    usageText(event) || null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -92,9 +105,7 @@ export function logOnce(carnet: Carnet, io: Io, options: LogOptions): void {
   const session = resolveSession(carnet, options.session);
   const events = carnet.events.read(session.id, options.count, options.agents, options.kind);
   const kinds: AgentKinds = new Map(
-    carnet.agents
-      .list(session.id, { includeClosed: true })
-      .map((agent) => [agent.name, agent.kind]),
+    carnet.agents.list(session.id, { includeClosed: true }).map((agent) => [agent.id, agent.kind]),
   );
   io.stdout(
     `${options.md ? formatEventsMarkdown(events, sessionTitle(carnet, session), kinds) : formatEvents(events, io, kinds)}\n`,

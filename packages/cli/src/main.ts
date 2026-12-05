@@ -1,9 +1,11 @@
+import { rmSync } from 'node:fs';
 import {
   AGENT_KINDS,
   type AgentKind,
   CarnetError,
   type Carnet,
   isAgentKind,
+  openResolvedCarnet,
   openWorkspaceCarnet,
 } from '@rucher/carnet';
 import { defineCommand } from 'citty';
@@ -18,18 +20,29 @@ import {
   subagentStop,
   userPromptSubmit,
 } from './commands/hook.ts';
+import { configCheck, configPath, configShow } from './commands/config.ts';
+import { findOnce } from './commands/find.ts';
+import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
+import {
+  hookDebugPath,
+  hookDebugRows,
+  readHookDebug,
+  renderHookDebug,
+  runHookCommand,
+} from './hook-debug.ts';
 import {
   notesAdd,
   notesDrop,
   notesList,
   notesShow,
   parseNoteId,
+  parseNoteIds,
   repoList,
 } from './commands/notes.ts';
 import {
   finishLaunch,
-  type LaunchPlan,
+  type CliLaunch,
   planFork,
   planNew,
   planResume,
@@ -39,8 +52,9 @@ import {
   startLaunch,
 } from './commands/launch.ts';
 import { pickSession } from './commands/picker.ts';
+import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
-import { serve } from './commands/serve.ts';
+import { runMcp } from './commands/mcp.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -84,7 +98,7 @@ function fail(io: Io, error: unknown): never {
   if (error instanceof CliError) {
     io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
   } else if (error instanceof CarnetError) {
-    io.stderr(`error: ${error.message}\n`);
+    io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
   } else {
     io.stderr(`error: ${error instanceof Error ? error.message : String(error)}\n`);
   }
@@ -207,6 +221,50 @@ const logCommand = defineCommand({
         agents: args.agents,
         kind: agentKind(args.kind),
       });
+    } catch (error) {
+      fail(io, error);
+    }
+  },
+});
+
+const findCommand = defineCommand({
+  meta: {
+    name: 'find',
+    description: 'Find the sessions that talked about something, with where each one stands',
+  },
+  args: {
+    question: { type: 'positional', description: 'What to look for', required: false },
+    all: { type: 'boolean', default: false, description: 'Search every workspace' },
+    limit: { type: 'string', default: '5', description: 'Number of sessions shown' },
+    json: { type: 'boolean', default: false, description: 'JSON output' },
+    reindex: {
+      type: 'boolean',
+      default: false,
+      description: 'Rebuild the index of the workspace (every workspace with --all) first',
+    },
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  async setup({ args }) {
+    if (!args.all) await askWorkspace({ args });
+  },
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    try {
+      const carnet = args.all
+        ? openResolvedCarnet({ cwd: io.cwd, env: io.env, workspace: args.ws }).carnet
+        : openCliCarnet(io, args.ws);
+      try {
+        findOnce(carnet, io, {
+          question: args.question,
+          all: args.all,
+          limit: Math.max(1, Number(args.limit) || 5),
+          json: args.json,
+          reindex: args.reindex,
+        });
+      } finally {
+        carnet.close();
+      }
     } catch (error) {
       fail(io, error);
     }
@@ -502,21 +560,32 @@ const notesAddCommand = defineCommand({
 });
 
 const notesDropCommand = defineCommand({
-  meta: { name: 'drop', description: 'Close a note that proved wrong, keeping it in the history' },
+  meta: {
+    name: 'drop',
+    description: 'Close notes that proved wrong or moved elsewhere, keeping them in the history',
+  },
   args: {
-    id: { type: 'positional', description: 'Note number', required: true },
-    reason: { type: 'string', description: 'Why it is no longer true', required: true },
+    id: {
+      type: 'positional',
+      description: 'Note numbers or ranges, e.g. 14 or 1-60 101',
+      required: true,
+    },
+    reason: { type: 'string', description: 'Why they no longer hold here', required: true },
     'replaced-by': { type: 'string', description: 'Number of the note that replaces it' },
+    'dry-run': { type: 'boolean', default: false, description: 'List the notes, drop nothing' },
     ...workspaceArgument,
   },
   setup: askWorkspace,
   run({ args }) {
     const io = processIo();
     const replacement = args['replaced-by'];
+    // citty keeps only the first positional.
+    const ids = parseNoteIds(args._.length ? args._ : [args.id]);
     withCarnet(io, args.ws, (carnet) =>
-      notesDrop(carnet, io, parseNoteId(args.id), {
+      notesDrop(carnet, io, ids, {
         reason: args.reason,
         replacedBy: replacement === undefined ? undefined : parseNoteId(replacement),
+        dryRun: args['dry-run'],
       }),
     );
   },
@@ -539,10 +608,70 @@ const notesCommand = defineCommand({
   },
 });
 
+const refAddCommand = defineCommand({
+  meta: { name: 'add', description: 'Attach markdown documents to the session, or to one agent' },
+  args: {
+    paths: { type: 'positional', description: 'Markdown files', required: true },
+    agent: { type: 'string', description: 'An open agent: only its brief gets the documents' },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) =>
+      refAdd(carnet, io, args._, { session: args.session, agent: args.agent }),
+    );
+  },
+});
+
+const refListCommand = defineCommand({
+  meta: { name: 'list', description: 'Reference documents of the session: title, path, size' },
+  args: {
+    agent: { type: 'string', description: 'Also the documents of this agent' },
+    all: { type: 'boolean', default: false, description: 'Include removed documents' },
+    ...sessionArgument,
+    ...workspaceArgument,
+    ...colorArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo({ color: args.color });
+    withCarnet(io, args.ws, (carnet) =>
+      refList(carnet, io, { session: args.session, agent: args.agent, all: args.all }),
+    );
+  },
+});
+
+const refRemoveCommand = defineCommand({
+  meta: { name: 'remove', description: 'Detach a reference document, by number or path' },
+  args: {
+    ref: { type: 'positional', description: 'Reference number or path', required: true },
+    ...sessionArgument,
+    ...workspaceArgument,
+  },
+  setup: askWorkspace,
+  run({ args }) {
+    const io = processIo();
+    withCarnet(io, args.ws, (carnet) => refRemove(carnet, io, args.ref, { session: args.session }));
+  },
+});
+
+const refCommand = defineCommand({
+  meta: {
+    name: 'ref',
+    description: 'Reference documents (specs, tickets) agents read by path, never copied',
+  },
+  args: { ...workspaceArgument },
+  setup: forwardWorkspace,
+  default: 'list',
+  subCommands: { list: refListCommand, add: refAddCommand, remove: refRemoveCommand },
+});
+
 async function launch(
   io: Io,
   workspace: string | undefined,
-  plan: (carnet: Carnet) => LaunchPlan | Promise<LaunchPlan>,
+  plan: (carnet: Carnet) => CliLaunch | Promise<CliLaunch>,
 ): Promise<void> {
   try {
     const carnet = openCliCarnet(io, workspace);
@@ -803,7 +932,8 @@ const wsCommand = defineCommand({
     show: defineCommand({
       meta: {
         name: 'show',
-        description: 'Name, definition, run directory and repos of the workspace',
+        description:
+          'Name, definition, run directory, repos and instruction files of the workspace',
       },
       args: { ...workspaceNameArgument, ...workspaceArgument, ...colorArgument },
       setup: askNamedWorkspace,
@@ -864,11 +994,16 @@ const wsCommand = defineCommand({
     edit: defineCommand({
       meta: {
         name: 'edit',
-        description: 'Open the instructions (or workspace.json with --json) in $EDITOR, then sync',
+        description:
+          "Open the instructions (a repo's with --repo, workspace.json with --json) in $EDITOR, then sync",
       },
       args: {
         ...workspaceNameArgument,
         json: { type: 'boolean', default: false, description: 'Edit workspace.json instead' },
+        repo: {
+          type: 'string',
+          description: 'Edit your own instructions for this repo of the workspace instead',
+        },
         ...workspaceArgument,
       },
       setup: askNamedWorkspace,
@@ -876,6 +1011,7 @@ const wsCommand = defineCommand({
         process.exitCode = await workspaceEdit(processIo(), {
           workspace: namedWorkspace(args),
           json: args.json,
+          repo: args.repo,
           confirm: askYes,
         });
       },
@@ -902,6 +1038,110 @@ const wsCommand = defineCommand({
   },
 });
 
+const configCommand = defineCommand({
+  meta: {
+    name: 'config',
+    description:
+      'The run configuration: global file path, resolved values and their sources, checks',
+  },
+  default: 'show',
+  subCommands: {
+    path: defineCommand({
+      meta: { name: 'path', description: 'Print the path of the global config file' },
+      run() {
+        process.exitCode = configPath(processIo());
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved config of the workspace, and the backend and model of each kind',
+      },
+      args: {
+        ...workspaceArgument,
+        ...kindArgument,
+        sources: {
+          type: 'boolean',
+          default: false,
+          description: 'Show the level and source that set each key',
+        },
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = configShow(processIo({ color: args.color }), {
+          workspace: args.ws,
+          kind: args.kind,
+          sources: args.sources,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: 'Check the global config and every workspace config (or the one given)',
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = configCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
+const profilesCommand = defineCommand({
+  meta: {
+    name: 'profiles',
+    description: "Autonomy profiles: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Profiles of the workspace, with their layer and notes' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = profilesList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved keys of a profile, the definition that set each one, and its notes',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Profile name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = profilesShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your profiles and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = profilesCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const hookCommand = defineCommand({
   meta: {
     name: 'hook',
@@ -911,13 +1151,23 @@ const hookCommand = defineCommand({
     'session-start': defineCommand({
       meta: { name: 'session-start', description: 'SessionStart hook: records the session' },
       async run() {
-        process.exitCode = sessionStart(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'session-start',
+          sessionStart,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'session-end': defineCommand({
       meta: { name: 'session-end', description: 'SessionEnd hook: marks the session idle' },
       async run() {
-        process.exitCode = sessionEnd(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'session-end',
+          sessionEnd,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'pre-tool-use': defineCommand({
@@ -926,13 +1176,18 @@ const hookCommand = defineCommand({
         description: 'PreToolUse hook: marks the main turn as waiting on the human',
       },
       async run() {
-        process.exitCode = preToolUse(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'pre-tool-use',
+          preToolUse,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     stop: defineCommand({
       meta: { name: 'stop', description: "Stop hook: ends the main agent's turn" },
       async run() {
-        process.exitCode = stopHook(await readStdin(), processIo());
+        process.exitCode = runHookCommand('stop', stopHook, await readStdin(), processIo());
       },
     }),
     'post-tool-use': defineCommand({
@@ -942,7 +1197,12 @@ const hookCommand = defineCommand({
           "PostToolUse hook: marks the main turn working, adds a repo's notes the first time a tool touches it",
       },
       async run() {
-        process.exitCode = postToolUse(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'post-tool-use',
+          postToolUse,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'user-prompt-submit': defineCommand({
@@ -952,7 +1212,12 @@ const hookCommand = defineCommand({
           'UserPromptSubmit hook: starts the main turn, names the session after a /rename',
       },
       async run() {
-        process.exitCode = userPromptSubmit(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'user-prompt-submit',
+          userPromptSubmit,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
     'subagent-start': defineCommand({
@@ -961,7 +1226,32 @@ const hookCommand = defineCommand({
         description: 'SubagentStart hook: pairs the fork with its agent',
       },
       async run() {
-        process.exitCode = subagentStart(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'subagent-start',
+          subagentStart,
+          await readStdin(),
+          processIo(),
+        );
+      },
+    }),
+    debug: defineCommand({
+      meta: {
+        name: 'debug',
+        description:
+          'What the hooks injected while RUCHER_HOOK_DEBUG=1: calls, bytes and estimated tokens per hook',
+      },
+      args: {
+        session: { type: 'string', description: 'Only this session (id or id prefix)' },
+        clear: { type: 'boolean', description: 'Empty the debug log' },
+      },
+      run({ args }) {
+        const io = processIo();
+        if (args.clear) {
+          rmSync(hookDebugPath(io.env), { force: true });
+          return;
+        }
+        io.stdout(renderHookDebug(hookDebugRows(readHookDebug(io.env, args.session))));
+        io.stdout(`log: ${hookDebugPath(io.env)}\n`);
       },
     }),
     'subagent-stop': defineCommand({
@@ -970,7 +1260,12 @@ const hookCommand = defineCommand({
         description: 'SubagentStop hook: flags a fork that never called agent_done',
       },
       async run() {
-        process.exitCode = subagentStop(await readStdin(), processIo());
+        process.exitCode = runHookCommand(
+          'subagent-stop',
+          subagentStop,
+          await readStdin(),
+          processIo(),
+        );
       },
     }),
   },
@@ -997,10 +1292,10 @@ const statusLineCommand = defineCommand({
   },
 });
 
-const serveCommand = defineCommand({
-  meta: { name: 'serve', description: 'Run the Carnet MCP server over stdio' },
+const mcpCommand = defineCommand({
+  meta: { name: 'mcp', description: 'Run the Carnet MCP server over stdio' },
   run() {
-    serve(processIo());
+    runMcp(processIo());
   },
 });
 
@@ -1013,6 +1308,7 @@ export const main = defineCommand({
   subCommands: {
     status: statusCommand,
     log: logCommand,
+    find: findCommand,
     report: reportCommand,
     new: newCommand,
     tmp: tmpCommand,
@@ -1020,9 +1316,14 @@ export const main = defineCommand({
     fork: forkCommand,
     sessions: sessionsCommand,
     notes: notesCommand,
+    ref: refCommand,
     ws: wsCommand,
+    config: configCommand,
+    profiles: profilesCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
-    serve: serveCommand,
+    mcp: mcpCommand,
+    // Kept for plugins that still start the server as rucher serve.
+    serve: mcpCommand,
   },
 });

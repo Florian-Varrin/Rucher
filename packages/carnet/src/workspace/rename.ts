@@ -18,7 +18,9 @@ import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
   isWorkspaceName,
   loadWorkspace,
+  serializeWorkspaceFile,
   WORKSPACE_FILE,
+  type WorkspaceFile,
   workspaceExists,
   workspaceHosts,
 } from './workspace.ts';
@@ -113,9 +115,9 @@ export function planWorkspaceRename(
 
 function rewriteName(definition: string, name: string): void {
   const file = join(definition, WORKSPACE_FILE);
-  const content = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  const content = JSON.parse(readFileSync(file, 'utf8')) as WorkspaceFile;
   if (!('name' in content)) return;
-  writeFileSync(file, `${JSON.stringify({ ...content, name }, null, 2)}\n`);
+  writeFileSync(file, serializeWorkspaceFile({ ...content, name }));
 }
 
 // The folders move first and the database last: a failure undoes the moves, the database never changed.

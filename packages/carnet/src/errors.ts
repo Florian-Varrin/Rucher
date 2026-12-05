@@ -10,6 +10,9 @@ export type CarnetErrorCode =
   | 'NOTE_NOT_FOUND'
   | 'INVALID_NOTE'
   | 'UNKNOWN_HOST'
+  | 'HOST_WITHOUT_HOOKS'
+  | 'HOST_CANNOT_LAUNCH'
+  | 'NO_CONVERSATION'
   | 'NO_SESSION'
   | 'SESSION_NOT_FOUND'
   | 'SESSION_AMBIGUOUS'
@@ -40,12 +43,25 @@ export type CarnetErrorCode =
   | 'INVALID_STATUS'
   | 'INVALID_EVENT_TYPE'
   | 'COMMIT_REQUIRED'
-  | 'SCHEMA_TOO_NEW';
+  | 'INVALID_JSON'
+  | 'INVALID_DECISION'
+  | 'INVALID_ROUTE'
+  | 'FINDING_DECIDED'
+  | 'INVALID_ATTACHMENT'
+  | 'INVALID_REFERENCE'
+  | 'REFERENCE_NOT_FOUND'
+  | 'MISSION_REQUIRED'
+  | 'PLUGIN_OUTDATED'
+  | 'SCHEMA_TOO_NEW'
+  | 'CONFIG_INVALID'
+  | 'RUN_FIXED'
+  | 'BACKEND_UNAVAILABLE';
 
 export class CarnetError extends Error {
   constructor(
     readonly code: CarnetErrorCode,
     message: string,
+    readonly hint?: string,
   ) {
     super(message);
     this.name = 'CarnetError';

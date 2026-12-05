@@ -1,6 +1,8 @@
 export type {
   Agent,
+  AgentContext,
   AgentKind,
+  KindStep,
   FinishAgentInput,
   ListAgentsOptions,
   StartAgentInput,
@@ -8,13 +10,34 @@ export type {
 } from './agents.ts';
 export {
   AGENT_KINDS,
+  CLAUDE_BACKEND,
   KIND_REQUIRED,
   isAgentKind,
+  KIND_MODES,
+  type AgentMode,
+  agentMode,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
   SANDBOX_KINDS,
   statusWhenDone,
 } from './agents.ts';
+export {
+  type Attachment,
+  type AttachmentInput,
+  attachment,
+  attachmentInput,
+  attachments,
+  attachmentsInput,
+  DELIVERABLES,
+  type Deliverable,
+  deliverable,
+  type Produced,
+  produced,
+  type RecommendedThen,
+  recommendedThen,
+  type Snapshot,
+  snapshot,
+} from './agent-json.ts';
 export {
   Carnet,
   type CarnetOptions,
@@ -63,7 +86,7 @@ export { MEMORY_DB, openDatabase } from './db/open.ts';
 export { migrate, migrations, schemaVersion } from './db/schema.ts';
 export { CarnetError, type CarnetErrorCode } from './errors.ts';
 export {
-  findingsBrief,
+  forkStartContext,
   locateAgent,
   nextAgent,
   type ReportDocument,
@@ -92,12 +115,20 @@ export {
   type WorkspaceFile,
   type WorkspaceRepo,
   workspaceExists,
+  workspaceFileHosts,
+  serializeWorkspaceFile,
   workspaceHosts,
   INSTRUCTIONS_FILE,
   isWorkspaceName,
   listWorkspaces,
   loadWorkspace,
+  usableWorkspaceConfig,
+  migrateInstructions,
   removeWorkspaceRepo,
+  REPO_INSTRUCTIONS_DIRECTORY,
+  repoInstructionFiles,
+  repoInstructionsPath,
+  type RepoInstructionsFile,
   definitionInstructions,
 } from './workspace/workspace.ts';
 export {
@@ -121,11 +152,29 @@ export {
   reportPath,
   reportsDirectory,
   sandboxesDirectory,
+  serverSocketPath,
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';
+export {
+  CLAUDE_BACKEND_NOTES,
+  CLAUDE_NATIVE_FILES,
+  contextAppend,
+  type ContextAppendOptions,
+  type ContextOptions,
+  type ContextText,
+  REPO_INSTRUCTION_FILES,
+  type RepoContext,
+  type RepoOwnFile,
+  type WorkspaceContext,
+  workspaceContext,
+} from './context-files.ts';
 export { handleSessionEnd, handleStop } from './hook/session-end.ts';
-export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
+export {
+  handleSessionStart,
+  invalidConfigNotice,
+  type SessionStartResult,
+} from './hook/session-start.ts';
 export {
   type AppendPromptFile,
   appendPromptFile,
@@ -133,6 +182,7 @@ export {
   type AssembledPrompt,
   baseRules,
   compactReminder,
+  contextText,
   workspaceRules,
   outsideRucherContext,
   OUTSIDE_RUCHER_NOTICE,
@@ -146,20 +196,50 @@ export {
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
 export {
-  guardMainLaunch,
-  guardSubagentCall,
   handleToolStart,
   handleToolUse,
+  mainLaunchVerdict,
+  subagentVerdict,
   WAITING_TOOL,
 } from './hook/post-tool-use.ts';
-export { GUARDED_TOOLS, guardToolCall, kindOfAgentType } from './guard.ts';
-export { BUILT_IN_PLAN_DENIED, guardLaunch, LAUNCH_TOOLS } from './launch.ts';
+export {
+  type Access,
+  type CallContext,
+  checkToolCall,
+  type DenyRule,
+  GUARDED_TOOLS,
+  KIND_ACCESS,
+  kindOfAgentType,
+  scratchRoots,
+  type ToolCall,
+  toolCallOf,
+  type Verdict,
+} from './guard.ts';
+export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
   memoryMaxCharacters,
   renderMemory,
 } from './memory.ts';
+export {
+  type Brief,
+  type BriefOptions,
+  type BriefPart,
+  type BriefPartType,
+  buildBrief,
+  planAsAnswered,
+} from './brief.ts';
+export {
+  formatBytes,
+  type ListReferencesOptions,
+  type Reference,
+  referenceLine,
+  REFERENCE_SCOPES,
+  type ReferenceScope,
+} from './references.ts';
+export { claudeCodeHooks } from './hosts/claude-code-hooks.ts';
+export { claudeCodeLaunch } from './hosts/claude-code-launch.ts';
 export {
   claudeCode,
   claudeConfigFile,
@@ -170,21 +250,64 @@ export {
 export {
   allHosts,
   DEFAULT_HOST,
+  type HookHost,
   type Host,
+  type HostCommand,
   type HostRender,
   hostById,
+  hookHost,
+  type LaunchHost,
+  launchHost,
+  type Orchestration,
   type HostPromptPayload,
   type HostSessionEndPayload,
   type HostToolPayload,
   type HostSessionPayload,
   type HostSubagentPayload,
-  type LaunchOptions,
   type ProjectRelocation,
   type RelocatedFolder,
-  type ResumeCommand,
+  type TranscriptChunk,
+  type TranscriptSlice,
+  type TranscriptUsage,
 } from './hosts/host.ts';
+export { rucherServer } from './hosts/rucher.ts';
+export {
+  buildLaunchPlan,
+  checkForkOptions,
+  launchEnded,
+  type LaunchMode,
+  type LaunchPlan,
+  type LaunchPlanInput,
+  launchStarted,
+  type McpServerEntry,
+  prepareFork,
+  type PrepareForkOptions,
+  prepareNew,
+  type PrepareNewOptions,
+  prepareResume,
+  type PreparedResume,
+  type SystemAppend,
+  withWorkspace,
+} from './launch-plan.ts';
 export { type MergeResult } from './merge.ts';
 export { DEFAULT_PURGE_DAYS, purgeDays } from './purge.ts';
+export {
+  type IndexOptions,
+  type NoteMatch,
+  SEARCH_LIMITS,
+  type SearchHit,
+  type SearchOptions,
+  type SearchResults,
+  type SearchSource,
+  type SessionMatch,
+  SNIPPET_CLOSE,
+  SNIPPET_OPEN,
+  searchQuery,
+  transcriptsIndexed,
+} from './search.ts';
+export { SEARCH_TRIGGER_NAMES, SEARCH_TRIGGERS } from './db/search-schema.ts';
+export { readClaudeTranscript } from './hosts/claude-code-transcript.ts';
+export { claudeLastContext, claudeTranscriptUsage } from './hosts/claude-code-usage.ts';
 export {
   type AddNoteInput,
   type AddNoteResult,
@@ -215,6 +338,7 @@ export {
   RESUME_EVENTS,
   RESUME_MAX_CHARACTERS,
   resumeContext,
+  resumeSummary,
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
@@ -295,3 +419,64 @@ export {
   removeStaleCopies,
   writeGenerated,
 } from './run-directory-files.ts';
+export {
+  BACKENDS,
+  type Backend,
+  type ConfigFile,
+  DECIDER_PROVIDERS,
+  DECISION_USAGES,
+  GESTURES,
+  parseConfig,
+  type RunPair,
+  type Source,
+} from './config/schema.ts';
+export {
+  BUILT_IN_PROFILE_NAMES,
+  BUILT_IN_PROFILE_NOTES,
+  builtInProfileSource,
+  DEFAULT_PROFILE,
+} from './config/defaults.ts';
+export {
+  loadProfiles,
+  profileDirectories,
+  profileLookup,
+  PROFILES_DIRECTORY,
+  profileSource,
+  profileValues,
+} from './config/profiles.ts';
+export { type Frontmatter, parseFrontmatter } from './frontmatter.ts';
+export {
+  type Definition,
+  type Layer,
+  type Layered,
+  type LayeredOptions,
+  type LayerProblem,
+  LAYERS,
+  loadLayered,
+  type Resolved,
+} from './layers.ts';
+export {
+  CONFIG_FILE,
+  globalConfigPath,
+  loadGlobalConfig,
+  readJson,
+  workspaceConfig,
+} from './config/load.ts';
+export {
+  CONFIG_LEVELS,
+  type ConfigLevel,
+  type ConfigLevels,
+  branchProblems,
+  effectiveRun,
+  type KeySource,
+  overlay,
+  type ProfileLookup,
+  type ResolvedConfig,
+  type ResolvedRun,
+  resolveConfig,
+  resolveRun,
+  type ResolveRunInput,
+  type RunContext,
+  sourceLabel,
+} from './config/resolve.ts';
+export { eventUsage, formatTokens, formatUsage } from './usage.ts';

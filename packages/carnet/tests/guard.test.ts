@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { guardToolCall, kindOfAgentType } from '../src/guard.ts';
+import { kindOfAgentType } from '../src/guard.ts';
+import { guardToolCall } from './guard-helpers.ts';
 
 const scratchRoot = '/tmp/claude-1000';
 const scratchRoots = [scratchRoot];
@@ -96,6 +97,9 @@ test('implement writes only in its worktree and never commits, pushes or stashes
 test('cold plugin agents are known by their type, whatever the install name', () => {
   expect(kindOfAgentType('rucher:research')).toBe('research');
   expect(kindOfAgentType('rucher-beta:review')).toBe('review');
+  expect(kindOfAgentType('rucher:plan')).toBe('plan');
+  expect(kindOfAgentType('rucher-beta:implement')).toBe('implement');
+  expect(kindOfAgentType('rucher:fork')).toBeUndefined();
   expect(kindOfAgentType('research')).toBeUndefined();
   expect(kindOfAgentType('fork')).toBeUndefined();
   expect(kindOfAgentType(undefined)).toBeUndefined();

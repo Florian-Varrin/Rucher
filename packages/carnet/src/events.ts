@@ -13,6 +13,8 @@ export const EVENT_TYPES = [
   'injected',
   'promoted',
   'triaged',
+  'reopened',
+  'briefed',
 ] as const;
 
 export const SESSION_EVENT_TYPES = [
@@ -34,14 +36,19 @@ export interface CarnetEvent {
   at: string;
   type: EventType;
   agent: string | null;
+  agentId: number | null;
   commit: string | null;
   link: string | null;
   note: string | null;
+  payload: unknown;
 }
 
 export interface LogEventInput {
   type: EventType;
   agent?: string | undefined;
+  // Without it, the agent of that name: the open one, else the latest closed.
+  agentId?: number | undefined;
+  payload?: unknown;
   commit?: string | undefined;
   link?: string | undefined;
   note?: string | undefined;
@@ -60,13 +67,25 @@ interface EventRow {
   at: string;
   type: EventType;
   agent: string | null;
+  agent_id: number | null;
   commit_sha: string | null;
   link: string | null;
   note: string | null;
+  payload: string | null;
 }
 
 export function isEventType(value: unknown): value is EventType {
   return typeof value === 'string' && ALL_EVENT_TYPES.includes(value);
+}
+
+function agentIdByName(ctx: Ctx, session: string, name: string): number | null {
+  const row = ctx.db
+    .prepare(
+      `SELECT id FROM agents WHERE session = ? AND name = ?
+       ORDER BY status = 'closed', id DESC LIMIT 1`,
+    )
+    .get(session, name) as { id: number } | undefined;
+  return row ? Number(row.id) : null;
 }
 
 function toEvent(row: EventRow): CarnetEvent {
@@ -76,9 +95,11 @@ function toEvent(row: EventRow): CarnetEvent {
     at: row.at,
     type: row.type,
     agent: row.agent,
+    agentId: row.agent_id === null ? null : Number(row.agent_id),
     commit: row.commit_sha,
     link: row.link,
     note: row.note,
+    payload: row.payload === null ? null : (JSON.parse(row.payload) as unknown),
   };
 }
 
@@ -86,18 +107,23 @@ export function logEvent(ctx: Ctx, session: string, input: LogEventInput): Carne
   if (!isEventType(input.type)) {
     throw new CarnetError('INVALID_EVENT_TYPE', `Unknown event type "${String(input.type)}"`);
   }
+  const agentId =
+    input.agentId ?? (input.agent === undefined ? null : agentIdByName(ctx, session, input.agent));
   const result = ctx.db
     .prepare(
-      'INSERT INTO events (session, at, type, agent, commit_sha, link, note) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      `INSERT INTO events (session, at, type, agent, agent_id, commit_sha, link, note, payload)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
       nowIso(ctx),
       input.type,
       input.agent ?? null,
+      agentId,
       input.commit ?? null,
       input.link ?? null,
       input.note ?? null,
+      input.payload === undefined ? null : JSON.stringify(input.payload),
     );
   const row = ctx.db
     .prepare('SELECT * FROM events WHERE id = ?')
@@ -112,7 +138,7 @@ export function readEvents(
   const filters = [
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
-      ? 'AND agent IN (SELECT name FROM agents WHERE session = events.session AND kind = ?)'
+      ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
       : '',
   ].join(' ');
   const parameters: string[] = kind ? [session, kind] : [session];

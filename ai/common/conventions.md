@@ -12,12 +12,13 @@
 - Push logic into Carnet: tools infer state and defaults, take few required parameters, and return short text (see `decisions.md`).
 - Comments: as few as possible, only to explain a non-obvious why, never how; never refer to a function's call site; never refer to files outside Git.
 - Code and comments describe the present; history lives in Git.
+- Rucher's code, docs and prompts never assume this repo's `ai/` folder: it is this repo's own agent setup, not a Rucher feature. A repo Rucher works on may have its own committed agent instructions, or none.
 - Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
 
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files, then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files nor `packages/carnet/src/prompt/` (core rules, next steps, kind contracts), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests

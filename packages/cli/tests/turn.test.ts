@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
@@ -35,7 +36,7 @@ function started() {
     }
   };
   send(sessionStart, { source: 'startup' });
-  return { send, turn, env, root };
+  return { send, turn, env, root, workspace };
 }
 
 test('a prompt starts the main turn and Stop ends it', () => {
@@ -143,6 +144,18 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   expect(coldWrite('/repo/report.md')?.permissionDecisionReason).toContain(
     'the review contract is read-only',
   );
+  const coldPlan = decision(
+    send(preToolUse, { ...edit, agent_id: 'c2', agent_type: 'rucher:plan' }),
+  );
+  expect(coldPlan?.permissionDecisionReason).toContain('the plan contract is read-only');
+  const coldImplement = (tool_name: string, tool_input: Record<string, string>) =>
+    decision(
+      send(preToolUse, { tool_name, agent_id: 'c3', agent_type: 'rucher:implement', tool_input }),
+    );
+  expect(coldImplement('Edit', { file_path: '/repo/src/a.ts' })).toBeUndefined();
+  expect(coldImplement('Bash', { command: 'git push' })?.permissionDecisionReason).toContain(
+    'forbids git commit',
+  );
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
   expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };
@@ -164,6 +177,63 @@ test("a cold agent's report passes under /tmp and under CLAUDE_CODE_TMPDIR, the 
   expect(write(`/tmp/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
   expect(write(`${custom}/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
   expect(write('/repo/src/a.ts')).toContain('deny');
+});
+
+test('a bad workspace file never opens the fork guard', () => {
+  const { send, env, workspace } = started();
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), atonomy: 'x' }));
+  const other = createWorkspace('blog', { env });
+  writeFileSync(join(other.definition, 'workspace.json'), '{ not json');
+  const io = send(preToolUse, {
+    tool_name: 'Write',
+    agent_id: 'c1',
+    agent_type: 'rucher:research',
+    tool_input: { file_path: '/repo/src/a.ts' },
+  });
+  expect(io.output.join('')).toContain('deny');
+  expect(io.errors).toEqual([]);
+});
+
+test("a session's own workspace file, unreadable or of the wrong shape, never opens the fork guard", () => {
+  const { send, workspace } = started();
+  const file = join(workspace.definition, 'workspace.json');
+  const valid = readFileSync(file, 'utf8');
+  const write = () =>
+    send(preToolUse, {
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path: '/repo/src/a.ts' },
+    });
+  for (const broken of [
+    valid.slice(0, 10),
+    JSON.stringify({ ...JSON.parse(valid), repos: 'api' }),
+    'null',
+  ]) {
+    writeFileSync(file, broken);
+    const io = write();
+    expect(io.output.join('')).toContain('deny');
+    expect(io.errors).toEqual([]);
+  }
+});
+
+test('an unrecorded session whose RUCHER_WS file is unreadable keeps the fork guard closed', () => {
+  const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
+  const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
+  writeFileSync(join(workspace.definition, 'workspace.json'), '{ "repos": [');
+  const io = makeIo({ env: { ...home, RUCHER_WS: 'shop' } });
+  const payload = {
+    session_id: SESSION,
+    cwd: tempDirectory('elsewhere-'),
+    tool_name: 'Write',
+    agent_id: 'c1',
+    agent_type: 'rucher:research',
+    tool_input: { file_path: '/repo/src/a.ts' },
+  };
+  expect(preToolUse(JSON.stringify(payload), io)).toBe(0);
+  expect(io.output.join('')).toContain('deny');
+  expect(io.errors).toEqual([]);
 });
 
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {

@@ -45,3 +45,27 @@ export function resumeContext(
   }
   return text.length > maxCharacters ? `${text.slice(0, maxCharacters - 1)}…` : text;
 }
+
+function count(lines: readonly unknown[], label: string): string | undefined {
+  return lines.length ? `${lines.length} ${label}` : undefined;
+}
+
+// A resumed conversation already holds its history: one line says what changed hands, and
+// session_resume_info gives the full view when the main agent needs it.
+export function resumeSummary(carnet: Carnet, session: Session): string {
+  const view = carnet.status.view(session);
+  const [next] = view.waiting;
+  const waiting = next
+    ? `${view.waiting.length} waiting on you, first ${next.name} (${[next.kind, next.action].filter(Boolean).join(' ')})`
+    : undefined;
+  const [last] = carnet.events.read(session.id, 1, true);
+  const parts = [
+    view.table ? `Main: ${view.table.text}` : undefined,
+    waiting,
+    count(view.running, 'running'),
+    count(view.blocked, 'blocked'),
+    last ? `last event ${formatEventLine(last)}` : undefined,
+  ].filter(Boolean);
+  const state = parts.length ? parts.join('; ') : 'no open agent';
+  return `Rucher session ${sessionLabel(session)} resumed: ${state}. Full state: session_resume_info.`;
+}

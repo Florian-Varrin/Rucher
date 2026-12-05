@@ -1,29 +1,32 @@
 import {
   CarnetError,
   claudeCode,
+  claudeCodeHooks,
+  claudeTranscriptUsage,
+  forkStartContext,
   GUARDED_TOOLS,
-  guardMainLaunch,
-  guardSubagentCall,
   handleSessionEnd,
   handleSessionStart,
   handleStop,
   handleToolStart,
   handleToolUse,
   handleUserPromptSubmit,
-  type Host,
+  type HookHost,
   LAUNCH_TOOLS,
+  mainLaunchVerdict,
   openCarnet,
+  openResolvedCarnet,
+  scratchRoots,
   SUBAGENT_RULES,
+  subagentVerdict,
   WAITING_TOOL,
 } from '@rucher/carnet';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Io } from '../io.ts';
 import { installedPlugin, pluginLagNotice } from '../plugin.ts';
 import { refreshStatusLine } from '../status-line.ts';
 
 // These payloads follow Claude Code's hook format, the only host with hooks today.
-const host: Host = claudeCode;
+const host: HookHost = claudeCodeHooks;
 
 function runHook(io: Io, run: () => void): number {
   try {
@@ -39,17 +42,21 @@ function withCarnet(
   payload: { cwd?: string | undefined; session_id?: string | undefined },
   io: Io,
   use: (carnet: ReturnType<typeof openCarnet>) => void,
+  { guard = false }: { guard?: boolean } = {},
 ): void {
-  const carnet = openCarnet({
+  const { carnet, resolution } = openResolvedCarnet({
     cwd: payload.cwd ?? io.cwd,
     env: io.env,
     sessionId: payload.session_id,
+    tolerant: true,
   });
   try {
     // The plugin's hooks run in every Claude Code session: only workspace sessions are Rucher's,
-    // including known ones whose workspace definition is gone.
+    // including known ones whose workspace definition is gone. The guard also runs when a named
+    // workspace can't be read, so a broken file never lets an agent's writes through.
     const known = payload.session_id ? carnet.sessions.get(payload.session_id) : undefined;
-    if (!carnet.workspace && !known) return;
+    const named = resolution.origin === 'option' || resolution.origin === 'env';
+    if (!carnet.workspace && !known && !(guard && named)) return;
     use(carnet);
     if (payload.session_id) refreshStatusLine(carnet, payload.session_id, io.env);
   } finally {
@@ -75,7 +82,7 @@ export function sessionStart(stdinText: string, io: Io): number {
     const payload = host.parseSessionPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       const { additionalContext, notices } = handleSessionStart(carnet, payload, {
-        host: host.id,
+        host: claudeCode.id,
         processId: host.processId(io.env),
         RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
         RUCHER_HOME: io.env.RUCHER_HOME,
@@ -103,19 +110,20 @@ export function sessionStart(stdinText: string, io: Io): number {
 export function subagentStart(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
+    let contract: string | undefined;
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.pairSubagent(
+      const agent = carnet.agents.pairSubagent(
         payload.session_id,
         payload.agent_id,
         host.subagentNames(payload),
         payload.agent_type,
       );
+      contract = agent && forkStartContext(agent);
     });
-    if (host.subagentInheritsContext(payload)) return;
-    const hookSpecificOutput = {
-      hookEventName: 'SubagentStart',
-      additionalContext: SUBAGENT_RULES,
-    };
+    const inherits = host.subagentInheritsContext(payload);
+    if (inherits && !contract) return;
+    const additionalContext = inherits ? contract : SUBAGENT_RULES;
+    const hookSpecificOutput = { hookEventName: 'SubagentStart', additionalContext };
     io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
   });
 }
@@ -124,7 +132,13 @@ export function subagentStop(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.stopSubagent(payload.session_id, payload.agent_id, host.subagentNames(payload));
+      const transcript = payload.agent_transcript_path;
+      carnet.agents.stopSubagent(
+        payload.session_id,
+        payload.agent_id,
+        host.subagentNames(payload),
+        transcript ? claudeTranscriptUsage(transcript) : undefined,
+      );
     });
   });
 }
@@ -147,20 +161,24 @@ export function postToolUse(stdinText: string, io: Io): number {
     withCarnet(payload, io, (carnet) => {
       const plugin = installedPlugin(io.env);
       syncPluginVersion(carnet, payload.session_id, plugin.version);
-      const additionalContext = handleToolUse(
-        carnet,
-        payload,
-        {
-          RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
-          RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
-        },
-        { trackTurn: plugin.endsTurns },
-      );
-      if (!additionalContext) return;
-      const hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext };
-      io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+      handleToolUse(carnet, payload, { trackTurn: plugin.endsTurns });
     });
   });
+}
+
+// Search must never cost the hook its main work, so its failure is only reported.
+function indexForSearch(
+  carnet: ReturnType<typeof openCarnet>,
+  payload: { session_id: string; transcript_path?: string | undefined },
+  io: Io,
+): void {
+  try {
+    carnet.search.index(payload.session_id, { transcriptPath: payload.transcript_path });
+  } catch (error) {
+    io.stderr(
+      `rucher hook: search index: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+  }
 }
 
 export function sessionEnd(stdinText: string, io: Io): number {
@@ -168,20 +186,9 @@ export function sessionEnd(stdinText: string, io: Io): number {
     const payload = host.parseSessionEndPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleSessionEnd(carnet, payload);
+      indexForSearch(carnet, payload, io);
     });
   });
-}
-
-// Claude Code's versions and platforms differ on the parent of its per-user folder, so each known
-// one is accepted.
-function scratchRoots(io: Io): string[] {
-  const folder = `claude-${process.getuid?.() ?? 0}`;
-  const parents = [
-    io.env.CLAUDE_CODE_TMPDIR,
-    process.platform === 'win32' ? undefined : '/tmp',
-    tmpdir(),
-  ].filter((parent): parent is string => Boolean(parent));
-  return [...new Set(parents.map((parent) => join(parent, folder)))];
 }
 
 function denyToolCall(io: Io, reason: string): void {
@@ -201,14 +208,21 @@ export function preToolUse(stdinText: string, io: Io): number {
     const launch = !payload.agent_id && LAUNCH_TOOLS.has(tool);
     // The main agent's writes are never guarded, so only its questions and launches open the database.
     if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
-    withCarnet(payload, io, (carnet) => {
-      const reason = guarded
-        ? guardSubagentCall(carnet, payload, scratchRoots(io))
-        : launch
-          ? guardMainLaunch(carnet, payload)
-          : handleToolStart(carnet, payload);
-      if (reason) denyToolCall(io, reason);
-    });
+    withCarnet(
+      payload,
+      io,
+      (carnet) => {
+        if (!guarded && !launch) {
+          handleToolStart(carnet, payload);
+          return;
+        }
+        const verdict = guarded
+          ? subagentVerdict(carnet, payload, scratchRoots(io.env))
+          : mainLaunchVerdict(carnet, payload);
+        if (!verdict.allow) denyToolCall(io, verdict.reason);
+      },
+      { guard: guarded },
+    );
   });
 }
 
@@ -217,6 +231,7 @@ export function stopHook(stdinText: string, io: Io): number {
     const payload = host.parseStopPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
       handleStop(carnet, payload);
+      indexForSearch(carnet, payload, io);
     });
   });
 }

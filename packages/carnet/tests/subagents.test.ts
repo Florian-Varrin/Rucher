@@ -236,3 +236,20 @@ test('a closed agent with a pending outcome is never reopened on read', () => {
   });
   expect(finishedEvents(carnet)).toHaveLength(0);
 });
+
+test('a stop after the fallback published the agent adds its usage to the finished event', () => {
+  const { carnet, clock } = pairedAgent();
+  clock.advance(180_000);
+  expect(carnet.agents.get(SESSION, 'fork')?.status).toBe('answer');
+  const usage = {
+    turns: 1,
+    input: 1,
+    cacheRead: 0,
+    cacheCreation: 0,
+    output: 2,
+    firstContext: 1,
+    lastContext: 1,
+  };
+  carnet.agents.stopSubagent(SESSION, 'id-fork', [], usage);
+  expect(finishedEvents(carnet).map((event) => event.payload)).toEqual([{ usage }]);
+});

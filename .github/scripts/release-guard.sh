@@ -2,11 +2,12 @@
 # Usage: release-guard.sh synced | version | changesets
 #   synced      HEAD contains the last stable release commit of each package.
 #   version     each bumped package's version is above its last stable, and a beta is not a
-#               pre-release of a released version (expects RELEASE_CHANNEL, CARNET_BUMPED, CLI_BUMPED).
+#               pre-release of a released version (expects RELEASE_CHANNEL, PROTOCOL_BUMPED, CARNET_BUMPED,
+#               CLI_BUMPED).
 #   changesets  no pending changeset was already consumed by a stable release.
 set -euo pipefail
 
-PACKAGES="carnet cli"
+PACKAGES="protocol carnet cli"
 
 last_stable() {
   git for-each-ref --format='%(refname:short)' "refs/tags/$1-v*" |
@@ -37,6 +38,7 @@ check_synced() {
 
 bumped() {
   case "$1" in
+    protocol) [ "${PROTOCOL_BUMPED:-false}" = "true" ] ;;
     carnet) [ "${CARNET_BUMPED:-false}" = "true" ] ;;
     cli) [ "${CLI_BUMPED:-false}" = "true" ] ;;
   esac

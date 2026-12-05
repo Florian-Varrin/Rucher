@@ -1,0 +1,14 @@
+{
+  "method": "server.release",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "server.release",
+    "params": { "session": "cache-rework" }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 4,
+    "result": { "session": "cache-rework", "released": true }
+  }
+}

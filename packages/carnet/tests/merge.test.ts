@@ -83,13 +83,15 @@ test('merge closes the duplicates of the source fully, pins and pending steps in
   carnet.db
     .prepare("UPDATE agents SET pending_status = 'review' WHERE session = ? AND name = 'shared'")
     .run(PROVISIONAL);
+  const id = carnet.agents.require(PROVISIONAL, 'shared').id;
   carnet.sessions.merge(PROVISIONAL, SESSION);
   const row = carnet.db
     .prepare(
-      'SELECT status, pending_status, queue_order, blocked_on FROM agents WHERE session = ? AND name = ?',
+      'SELECT session, status, pending_status, queue_order, blocked_on FROM agents WHERE id = ?',
     )
-    .get(PROVISIONAL, 'shared');
+    .get(id);
   expect(row).toEqual({
+    session: SESSION,
     status: 'closed',
     pending_status: null,
     queue_order: null,

@@ -5,6 +5,7 @@ import tab from '@bomb.sh/tab/citty';
 import {
   workspaceRepoNames,
   listWorkspaces,
+  loadProfiles,
   NOTE_KINDS,
   AGENT_KINDS,
   openCarnet,
@@ -21,7 +22,7 @@ export interface CompletionContext {
   typedWords: string[];
 }
 
-const hiddenCommands = new Set(['hook', 'serve']);
+const hiddenCommands = new Set(['hook', 'mcp', 'serve']);
 
 // Suggestions are printed on the shell line: any error must stay silent.
 function quietly(suggest: () => void): void {
@@ -107,6 +108,15 @@ export function suggestNoteKinds(complete: Complete): void {
   for (const kind of NOTE_KINDS) complete(kind, '');
 }
 
+export function suggestProfiles(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const definition of loadProfiles(context.env, workspace).top.values()) {
+      complete(definition.name, definition.layer);
+    }
+  });
+}
+
 export function suggestAgentKinds(complete: Complete): void {
   for (const kind of AGENT_KINDS) complete(kind, '');
 }
@@ -171,6 +181,7 @@ const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
 const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
+const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
@@ -178,6 +189,7 @@ export const completionConfig = {
   subCommands: {
     status: { options: { session: sessions, kind: agentKinds, ...workspace } },
     log: { options: { session: sessions, kind: agentKinds, ...workspace } },
+    find: { options: workspace },
     report: { args: { name: agents }, options: { session: sessions, ...workspace } },
     new: { options: workspace },
     tmp: { options: workspace },
@@ -205,6 +217,14 @@ export const completionConfig = {
         drop: { args: { id: notes }, options: { 'replaced-by': notes, ...workspace } },
       },
     },
+    ref: {
+      options: workspace,
+      subCommands: {
+        list: { options: { agent: agents, session: sessions, ...workspace } },
+        add: { options: { agent: agents, session: sessions, ...workspace } },
+        remove: { options: { session: sessions, ...workspace } },
+      },
+    },
     ws: {
       options: workspace,
       subCommands: {
@@ -215,8 +235,21 @@ export const completionConfig = {
         add: { args: { path: directories }, options: workspace },
         remove: { args: { path: repos }, options: workspace },
         sync: { args: { name: workspaces }, options: workspace },
-        edit: { args: { name: workspaces }, options: workspace },
+        edit: { args: { name: workspaces }, options: { repo: repoNames, ...workspace } },
         path: { args: { name: workspaces }, options: workspace },
+      },
+    },
+    config: {
+      subCommands: {
+        show: { options: { kind: agentKinds, ...workspace } },
+        check: { options: workspace },
+      },
+    },
+    profiles: {
+      subCommands: {
+        list: { options: workspace },
+        show: { args: { name: profiles }, options: workspace },
+        check: { options: workspace },
       },
     },
   },
@@ -225,11 +258,15 @@ export const completionConfig = {
 export const uncompletedArguments = [
   'status --interval',
   'log --count',
+  'find question',
+  'find --limit',
   'new name',
   'tmp name',
   'fork name',
   'notes add text',
   'notes drop --reason',
+  'ref add paths',
+  'ref remove ref',
   'sessions rename name',
   'sessions promote name',
   'sessions clean --older-than',

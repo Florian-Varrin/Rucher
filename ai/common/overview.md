@@ -12,8 +12,10 @@ Rucher is a set of components and workflows for multi-agent development with cod
 | Workflow rules the main agent follows                                                        | `docs/workflow.md`                                                  | source of the plugin's `rucher` skill                   |
 | Agent kinds (research, plan, implement, review)                                              | `docs/kinds/*.md`                                                   | `docs/agents.md`                                        |
 | Workspaces (definition + run directory)                                                      | `packages/carnet/src/workspace`                                     | `docs/workspaces.md`, `docs/reference/files-and-env.md` |
+| Server protocol: JSON-RPC 2.0 over NDJSON, client and schemas                                | `packages/protocol`                                                 | `packages/protocol/README.md`                           |
 | Sessions                                                                                     | `packages/carnet/src/sessions.ts`                                   | `docs/sessions.md`                                      |
 | Memory (workspace notes)                                                                     | `packages/carnet/src/notes.ts`, `memory.ts`                         | `docs/memory.md`                                        |
+| Briefs and reference documents                                                               | `packages/carnet/src/brief.ts`, `references.ts`                     | `docs/references.md`                                    |
 | Status pane and status line                                                                  | `packages/carnet/src/status`, `packages/cli/src/commands/status.ts` | `docs/status-pane.md`                                   |
 
 ## Vocabulary
@@ -29,4 +31,4 @@ Rucher is a set of components and workflows for multi-agent development with cod
 
 ## Packages and versions
 
-`@rucher/carnet` and `@rucher/cli` are published to npm and versioned independently; the plugin takes the CLI's version. Releases and betas: `CONTRIBUTING.md`.
+`@rucher/carnet`, `@rucher/cli` and `@rucher/protocol` are published to npm and versioned independently; the plugin takes the CLI's version. Releases and betas: `CONTRIBUTING.md`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Expects CARNET_BUMPED and CLI_BUMPED (true|false), and RELEASE_CHANNEL stable (default) or beta;
-# writes carnet_version and cli_version to $GITHUB_OUTPUT.
+# Expects PROTOCOL_BUMPED, CARNET_BUMPED and CLI_BUMPED (true|false), and RELEASE_CHANNEL stable
+# (default) or beta; writes protocol_version, carnet_version and cli_version to $GITHUB_OUTPUT.
 set -euo pipefail
 
 output="${GITHUB_OUTPUT:-/dev/stdout}"
@@ -22,6 +22,7 @@ esac
 
 pnpm changeset version
 
+protocol_version=$(jq -r .version packages/protocol/package.json)
 carnet_version=$(jq -r .version packages/carnet/package.json)
 cli_version=$(jq -r .version packages/cli/package.json)
 
@@ -49,7 +50,8 @@ check_channel() {
       ;;
   esac
 }
-# Stable checks every package; a beta only what it bumps, since the other keeps its stable version.
+# Stable checks every package; a beta only what it bumps, since the others keep their stable version.
+if [ "$channel" = "stable" ] || [ "${PROTOCOL_BUMPED:-false}" = "true" ]; then check_channel "$protocol_version"; fi
 if [ "$channel" = "stable" ] || [ "${CARNET_BUMPED:-false}" = "true" ]; then check_channel "$carnet_version"; fi
 if [ "$channel" = "stable" ] || [ "${CLI_BUMPED:-false}" = "true" ]; then check_channel "$cli_version"; fi
 
@@ -63,5 +65,6 @@ if [ ! -s version-bump.patch ]; then
   exit 1
 fi
 
+echo "protocol_version=$protocol_version" >> "$output"
 echo "carnet_version=$carnet_version" >> "$output"
 echo "cli_version=$cli_version" >> "$output"

@@ -2,6 +2,8 @@ import { CarnetError } from '../errors.ts';
 import type { Workspace } from '../workspace/locate.ts';
 import type { Session } from '../sessions.ts';
 import { claudeCode } from './claude-code.ts';
+import { rucherServer } from './rucher.ts';
+import type { LaunchPlan } from '../launch-plan.ts';
 import type { UndoStep } from '../workspace/undo.ts';
 
 export interface HostSessionPayload {
@@ -31,12 +33,27 @@ export interface HostStopPayload {
   session_id: string;
   cwd?: string | undefined;
   failed: boolean;
+  transcript_path?: string | undefined;
 }
 
 export interface HostSessionEndPayload {
   session_id: string;
   cwd?: string | undefined;
   reason?: string | undefined;
+  transcript_path?: string | undefined;
+}
+
+// One exchange of a conversation: a prompt and the text answered to it.
+export interface TranscriptChunk {
+  offset: number;
+  at: string | null;
+  text: string;
+}
+
+export interface TranscriptSlice {
+  chunks: TranscriptChunk[];
+  nextOffset: number;
+  size: number;
 }
 
 export interface HostToolPayload {
@@ -53,16 +70,10 @@ export interface HostToolPayload {
   launched_names?: string[] | undefined;
 }
 
-export interface ResumeCommand {
+export interface HostCommand {
   command: string;
   args: string[];
-}
-
-export interface LaunchOptions {
-  name?: string | null | undefined;
-  appendPromptFile?: string | undefined;
-  passthrough?: readonly string[] | undefined;
-  directories?: readonly string[] | undefined;
+  env: Record<string, string>;
 }
 
 export interface HostRender {
@@ -81,9 +92,9 @@ export interface ProjectRelocation {
   undo: UndoStep[];
 }
 
-export interface Host {
-  id: string;
-  displayName: string;
+export type Orchestration = 'main' | 'server';
+
+export interface HookHost {
   processId(env: NodeJS.ProcessEnv): number | null;
   sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
   projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
@@ -97,14 +108,35 @@ export interface Host {
   subagentInheritsContext(payload: HostSubagentPayload): boolean;
   rendersSystemPrompt(source: string): boolean;
   promptTitle(payload: HostPromptPayload): string | undefined;
-  launchCommand(sessionId: string, options?: LaunchOptions): ResumeCommand;
-  resumeCommand(session: Session, options?: LaunchOptions): ResumeCommand;
-  forkCommand(parent: Session, options?: LaunchOptions): ResumeCommand;
+}
+
+export interface TranscriptUsage {
+  turns: number;
+  input: number;
+  cacheRead: number;
+  cacheCreation: number;
+  output: number;
+  // Tokens the model read on its first and last turn: what the agent started from and ended with.
+  firstContext: number;
+  lastContext: number;
+}
+
+export interface LaunchHost {
+  command(plan: LaunchPlan, passthrough?: readonly string[]): HostCommand;
   renameInstruction(name: string): string;
   transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
+  readTranscript?(path: string, fromOffset: number, maxBytes: number): TranscriptSlice;
+  transcriptUsage?(path: string): TranscriptUsage | undefined;
+  lastContext?(path: string): number | undefined;
   hasConversation(session: Session, env?: NodeJS.ProcessEnv): boolean;
   // True when the host carried the parent's conversation on under childId, rather than forking it.
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
+}
+
+export interface Host {
+  id: string;
+  displayName: string;
+  orchestration: Orchestration;
   renderRunDirectory(workspace: Workspace): HostRender;
   // The host's own files kept per run directory, moved when a workspace is renamed.
   relocateProject?(
@@ -114,11 +146,16 @@ export interface Host {
     mode?: 'move' | 'merge',
   ): ProjectRelocation | null;
   moveTrust?(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean;
+  hooks?: HookHost;
+  launch?: LaunchHost;
 }
 
 export const DEFAULT_HOST = 'claude-code';
 
-const HOSTS: Readonly<Record<string, Host>> = { [claudeCode.id]: claudeCode };
+const HOSTS: Readonly<Record<string, Host>> = {
+  [claudeCode.id]: claudeCode,
+  [rucherServer.id]: rucherServer,
+};
 
 export function allHosts(): Host[] {
   return Object.values(HOSTS);
@@ -133,4 +170,23 @@ export function hostById(id: string): Host {
     );
   }
   return host;
+}
+
+export function hookHost(id: string): HookHost {
+  const host = hostById(id);
+  if (!host.hooks) {
+    throw new CarnetError('HOST_WITHOUT_HOOKS', `${host.displayName} sessions run no hooks`);
+  }
+  return host.hooks;
+}
+
+export function launchHost(id: string): LaunchHost {
+  const host = hostById(id);
+  if (!host.launch) {
+    throw new CarnetError(
+      'HOST_CANNOT_LAUNCH',
+      `${host.displayName} sessions are not launched from the command line`,
+    );
+  }
+  return host.launch;
 }

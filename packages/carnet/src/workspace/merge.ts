@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join, relative } from 'node:path';
+import { isLeaf } from '../config/schema.ts';
 import { CarnetError } from '../errors.ts';
 import { hostById } from '../hosts/host.ts';
 import { renderRunDirectory } from '../render.ts';
@@ -27,12 +28,18 @@ import { backupFolder, writeBackup } from './backup.ts';
 import { findGitTrees, moveWithTrees, treeHolders, type TreeMove } from './git-trees.ts';
 import { moveTracked, relocateFailed, UndoList } from './undo.ts';
 import {
+  AGENTS_FILE,
   definitionInstructions,
   loadWorkspace,
+  migrateInstructions,
+  repoInstructionFiles,
+  repoInstructionsPath,
   type Workspace,
   WORKSPACE_FILE,
   type WorkspaceFile,
+  workspaceFileHosts,
   workspaceHosts,
+  serializeWorkspaceFile,
 } from './workspace.ts';
 
 export interface MergeWorkspacesOptions {
@@ -61,7 +68,9 @@ export interface MergePlan {
   sandboxes: FileMove[];
   trees: TreeMove[];
   files: FileMove[];
+  // from's instruction file, appended to into's AGENTS.md.
   instructions: string;
+  repoInstructions: FileMove[];
 }
 
 export interface MergeResult extends MergePlan {
@@ -135,9 +144,11 @@ function conflicts(base: unknown, extra: unknown, path: string[] = []): string[]
   return JSON.stringify(base) === JSON.stringify(extra) ? [] : [path.join('.')];
 }
 
+// An older backends key compares and merges as hosts.
 function settingsOf(file: WorkspaceFile): Record<string, unknown> {
-  const { name: _name, repos: _repos, ...rest } = file;
-  return rest;
+  const { name: _name, repos: _repos, backends: _backends, ...rest } = file;
+  const hosts = workspaceFileHosts(file);
+  return Object.keys(hosts).length ? { ...rest, hosts } : rest;
 }
 
 // A report and the plan or research it kept travel together, so keptReportPath still finds them.
@@ -233,12 +244,7 @@ export function planWorkspaceMerge(
   }
   const repos = repoPlan(from, into);
   const instructions = definitionInstructions(from);
-  if (instructions !== definitionInstructions(into)) {
-    throw new CarnetError(
-      'WORKSPACE_INSTRUCTIONS_CONFLICT',
-      `${fromName} keeps its instructions in ${instructions} and ${intoName} in ${definitionInstructions(into)}: use the same file in both first`,
-    );
-  }
+  definitionInstructions(into);
   const rows = workspaceRowCounts(db, fromName);
   const firstNumber = nextNoteNumber(db, intoName);
   const trees = treeMoves(db, from, into);
@@ -260,7 +266,21 @@ export function planWorkspaceMerge(
     trees,
     files: fileMoves(from, into, trees),
     instructions,
+    repoInstructions: repoInstructionMoves(from, into, repos.renamed),
   };
+}
+
+// A repo both workspaces hold under different names takes into's name, like in the notes.
+function repoInstructionMoves(
+  from: Workspace,
+  into: Workspace,
+  renamed: readonly [string, string][],
+): FileMove[] {
+  const names = new Map(renamed);
+  return repoInstructionFiles(from).map((file) => ({
+    from: file.path,
+    to: repoInstructionsPath(into, names.get(file.repo) ?? file.repo),
+  }));
 }
 
 function appendUnder(target: string, source: string, heading: string): void {
@@ -272,11 +292,33 @@ function appendUnder(target: string, source: string, heading: string): void {
   writeFileSync(target, `${current ? `${current}\n\n` : ''}${heading}\n\n${added}\n`);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Flatten lets run.kinds win over run.<kind>. Both files are written as kinds first, so the
+// destination leaf is the only one merge can keep.
+function normalizeRun(settings: Record<string, unknown>): Record<string, unknown> {
+  const run = settings.run;
+  if (!isRecord(run)) return settings;
+  const { default: fallback, kinds, ...shorthand } = run;
+  const named = isRecord(kinds) ? kinds : {};
+  const mergedKinds = { ...shorthand, ...named };
+  const next: Record<string, unknown> = {};
+  if (fallback !== undefined) next.default = fallback;
+  if (Object.keys(mergedKinds).length > 0) next.kinds = mergedKinds;
+  return { ...settings, run: next };
+}
+
 function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): void {
   const fromFile = readFile(from);
   const intoFile = readFile(into);
   const merged: WorkspaceFile = {
-    ...mergeSettings(settingsOf(fromFile), settingsOf(intoFile)),
+    ...mergeSettings(
+      normalizeRun(settingsOf(fromFile)),
+      normalizeRun(settingsOf(intoFile)),
+      isLeaf,
+    ),
     name: into.name,
     repos: [
       ...(intoFile.repos ?? []),
@@ -286,13 +328,15 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
       ),
     ],
   };
-  writeFileSync(join(into.definition, WORKSPACE_FILE), `${JSON.stringify(merged, null, 2)}\n`);
+  writeFileSync(join(into.definition, WORKSPACE_FILE), serializeWorkspaceFile(merged));
   const heading = `## Ex-workspace ${from.name}`;
+  migrateInstructions(into);
   appendUnder(
-    join(into.definition, plan.instructions),
+    join(into.definition, AGENTS_FILE),
     join(from.definition, plan.instructions),
     heading,
   );
+  for (const move of plan.repoInstructions) appendUnder(move.to, move.from, heading);
   appendUnder(
     join(into.definition, BACKENDS_NOTES),
     join(from.definition, BACKENDS_NOTES),
@@ -397,7 +441,7 @@ export function mergeWorkspaces(
     backup,
     projectMoves,
     trustDropped,
-    instructionsPath: join(into.definition, plan.instructions),
+    instructionsPath: join(into.definition, AGENTS_FILE),
     warnings,
   };
 }

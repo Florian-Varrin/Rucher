@@ -50,3 +50,44 @@ test('a pin outranks a test, shows in the pane, and ends when its agent changes 
   expect(carnet.agents.get(SESSION, 'scout')?.queueOrder).toBeNull();
   expect(names()).toEqual(['tested', 'scout']);
 });
+
+test('a review with only deferred findings waits after the rest, unless pinned', () => {
+  const { carnet, names, finish } = setup();
+  carnet.agents.start(SESSION, { name: 'main-check', task: 't', kind: 'review', target: 'main' });
+  carnet.agents.start(SESSION, { name: 'scout', task: 't', kind: 'research' });
+  finish('main-check');
+  carnet.findings.replace(SESSION, 'main-check', [
+    { severity: 'blocking', text: 'a' },
+    { severity: 'to_fix', text: 'b' },
+  ]);
+  finish('scout');
+  carnet.agents.update(SESSION, 'scout', { status: 'discussing' });
+  expect(names()).toEqual(['main-check', 'scout']);
+  carnet.findings.decide(SESSION, 'main-check', [
+    { n: 1, decision: 'deferred' },
+    { n: 2, decision: 'deferred' },
+  ]);
+  expect(names()).toEqual(['scout', 'main-check']);
+  const action = () =>
+    carnet.status
+      .view(carnet.sessions.require(SESSION))
+      .waiting.find((line) => line.name === 'main-check')?.action;
+  expect(action()).toBe('triage · 2 deferred (1 blocking) → main');
+  carnet.agents.reorderQueue(SESSION, ['main-check']);
+  expect(names()).toEqual(['main-check', 'scout']);
+});
+
+test('a review with a deferred finding and an undecided one keeps its triage rank', () => {
+  const { carnet, names, finish } = setup();
+  carnet.agents.start(SESSION, { name: 'main-check', task: 't', kind: 'review', target: 'main' });
+  carnet.agents.start(SESSION, { name: 'scout', task: 't', kind: 'research' });
+  finish('main-check');
+  carnet.findings.replace(SESSION, 'main-check', [
+    { severity: 'blocking', text: 'a' },
+    { severity: 'to_fix', text: 'b' },
+  ]);
+  finish('scout');
+  carnet.agents.update(SESSION, 'scout', { status: 'discussing' });
+  carnet.findings.decide(SESSION, 'main-check', [{ n: 2, decision: 'deferred' }]);
+  expect(names()).toEqual(['main-check', 'scout']);
+});

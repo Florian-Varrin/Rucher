@@ -1,5 +1,6 @@
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
+import { agentMergePlan } from './merge.ts';
 import type { Session } from './sessions.ts';
 
 export interface MoveOptions {
@@ -22,11 +23,15 @@ function count(carnet: Carnet, sql: string, ...parameters: string[]): number {
 }
 
 function agentNames(carnet: Carnet, session: string): string[] {
-  return (
-    carnet.db
-      .prepare('SELECT name FROM agents WHERE session = ? ORDER BY started_at, rowid')
-      .all(session) as unknown as { name: string }[]
-  ).map((row) => row.name);
+  return [
+    ...new Set(
+      (
+        carnet.db
+          .prepare('SELECT name FROM agents WHERE session = ? ORDER BY started_at, id')
+          .all(session) as unknown as { name: string }[]
+      ).map((row) => row.name),
+    ),
+  ];
 }
 
 function sessionNamed(carnet: Carnet, workspace: string, name: string): Session | null {
@@ -58,15 +63,14 @@ export function moveSession(
       `Workspace ${targetWorkspace} already has session ${into.name}: pass --merge to merge into it`,
     );
   }
-  const agents = agentNames(carnet, session.id);
-  const taken = new Set(into ? agentNames(carnet, into.id) : []);
+  const plan = into ? agentMergePlan(carnet.db, session.id, into.id) : undefined;
   const hasTable = (id: string) =>
     carnet.db.prepare('SELECT 1 FROM table_items WHERE session = ?').get(id) !== undefined;
   const result: MoveResult = {
     session,
     into,
-    movedAgents: agents.filter((name) => !taken.has(name)),
-    skippedAgents: agents.filter((name) => taken.has(name)),
+    movedAgents: plan?.moved ?? agentNames(carnet, session.id),
+    skippedAgents: plan?.closed.map((agent) => agent.name) ?? [],
     movedEvents: count(
       carnet,
       'SELECT COUNT(*) AS total FROM events WHERE session = ?',

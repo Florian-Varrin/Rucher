@@ -1,10 +1,12 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
+export const CARNET_PROMPT_DIRECTORY = `${repositoryRoot}packages/carnet/src/prompt`;
 
 export const KIND_NAMES = ['research', 'plan', 'implement', 'review'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
@@ -17,30 +19,34 @@ export interface KindDoc {
   contract: string;
   action: string;
   nextAction: string;
+  nextSteps: Record<string, string>;
 }
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
-  research: '<question> [--cold]',
-  plan: '<task>',
-  implement: '<task>',
-  review: '<agent | main[:<range>]>',
+  research: '<question> [--cold [--model <model>]] [--sandbox <name>]',
+  plan: '<task> [--cold [--model <model>]] [--sandbox <name>]',
+  implement: '<task> [--cold [--model <model>]]',
+  review: '<agent | main[:<range>]> [--model <model>]',
 };
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
-    'Launch a Rucher research agent: a fork, or a cold agent with --cold, that answers one question and changes nothing. Use for any question about how something works, why it behaves so, or what exists, when no change is asked yet. Use only when the human asks for an agent.',
-  plan: 'Launch a Rucher plan agent: a fork, never the built-in Plan subagent or plan mode, that plans a change and asks its open questions, without implementing. Use only when the human asks for an agent, a change is wanted and its approach must be planned; for understanding alone, use research.',
+    'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.',
+  plan: 'Launch a Rucher plan agent (fork, or cold with --cold; never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
   implement:
-    'Launch a Rucher implement agent: a fork that implements a task in its own worktree. Use only when the human asks for an implementation fork.',
+    'Launch a Rucher implement agent (fork, or cold with --cold) coding in its own worktree. Only when the human asks for one.',
   review:
-    'Launch a Rucher review agent: a cold agent that reviews an implement agent or the main repo. Use only when the human asks for a review.',
+    'Launch a Rucher review agent: a cold agent reviewing an implement agent or the main repo. Only when the human asks.',
 };
 
 const COLD_DESCRIPTIONS: Partial<Record<KindName, string>> = {
   research:
-    'Rucher research agent without the conversation: answers one question from code, docs and the web, changes nothing. Launched only through /rucher:start:research --cold.',
+    'Cold Rucher research agent: answers one question, changes nothing. Only through /rucher:start:research --cold.',
+  plan: 'Cold Rucher plan agent: plans a change from its brief, changes nothing. Only through /rucher:start:plan --cold or a cold promotion.',
+  implement:
+    'Cold Rucher implement agent: implements its brief in its worktree. Only through /rucher:start:implement --cold or a cold promotion.',
   review:
-    'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:start:review.',
+    'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.',
 };
 
 const article = (kind: KindName) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -90,7 +96,22 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     contract,
     action: actionTitle.slice('Next action: '.length),
     nextAction: parts.get(actionTitle) ?? '',
+    nextSteps: nextStepParts(kind, parts.get(actionTitle) ?? ''),
   };
+}
+
+const NEXT_MARKER = /^<!-- next:(\w+) -->$/m;
+
+// The text before the first marker is for human readers; Carnet returns only the marked parts.
+function nextStepParts(kind: KindName, nextAction: string): Record<string, string> {
+  const pieces = nextAction.split(NEXT_MARKER);
+  if (pieces.length < 3)
+    throw new Error(`docs/kinds/${kind}.md has no <!-- next:<state> --> marker`);
+  const steps: Record<string, string> = {};
+  for (let index = 1; index < pieces.length; index += 2) {
+    steps[pieces[index] ?? ''] = (pieces[index + 1] ?? '').trim();
+  }
+  return steps;
 }
 
 export function readKinds(): KindDoc[] {
@@ -126,54 +147,76 @@ ${doc.intro}
 Arguments: $ARGUMENTS
 
 ${doc.launch}
-
-## Contract to put in the prompt
-
-${doc.contract}
 `;
 }
 
-const RESOLUTION = `Arguments: $ARGUMENTS
-
-Run it only when the human asked for it. \`agent_report(name?)\` picks the agent and shows its summary:
-
-- named: the agent whose name starts with it, when only one does; otherwise Carnet lists the matches, so ask which one;
-- not named: the first agent of "Waiting on you", the one the status line shows after \`next:\`;
-- nothing waiting: say so in one line.
-
-Show its text as is, then run the action of the agent's kind below, right after it. \`--text\` asks for the text mode of questions or findings.`;
-
-export function renderNextSkill(docs: KindDoc[]): string {
-  const actions = docs
-    .map((doc) => `## ${doc.kind}: ${doc.action}\n\n${doc.nextAction}`)
-    .join('\n\n');
+export function renderNextSkill(): string {
   return `${frontmatter({
     name: 'next',
     description:
-      "Run the next action of a finished Rucher agent, the top of Waiting on you when none is named: inject a research, validate a plan agent's questions and plan, apply an implement, commit a tested one, triage a review's findings. Use only when the human asks to handle the next agent, an agent's report, or to inject, validate, apply, commit or triage an agent.",
+      'Next action of a finished Rucher agent (first waiting when none is named): inject, validate, apply, commit or triage. Only when the human asks.',
     'argument-hint': '[agent] [--text]',
   })}
 ${GENERATED('docs/kinds/*.md')}
 
 # Next action of an agent
 
-${RESOLUTION}
+Arguments: $ARGUMENTS
 
-${actions}
+Only when the human asked. Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on you". Show its summary as is, then follow its \`Next:\` steps right after it; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
 `;
 }
 
+const GENERATED_TS = (source: string) =>
+  `// Generated from ${source} by pnpm run build. Do not edit.`;
+
+export function renderNextSteps(docs: KindDoc[]): string {
+  const kinds = docs.map((doc) => {
+    const states = Object.entries(doc.nextSteps).map(
+      ([state, text]) => `    ${state}: ${templateLiteral(text)},`,
+    );
+    return `  ${doc.kind}: {\n${states.join('\n')}\n  },`;
+  });
+  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const NEXT_STEPS: Record<string, Record<string, string>> = {\n${kinds.join('\n')}\n};\n`;
+}
+
+export function renderKindContracts(docs: KindDoc[]): string {
+  const kinds = docs.map((doc) => `  ${doc.kind}: ${templateLiteral(doc.contract)},`);
+  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const KIND_CONTRACTS: Record<string, string> = {\n${kinds.join('\n')}\n};\n`;
+}
+
+export function carnetPromptFiles(docs: KindDoc[]): Map<string, string> {
+  return new Map([
+    ['next-actions.ts', renderNextSteps(docs)],
+    ['kind-contracts.ts', renderKindContracts(docs)],
+  ]);
+}
+
+export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
+  for (const [file, content] of carnetPromptFiles(readKinds())) {
+    writeFileSync(`${directory}/${file}`, content);
+  }
+}
+
+const COLD_BRIEF =
+  'You do not see the conversation. Your first call is `agent_brief` with your name: your mission, the documents to read (open them from their path when the work needs them), and what the main attached.';
+
+// Subagents share the main's working directory, so the worktree is reached by its path.
+const COLD_WORKTREE =
+  'Your brief names your worktree: start every shell command with `cd <worktree> &&` and give files by absolute path.';
+
 export function renderColdAgent(doc: KindDoc): string {
   const description = COLD_DESCRIPTIONS[doc.kind];
-  const model = doc.meta.cold_model;
-  if (!description || !model) throw new Error(`${doc.kind} has no cold agent`);
-  return `${frontmatter({
-    name: doc.kind,
-    description,
-    model,
-    disallowedTools: 'Edit, NotebookEdit',
-  })}
+  if (!description) throw new Error(`${doc.kind} has no cold agent`);
+  // No model key: the model comes from the config at launch. The guard, not the tool list, keeps an
+  // implement agent's edits in its worktree.
+  const fields: Record<string, string> = { name: doc.kind, description };
+  if (doc.meta.tools !== 'full') fields.disallowedTools = 'Edit, NotebookEdit';
+  const brief = doc.meta.worktree === 'true' ? `${COLD_BRIEF} ${COLD_WORKTREE}` : COLD_BRIEF;
+  return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
+
+${brief}
 
 ${doc.contract}
 `;
@@ -189,7 +232,7 @@ export function pluginFiles(docs: KindDoc[]): Map<string, string> {
     files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
-  files.set('skills/next/SKILL.md', renderNextSkill(docs));
+  files.set('skills/next/SKILL.md', renderNextSkill());
   return files;
 }
 

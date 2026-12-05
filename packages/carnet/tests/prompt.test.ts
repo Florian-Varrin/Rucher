@@ -8,6 +8,7 @@ import {
   CORE_RULES,
   corePromptPath,
   handleSessionStart,
+  invalidConfigNotice,
   outsideRucherContext,
   OUTSIDE_RUCHER_NOTICE,
   RULES_UPDATED_NOTICE,
@@ -64,6 +65,20 @@ test('the version follows the rules, not the session identity', () => {
   expect(rulesVersion(workspace, env)).not.toBe(named.version);
 });
 
+test('personal repo instructions follow the rules in the prompt and count in its version', () => {
+  const { root, env, workspace } = setup();
+  const before = rulesVersion(workspace, env);
+  mkdirSync(join(root, 'definition', 'repos'), { recursive: true });
+  writeFileSync(join(root, 'definition', 'repos', 'api.md'), 'api tests need REDIS_URL\n');
+  const { text } = assemblePrompt(workspace, { id: SESSION, name: 'a', kind: 'active' }, env);
+  const rules = text.indexOf(CORE_RULES);
+  const repo = text.indexOf(`## Repo api (${join(root, 'api')})\n\napi tests need REDIS_URL`);
+  expect(repo).toBeGreaterThan(rules);
+  expect(text.indexOf('This is the Rucher session')).toBeGreaterThan(repo);
+  expect(rulesVersion(workspace, env)).not.toBe(before);
+  expect(outsideRucherContext(workspace, env)).toContain('api tests need REDIS_URL');
+});
+
 test('the append file is written per session in the state directory', () => {
   const { env, workspace } = setup();
   const { path, version } = appendPromptFile(
@@ -105,6 +120,15 @@ test('a session never started by rucher is warned once in context and on stderr'
   expect(first.notices).toEqual([OUTSIDE_RUCHER_NOTICE]);
 });
 
+test('an ignored workspace config is told at every start, the session still starts', () => {
+  const { carnet, home, run } = start('clear', { RUCHER_SESSION_ID: SESSION });
+  const current = rulesVersion(carnet.requireWorkspace(), home);
+  carnet.requireWorkspace().configProblem = 'workspace.json: atonomy: unknown key';
+  const launched = run('startup', { RUCHER_SESSION_ID: SESSION, RUCHER_PROMPT_VERSION: current });
+  expect(launched.session.status).toBe('running');
+  expect(launched.notices).toEqual([invalidConfigNotice('workspace.json: atonomy: unknown key')]);
+});
+
 test('a resume keeps the recorded version and tells when the rules changed since', () => {
   const { run, carnet, home } = start('startup', {
     RUCHER_SESSION_ID: SESSION,
@@ -112,7 +136,7 @@ test('a resume keeps the recorded version and tells when the rules changed since
   });
   const resumed = run('resume', {});
   expect(resumed.session.promptVersion).toBe('oldversion00');
-  expect(resumed.contextParts[0]).toContain('state when resumed');
+  expect(resumed.contextParts[0]).toContain('session_resume_info');
   expect(resumed.additionalContext).not.toContain('started without rucher');
   expect(resumed.notices).toEqual([RULES_UPDATED_NOTICE]);
   const current = rulesVersion(carnet.requireWorkspace(), home);

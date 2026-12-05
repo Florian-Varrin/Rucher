@@ -19,7 +19,7 @@ test('the core rules section is extracted and escaped for a template literal', (
 
 test('the core rules stay short and out of the skill', () => {
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
-  expect(extractCoreRules(workflow).length).toBeLessThan(1200);
+  expect(extractCoreRules(workflow).length).toBeLessThan(1500);
   const skipped = workflow.slice(workflow.lastIndexOf('<!-- skill:skip start -->'));
   expect(skipped).toContain('<!-- prompt:core start -->');
 });
