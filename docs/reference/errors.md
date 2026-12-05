@@ -19,20 +19,23 @@ A refused command prints `error: <message>`, often with a hint on the next line,
 
 ## Sessions
 
-| Code                    | When                                                                                           | What to do                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `NO_SESSION`            | a tool can't tell which Claude Code session it runs in                                         | start the session with `rucher`                       |
-| `SESSION_NOT_FOUND`     | no session with that name, id or id prefix in the workspace                                    | `rucher sessions --all`                               |
-| `SESSION_AMBIGUOUS`     | an id prefix matches several sessions                                                          | give more characters                                  |
-| `SESSION_EXISTS`        | a session with that id is already recorded                                                     | resume it instead                                     |
-| `SESSION_NAME_TAKEN`    | another session of the workspace has the name, or `ws merge` finds one name in both workspaces | pick another name, or rename the other one            |
-| `SESSION_NAME_REQUIRED` | making a session active without a name                                                         | give one (`rucher sessions promote <session> <name>`) |
-| `SESSION_KIND_INVALID`  | promoting an active session, or demoting a temp one                                            | nothing to do                                         |
-| `SESSION_RUNNING`       | renaming a session, or dropping a workspace, while a session runs                              | quit it first                                         |
-| `SESSION_CWD_MISSING`   | `resume` or `fork` of a session whose launch directory is gone                                 | recreate the directory, or start a new session        |
-| `SESSION_MERGE_INVALID` | merging a session into itself                                                                  | pick two sessions                                     |
-| `SESSION_MOVE_INVALID`  | moving a session to the workspace it is already in                                             | nothing to do                                         |
-| `UNKNOWN_HOST`          | a session recorded for a host this version does not know                                       | update `rucher`                                       |
+| Code                    | When                                                                                                                  | What to do                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `NO_SESSION`            | a tool can't tell which Claude Code session it runs in                                                                | start the session with `rucher`                        |
+| `SESSION_NOT_FOUND`     | no session with that name, id or id prefix in the workspace                                                           | `rucher sessions --all`                                |
+| `SESSION_AMBIGUOUS`     | an id prefix matches several sessions                                                                                 | give more characters                                   |
+| `SESSION_EXISTS`        | a session with that id is already recorded                                                                            | resume it instead                                      |
+| `SESSION_NAME_TAKEN`    | another session of the workspace has the name, or `ws merge` finds one name in both workspaces                        | pick another name, or rename the other one             |
+| `SESSION_NAME_REQUIRED` | making a session active without a name                                                                                | give one (`rucher sessions promote <session> <name>`)  |
+| `SESSION_KIND_INVALID`  | promoting an active session, or demoting a temp one                                                                   | nothing to do                                          |
+| `NO_CONVERSATION`       | `rucher fork` on a session whose conversation has not started yet                                                     | resume it instead (`rucher resume <session>`)          |
+| `HOST_WITHOUT_HOOKS`    | a hook event for a session of a host that runs no hooks, such as the Rucher server                                    | nothing to do; that host enforces its rules in process |
+| `HOST_CANNOT_LAUNCH`    | `rucher resume` or `rucher fork` on a session of a host not launched from the command line, such as the Rucher server | open it from that host                                 |
+| `SESSION_RUNNING`       | renaming a session, or dropping a workspace, while a session runs                                                     | quit it first                                          |
+| `SESSION_CWD_MISSING`   | `resume` or `fork` of a session whose launch directory is gone                                                        | recreate the directory, or start a new session         |
+| `SESSION_MERGE_INVALID` | merging a session into itself                                                                                         | pick two sessions                                      |
+| `SESSION_MOVE_INVALID`  | moving a session to the workspace it is already in                                                                    | nothing to do                                          |
+| `UNKNOWN_HOST`          | a session recorded for a host this version does not know                                                              | update `rucher`                                        |
 
 ## Agents
 

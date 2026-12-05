@@ -240,9 +240,28 @@ export class Carnet {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
     require: (session: string, name: string) => requireAgent(this.ctx, session, name),
     byId: (id: number) => getAgentById(this.ctx, id),
+    kindHistory: (id: number) => kindHistory(this.ctx, id),
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
       resolveAttachments(this.ctx, session, inputs),
-    kindHistory: (id: number) => kindHistory(this.ctx, id),
+    // A doc attachment adds a reference row before the start's own checks, which may still fail.
+    startWith: (
+      session: string,
+      input: Omit<StartAgentInput, 'attachments'>,
+      attachments?: readonly AttachmentInput[],
+    ) => {
+      this.ctx.db.exec('BEGIN IMMEDIATE');
+      try {
+        const agent = this.agents.start(session, {
+          ...input,
+          attachments: attachments && resolveAttachments(this.ctx, session, attachments),
+        });
+        this.ctx.db.exec('COMMIT');
+        return agent;
+      } catch (error) {
+        this.ctx.db.exec('ROLLBACK');
+        throw error;
+      }
+    },
     start: (session: string, input: StartAgentInput) => {
       const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
       const spawnedFrom = (input.attachments ?? []).filter(

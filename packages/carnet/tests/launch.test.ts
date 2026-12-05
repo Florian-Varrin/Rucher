@@ -1,13 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import {
-  BUILT_IN_PLAN_DENIED,
-  Carnet,
-  guardMainLaunch,
-  MEMORY_DB,
-  openDatabase,
-} from '../src/index.ts';
+import { BUILT_IN_PLAN_DENIED, Carnet, MEMORY_DB, openDatabase } from '../src/index.ts';
+import { guardMainLaunch } from './guard-helpers.ts';
 import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
 
 function setup() {

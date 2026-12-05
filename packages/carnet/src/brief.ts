@@ -136,12 +136,6 @@ function deliverablePart(
   const source = getAgentById(ctx, attachment.agent);
   if (!source) return missingPart('deliverable', `Agent ${attachment.agent}`);
   if (attachment.section === 'plan') return planPart(ctx, source);
-  if (attachment.section === 'step') {
-    return missingPart(
-      'deliverable',
-      `Plan step ${attachment.step ?? ''} of ${source.name}`.trim(),
-    );
-  }
   const title = `Report of ${source.name}`;
   const bytes = source.reportPath ? fileBytes(source.reportPath) : null;
   return source.reportPath && bytes !== null

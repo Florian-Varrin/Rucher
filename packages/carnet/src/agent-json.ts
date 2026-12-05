@@ -6,7 +6,6 @@ export const deliverable = z.enum(DELIVERABLES);
 export type Deliverable = z.infer<typeof deliverable>;
 
 const agentId = z.number().int().positive();
-const planStep = z.union([z.number().int().positive(), z.string().min(1)]);
 
 function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
   return [
@@ -14,8 +13,7 @@ function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
     z.object({
       type: z.literal('deliverable'),
       agent,
-      section: z.enum(['plan', 'report', 'step']),
-      step: planStep.optional(),
+      section: z.enum(['plan', 'report']),
     }),
     z.object({ type: z.literal('for_main'), agent }),
     z.object({

@@ -49,8 +49,3 @@ export function launchVerdict(call: LaunchCall): Verdict {
     reason: `${named.name} is a Rucher ${named.kind} agent: launch it with subagent_type ${EXPECTED_TYPES[named.kind]}, not ${call.subagentType ?? 'no subagent_type'}.`,
   };
 }
-
-export function guardLaunch(call: LaunchCall): string | undefined {
-  const verdict = launchVerdict(call);
-  return verdict.allow ? undefined : verdict.reason;
-}

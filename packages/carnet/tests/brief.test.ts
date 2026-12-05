@@ -133,3 +133,16 @@ test('attachments are checked at start, and the first read of a brief is logged 
   expect(briefed).toHaveLength(1);
   expect(briefed[0]?.payload).toEqual({ parts: [] });
 });
+
+test('a failed start keeps no reference row from its doc attachments', () => {
+  const { carnet, root } = withSession();
+  const doc = join(root, 'spec.md');
+  writeFileSync(doc, '# Spec\n');
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'research', mission: 'm' });
+  expect(() =>
+    carnet.agents.startWith(SESSION, { name: 'cache', task: 't', kind: 'research', mission: 'm' }, [
+      { type: 'doc', path: doc },
+    ]),
+  ).toThrow('already open');
+  expect(carnet.db.prepare('SELECT COUNT(*) AS n FROM reference_docs').get()).toEqual({ n: 0 });
+});

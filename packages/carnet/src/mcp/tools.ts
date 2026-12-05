@@ -119,11 +119,13 @@ const agentStart = defineTool({
       context: cold ? 'cold' : 'fork',
       override: { backend: args.backend, model: args.model },
       host: 'claude-code',
-      config: {
-        global: loadGlobalConfig(carnet.env),
-        workspace: cold ? usableWorkspaceConfig(workspace) : workspace?.config,
-        profiles: profileLookup(loadProfiles(carnet.env, workspace)),
-      },
+      config: cold
+        ? {
+            global: loadGlobalConfig(carnet.env),
+            workspace: usableWorkspaceConfig(workspace),
+            profiles: profileLookup(loadProfiles(carnet.env, workspace)),
+          }
+        : undefined,
     });
     if (cold && !args.mission?.trim()) {
       throw new CarnetError(
@@ -132,21 +134,23 @@ const agentStart = defineTool({
       );
     }
     const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
-    const agent = carnet.agents.start(sessionId, {
-      name: args.name,
-      task: args.task,
-      kind: args.kind,
-      target: args.target,
-      baseCommit: args.base_commit,
-      worktree: args.worktree,
-      sandbox: args.sandbox,
-      backend: run.backend,
-      model: run.model,
-      context: cold ? 'cold' : 'fork',
-      mission: args.mission,
-      attachments:
-        args.attachments && carnet.agents.resolveAttachments(sessionId, args.attachments),
-    });
+    const agent = carnet.agents.startWith(
+      sessionId,
+      {
+        name: args.name,
+        task: args.task,
+        kind: args.kind,
+        target: args.target,
+        baseCommit: args.base_commit,
+        worktree: args.worktree,
+        sandbox: args.sandbox,
+        backend: run.backend,
+        model: run.model,
+        context: cold ? 'cold' : 'fork',
+        mission: args.mission,
+      },
+      args.attachments,
+    );
     const briefLine =
       agent.mission || agent.attachments?.length
         ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`

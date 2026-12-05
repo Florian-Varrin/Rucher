@@ -273,6 +273,10 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   });
   expect(other.isError).toBe(true);
   expect(other.text).toContain('BACKEND_UNAVAILABLE');
+  writeFileSync(path, '{ broken');
+  expect((await call('agent_start', { name: 'still', task: 't', kind: 'plan' })).isError).toBe(
+    false,
+  );
   writeFileSync(path, '{}');
 });
 

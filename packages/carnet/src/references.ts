@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
@@ -28,10 +28,20 @@ interface ReferenceRow {
   removed_at: string | null;
 }
 
+// The heading sits near the top; documents can be large and are read at every session start.
+const HEADING_BYTES = 8192;
+
 function firstHeading(path: string): string | null {
   try {
-    const heading = /^#\s+(.+)$/m.exec(readFileSync(path, 'utf8'));
-    return heading?.[1]?.trim() || null;
+    const fd = openSync(path, 'r');
+    try {
+      const buffer = Buffer.alloc(HEADING_BYTES);
+      const read = readSync(fd, buffer, 0, HEADING_BYTES, 0);
+      const heading = /^#\s+(.+)$/m.exec(buffer.subarray(0, read).toString('utf8'));
+      return heading?.[1]?.trim() || null;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
@@ -39,14 +49,15 @@ function firstHeading(path: string): string | null {
 
 // Documents are read live: title and size come from the file as it is now.
 function toReference(row: ReferenceRow): Reference {
-  const missing = !existsSync(row.path);
+  const stats = statSync(row.path, { throwIfNoEntry: false });
+  const missing = !stats;
   return {
     id: Number(row.id),
     session: row.session,
     scope: row.scope,
     path: row.path,
     title: missing ? row.title : (firstHeading(row.path) ?? row.title),
-    bytes: missing ? null : statSync(row.path).size,
+    bytes: stats ? stats.size : null,
     missing,
     addedAt: row.added_at,
     removedAt: row.removed_at,

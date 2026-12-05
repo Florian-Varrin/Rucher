@@ -61,17 +61,6 @@ export function denyReason(verdict: Verdict): string | undefined {
   return verdict.allow ? undefined : verdict.reason;
 }
 
-export interface GuardInput {
-  kind: AgentKind;
-  toolName: string;
-  filePath?: string | undefined;
-  command?: string | undefined;
-  cwd?: string | undefined;
-  worktree?: string | null | undefined;
-  sandbox?: string | null | undefined;
-  scratchRoots: string[];
-}
-
 const PUBLISHING = new Set(['commit', 'push', 'stash']);
 // stash list and show only read.
 const READ_ONLY_STASH = new Set(['list', 'show']);
@@ -163,14 +152,6 @@ export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext):
   if (FILE_TOOLS.has(call.tool)) return fileToolVerdict(access, call, ctx);
   if (call.tool === 'Bash') return bashVerdict(access, call, ctx);
   return ALLOW;
-}
-
-export function guardToolCall(input: GuardInput): string | undefined {
-  const { kind, toolName, filePath, command, cwd, ...rest } = input;
-  const call = { tool: toolName, filePath, command, cwd };
-  return denyReason(
-    checkToolCall(KIND_ACCESS[kind], call, { label: `the ${kind} contract`, ...rest }),
-  );
 }
 
 function text(fields: Record<string, unknown>, key: string): string | undefined {

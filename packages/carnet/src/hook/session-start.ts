@@ -12,7 +12,7 @@ import { memoryMaxCharacters } from '../memory.ts';
 import { memoryHalfLife } from '../notes.ts';
 import { purgeDays } from '../purge.ts';
 import { resumeSummary } from '../resume.ts';
-import { referenceLine } from '../references.ts';
+import { type Reference, referenceLine } from '../references.ts';
 import type { HookEnv, HookSessionPayload, Session } from '../sessions.ts';
 
 export interface SessionStartResult {
@@ -78,8 +78,17 @@ export function invalidConfigNotice(problem: string): string {
 
 const LISTED_REFERENCES = 10;
 
+// The documents are a hint; the resume line, notes and notices must still reach the session.
+function listedReferences(carnet: Carnet, session: string): Reference[] {
+  try {
+    return carnet.references.list(session);
+  } catch {
+    return [];
+  }
+}
+
 function referencesContext(carnet: Carnet, session: string): string | undefined {
-  const references = carnet.references.list(session);
+  const references = listedReferences(carnet, session);
   if (!references.length) return undefined;
   const more = references.length > LISTED_REFERENCES ? ', ref_list for the rest' : '';
   return [

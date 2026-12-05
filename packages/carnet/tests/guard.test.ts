@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { guardToolCall, kindOfAgentType } from '../src/guard.ts';
+import { kindOfAgentType } from '../src/guard.ts';
+import { guardToolCall } from './guard-helpers.ts';
 
 const scratchRoot = '/tmp/claude-1000';
 const scratchRoots = [scratchRoot];

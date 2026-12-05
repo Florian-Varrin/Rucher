@@ -46,7 +46,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 ## Releases
 
-- **Two packages, independent versions; the plugin takes the CLI's.** Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
+- **Three packages, independent versions; the plugin takes the CLI's.** The release workflow publishes `@rucher/protocol` first, then `@rucher/carnet` and `@rucher/cli`. Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
 
 ## Configuration
 

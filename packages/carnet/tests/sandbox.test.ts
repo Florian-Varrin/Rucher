@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { guardToolCall } from '../src/guard.ts';
+import { guardToolCall } from './guard-helpers.ts';
 import { sandboxesDirectory, stepAgent } from '../src/index.ts';
 import { injectReport } from '../src/kinds.ts';
 import { SESSION, withSession } from './helpers.ts';

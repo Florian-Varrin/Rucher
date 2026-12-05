@@ -1,12 +1,5 @@
 import type { Carnet } from '../carnet.ts';
-import {
-  ALLOW,
-  checkToolCall,
-  denyReason,
-  KIND_ACCESS,
-  kindOfAgentType,
-  type Verdict,
-} from '../guard.ts';
+import { ALLOW, checkToolCall, KIND_ACCESS, kindOfAgentType, type Verdict } from '../guard.ts';
 import { repoNameFor } from '../workspace/locate.ts';
 import type { HostToolPayload } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
@@ -66,14 +59,6 @@ export function subagentVerdict(
   );
 }
 
-export function guardSubagentCall(
-  carnet: Carnet,
-  payload: HostToolPayload,
-  scratchRoots: string[],
-): string | undefined {
-  return denyReason(subagentVerdict(carnet, payload, scratchRoots));
-}
-
 // The main agent's launches: the built-in Plan subagent and plan mode never stand in for a Rucher
 // plan agent, and an Agent call naming a registered agent must use that kind's subagent type.
 export function mainLaunchVerdict(carnet: Carnet, payload: HostToolPayload): Verdict {
@@ -97,8 +82,4 @@ export function mainLaunchVerdict(carnet: Carnet, payload: HostToolPayload): Ver
     carnet.agents.requestLaunch(payload.session_id, named.name);
   }
   return verdict;
-}
-
-export function guardMainLaunch(carnet: Carnet, payload: HostToolPayload): string | undefined {
-  return denyReason(mainLaunchVerdict(carnet, payload));
 }

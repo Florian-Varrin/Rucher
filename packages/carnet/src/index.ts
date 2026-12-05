@@ -187,8 +187,6 @@ export {
 export { CORE_RULES } from './prompt/core-rules.ts';
 export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
 export {
-  guardMainLaunch,
-  guardSubagentCall,
   handleToolStart,
   handleToolUse,
   mainLaunchVerdict,
@@ -201,7 +199,6 @@ export {
   checkToolCall,
   type DenyRule,
   GUARDED_TOOLS,
-  guardToolCall,
   KIND_ACCESS,
   kindOfAgentType,
   scratchRoots,
@@ -209,13 +206,7 @@ export {
   toolCallOf,
   type Verdict,
 } from './guard.ts';
-export {
-  BUILT_IN_PLAN_DENIED,
-  guardLaunch,
-  LAUNCH_TOOLS,
-  type LaunchCall,
-  launchVerdict,
-} from './launch.ts';
+export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
 export {
   MEMORY_MAX_CHARACTERS,
   type MemoryOptions,
