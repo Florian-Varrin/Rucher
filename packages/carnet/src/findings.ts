@@ -1,4 +1,4 @@
-import { agentIdOf, requireAgentId } from './agents.ts';
+import { agentIdOf, checkAgentName, requireAgentId } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -247,21 +247,32 @@ export function decideFindings(
       'pass override to correct a mistake',
     );
   }
+  for (const item of decisions) {
+    if (item.decision === 'spawned') checkAgentName(sanitizeNote(item.agent ?? ''));
+  }
   const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);
+  // The same spawn name and kind keep the agent already linked; a reason-only correction too.
   const update = ctx.db.prepare(
     `UPDATE review_findings SET decision = ?, reason = ?, decided_at = ?, spawn_name = ?,
-       spawn_kind = ?, spawned_agent = NULL
+       spawn_kind = ?,
+       spawned_agent = CASE WHEN ? = 1 AND spawn_name = ? AND spawn_kind = ? THEN spawned_agent
+         ELSE NULL END
      WHERE agent_id = ? AND n = ?`,
   );
   for (const item of decisions) {
     const spawned = item.decision === 'spawned';
+    const spawnName = spawned ? sanitizeNote(item.agent ?? '') : null;
+    const spawnKind = spawned ? (item.kind ?? null) : null;
     update.run(
       item.decision,
       item.reason?.trim() || null,
       at,
-      spawned ? sanitizeNote(item.agent ?? '') : null,
-      spawned ? (item.kind ?? null) : null,
+      spawnName,
+      spawnKind,
+      spawned ? 1 : 0,
+      spawnName,
+      spawnKind,
       id,
       item.n,
     );
@@ -290,6 +301,7 @@ export function checkSpawnLink(
   reviewId: number,
   numbers: readonly number[],
   spawnName: string,
+  spawnKind: string,
 ): void {
   const findings = findingsOf(ctx, reviewId);
   const missing = numbers.filter((n) => !findings.some((finding) => finding.n === n));
@@ -302,13 +314,15 @@ export function checkSpawnLink(
   const unspawned = findings.filter(
     (finding) =>
       numbers.includes(finding.n) &&
-      (finding.decision !== 'spawned' || finding.spawnName !== spawnName),
+      (finding.decision !== 'spawned' ||
+        finding.spawnName !== spawnName ||
+        finding.spawnKind !== spawnKind),
   );
   if (unspawned.length) {
     throw new CarnetError(
       'INVALID_ATTACHMENT',
-      `Finding ${unspawned.map((finding) => finding.n).join(', ')} is not spawned for ${spawnName}`,
-      'record it with review_decide spawned and this agent name first',
+      `Finding ${unspawned.map((finding) => finding.n).join(', ')} is not spawned for ${spawnName} as ${spawnKind}`,
+      `record it with review_decide spawned for ${spawnName} as ${spawnKind} first`,
     );
   }
 }
@@ -318,11 +332,13 @@ export function linkSpawned(
   reviewId: number,
   numbers: readonly number[],
   agentId: number,
+  spawnKind: string,
 ): void {
   const link = ctx.db.prepare(
-    'UPDATE review_findings SET spawned_agent = ? WHERE agent_id = ? AND n = ?',
+    `UPDATE review_findings SET spawned_agent = ?
+     WHERE agent_id = ? AND n = ? AND spawned_agent IS NULL AND spawn_kind = ?`,
   );
-  for (const n of numbers) link.run(agentId, reviewId, n);
+  for (const n of numbers) link.run(agentId, reviewId, n, spawnKind);
 }
 
 export function formatFinding(finding: Finding): string {

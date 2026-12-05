@@ -186,24 +186,35 @@ function attachedNotes(
   ctx: Ctx,
   attachment: Extract<Attachment, { type: 'notes' }>,
   halfLifeDays: number,
-): WeightedNote[] {
+): { notes: WeightedNote[]; missing: number[] } {
   const all = listNotes(ctx, { halfLifeDays, query: attachment.query });
-  return attachment.ids ? all.filter((note) => attachment.ids?.includes(note.id)) : all;
+  if (!attachment.ids) return { notes: all, missing: [] };
+  const notes = all.filter((note) => attachment.ids?.includes(note.id));
+  const found = new Set(notes.map((note) => note.id));
+  return { notes, missing: attachment.ids.filter((id) => !found.has(id)) };
 }
 
-function notesPart(ctx: Ctx, agent: Agent, options: BriefOptions): BriefPart | undefined {
+function notesPart(ctx: Ctx, agent: Agent, options: BriefOptions): BriefPart[] {
   const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
   const byId = new Map<number, WeightedNote>();
   const add = (notes: WeightedNote[]) => notes.forEach((note) => byId.set(note.id, note));
+  const missing: number[] = [];
   for (const attachment of agent.attachments ?? []) {
-    if (attachment.type === 'notes') add(attachedNotes(ctx, attachment, halfLifeDays));
+    if (attachment.type !== 'notes') continue;
+    const attached = attachedNotes(ctx, attachment, halfLifeDays);
+    add(attached.notes);
+    missing.push(...attached.missing);
   }
   const session = getSession(ctx, agent.session);
   if (agent.context === 'cold' && session) add(briefNotes(ctx, session, halfLifeDays));
   const notes = [...byId.values()].sort(compareNotes);
-  if (!notes.length) return undefined;
-  const text = renderMemory({ title: 'Workspace notes', notes }, options.maxCharacters);
-  return { type: 'notes', title: 'Workspace notes', text };
+  const parts: BriefPart[] = [];
+  if (notes.length) {
+    const text = renderMemory({ title: 'Workspace notes', notes }, options.maxCharacters);
+    parts.push({ type: 'notes', title: 'Workspace notes', text });
+  }
+  for (const id of new Set(missing)) parts.push(missingPart('notes', `Note #${id}`));
+  return parts;
 }
 
 function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
@@ -252,8 +263,7 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment));
   }
-  const notes = notesPart(ctx, agent, options);
-  if (notes) parts.push(notes);
+  parts.push(...notesPart(ctx, agent, options));
   return {
     agentId: agent.id,
     name: agent.name,

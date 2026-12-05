@@ -29,6 +29,16 @@ function load(user: Record<string, string>, workspace: Record<string, string> = 
   });
 }
 
+test('a --- inside a value does not end the frontmatter', () => {
+  const parsed = parseFrontmatter(
+    '---\ntitle: see ---\nname: off\ntext: |\n  ---\n  more\n---\nBody\n',
+  );
+  expect(parsed.meta).toMatchObject({ title: 'see ---', name: 'off' });
+  expect(String(parsed.meta.text)).toContain('---');
+  expect(String(parsed.meta.text)).toContain('more');
+  expect(parsed.body).toBe('Body\n');
+});
+
 test('frontmatter parses nested yaml and keeps the body', () => {
   expect(
     parseFrontmatter(

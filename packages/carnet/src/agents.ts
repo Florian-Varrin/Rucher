@@ -87,6 +87,11 @@ export function kindWordIn(name: string): string | undefined {
     .find((segment) => KIND_WORDS.has(segment));
 }
 
+export function checkAgentName(name: string): void {
+  const word = kindWordIn(name);
+  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word));
+}
+
 function kindInNameText(name: string, word: string): string {
   const rest = name
     .split(/[-_.\s]+/)
@@ -392,8 +397,7 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
-  const word = kindWordIn(name);
-  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word));
+  checkAgentName(name);
   const kind = input.kind;
   if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
   if (input.worktree && kind !== 'implement') {

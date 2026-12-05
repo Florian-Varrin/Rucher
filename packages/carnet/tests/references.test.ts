@@ -34,6 +34,12 @@ test('v19 adds reference_docs, one active session document per path', () => {
   ).toThrow('UNIQUE');
 });
 
+test('a reference title stops at the first heading', () => {
+  const { carnet, root } = withSession();
+  const early = doc(root, 'early.md', `# Early\n${'x'.repeat(2_000)}\n# Later\n`);
+  expect(carnet.references.add(SESSION, early).title).toBe('Early');
+});
+
 test('session documents: added once, listed live with title and size, removed softly', () => {
   const { carnet, root } = withSession();
   const spec = doc(root, 'spec.md', '# Cache spec\n\nbody\n');

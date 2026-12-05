@@ -13,6 +13,7 @@ export const EVENT_TYPES = [
   'injected',
   'promoted',
   'triaged',
+  'reopened',
   'briefed',
 ] as const;
 

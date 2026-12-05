@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -68,6 +68,21 @@ test('the reader stops at a line being written and cuts long messages', () => {
   expect(readClaudeTranscript(path, slice.nextOffset, 1024 * 1024).chunks).toEqual([]);
 });
 
+test('assistant text after a full chunk is indexed in the next chunk', () => {
+  const text = 'a'.repeat(8 * 1024);
+  const path = transcriptAt(
+    join(tempDirectory(), 't.jsonl'),
+    prompt('start') +
+      answer([{ type: 'text', text }]) +
+      answer([{ type: 'text', text }]) +
+      answer([{ type: 'text', text: 'still indexed' }]),
+  );
+  const slice = readClaudeTranscript(path, 0, 1024 * 1024);
+  expect(slice.chunks[0]?.text.length).toBeLessThanOrEqual(16 * 1024);
+  expect(slice.chunks.some((chunk) => chunk.text.includes('still indexed'))).toBe(true);
+  expect(slice.nextOffset).toBe(slice.size);
+});
+
 test('the reader skips a line longer than its budget', () => {
   const path = transcriptAt(
     join(tempDirectory(), 't.jsonl'),
@@ -133,6 +148,27 @@ test('notes without a session come apart, and the workspace bounds the search', 
     notes: [{ number: 1, workspace: 'blog' }],
   });
   expect(blog.search.find('cache', { all: true }).sessions).toHaveLength(1);
+});
+
+test('a name match stays when raw transcript hits would fill the candidate pool', () => {
+  const root = tempDirectory();
+  const carnet = new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), { now: makeClock() });
+  const other = '11111111-2222-3333-4444-555555555555';
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.sessions.upsertFromHook({ session_id: other, cwd: root, source: 'startup' });
+  const title = `${Array.from({ length: 40 }, (_, index) => `word${index}`).join(' ')} cache`;
+  carnet.sessions.name(SESSION, title, 'invoices');
+  const insert = carnet.db.prepare(
+    `INSERT INTO search_docs (source, key, session, title, body, at)
+     VALUES ('transcript', ?, ?, '', 'cache cache cache', ?)`,
+  );
+  for (let index = 0; index < 3; index += 1) {
+    insert.run(`chunk-${index}`, other, '2026-10-31T15:41:00.000Z');
+  }
+  const found = carnet.search
+    .find('cache', { candidates: 3 })
+    .sessions.map((match) => match.session.id);
+  expect(found).toContain(SESSION);
 });
 
 test('ranking prefers the session named after the topic, snippets mark the words', () => {
@@ -212,6 +248,9 @@ test('reports are indexed from their file when it changes, reindex rebuilds ever
   expect(carnet.search.reindex()).toEqual({ sessions: 1 });
   expect(carnet.search.find('hashing').sessions).toHaveLength(1);
   expect(carnet.search.find('ring').sessions).toHaveLength(1);
+  rmSync(report);
+  carnet.search.index(SESSION);
+  expect(carnet.search.find('hashing').sessions).toEqual([]);
 });
 
 test('every search trigger exists at the latest schema', () => {

@@ -58,19 +58,22 @@ function fileDefinition<T>(
   parse: LayeredOptions<T>['parse'],
 ): Definition<T> {
   const fallbackName = basename(path, '.md');
+  // A parse error after the name is read still replaces that name, not the file name.
+  let declaredName: string | undefined;
   try {
     const { meta, body } = parseFrontmatter(readFileSync(path, 'utf8'));
     const { name = fallbackName, extends: base, ...rest } = meta;
     if (typeof name !== 'string' || !NAME.test(name)) {
       throw new Error(`name ${JSON.stringify(name)}: lowercase letters, digits and dashes`);
     }
+    declaredName = name;
     if (base !== undefined && (typeof base !== 'string' || !base)) {
       throw new Error('extends: the name of another definition');
     }
     return { name, layer, path, extends: base, value: parse(rest, path), body: body.trim() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { name: fallbackName, layer, path, body: '', error: message };
+    return { name: declaredName ?? fallbackName, layer, path, body: '', error: message };
   }
 }
 

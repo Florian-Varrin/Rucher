@@ -16,6 +16,7 @@ import {
   promoteAgent,
   type PromoteAgentInput,
   reorderQueue,
+  moveAgentStatus,
   startAgent,
   type StartAgentInput,
   updateAgent,
@@ -32,6 +33,7 @@ import { memoryHalfLife } from './notes.ts';
 import { CarnetError } from './errors.ts';
 import type { Attachment, AttachmentInput } from './agent-json.ts';
 import type { Ctx } from './context.ts';
+import { type AgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
 import { databasePath } from './paths.ts';
@@ -271,17 +273,25 @@ export class Carnet {
         (attachment) => attachment.type === 'findings',
       );
       for (const findings of spawnedFrom) {
-        checkSpawnLink(this.ctx, findings.review, findings.n, sanitizeNote(input.name));
+        checkSpawnLink(
+          this.ctx,
+          findings.review,
+          findings.n,
+          sanitizeNote(input.name),
+          input.kind ?? '',
+        );
       }
       const agent = startAgent(this.ctx, session, { ...input, sandbox });
       for (const findings of spawnedFrom) {
-        linkSpawned(this.ctx, findings.review, findings.n, agent.id);
+        linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
       }
       if (sandbox) createSandbox(sandbox);
       return agent;
     },
     update: (session: string, name: string, input: UpdateAgentInput) =>
       updateAgent(this.ctx, session, name, input),
+    moveStatus: (id: number, status: AgentStatus, note: string | null) =>
+      moveAgentStatus(this.ctx, id, status, note),
     finish: (session: string, name: string, input: FinishAgentInput) =>
       finishAgent(this.ctx, session, name, input),
     drop: (session: string, name: string, reason?: string) =>

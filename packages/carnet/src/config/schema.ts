@@ -64,7 +64,8 @@ const pairSchema = z
     };
   });
 
-const UNITS: Record<string, number> = { k: 1e3, m: 1e6, s: 1, h: 3600, d: 86400 };
+const COUNT_UNITS: Record<string, number> = { k: 1e3, m: 1e6 };
+const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 
 const count = z.union([
   z.number().int().nonnegative(),
@@ -72,7 +73,7 @@ const count = z.union([
     .string()
     .regex(/^\d+(\.\d+)?[kKmM]$/, 'a number, or a count like 80k or 2M')
     .transform((value) =>
-      Math.round(Number(value.slice(0, -1)) * (UNITS[value.at(-1)!.toLowerCase()] ?? 1)),
+      Math.round(Number(value.slice(0, -1)) * (COUNT_UNITS[value.at(-1)!.toLowerCase()] ?? 1)),
     ),
 ]);
 
@@ -81,7 +82,7 @@ const duration = z.union([
   z
     .string()
     .regex(/^\d+[smhd]$/, 'seconds, or a duration like 30m, 4h or 2d')
-    .transform((value) => Number(value.slice(0, -1)) * (UNITS[value.at(-1)!] ?? 1)),
+    .transform((value) => Number(value.slice(0, -1)) * (DURATION_UNITS[value.at(-1)!] ?? 1)),
 ]);
 
 const providerModel = z
@@ -202,11 +203,13 @@ export function parseConfig(value: unknown, origin: string): Source {
 }
 
 // A run pair and a permission table stay whole: last write wins on the whole value.
-function isLeaf(path: readonly string[]): boolean {
+// run.<kind> is the same pair as run.kinds.<kind>.
+export function isLeaf(path: readonly string[]): boolean {
   const key = path.join('.');
   return (
     key === 'run.default' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
+    (path.length === 2 && path[0] === 'run' && path[1] !== 'default' && path[1] !== 'kinds') ||
     key === 'autonomy.gestures.permission'
   );
 }

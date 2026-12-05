@@ -446,7 +446,7 @@ const reviewFindings = defineTool({
 const reviewDecide = defineTool({
   name: 'review_decide',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. Closes the review once no finding is open.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. A spawn name holding a kind word is refused. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
   schema: z.object({
     name: agentName,
     decisions: z

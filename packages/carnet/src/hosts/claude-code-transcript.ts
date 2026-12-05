@@ -95,10 +95,12 @@ export function readClaudeTranscript(
     while (start <= lastNewline) {
       const end = buffer.indexOf(NEWLINE, start);
       const found = message(buffer.toString('utf8', start, end));
-      if (found && (found.role === 'user' || !current)) {
+      // A full chunk starts another one, so a later assistant line is still indexed.
+      const full = current !== undefined && current.text.length >= CHUNK_MAX_CHARACTERS;
+      if (found && (found.role === 'user' || !current || full)) {
         current = { offset: fromOffset + start, at: found.at, text: found.text };
         chunks.push(current);
-      } else if (found && current && current.text.length < CHUNK_MAX_CHARACTERS) {
+      } else if (found && current) {
         current.text = `${current.text}\n${found.text}`.slice(0, CHUNK_MAX_CHARACTERS);
       }
       start = end + 1;

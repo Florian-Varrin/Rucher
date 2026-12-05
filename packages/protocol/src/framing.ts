@@ -16,6 +16,14 @@ export function createLineDecoder(maxLineLength = MAX_LINE_LENGTH): LineDecoder 
   const decoder = new TextDecoder();
   let buffer = '';
 
+  function tooLong(): never {
+    buffer = '';
+    throw new ProtocolError(
+      ERROR_CODES.PARSE_ERROR,
+      `Line longer than ${maxLineLength} characters`,
+    );
+  }
+
   function take(text: string): string[] {
     buffer += text;
     const lines: string[] = [];
@@ -23,16 +31,11 @@ export function createLineDecoder(maxLineLength = MAX_LINE_LENGTH): LineDecoder 
     while (newline !== -1) {
       const line = buffer.slice(0, newline).replace(/\r$/, '');
       buffer = buffer.slice(newline + 1);
+      if (line.length > maxLineLength) tooLong();
       if (line.trim() !== '') lines.push(line);
       newline = buffer.indexOf('\n');
     }
-    if (buffer.length > maxLineLength) {
-      buffer = '';
-      throw new ProtocolError(
-        ERROR_CODES.PARSE_ERROR,
-        `Line longer than ${maxLineLength} characters`,
-      );
-    }
+    if (buffer.length > maxLineLength) tooLong();
     return lines;
   }
 

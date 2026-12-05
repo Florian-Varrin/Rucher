@@ -1022,6 +1022,46 @@ test('a decided finding is refused unless overridden', async () => {
   ).toBe('decided 1 · 1 to decide, 1 to route of 2');
 });
 
+test('an override that opens a finding puts a triaged review back on Waiting on you', async () => {
+  for (const decision of ['deferred', 'fix'] as const) {
+    const name = `again-${decision}`;
+    await call('agent_start', {
+      name,
+      task: 't',
+      kind: 'review',
+      mission: 'Check it',
+      target: 'main',
+    });
+    await call('agent_done', {
+      name,
+      report_path: report(name, '# r'),
+      findings: [{ severity: 'to_fix', text: 'leak' }],
+    });
+    await call('review_decide', { name, decisions: [{ n: 1, decision: 'fixed' }] });
+    expect(carnet.agents.require(SESSION, name).status).toBe('closed');
+    const text = (
+      await call('review_decide', {
+        name,
+        override: true,
+        decisions: [{ n: 1, decision }],
+      })
+    ).text;
+    if (decision === 'deferred') expect(text).toBe(`${name}: 1 deferred, stays open`);
+    else expect(text).toBe('decided 1 · 0 to decide, 1 to route of 1');
+    const reopened = carnet.agents.require(SESSION, name);
+    expect(reopened.status).toBe('review');
+    expect(reopened.note).toBeNull();
+    expect(
+      carnet.events
+        .read(SESSION)
+        .some((event) => event.type === 'reopened' && event.agent === name && event.note === null),
+    ).toBe(true);
+    expect(
+      carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name),
+    ).toContain(name);
+  }
+});
+
 test('a spawned finding records its planned agent and links to it at start', async () => {
   await call('agent_start', {
     name: 'mrv',
@@ -1091,6 +1131,18 @@ test('a spawned finding records its planned agent and links to it at start', asy
   const review = carnet.agents.require(SESSION, 'mrv');
   expect(agent.attachments).toEqual([{ type: 'findings', review: review.id, n: [1] }]);
   expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        override: true,
+        decisions: [
+          { n: 1, decision: 'spawned', agent: 'guard-git', kind: 'implement', reason: 'same' },
+        ],
+      })
+    ).text,
+  ).toContain('corrected, already closed');
+  expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
   expect((await call('agent_brief', { name: 'guard-git' })).text).toBe(
     [
       '# Brief of guard-git (implement)',
@@ -1122,6 +1174,62 @@ test('a spawned finding records its planned agent and links to it at start', asy
       })
     ).text,
   ).toContain('INVALID_ATTACHMENT');
+  carnet.agents.close(SESSION, 'guard-git', { type: 'committed' });
+  await call('agent_start', {
+    name: 'guard-git',
+    task: 'again',
+    kind: 'implement',
+    attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
+  });
+  expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
+  expect(carnet.agents.require(SESSION, 'guard-git').id).not.toBe(agent.id);
+});
+
+test('a spawn name with a kind word is refused, and a different kind does not link', async () => {
+  await call('agent_start', {
+    name: 'mrv',
+    task: 't',
+    kind: 'review',
+    mission: 'Check it',
+    target: 'main',
+  });
+  await call('agent_done', {
+    name: 'mrv',
+    report_path: report('mrv', '# m'),
+    findings: [
+      { severity: 'to_fix', text: 'one' },
+      { severity: 'to_fix', text: 'two' },
+    ],
+  });
+  expect(
+    (
+      await call('review_decide', {
+        name: 'mrv',
+        decisions: [{ n: 1, decision: 'spawned', agent: 'plan-cache', kind: 'plan' }],
+      })
+    ).text,
+  ).toContain('INVALID_NAME');
+  expect(carnet.agents.require(SESSION, 'mrv').status).toBe('review');
+  expect(carnet.findings.list(SESSION, 'mrv')[0]?.decision).toBeNull();
+  await call('review_decide', {
+    name: 'mrv',
+    decisions: [
+      { n: 1, decision: 'spawned', agent: 'guard-git', kind: 'plan' },
+      { n: 2, decision: 'fixed' },
+    ],
+  });
+  expect(
+    (
+      await call('agent_start', {
+        name: 'guard-git',
+        task: 'fix',
+        kind: 'implement',
+        attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
+      })
+    ).text,
+  ).toContain('INVALID_ATTACHMENT');
+  expect(carnet.agents.get(SESSION, 'guard-git')).toBeUndefined();
+  expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBeNull();
 });
 
 test("the reviewer's route wins, send back only while the target takes it", async () => {

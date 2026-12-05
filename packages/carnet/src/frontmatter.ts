@@ -5,7 +5,7 @@ export interface Frontmatter {
   body: string;
 }
 
-const BLOCK = /^---\r?\n([\s\S]*?)\r?\n?---[ \t]*(?:\r?\n|$)/;
+const BLOCK = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 /** Throws with a message ready to be prefixed with the file path. */
 export function parseFrontmatter(text: string): Frontmatter {

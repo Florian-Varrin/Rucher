@@ -101,6 +101,27 @@ test('a fork gets only the notes attached, and what no longer resolves is flagge
   ]);
 });
 
+test('a dropped note and a note from another workspace are marked missing', () => {
+  const { carnet } = withSession();
+  const dropped = carnet.notes.add({ kind: 'decision', text: 'dropped one' }).note;
+  const foreign = carnet.notes.add({ kind: 'learning', text: 'other workspace' }).note;
+  carnet.agents.start(SESSION, {
+    name: 'fix',
+    task: 't',
+    kind: 'plan',
+    context: 'fork',
+    attachments: carnet.agents.resolveAttachments(SESSION, [
+      { type: 'notes', ids: [dropped.id, foreign.id] },
+    ]),
+  });
+  carnet.notes.drop(dropped.id, { reason: 'stale' });
+  carnet.db.prepare('UPDATE notes SET workspace = ? WHERE number = ?').run('blog', foreign.id);
+  expect(carnet.brief(SESSION, 'fix').parts).toEqual([
+    { type: 'notes', title: `Note #${dropped.id}`, missing: true },
+    { type: 'notes', title: `Note #${foreign.id}`, missing: true },
+  ]);
+});
+
 test('attachments keep the agent they named, even when the name is reused', () => {
   const { carnet, root } = withSession();
   finished(carnet, root, 'auth', 'research', '## For the main\n\nfirst\n');

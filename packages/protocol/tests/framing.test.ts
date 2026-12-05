@@ -28,3 +28,15 @@ test('a line over the limit is refused', () => {
   }
   expect(error?.code).toBe(ERROR_CODES.PARSE_ERROR);
 });
+
+test('a terminated line over the limit is refused', () => {
+  const decoder = createLineDecoder(8);
+  let error: ProtocolError | undefined;
+  try {
+    decoder.push('123456789\nnext\n');
+  } catch (caught) {
+    error = caught as ProtocolError;
+  }
+  expect(error?.code).toBe(ERROR_CODES.PARSE_ERROR);
+  expect(decoder.push('ok\n')).toEqual(['ok']);
+});

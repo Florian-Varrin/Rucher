@@ -8,6 +8,7 @@ import {
   mainTargetRange,
   type PromoteAgentInput,
   statusAfterAnswers,
+  statusWhenDone,
 } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
@@ -533,6 +534,10 @@ export function decideText(
     );
   }
   const findings = carnet.findings.decide(session, name, decisions, override);
+  if (agent.status === 'closed' && findings.some((finding) => isOpen(finding))) {
+    carnet.agents.moveStatus(agent.id, statusWhenDone(agent.kind, false), null);
+    carnet.events.log(session, { type: 'reopened', agent: name, agentId: agent.id });
+  }
   const toDecide = findings.filter((finding) => finding.decision === null).length;
   const toRoute = findings.filter((finding) => finding.decision === 'fix').length;
   if (toDecide + toRoute > 0) {

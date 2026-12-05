@@ -57,6 +57,27 @@ test('resume context shows the session notes as a summary line', () => {
   expect(context).not.toContain('+ #1');
 });
 
+test('resume injects the one-line summary, then the notes again', () => {
+  const { carnet, root } = withSession();
+  carnet.notes.add({
+    kind: 'decision',
+    text: 'auth stays cookie based',
+    session: SESSION,
+  });
+  const base = { session_id: SESSION, cwd: root };
+  const env = {
+    RUCHER_SESSION_ID: SESSION,
+    RUCHER_PROMPT_VERSION: rulesVersion(carnet.requireWorkspace(), {}),
+  };
+  expect(
+    handleSessionStart(carnet, { ...base, source: 'startup' }, env).additionalContext,
+  ).toContain('auth stays cookie based');
+  const resumed = handleSessionStart(carnet, { ...base, source: 'resume' }, env);
+  expect(resumed.contextParts[0]).toContain('resumed:');
+  expect(resumed.contextParts[0]).not.toContain('\n');
+  expect(resumed.additionalContext).toContain('auth stays cookie based');
+});
+
 test('the resume summary is one line naming what waits, what runs and the last step', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });

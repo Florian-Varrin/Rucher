@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join, relative } from 'node:path';
+import { isLeaf } from '../config/schema.ts';
 import { CarnetError } from '../errors.ts';
 import { hostById } from '../hosts/host.ts';
 import { renderRunDirectory } from '../render.ts';
@@ -291,11 +292,33 @@ function appendUnder(target: string, source: string, heading: string): void {
   writeFileSync(target, `${current ? `${current}\n\n` : ''}${heading}\n\n${added}\n`);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Flatten lets run.kinds win over run.<kind>. Both files are written as kinds first, so the
+// destination leaf is the only one merge can keep.
+function normalizeRun(settings: Record<string, unknown>): Record<string, unknown> {
+  const run = settings.run;
+  if (!isRecord(run)) return settings;
+  const { default: fallback, kinds, ...shorthand } = run;
+  const named = isRecord(kinds) ? kinds : {};
+  const mergedKinds = { ...shorthand, ...named };
+  const next: Record<string, unknown> = {};
+  if (fallback !== undefined) next.default = fallback;
+  if (Object.keys(mergedKinds).length > 0) next.kinds = mergedKinds;
+  return { ...settings, run: next };
+}
+
 function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): void {
   const fromFile = readFile(from);
   const intoFile = readFile(into);
   const merged: WorkspaceFile = {
-    ...mergeSettings(settingsOf(fromFile), settingsOf(intoFile)),
+    ...mergeSettings(
+      normalizeRun(settingsOf(fromFile)),
+      normalizeRun(settingsOf(intoFile)),
+      isLeaf,
+    ),
     name: into.name,
     repos: [
       ...(intoFile.repos ?? []),

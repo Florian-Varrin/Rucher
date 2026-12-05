@@ -66,15 +66,20 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export function mergeSettings(
   base: Record<string, unknown>,
   extra: Record<string, unknown>,
+  leafAt?: (path: readonly string[]) => boolean,
+  path: readonly string[] = [],
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(extra)) {
+    const child = [...path, key];
     const current = merged[key];
-    if (Array.isArray(current) && Array.isArray(value)) {
+    if (leafAt?.(child)) {
+      merged[key] = value;
+    } else if (Array.isArray(current) && Array.isArray(value)) {
       const seen = new Set(current.map((item) => JSON.stringify(item)));
       merged[key] = [...current, ...value.filter((item) => !seen.has(JSON.stringify(item)))];
     } else if (isObject(current) && isObject(value)) {
-      merged[key] = mergeSettings(current, value);
+      merged[key] = mergeSettings(current, value, leafAt, child);
     } else {
       merged[key] = value;
     }

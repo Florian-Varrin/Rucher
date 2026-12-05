@@ -113,6 +113,18 @@ test('profile checks: known keys, no profile in a profile, no commit on the main
   });
 });
 
+test('an invalid file is reported under its declared name', () => {
+  const { env, write } = setup();
+  write('user', 'mine', '---\nname: off\ngestrues: { commit: human }\n---\n');
+  const profiles = loadProfiles(env);
+  const messages = Object.fromEntries(
+    profiles.problems.map((problem) => [problem.name, problem.message]),
+  );
+  expect(messages.off).toBe('unknown key gestrues');
+  expect(messages.mine).toBeUndefined();
+  expect(profiles.resolved.has('off')).toBe(false);
+});
+
 test('an unknown or invalid profile is refused with CONFIG_INVALID', () => {
   const { env, write } = setup();
   write('user', 'risky', '---\nextends: auto\ngestures: { push: auto }\n---\n');

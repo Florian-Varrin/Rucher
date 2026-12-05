@@ -34,6 +34,10 @@ const SOURCE_WEIGHTS: Readonly<Record<SearchSource, number>> = {
   transcript: 1,
 };
 
+const SOURCE_WEIGHT_SQL = `CASE d.source ${Object.entries(SOURCE_WEIGHTS)
+  .map(([source, weight]) => `WHEN '${source}' THEN ${weight}`)
+  .join(' ')} ELSE 1 END`;
+
 export interface IndexOptions {
   env?: NodeJS.ProcessEnv | undefined;
   // The host's own path for the transcript, when its hook gives one.
@@ -184,7 +188,13 @@ function indexReports(ctx: Ctx, sessionId: string): void {
     .all(sessionId) as { id: number; name: string; report_path: string }[];
   for (const agent of agents) {
     const stat = statSync(agent.report_path, { throwIfNoEntry: false });
-    if (!stat?.isFile()) continue;
+    if (!stat?.isFile()) {
+      ctx.db
+        .prepare("DELETE FROM search_docs WHERE source = 'report' AND key = ?")
+        .run(String(agent.id));
+      ctx.db.prepare('DELETE FROM search_sources WHERE key = ?').run(`report:${agent.id}`);
+      continue;
+    }
     const key = `report:${agent.id}`;
     const source = sourceRow(ctx, key);
     if (
@@ -367,6 +377,8 @@ export interface SearchOptions {
   all?: boolean | undefined;
   limit?: number | undefined;
   hitsPerSession?: number | undefined;
+  // Rows kept after source weight and recency, before sessions are grouped.
+  candidates?: number | undefined;
 }
 
 interface HitRow {
@@ -384,6 +396,9 @@ interface HitRow {
 const CANDIDATES = 400;
 const RECENCY_HALF_LIFE_DAYS = 14;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+const RECENCY_SQL = `CASE WHEN s.last_active_at IS NULL THEN 1.0
+  ELSE 1.0 + 0.25 * pow(0.5, max(0.0, (julianday(?) - julianday(s.last_active_at)) / ${RECENCY_HALF_LIFE_DAYS}))
+END`;
 
 export const SNIPPET_OPEN = '«';
 export const SNIPPET_CLOSE = '»';
@@ -396,6 +411,7 @@ export function searchSessions(
   const query = searchQuery(question);
   if (!query) return { sessions: [], notes: [] };
   const all = options.all ?? false;
+  const candidates = options.candidates ?? CANDIDATES;
   const rows = ctx.db
     .prepare(
       `SELECT d.source, d.session, d.agent_id, d.at, d.title,
@@ -408,9 +424,16 @@ export function searchSessions(
        LEFT JOIN notes n ON d.source = 'note' AND n.id = CAST(d.key AS INTEGER)
        WHERE search_index MATCH ?
          AND (? OR COALESCE(s.workspace, n.workspace) = ?)
-       ORDER BY rank LIMIT ${CANDIDATES}`,
+       ORDER BY (-bm25(search_index, 5.0, 1.0)) * (${SOURCE_WEIGHT_SQL}) * (${RECENCY_SQL}) DESC
+       LIMIT ?`,
     )
-    .all(query, all ? 1 : 0, ctx.workspace) as unknown as HitRow[];
+    .all(
+      query,
+      all ? 1 : 0,
+      ctx.workspace,
+      ctx.now().toISOString(),
+      candidates,
+    ) as unknown as HitRow[];
   const bySession = new Map<string, SearchHit[]>();
   const notes: NoteMatch[] = [];
   for (const row of rows) {

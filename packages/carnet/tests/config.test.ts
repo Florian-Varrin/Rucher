@@ -44,6 +44,9 @@ test('short forms flatten to the long ones', () => {
   expect(
     parse({ autonomy: { budget: { tokens: '2M', timeout: '4h' } } }).get('autonomy.budget.timeout'),
   ).toBe(14400);
+  expect(parse({ autonomy: { budget: { timeout: '30m' } } }).get('autonomy.budget.timeout')).toBe(
+    1800,
+  );
   expect(parse({ autonomy: { budget: { tokens: '2M' } } }).get('autonomy.budget.tokens')).toBe(
     2_000_000,
   );
