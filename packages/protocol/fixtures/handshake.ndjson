@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"client":{"name":"rucher","version":"0.4.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"server":{"name":"rucher","version":"0.4.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"server.status","params":{}}
+{"jsonrpc":"2.0","id":2,"result":{"version":"0.4.0","protocolVersion":1,"pid":41213,"startedAt":"2026-12-05T09:12:44.000Z","socketPath":"/run/user/1000/rucher/server.sock","clients":1,"runners":0}}
+{"jsonrpc":"2.0","id":3,"method":"agent.create","params":{"kind":"plan"}}
+{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"agent.create is reserved, not served yet"}}

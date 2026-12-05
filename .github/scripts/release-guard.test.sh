@@ -10,11 +10,12 @@ failures=0
 
 repo() {
   local dir="$root/$1"
-  mkdir -p "$dir/packages/carnet" "$dir/packages/cli" "$dir/.changeset"
+  mkdir -p "$dir/packages/protocol" "$dir/packages/carnet" "$dir/packages/cli" "$dir/.changeset"
   cd "$dir"
   git init -q -b main
   git config user.name test
   git config user.email test@example.invalid
+  set_version protocol 0.1.0
   set_version carnet 0.1.0
   set_version cli 0.1.0
   echo '# Changesets' > .changeset/README.md
@@ -91,6 +92,20 @@ set_version carnet 0.10.0
 expect pass 'stable above, compared as versions' env RELEASE_CHANNEL=stable CARNET_BUMPED=true bash "$guard" version
 set_version carnet 0.2.0-beta.7
 expect pass 'an unbumped package is not checked' env RELEASE_CHANNEL=beta CARNET_BUMPED=false bash "$guard" version
+set_version protocol 0.2.0 && git add -A && git commit -q -m release && git tag protocol-v0.2.0
+set_version protocol 0.2.0-beta.1
+expect fail 'protocol: beta of a released version' env RELEASE_CHANNEL=beta PROTOCOL_BUMPED=true bash "$guard" version
+set_version protocol 0.3.0-beta.0
+expect pass 'protocol: beta above the last stable' env RELEASE_CHANNEL=beta PROTOCOL_BUMPED=true bash "$guard" version
+
+# A protocol release missing from a branch.
+repo protocol-synced
+git checkout -q -b staging
+git checkout -q main
+git commit -q --allow-empty -m 'protocol release'
+git tag protocol-v0.1.0
+git checkout -q staging
+expect fail 'synced on a branch missing a protocol release' bash "$guard" synced
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures release-guard test(s) failed"

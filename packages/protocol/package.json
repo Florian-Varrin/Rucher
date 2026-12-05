@@ -1,0 +1,70 @@
+{
+  "name": "@rucher/protocol",
+  "version": "0.0.0",
+  "description": "Rucher server protocol: JSON-RPC 2.0 over NDJSON, method and event schemas, client",
+  "keywords": [
+    "agents",
+    "json-rpc",
+    "multi-agent",
+    "ndjson",
+    "protocol"
+  ],
+  "homepage": "https://github.com/Florian-Varrin/Rucher/tree/master/packages/protocol#readme",
+  "bugs": {
+    "url": "https://github.com/Florian-Varrin/Rucher/issues"
+  },
+  "license": "MIT",
+  "author": "Florian Varrin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Florian-Varrin/Rucher.git",
+    "directory": "packages/protocol"
+  },
+  "files": [
+    "dist",
+    "fixtures",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "default": "./dist/index.mjs"
+    },
+    "./node": {
+      "development": "./src/node.ts",
+      "default": "./dist/node.mjs"
+    },
+    "./package.json": "./package.json",
+    "./fixtures/*": "./fixtures/*"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./node": "./dist/node.mjs",
+      "./package.json": "./package.json",
+      "./fixtures/*": "./fixtures/*"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check",
+    "prepublishOnly": "vp run build"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

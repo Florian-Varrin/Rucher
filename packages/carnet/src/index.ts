@@ -128,6 +128,7 @@ export {
   reportPath,
   reportsDirectory,
   sandboxesDirectory,
+  serverSocketPath,
   rucherPaths,
   type RucherPaths,
 } from './paths.ts';

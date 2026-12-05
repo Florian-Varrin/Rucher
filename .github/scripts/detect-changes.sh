@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes carnet=true|false and cli=true|false to $GITHUB_OUTPUT from `changeset status`.
+# Writes protocol=, carnet= and cli=true|false to $GITHUB_OUTPUT from `changeset status`.
 set -euo pipefail
 
 output="${GITHUB_OUTPUT:-/dev/stdout}"
@@ -29,14 +29,16 @@ released() {
   fi
 }
 
+protocol=$(released @rucher/protocol packages/protocol/package.json)
 carnet=$(released @rucher/carnet packages/carnet/package.json)
 cli=$(released @rucher/cli packages/cli/package.json)
 rm -f changeset-status.json
 
-if [ "$carnet" != "true" ] && [ "$cli" != "true" ]; then
+if [ "$protocol" != "true" ] && [ "$carnet" != "true" ] && [ "$cli" != "true" ]; then
   echo "::error::No pending changesets — nothing to release on $branch."
   exit 1
 fi
 
+echo "protocol=$protocol" >> "$output"
 echo "carnet=$carnet" >> "$output"
 echo "cli=$cli" >> "$output"

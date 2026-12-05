@@ -16,6 +16,7 @@ import {
   repoPathFor,
   resolveWorkspace,
   rucherPaths,
+  serverSocketPath,
   sessionWorkspaceName,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
@@ -59,6 +60,14 @@ test('RUCHER_HOME holds every location, XDG variables otherwise', () => {
   expect(xdg.data).toBe('/home/shop/.local/share/rucher');
   expect(xdg.run).toBe('/run/user/1000/rucher');
   expect(databasePath({ RUCHER_HOME: '/r' })).toBe('/r/data/carnet.db');
+});
+
+test('serverSocketPath sits in the run directory, a named pipe on Windows', () => {
+  expect(serverSocketPath({ XDG_RUNTIME_DIR: '/run/user/1000' }, 'linux')).toBe(
+    '/run/user/1000/rucher/server.sock',
+  );
+  expect(serverSocketPath({ RUCHER_HOME: '/r' }, 'darwin')).toBe('/r/run/server.sock');
+  expect(serverSocketPath({ USERNAME: 'shop' }, 'win32')).toBe('\\\\.\\pipe\\rucher-server-shop');
 });
 
 test('createWorkspace writes the definition and the run directory, the file system is the registry', () => {
