@@ -62,14 +62,7 @@ import {
   requireWorkspace,
   resolveWorkspace,
 } from './workspace/locate.ts';
-import {
-  memoryMaxCharacters,
-  copyInjectedRepos,
-  type MemoryOptions,
-  repoMemory,
-  sessionMemory,
-  sessionStartMemory,
-} from './memory.ts';
+import { memoryMaxCharacters, type MemoryOptions, sessionStartMemory } from './memory.ts';
 import { mergeSessions } from './merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import {
@@ -79,6 +72,7 @@ import {
   citeNote,
   type DropNoteInput,
   dropNote,
+  dropNotes,
   getNote,
   listNotes,
   type ListNotesOptions,
@@ -376,6 +370,8 @@ export class Carnet {
     list: (options?: ListNotesOptions) => listNotes(this.ctx, options),
     stale: (halfLifeDays?: number) => staleNotes(this.ctx, halfLifeDays),
     drop: (id: number, input: DropNoteInput) => dropNote(this.ctx, id, input),
+    dropMany: (ids: number[], input: Parameters<typeof dropNotes>[2]) =>
+      dropNotes(this.ctx, ids, input),
     cite: (id: number, input: CiteNoteInput) => citeNote(this.ctx, id, input),
     recordActiveDay: () => recordActiveDay(this.ctx),
     activity: (session: string) => sessionNoteActivity(this.ctx, session),
@@ -384,11 +380,6 @@ export class Carnet {
   readonly memory = {
     atStart: (session: Session, options?: MemoryOptions) =>
       sessionStartMemory(this.ctx, this.workspace, session, options),
-    ofSession: (session: Session, options?: MemoryOptions) =>
-      sessionMemory(this.ctx, this.workspace, session, options),
-    forRepo: (session: Session, repo: string, options?: MemoryOptions) =>
-      repoMemory(this.ctx, session, repo, options),
-    copyRepos: (from: string, into: string) => copyInjectedRepos(this.ctx, from, into),
   };
 
   readonly references = {

@@ -74,6 +74,7 @@ test('a cold brief: mission, documents by path, extracts inlined, workspace note
   expect(notes?.text).toContain(`#${general.id}`);
   expect(notes?.text).toContain(`#${attached.id}`);
   expect(notes?.text).not.toContain('redis needs a url');
+  expect(notes?.text).toContain('Repo notes on demand (note_list repo): api 1');
 });
 
 test('a fork gets only the notes attached, and what no longer resolves is flagged', () => {

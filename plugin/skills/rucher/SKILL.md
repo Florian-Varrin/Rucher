@@ -83,10 +83,10 @@ Every fork inherits the main's context, on every turn: what the main holds, each
 
 ## Memory
 
-The workspace's notes outlive sessions: what was learned, decided or ruled out. Sessions get them in their context; `note_list` finds the rest.
+Notes hold what no repo's instructions can: cross-repo facts, decisions in flight, dead ends, this machine's setup. A session gets a few at start; `note_list` finds the rest.
 
 - **Agents never call `note_add`.** A report ends with a `## Learnings` section: candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos of the workspace. Write `none` when there is nothing.
-- **The main agent records notes once per step, at its end**, never on the fly: an agent's `Learnings` when its work is applied, injected, closed or dropped, and what it learned itself. One claim per note, with its reason, under 200 characters, no backticks or markdown.
-- **Before trying an approach**, check the notes in context, and `note_list` with `query` when in doubt: a `dead_end` exists to stop the next session from hitting the same wall.
+- **The main agent sorts Learnings once per step, at its end**, never on the fly: an agent's when its work is applied, injected, closed or dropped, and its own. A learning about one repo goes to that repo's instructions, or to the workspace's `repos/<repo>.md` when it can't be committed there: propose the line, the human decides. A note takes the rest: one claim with its reason, under 200 characters, no backticks or markdown.
+- **Before trying an approach**, check the notes in context, and `note_list` with `repo` or `query` when in doubt: a `dead_end` exists to stop the next session from hitting the same wall.
 - **`note_drop`** when a note proves wrong or outdated, with the reason; add the corrected note first and pass it as `replaced_by`.
 - **`note_cite`**, for agents and the main agent alike, only when a note changed what you did, with what it changed (`avoided the Workers migration, #14`). Never for a plain read.

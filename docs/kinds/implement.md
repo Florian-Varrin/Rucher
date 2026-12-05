@@ -58,5 +58,5 @@ Only when the human asks: `/rucher:next`, "<name> report", "apply <name>", "comm
 
 **Tested:** when the agent is on 🧪 test, the human has tested the applied work. Ask with `AskUserQuestion`:
 
-- **Commit (Recommended):** with the report's commit message, after checking the branch, then `agent_step committed` with the sha (it closes the agent and clears its Main line), `note_add` its Learnings, and remove the worktree. Free text can change the message.
+- **Commit (Recommended):** with the report's commit message, after checking the branch, then `agent_step committed` with the sha (it closes the agent and clears its Main line), sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree. Free text can change the message.
 - **Not yet:** nothing, it stays on test.

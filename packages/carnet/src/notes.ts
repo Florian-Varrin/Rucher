@@ -405,6 +405,35 @@ export function dropNote(ctx: Ctx, id: number, input: DropNoteInput): Note {
   return requireNote(ctx, id);
 }
 
+export interface DropNotesResult {
+  dropped: Note[];
+  skipped: { id: number; reason: string }[];
+}
+
+// Unknown or already dropped ids are skipped so one stale id never blocks a cleanup.
+export function dropNotes(
+  ctx: Ctx,
+  ids: number[],
+  input: Omit<DropNoteInput, 'replacedBy'> & { dryRun?: boolean | undefined },
+): DropNotesResult {
+  const result: DropNotesResult = { dropped: [], skipped: [] };
+  const reason = cleanText(input.reason, 'Drop reason');
+  ctx.db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const id of new Set(ids)) {
+      const note = getNote(ctx, id);
+      if (!note) result.skipped.push({ id, reason: 'unknown' });
+      else if (note.droppedAt) result.skipped.push({ id, reason: 'already dropped' });
+      else result.dropped.push(input.dryRun ? note : dropNote(ctx, id, { ...input, reason }));
+    }
+    ctx.db.exec(input.dryRun ? 'ROLLBACK' : 'COMMIT');
+  } catch (error) {
+    ctx.db.exec('ROLLBACK');
+    throw error;
+  }
+  return result;
+}
+
 export function citeNote(ctx: Ctx, id: number, input: CiteNoteInput): NoteCitation {
   requireActiveNote(ctx, id);
   const why = cleanText(input.why, 'Citation reason');

@@ -161,18 +161,7 @@ export function postToolUse(stdinText: string, io: Io): number {
     withCarnet(payload, io, (carnet) => {
       const plugin = installedPlugin(io.env);
       syncPluginVersion(carnet, payload.session_id, plugin.version);
-      const additionalContext = handleToolUse(
-        carnet,
-        payload,
-        {
-          RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
-          RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
-        },
-        { trackTurn: plugin.endsTurns },
-      );
-      if (!additionalContext) return;
-      const hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext };
-      io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+      handleToolUse(carnet, payload, { trackTurn: plugin.endsTurns });
     });
   });
 }

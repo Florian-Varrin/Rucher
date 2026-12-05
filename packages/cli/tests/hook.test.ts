@@ -281,7 +281,7 @@ test('a helper subagent started next to a launch leaves the agent for its fork',
   after.close();
 });
 
-test('post-tool-use adds a repo memory once, and stays silent otherwise', () => {
+test('post-tool-use stays silent, even on a repo with notes', () => {
   const { root, api, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
   carnet.notes.add({
@@ -290,22 +290,12 @@ test('post-tool-use adds a repo memory once, and stays silent otherwise', () => 
     repos: [api.split('/').pop() ?? ''],
   });
   carnet.close();
-  const payload = (input: Record<string, unknown>) =>
-    JSON.stringify({ session_id: SESSION, cwd: root, tool_name: 'Read', tool_input: input });
-  const first = makeIo({ env });
-  expect(postToolUse(payload({ file_path: join(api, 'src', 'pay.ts') }), first)).toBe(0);
-  const output = JSON.parse(first.output.join('')) as {
-    hookSpecificOutput: { hookEventName: string; additionalContext: string };
-  };
-  expect(output.hookSpecificOutput.hookEventName).toBe('PostToolUse');
-  expect(output.hookSpecificOutput.additionalContext).toContain('double charges');
-  const again = makeIo({ env });
-  postToolUse(payload({ file_path: join(api, 'src', 'other.ts') }), again);
-  expect(again.output).toEqual([]);
-  const outside = makeIo({ env });
-  postToolUse(payload({ file_path: join(root, 'notes.md') }), outside);
-  expect(outside.output).toEqual([]);
-  expect(outside.errors).toEqual([]);
+  const io = makeIo({ env });
+  const payload = { session_id: SESSION, cwd: root, tool_name: 'Read' };
+  const read = { ...payload, tool_input: { file_path: join(api, 'src', 'pay.ts') } };
+  expect(postToolUse(JSON.stringify(read), io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
 });
 
 function twoWorkspacesSharingApi() {

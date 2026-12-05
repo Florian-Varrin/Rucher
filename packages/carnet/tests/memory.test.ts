@@ -79,112 +79,68 @@ test('from the run directory only the general notes come at startup', () => {
   expect(text).not.toContain('[shop-');
 });
 
-test('a repo touched by a tool brings its notes once per session', () => {
+test('only the repos not shown are listed on demand, with their note count', () => {
+  const { carnet, root, api } = shop();
+  seed(carnet);
+  carnet.notes.add({
+    kind: 'learning',
+    text: 'deploys go through the shared queue',
+    repos: ['shop-api'],
+  });
+  const fromRoot = start(carnet, root, 'startup').additionalContext ?? '';
+  expect(fromRoot).toContain('Repo notes on demand (note_list repo): shop-api 2, shop-web 1');
+  const fromApi = start(carnet, join(api, 'src'), 'startup', FORK).additionalContext ?? '';
+  expect(fromApi).toContain('Repo notes on demand (note_list repo): shop-web 1');
+});
+
+test('no index line when every repo note is shown, and the index alone without general notes', () => {
+  const { carnet, root, api } = shop();
+  carnet.notes.add({ kind: 'learning', text: 'tests need REDIS_URL', repos: ['shop-api'] });
+  expect(start(carnet, join(api, 'src'), 'startup').additionalContext).not.toContain('on demand');
+  expect(start(carnet, root, 'startup', FORK).additionalContext).toContain(
+    'Repo notes on demand (note_list repo): shop-api 1',
+  );
+});
+
+test('a tool touching a repo injects nothing', () => {
   const { carnet, root, web } = shop();
   seed(carnet);
   start(carnet, root, 'startup');
-  const first = toolUse(carnet, {
-    cwd: root,
-    tool_name: 'Read',
-    tool_input: { file_path: join(web, 'src', 'page.ts') },
-  });
-  expect(first).toContain('Rucher memory, repo shop-web (1 note, note_list for details):');
-  expect(first).toContain('Dead ends');
   expect(
-    toolUse(carnet, { cwd: root, tool_name: 'Grep', tool_input: { pattern: 'x', path: web } }),
+    toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(web, 'a.ts') } }),
   ).toBeUndefined();
 });
 
 test('each tool points at a path: file_path, path, else the cwd', () => {
-  const { carnet, root, api, web } = shop();
-  seed(carnet);
-  start(carnet, root, 'startup');
-  expect(toolUse(carnet, { cwd: api, tool_name: 'Bash', tool_input: { command: 'ls' } })).toContain(
-    'repo shop-api',
-  );
-  expect(
-    toolUse(carnet, { cwd: root, tool_name: 'Glob', tool_input: { pattern: '*.ts', path: web } }),
-  ).toContain('repo shop-web');
+  const { root } = shop();
   const payload = (tool: string, input: Record<string, unknown>) =>
     claudeCodeHooks.parseToolPayload(
       JSON.stringify({ session_id: SESSION, cwd: root, tool_name: tool, tool_input: input }),
     ).path;
   expect(payload('Edit', { file_path: '/x/a.ts' })).toBe('/x/a.ts');
   expect(payload('Write', { file_path: '/x/b.ts' })).toBe('/x/b.ts');
+  expect(payload('Glob', { pattern: '*.ts', path: '/x' })).toBe('/x');
   expect(payload('Grep', { pattern: 'x' })).toBe(root);
   expect(payload('Bash', { command: 'cd /x && ls' })).toBe(root);
   expect(payload('WebFetch', { url: 'https://example.com' })).toBeUndefined();
 });
 
-test('nothing to inject: outside the repos, no notes, a subagent, a repo already in', () => {
-  const { carnet, root, api } = shop();
-  const other = shop();
-  expect(
-    toolUse(other.carnet, {
-      cwd: other.root,
-      tool_name: 'Read',
-      tool_input: { file_path: join(other.api, 'a.ts') },
-    }),
-  ).toBeUndefined();
+test('compact brings the start notes back; resume adds only its summary', () => {
+  const { carnet, root } = shop();
   seed(carnet);
-  expect(
-    toolUse(carnet, {
-      cwd: root,
-      tool_name: 'Read',
-      tool_input: { file_path: join(root, 'a.md') },
-    }),
-  ).toBeUndefined();
-  expect(
-    toolUse(carnet, {
-      cwd: root,
-      agent_id: 'a1b2',
-      tool_name: 'Read',
-      tool_input: { file_path: join(api, 'a.ts') },
-    }),
-  ).toBeUndefined();
-  start(carnet, join(api, 'src'), 'startup');
-  expect(
-    toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(api, 'a.ts') } }),
-  ).toBeUndefined();
-});
-
-test('a note shared with a repo already injected is not repeated', () => {
-  const { carnet, root, api, web } = shop();
-  carnet.notes.add({
-    kind: 'learning',
-    text: 'the X-Tenant header must flow end to end',
-    repos: ['shop-api', 'shop-web'],
-  });
-  start(carnet, root, 'startup');
-  expect(
-    toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(api, 'a.ts') } }),
-  ).toContain('X-Tenant');
-  expect(
-    toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(web, 'a.ts') } }),
-  ).toBeUndefined();
-});
-
-test('resume and compact bring back the notes already entered, after the resume context', () => {
-  const { carnet, root, web } = shop();
-  seed(carnet);
-  start(carnet, root, 'startup');
-  toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(web, 'a.ts') } });
+  const started = start(carnet, root, 'startup');
   const resumed = start(carnet, root, 'resume');
-  expect(resumed.contextParts).toHaveLength(2);
+  expect(resumed.contextParts).toHaveLength(1);
   expect(resumed.contextParts[0]).toContain('session_resume_info');
-  expect(resumed.contextParts[1]).toContain('(2 notes');
-  expect(resumed.contextParts[1]).toContain('SSR cache');
-  expect(resumed.contextParts[1]).not.toContain('REDIS_URL');
   const compacted = start(carnet, root, 'compact');
-  expect(compacted.contextParts).toContain(resumed.contextParts[1]);
+  expect(compacted.contextParts).toContain(started.contextParts[0]);
   expect(compacted.contextParts.join('\n')).not.toContain('session_resume_info');
 });
 
-test('a fork gets no memory part but keeps its parent repos for later', () => {
-  const { carnet, root, web } = shop();
+test('a fork gets no memory part, and its compaction the start notes', () => {
+  const { carnet, root } = shop();
   seed(carnet);
   start(carnet, root, 'startup');
-  toolUse(carnet, { cwd: root, tool_name: 'Read', tool_input: { file_path: join(web, 'a.ts') } });
   const fork = handleSessionStart(
     carnet,
     { session_id: FORK, cwd: root, source: 'fork' },
@@ -196,7 +152,7 @@ test('a fork gets no memory part but keeps its parent repos for later', () => {
     { session_id: FORK, cwd: root, source: 'compact' },
     { RUCHER_SESSION_ID: SESSION },
   );
-  expect(compacted.contextParts.join('\n')).toContain('SSR cache');
+  expect(compacted.contextParts.join('\n')).toContain('auth stays cookie based');
 });
 
 test('the budget cuts learnings first, lowest weight first, and says how many', () => {
@@ -229,9 +185,9 @@ test('the budget cuts learnings first, lowest weight first, and says how many', 
   expect(small).not.toContain(`#${cut.note.id}`);
 });
 
-test('memory budget falls back to 2000 characters', () => {
-  expect(memoryMaxCharacters(undefined)).toBe(2000);
-  expect(memoryMaxCharacters('0')).toBe(2000);
+test('memory budget falls back to 1000 characters', () => {
+  expect(memoryMaxCharacters(undefined)).toBe(1000);
+  expect(memoryMaxCharacters('0')).toBe(1000);
   expect(memoryMaxCharacters('500')).toBe(500);
 });
 

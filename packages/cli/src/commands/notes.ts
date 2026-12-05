@@ -53,6 +53,23 @@ export function parseNoteId(value: string): number {
   return id;
 }
 
+// `1-60 101 #145`: numbers and inclusive ranges.
+export function parseNoteIds(values: string[]): number[] {
+  const ids: number[] = [];
+  for (const value of values.flatMap((part) => part.split(',')).filter(Boolean)) {
+    const range = /^#?(\d+)-#?(\d+)$/.exec(value);
+    if (!range) {
+      ids.push(parseNoteId(value));
+      continue;
+    }
+    const from = parseNoteId(range[1] ?? '');
+    const to = parseNoteId(range[2] ?? '');
+    if (to < from) throw new CliError(`Invalid range "${value}"`, 'write the lower number first');
+    for (let id = from; id <= to; id++) ids.push(id);
+  }
+  return ids;
+}
+
 function halfLife(io: Io): number {
   return memoryHalfLife(io.env['RUCHER_MEMORY_HALF_LIFE_DAYS']);
 }
@@ -181,10 +198,26 @@ export function notesAdd(
 export function notesDrop(
   carnet: Carnet,
   io: Io,
-  id: number,
-  input: { reason: string; replacedBy?: number | undefined },
+  ids: number[],
+  input: { reason: string; replacedBy?: number | undefined; dryRun?: boolean | undefined },
 ): void {
-  const note = carnet.notes.drop(id, input);
-  const replaced = note.replacedBy ? `, replaced by #${note.replacedBy}` : '';
-  io.stdout(`dropped #${note.id}${replaced}\n`);
+  if (ids.length === 1 && !input.dryRun) {
+    const note = carnet.notes.drop(ids[0] ?? 0, input);
+    const replaced = note.replacedBy ? `, replaced by #${note.replacedBy}` : '';
+    io.stdout(`dropped #${note.id}${replaced}\n`);
+    return;
+  }
+  if (input.replacedBy !== undefined) {
+    throw new CliError('--replaced-by takes a single note', 'drop the other notes apart');
+  }
+  const { dropped, skipped } = carnet.notes.dropMany(ids, {
+    reason: input.reason,
+    dryRun: input.dryRun,
+  });
+  const verb = input.dryRun ? 'would drop' : 'dropped';
+  const lines = [
+    ...dropped.map((note) => `${verb} #${note.id} ${reposLabel(note)}${note.text}`),
+    ...skipped.map((skip) => `skipped #${skip.id}: ${skip.reason}`),
+  ];
+  io.stdout(`${lines.join('\n')}\n`);
 }

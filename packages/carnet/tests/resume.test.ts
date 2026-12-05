@@ -57,7 +57,7 @@ test('resume context shows the session notes as a summary line', () => {
   expect(context).not.toContain('+ #1');
 });
 
-test('resume injects the one-line summary, then the notes again', () => {
+test('resume injects the one-line summary only: the transcript keeps the notes', () => {
   const { carnet, root } = withSession();
   carnet.notes.add({
     kind: 'decision',
@@ -75,7 +75,7 @@ test('resume injects the one-line summary, then the notes again', () => {
   const resumed = handleSessionStart(carnet, { ...base, source: 'resume' }, env);
   expect(resumed.contextParts[0]).toContain('resumed:');
   expect(resumed.contextParts[0]).not.toContain('\n');
-  expect(resumed.additionalContext).toContain('auth stays cookie based');
+  expect(resumed.additionalContext).not.toContain('auth stays cookie based');
 });
 
 test('the resume summary is one line naming what waits, what runs and the last step', () => {

@@ -690,7 +690,7 @@ export function noteLine(note: Note): string {
 const noteAdd = defineTool({
   name: 'note_add',
   description:
-    'Main only, at the end of a step: a learning, decision or dead_end. Similar notes in the result: drop or replace rather than pile up.',
+    "Main only, end of a step: what no repo's instructions hold. Similar notes in the result: drop or replace rather than pile up.",
   schema: z.object({
     kind: z.enum(NOTE_KINDS),
     text: z
@@ -717,7 +717,7 @@ const noteAdd = defineTool({
 
 const noteList = defineTool({
   name: 'note_list',
-  description: 'Active notes, dead ends first. Check before trying an approach.',
+  description: "Active notes, dead ends first. Check before an approach; repo for a repo's notes.",
   schema: z.object({
     kind: z.enum(NOTE_KINDS).optional(),
     repo: z.string().optional().describe('Notes of this repo'),

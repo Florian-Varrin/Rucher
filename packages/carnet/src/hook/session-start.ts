@@ -33,7 +33,6 @@ function adoptFork(carnet: Carnet, session: Session, env: HookEnv): Session {
   const parentId = env.RUCHER_SESSION_ID;
   if (!parentId || parentId === session.id || !carnet.sessions.get(parentId)) return session;
   let fork = carnet.sessions.setParent(session.id, parentId);
-  carnet.memory.copyRepos(parentId, session.id);
   const kind = env.RUCHER_SESSION_KIND;
   if (kind === 'active' || kind === 'temp') {
     fork = carnet.sessions.setKind(session.id, kind, env.RUCHER_SESSION_NAME || null);
@@ -50,13 +49,12 @@ function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Sess
   const hostEnv = env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
   const launch = hostById(session.host).launch;
   if (!launch?.continues(parent, session.id, hostEnv)) return undefined;
-  carnet.memory.copyRepos(parent.id, session.id);
   let merged = carnet.sessions.merge(parent.id, session.id).session;
   merged = carnet.sessions.recordPromptVersion(merged.id, parent.promptVersion);
   return parent.parentId ? carnet.sessions.setParent(merged.id, parent.parentId) : merged;
 }
 
-// A fork inherits its parent's conversation, notes included.
+// A fork inherits its parent's conversation, notes included; a resumed transcript still holds them.
 function startMemory(
   carnet: Carnet,
   session: Session,
@@ -67,8 +65,9 @@ function startMemory(
     maxCharacters: memoryMaxCharacters(env.RUCHER_MEMORY_MAX_CHARACTERS),
     halfLifeDays: memoryHalfLife(env.RUCHER_MEMORY_HALF_LIFE_DAYS),
   };
-  if (source === 'startup' || source === 'clear') return carnet.memory.atStart(session, options);
-  if (source === 'resume' || source === 'compact') return carnet.memory.ofSession(session, options);
+  if (source === 'startup' || source === 'clear' || source === 'compact') {
+    return carnet.memory.atStart(session, options);
+  }
   return undefined;
 }
 

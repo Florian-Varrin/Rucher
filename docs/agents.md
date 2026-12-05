@@ -49,7 +49,7 @@ When an agent can't go on until another one is done, the main agent marks it `bl
 
 ## Reports
 
-Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>-<id>.md`, outside the repos and never committed; the id keeps a reused name from overwriting an earlier report. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's previous report is kept beside it as `<name>-<id>.research.md` or `<name>-<id>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent may record (see [memory.md](memory.md)).
+Each agent writes its report in its scratchpad, and `agent_done` copies it to `<run directory>/reports/<name>-<id>.md`, outside the repos and never committed; the id keeps a reused name from overwriting an earlier report. Questions and findings go through `agent_done`, and Carnet adds them to the report, as it adds your answers and decisions later. A promoted agent's previous report is kept beside it as `<name>-<id>.research.md` or `<name>-<id>.plan.md`. Every report ends with a `## Learnings` section, the candidate notes the main agent sorts (see [memory.md](memory.md)).
 
 ## The guard
 

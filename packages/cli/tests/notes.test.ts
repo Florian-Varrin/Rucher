@@ -8,6 +8,7 @@ import {
   notesList,
   notesShow,
   parseNoteId,
+  parseNoteIds,
   repoList,
 } from '../src/commands/notes.ts';
 import { makeClock, makeIo, SESSION, tempDirectory, workspaceAt } from './helpers.ts';
@@ -75,7 +76,7 @@ test('notes drop, show and markdown export', () => {
   });
   carnet.notes.cite(2, { why: 'keyed the cache by tenant', session: SESSION, agent: 'banner' });
   const dropped = makeIo();
-  notesDrop(carnet, dropped, 1, { reason: 'the key is per tenant', replacedBy: 2 });
+  notesDrop(carnet, dropped, [1], { reason: 'the key is per tenant', replacedBy: 2 });
   expect(dropped.output.join('')).toBe('dropped #1, replaced by #2\n');
   const shown = makeIo();
   notesShow(carnet, shown, 2);
@@ -99,4 +100,27 @@ test('notes drop, show and markdown export', () => {
   const empty = makeIo();
   notesList(carnet, empty, { stale: true });
   expect(empty.output.join('')).toBe('no note to review\n');
+});
+
+test('notes drop takes several ids and ranges, skips what it cannot drop, and can dry run', () => {
+  const carnet = shop();
+  for (const text of ['one claim', 'two claim', 'three claim', 'four claim']) {
+    notesAdd(carnet, makeIo(), { kind: 'decision', text, repos: [] });
+  }
+  expect(parseNoteIds(['1-3', '#4,9'])).toEqual([1, 2, 3, 4, 9]);
+  expect(() => parseNoteIds(['3-1'])).toThrow('Invalid range');
+  const dry = makeIo();
+  notesDrop(carnet, dry, [1, 2], { reason: 'moved to the repo', dryRun: true });
+  expect(dry.output.join('')).toBe('would drop #1 one claim\nwould drop #2 two claim\n');
+  expect(carnet.notes.list()).toHaveLength(4);
+  expect(() => notesDrop(carnet, makeIo(), [1, 2], { reason: 'moved', replacedBy: 3 })).toThrow(
+    '--replaced-by takes a single note',
+  );
+  notesDrop(carnet, makeIo(), [3], { reason: 'wrong' });
+  const many = makeIo();
+  notesDrop(carnet, many, [1, 2, 3, 9], { reason: 'moved to the repo' });
+  expect(many.output.join('')).toBe(
+    'dropped #1 one claim\ndropped #2 two claim\nskipped #3: already dropped\nskipped #9: unknown\n',
+  );
+  expect(carnet.notes.list().map((note) => note.id)).toEqual([4]);
 });

@@ -37,6 +37,7 @@ import {
   notesList,
   notesShow,
   parseNoteId,
+  parseNoteIds,
   repoList,
 } from './commands/notes.ts';
 import {
@@ -559,21 +560,32 @@ const notesAddCommand = defineCommand({
 });
 
 const notesDropCommand = defineCommand({
-  meta: { name: 'drop', description: 'Close a note that proved wrong, keeping it in the history' },
+  meta: {
+    name: 'drop',
+    description: 'Close notes that proved wrong or moved elsewhere, keeping them in the history',
+  },
   args: {
-    id: { type: 'positional', description: 'Note number', required: true },
-    reason: { type: 'string', description: 'Why it is no longer true', required: true },
+    id: {
+      type: 'positional',
+      description: 'Note numbers or ranges, e.g. 14 or 1-60 101',
+      required: true,
+    },
+    reason: { type: 'string', description: 'Why they no longer hold here', required: true },
     'replaced-by': { type: 'string', description: 'Number of the note that replaces it' },
+    'dry-run': { type: 'boolean', default: false, description: 'List the notes, drop nothing' },
     ...workspaceArgument,
   },
   setup: askWorkspace,
   run({ args }) {
     const io = processIo();
     const replacement = args['replaced-by'];
+    // citty keeps only the first positional.
+    const ids = parseNoteIds(args._.length ? args._ : [args.id]);
     withCarnet(io, args.ws, (carnet) =>
-      notesDrop(carnet, io, parseNoteId(args.id), {
+      notesDrop(carnet, io, ids, {
         reason: args.reason,
         replacedBy: replacement === undefined ? undefined : parseNoteId(replacement),
+        dryRun: args['dry-run'],
       }),
     );
   },

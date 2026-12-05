@@ -1,4 +1,4 @@
-import { type Ctx, nowIso } from './context.ts';
+import type { Ctx } from './context.ts';
 import type { Workspace } from './workspace/locate.ts';
 import {
   compareNotes,
@@ -9,7 +9,7 @@ import {
   type WeightedNote,
 } from './notes.ts';
 
-export const MEMORY_MAX_CHARACTERS = 2000;
+export const MEMORY_MAX_CHARACTERS = 1000;
 
 const KIND_TITLES: Readonly<Record<NoteKind, string>> = {
   dead_end: 'Dead ends',
@@ -66,25 +66,42 @@ export function renderMemory(scope: MemoryScope, maxCharacters = MEMORY_MAX_CHAR
   return text.length > maxCharacters ? `${text.slice(0, maxCharacters - 1)}…` : text;
 }
 
-function injectedRepos(ctx: Ctx, session: string): string[] {
-  const rows = ctx.db
-    .prepare('SELECT repo FROM session_repos WHERE session = ? ORDER BY injected_at, repo')
-    .all(session) as unknown as { repo: string }[];
-  return rows.map((row) => row.repo);
-}
-
-function recordRepo(ctx: Ctx, session: string, repo: string): void {
-  ctx.db
-    .prepare('INSERT OR IGNORE INTO session_repos (session, repo, injected_at) VALUES (?, ?, ?)')
-    .run(session, repo, nowIso(ctx));
-}
-
-function notesFor(ctx: Ctx, repos: string[], general: boolean, halfLifeDays: number) {
+export function startNotes(
+  ctx: Ctx,
+  repo: string | null,
+  halfLifeDays = DEFAULT_HALF_LIFE_DAYS,
+): WeightedNote[] {
   const byId = new Map<number, WeightedNote>();
   const add = (notes: WeightedNote[]) => notes.forEach((note) => byId.set(note.id, note));
-  if (general) add(listNotes(ctx, { general: true, halfLifeDays }));
-  for (const repo of repos) add(listNotes(ctx, { repo, halfLifeDays }));
+  add(listNotes(ctx, { general: true, halfLifeDays }));
+  if (repo) add(listNotes(ctx, { repo, halfLifeDays }));
   return [...byId.values()].sort(compareNotes);
+}
+
+// Repo notes stay out of context until asked for; this line says they exist.
+export function repoNotesIndex(ctx: Ctx, shown: WeightedNote[]): string | undefined {
+  const shownIds = new Set(shown.map((note) => note.id));
+  const counts = new Map<string, number>();
+  for (const note of listNotes(ctx)) {
+    if (shownIds.has(note.id)) continue;
+    for (const repo of note.repos) counts.set(repo, (counts.get(repo) ?? 0) + 1);
+  }
+  if (!counts.size) return undefined;
+  const repos = [...counts].sort(([first], [second]) => first.localeCompare(second));
+  return `Repo notes on demand (note_list repo): ${repos.map(([repo, count]) => `${repo} ${count}`).join(', ')}`;
+}
+
+export function memoryPart(
+  ctx: Ctx,
+  title: string,
+  notes: WeightedNote[],
+  maxCharacters = MEMORY_MAX_CHARACTERS,
+): string | undefined {
+  const index = repoNotesIndex(ctx, notes);
+  if (!notes.length) return index;
+  const budget = index ? maxCharacters - index.length - 2 : maxCharacters;
+  const text = renderMemory({ title, notes }, Math.max(budget, 1));
+  return index ? `${text}\n\n${index}` : text;
 }
 
 function workspaceTitle(workspace: Workspace | null): string {
@@ -94,61 +111,9 @@ function workspaceTitle(workspace: Workspace | null): string {
 export function sessionStartMemory(
   ctx: Ctx,
   workspace: Workspace | null,
-  session: { id: string; repo: string | null },
+  session: { repo: string | null },
   options: MemoryOptions = {},
 ): string | undefined {
-  const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
-  const repos = session.repo ? [session.repo] : [];
-  const notes = notesFor(ctx, repos, true, halfLifeDays);
-  if (!notes.length) return undefined;
-  for (const repo of repos) {
-    if (notes.some((note) => note.repos.includes(repo))) recordRepo(ctx, session.id, repo);
-  }
-  return renderMemory({ title: workspaceTitle(workspace), notes }, options.maxCharacters);
-}
-
-export function sessionMemory(
-  ctx: Ctx,
-  workspace: Workspace | null,
-  session: { id: string },
-  options: MemoryOptions = {},
-): string | undefined {
-  const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
-  const notes = notesFor(ctx, injectedRepos(ctx, session.id), true, halfLifeDays);
-  if (!notes.length) return undefined;
-  return renderMemory({ title: workspaceTitle(workspace), notes }, options.maxCharacters);
-}
-
-export function repoMemory(
-  ctx: Ctx,
-  session: { id: string },
-  repo: string,
-  options: MemoryOptions = {},
-): string | undefined {
-  const injected = injectedRepos(ctx, session.id);
-  if (injected.includes(repo)) return undefined;
-  const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
-  // A note shared with a repo already injected is already in context.
-  const notes = listNotes(ctx, { repo, halfLifeDays }).filter(
-    (note) => !note.repos.some((other) => injected.includes(other)),
-  );
-  if (!notes.length) return undefined;
-  recordRepo(ctx, session.id, repo);
-  return renderMemory({ title: `Rucher memory, repo ${repo}`, notes }, options.maxCharacters);
-}
-
-// What a session start would give, without recording the repos: a cold agent sees no SessionStart.
-export function briefNotes(
-  ctx: Ctx,
-  session: { id: string; repo: string | null },
-  halfLifeDays = DEFAULT_HALF_LIFE_DAYS,
-): WeightedNote[] {
-  const repos = [
-    ...new Set([...(session.repo ? [session.repo] : []), ...injectedRepos(ctx, session.id)]),
-  ];
-  return notesFor(ctx, repos, true, halfLifeDays);
-}
-
-export function copyInjectedRepos(ctx: Ctx, from: string, into: string): void {
-  for (const repo of injectedRepos(ctx, from)) recordRepo(ctx, into, repo);
+  const notes = startNotes(ctx, session.repo, options.halfLifeDays);
+  return memoryPart(ctx, workspaceTitle(workspace), notes, options.maxCharacters);
 }

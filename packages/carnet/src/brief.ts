@@ -10,7 +10,7 @@ import {
 import type { Ctx } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { type Finding, findingsOf } from './findings.ts';
-import { briefNotes, renderMemory } from './memory.ts';
+import { memoryPart, startNotes } from './memory.ts';
 import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } from './notes.ts';
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
@@ -206,13 +206,15 @@ function notesPart(ctx: Ctx, agent: Agent, options: BriefOptions): BriefPart[] {
     missing.push(...attached.missing);
   }
   const session = getSession(ctx, agent.session);
-  if (agent.context === 'cold' && session) add(briefNotes(ctx, session, halfLifeDays));
+  const cold = agent.context === 'cold' && session;
+  if (cold) add(startNotes(ctx, session.repo, halfLifeDays));
   const notes = [...byId.values()].sort(compareNotes);
   const parts: BriefPart[] = [];
-  if (notes.length) {
-    const text = renderMemory({ title: 'Workspace notes', notes }, options.maxCharacters);
-    parts.push({ type: 'notes', title: 'Workspace notes', text });
-  }
+  const text =
+    cold || notes.length
+      ? memoryPart(ctx, 'Workspace notes', notes, options.maxCharacters)
+      : undefined;
+  if (text) parts.push({ type: 'notes', title: 'Workspace notes', text });
   for (const id of new Set(missing)) parts.push(missingPart('notes', `Note #${id}`));
   return parts;
 }
