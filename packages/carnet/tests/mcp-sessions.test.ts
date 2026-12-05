@@ -90,3 +90,16 @@ test('log_read returns the last events oldest first', async () => {
   expect(read.text).toMatch(/^\d\d:\d\d {2}tested {2}n1\n\d\d:\d\d {2}tested {2}n2$/);
   expect((await call('log_read', { limit: 0 })).isError).toBe(true);
 });
+
+test('a write tool refuses a session argument instead of writing to the current session', async () => {
+  carnet.sessions.ensure('other');
+  carnet.sessions.name('other', 'shop-cart');
+  carnet.agents.start('other', { name: 'banner', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
+  const refused = await call('agent_drop', { name: 'banner', session: 'shop-cart' });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('PLUGIN_OUTDATED');
+  expect(carnet.agents.list(SESSION)).toHaveLength(1);
+  expect(carnet.agents.list('other')).toHaveLength(1);
+  expect((await call('agent_list', { session: 'shop-cart' })).isError).toBe(false);
+});

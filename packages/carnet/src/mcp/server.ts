@@ -3,7 +3,7 @@ import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server
 import type { Carnet } from '../carnet.ts';
 import { openCarnet, type OpenCarnetOptions } from '../carnet.ts';
 import { CarnetError } from '../errors.ts';
-import type { z } from 'zod';
+import * as z from 'zod/v4';
 import { INSTRUCTIONS } from './instructions.ts';
 import {
   createSessionResolver,
@@ -39,20 +39,33 @@ function leanJsonSchema(node: unknown): unknown {
   return out;
 }
 
-function leanInputSchema(schema: z.ZodObject): z.ZodObject {
-  const standard = schema['~standard'];
+function leanInputSchema(advertised: z.ZodObject, validating: z.ZodObject): z.ZodObject {
+  const standard = advertised['~standard'];
   const lean =
     (convert: (options: { target: string }) => JsonSchema) => (options: { target: string }) =>
       leanJsonSchema(convert(options)) as JsonSchema;
   return {
     '~standard': {
-      ...standard,
+      ...validating['~standard'],
       jsonSchema: {
         input: lean(standard.jsonSchema.input),
         output: lean(standard.jsonSchema.output),
       },
     },
   } as unknown as z.ZodObject;
+}
+
+// Older plugins told the model to pass session on write tools; stripped silently, the write
+// would land on the current session instead of the one named.
+function takesSession(schema: z.ZodObject): boolean {
+  return 'session' in schema.shape;
+}
+
+function sessionOutdated(name: string): CarnetError {
+  return new CarnetError(
+    'PLUGIN_OUTDATED',
+    `${name} takes no session argument: this plugin is older than the rucher CLI. Update the plugin and restart the session.`,
+  );
 }
 
 function errorResult(error: CarnetError): CallToolResult {
@@ -72,11 +85,17 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     { instructions: INSTRUCTIONS },
   );
   for (const tool of TOOLS) {
+    const validating = takesSession(tool.schema)
+      ? tool.schema
+      : tool.schema.extend({ session: z.unknown().optional() });
     server.registerTool(
       tool.name,
-      { description: tool.description, inputSchema: leanInputSchema(tool.schema) },
+      { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
       (args: Record<string, unknown>): CallToolResult => {
         try {
+          if (!takesSession(tool.schema) && args.session !== undefined) {
+            throw sessionOutdated(tool.name);
+          }
           const { carnet, resolver } = open();
           const sessionId = resolver.resolve(args.session as string | undefined);
           const out = tool.run(carnet, sessionId, args);
