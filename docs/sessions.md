@@ -114,6 +114,8 @@ rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--act
 
 `rucher resume <name|id>` looks the session up and runs its host's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. An archived session can still be resumed, with a warning; resuming it brings it back into use. Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
 
+Before resuming, `rucher resume` asks the host whether the session is still live (`claude agents --json` for Claude Code, given 3 seconds; any failure resumes as usual). A session running in the background is attached instead (`claude attach <id>`), and one open in another terminal is refused with a pointer to `rucher fork`. Neither counts as a launch, so the live session is never marked ended.
+
 `rucher fork <session> [<name>] [--active]` resumes the session with `--fork-session`: Claude Code gives the branch a new id, and the `SessionStart` hook records it as a child of the original. The branch is `temp` unless `--active` is given, which needs a name.
 
 On resume, the `SessionStart` hook adds one line to the conversation: the Main line, what waits on you first, the number of running and blocked agents, and the last journal event. The resumed conversation already holds its history; the main agent calls `session_resume_info` for the full status view and the last 20 events when it needs them.

@@ -35,6 +35,8 @@ export interface CallContext {
   sandbox?: string | null | undefined;
   // Claude Code's per-user temporary folders, where agents write their reports.
   scratchRoots: string[];
+  // A cold implement has no Carnet row. A paired implement with no worktree works in the main repo.
+  unpaired?: boolean | undefined;
   launch?: { named?: Agent | undefined; pendingPlan?: Agent | undefined } | undefined;
 }
 
@@ -103,7 +105,16 @@ function publishing(call: GitCall): boolean {
 
 function fileToolVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict {
   if (access === 'worktree') {
-    if (!ctx.worktree || !call.filePath) return ALLOW;
+    if (!ctx.worktree) {
+      if (ctx.unpaired && call.filePath && !inScratch(absolute(call.filePath, call.cwd), ctx)) {
+        return deny(
+          'write-read-only',
+          `${ctx.label} is read-only: write only the report in the scratchpad`,
+        );
+      }
+      return ALLOW;
+    }
+    if (!call.filePath) return ALLOW;
     const path = absolute(call.filePath, call.cwd);
     if (inside(path, ctx.worktree) || inScratch(path, ctx)) return ALLOW;
     return deny(

@@ -97,8 +97,19 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             throw sessionOutdated(tool.name);
           }
           const { carnet, resolver } = open();
-          const sessionId = resolver.resolve(args.session as string | undefined);
-          const out = tool.run(carnet, sessionId, args);
+          const sessionId =
+            takesSession(tool.schema) && args.session !== undefined
+              ? resolver.resolve(args.session as string)
+              : resolver.resolve();
+          // Resolved only on demand: a read of another session must not fail or touch this one.
+          const currentId = () => {
+            try {
+              return resolver.resolve();
+            } catch {
+              return undefined;
+            }
+          };
+          const out = tool.run(carnet, sessionId, args, currentId);
           options.afterTool?.(carnet, sessionId);
           return { content: [{ type: 'text', text: out.text }] };
         } catch (error) {

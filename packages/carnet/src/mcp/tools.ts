@@ -50,7 +50,12 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
   schema: Schema;
-  run: (carnet: Carnet, sessionId: string, args: z.infer<Schema>) => ToolOutput;
+  run: (
+    carnet: Carnet,
+    sessionId: string,
+    args: z.infer<Schema>,
+    currentId?: () => string | undefined,
+  ) => ToolOutput;
 }
 
 function defineTool<Schema extends z.ZodObject>(
@@ -371,7 +376,7 @@ const agentAnswer = defineTool({
 const agentInject = defineTool({
   name: 'agent_inject',
   description:
-    "Main only, when asked. A report section for your context ('For the main', a plan's outline); closes a research.",
+    "Main only, when asked. A report section for your context ('For the main', a plan's outline); closes a research unless session names another.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
@@ -379,11 +384,12 @@ const agentInject = defineTool({
     echo: z.boolean().optional().describe('false: confirm only, agent_report showed it'),
     session,
   }),
-  run: (carnet, sessionId, args) => ({
+  run: (carnet, sessionId, args, currentId) => ({
     text: injectReport(carnet, sessionId, args.name, {
       section: args.section,
       full: args.full,
       echo: args.echo,
+      close: args.session === undefined || sessionId === currentId?.(),
     }),
   }),
 });

@@ -18,6 +18,7 @@ import { renderRunDirectory } from '../render.ts';
 import { GENERATED_MARKER, mergeSettings } from '../run-directory-files.ts';
 import {
   mergeWorkspaceRows,
+  realPathOf,
   nextNoteNumber,
   runningWorkspaceSessions,
   workspaceRowCounts,
@@ -379,6 +380,7 @@ export function mergeWorkspaces(
   const hosts = workspaceHosts(from).map((id) => hostById(id));
   const undo = new UndoList();
   let projectMoves = 0;
+  const realFrom = realPathOf(from.runDirectory);
   try {
     for (const host of hosts) {
       const relocation = host.relocateProject?.(from.runDirectory, into.runDirectory, env, 'merge');
@@ -410,6 +412,7 @@ export function mergeWorkspaces(
       runDirectories: { from: from.runDirectory, into: into.runDirectory },
       paths: renamed,
       repos: new Map(plan.reposRenamed),
+      realFrom,
     });
   } catch (error) {
     relocateFailed(error, undo, backup);

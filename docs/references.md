@@ -29,7 +29,7 @@ Documents are never inlined: the agent opens them from their path when its work 
 
 ## Reference documents
 
-A reference is a markdown document (a spec, a ticket) attached by path. Carnet stores the path and reads the file live, so an edit shows in the next brief.
+A reference is a markdown document (a spec, a ticket) attached by path. Carnet stores the file's real path, or, under the run directory, the run directory's own spelling of it, and reads the file live, so an edit shows in the next brief. A rename or merge rewrites that path with the run directory.
 
 - `rucher ref add <file.md>…` attaches documents to the current session: every agent's brief lists them, and each session start lists them (title, path and size), at most ten.
 - `rucher ref add <file.md> --agent <name>` attaches one to an open agent only, like a `doc` attachment at its start.

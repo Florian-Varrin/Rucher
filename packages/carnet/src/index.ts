@@ -240,7 +240,7 @@ export {
   type ReferenceScope,
 } from './references.ts';
 export { claudeCodeHooks } from './hosts/claude-code-hooks.ts';
-export { claudeCodeLaunch } from './hosts/claude-code-launch.ts';
+export { claudeCodeLaunch, claudeLiveSession } from './hosts/claude-code-launch.ts';
 export {
   claudeCode,
   claudeConfigFile,
@@ -258,6 +258,7 @@ export {
   hostById,
   hookHost,
   type LaunchHost,
+  type LiveSession,
   launchHost,
   type Orchestration,
   type HostPromptPayload,

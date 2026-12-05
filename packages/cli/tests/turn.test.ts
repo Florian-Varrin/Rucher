@@ -152,7 +152,10 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
     decision(
       send(preToolUse, { tool_name, agent_id: 'c3', agent_type: 'rucher:implement', tool_input }),
     );
-  expect(coldImplement('Edit', { file_path: '/repo/src/a.ts' })).toBeUndefined();
+  expect(
+    coldImplement('Edit', { file_path: '/repo/src/a.ts' })?.permissionDecisionReason,
+  ).toContain('the implement contract is read-only');
+  expect(coldImplement('Write', { file_path: join(scratchpad, 'c3.md') })).toBeUndefined();
   expect(coldImplement('Bash', { command: 'git push' })?.permissionDecisionReason).toContain(
     'forbids git commit',
   );
@@ -216,24 +219,75 @@ test("a session's own workspace file, unreadable or of the wrong shape, never op
     expect(io.output.join('')).toContain('deny');
     expect(io.errors).toEqual([]);
   }
+  const fork = send(preToolUse, {
+    tool_name: 'Write',
+    agent_id: 'f1',
+    agent_type: 'fork',
+    tool_input: { file_path: '/repo/src/a.ts' },
+  });
+  expect(fork.output.join('')).toBe('');
+  expect(fork.errors).toEqual([]);
 });
 
 test('an unrecorded session whose RUCHER_WS file is unreadable keeps the fork guard closed', () => {
   const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
   const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
   writeFileSync(join(workspace.definition, 'workspace.json'), '{ "repos": [');
-  const io = makeIo({ env: { ...home, RUCHER_WS: 'shop' } });
-  const payload = {
-    session_id: SESSION,
-    cwd: tempDirectory('elsewhere-'),
-    tool_name: 'Write',
-    agent_id: 'c1',
-    agent_type: 'rucher:research',
-    tool_input: { file_path: '/repo/src/a.ts' },
+  const cwd = tempDirectory('elsewhere-');
+  const send = (extra: Record<string, unknown>) => {
+    const io = makeIo({ env: { ...home, RUCHER_WS: 'shop' } });
+    expect(preToolUse(JSON.stringify({ session_id: SESSION, cwd, ...extra }), io)).toBe(0);
+    expect(io.errors).toEqual([]);
+    return io.output.join('');
   };
-  expect(preToolUse(JSON.stringify(payload), io)).toBe(0);
-  expect(io.output.join('')).toContain('deny');
-  expect(io.errors).toEqual([]);
+  const scratchpad = join(tmpdir(), `claude-${process.getuid?.() ?? 0}`, 'p', 's', 'scratchpad');
+  expect(
+    send({
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path: '/repo/src/a.ts' },
+    }),
+  ).toContain('deny');
+  expect(
+    send({
+      tool_name: 'Write',
+      agent_id: 'c1',
+      agent_type: 'rucher:research',
+      tool_input: { file_path: join(scratchpad, 'r.md') },
+    }),
+  ).toBe('');
+  expect(
+    send({
+      tool_name: 'Write',
+      agent_id: 'f1',
+      agent_type: 'fork',
+      tool_input: { file_path: '/repo/src/a.ts' },
+    }),
+  ).toContain('deny');
+  expect(
+    send({
+      tool_name: 'Bash',
+      agent_id: 'f1',
+      agent_type: 'fork',
+      tool_input: { command: 'git commit -m x' },
+    }),
+  ).toContain('deny');
+  expect(
+    send({
+      tool_name: 'Bash',
+      agent_id: 'g1',
+      agent_type: 'general-purpose',
+      tool_input: { command: 'ls' },
+    }),
+  ).toBe('');
+  expect(send({ tool_name: 'EnterPlanMode', tool_input: {} })).toContain('deny');
+  expect(
+    send({
+      tool_name: 'Agent',
+      tool_input: { subagent_type: 'Plan', description: 'design', prompt: 'p' },
+    }),
+  ).toContain('plan agent is a Rucher fork');
 });
 
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {

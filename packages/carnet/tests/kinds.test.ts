@@ -161,6 +161,36 @@ test('an implement agent without questions waits on apply; answered moves it to 
   ).toBe('all 1 answered · 📥 impl2 apply');
 });
 
+const OTHER = '7b1e0c3a-0000-4000-8000-000000000009';
+
+test('agent_inject of another session returns the section and leaves the research open', async () => {
+  carnet.sessions.upsertFromHook({ session_id: OTHER, cwd: root, source: 'startup' });
+  carnet.sessions.name(OTHER, 'shop-other');
+  const sandbox = carnet.agents.start(OTHER, {
+    name: 'auth',
+    task: 't',
+    kind: 'research',
+    sandbox: 'sandboxes/auth',
+  }).sandbox;
+  carnet.agents.finish(OTHER, 'auth', {
+    reportPath: report('auth', '## For the main\n\nTokens live 1 h.\n'),
+    hasQuestions: false,
+  });
+  expect((await call('agent_inject', { name: 'auth', session: 'shop-other' })).text).toBe(
+    'auth injected (1 lines)\nTokens live 1 h.',
+  );
+  expect(carnet.agents.get(OTHER, 'auth')?.status).not.toBe('closed');
+  expect(carnet.agents.get(OTHER, 'auth')?.sandbox).toBe(sandbox);
+  await call('agent_start', { name: 'auth2', task: 't', kind: 'research' });
+  await call('agent_done', {
+    name: 'auth2',
+    report_path: report('auth2', '## For the main\n\nKept.\n'),
+  });
+  expect((await call('agent_inject', { name: 'auth2', session: SESSION })).text).toContain('Kept.');
+  expect(carnet.agents.get(SESSION, 'auth2')?.status).toBe('closed');
+  expect(sandbox && existsSync(sandbox)).toBe(true);
+});
+
 test('inject returns the section for the main, closes a research agent, and works once closed', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   const body =

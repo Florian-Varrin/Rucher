@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
-import { extname, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
@@ -64,7 +64,7 @@ function toReference(row: ReferenceRow): Reference {
   };
 }
 
-export function documentPath(path: string, cwd = process.cwd()): string {
+export function documentPath(path: string, cwd = process.cwd(), runDirectory?: string): string {
   const absolute = resolve(cwd, path);
   if (!existsSync(absolute) || !statSync(absolute).isFile()) {
     throw new CarnetError('INVALID_REFERENCE', `No file ${absolute}`);
@@ -72,18 +72,45 @@ export function documentPath(path: string, cwd = process.cwd()): string {
   if (extname(absolute).toLowerCase() !== '.md') {
     throw new CarnetError('INVALID_REFERENCE', `A reference is a markdown file, not ${absolute}`);
   }
-  return realpathSync(absolute);
+  // One spelling per file, so adding it again finds its row. Under the run directory it is that
+  // directory's spelling, the string a rename or merge rewrites.
+  return runDirectory ? underRunDirectory(absolute, runDirectory) : realpathSync(absolute);
+}
+
+function pathKeys(idOrPath: string, runDirectory?: string): string[] {
+  const absolute = resolve(idOrPath);
+  const keys = [absolute];
+  try {
+    const real = realpathSync(absolute);
+    if (real !== absolute) keys.push(real);
+    if (runDirectory) keys.push(underRunDirectory(absolute, runDirectory));
+  } catch {
+    // The file is gone: the stored spelling is still one of the keys above.
+  }
+  return [...new Set(keys)];
+}
+
+function underRunDirectory(absolute: string, runDirectory: string): string {
+  try {
+    const real = realpathSync(absolute);
+    const rest = relative(realpathSync(runDirectory), real);
+    if (rest.startsWith('..') || isAbsolute(rest)) return real;
+    return rest === '' ? runDirectory : join(runDirectory, rest);
+  } catch {
+    return absolute;
+  }
 }
 
 export interface AddReferenceInput {
   path: string;
   scope?: ReferenceScope | undefined;
   cwd?: string | undefined;
+  runDirectory?: string | undefined;
 }
 
 // Adding a document already there gives the same row back.
 export function addReference(ctx: Ctx, session: string, input: AddReferenceInput): Reference {
-  const path = documentPath(input.path, input.cwd);
+  const path = documentPath(input.path, input.cwd, input.runDirectory);
   const scope = input.scope ?? 'session';
   const existing = ctx.db
     .prepare(
@@ -139,16 +166,23 @@ export function listReferences(
   return references;
 }
 
-export function removeReference(ctx: Ctx, session: string, idOrPath: string): Reference {
+export function removeReference(
+  ctx: Ctx,
+  session: string,
+  idOrPath: string,
+  runDirectory?: string,
+): Reference {
   const id = /^\d+$/.test(idOrPath) ? Number(idOrPath) : undefined;
+  const paths = id === undefined ? pathKeys(idOrPath, runDirectory) : [];
   const row = (
     id === undefined
       ? ctx.db
           .prepare(
-            `SELECT * FROM reference_docs WHERE session = ? AND path = ? AND removed_at IS NULL
+            `SELECT * FROM reference_docs WHERE session = ? AND path IN (${paths.map(() => '?').join(', ')})
+             AND removed_at IS NULL
              ORDER BY scope = 'agent', id LIMIT 1`,
           )
-          .get(session, existsSync(idOrPath) ? realpathSync(idOrPath) : resolve(idOrPath))
+          .get(session, ...paths)
       : ctx.db
           .prepare(
             'SELECT * FROM reference_docs WHERE session = ? AND id = ? AND removed_at IS NULL',

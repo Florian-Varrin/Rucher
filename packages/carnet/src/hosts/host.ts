@@ -124,8 +124,13 @@ export interface TranscriptUsage {
   lastContext: number;
 }
 
+export type LiveSession = { kind: 'background'; id: string } | { kind: 'interactive' };
+
 export interface LaunchHost {
   command(plan: LaunchPlan, passthrough?: readonly string[]): HostCommand;
+  // Where the host is still running the session, if anywhere; undefined when it can't tell.
+  liveSession?(sessionId: string, env?: NodeJS.ProcessEnv): LiveSession | undefined;
+  attachCommand?(id: string): HostCommand;
   renameInstruction(name: string): string;
   transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
   readTranscript?(path: string, fromOffset: number, maxBytes: number): TranscriptSlice;

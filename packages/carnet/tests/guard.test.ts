@@ -94,6 +94,33 @@ test('implement writes only in its worktree and never commits, pushes or stashes
   ).toBeUndefined();
 });
 
+test('a cold implement with no worktree writes only the scratchpad', () => {
+  const write = (toolName: string, filePath: string) =>
+    guardToolCall({ kind: 'implement', toolName, filePath, scratchRoots, unpaired: true });
+  expect(write('Write', report)).toBeUndefined();
+  expect(write('Edit', '/repo/src/a.ts')).toContain('the implement contract is read-only');
+  expect(write('NotebookEdit', '/repo/n.ipynb')).toContain('read-only');
+  expect(
+    guardToolCall({
+      kind: 'implement',
+      toolName: 'Bash',
+      command: 'git commit -m x',
+      scratchRoots,
+    }),
+  ).toContain('forbids git commit');
+  expect(
+    guardToolCall({ kind: 'plan', toolName: 'Edit', filePath: '/repo/src/a.ts', scratchRoots }),
+  ).toContain('the plan contract is read-only');
+  expect(
+    guardToolCall({
+      kind: 'research',
+      toolName: 'Write',
+      filePath: '/repo/src/a.ts',
+      scratchRoots,
+    }),
+  ).toContain('the research contract is read-only');
+});
+
 test('cold plugin agents are known by their type, whatever the install name', () => {
   expect(kindOfAgentType('rucher:research')).toBe('research');
   expect(kindOfAgentType('rucher-beta:review')).toBe('review');

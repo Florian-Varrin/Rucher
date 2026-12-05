@@ -103,3 +103,17 @@ test('a write tool refuses a session argument instead of writing to the current 
   expect(carnet.agents.list('other')).toHaveLength(1);
   expect((await call('agent_list', { session: 'shop-cart' })).isError).toBe(false);
 });
+
+test('a read of a named session works when the calling session cannot be resolved', async () => {
+  const made = withSession();
+  made.carnet.sessions.name(SESSION, 'shop-cart');
+  const server = createCarnetServer({ carnet: made.carnet, env: {}, cwd: made.root, ppid: 1 });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const other = new Client({ name: 'test', version: '0.0.0' });
+  await other.connect(clientTransport);
+  const result = await other.callTool({ name: 'log_read', arguments: { session: 'shop-cart' } });
+  expect(result.isError).not.toBe(true);
+  const unnamed = await other.callTool({ name: 'log_read', arguments: {} });
+  expect(unnamed.isError).toBe(true);
+});

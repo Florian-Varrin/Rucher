@@ -460,6 +460,7 @@ export function resolveAttachments(
   ctx: Ctx,
   session: string,
   inputs: readonly AttachmentInput[],
+  runDirectory?: string,
 ): Attachment[] {
   const idOf = (agent: number | string): number =>
     typeof agent === 'number' ? agent : requireAgentId(ctx, session, agent);
@@ -468,7 +469,7 @@ export function resolveAttachments(
       case 'doc':
         return {
           type: 'ref',
-          id: addReference(ctx, session, { path: input.path, scope: 'agent' }).id,
+          id: addReference(ctx, session, { path: input.path, scope: 'agent', runDirectory }).id,
         };
       case 'ref': {
         const reference = getReference(ctx, input.id);

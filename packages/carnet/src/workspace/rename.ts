@@ -6,6 +6,7 @@ import { hostById } from '../hosts/host.ts';
 import { defaultRunDirectory, workspaceDefinition } from '../paths.ts';
 import { renderRunDirectory } from '../render.ts';
 import {
+  realPathOf,
   renameWorkspaceRows,
   runningWorkspaceSessions,
   workspaceRowCounts,
@@ -143,6 +144,7 @@ export function renameWorkspace(
   const hosts = workspaceHosts(workspace).map((id) => hostById(id));
   const undo = new UndoList();
   let paths = 0;
+  const realFrom = realPathOf(runDirectories.from);
   try {
     for (const move of plan.moves) {
       if (move.what === 'run directory') moveWithTrees(undo, move, plan.trees);
@@ -157,7 +159,7 @@ export function renameWorkspace(
       }
       for (const step of relocation.undo) undo.push(step);
     }
-    paths = renameWorkspaceRows(db, { from, to }, runDirectories).paths;
+    paths = renameWorkspaceRows(db, { from, to }, runDirectories, realFrom).paths;
   } catch (error) {
     relocateFailed(error, undo, backup);
   }
