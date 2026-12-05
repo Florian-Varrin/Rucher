@@ -4,7 +4,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## SQLite and migrations
 
-- **CHECK constraints need a rebuild.** `agents.kind`, `agents.promoted_from`, `agents.status`, `events.type` and `review_findings.decision` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value needs a table-rebuild migration, not only a zod enum change.
+- **CHECK constraints need a rebuild.** `agents.status`, `agents.context` and `review_findings.severity` have CHECKs (`packages/carnet/src/db/schema.ts`): a new value there needs a table-rebuild migration. Kinds, finding decisions and event types are checked in code only.
 - **Several sessions migrate at once** after an install, from their hooks: migrations run under `BEGIN IMMEDIATE` with the version re-read inside.
 - **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install.
 - **A migration that must refuse some rows needs a check before the SQL**: a NOT NULL rebuild alone fails with an unhelpful constraint error.
@@ -18,7 +18,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Agents and reports
 
-- **Reusing an agent name deletes the closed agent of that name**, and its questions and findings cascade: the history is lost.
+- **A name lookup returns the open agent, else the latest closed one**: closed agents keep their history under a reused name, so every write goes by agent id.
 - **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole and run `git worktree repair` from the new path.
 - **A report family** (`x.md`, `x.plan.md`, `x.research.md`) is renamed as a whole on a merge collision, since the kept paths derive from `report_path`.
 - **Report sections end at the next `##` outside code fences**: a fenced example heading must not cut a section.
