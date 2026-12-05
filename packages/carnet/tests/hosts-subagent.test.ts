@@ -55,3 +55,18 @@ test('the prompt names the agent with either pairing phrase', () => {
   );
   expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['scout']);
 });
+
+test('before its stop, a subagent is named by the metadata beside the main transcript', () => {
+  const directory = tempDirectory();
+  const subagents = join(directory, SESSION, 'subagents');
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(join(subagents, 'agent-id-a.meta.json'), JSON.stringify({ description: 'alpha' }));
+  writeFileSync(
+    join(subagents, 'agent-id-a.jsonl'),
+    `${JSON.stringify({ type: 'fork-context-ref', agentId: 'id-a' })}\n`,
+  );
+  const parsed = claudeCodeHooks.parseSubagentPayload(
+    payload({ transcript_path: join(directory, `${SESSION}.jsonl`) }),
+  );
+  expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['alpha']);
+});

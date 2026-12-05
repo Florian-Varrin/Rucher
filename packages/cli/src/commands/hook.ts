@@ -1,4 +1,5 @@
 import {
+  AGENT_BRIEF_HINT,
   CarnetError,
   claudeCode,
   claudeCodeHooks,
@@ -12,6 +13,7 @@ import {
   handleToolUse,
   handleUserPromptSubmit,
   type HookHost,
+  type HostToolPayload,
   LAUNCH_TOOLS,
   mainLaunchVerdict,
   openCarnet,
@@ -112,13 +114,17 @@ export function subagentStart(stdinText: string, io: Io): number {
     const payload = host.parseSubagentPayload(stdinText);
     let contract: string | undefined;
     withCarnet(payload, io, (carnet) => {
+      const names = host.subagentNames(payload);
       const agent = carnet.agents.pairSubagent(
         payload.session_id,
         payload.agent_id,
-        host.subagentNames(payload),
+        names,
         payload.agent_type,
       );
-      contract = agent && forkStartContext(agent);
+      if (!agent) return;
+      const guessed =
+        !names.includes(agent.name) && carnet.agents.fallbackCandidates(payload.session_id) > 0;
+      contract = guessed ? AGENT_BRIEF_HINT : forkStartContext(agent);
     });
     const inherits = host.subagentInheritsContext(payload);
     if (inherits && !contract) return;
@@ -191,6 +197,15 @@ export function sessionEnd(stdinText: string, io: Io): number {
   });
 }
 
+function subagentToolNames(payload: HostToolPayload): string[] {
+  if (!payload.agent_id) return [];
+  return host.subagentNames({
+    session_id: payload.session_id,
+    agent_id: payload.agent_id,
+    transcript_path: payload.transcript_path,
+  });
+}
+
 function denyToolCall(io: Io, reason: string): void {
   const hookSpecificOutput = {
     hookEventName: 'PreToolUse',
@@ -217,7 +232,7 @@ export function preToolUse(stdinText: string, io: Io): number {
           return;
         }
         const verdict = guarded
-          ? subagentVerdict(carnet, payload, scratchRoots(io.env))
+          ? subagentVerdict(carnet, payload, scratchRoots(io.env), subagentToolNames(payload))
           : mainLaunchVerdict(carnet, payload);
         if (!verdict.allow) denyToolCall(io, verdict.reason);
       },

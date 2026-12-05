@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type {
   HookHost,
   HostPromptPayload,
@@ -52,6 +53,21 @@ function ownTaskDescription(data: Record<string, unknown>, agentId: string): str
   return own ? text(own, 'description') : undefined;
 }
 
+const PROMPT_LINE_BYTES = 64 * 1024;
+
+// The stop payload names the subagent transcript; earlier hooks only give the main one, beside which
+// Claude Code keeps the subagent files from launch.
+function subagentTranscript(payload: HostSubagentPayload): string | undefined {
+  if (payload.agent_transcript_path) return payload.agent_transcript_path;
+  if (!payload.transcript_path) return undefined;
+  return join(
+    dirname(payload.transcript_path),
+    payload.session_id,
+    'subagents',
+    `agent-${payload.agent_id}.jsonl`,
+  );
+}
+
 function subagentMetadataDescription(transcriptPath: string): string | undefined {
   try {
     const metadata = JSON.parse(
@@ -71,11 +87,19 @@ function launchedNames(toolInput: Record<string, unknown>): string[] | undefined
 }
 
 function subagentPromptName(transcriptPath: string): string | undefined {
+  let descriptor: number;
   try {
-    const firstLine = readFileSync(transcriptPath, 'utf8').split('\n', 1)[0] ?? '';
-    return FORK_NAME_PATTERN.exec(firstLine)?.[1];
+    descriptor = openSync(transcriptPath, 'r');
   } catch {
     return undefined;
+  }
+  try {
+    const buffer = Buffer.alloc(PROMPT_LINE_BYTES);
+    const read = readSync(descriptor, buffer, 0, PROMPT_LINE_BYTES, 0);
+    const firstLine = buffer.subarray(0, read).toString('utf8').split('\n', 1)[0] ?? '';
+    return FORK_NAME_PATTERN.exec(firstLine)?.[1];
+  } finally {
+    closeSync(descriptor);
   }
 }
 
@@ -128,6 +152,7 @@ export const claudeCodeHooks: HookHost = {
       cwd: text(data, 'cwd'),
       description: ownTaskDescription(data, agentId),
       agent_transcript_path: text(data, 'agent_transcript_path'),
+      transcript_path: text(data, 'transcript_path'),
     };
   },
   parseSessionEndPayload(json): HostSessionEndPayload {
@@ -153,6 +178,7 @@ export const claudeCodeHooks: HookHost = {
       tool_name: toolName,
       agent_id: text(data, 'agent_id'),
       agent_type: text(data, 'agent_type'),
+      transcript_path: text(data, 'transcript_path'),
       path: touchedPath(toolName, data.tool_input, cwd),
       file_path: text(toolInput, 'file_path') ?? text(toolInput, 'notebook_path'),
       command: text(toolInput, 'command'),
@@ -168,7 +194,7 @@ export const claudeCodeHooks: HookHost = {
     return RENDERING_SOURCES.has(source);
   },
   subagentNames(payload) {
-    const transcript = payload.agent_transcript_path;
+    const transcript = subagentTranscript(payload);
     const candidates = [
       payload.description,
       transcript && subagentMetadataDescription(transcript),

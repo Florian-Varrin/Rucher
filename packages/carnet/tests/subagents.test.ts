@@ -253,3 +253,17 @@ test('a stop after the fallback published the agent adds its usage to the finish
   carnet.agents.stopSubagent(SESSION, 'id-fork', [], usage);
   expect(finishedEvents(carnet).map((event) => event.payload)).toEqual([{ usage }]);
 });
+
+test('a fork paired with a sibling by start order is put back on its own agent by its name', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement' });
+  expect(carnet.agents.pairSubagent(SESSION, 'id-b')?.name).toBe('alpha');
+  expect(carnet.agents.fallbackCandidates(SESSION)).toBe(1);
+  expect(carnet.agents.pairSubagent(SESSION, 'id-a')?.name).toBe('bravo');
+  expect(carnet.agents.fallbackCandidates(SESSION)).toBe(0);
+  expect(carnet.agents.confirmSubagent(SESSION, 'id-b', ['bravo'])?.name).toBe('bravo');
+  expect(carnet.agents.get(SESSION, 'alpha')?.hostAgentId).toBe('id-a');
+  expect(carnet.agents.confirmSubagent(SESSION, 'id-b', ['bravo'])?.name).toBe('bravo');
+  expect(carnet.agents.confirmSubagent(SESSION, 'id-a', [])?.name).toBe('alpha');
+});

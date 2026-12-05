@@ -1,7 +1,8 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AGENT_BRIEF_HINT,
   createWorkspace,
   databasePath,
   forkStartContext,
@@ -345,4 +346,56 @@ test('a known session id keeps the session in its workspace', () => {
   const inShop = openCarnet({ cwd: shop, env });
   expect(inShop.sessions.list({ includeTemp: true })).toEqual([]);
   inShop.close();
+});
+
+function subagentMetadata(agentId: string, description: string): string {
+  const directory = tempDirectory('transcripts-');
+  const subagents = join(directory, SESSION, 'subagents');
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(join(subagents, `agent-${agentId}.meta.json`), JSON.stringify({ description }));
+  return join(directory, `${SESSION}.jsonl`);
+}
+
+function startContext(io: ReturnType<typeof makeIo>): string {
+  return JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string;
+}
+
+test('parallel forks pair by the metadata beside the main transcript, not by start order', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'id-b',
+    agent_type: 'fork',
+    transcript_path: subagentMetadata('id-b', 'bravo'),
+  });
+  expect(subagentStart(event, io)).toBe(0);
+  expect(startContext(io)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
+  const after = openCarnet({ cwd: root, env });
+  expect(after.agents.get(SESSION, 'bravo')?.hostAgentId).toBe('id-b');
+  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  after.close();
+});
+
+test('a fork paired by a guess between siblings gets the agent_brief hint, not a contract', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement' });
+  carnet.close();
+  const event = (agentId: string) =>
+    JSON.stringify({ session_id: SESSION, cwd: root, agent_id: agentId, agent_type: 'fork' });
+  const first = makeIo({ env });
+  expect(subagentStart(event('id-1'), first)).toBe(0);
+  expect(startContext(first)).toBe(AGENT_BRIEF_HINT);
+  const last = makeIo({ env });
+  expect(subagentStart(event('id-2'), last)).toBe(0);
+  expect(startContext(last)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
 });

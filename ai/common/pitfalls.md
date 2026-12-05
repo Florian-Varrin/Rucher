@@ -63,7 +63,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Git and releases
 
-- **After a stable release, merge `master` back into `develop` and `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it.
+- **After a stable release, `master` must be merged back into `develop` and `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it. The production run does it (`back-merge.sh`); a conflicting branch, usually `staging`, is left to a human with a notice.
 - **`verify.yml` runs only on `develop` pushes and pull requests**: another pushed branch gets no CI without a pull request.
 - **Check the current branch before applying or committing**: after a release the checkout may be left on `staging`.
 - **Two forks reformatting the same Markdown table conflict on the whole table**: take one side and reapply the other's edits by hand.
