@@ -203,6 +203,21 @@ test('a session whose workspace file is unreadable resolves to no workspace inst
   }
 });
 
+test('a named workspace whose file is unreadable resolves to null only when tolerant', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  writeFileSync(join(shop.definition, 'workspace.json'), '{ "repos": [');
+  expect(resolveWorkspace({ workspace: 'shop', env, tolerant: true })).toEqual({
+    workspace: null,
+    origin: 'option',
+  });
+  expect(resolveWorkspace({ env: { ...env, RUCHER_WS: 'shop' }, tolerant: true })).toEqual({
+    workspace: null,
+    origin: 'env',
+  });
+  expect(() => resolveWorkspace({ workspace: 'shop', env })).toThrow();
+});
+
 test('dropWorkspace removes the definition, and the run directory with purge', () => {
   const { env } = setup();
   const kept = createWorkspace('shop', { env });

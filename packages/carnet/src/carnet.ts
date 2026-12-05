@@ -481,6 +481,7 @@ export interface OpenCarnetOptions extends CarnetOptions {
   cwd?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   dbPath?: string | undefined;
+  tolerant?: boolean | undefined;
 }
 
 function openStore(options: OpenCarnetOptions): DatabaseSync {

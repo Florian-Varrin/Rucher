@@ -218,6 +218,24 @@ test("a session's own workspace file, unreadable or of the wrong shape, never op
   }
 });
 
+test('an unrecorded session whose RUCHER_WS file is unreadable keeps the fork guard closed', () => {
+  const home = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_PID: '4242' };
+  const workspace = createWorkspace('shop', { env: home, repos: [tempDirectory('repo-api-')] });
+  writeFileSync(join(workspace.definition, 'workspace.json'), '{ "repos": [');
+  const io = makeIo({ env: { ...home, RUCHER_WS: 'shop' } });
+  const payload = {
+    session_id: SESSION,
+    cwd: tempDirectory('elsewhere-'),
+    tool_name: 'Write',
+    agent_id: 'c1',
+    agent_type: 'rucher:research',
+    tool_input: { file_path: '/repo/src/a.ts' },
+  };
+  expect(preToolUse(JSON.stringify(payload), io)).toBe(0);
+  expect(io.output.join('')).toContain('deny');
+  expect(io.errors).toEqual([]);
+});
+
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {
   const { send, env, root } = started();
   const carnet = openCarnet({ cwd: root, env });
