@@ -132,12 +132,12 @@ test('writing the plugin removes the folders it no longer generates', () => {
   expect(existsSync(join(plugin, 'commands/start/review/SKILL.md'))).toBe(true);
 });
 
-test('cold agents keep the contract, a model, and Write only for their report', () => {
+test('cold agents keep the contract, no fixed model, and Write only for their report', () => {
   for (const kind of ['research', 'review']) {
     const content = files.get(`agents/${kind}.md`) ?? '';
     const fields = frontmatterOf(content);
     expect(fields.name).toBe(kind);
-    expect(fields.model).toMatch(/^(sonnet|opus|inherit)$/);
+    expect(fields.model).toBeUndefined();
     expect(fields.disallowedTools).toBe('Edit, NotebookEdit');
     expect(content).toContain('no Write except your report in the scratchpad');
     expect(content).toContain('agent_done');

@@ -119,6 +119,7 @@ import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 export interface ClosedAgent extends Agent {
@@ -127,6 +128,7 @@ export interface ClosedAgent extends Agent {
 
 export class Carnet {
   readonly db: DatabaseSync;
+  readonly env: NodeJS.ProcessEnv;
   private readonly ctx: Ctx;
 
   constructor(
@@ -135,6 +137,7 @@ export class Carnet {
     options: CarnetOptions = {},
   ) {
     this.db = db;
+    this.env = options.env ?? process.env;
     this.ctx = { db, now: options.now ?? (() => new Date()), workspace: workspace?.name ?? null };
   }
 

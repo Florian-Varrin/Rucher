@@ -22,8 +22,10 @@ import {
   renderRunDirectory,
   type Session,
   type TreeMove,
+  serializeWorkspaceFile,
   type Workspace,
   WORKSPACE_FILE,
+  type WorkspaceFile,
   workspaceSessionCounts,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
@@ -182,7 +184,13 @@ export async function workspaceEdit(io: Io, options: WorkspaceEditOptions = {}):
       return 1;
     }
   }
+  if (options.json) moveBackendsKey(file);
   return workspaceSync(io, { workspace: workspace.name });
+}
+
+function moveBackendsKey(file: string): void {
+  const content = JSON.parse(readFileSync(file, 'utf8')) as WorkspaceFile;
+  if ('backends' in content) writeFileSync(file, serializeWorkspaceFile(content));
 }
 
 type IsAlive = (processId: number) => boolean;

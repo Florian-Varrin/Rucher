@@ -76,10 +76,12 @@ function setup() {
   const intoFile = join(store.definition, 'workspace.json');
   const file = JSON.parse(readFileSync(intoFile, 'utf8'));
   file.repos[0].name = 'api';
-  file.backends = { 'claude-code': { settings: { model: 'opus' } } };
+  file.hosts = { 'claude-code': { settings: { model: 'opus' } } };
   writeFileSync(intoFile, JSON.stringify(file));
   const fromFile = join(shop.definition, 'workspace.json');
   const from = JSON.parse(readFileSync(fromFile, 'utf8'));
+  // An older workspace.json, still under backends.
+  delete from.hosts;
   from.backends = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
   writeFileSync(fromFile, JSON.stringify(from));
   const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
@@ -145,8 +147,9 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
   expect(existsSync(claudeProjectFolder(shop.runDirectory, env))).toBe(false);
   const definition = JSON.parse(readFileSync(join(store.definition, 'workspace.json'), 'utf8'));
   expect(definition.repos.map((repo: { name?: string }) => repo.name)).toEqual(['api', 'shop-web']);
-  expect(definition.backends['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
-  expect(result.settingsConflicts).toEqual(['backends.claude-code.settings.model']);
+  expect(definition.backends).toBeUndefined();
+  expect(definition.hosts['claude-code'].settings).toEqual({ model: 'opus', env: { A: '1' } });
+  expect(result.settingsConflicts).toEqual(['hosts.claude-code.settings.model']);
   const instructions = readFileSync(join(store.definition, 'CLAUDE.md'), 'utf8');
   expect(instructions).toBe('store instructions\n\n## Ex-workspace shop\n\nshop instructions\n');
   expect(JSON.parse(readFileSync(claudeConfigFile(env), 'utf8')).projects).toEqual({

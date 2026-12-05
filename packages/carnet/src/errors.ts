@@ -43,7 +43,10 @@ export type CarnetErrorCode =
   | 'INVALID_STATUS'
   | 'INVALID_EVENT_TYPE'
   | 'COMMIT_REQUIRED'
-  | 'SCHEMA_TOO_NEW';
+  | 'SCHEMA_TOO_NEW'
+  | 'CONFIG_INVALID'
+  | 'RUN_FIXED'
+  | 'BACKEND_UNAVAILABLE';
 
 export class CarnetError extends Error {
   constructor(

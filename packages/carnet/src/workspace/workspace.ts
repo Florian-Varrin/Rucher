@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { workspaceConfig } from '../config/load.ts';
+import type { ConfigFile, Source } from '../config/schema.ts';
 import { CarnetError } from '../errors.ts';
 import { DEFAULT_HOST } from '../hosts/host.ts';
 import { defaultRunDirectory, workspacesDirectory, workspaceDefinition } from '../paths.ts';
@@ -15,13 +17,16 @@ export interface Workspace {
   definition: string;
   runDirectory: string;
   repos: WorkspaceRepo[];
-  backends: Record<string, { settings?: Record<string, unknown> }>;
+  hosts: Record<string, { settings?: Record<string, unknown> }>;
+  config: Source;
 }
 
-export interface WorkspaceFile {
+export interface WorkspaceFile extends ConfigFile {
   name?: string | undefined;
   repos?: { path: string; name?: string | undefined }[] | undefined;
-  backends?: Workspace['backends'] | undefined;
+  hosts?: Workspace['hosts'] | undefined;
+  /** Former name of hosts, still read. */
+  backends?: Workspace['hosts'] | undefined;
 }
 
 export const WORKSPACE_FILE = 'workspace.json';
@@ -65,8 +70,18 @@ function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile
   return JSON.parse(readFileSync(workspaceFilePath(name, env), 'utf8')) as WorkspaceFile;
 }
 
+export function workspaceFileHosts(file: WorkspaceFile): Workspace['hosts'] {
+  return file.hosts ?? file.backends ?? {};
+}
+
+/** Writes hosts under its current name, so an older backends key moves on the next write. */
+export function serializeWorkspaceFile(file: WorkspaceFile): string {
+  const { backends: _backends, ...rest } = file;
+  return `${JSON.stringify({ ...rest, hosts: workspaceFileHosts(file) }, null, 2)}\n`;
+}
+
 function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.ProcessEnv): void {
-  writeFileSync(workspaceFilePath(name, env), `${JSON.stringify(file, null, 2)}\n`);
+  writeFileSync(workspaceFilePath(name, env), serializeWorkspaceFile(file));
 }
 
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
@@ -79,7 +94,8 @@ export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env
       const path = resolve(expandHome(repo.path, env));
       return { path, name: repo.name ?? basename(path) };
     }),
-    backends: file.backends ?? {},
+    hosts: workspaceFileHosts(file),
+    config: workspaceConfig({ ...file }, workspaceFilePath(name, env)),
   };
 }
 
@@ -93,7 +109,7 @@ export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[
 }
 
 export function workspaceHosts(workspace: Workspace): string[] {
-  const hosts = Object.keys(workspace.backends);
+  const hosts = Object.keys(workspace.hosts);
   return hosts.length ? hosts : [DEFAULT_HOST];
 }
 
@@ -133,7 +149,7 @@ export function createWorkspace(name: string, options: CreateWorkspaceOptions = 
   const runDirectory = defaultRunDirectory(name, env);
   mkdirSync(definition, { recursive: true });
   mkdirSync(runDirectory, { recursive: true });
-  writeWorkspaceFile(name, { name, repos, backends: {} }, env);
+  writeWorkspaceFile(name, { name, repos, hosts: {} }, env);
   const instructions = join(definition, INSTRUCTIONS_FILE);
   if (!existsSync(instructions)) writeFileSync(instructions, '');
   return loadWorkspace(name, env);

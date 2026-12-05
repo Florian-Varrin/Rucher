@@ -95,11 +95,11 @@ test('a definition change rewrites its copy, and a removed definition file loses
   expect(settings(workspace).permissions.deny).toEqual(['Edit(/CLAUDE.md)']);
 });
 
-test('backend settings merge over the generated ones', () => {
+test('host settings merge over the generated ones', () => {
   const { workspace, env, api } = shop();
   const file = join(workspace.definition, 'workspace.json');
   const data = JSON.parse(readFileSync(file, 'utf8'));
-  data.backends = {
+  data.hosts = {
     'claude-code': {
       settings: {
         permissions: { allow: ['Bash(pnpm test:*)'], additionalDirectories: ['/srv/shared'] },

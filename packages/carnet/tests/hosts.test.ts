@@ -15,7 +15,7 @@ import {
 import { tempDirectory } from './helpers.ts';
 import type { Session } from '../src/sessions.ts';
 
-test('a workspace renders for its backends, claude-code when workspace.json has none', () => {
+test('a workspace renders for its hosts, claude-code when workspace.json has none, an older backends key still read', () => {
   const env = { RUCHER_HOME: tempDirectory('home-') };
   const workspace = createWorkspace('shop', { env });
   expect(workspaceHosts(workspace)).toEqual([DEFAULT_HOST]);

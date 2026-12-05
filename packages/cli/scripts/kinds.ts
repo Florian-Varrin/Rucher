@@ -20,10 +20,10 @@ export interface KindDoc {
 }
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
-  research: '<question> [--cold]',
+  research: '<question> [--cold [--model <model>]] [--sandbox <name>]',
   plan: '<task>',
   implement: '<task>',
-  review: '<agent | main[:<range>]>',
+  review: '<agent | main[:<range>]> [--model <model>]',
 };
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
@@ -165,12 +165,11 @@ ${actions}
 
 export function renderColdAgent(doc: KindDoc): string {
   const description = COLD_DESCRIPTIONS[doc.kind];
-  const model = doc.meta.cold_model;
-  if (!description || !model) throw new Error(`${doc.kind} has no cold agent`);
+  if (!description) throw new Error(`${doc.kind} has no cold agent`);
+  // No model key: the model comes from the config at launch.
   return `${frontmatter({
     name: doc.kind,
     description,
-    model,
     disallowedTools: 'Edit, NotebookEdit',
   })}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}

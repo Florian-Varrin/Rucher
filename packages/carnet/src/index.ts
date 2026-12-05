@@ -92,6 +92,8 @@ export {
   type WorkspaceFile,
   type WorkspaceRepo,
   workspaceExists,
+  workspaceFileHosts,
+  serializeWorkspaceFile,
   workspaceHosts,
   INSTRUCTIONS_FILE,
   isWorkspaceName,
@@ -320,3 +322,36 @@ export {
   removeStaleCopies,
   writeGenerated,
 } from './run-directory-files.ts';
+export {
+  BACKENDS,
+  type Backend,
+  type ConfigFile,
+  DECIDER_PROVIDERS,
+  DECISION_USAGES,
+  GESTURES,
+  parseConfig,
+  type RunPair,
+  type Source,
+} from './config/schema.ts';
+export { BUILT_IN_PROFILE_NAMES, DEFAULT_PROFILE, profileSource } from './config/defaults.ts';
+export {
+  CONFIG_FILE,
+  globalConfigPath,
+  loadGlobalConfig,
+  readJson,
+  workspaceConfig,
+} from './config/load.ts';
+export {
+  CONFIG_LEVELS,
+  type ConfigLevel,
+  type ConfigLevels,
+  effectiveRun,
+  type KeySource,
+  type ResolvedConfig,
+  type ResolvedRun,
+  resolveConfig,
+  resolveRun,
+  type ResolveRunInput,
+  type RunContext,
+  sourceLabel,
+} from './config/resolve.ts';

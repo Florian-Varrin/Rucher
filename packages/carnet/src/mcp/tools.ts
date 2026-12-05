@@ -3,6 +3,9 @@ import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
+import { loadGlobalConfig } from '../config/load.ts';
+import { resolveRun, sourceLabel } from '../config/resolve.ts';
+import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
 import {
@@ -84,10 +87,32 @@ const agentStart = defineTool({
       .describe(
         "Research or plan only: throwaway folder under the run directory's sandboxes folder, created empty, writable by the agent, removed when it closes",
       ),
+    cold: z
+      .boolean()
+      .optional()
+      .describe('Research only: launched cold (--cold). A review is always cold'),
+    model: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Cold agents only, when the human gave --model: launch override of the model'),
+    backend: z
+      .enum(BACKENDS)
+      .optional()
+      .describe('Cold agents only, when the human gave --backend: launch override of the backend'),
     session,
   }),
   run: (carnet, sessionId, args) => {
     const workspace = carnet.workspace;
+    const cold = args.kind === 'review' || (args.kind === 'research' && args.cold === true);
+    const run = resolveRun({
+      kind: args.kind,
+      context: cold ? 'cold' : 'fork',
+      override: { backend: args.backend, model: args.model },
+      host: 'claude-code',
+      config: { global: loadGlobalConfig(carnet.env), workspace: workspace?.config },
+    });
+    const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
     const agent = carnet.agents.start(sessionId, {
       name: args.name,
       task: args.task,
@@ -97,15 +122,15 @@ const agentStart = defineTool({
       worktree: args.worktree,
       sandbox: args.sandbox,
     });
-    const sandbox = agent.sandbox ? `\nSandbox: ${agent.sandbox}` : '';
+    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${model}`;
     if (!workspace) {
       return {
-        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${sandbox}`,
+        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
       };
     }
     mkdirSync(reportsDirectory(workspace), { recursive: true });
     return {
-      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}${sandbox}`,
+      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name)}${extra}`,
     };
   },
 });

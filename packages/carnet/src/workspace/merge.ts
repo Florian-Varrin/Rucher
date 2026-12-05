@@ -32,7 +32,9 @@ import {
   type Workspace,
   WORKSPACE_FILE,
   type WorkspaceFile,
+  workspaceFileHosts,
   workspaceHosts,
+  serializeWorkspaceFile,
 } from './workspace.ts';
 
 export interface MergeWorkspacesOptions {
@@ -135,9 +137,11 @@ function conflicts(base: unknown, extra: unknown, path: string[] = []): string[]
   return JSON.stringify(base) === JSON.stringify(extra) ? [] : [path.join('.')];
 }
 
+// An older backends key compares and merges as hosts.
 function settingsOf(file: WorkspaceFile): Record<string, unknown> {
-  const { name: _name, repos: _repos, ...rest } = file;
-  return rest;
+  const { name: _name, repos: _repos, backends: _backends, ...rest } = file;
+  const hosts = workspaceFileHosts(file);
+  return Object.keys(hosts).length ? { ...rest, hosts } : rest;
 }
 
 // A report and the plan or research it kept travel together, so keptReportPath still finds them.
@@ -286,7 +290,7 @@ function writeDefinition(from: Workspace, into: Workspace, plan: MergePlan): voi
       ),
     ],
   };
-  writeFileSync(join(into.definition, WORKSPACE_FILE), `${JSON.stringify(merged, null, 2)}\n`);
+  writeFileSync(join(into.definition, WORKSPACE_FILE), serializeWorkspaceFile(merged));
   const heading = `## Ex-workspace ${from.name}`;
   appendUnder(
     join(into.definition, plan.instructions),

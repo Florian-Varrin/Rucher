@@ -219,6 +219,12 @@ export const completionConfig = {
         path: { args: { name: workspaces }, options: workspace },
       },
     },
+    config: {
+      subCommands: {
+        show: { options: { kind: agentKinds, ...workspace } },
+        check: { options: workspace },
+      },
+    },
   },
 };
 

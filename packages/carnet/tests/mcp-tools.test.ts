@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeAll, expect, test } from 'vite-plus/test';
-import { type Carnet, CarnetError, openCarnet } from '../src/index.ts';
+import { type Carnet, CarnetError, globalConfigPath, openCarnet } from '../src/index.ts';
 import { createCarnetServer, INSTRUCTIONS, TOOLS } from '../src/mcp/index.ts';
 import { makeCarnet, SESSION, tempDirectory, testHome } from './helpers.ts';
 
@@ -221,6 +221,39 @@ test('agent_start records the kind, refused when omitted, and a review target', 
   ).toContain('INVALID_TARGET');
   expect((await call('agent_start', { name: 'odd', task: 't', kind: 'other' })).isError).toBe(true);
   expect((await call('agent_start', { name: 'r2', task: 't', kind: 'review' })).isError).toBe(true);
+});
+
+test('agent_start gives a cold agent its model from the config, a fork none, and refuses what cannot run', async () => {
+  const lastLine = async (args: Record<string, unknown>) =>
+    (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-1);
+  expect(await lastLine({ name: 'web-docs', kind: 'research', cold: true })).toBe(
+    'Model: sonnet (default)',
+  );
+  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain('Report destination');
+  const path = globalConfigPath(carnet.env);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: 'claude/opus' } }));
+  carnet.agents.start(SESSION, { name: 'made', task: 't', kind: 'implement' });
+  carnet.agents.update(SESSION, 'made', { status: 'apply' });
+  expect(await lastLine({ name: 'made-check', kind: 'review', target: 'made' })).toBe(
+    'Model: opus (global · key)',
+  );
+  expect(await lastLine({ name: 'web-api', kind: 'research', cold: true, model: 'haiku' })).toBe(
+    'Model: haiku (session · key)',
+  );
+  const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
+  expect(fork.text).toContain("A fork keeps the main's backend and model");
+  expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();
+  writeFileSync(path, JSON.stringify({ run: { review: 'cursor/grok-4.7' } }));
+  const other = await call('agent_start', {
+    name: 'made-rv',
+    task: 't',
+    kind: 'review',
+    target: 'made',
+  });
+  expect(other.isError).toBe(true);
+  expect(other.text).toContain('BACKEND_UNAVAILABLE');
+  writeFileSync(path, '{}');
 });
 
 test('table_set sets text and status only, the turn stays with the hooks', async () => {

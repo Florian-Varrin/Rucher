@@ -72,7 +72,7 @@ test('createWorkspace writes the definition and the run directory, the file syst
   expect(JSON.parse(readFileSync(join(workspace.definition, 'workspace.json'), 'utf8'))).toEqual({
     name: 'shop',
     repos: [{ path: api, name: workspace.repos[0]?.name }],
-    backends: {},
+    hosts: {},
   });
   expect(listWorkspaces(env).map((listed) => listed.name)).toEqual(['shop']);
   expect(codeOf(() => createWorkspace('shop', { env }))).toBe('WORKSPACE_EXISTS');
@@ -108,13 +108,45 @@ test('addWorkspaceRepo and removeWorkspaceRepo keep the other fields of workspac
   const settings = { 'claude-code': { settings: { model: 'opus' } } };
   writeFileSync(
     file,
-    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), backends: settings }),
+    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), hosts: settings }),
   );
   expect(addWorkspaceRepo('shop', web, env).repos.map((repo) => repo.path)).toEqual([api, web]);
   expect(addWorkspaceRepo('shop', web, env).repos).toHaveLength(2);
   expect(removeWorkspaceRepo('shop', api, env).repos.map((repo) => repo.path)).toEqual([web]);
-  expect(loadWorkspace('shop', env).backends).toEqual(settings);
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
   expect(codeOf(() => removeWorkspaceRepo('shop', api, env))).toBe('REPO_NOT_FOUND');
+});
+
+test('an older backends key is read as hosts and moves to hosts on the next write', () => {
+  const { api, web, env } = setup();
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  const file = join(workspace.definition, 'workspace.json');
+  const settings = { 'claude-code': { settings: { model: 'opus' } } };
+  const { hosts: _hosts, ...rest } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...rest, backends: settings }));
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
+  addWorkspaceRepo('shop', web, env);
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  expect(written.hosts).toEqual(settings);
+  expect('backends' in written).toBe(false);
+  writeFileSync(file, JSON.stringify({ ...written, backends: { other: {} } }));
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
+});
+
+test('workspace.json carries config keys, validated when the workspace loads', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  const current = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...current, run: { review: 'claude/opus' } }));
+  expect(loadWorkspace('shop', env).config.get('run.kinds.review')).toEqual({
+    backend: 'claude',
+    model: 'opus',
+  });
+  writeFileSync(file, JSON.stringify({ ...current, atonomy: 'auto' }));
+  expect(codeOf(() => loadWorkspace('shop', env))).toBe('CONFIG_INVALID');
+  writeFileSync(file, JSON.stringify({ ...current, waves: { launch: 'later' } }));
+  expect(() => loadWorkspace('shop', env)).toThrow(`${file}: waves.launch`);
 });
 
 test('dropWorkspace removes the definition, and the run directory with purge', () => {

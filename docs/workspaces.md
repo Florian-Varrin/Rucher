@@ -25,7 +25,7 @@ rucher ws merge store shop           # merge store into shop, then remove store
 rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
 ```
 
-`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `backends`: per host id (`claude-code`), `settings` merged into the generated settings. Two repos of a workspace can't share a name.
+`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `hosts`: per host id (`claude-code`), `settings` merged into the generated settings (an older file's `backends` key is still read, and moves to `hosts` on the next write). It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
 
 ## Renaming a workspace
 
@@ -84,7 +84,7 @@ At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Ruc
 - creates it and its `reports/` folder;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
 - when the definition holds `AGENTS.md` instead of `CLAUDE.md`, generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
-- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `backends["claude-code"].settings` merged over them (lists joined without duplicates);
+- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `hosts["claude-code"].settings` merged over them (lists joined without duplicates);
 - touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 
 A definition holds `AGENTS.md` or `CLAUDE.md`, not both: rendering fails with `WORKSPACE_INSTRUCTIONS_CONFLICT` and names the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.

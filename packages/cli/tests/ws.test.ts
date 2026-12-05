@@ -153,6 +153,20 @@ test('ws edit --json restores an invalid workspace.json unless asked to edit aga
   expect(fixed).toBe(0);
   expect(round).toBe(2);
 
+  const settings = { 'claude-code': { settings: { model: 'opus' } } };
+  const { hosts: _hosts, ...rest } = JSON.parse(original);
+  expect(
+    await workspaceEdit(makeIo({ env }), {
+      workspace: 'shop',
+      json: true,
+      openEditor: (path) => {
+        writeFileSync(path, JSON.stringify({ ...rest, backends: settings }));
+        return 0;
+      },
+    }),
+  ).toBe(0);
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...rest, hosts: settings });
+
   const failing = makeIo({ env });
   expect(await workspaceEdit(failing, { workspace: 'shop', openEditor: () => 1 })).toBe(1);
   expect(failing.errors.join('')).toContain('exited with an error');

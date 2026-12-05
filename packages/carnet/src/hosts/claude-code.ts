@@ -85,7 +85,7 @@ export function workspaceSettings(workspace: Workspace): Record<string, unknown>
         deny: [...runDirectoryCopies(workspace).keys()].sort().map((name) => `Edit(/${name})`),
       },
     },
-    workspace.backends['claude-code']?.settings ?? {},
+    workspace.hosts['claude-code']?.settings ?? {},
   );
 }
 

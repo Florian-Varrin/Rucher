@@ -1,7 +1,6 @@
 ---
 name: review
 description: 'Rucher review agent without the conversation: reviews a diff against its task and plan, changes nothing. Launched only through /rucher:start:review.'
-model: inherit
 disallowedTools: Edit, NotebookEdit
 ---
 

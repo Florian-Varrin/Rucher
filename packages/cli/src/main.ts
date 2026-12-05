@@ -18,6 +18,7 @@ import {
   subagentStop,
   userPromptSubmit,
 } from './commands/hook.ts';
+import { configCheck, configPath, configShow } from './commands/config.ts';
 import { logOnce } from './commands/log.ts';
 import {
   notesAdd,
@@ -902,6 +903,58 @@ const wsCommand = defineCommand({
   },
 });
 
+const configCommand = defineCommand({
+  meta: {
+    name: 'config',
+    description:
+      'The run configuration: global file path, resolved values and their sources, checks',
+  },
+  default: 'show',
+  subCommands: {
+    path: defineCommand({
+      meta: { name: 'path', description: 'Print the path of the global config file' },
+      run() {
+        process.exitCode = configPath(processIo());
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved config of the workspace, and the backend and model of each kind',
+      },
+      args: {
+        ...workspaceArgument,
+        ...kindArgument,
+        sources: {
+          type: 'boolean',
+          default: false,
+          description: 'Show the level and source that set each key',
+        },
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = configShow(processIo({ color: args.color }), {
+          workspace: args.ws,
+          kind: args.kind,
+          sources: args.sources,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: 'Check the global config and every workspace config (or the one given)',
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = configCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const hookCommand = defineCommand({
   meta: {
     name: 'hook',
@@ -1021,6 +1074,7 @@ export const main = defineCommand({
     sessions: sessionsCommand,
     notes: notesCommand,
     ws: wsCommand,
+    config: configCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,
