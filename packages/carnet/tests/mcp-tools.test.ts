@@ -302,6 +302,40 @@ test('an ignored workspace config refuses cold agents only', async () => {
   }
 });
 
+test('agent_start launches plan and implement as forks unless told cold, and checks the choice', async () => {
+  await call('agent_start', { name: 'quick', task: 't', kind: 'implement' });
+  expect(carnet.agents.get(SESSION, 'quick')?.context).toBe('fork');
+  expect(
+    (await call('agent_start', { name: 'brief-less', task: 't', kind: 'implement', cold: true }))
+      .text,
+  ).toContain('MISSION_REQUIRED');
+  const cold = await call('agent_start', {
+    name: 'checkout',
+    task: 't',
+    kind: 'implement',
+    cold: true,
+    mission: 'Implement the plan',
+  });
+  expect(cold.isError).toBeFalsy();
+  expect(carnet.agents.get(SESSION, 'checkout')?.context).toBe('cold');
+  expect(
+    (await call('agent_start', { name: 'both', task: 't', kind: 'plan', cold: true, fork: true }))
+      .text,
+  ).toContain('INVALID_KIND');
+  expect(
+    (
+      await call('agent_start', {
+        name: 'forked-review',
+        task: 't',
+        kind: 'review',
+        target: 'main',
+        mission: 'Check it',
+        fork: true,
+      })
+    ).text,
+  ).toContain('INVALID_KIND');
+});
+
 test('table_set sets text and status only, the turn stays with the hooks', async () => {
   carnet.turn.start(SESSION);
   await call('table_set', { text: 'shop fix', status: 'test' });

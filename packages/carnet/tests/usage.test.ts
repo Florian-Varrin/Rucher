@@ -1,0 +1,70 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import {
+  Carnet,
+  claudeLastContext,
+  claudeTranscriptUsage,
+  eventUsage,
+  formatUsage,
+  MEMORY_DB,
+  openDatabase,
+} from '../src/index.ts';
+import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
+
+function assistant(id: string, input: number, cacheRead: number, output: number): string {
+  return JSON.stringify({
+    type: 'assistant',
+    message: {
+      id,
+      usage: {
+        input_tokens: input,
+        cache_read_input_tokens: cacheRead,
+        cache_creation_input_tokens: 0,
+        output_tokens: output,
+      },
+    },
+  });
+}
+
+function transcript(lines: string[]): string {
+  const path = join(tempDirectory(), 'agent.jsonl');
+  writeFileSync(path, `${lines.join('\n')}\n`);
+  return path;
+}
+
+test('a transcript counts each message once, with the context it started and ended at', () => {
+  const path = transcript([
+    JSON.stringify({ type: 'user', message: { content: 'go' } }),
+    assistant('m1', 10, 30_000, 200),
+    assistant('m1', 10, 30_000, 200),
+    'not json',
+    assistant('m2', 5, 31_000, 100),
+  ]);
+  expect(claudeTranscriptUsage(path)).toEqual({
+    turns: 2,
+    input: 15,
+    cacheRead: 61_000,
+    cacheCreation: 0,
+    output: 300,
+    firstContext: 30_010,
+    lastContext: 31_005,
+  });
+  expect(claudeLastContext(path)).toBe(31_005);
+  expect(claudeTranscriptUsage(join(tempDirectory(), 'none.jsonl'))).toBeUndefined();
+  expect(claudeTranscriptUsage(transcript(['{}']))).toBeUndefined();
+});
+
+test('the stop of a paired agent records its token use on the finished event', () => {
+  const root = tempDirectory();
+  const carnet = new Carnet(openDatabase(MEMORY_DB), workspaceAt(root, 'g', []));
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'cart', task: 't', kind: 'implement' });
+  carnet.agents.pairSubagent(SESSION, 'host-cart', ['cart'], 'fork');
+  carnet.agents.finish(SESSION, 'cart', { reportPath: '/r/cart.md', hasQuestions: false });
+  const usage = claudeTranscriptUsage(transcript([assistant('m1', 10, 120_000, 2000)]));
+  carnet.agents.stopSubagent(SESSION, 'host-cart', ['cart'], usage);
+  const finished = carnet.events.read(SESSION).find((event) => event.type === 'finished');
+  expect(finished && eventUsage(finished)).toEqual(usage);
+  expect(formatUsage(usage!)).toBe('120k in · 2k out · starts at 120k · 1 turns');
+});

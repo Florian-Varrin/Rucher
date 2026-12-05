@@ -110,11 +110,24 @@ export interface HookHost {
   promptTitle(payload: HostPromptPayload): string | undefined;
 }
 
+export interface TranscriptUsage {
+  turns: number;
+  input: number;
+  cacheRead: number;
+  cacheCreation: number;
+  output: number;
+  // Tokens the model read on its first and last turn: what the agent started from and ended with.
+  firstContext: number;
+  lastContext: number;
+}
+
 export interface LaunchHost {
   command(plan: LaunchPlan, passthrough?: readonly string[]): HostCommand;
   renameInstruction(name: string): string;
   transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
   readTranscript?(path: string, fromOffset: number, maxBytes: number): TranscriptSlice;
+  transcriptUsage?(path: string): TranscriptUsage | undefined;
+  lastContext?(path: string): number | undefined;
   hasConversation(session: Session, env?: NodeJS.ProcessEnv): boolean;
   // True when the host carried the parent's conversation on under childId, rather than forking it.
   continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { KIND_MODES } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import {
   CARNET_PROMPT_DIRECTORY,
@@ -43,6 +44,8 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
 
 test('every kind has a start command, and next covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
+    'agents/implement.md',
+    'agents/plan.md',
     'agents/research.md',
     'agents/review.md',
     'commands/start/implement/SKILL.md',
@@ -163,6 +166,21 @@ test('cold agents keep the contract, no fixed model, and Write only for their re
     expect(content).toContain('agent_done');
   }
   expect(existsSync(`${PLUGIN_DIRECTORY}/agents/analyze.md`)).toBe(false);
+});
+
+test('the cold plan agent stays read-only, and the cold implement agent edits from its worktree', () => {
+  const plan = files.get('agents/plan.md') ?? '';
+  expect(frontmatterOf(plan).disallowedTools).toBe('Edit, NotebookEdit');
+  expect(plan).toContain('`agent_brief`');
+  const implement = files.get('agents/implement.md') ?? '';
+  expect(frontmatterOf(implement).disallowedTools).toBeUndefined();
+  expect(frontmatterOf(implement).model).toBeUndefined();
+  expect(implement).toContain('`cd <worktree> &&`');
+  expect(implement).toContain('git reset --hard');
+});
+
+test('each kind document declares the mode Carnet launches it in by default', () => {
+  for (const doc of readKinds()) expect(doc.meta.mode).toBe(KIND_MODES[doc.kind]);
 });
 
 test('a kind document must declare its kind and its three sections', () => {

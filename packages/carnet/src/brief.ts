@@ -23,6 +23,7 @@ export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
 
 export type BriefPartType =
+  | 'workplace'
   | 'target'
   | 'reference'
   | 'deliverable'
@@ -229,6 +230,14 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
+  const workplace = [
+    agent.worktree && `worktree: ${agent.worktree}`,
+    agent.baseCommit && `base: ${agent.baseCommit}`,
+    agent.sandbox && `sandbox: ${agent.sandbox}`,
+  ].filter(Boolean);
+  if (workplace.length) {
+    parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
+  }
   if (agent.kind === 'review' && agent.target) {
     const text = targetText(ctx, agent.session, agent.target);
     parts.push(

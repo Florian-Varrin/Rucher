@@ -2,10 +2,10 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { AGENT_KINDS, KIND_REQUIRED, PROMOTE_KIND_REQUIRED } from '../agents.ts';
+import { AGENT_KINDS, KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { loadGlobalConfig } from '../config/load.ts';
 import { loadProfiles, profileLookup } from '../config/profiles.ts';
-import { resolveRun, sourceLabel } from '../config/resolve.ts';
+import { resolveConfig, resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput } from '../agent-json.ts';
@@ -39,6 +39,7 @@ import {
   USER_ACTION_STATUSES,
 } from '../status/model.ts';
 import { renderAgentLine, renderTableLine } from '../status/render.ts';
+import { formatTokens } from '../usage.ts';
 import { AGENT_STEPS, stepAgent } from '../steps.ts';
 
 export interface ToolOutput {
@@ -67,6 +68,35 @@ const agentName = z.string().min(1).describe('Short agent name, no paths');
 
 const PLUGIN_UPDATE_HINT =
   'An older rucher plugin never passes one: update the plugin and restart the session.';
+// Only a fork inherits the main's context, so its size is the reason to suggest cold.
+function mainContextLine(carnet: Carnet, sessionId: string, cold: boolean): string {
+  if (cold) return '';
+  const session = carnet.sessions.get(sessionId);
+  if (!session) return '';
+  const launch = hostById(session.host).launch;
+  const transcript = launch
+    ?.transcriptFiles(session, carnet.env)
+    .find((path) => path.endsWith('.jsonl'));
+  const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
+  if (!tokens) return '';
+  const coldAbove = coldAboveSetting(carnet);
+  const above = typeof coldAbove === 'number' && tokens > coldAbove;
+  return `\nMain context: ${formatTokens(tokens)}${above ? `, above context.coldAbove (${formatTokens(coldAbove)}): suggest --cold to the human` : ''}`;
+}
+
+// A fork must start even when a config file is broken, so the hint reads it leniently.
+function coldAboveSetting(carnet: Carnet): unknown {
+  try {
+    const workspace = carnet.workspace;
+    return resolveConfig({
+      global: loadGlobalConfig(carnet.env),
+      workspace: usableWorkspaceConfig(workspace),
+      profiles: profileLookup(loadProfiles(carnet.env, workspace)),
+    }).values.get('context.coldAbove');
+  } catch {
+    return undefined;
+  }
+}
 
 const agentStart = defineTool({
   name: 'agent_start',
@@ -92,10 +122,11 @@ const agentStart = defineTool({
       .describe(
         'Research or plan only: throwaway writable folder under the sandboxes folder, removed at close',
       ),
-    cold: z
+    cold: z.boolean().optional().describe('--cold: launch cold; the default comes from the kind'),
+    fork: z
       .boolean()
       .optional()
-      .describe('Research only: cold launch (--cold); a review is always cold'),
+      .describe('--fork: launch as a fork when the kind defaults to cold'),
     model: z.string().min(1).optional().describe('Cold agents only: --model override'),
     backend: z.enum(BACKENDS).optional().describe('Cold agents only: --backend override'),
     mission: z
@@ -113,7 +144,7 @@ const agentStart = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const workspace = carnet.workspace;
-    const cold = args.kind === 'review' || (args.kind === 'research' && args.cold === true);
+    const cold = agentMode(args.kind, { cold: args.cold, fork: args.fork }) === 'cold';
     const run = resolveRun({
       kind: args.kind,
       context: cold ? 'cold' : 'fork',
@@ -155,7 +186,7 @@ const agentStart = defineTool({
       agent.mission || agent.attachments?.length
         ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
         : '';
-    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}`;
+    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${mainContextLine(carnet, sessionId, cold)}`;
     if (!workspace) {
       return {
         text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
@@ -374,7 +405,7 @@ const agentReport = defineTool({
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    'Main only, when asked. Continue an agent as plan or implement (pass the worktree for implement), then send the fork the message line it returns.',
+    'Main only, when asked. Continue an agent as plan or implement (pass the worktree for implement): send the fork the message line it returns, or relaunch it cold.',
   schema: z.object({
     name: agentName,
     kind: z
@@ -382,12 +413,18 @@ const agentPromote = defineTool({
       .describe('plan or implement'),
     worktree: z.string().optional().describe('Worktree for implement'),
     base_commit: z.string().optional().describe('Worktree base commit'),
+    cold: z.boolean().optional().describe('--cold: relaunch cold with the kept report attached'),
+    fork: z.boolean().optional().describe('--fork: resume the fork when the kind defaults to cold'),
+    mission: z.string().optional().describe('Required when it continues cold'),
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteText(carnet, sessionId, args.name, {
       kind: args.kind,
       worktree: args.worktree,
       baseCommit: args.base_commit,
+      cold: args.cold,
+      fork: args.fork,
+      mission: args.mission,
     }),
   }),
 });

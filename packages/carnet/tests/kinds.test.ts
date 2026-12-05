@@ -319,6 +319,53 @@ test('promote turns a research straight into implement', async () => {
   });
 });
 
+test('a cold promotion relaunches the agent briefed with its kept report', async () => {
+  await call('agent_start', { name: 'sso', task: 't', kind: 'plan', base_commit: 'abc' });
+  await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
+  carnet.agents.pairSubagent(SESSION, 'host-1', ['sso'], 'fork');
+  expect(
+    (await call('agent_promote', { name: 'sso', kind: 'implement', cold: true })).text,
+  ).toContain('MISSION_REQUIRED');
+  const text = (
+    await call('agent_promote', {
+      name: 'sso',
+      kind: 'implement',
+      worktree: '/wt/sso',
+      cold: true,
+      mission: 'Implement the validated plan',
+    })
+  ).text;
+  expect(text.split('\n').at(-1)).toBe(
+    'cold: launch the rucher implement agent; it reads its mission and the kept report with agent_brief',
+  );
+  expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({
+    context: 'cold',
+    hostAgentId: null,
+    mission: 'Implement the validated plan',
+  });
+  const brief = (await call('agent_brief', { name: 'sso' })).text;
+  expect(brief).toContain(kept('sso', 'plan'));
+  expect(brief).toContain('worktree: /wt/sso');
+  expect(brief).toContain('base: abc');
+});
+
+test('a cold agent never continues as a fork', async () => {
+  await call('agent_start', {
+    name: 'why',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Find out why',
+  });
+  await call('agent_done', { name: 'why', report_path: report('why', '## For the main\n\nx') });
+  expect((await call('agent_promote', { name: 'why', kind: 'plan', fork: true })).text).toContain(
+    'INVALID_KIND',
+  );
+  expect((await call('agent_promote', { name: 'why', kind: 'plan' })).text).toContain(
+    'cold: launch the rucher plan agent',
+  );
+});
+
 test('agent_step refuses applying on a non-implement agent', async () => {
   await call('agent_start', { name: 'look', task: 't', kind: 'research' });
   expect((await call('agent_step', { name: 'look', step: 'applying' })).text).toContain(

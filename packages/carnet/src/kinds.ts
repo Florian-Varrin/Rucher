@@ -1,7 +1,9 @@
 import { copyFileSync, existsSync } from 'node:fs';
 import {
   type Agent,
+  isAgentKind,
   KIND_ACTIONS,
+  agentMode,
   type KindAction,
   mainTargetRange,
   type PromoteAgentInput,
@@ -400,7 +402,14 @@ export function promoteText(
   input: PromoteAgentInput,
 ): string {
   const current = requireAgent(carnet, session, name);
-  const agent = carnet.agents.promote(session, name, input);
+  const cold = promotionIsCold(current, input);
+  if (cold && !input.mission?.trim() && !current.mission) {
+    throw new CarnetError(
+      'MISSION_REQUIRED',
+      `${name} continues cold and will not see the conversation: pass a mission`,
+    );
+  }
+  const agent = carnet.agents.promote(session, name, { ...input, cold });
   const lines = [`${EMOJI.running} ${name} promoted to ${agent.kind}`];
   const from = current.kind;
   if ((from === 'research' || from === 'plan') && current.reportPath) {
@@ -408,6 +417,12 @@ export function promoteText(
       const kept = keptReportPath(current.reportPath, from);
       copyFileSync(current.reportPath, kept);
       lines.push(`${from === 'plan' ? 'plan' : 'research'} kept: ${kept}`);
+      if (cold) {
+        carnet.agents.attach(
+          agent.id,
+          carnet.agents.resolveAttachments(session, [{ type: 'doc', path: kept }]),
+        );
+      }
     }
   }
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
@@ -415,9 +430,26 @@ export function promoteText(
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
   lines.push(
-    `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
+    cold
+      ? `cold: launch the rucher ${agent.kind} agent; it reads its mission and the kept report with agent_brief`
+      : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
   );
   return lines.join('\n');
+}
+
+// A cold agent has no conversation to resume as a fork.
+function promotionIsCold(current: Agent, input: PromoteAgentInput): boolean {
+  if (current.context === 'cold') {
+    if (input.fork) {
+      throw new CarnetError(
+        'INVALID_KIND',
+        `${current.name} ran cold: it has no conversation to continue as a fork`,
+      );
+    }
+    return true;
+  }
+  if (!isAgentKind(input.kind)) return false;
+  return agentMode(input.kind, { cold: input.cold, fork: input.fork }) === 'cold';
 }
 
 export function findingsText(

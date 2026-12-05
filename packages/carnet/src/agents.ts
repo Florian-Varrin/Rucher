@@ -35,6 +35,32 @@ export const KIND_ACTIONS = {
 
 export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
 
+export type AgentMode = 'fork' | 'cold';
+
+// The mode a kind launches in unless the launch says otherwise; a review never sees the conversation.
+export const KIND_MODES: Readonly<Record<AgentKind, AgentMode>> = {
+  research: 'fork',
+  plan: 'fork',
+  implement: 'fork',
+  review: 'cold',
+};
+
+export function agentMode(
+  kind: AgentKind,
+  choice: { cold?: boolean | undefined; fork?: boolean | undefined } = {},
+): AgentMode {
+  if (choice.cold && choice.fork) {
+    throw new CarnetError('INVALID_KIND', 'Pass cold or fork, not both');
+  }
+  if (kind === 'review') {
+    if (choice.fork) throw new CarnetError('INVALID_KIND', 'A review always runs cold');
+    return 'cold';
+  }
+  if (choice.cold) return 'cold';
+  if (choice.fork) return 'fork';
+  return KIND_MODES[kind];
+}
+
 export function isAgentKind(value: unknown): value is AgentKind {
   return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
 }
@@ -272,7 +298,7 @@ export function moveAgentStatus(
     .run(status, note, ...statusChangeArgs(status, at), at, id);
 }
 
-export function publishPending(ctx: Ctx, id: number): void {
+export function publishPending(ctx: Ctx, id: number, payload?: Record<string, unknown>): void {
   const row = ctx.db
     .prepare('SELECT session, name, pending_status, report_path FROM agents WHERE id = ?')
     .get(id) as Pick<AgentRow, 'session' | 'name' | 'pending_status' | 'report_path'> | undefined;
@@ -289,6 +315,7 @@ export function publishPending(ctx: Ctx, id: number): void {
     agent: row.name,
     agentId: id,
     link: row.report_path ?? undefined,
+    payload,
   });
 }
 
@@ -669,6 +696,10 @@ export interface PromoteAgentInput {
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
   kindDef?: Snapshot | undefined;
+  // A cold promotion is a new launch of the same agent, briefed instead of resumed.
+  cold?: boolean | undefined;
+  fork?: boolean | undefined;
+  mission?: string | undefined;
 }
 
 export function promoteAgent(
@@ -714,6 +745,15 @@ export function promoteAgent(
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
       agent.id,
     );
+  if (input.cold) {
+    ctx.db
+      .prepare(
+        `UPDATE agents SET context = 'cold', host_agent_id = NULL, launch_requested_at = NULL,
+           mission = COALESCE(?, mission)
+         WHERE id = ?`,
+      )
+      .run(input.mission?.trim() || null, agent.id);
+  }
   logEvent(ctx, session, {
     type: 'promoted',
     agent: agent.name,

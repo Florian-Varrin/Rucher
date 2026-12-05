@@ -5,8 +5,8 @@ export const NEXT_STEPS: Record<string, Record<string, string>> = {
 
 - **Inject (Recommended):** \`agent_inject(name, echo: false)\`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes \`full: true\` without \`echo: false\`. Confirm in one line: \`<name> injected (<n> lines).\`
 - **Inject and summarize:** \`agent_inject(name)\` closes the agent and returns the whole "For the main", which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with \`agent_inject(name, section)\` only when "For the main" lacks what the summary needs; "inject all of <name> and summarize" passes \`full: true\`.
-- **Plan next:** ask what to plan, unless the human said it. \`agent_promote(name, kind: plan)\`, then \`SendMessage\` to the agent: the \`message\` line \`agent_promote\` returned and what to plan. It keeps its sandbox.
-- **Implement next,** for a fork only, since a cold agent can't edit files: see "Promoting an agent" in the workflow, with \`kind: implement\`.
+- **Plan next:** ask what to plan, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: plan\`. It keeps its sandbox.
+- **Implement next:** see "Promoting an agent" in the workflow, with \`kind: implement\`.
 - **Later:** nothing. The agent stays waiting.`,
   },
   plan: {

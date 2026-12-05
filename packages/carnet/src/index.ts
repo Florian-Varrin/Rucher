@@ -13,6 +13,9 @@ export {
   CLAUDE_BACKEND,
   KIND_REQUIRED,
   isAgentKind,
+  KIND_MODES,
+  type AgentMode,
+  agentMode,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
   SANDBOX_KINDS,
@@ -265,6 +268,7 @@ export {
   type RelocatedFolder,
   type TranscriptChunk,
   type TranscriptSlice,
+  type TranscriptUsage,
 } from './hosts/host.ts';
 export { rucherServer } from './hosts/rucher.ts';
 export {
@@ -303,6 +307,7 @@ export {
 } from './search.ts';
 export { SEARCH_TRIGGER_NAMES, SEARCH_TRIGGERS } from './db/search-schema.ts';
 export { readClaudeTranscript } from './hosts/claude-code-transcript.ts';
+export { claudeLastContext, claudeTranscriptUsage } from './hosts/claude-code-usage.ts';
 export {
   type AddNoteInput,
   type AddNoteResult,
@@ -474,3 +479,4 @@ export {
   type RunContext,
   sourceLabel,
 } from './config/resolve.ts';
+export { eventUsage, formatTokens, formatUsage } from './usage.ts';

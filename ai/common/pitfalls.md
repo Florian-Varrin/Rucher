@@ -27,6 +27,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Report sections end at the next `##` outside code fences**: a fenced example heading must not cut a section.
 - **Forks ignore a model override** and always run on the session's model; a per-launch model only applies to cold agents.
 - **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
+- **Subagents share the main's working directory**: a cold implement agent reaches its worktree by absolute paths and `cd <worktree> &&`, as a fork does; the guard checks writes against the agent's worktree, not the cwd.
 - **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
 - **A reboot clears `/tmp`**, scratchpads and any worktree there: put implement worktrees beside the repo.
 

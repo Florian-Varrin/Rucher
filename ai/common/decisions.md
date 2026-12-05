@@ -26,8 +26,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 ## Agents
 
 - **Every agent has a kind**, and `agent_start` refuses a start without one, or a worktree on any kind but implement. A model that forgot the kind used to get a silent default.
-- **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher fork, never the built-in `Plan` subagent or plan mode; the guard denies those launches.
+- **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher agent (fork, or `rucher:plan` cold), never the built-in `Plan` subagent or plan mode; the guard denies those launches.
 - **Research is a fork by default**, cold only on request, since a cold agent misses the decisions made in the conversation. **Review is always cold**, for an independent view.
+- **Plan and implement run as a fork by default, cold with `--cold`.** A fork inherits the whole main conversation, so it starts at the main's size and re-reads it every turn; a cold agent starts small from its brief. The mode is a property of the kind (`KIND_MODES`), changed per launch, with no config key. Implement is meant to default to cold once measured on real tasks (`rucher log` shows each agent's token use). An agent that ran cold continues cold when promoted: a new launch briefed with its kept report, since a resumed subagent keeps its type and tools.
 - **An agent name never holds a kind word or tag** (`agent_start` refuses it), since an agent keeps its name when promoted. Reviews are named `<target>-check`.
 - **The guard keeps only exact checks:** file-tool paths, `git commit/push/stash`, main launches. Other shell writes are the contract's job, since a regex cannot tell a writing command.
 - **Read-only kinds may write under Claude Code's per-user temp folder**, because the hook cannot see an agent's own scratchpad path.

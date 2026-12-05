@@ -2,6 +2,7 @@ import {
   CarnetError,
   claudeCode,
   claudeCodeHooks,
+  claudeTranscriptUsage,
   forkStartContext,
   GUARDED_TOOLS,
   handleSessionEnd,
@@ -126,7 +127,13 @@ export function subagentStop(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
     withCarnet(payload, io, (carnet) => {
-      carnet.agents.stopSubagent(payload.session_id, payload.agent_id, host.subagentNames(payload));
+      const transcript = payload.agent_transcript_path;
+      carnet.agents.stopSubagent(
+        payload.session_id,
+        payload.agent_id,
+        host.subagentNames(payload),
+        transcript ? claudeTranscriptUsage(transcript) : undefined,
+      );
     });
   });
 }

@@ -7,11 +7,11 @@ The main agent of a session hands work to agents: forks that see the conversatio
 | Kind        | Tag    | Role                                                    | Writes code | Runs as                     | Waits on you as            | Next action                                                                    |
 | ----------- | ------ | ------------------------------------------------------- | ----------- | --------------------------- | -------------------------- | ------------------------------------------------------------------------------ |
 | `research`  | `[rs]` | answers one question from the code, the docs or the web | no          | fork, or cold with `--cold` | 👀                         | inject: its "For the main" summary enters the main agent's context             |
-| `plan`      | `[pl]` | plans a task and asks its open questions                | no          | fork                        | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
-| `implement` | `[im]` | implements a task in its own worktree                   | yes         | fork with a worktree        | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
+| `plan`      | `[pl]` | plans a task and asks its open questions                | no          | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
+| `implement` | `[im]` | implements a task in its own worktree                   | yes         | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
 | `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no          | cold, always                | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
 
-Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork, never Claude Code's built-in `Plan` subagent or plan mode.
+Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
 ## Launch
 
@@ -20,13 +20,13 @@ You launch agents; the main agent never does on its own. In Claude Code:
 | Command                                                         | Launches                                                                                                                                                     |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `/rucher:start:research <question> [--cold] [--sandbox <name>]` | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools); `--sandbox` gives it a throwaway folder to build and run things in          |
-| `/rucher:start:plan <task> [--sandbox <name>]`                  | a plan fork, with a throwaway folder on `--sandbox`                                                                                                          |
-| `/rucher:start:implement <task>`                                | an implement fork, in a git worktree when you allow worktrees                                                                                                |
+| `/rucher:start:plan <task> [--cold] [--sandbox <name>]`         | a plan fork, or the cold `plan` agent with `--cold`; a throwaway folder on `--sandbox`                                                                       |
+| `/rucher:start:implement <task> [--cold]`                       | an implement fork, or the cold `implement` agent with `--cold`, in a git worktree when you allow worktrees                                                   |
 | `/rucher:start:review <agent \| main[:<range>]>`                | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
 
 Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, always with its kind (Carnet refuses a start without one, and a worktree on any kind but implement), then starts it with its kind's contract in its prompt.
 
-A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: it starts from a mission the main writes and what the main attaches by reference, which it reads with `agent_brief` ([briefs and references](references.md)), so its view isn't shaped by the author's reasoning. That's why a review is always cold.
+A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: it starts from a mission the main writes and what the main attaches by reference, which it reads with `agent_brief` ([briefs and references](references.md)), so its view isn't shaped by the author's reasoning. That's why a review is always cold. A fork also costs more: it starts at the size of the main conversation and reads it again on every turn, where a cold agent starts small. `rucher log` shows each agent's token use when it finishes, so the two can be compared. A cold plan or implement agent suits a task that is written down (a validated plan, findings, a spec); when you promote an agent that ran cold, it continues cold, briefed with its kept report.
 
 ## Reports and next actions
 

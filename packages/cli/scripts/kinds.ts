@@ -24,17 +24,17 @@ export interface KindDoc {
 
 const LAUNCH_ARGUMENTS: Record<KindName, string> = {
   research: '<question> [--cold [--model <model>]] [--sandbox <name>]',
-  plan: '<task>',
-  implement: '<task>',
+  plan: '<task> [--cold [--model <model>]] [--sandbox <name>]',
+  implement: '<task> [--cold [--model <model>]]',
   review: '<agent | main[:<range>]> [--model <model>]',
 };
 
 const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
   research:
     'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.',
-  plan: 'Launch a Rucher plan agent (a fork, never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
+  plan: 'Launch a Rucher plan agent (fork, or cold with --cold; never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
   implement:
-    'Launch a Rucher implement agent: a fork coding in its own worktree. Only when the human asks for one.',
+    'Launch a Rucher implement agent (fork, or cold with --cold) coding in its own worktree. Only when the human asks for one.',
   review:
     'Launch a Rucher review agent: a cold agent reviewing an implement agent or the main repo. Only when the human asks.',
 };
@@ -42,6 +42,9 @@ const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
 const COLD_DESCRIPTIONS: Partial<Record<KindName, string>> = {
   research:
     'Cold Rucher research agent: answers one question, changes nothing. Only through /rucher:start:research --cold.',
+  plan: 'Cold Rucher plan agent: plans a change from its brief, changes nothing. Only through /rucher:start:plan --cold or a cold promotion.',
+  implement:
+    'Cold Rucher implement agent: implements its brief in its worktree. Only through /rucher:start:implement --cold or a cold promotion.',
   review:
     'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.',
 };
@@ -198,18 +201,22 @@ export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
 const COLD_BRIEF =
   'You do not see the conversation. Your first call is `agent_brief` with your name: your mission, the documents to read (open them from their path when the work needs them), and what the main attached.';
 
+// Subagents share the main's working directory, so the worktree is reached by its path.
+const COLD_WORKTREE =
+  'Your brief names your worktree: start every shell command with `cd <worktree> &&` and give files by absolute path.';
+
 export function renderColdAgent(doc: KindDoc): string {
   const description = COLD_DESCRIPTIONS[doc.kind];
   if (!description) throw new Error(`${doc.kind} has no cold agent`);
-  // No model key: the model comes from the config at launch.
-  return `${frontmatter({
-    name: doc.kind,
-    description,
-    disallowedTools: 'Edit, NotebookEdit',
-  })}
+  // No model key: the model comes from the config at launch. The guard, not the tool list, keeps an
+  // implement agent's edits in its worktree.
+  const fields: Record<string, string> = { name: doc.kind, description };
+  if (doc.meta.tools !== 'full') fields.disallowedTools = 'Edit, NotebookEdit';
+  const brief = doc.meta.worktree === 'true' ? `${COLD_BRIEF} ${COLD_WORKTREE}` : COLD_BRIEF;
+  return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 
-${COLD_BRIEF}
+${brief}
 
 ${doc.contract}
 `;

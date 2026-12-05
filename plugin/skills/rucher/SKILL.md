@@ -50,11 +50,14 @@ An agent works alone, writes its report to a file, updates its status, then wait
 
 ### Promoting an agent
 
-An agent can continue under another kind: a research into plan or implement, a plan into implement once its plan is validated. The same agent keeps its name, its history and its context, and its previous report is kept beside the new one (`<name>.research.md`, `<name>.plan.md`). A sandbox stays on a promotion to plan and is removed on a promotion to implement. Only a fork goes to implement, since a cold agent can't edit files.
+An agent can continue under another kind: a research into plan or implement, a plan into implement once its plan is validated. The same agent keeps its name and its history, and its previous report is kept beside the new one (`<name>.research.md`, `<name>.plan.md`). A sandbox stays on a promotion to plan and is removed on a promotion to implement.
+
+It continues as a fork, keeping its context, or cold, as a new launch briefed with its kept report. An agent that ran cold always continues cold; a fork continues as a fork unless the human says `--cold`, or the new kind runs cold by default.
 
 1. For implement, when the human allows worktrees, create one at the base commit.
-2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given: the agent becomes that kind and ⏳ running.
-3. `SendMessage` to the fork: the `message` line `agent_promote` returned (its new contract comes from `agent_brief`), and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
+2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given, plus `cold: true` and a `mission` to continue cold: the agent becomes that kind and ⏳ running, and its result says which way it continues.
+3. Fork: `SendMessage` to the fork: the `message` line `agent_promote` returned (its new contract comes from `agent_brief`), and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
+4. Cold: launch `subagent_type: rucher:<kind>` with ``You are agent `<name>`.`` and the report path; the kept report is attached, and the brief gives the worktree.
 
 ## When an agent finishes
 

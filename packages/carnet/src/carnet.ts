@@ -30,7 +30,7 @@ import { type Brief, buildBrief } from './brief.ts';
 import { addReference, listReferences, removeReference } from './references.ts';
 import { memoryHalfLife } from './notes.ts';
 import { CarnetError } from './errors.ts';
-import type { AttachmentInput } from './agent-json.ts';
+import type { Attachment, AttachmentInput } from './agent-json.ts';
 import type { Ctx } from './context.ts';
 import { sanitizeNote } from './status/note.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
@@ -141,6 +141,7 @@ import {
   type SearchOptions,
 } from './search.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
+import type { TranscriptUsage } from './hosts/host.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
@@ -262,6 +263,8 @@ export class Carnet {
         throw error;
       }
     },
+    attach: (id: number, attachments: readonly Attachment[]) =>
+      addAttachments(this.ctx, id, attachments),
     start: (session: string, input: StartAgentInput) => {
       const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
       const spawnedFrom = (input.attachments ?? []).filter(
@@ -305,8 +308,12 @@ export class Carnet {
       unpairedAgent(this.ctx, session, names),
     pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),
     requestLaunch: (session: string, name: string) => requestLaunch(this.ctx, session, name),
-    stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>
-      stopSubagent(this.ctx, session, hostAgentId, names),
+    stopSubagent: (
+      session: string,
+      hostAgentId: string,
+      names?: string[],
+      usage?: TranscriptUsage,
+    ) => stopSubagent(this.ctx, session, hostAgentId, names, usage),
   };
 
   readonly questions = {

@@ -9,6 +9,7 @@ import {
 } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
+import type { TranscriptUsage } from './hosts/host.ts';
 
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
 export const STOPPED_NOTE = 'stopped without agent_done';
@@ -162,12 +163,14 @@ export function stopSubagent(
   session: string,
   hostAgentId: string,
   names: string[] = [],
+  usage?: TranscriptUsage,
 ): Agent | undefined {
   repairByName(ctx, session, hostAgentId, names);
   const agent = byHostAgentId(ctx, session, hostAgentId);
   if (!agent || agent.status !== 'running') return undefined;
+  const payload = usage ? { usage } : undefined;
   if (agent.pendingStatus) {
-    publishPending(ctx, agent.id);
+    publishPending(ctx, agent.id, payload);
     return byHostAgentId(ctx, session, hostAgentId);
   }
   moveAgentStatus(ctx, agent.id, 'review', STOPPED_NOTE);
@@ -176,6 +179,7 @@ export function stopSubagent(
     agent: agent.name,
     agentId: agent.id,
     note: STOPPED_NOTE,
+    payload,
   });
   return byHostAgentId(ctx, session, hostAgentId);
 }
