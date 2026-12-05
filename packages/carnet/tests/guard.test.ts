@@ -97,6 +97,9 @@ test('implement writes only in its worktree and never commits, pushes or stashes
 test('cold plugin agents are known by their type, whatever the install name', () => {
   expect(kindOfAgentType('rucher:research')).toBe('research');
   expect(kindOfAgentType('rucher-beta:review')).toBe('review');
+  expect(kindOfAgentType('rucher:plan')).toBe('plan');
+  expect(kindOfAgentType('rucher-beta:implement')).toBe('implement');
+  expect(kindOfAgentType('rucher:fork')).toBeUndefined();
   expect(kindOfAgentType('research')).toBeUndefined();
   expect(kindOfAgentType('fork')).toBeUndefined();
   expect(kindOfAgentType(undefined)).toBeUndefined();

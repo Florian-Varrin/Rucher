@@ -144,6 +144,18 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   expect(coldWrite('/repo/report.md')?.permissionDecisionReason).toContain(
     'the review contract is read-only',
   );
+  const coldPlan = decision(
+    send(preToolUse, { ...edit, agent_id: 'c2', agent_type: 'rucher:plan' }),
+  );
+  expect(coldPlan?.permissionDecisionReason).toContain('the plan contract is read-only');
+  const coldImplement = (tool_name: string, tool_input: Record<string, string>) =>
+    decision(
+      send(preToolUse, { tool_name, agent_id: 'c3', agent_type: 'rucher:implement', tool_input }),
+    );
+  expect(coldImplement('Edit', { file_path: '/repo/src/a.ts' })).toBeUndefined();
+  expect(coldImplement('Bash', { command: 'git push' })?.permissionDecisionReason).toContain(
+    'forbids git commit',
+  );
   const outside = decision(send(preToolUse, { ...edit, agent_id: 'f1', agent_type: 'fork' }));
   expect(outside?.permissionDecisionReason).toContain('its worktree /wt/hook');
   const inside = { tool_name: 'Write', tool_input: { file_path: '/wt/hook/a.ts' } };

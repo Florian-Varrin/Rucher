@@ -186,6 +186,6 @@ export function scratchRoots(env: { CLAUDE_CODE_TMPDIR?: string | undefined }): 
 
 // Cold plugin agents may run without a Carnet row; their type names the kind.
 export function kindOfAgentType(agentType: string | undefined): AgentKind | undefined {
-  const match = /^rucher[\w-]*:(research|review)$/.exec(agentType ?? '');
+  const match = /^rucher[\w-]*:(research|plan|implement|review)$/.exec(agentType ?? '');
   return match?.[1] as AgentKind | undefined;
 }
