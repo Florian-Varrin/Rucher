@@ -65,6 +65,9 @@ const session = z
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
 
+const PLUGIN_UPDATE_HINT =
+  'An older rucher plugin never passes one: update the plugin and restart the session.';
+
 const agentStart = defineTool({
   name: 'agent_start',
   description:
@@ -125,7 +128,7 @@ const agentStart = defineTool({
     if (cold && !args.mission?.trim()) {
       throw new CarnetError(
         'MISSION_REQUIRED',
-        `${args.name} runs cold and does not see the conversation: pass a mission`,
+        `${args.name} runs cold and does not see the conversation: pass a mission. ${PLUGIN_UPDATE_HINT}`,
       );
     }
     const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
@@ -453,6 +456,25 @@ const refList = defineTool({
   },
 });
 
+// Tools removed in 0.4.0 stay listed so a session running an older plugin gets a clear refusal
+// instead of an unknown-tool error.
+function removedTool(name: string) {
+  return defineTool({
+    name,
+    description: 'Removed.',
+    schema: z.looseObject({}),
+    run: () => {
+      throw new CarnetError(
+        'PLUGIN_OUTDATED',
+        `${name} was removed: this plugin is older than the rucher CLI. Update the plugin and restart the session.`,
+      );
+    },
+  });
+}
+
+const reviewContext = removedTool('review_context');
+const reviewBrief = removedTool('review_brief');
+
 const queueReorder = defineTool({
   name: 'queue_reorder',
   description:
@@ -733,6 +755,8 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentBrief,
   refList,
   queueReorder,
+  reviewContext,
+  reviewBrief,
   tableSet,
   tableClear,
   logEvent,

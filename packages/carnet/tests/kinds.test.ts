@@ -336,7 +336,16 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
   );
   expect(
     (await call('agent_start', { name: 'bare', task: 't', kind: 'review', target: 'main' })).text,
-  ).toContain('MISSION_REQUIRED');
+  ).toMatch(/MISSION_REQUIRED.*update the plugin/);
+});
+
+test('tools removed since an older plugin refuse with an update hint', async () => {
+  for (const [tool, args] of [
+    ['review_context', { target: 'main' }],
+    ['review_brief', { name: 'x', findings: [1], kind: 'implement' }],
+  ] as const) {
+    expect((await call(tool, args)).text).toMatch(/^PLUGIN_OUTDATED: .*update the plugin/i);
+  }
 });
 
 test('a review target must be a finished implement agent or main', async () => {

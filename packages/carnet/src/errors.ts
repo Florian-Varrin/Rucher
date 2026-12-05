@@ -51,6 +51,7 @@ export type CarnetErrorCode =
   | 'INVALID_REFERENCE'
   | 'REFERENCE_NOT_FOUND'
   | 'MISSION_REQUIRED'
+  | 'PLUGIN_OUTDATED'
   | 'SCHEMA_TOO_NEW'
   | 'CONFIG_INVALID'
   | 'RUN_FIXED'
