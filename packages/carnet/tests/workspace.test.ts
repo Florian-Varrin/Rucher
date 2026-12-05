@@ -18,6 +18,7 @@ import {
   rucherPaths,
   serverSocketPath,
   sessionWorkspaceName,
+  usableWorkspaceConfig,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -153,9 +154,33 @@ test('workspace.json carries config keys, validated when the workspace loads', (
     model: 'opus',
   });
   writeFileSync(file, JSON.stringify({ ...current, atonomy: 'auto' }));
-  expect(codeOf(() => loadWorkspace('shop', env))).toBe('CONFIG_INVALID');
+  const unknownKey = loadWorkspace('shop', env);
+  expect(unknownKey.config.size).toBe(0);
+  expect(unknownKey.configProblem).toContain('atonomy');
+  expect(codeOf(() => usableWorkspaceConfig(unknownKey))).toBe('CONFIG_INVALID');
   writeFileSync(file, JSON.stringify({ ...current, waves: { launch: 'later' } }));
-  expect(() => loadWorkspace('shop', env)).toThrow(`${file}: waves.launch`);
+  const invalid = loadWorkspace('shop', env);
+  expect(invalid.repos).toEqual(workspace.repos);
+  expect(invalid.configProblem).toContain(`${file}: waves.launch`);
+  expect(() => usableWorkspaceConfig(invalid)).toThrow(`${file}: waves.launch`);
+});
+
+test('an unreadable or misconfigured workspace never hides the others', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  const blog = createWorkspace('blog', { env });
+  const blogFile = join(blog.definition, 'workspace.json');
+  writeFileSync(blogFile, '{ not json');
+  const misconfigured = createWorkspace('mail', { env });
+  const mailFile = join(misconfigured.definition, 'workspace.json');
+  writeFileSync(
+    mailFile,
+    JSON.stringify({ ...JSON.parse(readFileSync(mailFile, 'utf8')), atonomy: 'auto' }),
+  );
+  expect(listWorkspaces(env).map((workspace) => workspace.name)).toEqual(['mail', 'shop']);
+  expect(resolveWorkspace({ cwd: join(shop.runDirectory, 'reports'), env }).workspace?.name).toBe(
+    'shop',
+  );
 });
 
 test('dropWorkspace removes the definition, and the run directory with purge', () => {

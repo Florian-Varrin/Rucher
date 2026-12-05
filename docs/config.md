@@ -8,7 +8,7 @@ Which backend and model each agent runs on, and the autonomy settings the Rucher
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `hosts` (`rucher ws edit --json`).
 - **Launch:** `--model` on `/rucher:start:research --cold` and `/rucher:start:review`.
 
-Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key.
+Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
 
 ## The three visible settings
 

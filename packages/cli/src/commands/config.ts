@@ -67,6 +67,9 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
       workspace: workspace?.config,
       profiles: profileLookup(loadProfiles(io.env, workspace)),
     });
+    const problems = workspace?.configProblem
+      ? [workspace.configProblem, ...resolved.problems]
+      : resolved.problems;
     const kinds = options.kind ? [options.kind] : [...AGENT_KINDS];
     const runs = kinds.map((kind) => ({ kind, ...effectiveRun(resolved, kind) }));
     if (options.json) {
@@ -77,13 +80,13 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
             values: Object.fromEntries(resolved.values),
             sources: Object.fromEntries(resolved.sources),
             run: Object.fromEntries(runs.map(({ kind, pair, key }) => [kind, { ...pair, key }])),
-            problems: resolved.problems,
+            problems,
           },
           null,
           2,
         )}\n`,
       );
-      return resolved.problems.length ? 1 : 0;
+      return problems.length ? 1 : 0;
     }
     const lines = [
       colors.bold(workspace ? `config of workspace ${workspace.name}` : 'config, no workspace'),
@@ -108,6 +111,9 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
       ),
     );
     io.stdout(`${lines.join('\n')}\n`);
+    if (workspace?.configProblem) {
+      io.stderr(`warning: workspace config ignored: ${workspace.configProblem}\n`);
+    }
     for (const problem of resolved.problems) io.stderr(`warning: ${problem}\n`);
     return 0;
   });
@@ -169,6 +175,7 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
     checked.push(`workspace ${name}`);
     if (!workspace) continue;
     workspaces.push(workspace);
+    if (workspace.configProblem) errors.push(workspace.configProblem);
     warnings.push(...unknownKinds(workspace.config, `workspace ${name}`));
     resolveFor(`workspace ${name}`, workspace);
   }

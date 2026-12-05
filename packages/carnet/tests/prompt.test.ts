@@ -8,6 +8,7 @@ import {
   CORE_RULES,
   corePromptPath,
   handleSessionStart,
+  invalidConfigNotice,
   outsideRucherContext,
   OUTSIDE_RUCHER_NOTICE,
   RULES_UPDATED_NOTICE,
@@ -117,6 +118,15 @@ test('a session never started by rucher is warned once in context and on stderr'
   expect(first.additionalContext).toBe(outsideRucherContext(carnet.requireWorkspace(), home));
   expect(first.additionalContext).toContain('Agents never commit');
   expect(first.notices).toEqual([OUTSIDE_RUCHER_NOTICE]);
+});
+
+test('an ignored workspace config is told at every start, the session still starts', () => {
+  const { carnet, home, run } = start('clear', { RUCHER_SESSION_ID: SESSION });
+  const current = rulesVersion(carnet.requireWorkspace(), home);
+  carnet.requireWorkspace().configProblem = 'workspace.json: atonomy: unknown key';
+  const launched = run('startup', { RUCHER_SESSION_ID: SESSION, RUCHER_PROMPT_VERSION: current });
+  expect(launched.session.status).toBe('running');
+  expect(launched.notices).toEqual([invalidConfigNotice('workspace.json: atonomy: unknown key')]);
 });
 
 test('a resume keeps the recorded version and tells when the rules changed since', () => {

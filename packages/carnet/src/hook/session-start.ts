@@ -72,6 +72,10 @@ function startMemory(
   return undefined;
 }
 
+export function invalidConfigNotice(problem: string): string {
+  return `rucher: workspace config ignored, cold agents refused until it is fixed (rucher config check): ${problem}`;
+}
+
 const LISTED_REFERENCES = 10;
 
 function referencesContext(carnet: Carnet, session: string): string | undefined {
@@ -130,6 +134,8 @@ export function handleSessionStart(
   ) {
     notices.push(RULES_UPDATED_NOTICE);
   }
+  const configProblem = carnet.workspace?.configProblem;
+  if (configProblem) notices.push(invalidConfigNotice(configProblem));
   const additionalContext = contextParts.length ? contextParts.join('\n\n') : undefined;
   return { session, contextParts, notices, ...(additionalContext ? { additionalContext } : {}) };
 }

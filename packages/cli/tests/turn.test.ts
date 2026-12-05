@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
@@ -35,7 +36,7 @@ function started() {
     }
   };
   send(sessionStart, { source: 'startup' });
-  return { send, turn, env, root };
+  return { send, turn, env, root, workspace };
 }
 
 test('a prompt starts the main turn and Stop ends it', () => {
@@ -164,6 +165,22 @@ test("a cold agent's report passes under /tmp and under CLAUDE_CODE_TMPDIR, the 
   expect(write(`/tmp/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
   expect(write(`${custom}/claude-${uid}/p/s/scratchpad/r.md`)).toBe('');
   expect(write('/repo/src/a.ts')).toContain('deny');
+});
+
+test('a bad workspace file never opens the fork guard', () => {
+  const { send, env, workspace } = started();
+  const file = join(workspace.definition, 'workspace.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), atonomy: 'x' }));
+  const other = createWorkspace('blog', { env });
+  writeFileSync(join(other.definition, 'workspace.json'), '{ not json');
+  const io = send(preToolUse, {
+    tool_name: 'Write',
+    agent_id: 'c1',
+    agent_type: 'rucher:research',
+    tool_input: { file_path: '/repo/src/a.ts' },
+  });
+  expect(io.output.join('')).toContain('deny');
+  expect(io.errors).toEqual([]);
 });
 
 test("a sandboxed agent's writes pass in its sandbox and are denied elsewhere", () => {

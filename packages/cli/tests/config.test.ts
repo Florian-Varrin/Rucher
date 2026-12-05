@@ -55,6 +55,21 @@ test('config show flags a pair the claude-code host cannot run', () => {
   expect(io.output.join('')).toContain('not in claude-code');
 });
 
+test('config show and check report an ignored workspace config instead of failing', () => {
+  const { env, writeWorkspace } = setup();
+  writeWorkspace({ atonomy: 'auto' });
+  const shown = makeIo({ env });
+  expect(configShow(shown, { workspace: 'shop' })).toBe(0);
+  expect(shown.output.join('')).toContain('config of workspace shop');
+  expect(shown.errors.join('')).toContain('warning: workspace config ignored:');
+  const json = makeIo({ env });
+  expect(configShow(json, { workspace: 'shop', json: true })).toBe(1);
+  expect(JSON.parse(json.output.join('')).problems[0]).toContain('atonomy');
+  const checked = makeIo({ env });
+  expect(configCheck(checked)).toBe(1);
+  expect(checked.errors.join('')).toContain('atonomy');
+});
+
 test('config check reports invalid files, unsafe autonomy and unknown kinds', () => {
   const { env, writeWorkspace, writeGlobal } = setup();
   const ok = makeIo({ env });

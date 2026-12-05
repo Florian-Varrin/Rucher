@@ -33,6 +33,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## Claude Code behaviour
 
 - **Plugin hooks run in every Claude Code session on the machine**: outside a workspace they stay silent unless `rucher` launched the session.
+- **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (it is ignored and recorded), and one unreadable `workspace.json` is skipped, never fatal to the list.
 - **The CLI and the plugin update separately**: a new CLI can run under old plugin hooks, so a state set by one hook needs its clearing hook registered too. Claude Code keeps old plugin versions under its plugin cache; `installed_plugins.json` says which one is installed.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.

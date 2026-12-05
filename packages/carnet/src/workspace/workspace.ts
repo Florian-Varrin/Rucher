@@ -27,6 +27,8 @@ export interface Workspace {
   repos: WorkspaceRepo[];
   hosts: Record<string, { settings?: Record<string, unknown> }>;
   config: Source;
+  /** Why the config keys of workspace.json were ignored; they are then empty. */
+  configProblem?: string | undefined;
 }
 
 export interface WorkspaceFile extends ConfigFile {
@@ -93,6 +95,19 @@ function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.Proc
   writeFileSync(workspaceFilePath(name, env), serializeWorkspaceFile(file));
 }
 
+// Hooks of every session load workspaces, so a bad config key must not take the workspace down.
+function tolerantConfig(
+  file: WorkspaceFile,
+  origin: string,
+): Pick<Workspace, 'config' | 'configProblem'> {
+  try {
+    return { config: workspaceConfig({ ...file }, origin) };
+  } catch (error) {
+    if (!(error instanceof CarnetError)) throw error;
+    return { config: new Map(), configProblem: error.message };
+  }
+}
+
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
   const file = readWorkspaceFile(name, env);
   return {
@@ -104,8 +119,23 @@ export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env
       return { path, name: repo.name ?? basename(path) };
     }),
     hosts: workspaceFileHosts(file),
-    config: workspaceConfig({ ...file }, workspaceFilePath(name, env)),
+    ...tolerantConfig(file, workspaceFilePath(name, env)),
   };
+}
+
+/** The workspace config where it decides something: an ignored invalid config is refused there. */
+export function usableWorkspaceConfig(workspace: Workspace | null | undefined): Source | undefined {
+  if (workspace?.configProblem) throw new CarnetError('CONFIG_INVALID', workspace.configProblem);
+  return workspace?.config;
+}
+
+// One unreadable workspace.json must not hide the other workspaces from the hooks.
+function loadableWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace | undefined {
+  try {
+    return loadWorkspace(name, env);
+  } catch {
+    return undefined;
+  }
 }
 
 export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[] {
@@ -114,7 +144,8 @@ export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[
   return readdirSync(directory)
     .filter((name) => workspaceExists(name, env))
     .sort()
-    .map((name) => loadWorkspace(name, env));
+    .map((name) => loadableWorkspace(name, env))
+    .filter((workspace): workspace is Workspace => workspace !== undefined);
 }
 
 export function workspaceHosts(workspace: Workspace): string[] {

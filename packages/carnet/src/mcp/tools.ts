@@ -28,6 +28,7 @@ import { CarnetError } from '../errors.ts';
 import { renderBrief } from './brief.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
 import { sandboxRemovedSuffix } from '../sandbox.ts';
+import { usableWorkspaceConfig } from '../workspace/workspace.ts';
 import { hostById } from '../hosts/host.ts';
 import { memoryHalfLife, type Note, NOTE_KINDS } from '../notes.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
@@ -117,7 +118,7 @@ const agentStart = defineTool({
       host: 'claude-code',
       config: {
         global: loadGlobalConfig(carnet.env),
-        workspace: workspace?.config,
+        workspace: cold ? usableWorkspaceConfig(workspace) : workspace?.config,
         profiles: profileLookup(loadProfiles(carnet.env, workspace)),
       },
     });

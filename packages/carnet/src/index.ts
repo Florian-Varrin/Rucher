@@ -113,6 +113,7 @@ export {
   isWorkspaceName,
   listWorkspaces,
   loadWorkspace,
+  usableWorkspaceConfig,
   migrateInstructions,
   removeWorkspaceRepo,
   REPO_INSTRUCTIONS_DIRECTORY,
@@ -160,7 +161,11 @@ export {
   workspaceContext,
 } from './context-files.ts';
 export { handleSessionEnd, handleStop } from './hook/session-end.ts';
-export { handleSessionStart, type SessionStartResult } from './hook/session-start.ts';
+export {
+  handleSessionStart,
+  invalidConfigNotice,
+  type SessionStartResult,
+} from './hook/session-start.ts';
 export {
   type AppendPromptFile,
   appendPromptFile,

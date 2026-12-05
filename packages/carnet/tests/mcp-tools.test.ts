@@ -276,6 +276,28 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   writeFileSync(path, '{}');
 });
 
+test('an ignored workspace config refuses cold agents only', async () => {
+  const workspace = carnet.workspace!;
+  workspace.configProblem = 'workspace.json: atonomy: unknown key';
+  try {
+    const cold = await call('agent_start', {
+      name: 'cfg-cold',
+      task: 't',
+      kind: 'research',
+      cold: true,
+      mission: 'Check it',
+    });
+    expect(cold.isError).toBe(true);
+    expect(cold.text).toContain('CONFIG_INVALID');
+    expect(cold.text).toContain('atonomy');
+    expect(carnet.agents.get(SESSION, 'cfg-cold')).toBeUndefined();
+    const fork = await call('agent_start', { name: 'cfg-fork', task: 't', kind: 'plan' });
+    expect(fork.isError).toBe(false);
+  } finally {
+    workspace.configProblem = undefined;
+  }
+});
+
 test('table_set sets text and status only, the turn stays with the hooks', async () => {
   carnet.turn.start(SESSION);
   await call('table_set', { text: 'shop fix', status: 'test' });
