@@ -13,6 +13,40 @@ The main agent of a session hands work to agents: forks that see the conversatio
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
+## Kind definitions
+
+Each kind is a markdown file whose YAML frontmatter says what it does and whose body is its contract, the prompt the agent works under. The built-in kinds come from [kinds/](kinds/):
+
+```markdown
+---
+name: security-review
+extends: review # optional: every field not set here comes from it
+abbr: sr # tag in the status pane, [sr]
+mode: cold # fork | cold: the default, changed at launch
+access: read-only # read-only | worktree, or a list whose first value is the default
+target: required # required | none (default): works on another agent or main[:<range>]
+produces: [findings] # a fixed list, { declared: [report, plan] } or { declared: all }
+supervisor: [triage] # gestures awaited, in order: read, question, plan, apply, triage
+then: [resume source, inject, none] # next steps, the first is the default
+---
+
+You review the worktree for security: injections, secrets, authorization…
+```
+
+`then` takes `inject`, `resume source`, `apply`, `promote <kind>`, `spawn <kind> [with accepted]`, `waves` and `none`. A kind with a declared deliverable may leave out `supervisor` and `then`: they follow what the agent declares. An empty body keeps the contract of the kind it extends.
+
+Kinds load in layers, each replacing a same name below it: the built-in ones, yours in `~/.config/rucher/kinds/*.md`, then the workspace's in `kinds/*.md` of its definition. `extends` inherits field by field; a list is replaced whole. A definition that fails its checks is ignored and reported, and its name falls back to the valid definition below it, so a broken override of `review` leaves the built-in review in place. The checks (`rucher kinds check`):
+
+- every field is known and valid, and `abbr`, `mode`, `access` and `produces` are set; `supervisor` and `then` too for a fixed deliverable;
+- `produces: [worktree]` needs `access: worktree` only, and a declared worktree needs `worktree` in `access`;
+- `then: apply` needs a worktree among the deliverables, `waves` a plan, `resume source` needs `target: required`;
+- each `supervisor` gesture needs its deliverable: `read` a report, `question` questions, `plan` a plan, `apply` a worktree, `triage` findings;
+- `promote` and `spawn` name a kind that exists, a kind never promotes to itself, and spawns never loop through kinds that wait for no gesture;
+- a kind never extends one whose deliverable is `{ declared: all }`;
+- a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's.
+
+When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. Agents still start only with the four built-in names, and their behaviour still follows those names; your own kinds are loaded and checked so far.
+
 ## Launch
 
 You launch agents; the main agent never does on its own. In Claude Code:

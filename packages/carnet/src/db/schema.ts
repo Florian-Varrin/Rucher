@@ -1,6 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
-import { SEARCH_BACKFILL, SEARCH_TABLES, SEARCH_TRIGGERS } from './search-schema.ts';
+import {
+  SEARCH_BACKFILL,
+  SEARCH_TABLES,
+  SEARCH_TRIGGER_NAMES,
+  SEARCH_TRIGGERS,
+} from './search-schema.ts';
+import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -12,6 +18,17 @@ const DISPOSABLE_SESSION = `workspace IS NULL
   AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
+const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+const AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox, launch_requested_at, status_since, backend, model, backend_ref,
+  kind_def, context, mission, attachments, produced, recommended_then`;
+
+const V20_KIND_DEF = `CASE kind ${Object.entries(V20_KIND_DEFS)
+  .map(([kind, definition]) => `WHEN ${sqlText(kind)} THEN ${sqlText(JSON.stringify(definition))}`)
+  .join(' ')} END`;
 
 export const migrations: readonly string[] = [
   `
@@ -610,9 +627,70 @@ CREATE UNIQUE INDEX reference_docs_session_path ON reference_docs(session, path)
   WHERE scope = 'session' AND removed_at IS NULL;
 CREATE INDEX reference_docs_session ON reference_docs(session);
 `,
+  // Every agent keeps the definition of its kind it runs under, so kind_def becomes NOT NULL.
+  `
+${SEARCH_TRIGGER_NAMES.map((name) => `DROP TRIGGER IF EXISTS ${name};`).join('\n')}
+CREATE TABLE agents_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL,
+  promoted_from TEXT,
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  status_since TEXT,
+  backend TEXT,
+  model TEXT,
+  backend_ref TEXT,
+  kind_def TEXT NOT NULL,
+  context TEXT CHECK (context IN ('fork', 'cold')),
+  mission TEXT,
+  attachments TEXT,
+  produced TEXT,
+  recommended_then TEXT
+);
+INSERT INTO agents_new (${AGENT_COLUMNS})
+SELECT ${AGENT_COLUMNS.replace('kind_def', `COALESCE(kind_def, ${V20_KIND_DEF})`)}
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE UNIQUE INDEX agents_open_name ON agents(session, name) WHERE status != 'closed';
+CREATE INDEX agents_session_status ON agents(session, status);
+CREATE INDEX agents_session_name ON agents(session, name, id);
+CREATE INDEX agents_host_agent_id ON agents(session, host_agent_id);
+${SEARCH_TRIGGERS}`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+  20: (db) => {
+    const names = Object.keys(V20_KIND_DEFS);
+    const unknown = db
+      .prepare(
+        `SELECT DISTINCT kind FROM agents WHERE kind_def IS NULL
+           AND kind NOT IN (${names.map(() => '?').join(', ')})`,
+      )
+      .all(...names) as { kind: string }[];
+    if (unknown.length === 0) return;
+    throw new Error(
+      `Every agent now keeps its kind's definition, and these kinds have no built-in one: ${unknown.map((row) => row.kind).join(', ')}. ` +
+        "Close or delete those agents with the previous rucher, or in SQL: DELETE FROM agents WHERE kind = '<kind>'",
+    );
+  },
   11: (db) => {
     const kept = db
       .prepare(

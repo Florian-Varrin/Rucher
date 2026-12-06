@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
 import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
-import { KIND_CONTRACTS } from '../src/prompt/kind-contracts.ts';
+import { builtInKind } from '../src/kind-registry.ts';
 import { NEXT_STEPS } from '../src/prompt/next-actions.ts';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
@@ -1183,7 +1183,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
       '',
       '## Contract',
       '',
-      KIND_CONTRACTS.implement,
+      builtInKind('implement')?.contract,
       '',
       '## Findings 1 of mrv',
       `file: ${destination('mrv')}`,
@@ -1326,9 +1326,9 @@ test('a fork reads its contract in its brief and at start; a cold agent has it i
     cold: true,
     mission: 'm',
   });
-  expect(carnet.brief(SESSION, 'fix').contract).toBe(KIND_CONTRACTS.implement);
+  expect(carnet.brief(SESSION, 'fix').contract).toBe(builtInKind('implement')?.contract);
   expect(carnet.brief(SESSION, 'look').contract).toBeUndefined();
   const start = forkStartContext({ name: 'fix', kind: 'implement' }) ?? '';
   expect(start).toMatch(/^You are agent `fix`, an implement agent\. Your contract:/);
-  expect(start).toContain(KIND_CONTRACTS.implement ?? 'missing');
+  expect(start).toContain(builtInKind('implement')?.contract ?? 'missing');
 });

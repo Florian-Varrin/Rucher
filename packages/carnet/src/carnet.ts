@@ -11,6 +11,7 @@ import {
   finishAgent,
   type FinishAgentInput,
   getAgent,
+  isAgentKind,
   listAgents,
   type ListAgentsOptions,
   promoteAgent,
@@ -27,6 +28,8 @@ import {
   resolveAttachments,
   addAttachments,
 } from './agents.ts';
+import type { KindDefinition } from '@rucher/protocol';
+import { type KindRegistry, loadKinds, requireKind } from './kind-registry.ts';
 import { type Brief, buildBrief } from './brief.ts';
 import { addReference, listReferences, removeReference } from './references.ts';
 import { memoryHalfLife } from './notes.ts';
@@ -169,6 +172,14 @@ export class Carnet {
     return this.ctx.now();
   }
 
+  kinds(): KindRegistry {
+    return loadKinds(this.env, this.workspace);
+  }
+
+  private kindDefinition(kind: string): KindDefinition {
+    return requireKind(this.kinds(), kind);
+  }
+
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
@@ -277,7 +288,9 @@ export class Carnet {
           input.kind ?? '',
         );
       }
-      const agent = startAgent(this.ctx, session, { ...input, sandbox });
+      const kindDef =
+        input.kindDef ?? (isAgentKind(input.kind) ? this.kindDefinition(input.kind) : undefined);
+      const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef });
       for (const findings of spawnedFrom) {
         linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
       }
@@ -295,7 +308,9 @@ export class Carnet {
     close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
     promote: (session: string, name: string, input: PromoteAgentInput) => {
-      const agent = promoteAgent(this.ctx, session, name, input);
+      const kindDef =
+        input.kindDef ?? (isAgentKind(input.kind) ? this.kindDefinition(input.kind) : undefined);
+      const agent = promoteAgent(this.ctx, session, name, { ...input, kindDef });
       return agent.kind === 'implement'
         ? this.releaseSandbox(agent)
         : { ...agent, sandboxRemoved: false };

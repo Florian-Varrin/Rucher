@@ -448,7 +448,20 @@ export {
 } from './config/profiles.ts';
 export { type Frontmatter, parseFrontmatter } from './frontmatter.ts';
 export {
+  type BuiltInKind,
+  builtInKind,
+  kindDefOf,
+  kindDirectories,
+  type KindRegistry,
+  kindRoot,
+  KINDS_DIRECTORY,
+  kindSnapshot,
+  loadKinds,
+  requireKind,
+} from './kind-registry.ts';
+export {
   type Definition,
+  definitionDirectories,
   type Layer,
   type Layered,
   type LayeredOptions,

@@ -400,6 +400,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   checkAgentName(name);
   const kind = input.kind;
   if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
   if (input.worktree && kind !== 'implement') {
     throw new CarnetError(
       'INVALID_KIND',
@@ -716,6 +717,7 @@ export function promoteAgent(
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
   if (!isAgentKind(target)) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
   const allowed = PROMOTIONS[agent.kind] ?? [];
   if (!allowed.includes(target)) {
     throw new CarnetError(

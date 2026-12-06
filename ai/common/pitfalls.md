@@ -15,6 +15,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
 - **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` again, or search stops following that table (a test checks every trigger exists at the latest version).
 - **An upsert into `search_docs` uses `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`**: REPLACE deletes without firing delete triggers, which leaves the FTS index out of sync.
+- **A migration never imports generated or living code**: its SQL must stay what it was when it shipped. Migration 20 embeds the built-in kinds as frozen literals (`db/v20-kind-defs.ts`), not `prompt/kinds.ts`.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
 - **Reads write:** `getAgent`/`listAgents` publish overdue agents and MCP calls touch the session, so a read-only client would trigger writes.
@@ -61,7 +62,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The pane colours lines after truncation**: dimming a token must check it survived the cut.
 - **Node warns on stderr when `NO_COLOR` and `FORCE_COLOR` are both set**: binary tests cannot assert exact stderr.
 - **Use `pnpm exec vp check --fix`**, not `npx vp`, which does not pick the workspace's Vite+.
-- **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails.
+- **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails. Generated TypeScript is laid out the formatter's way too (`renderBuiltInKinds`).
+- **`packages/cli/scripts/` run while the packages build** (`pnpm run build`), before any `dist/` exists: they import other packages' sources by relative path, never `@rucher/carnet` or `@rucher/protocol`.
+- **Lint flags a `then` key** (`unicorn/no-thenable`): the rule is off, since `then` is a field of kind definitions.
 
 ## Git and releases
 

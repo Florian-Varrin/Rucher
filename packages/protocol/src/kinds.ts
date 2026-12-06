@@ -1,0 +1,166 @@
+import * as z from 'zod/v4';
+import { type Gesture, GestureSchema } from './autonomy.ts';
+import { RunPairSchema } from './run.ts';
+
+export const DEFINITION_LAYERS = ['built-in', 'user', 'workspace'] as const;
+export const DefinitionLayerSchema = z.enum(DEFINITION_LAYERS);
+export type DefinitionLayer = z.infer<typeof DefinitionLayerSchema>;
+
+export const DEFINITION_NAME = /^[a-z0-9][a-z0-9-]*$/;
+const definitionName = z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes');
+
+export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'worktree'] as const;
+export const DeliverableSchema = z.enum(DELIVERABLES);
+export type Deliverable = z.infer<typeof DeliverableSchema>;
+
+export const ACCESSES = ['read-only', 'worktree'] as const;
+export const AccessSchema = z.enum(ACCESSES);
+export type KindAccess = z.infer<typeof AccessSchema>;
+
+export const AGENT_MODES = ['fork', 'cold'] as const;
+export const AgentModeSchema = z.enum(AGENT_MODES);
+export type AgentMode = z.infer<typeof AgentModeSchema>;
+
+export const KIND_TARGETS = ['required', 'none'] as const;
+export const KindTargetSchema = z.enum(KIND_TARGETS);
+
+// The gestures a kind waits for; the other autonomy gestures belong to the session.
+export const SUPERVISOR_GESTURES = [
+  'read',
+  'question',
+  'plan',
+  'apply',
+  'triage',
+] as const satisfies readonly Gesture[];
+export const SupervisorGestureSchema = GestureSchema.extract(SUPERVISOR_GESTURES);
+export type SupervisorGesture = z.infer<typeof SupervisorGestureSchema>;
+
+// The deliverable each gesture needs.
+export const GESTURE_DELIVERABLE: Readonly<Record<SupervisorGesture, Deliverable>> = {
+  read: 'report',
+  question: 'questions',
+  plan: 'plan',
+  apply: 'worktree',
+  triage: 'findings',
+};
+
+export const THEN_PRIMITIVES = [
+  'inject',
+  'resume source',
+  'apply',
+  'promote',
+  'spawn',
+  'waves',
+  'none',
+] as const;
+export type ThenPrimitive = (typeof THEN_PRIMITIVES)[number];
+
+export interface ThenStep {
+  primitive: ThenPrimitive;
+  kind?: string;
+  withAccepted?: boolean;
+}
+
+const THEN = /^(promote|spawn) ([a-z0-9][a-z0-9-]*)( with accepted)?$/;
+
+/** `promote <kind>`, `spawn <kind> [with accepted]` or a bare primitive; undefined otherwise. */
+export function parseThen(text: string): ThenStep | undefined {
+  const match = THEN.exec(text);
+  if (match) {
+    const primitive = match[1] as 'promote' | 'spawn';
+    if (primitive === 'promote' && match[3]) return undefined;
+    return { primitive, kind: match[2]!, ...(match[3] ? { withAccepted: true } : {}) };
+  }
+  const bare = THEN_PRIMITIVES.find(
+    (primitive) => primitive === text && primitive !== 'promote' && primitive !== 'spawn',
+  );
+  return bare ? { primitive: bare } : undefined;
+}
+
+export const ThenSchema = z.string().refine((text) => parseThen(text) !== undefined, {
+  message:
+    'one of inject, resume source, apply, promote <kind>, spawn <kind> [with accepted], waves, none',
+});
+
+function unique<T>(values: readonly T[]): boolean {
+  return new Set(values).size === values.length;
+}
+const noRepeat = { message: 'a value is repeated' };
+
+export const ProducesSchema = z.union([
+  z.array(DeliverableSchema).min(1).refine(unique, noRepeat),
+  z
+    .object({
+      declared: z.union([
+        z.literal('all'),
+        z.array(DeliverableSchema).min(1).refine(unique, noRepeat),
+      ]),
+    })
+    .strict(),
+]);
+export type Produces = z.infer<typeof ProducesSchema>;
+
+/** A kind file's frontmatter without name and extends: every field may come from its base. */
+export const KindFieldsSchema = z
+  .object({
+    abbr: z
+      .string()
+      .regex(/^[a-z][a-z0-9]{1,3}$/, '2 to 4 lowercase letters or digits')
+      .optional(),
+    mode: AgentModeSchema.optional(),
+    access: z
+      .union([AccessSchema, z.array(AccessSchema).min(1).refine(unique, noRepeat)])
+      .optional(),
+    target: KindTargetSchema.optional(),
+    produces: ProducesSchema.optional(),
+    supervisor: z.array(SupervisorGestureSchema).refine(unique, noRepeat).optional(),
+    then: z.array(ThenSchema).min(1).refine(unique, noRepeat).optional(),
+  })
+  .strict();
+export type KindFields = z.infer<typeof KindFieldsSchema>;
+
+/** A resolved kind, as snapshotted on an agent. `supervisor` and `then` are absent when they follow a declared deliverable. */
+export const KindDefinitionSchema = z.object({
+  name: definitionName,
+  layer: DefinitionLayerSchema,
+  root: definitionName.optional(),
+  abbr: z.string().min(1),
+  mode: AgentModeSchema,
+  access: z.array(AccessSchema).min(1),
+  target: KindTargetSchema,
+  produces: ProducesSchema,
+  supervisor: z.array(SupervisorGestureSchema).optional(),
+  then: z.array(ThenSchema).optional(),
+  contract: z.string(),
+});
+export type KindDefinition = z.infer<typeof KindDefinitionSchema>;
+
+export const WORKFLOW_VIAS = ['promote', 'spawn'] as const;
+
+export const WorkflowStepSchema = z
+  .object({
+    kind: definitionName,
+    via: z.enum(WORKFLOW_VIAS).optional(),
+    then: ThenSchema.optional(),
+    run: RunPairSchema.optional(),
+    loop: z
+      .object({ back: ThenSchema, rounds: z.number().int().positive().optional() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
+
+/** A workflow file's frontmatter without name and extends. */
+export const WorkflowFieldsSchema = z
+  .object({ steps: z.array(WorkflowStepSchema).min(1).optional() })
+  .strict();
+export type WorkflowFields = z.infer<typeof WorkflowFieldsSchema>;
+
+export const WorkflowDefinitionSchema = z.object({
+  name: definitionName,
+  layer: DefinitionLayerSchema,
+  steps: z.array(WorkflowStepSchema).min(1),
+  notes: z.string(),
+});
+export type WorkflowDefinition = z.infer<typeof WorkflowDefinitionSchema>;

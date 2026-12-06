@@ -15,7 +15,7 @@ import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } fr
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
 import { extractSection, keptReportPath, readReport } from './report.ts';
-import { KIND_CONTRACTS } from './prompt/kind-contracts.ts';
+import { builtInKind } from './kind-registry.ts';
 import { getSession } from './sessions.ts';
 import { kindTag } from './status/model.ts';
 
@@ -274,7 +274,7 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
     task: agent.task,
     mission: agent.mission,
     // A cold agent's definition already holds its contract; a fork gets it here, for its current kind.
-    contract: agent.context === 'cold' ? undefined : KIND_CONTRACTS[agent.kind],
+    contract: agent.context === 'cold' ? undefined : builtInKind(agent.kind)?.contract,
     parts,
   };
 }

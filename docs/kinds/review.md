@@ -1,9 +1,12 @@
 ---
-kind: review
+name: review
+abbr: rv
 mode: cold
-worktree: false
-tools: read-only
-final_action: triage
+access: read-only
+target: required
+produces: [findings]
+supervisor: [triage]
+then: [resume source, inject, spawn implement, spawn plan, spawn research, none]
 ---
 
 # review

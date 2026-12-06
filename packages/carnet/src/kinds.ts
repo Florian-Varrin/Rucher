@@ -13,7 +13,7 @@ import {
 import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
-import { KIND_CONTRACTS } from './prompt/kind-contracts.ts';
+import { builtInKind } from './kind-registry.ts';
 import { NEXT_STEPS } from './prompt/next-actions.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
@@ -45,7 +45,7 @@ const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${k
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
 export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | undefined {
-  const contract = KIND_CONTRACTS[agent.kind];
+  const contract = builtInKind(agent.kind)?.contract;
   if (!contract) return undefined;
   return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
 }

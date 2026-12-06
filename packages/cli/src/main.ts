@@ -22,6 +22,7 @@ import {
 } from './commands/hook.ts';
 import { configCheck, configPath, configShow } from './commands/config.ts';
 import { findOnce } from './commands/find.ts';
+import { kindsCheck, kindsList, kindsShow } from './commands/kinds.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
 import {
@@ -1097,6 +1098,59 @@ const configCommand = defineCommand({
   },
 });
 
+const kindsCommand = defineCommand({
+  meta: {
+    name: 'kinds',
+    description: "Agent kinds: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Kinds of the workspace, with their layer and tag' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = kindsList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description:
+          'Resolved fields of a kind, the definition that set each one, and its contract',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Kind name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = kindsShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your kinds and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = kindsCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const profilesCommand = defineCommand({
   meta: {
     name: 'profiles',
@@ -1327,6 +1381,7 @@ export const main = defineCommand({
     ws: wsCommand,
     config: configCommand,
     profiles: profilesCommand,
+    kinds: kindsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,

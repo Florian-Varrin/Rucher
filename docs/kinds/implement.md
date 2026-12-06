@@ -1,9 +1,11 @@
 ---
-kind: implement
+name: implement
+abbr: im
 mode: fork
-worktree: true
-tools: full
-final_action: apply
+access: worktree
+produces: [worktree]
+supervisor: [apply]
+then: [apply, spawn review]
 ---
 
 # implement

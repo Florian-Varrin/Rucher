@@ -1,9 +1,11 @@
 ---
-kind: plan
+name: plan
+abbr: pl
 mode: fork
-worktree: false
-tools: read-only
-final_action: validate
+access: read-only
+produces: [questions, plan]
+supervisor: [question, plan]
+then: [waves, promote implement]
 ---
 
 # plan

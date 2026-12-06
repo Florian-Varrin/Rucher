@@ -1,7 +1,5 @@
-import { join } from 'node:path';
 import { CarnetError } from '../errors.ts';
-import { type Layered, loadLayered } from '../layers.ts';
-import { rucherPaths } from '../paths.ts';
+import { definitionDirectories, type Layered, loadLayered } from '../layers.ts';
 import type { Workspace } from '../workspace/workspace.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
 import { branchProblems, overlay, type ProfileLookup } from './resolve.ts';
@@ -47,12 +45,7 @@ export function profileDirectories(
   env: NodeJS.ProcessEnv = process.env,
   workspace?: Pick<Workspace, 'definition'> | null,
 ): { layer: 'user' | 'workspace'; path: string }[] {
-  return [
-    { layer: 'user', path: join(rucherPaths(env).config, PROFILES_DIRECTORY) },
-    ...(workspace
-      ? [{ layer: 'workspace' as const, path: join(workspace.definition, PROFILES_DIRECTORY) }]
-      : []),
-  ];
+  return definitionDirectories(PROFILES_DIRECTORY, env, workspace);
 }
 
 export function loadProfiles(

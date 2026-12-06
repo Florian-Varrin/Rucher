@@ -68,7 +68,7 @@ test('a new agent records its backend, context, mission and attachments', () => 
       { type: 'ref', id: 4 },
       { type: 'notes', query: 'login' },
     ],
-    kindDef: null,
+    kindDef: { name: 'review', layer: 'built-in', mode: 'cold', target: 'required' },
     produced: null,
     recommendedThen: null,
   });
@@ -97,11 +97,11 @@ test('finish stores what the agent produced and recommends; promotion moves them
     reportPath: '/r.md',
     hasQuestions: false,
     produced: ['report'],
-    recommendedThen: { option: 'promote plan', reason: 'needs choices' },
+    recommendedThen: { then: 'promote plan', reason: 'needs choices' },
   });
   expect(finished).toMatchObject({
     produced: ['report'],
-    recommendedThen: { option: 'promote plan', reason: 'needs choices' },
+    recommendedThen: { then: 'promote plan', reason: 'needs choices' },
   });
   expect(
     codeOf(() =>
@@ -128,7 +128,7 @@ test('finish stores what the agent produced and recommends; promotion moves them
     to: 'plan',
     kind_def: { name: 'research', produces: ['report'] },
     produced: ['report'],
-    recommended_then: { option: 'promote plan', reason: 'needs choices' },
+    recommended_then: { then: 'promote plan', reason: 'needs choices' },
   });
   expect(carnet.agents.kindHistory(promoted.id).map((step) => [step.kind, step.kindDef])).toEqual([
     ['research', { name: 'research', produces: ['report'] }],

@@ -26,6 +26,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 ## Agents
 
+- **A kind never extends `free`** (or any kind whose deliverable is `{ declared: all }`; `rucher kinds check` refuses it). Free is the general case of the engine, not a base: it has nothing to inherit, its defaults are the most permissive and unsafe to inherit, and a kind extending it would have no built-in root whose cold agent runs it.
+- **An invalid kind replacing a name gives way to the valid definition below it**, with the problem reported, so a broken override never removes a built-in. Profiles keep dropping the name.
+- **`agents.kind_def` is never null**: migration 20 gave older agents the built-in definition of their kind as frozen in that migration, never the generated one, and code reads the snapshot with no fallback to the registry.
 - **Every agent has a kind**, and `agent_start` refuses a start without one, or a worktree on any kind but implement. A model that forgot the kind used to get a silent default.
 - **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher agent (fork, or `rucher:plan` cold), never the built-in `Plan` subagent or plan mode; the guard denies those launches.
 - **Research is a fork by default**, cold only on request, since a cold agent misses the decisions made in the conversation. **Review is always cold**, for an independent view.

@@ -1,6 +1,9 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Sources, not the packages: this script runs while the workspace packages build.
+import { parseFrontmatter } from '../../carnet/src/frontmatter.ts';
+import { type KindFields, KindFieldsSchema } from '../../protocol/src/kinds.ts';
 import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -13,7 +16,7 @@ export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
   kind: KindName;
-  meta: Record<string, string>;
+  fields: KindFields;
   intro: string;
   launch: string;
   contract: string;
@@ -54,17 +57,6 @@ const article = (kind: KindName) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a $
 const GENERATED = (source: string) =>
   `<!-- Generated from ${source} by pnpm run build. Do not edit. -->`;
 
-function parseFrontmatter(text: string): { meta: Record<string, string>; body: string } {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  if (!match?.[1]) throw new Error('kind document has no frontmatter');
-  const meta: Record<string, string> = {};
-  for (const line of match[1].split('\n')) {
-    const [key, ...rest] = line.split(':');
-    if (key && rest.length) meta[key.trim()] = rest.join(':').trim();
-  }
-  return { meta, body: text.slice(match[0].length) };
-}
-
 function sections(body: string): Map<string, string> {
   const result = new Map<string, string>();
   for (const part of body.split(/^## /m).slice(1)) {
@@ -76,7 +68,13 @@ function sections(body: string): Map<string, string> {
 
 export function parseKind(kind: KindName, text: string): KindDoc {
   const { meta, body } = parseFrontmatter(text);
-  if (meta.kind !== kind) throw new Error(`docs/kinds/${kind}.md declares kind ${meta.kind}`);
+  const { name, ...rest } = meta;
+  if (name !== kind) throw new Error(`docs/kinds/${kind}.md declares name ${String(name)}`);
+  const parsed = KindFieldsSchema.safeParse(rest);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`docs/kinds/${kind}.md: ${issues.join('; ')}`);
+  }
   const parts = sections(body);
   const actionTitle = [...parts.keys()].find((title) => title.startsWith('Next action: '));
   const launch = parts.get('Launch');
@@ -90,7 +88,7 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     .trim();
   return {
     kind,
-    meta,
+    fields: parsed.data,
     intro,
     launch,
     contract,
@@ -180,19 +178,49 @@ export function renderNextSteps(docs: KindDoc[]): string {
   return `${GENERATED_TS('docs/kinds/*.md')}\nexport const NEXT_STEPS: Record<string, Record<string, string>> = {\n${kinds.join('\n')}\n};\n`;
 }
 
-export function renderKindContracts(docs: KindDoc[]): string {
-  const kinds = docs.map((doc) => `  ${doc.kind}: ${templateLiteral(doc.contract)},`);
-  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const KIND_CONTRACTS: Record<string, string> = {\n${kinds.join('\n')}\n};\n`;
+const PRINT_WIDTH = 100;
+
+// Laid out as the formatter would, so vp check --fix leaves the generated file unchanged.
+function fieldLine(key: string, value: unknown, indent: string): string {
+  if (!Array.isArray(value)) return `${indent}${key}: ${literal(value)},`;
+  const inline = `${indent}${key}: [${value.map(literal).join(', ')}],`;
+  if (inline.length <= PRINT_WIDTH) return inline;
+  return `${indent}${key}: [\n${value.map((item) => `${indent}  ${literal(item)},`).join('\n')}\n${indent}],`;
+}
+
+function literal(value: unknown): string {
+  if (typeof value === 'string') return `'${value.replace(/[\\']/g, '\\$&')}'`;
+  if (Array.isArray(value)) return `[${value.map(literal).join(', ')}]`;
+  if (value && typeof value === 'object') {
+    return `{ ${Object.entries(value)
+      .map(([key, item]) => `${key}: ${literal(item)}`)
+      .join(', ')} }`;
+  }
+  return String(value);
+}
+
+export function renderBuiltInKinds(docs: KindDoc[]): string {
+  const kinds = docs.map((doc) => {
+    const fields = Object.entries(doc.fields).map(([key, value]) =>
+      fieldLine(key, value, '      '),
+    );
+    return `  {\n    name: '${doc.kind}',\n    fields: {\n${fields.join('\n')}\n    },\n    contract: ${templateLiteral(doc.contract)},\n  },`;
+  });
+  return `${GENERATED_TS('docs/kinds/*.md')}\nimport type { BuiltInKind } from '../kind-registry.ts';\n\nexport const BUILT_IN_KINDS: readonly BuiltInKind[] = [\n${kinds.join('\n')}\n];\n`;
 }
 
 export function carnetPromptFiles(docs: KindDoc[]): Map<string, string> {
   return new Map([
     ['next-actions.ts', renderNextSteps(docs)],
-    ['kind-contracts.ts', renderKindContracts(docs)],
+    ['kinds.ts', renderBuiltInKinds(docs)],
   ]);
 }
 
+// Files no longer generated, removed so a stale copy never compiles beside its replacement.
+const RETIRED_PROMPTS = ['kind-contracts.ts'];
+
 export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
+  for (const file of RETIRED_PROMPTS) rmSync(`${directory}/${file}`, { force: true });
   for (const [file, content] of carnetPromptFiles(readKinds())) {
     writeFileSync(`${directory}/${file}`, content);
   }
@@ -211,8 +239,9 @@ export function renderColdAgent(doc: KindDoc): string {
   // No model key: the model comes from the config at launch. The guard, not the tool list, keeps an
   // implement agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };
-  if (doc.meta.tools !== 'full') fields.disallowedTools = 'Edit, NotebookEdit';
-  const brief = doc.meta.worktree === 'true' ? `${COLD_BRIEF} ${COLD_WORKTREE}` : COLD_BRIEF;
+  const access = [doc.fields.access ?? []].flat();
+  if (!access.includes('worktree')) fields.disallowedTools = 'Edit, NotebookEdit';
+  const brief = access.includes('worktree') ? `${COLD_BRIEF} ${COLD_WORKTREE}` : COLD_BRIEF;
   return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 

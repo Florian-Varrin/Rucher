@@ -19,6 +19,7 @@ import {
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
+import { kindProblems } from './kinds.ts';
 import { profileProblems } from './profiles.ts';
 
 export interface ConfigShowOptions {
@@ -180,7 +181,8 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
     resolveFor(`workspace ${name}`, workspace);
   }
   errors.push(...profileProblems(io.env, workspaces));
-  checked.push('profiles');
+  errors.push(...kindProblems(io.env, workspaces));
+  checked.push('profiles', 'kinds');
   for (const warning of warnings) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;

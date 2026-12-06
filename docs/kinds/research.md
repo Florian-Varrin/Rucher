@@ -1,9 +1,11 @@
 ---
-kind: research
+name: research
+abbr: rs
 mode: fork
-worktree: false
-tools: read-only
-final_action: inject
+access: read-only
+produces: [report]
+supervisor: [read]
+then: [inject, promote plan, promote implement]
 ---
 
 # research

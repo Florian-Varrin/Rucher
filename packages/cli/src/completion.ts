@@ -5,6 +5,7 @@ import tab from '@bomb.sh/tab/citty';
 import {
   workspaceRepoNames,
   listWorkspaces,
+  loadKinds,
   loadProfiles,
   NOTE_KINDS,
   AGENT_KINDS,
@@ -117,6 +118,15 @@ export function suggestProfiles(context: CompletionContext, complete: Complete):
   });
 }
 
+export function suggestKinds(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const definition of loadKinds(context.env, workspace).top.values()) {
+      complete(definition.name, definition.layer);
+    }
+  });
+}
+
 export function suggestAgentKinds(complete: Complete): void {
   for (const kind of AGENT_KINDS) complete(kind, '');
 }
@@ -182,6 +192,7 @@ const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
+const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
@@ -249,6 +260,13 @@ export const completionConfig = {
       subCommands: {
         list: { options: workspace },
         show: { args: { name: profiles }, options: workspace },
+        check: { options: workspace },
+      },
+    },
+    kinds: {
+      subCommands: {
+        list: { options: workspace },
+        show: { args: { name: kinds }, options: workspace },
         check: { options: workspace },
       },
     },

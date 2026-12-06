@@ -180,12 +180,15 @@ test('the cold plan agent stays read-only, and the cold implement agent edits fr
 });
 
 test('each kind document declares the mode Carnet launches it in by default', () => {
-  for (const doc of readKinds()) expect(doc.meta.mode).toBe(KIND_MODES[doc.kind]);
+  for (const doc of readKinds()) expect(doc.fields.mode).toBe(KIND_MODES[doc.kind]);
 });
 
-test('a kind document must declare its kind and its three sections', () => {
-  expect(() => parseKind('research', '---\nkind: analyze\n---\n')).toThrow(/declares kind/);
-  expect(() => parseKind('research', '---\nkind: research\n---\n## Launch\n\nx\n')).toThrow(
+test('a kind document must declare its name, valid fields and its three sections', () => {
+  expect(() => parseKind('research', '---\nname: analyze\n---\n')).toThrow(/declares name analyze/);
+  expect(() => parseKind('research', '---\nname: research\nmode: sideways\n---\n')).toThrow(
+    /docs\/kinds\/research.md: mode/,
+  );
+  expect(() => parseKind('research', '---\nname: research\n---\n## Launch\n\nx\n')).toThrow(
     /needs Launch, Contract and Next action/,
   );
 });
