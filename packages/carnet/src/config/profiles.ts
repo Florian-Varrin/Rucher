@@ -1,8 +1,9 @@
 import { CarnetError } from '../errors.ts';
 import { definitionDirectories, type Layered, loadLayered } from '../layers.ts';
-import type { Workspace } from '../workspace/workspace.ts';
+import { usableWorkspaceConfig, type Workspace } from '../workspace/workspace.ts';
+import { loadGlobalConfig } from './load.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
-import { branchProblems, overlay, type ProfileLookup } from './resolve.ts';
+import { branchProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
 import { parseConfig, type Source } from './schema.ts';
 
 export const PROFILES_DIRECTORY = 'profiles';
@@ -87,4 +88,21 @@ export function profileSource(
   env: NodeJS.ProcessEnv = process.env,
 ): Source {
   return profileLookup(loadProfiles(env, workspace))(name);
+}
+
+/** One resolved setting from defaults, global and workspace config; undefined when a file is broken. */
+export function lenientSetting(
+  env: NodeJS.ProcessEnv,
+  workspace: Workspace | null,
+  key: string,
+): unknown {
+  try {
+    return resolveConfig({
+      global: loadGlobalConfig(env),
+      workspace: usableWorkspaceConfig(workspace),
+      profiles: profileLookup(loadProfiles(env, workspace)),
+    }).values.get(key);
+  } catch {
+    return undefined;
+  }
 }

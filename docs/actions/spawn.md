@@ -9,3 +9,7 @@ A new agent of another kind starts from this one. The spawning agent keeps waiti
 <!-- next:route -->
 
 - **{{Kind}} agent:** a new {{kind}} agent takes the finding;
+
+<!-- next:workflow -->
+
+- **Spawn {{kind}}:** the workflow's next step: `agent_start` with `workflow_run: {{run}}`, a name and a task{{worktree}}, plus a `mission` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its `Launch:` line says.

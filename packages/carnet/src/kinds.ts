@@ -15,7 +15,8 @@ import {
   statusAfterAnswers,
   statusWhenDone,
 } from './end-steps.ts';
-import { applicableRoutes, nextSteps, thenContext } from './next-steps.ts';
+import { applicableRoutes, nextSteps, runAfterClose, thenContext } from './next-steps.ts';
+import { runLabel, runStepOf } from './workflow-steps.ts';
 import {
   type DecisionInput,
   type FindingInput,
@@ -43,6 +44,8 @@ import {
 import { type Session, shortId } from './sessions.ts';
 import { EMOJI } from './status/model.ts';
 import { renderReportHeader } from './status/render.ts';
+import { resolveRun } from './config/resolve.ts';
+import type { Backend } from './config/schema.ts';
 
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
@@ -340,6 +343,8 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
   }
   const section = (...names: string[]) => extractSection(report, names);
   const lines = [renderReportHeader(carnet.status.agent(agent))];
+  const step = runStepOf(carnet, agent);
+  if (step) lines.push(runLabel(step));
   const handed = deliverablesOf(agent);
   if (handed.includes('report')) {
     lines.push(
@@ -433,8 +438,35 @@ export function promoteText(
       `${name} continues cold and will not see the conversation: pass a mission`,
     );
   }
-  const agent = carnet.agents.promote(session, name, { ...input, kindDef, cold });
+  const step = runStepOf(carnet, current);
+  const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
+  const nextStep = onPath ? step!.run.workflow.steps[step!.index + 1] : undefined;
+  if (nextStep?.run && input.kind) {
+    resolveRun({
+      kind: input.kind,
+      context: 'promote',
+      override: nextStep.run,
+      parent: {
+        backend: (current.backend ?? undefined) as Backend | undefined,
+        model: current.model ?? undefined,
+      },
+      host: carnet.sessions.require(session).host,
+    });
+  }
+  const stepIndex = onPath ? step!.index + 1 : undefined;
+  const agent = carnet.agents.promote(session, name, { ...input, kindDef, cold, stepIndex });
   const lines = [`${EMOJI.running} ${name} promoted to ${agent.kind}`];
+  if (step?.current) {
+    const run =
+      stepIndex === undefined
+        ? carnet.runs.setStatus(step.run.id, 'left')
+        : carnet.runs.move(step.run.id, stepIndex, agent.id);
+    lines.push(
+      stepIndex === undefined
+        ? `workflow ${run.name} (run ${run.id}) left: ${input.kind} is off its path`
+        : `workflow ${run.name} (run ${run.id}): step ${stepIndex + 1}/${run.workflow.steps.length} ${agent.kind}`,
+    );
+  }
   const from = current.kind;
   if (current.reportPath) {
     if (existsSync(current.reportPath)) {
@@ -499,9 +531,14 @@ export function findingsText(
   const later = deferred > 0 ? ` (${deferred} deferred)` : '';
   const header = `${name}: ${toDecide.length} to decide${later}, ${toRoute.length} to route of ${all.length}${target}`;
   const routes = applicableRoutes(carnet, session, agent);
+  // A workflow keeps its own route; the reviewer's other one only shows.
+  const inRun = runStepOf(carnet, agent)?.current === true;
   const line = (finding: Finding) => {
+    const route = recommendedRoute(routes, inRun ? undefined : finding.route) ?? 'none';
+    const signal =
+      inRun && finding.route && finding.route !== route ? ` (reviewer: ${finding.route})` : '';
     const after = isOpen(finding)
-      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${recommendedRoute(routes, finding.route) ?? 'none'}`
+      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${route}${signal}`
       : ` → ${decisionLabel(finding)}`;
     return `${formatFinding(finding)}${after}`;
   };
@@ -569,7 +606,18 @@ export function decideText(
   const sent = carnet.findings.deliverSent(session, name);
   const deferred = findings.filter((finding) => finding.decision === 'deferred').length;
   const lines: string[] = [];
-  if (deferred > 0) {
+  const step = runStepOf(carnet, agent);
+  // A loop round keeps the reviewer to resume once the target has fixed what it was sent.
+  const sendsBack =
+    step?.current && step.loop && step.loop.used < step.loop.rounds && sent.length > 0;
+  if (sendsBack && step?.loop && agent.status !== 'closed') {
+    const round = step.loop.used + 1;
+    carnet.runs.setStatus(step.run.id, 'looping', round);
+    carnet.agents.update(session, name, { status: agent.status, blockedOn: agent.target });
+    lines.push(
+      `${name}: round ${round} of ${step.loop.rounds} sent back, stays open until ${agent.target} finishes`,
+    );
+  } else if (deferred > 0) {
     lines.push(`${name}: ${deferred} deferred, stays open`);
   } else if (agent.status === 'closed') {
     lines.push(`${name}: corrected, already closed`);
@@ -588,5 +636,8 @@ export function decideText(
   if (sent.length && agent.target) {
     lines.push(`send to ${agent.target}:`, ...sent.map(formatFinding));
   }
+  // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
+  const after = step?.current && !sendsBack ? runAfterClose(carnet, agent, step) : undefined;
+  if (after) lines.push(after);
   return lines.join('\n');
 }

@@ -31,6 +31,7 @@ test('migrates an in-memory database to the latest version', () => {
     'sessions',
     'sqlite_sequence',
     'table_items',
+    'workflow_runs',
   ]);
   db.close();
 });

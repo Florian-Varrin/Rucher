@@ -4,11 +4,12 @@ import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { loadGlobalConfig } from '../config/load.ts';
-import { loadProfiles, profileLookup } from '../config/profiles.ts';
-import { resolveConfig, resolveRun, sourceLabel } from '../config/resolve.ts';
+import { lenientSetting, loadProfiles, profileLookup } from '../config/profiles.ts';
+import { resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput, deliverable, recommendedThen } from '../agent-json.ts';
+import { planRunStart, runLabel, runStepOf } from '../workflow-steps.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
@@ -98,16 +99,7 @@ function mainContextLine(carnet: Carnet, sessionId: string, cold: boolean): stri
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
 function coldAboveSetting(carnet: Carnet): unknown {
-  try {
-    const workspace = carnet.workspace;
-    return resolveConfig({
-      global: loadGlobalConfig(carnet.env),
-      workspace: usableWorkspaceConfig(workspace),
-      profiles: profileLookup(loadProfiles(carnet.env, workspace)),
-    }).values.get('context.coldAbove');
-  } catch {
-    return undefined;
-  }
+  return lenientSetting(carnet.env, carnet.workspace, 'context.coldAbove');
 }
 
 const agentStart = defineTool({
@@ -120,28 +112,26 @@ const agentStart = defineTool({
     name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
-      .string({ error: KIND_REQUIRED })
-      .min(1, { error: KIND_REQUIRED })
-      .describe(
-        'research (answers a question), plan (plans a change, asks questions), implement (codes in a worktree), review (reads a diff, reports findings), or a custom one',
-      ),
-    target: z
       .string()
+      .min(1)
       .optional()
-      .describe('Required by review kinds: agent name or main[:<range>]'),
+      .describe(
+        'A kind (research, plan, implement, review, free…) or a workflow (feature, bugfix…)',
+      ),
+    from: z.string().min(1).optional().describe('--from: workflow step to start at'),
+    workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+    target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
-    worktree: z.string().optional().describe('Worktree kinds: worktree path when the fork has one'),
+    worktree: z
+      .union([z.string().min(1), z.literal(false)])
+      .optional()
+      .describe('Worktree kinds: its path, or false for none'),
     sandbox: z
       .string()
       .optional()
-      .describe(
-        'Read-only kinds only: throwaway writable folder under the sandboxes folder, removed at close',
-      ),
-    cold: z.boolean().optional().describe('--cold: launch cold; the default comes from the kind'),
-    fork: z
-      .boolean()
-      .optional()
-      .describe('--fork: launch as a fork when the kind defaults to cold'),
+      .describe('Read-only kinds: throwaway writable folder under sandboxes/, removed at close'),
+    cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
+    fork: z.boolean().optional().describe('--fork'),
     model: z.string().min(1).optional().describe('Cold agents only: --model override'),
     backend: z.enum(BACKENDS).optional().describe('Cold agents only: --backend override'),
     mission: z
@@ -159,12 +149,31 @@ const agentStart = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const workspace = carnet.workspace;
-    const kindDef = carnet.kindDefinition(args.kind);
-    const cold = agentMode(kindDef, { cold: args.cold, fork: args.fork }) === 'cold';
-    const run = resolveRun({
+    const runStart = planRunStart(carnet, sessionId, {
       kind: args.kind,
+      from: args.from,
+      workflowRun: args.workflow_run,
+    });
+    const step = runStart?.workflow.steps[runStart.index];
+    const kind = step?.kind ?? args.kind;
+    if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+    const kindDef = carnet.kindDefinition(kind);
+    if (args.worktree === undefined && kindDef.access[0] === 'worktree') {
+      throw new CarnetError(
+        'WORKTREE_REQUIRED',
+        `${kind} works in a worktree: create one at the base commit (git worktree add -b ${args.name} <scratchpad>/wt/${args.name} <base>) and call agent_start again with worktree, or worktree: false when the human allows none`,
+      );
+    }
+    const worktree = args.worktree || undefined;
+    const target =
+      args.target ??
+      (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+    const cold = agentMode(kindDef, { cold: args.cold, fork: args.fork }) === 'cold';
+    const given = args.backend !== undefined || args.model !== undefined;
+    const run = resolveRun({
+      kind,
       context: cold ? 'cold' : 'fork',
-      override: { backend: args.backend, model: args.model },
+      override: given ? { backend: args.backend, model: args.model } : step?.run,
       host: 'claude-code',
       config: cold
         ? {
@@ -186,11 +195,11 @@ const agentStart = defineTool({
       {
         name: args.name,
         task: args.task,
-        kind: args.kind,
+        kind,
         kindDef,
-        target: args.target,
+        target,
         baseCommit: args.base_commit,
-        worktree: args.worktree,
+        worktree,
         sandbox: args.sandbox,
         backend: run.backend,
         model: run.model,
@@ -198,12 +207,15 @@ const agentStart = defineTool({
         mission: args.mission,
       },
       args.attachments,
+      runStart,
     );
+    const agentStep = runStepOf(carnet, agent);
+    const workflowLine = agentStep ? `\n${runLabel(agentStep)}` : '';
     const briefLine =
       agent.mission || agent.attachments?.length
         ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
         : '';
-    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${mainContextLine(carnet, sessionId, cold)}`;
+    const extra = `${workflowLine}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${mainContextLine(carnet, sessionId, cold)}`;
     if (!workspace) {
       return {
         text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
@@ -434,7 +446,7 @@ const agentPromote = defineTool({
     worktree: z.string().optional().describe('Worktree for implement'),
     base_commit: z.string().optional().describe('Worktree base commit'),
     cold: z.boolean().optional().describe('--cold: relaunch cold with the kept report attached'),
-    fork: z.boolean().optional().describe('--fork: resume the fork when the kind defaults to cold'),
+    fork: z.boolean().optional().describe('--fork'),
     mission: z.string().optional().describe('Required when it continues cold'),
   }),
   run: (carnet, sessionId, args) => ({

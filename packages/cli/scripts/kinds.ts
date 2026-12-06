@@ -3,12 +3,17 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Sources, not the packages: this script runs while the workspace packages build.
 import { parseFrontmatter } from '../../carnet/src/frontmatter.ts';
-import { type KindFields, KindFieldsSchema } from '../../protocol/src/kinds.ts';
+import {
+  type KindFields,
+  KindFieldsSchema,
+  WorkflowFieldsSchema,
+} from '../../protocol/src/kinds.ts';
 import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
+export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
 export const CARNET_PROMPT_DIRECTORY = `${repositoryRoot}packages/carnet/src/prompt`;
 
@@ -101,7 +106,7 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export const START_ARGUMENTS =
-  '<kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]';
+  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]';
 
 const START_MARKER = '<!-- skill:start -->';
 
@@ -116,7 +121,7 @@ export function renderStartSkill(body: string): string {
   return `${frontmatter({
     name: 'start',
     description:
-      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; free, or a custom kind. Only when the human asks for an agent.',
+      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; free, a custom kind, or a workflow (feature, bugfix…). Only when the human asks for an agent.',
     'argument-hint': START_ARGUMENTS,
   })}
 ${GENERATED('docs/kinds/README.md')}
@@ -191,10 +196,55 @@ export function renderBuiltInKinds(docs: KindDoc[]): string {
   return `${GENERATED_TS('docs/kinds/*.md')}\nimport type { BuiltInKind } from '../kind-registry.ts';\n\nexport const BUILT_IN_KINDS: readonly BuiltInKind[] = [\n${kinds.join('\n')}\n];\n`;
 }
 
-export function carnetPromptFiles(docs: KindDoc[], actions: ActionDoc[]): Map<string, string> {
+export interface WorkflowDoc {
+  name: string;
+  source: string;
+}
+
+// Checked here so a broken built-in fails the build; Carnet parses the kept source itself.
+export function parseWorkflow(file: string, text: string): WorkflowDoc {
+  const { meta } = parseFrontmatter(text);
+  const { name, extends: base, ...rest } = meta;
+  if (name !== file) throw new Error(`docs/workflows/${file}.md declares name ${String(name)}`);
+  if (base !== undefined) throw new Error(`docs/workflows/${file}.md: a built-in extends nothing`);
+  const parsed = WorkflowFieldsSchema.safeParse(rest);
+  if (!parsed.success || !parsed.data.steps) {
+    const issues = parsed.success
+      ? ['steps: required']
+      : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`docs/workflows/${file}.md: ${issues.join('; ')}`);
+  }
+  return { name, source: text.trim() };
+}
+
+export function readWorkflows(): WorkflowDoc[] {
+  return readdirSync(WORKFLOWS_DIRECTORY)
+    .filter((file) => file.endsWith('.md') && file !== 'README.md')
+    .sort()
+    .map((file) =>
+      parseWorkflow(
+        file.slice(0, -'.md'.length),
+        readFileSync(`${WORKFLOWS_DIRECTORY}/${file}`, 'utf8'),
+      ),
+    );
+}
+
+export function renderBuiltInWorkflows(docs: WorkflowDoc[]): string {
+  const workflows = docs.map(
+    (doc) => `  {\n    name: '${doc.name}',\n    source: ${templateLiteral(doc.source)},\n  },`,
+  );
+  return `${GENERATED_TS('docs/workflows/*.md')}\nimport type { BuiltInWorkflow } from '../workflow-registry.ts';\n\nexport const BUILT_IN_WORKFLOWS: readonly BuiltInWorkflow[] = [\n${workflows.join('\n')}\n];\n`;
+}
+
+export function carnetPromptFiles(
+  docs: KindDoc[],
+  actions: ActionDoc[],
+  workflows: WorkflowDoc[] = readWorkflows(),
+): Map<string, string> {
   return new Map([
     ['next-actions.ts', renderNextSteps(actions)],
     ['kinds.ts', renderBuiltInKinds(docs)],
+    ['workflows.ts', renderBuiltInWorkflows(workflows)],
   ]);
 }
 

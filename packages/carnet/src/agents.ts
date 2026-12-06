@@ -21,6 +21,7 @@ import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
+import { endRunsOf } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
@@ -149,6 +150,9 @@ export interface Agent {
   attachments: Attachment[] | null;
   produced: Produced | null;
   recommendedThen: RecommendedThen | null;
+  // The workflow run it belongs to and the step it holds there.
+  workflowRun: number | null;
+  stepIndex: number | null;
 }
 
 export interface StartAgentInput {
@@ -168,6 +172,8 @@ export interface StartAgentInput {
   kinds?: KindRegistry | undefined;
   backend?: string | undefined;
   model?: string | undefined;
+  workflowRun?: number | undefined;
+  stepIndex?: number | undefined;
 }
 
 export interface UpdateAgentInput {
@@ -221,6 +227,8 @@ export interface AgentRow {
   attachments: string | null;
   produced: string | null;
   recommended_then: string | null;
+  workflow_run: number | null;
+  step_index: number | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -255,6 +263,8 @@ export function toAgent(row: AgentRow): Agent {
     attachments: fromJsonColumn(attachmentsSchema, row.attachments),
     produced: fromJsonColumn(producedSchema, row.produced),
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
+    workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
+    stepIndex: row.step_index === null ? null : Number(row.step_index),
   };
 }
 
@@ -435,8 +445,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
          sandbox, started_at, updated_at, status_since, backend, model, context, mission,
-         attachments, kind_def)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, workflow_run, step_index)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -456,6 +466,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      input.workflowRun ?? null,
+      input.stepIndex ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
@@ -686,6 +698,7 @@ export function closeAgent(
   ctx.db
     .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
     .run(nowIso(ctx), nowIso(ctx), agent.id);
+  endRunsOf(ctx, agent.id);
   logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
   return agentById(ctx, agent.id);
 }
@@ -714,6 +727,8 @@ export interface PromoteAgentInput {
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
+  // The workflow step the promotion moves it to; undefined takes it out of its run.
+  stepIndex?: number | undefined;
 }
 
 export function promoteAgent(
@@ -748,7 +763,8 @@ export function promoteAgent(
       `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL
+         kind_def = ?, produced = NULL, recommended_then = NULL,
+         workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )
     .run(
@@ -759,6 +775,8 @@ export function promoteAgent(
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      input.stepIndex ?? null,
+      input.stepIndex ?? null,
       agent.id,
     );
   if (input.cold) {

@@ -675,6 +675,25 @@ CREATE INDEX agents_session_status ON agents(session, status);
 CREATE INDEX agents_session_name ON agents(session, name, id);
 CREATE INDEX agents_host_agent_id ON agents(session, host_agent_id);
 ${SEARCH_TRIGGERS}`,
+  // A run keeps its workflow as launched, like an agent its kind; status is checked in code.
+  `
+CREATE TABLE workflow_runs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  step_index INTEGER NOT NULL,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  review_rounds INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX workflow_runs_session ON workflow_runs(session);
+CREATE INDEX workflow_runs_agent ON workflow_runs(agent_id);
+ALTER TABLE agents ADD COLUMN workflow_run INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL;
+ALTER TABLE agents ADD COLUMN step_index INTEGER;
+`,
   `${CHANGES_TABLE}
 ${CHANGE_TRIGGERS}`,
 ];

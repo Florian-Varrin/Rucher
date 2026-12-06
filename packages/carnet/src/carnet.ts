@@ -30,6 +30,16 @@ import {
 } from './agents.ts';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from './kind-registry.ts';
+import { loadWorkflows, type WorkflowRegistry } from './workflow-registry.ts';
+import {
+  createRun,
+  getRun,
+  listRuns,
+  moveRun,
+  type RunStatus,
+  setRunStatus,
+} from './workflow-runs.ts';
+import { handedOn, type RunStart } from './workflow-steps.ts';
 import { type Brief, buildBrief } from './brief.ts';
 import { addReference, listReferences, removeReference } from './references.ts';
 import { memoryHalfLife } from './notes.ts';
@@ -183,6 +193,19 @@ export class Carnet {
     return requireKind(this.kinds(), kind);
   }
 
+  workflows(kinds: KindRegistry = this.kinds()): WorkflowRegistry {
+    return loadWorkflows(kinds, this.env, this.workspace);
+  }
+
+  readonly runs = {
+    get: (id: number) => getRun(this.ctx, id),
+    list: (session: string) => listRuns(this.ctx, session),
+    move: (id: number, stepIndex: number, agentId: number) =>
+      moveRun(this.ctx, id, stepIndex, agentId),
+    setStatus: (id: number, status: RunStatus, reviewRounds?: number) =>
+      setRunStatus(this.ctx, id, status, reviewRounds),
+  };
+
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
@@ -257,17 +280,30 @@ export class Carnet {
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
       resolveAttachments(this.ctx, session, inputs, this.workspace?.runDirectory),
     // A doc attachment adds a reference row before the start's own checks, which may still fail.
+    // A workflow step starts its run, or moves the run it continues.
     startWith: (
       session: string,
-      input: Omit<StartAgentInput, 'attachments'>,
+      input: Omit<StartAgentInput, 'attachments' | 'workflowRun' | 'stepIndex'>,
       attachments?: readonly AttachmentInput[],
+      runStart?: RunStart,
     ) => {
       this.ctx.db.exec('BEGIN IMMEDIATE');
       try {
-        const agent = this.agents.start(session, {
+        const run =
+          runStart &&
+          (runStart.run ?? createRun(this.ctx, session, runStart.workflow, runStart.index));
+        let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),
+          workflowRun: run?.id,
+          stepIndex: runStart?.index,
         });
+        if (run && runStart) {
+          moveRun(this.ctx, run.id, runStart.index, agent.id);
+          if (runStart.previous) {
+            agent = addAttachments(this.ctx, agent.id, handedOn(this, runStart.previous));
+          }
+        }
         this.ctx.db.exec('COMMIT');
         return agent;
       } catch (error) {

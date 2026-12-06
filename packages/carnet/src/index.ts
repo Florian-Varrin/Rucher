@@ -486,6 +486,17 @@ export {
   requireKind,
 } from './kind-registry.ts';
 export {
+  type BuiltInWorkflow,
+  findWorkflow,
+  loadWorkflows,
+  requireWorkflow,
+  stepTransition,
+  type WorkflowRegistry,
+  WORKFLOWS_DIRECTORY,
+  workflowSnapshot,
+} from './workflow-registry.ts';
+export { RUN_STATUSES, type RunStatus, type WorkflowRun } from './workflow-runs.ts';
+export {
   type Definition,
   definitionDirectories,
   type Layer,

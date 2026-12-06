@@ -6,7 +6,7 @@ Which backend and model each agent runs on, and the autonomy settings the Rucher
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
 - **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `hosts` (`rucher ws edit --json`).
-- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review).
+- **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), or a workflow step's `run`.
 
 Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
 
@@ -30,15 +30,15 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 
 ## Detailed keys
 
-| Key                                           | Values                                                                                                                                                                  |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category. |
-| `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds`                                                                                         |
-| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `backend-small`)                                                        |
-| `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                   |
-| `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                |
-| `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                 |
-| `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                         |
+| Key                                           | Values                                                                                                                                                                              |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category.             |
+| `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none) |
+| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `backend-small`)                                                                    |
+| `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                               |
+| `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
+| `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                             |
+| `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
 
 **In the claude-code host, only `run` acts:**
 
@@ -90,3 +90,4 @@ The claude-code host runs `claude` only. A cold agent resolved to another backen
 - `gestures.commit` or `gestures.push` set to `auto` without `apply.target: branch`, since nothing commits or pushes the main branch;
 - a decider whose provider is neither built in nor declared under `providers`;
 - an unknown or invalid profile, with the [profile checks](profiles.md#checks).
+- an invalid kind or workflow, with the [kind checks](agents.md#kind-definitions) and the [workflow checks](workflows.md#format).

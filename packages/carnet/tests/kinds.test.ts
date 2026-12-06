@@ -146,11 +146,11 @@ test('a revised plan replaces open questions and keeps numbering after the answe
 });
 
 test('an implement agent without questions waits on apply; answered moves it to apply', async () => {
-  await call('agent_start', { name: 'coder', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', worktree: false });
   expect(
     (await call('agent_done', { name: 'coder', report_path: report('coder', '# i') })).text,
   ).toBe('📥 coder ready to apply');
-  await call('agent_start', { name: 'impl2', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'impl2', task: 't', kind: 'implement', worktree: false });
   await call('agent_done', {
     name: 'impl2',
     report_path: report('impl2', '# i'),
@@ -475,7 +475,7 @@ test('tools removed since an older plugin refuse with an update hint', async () 
 });
 
 test('a review target must be a finished implement agent or main', async () => {
-  await call('agent_start', { name: 'busy', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'busy', task: 't', kind: 'implement', worktree: false });
   expect(
     (
       await call('agent_start', {
@@ -607,7 +607,7 @@ test('review findings: blocking first, triage closes the review and lists what t
 });
 
 test('findings belong to review agents, and a review of main cannot send findings', async () => {
-  await call('agent_start', { name: 'coder', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'coder', task: 't', kind: 'implement', worktree: false });
   expect(
     (
       await call('agent_done', {
@@ -764,7 +764,7 @@ test('agent_report shows a plan without a plan its whole understanding', async (
 });
 
 test('agent_report keeps an implement short and counts a review by severity', async () => {
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
   const done = Array.from({ length: 10 }, (_, i) => `- file${i}.ts: change\n  - detail`).join('\n');
   await call('agent_done', {
     name: 'hook',
@@ -823,7 +823,7 @@ test('agent_report without a name takes the first of Waiting on you, a pin first
     report_path: report('cache', '# c\n\n## Plan\n\n1. x'),
     questions: QUESTIONS,
   });
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
   await call('agent_done', { name: 'hook', report_path: report('hook', '# h') });
   carnet.agents.update(SESSION, 'hook', { status: 'test' });
   expect((await call('agent_report')).text).toMatch(/^hook \[im\] 🧪/);
@@ -1147,6 +1147,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
         name: 'guard-dir',
         task: 'fix',
         kind: 'implement',
+        worktree: false,
         attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
       })
     ).text,
@@ -1156,6 +1157,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
     name: 'guard-git',
     task: 'fix',
     kind: 'implement',
+    worktree: false,
     attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
   });
   const agent = carnet.agents.require(SESSION, 'guard-git');
@@ -1201,6 +1203,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
         name: 'other',
         task: 'fix',
         kind: 'implement',
+        worktree: false,
         attachments: [{ type: 'findings', review: 'guard-git', n: [1] }],
       })
     ).text,
@@ -1210,6 +1213,7 @@ test('a spawned finding records its planned agent and links to it at start', asy
     name: 'guard-git',
     task: 'again',
     kind: 'implement',
+    worktree: false,
     attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
   });
   expect(carnet.findings.list(SESSION, 'mrv')[0]?.spawnedAgent).toBe(agent.id);
@@ -1255,6 +1259,7 @@ test('a spawn name with a kind word is refused, and a different kind does not li
         name: 'guard-git',
         task: 'fix',
         kind: 'implement',
+        worktree: false,
         attachments: [{ type: 'findings', review: 'mrv', n: [1] }],
       })
     ).text,
@@ -1516,7 +1521,7 @@ test('a question answered later stays open, and the agent waits on it', async ()
 });
 
 test('a fork reads its contract in its brief and at start; a cold agent has it in its definition', async () => {
-  await call('agent_start', { name: 'fix', task: 't', kind: 'implement' });
+  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', worktree: false });
   await call('agent_start', {
     name: 'look',
     task: 't',
