@@ -1,5 +1,14 @@
 # @rucher/carnet
 
+## 0.5.0-beta.1
+
+### Minor Changes
+
+- 1edc13d: After `/compact` or `/clear`, the session start hook gives the main its Rucher state back before the notes: the Main line, the agents waiting on you, the open discussions, and the running and blocked counts, within 2000 characters. Resume is unchanged.
+- 1edc13d: The changes feed carries discussions: opening or settling one adds a `discussion` change, so `rucher status --watch` repaints even when the agent was already 💬 discussing. Schema v26. Migrations 22 and 23 now build their triggers from a frozen list of sources.
+- 1edc13d: `rucher sessions clean` also cleans git: in each repo of the workspace, it removes the worktree under the run directory and the branch under the prefix of every committed agent, or of an agent whose session is gone. Other ones are listed and kept unless `--force`; open agents and anything outside the prefix are never touched. `--dry-run` lists without removing.
+- 1edc13d: Agent worktrees are named `rucher/<session>/<agent>-<suffix>`, with a random 4-character suffix, under `<run directory>/worktrees/`. The prefix comes from the new `branches.prefix` setting (default `rucher/`), checked by `rucher config check`. Carnet runs no git: when an implement agent starts or is promoted without a worktree, `WORKTREE_REQUIRED` gives the exact `git worktree add` command. A promotion into a worktree kind needs `worktree`, or `worktree: false` to run in the main repo. Worktrees created before keep working.
+
 ## 0.5.0-beta.0
 
 ### Minor Changes
