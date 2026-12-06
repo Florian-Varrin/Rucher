@@ -1,5 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
@@ -15,7 +14,6 @@ import {
   answerQuestionsText,
   decideText,
   findingsText,
-  finishWithItems,
   injectReport,
   nextAgent,
   reportSummary,
@@ -261,16 +259,6 @@ const agentUpdate = defineTool({
   },
 });
 
-function copyReport(carnet: Carnet, sessionId: string, name: string, reportFile: string): string {
-  if (!carnet.workspace) return reportFile;
-  const agent = carnet.agents.require(sessionId, name);
-  const destination = reportPath(carnet.workspace, agent.name, agent.id);
-  if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
-  mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
-  copyFileSync(reportFile, destination);
-  return destination;
-}
-
 const questionInput = z.object({
   text: z.string().min(1),
   context: z.string().optional().describe('One short line'),
@@ -320,8 +308,8 @@ const agentDone = defineTool({
     recommended_then: recommendedThen.optional(),
   }),
   run: (carnet, sessionId, args) => {
-    const { agent, ignored } = finishWithItems(carnet, sessionId, args.name, {
-      reportPath: copyReport(carnet, sessionId, args.name, args.report_path),
+    const { agent, ignored } = carnet.agents.finishWith(sessionId, args.name, {
+      reportPath: args.report_path,
       questions: args.questions,
       findings: args.findings,
       hasQuestions: args.has_questions,

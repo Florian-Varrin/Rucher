@@ -63,6 +63,12 @@ const CHANGE_SOURCES: readonly ChangeSource[] = [
   sessionScoped('table_items', 'table', '{r}.session'),
   sessionScoped('events', 'event', '{r}.id', "json_object('type', {r}.type)"),
   sessionScoped('reference_docs', 'reference', '{r}.id'),
+  sessionScoped(
+    'workflow_runs',
+    'workflow_run',
+    '{r}.id',
+    "json_object('status', {r}.status, 'step', {r}.step_index)",
+  ),
   {
     table: 'notes',
     entity: 'note',

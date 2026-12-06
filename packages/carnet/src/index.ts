@@ -436,7 +436,11 @@ export {
 } from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
 export { type Turn, type TurnOptions, TURNS } from './turn.ts';
-export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
+export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput, stepText } from './steps.ts';
+export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type { DecideOutcome, DecideResult } from './actions/findings.ts';
+export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
+export { transaction } from './db/transaction.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {
   GENERATED_MARKER,

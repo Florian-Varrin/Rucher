@@ -13,11 +13,12 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
 - **NULLs are distinct in UNIQUE**: unique names among NULL keys need a second partial unique index.
 - **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
-- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` and `CHANGE_TRIGGERS` again, or search and the changes feed stop following that table (tests check every trigger exists at the latest version). The change triggers name no column, so an `ADD COLUMN` needs nothing.
+- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` and `CHANGE_TRIGGERS` again (also for `workflow_runs`), or search and the changes feed stop following that table (tests check every trigger exists at the latest version). The change triggers name no column, so an `ADD COLUMN` needs nothing.
 - **An upsert into `search_docs` uses `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`**: REPLACE deletes without firing delete triggers, which leaves the FTS index out of sync.
 - **A migration never imports generated or living code**: its SQL must stay what it was when it shipped. Migration 20 embeds the built-in kinds as frozen literals (`db/v20-kind-defs.ts`), not `prompt/kinds.ts`.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
+- **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last.
 - **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (carnet and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 
 ## Agents and reports

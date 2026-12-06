@@ -3,13 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   addWorkspaceRepo,
-  archiveWorkspaceSessions,
   CLAUDE_BACKEND_NOTES,
   CLAUDE_NATIVE_FILES,
   CarnetError,
   createWorkspace,
   definitionInstructions,
-  deleteWorkspaceNotes,
   dropWorkspace,
   listWorkspaces,
   loadWorkspace,
@@ -19,11 +17,9 @@ import {
   repoInstructionsPath,
   removeWorkspaceRepo,
   type MergePlan,
-  mergeWorkspaces,
   planWorkspaceMerge,
   type RenamePlan,
   type RenameResult,
-  renameWorkspace,
   renderRunDirectory,
   type Session,
   type TreeMove,
@@ -330,13 +326,13 @@ export interface WorkspaceDropOptions {
 }
 
 export function workspaceDrop(name: string, io: Io, options: WorkspaceDropOptions = {}): number {
-  const carnet = openWorkspaceCarnet(loadWorkspace(name, io.env), { env: io.env });
+  const carnet = openWorkspaceCarnet(loadWorkspace(name, io.env), {
+    env: io.env,
+    now: options.now,
+  });
   try {
     refuseLive(carnet, 'drop', options.isAlive ?? processIsAlive);
-    const at = (options.now ?? (() => new Date()))().toISOString();
-    const archived = archiveWorkspaceSessions(carnet.db, name, at);
-    carnet.releaseClosedSandboxes();
-    const deletedNotes = options.purge ? deleteWorkspaceNotes(carnet.db, name) : 0;
+    const { archived, deletedNotes } = carnet.workspaces.archive({ purge: options.purge });
     const workspace = dropWorkspace(name, { purge: options.purge, env: io.env });
     const lines = [
       `dropped ${name}: definition ${workspace.definition} removed`,
@@ -375,8 +371,7 @@ export function workspaceRename(
 ): number {
   const carnet = openWorkspaceCarnet(null, { env: io.env });
   try {
-    const result = renameWorkspace(carnet.db, from, to, {
-      env: io.env,
+    const result = carnet.workspaces.rename(from, to, {
       dryRun: options.dryRun,
       isAlive: options.isAlive ?? processIsAlive,
       now: options.now,
@@ -504,8 +499,7 @@ export async function workspaceMerge(
         return 1;
       }
     }
-    const result = mergeWorkspaces(carnet.db, from, into, {
-      env: io.env,
+    const result = carnet.workspaces.merge(from, into, {
       isAlive,
       now: options.now,
     });

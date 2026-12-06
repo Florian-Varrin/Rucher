@@ -696,6 +696,8 @@ ALTER TABLE agents ADD COLUMN step_index INTEGER;
 `,
   `${CHANGES_TABLE}
 ${CHANGE_TRIGGERS}`,
+  // The changes feed covers workflow runs too.
+  CHANGE_TRIGGERS,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

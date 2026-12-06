@@ -14,6 +14,7 @@
 - Code and comments describe the present; history lives in Git.
 - Rucher's code, docs and prompts never assume this repo's `ai/` folder: it is this repo's own agent setup, not a Rucher feature. A repo Rucher works on may have its own committed agent instructions, or none.
 - Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
+- A new write is a facade action (`Carnet` method run under `transaction`) returning a typed result; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
 
 ## Docs
 
