@@ -150,7 +150,7 @@ test('feature runs from research to review, a human gesture between each step', 
   await call('agent_answer', { name: 'cart', answers: [{ n: 1, answer: 'user' }] });
   const plan = (await call('agent_report', { name: 'cart' })).text;
   expect(plan).toContain('**Implement next (Recommended):**');
-  expect(plan).toContain('in a worktree created at the base commit');
+  expect(plan).toContain('`WORKTREE_REQUIRED` gives the `git worktree add` command');
 
   await call('agent_promote', { name: 'cart', kind: 'implement', worktree: '/wt/cart' });
   expect(run(1)).toMatchObject({ stepIndex: 2 });

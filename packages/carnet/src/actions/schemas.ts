@@ -27,7 +27,7 @@ export const ACTION_SCHEMAS = {
   }),
   'agent.promote': z.object({
     kind: z.string().optional(),
-    worktree: z.string().optional(),
+    worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
     baseCommit: z.string().optional(),
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),

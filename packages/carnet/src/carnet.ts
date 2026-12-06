@@ -431,6 +431,9 @@ export class Carnet {
         const kinds = this.kinds();
         const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
         const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
+        if (input.worktreeRequired && agentAccess(agent) === 'worktree' && !agent.worktree) {
+          throw new CarnetError('WORKTREE_REQUIRED', input.worktreeRequired);
+        }
         return agentAccess(agent) === 'worktree'
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };

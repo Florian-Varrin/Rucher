@@ -113,6 +113,24 @@ const providerSchema = z.looseObject({
   local: z.boolean().optional(),
 });
 
+// Rucher's branches nest under it, so it is a valid ref path ending with a slash.
+const branchPrefix = z.string().refine(
+  (value) =>
+    value.endsWith('/') &&
+    value
+      .slice(0, -1)
+      .split('/')
+      .every(
+        (part) =>
+          /^[A-Za-z0-9._-]+$/.test(part) &&
+          !part.startsWith('.') &&
+          !part.startsWith('-') &&
+          !part.endsWith('.lock') &&
+          !part.includes('..'),
+      ),
+  { error: 'a ref path ending with /, like rucher/' },
+);
+
 export const configSchema = z.strictObject({
   run: z
     .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
@@ -132,6 +150,7 @@ export const configSchema = z.strictObject({
     })
     .optional(),
   context: z.strictObject({ coldAbove: count.optional() }).optional(),
+  branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   apply: z
     .strictObject({ target: z.enum(['main', 'branch']).optional(), check: z.string().optional() })

@@ -8,7 +8,7 @@ Alternatives, off the workflow, behind More options (e) in a second `AskUserQues
 
 <!-- next:worktree -->
 
-, in a worktree created at the base commit when the human allows one (`git worktree add -b <name> <scratchpad>/wt/<name> <base>`)
+, in a worktree when the human allows one (without it, `WORKTREE_REQUIRED` gives the `git worktree add` command), or `worktree: false`
 
 <!-- next:ask -->
 

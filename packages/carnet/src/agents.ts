@@ -743,6 +743,8 @@ export interface PromoteAgentInput {
   kinds?: KindRegistry | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
+  // Thrown as WORKTREE_REQUIRED when the agent would work in a worktree it doesn't have.
+  worktreeRequired?: string | undefined;
 }
 
 export function promoteAgent(

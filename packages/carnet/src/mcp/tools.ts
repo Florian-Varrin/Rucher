@@ -93,7 +93,7 @@ const agentStart = defineTool({
     worktree: z
       .union([z.string().min(1), z.literal(false)])
       .optional()
-      .describe('Worktree kinds: its path, or false for none'),
+      .describe('Worktree kinds: path, or false'),
     sandbox: z
       .string()
       .optional()
@@ -346,7 +346,7 @@ const agentPromote = defineTool({
       .string({ error: PROMOTE_KIND_REQUIRED })
       .min(1, { error: PROMOTE_KIND_REQUIRED })
       .describe('A kind its then names'),
-    worktree: z.string().optional().describe('Worktree for implement'),
+    worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
     base_commit: z.string().optional().describe('Worktree base commit'),
     cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
     fork: z.boolean().optional().describe('--fork'),
