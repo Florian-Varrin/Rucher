@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Ctx } from './context.ts';
 import { SEARCH_BACKFILL } from './db/search-schema.ts';
+import { transaction } from './db/transaction.ts';
 import { hostById } from './hosts/host.ts';
 import { getSession, type Session } from './sessions.ts';
 
@@ -225,18 +226,6 @@ function indexReports(ctx: Ctx, sessionId: string): void {
   }
 }
 
-function inTransaction<T>(ctx: Ctx, run: () => T): T {
-  ctx.db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = run();
-    ctx.db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    ctx.db.exec('ROLLBACK');
-    throw error;
-  }
-}
-
 export interface IndexResult {
   read: number;
   pending: boolean;
@@ -246,7 +235,7 @@ export interface IndexResult {
 export function indexSession(ctx: Ctx, sessionId: string, options: IndexOptions = {}): IndexResult {
   const session = getSession(ctx, sessionId);
   if (!session) return { read: 0, pending: false };
-  return inTransaction(ctx, () => {
+  return transaction(ctx, () => {
     indexReports(ctx, session.id);
     if (!transcriptsIndexed(options.env)) {
       forgetTranscriptRows(ctx, session.id);
@@ -296,7 +285,7 @@ export function reindex(
   options: { all?: boolean | undefined; env?: NodeJS.ProcessEnv | undefined } = {},
 ): { sessions: number } {
   const ids = scopeSessions(ctx, options.all ?? false);
-  inTransaction(ctx, () => {
+  transaction(ctx, () => {
     ctx.db.exec(SEARCH_BACKFILL);
     for (const id of ids) {
       ctx.db

@@ -1,13 +1,5 @@
 import { rmSync } from 'node:fs';
-import {
-  AGENT_KINDS,
-  type AgentKind,
-  CarnetError,
-  type Carnet,
-  isAgentKind,
-  openResolvedCarnet,
-  openWorkspaceCarnet,
-} from '@rucher/carnet';
+import { CarnetError, type Carnet, openResolvedCarnet, openWorkspaceCarnet } from '@rucher/carnet';
 import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
@@ -22,6 +14,8 @@ import {
 } from './commands/hook.ts';
 import { configCheck, configPath, configShow } from './commands/config.ts';
 import { findOnce } from './commands/find.ts';
+import { kindsCheck, kindsList, kindsShow } from './commands/kinds.ts';
+import { workflowsCheck, workflowsList, workflowsShow } from './commands/workflows.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
 import {
@@ -131,12 +125,13 @@ async function askNamedWorkspace({
 }
 
 const kindArgument = {
-  kind: { type: 'string', description: AGENT_KINDS.join(', ') },
+  kind: { type: 'string', description: 'Agent kind, from rucher kinds list' },
 } as const;
 
-function agentKind(value: string | undefined): AgentKind | undefined {
-  if (value === undefined || isAgentKind(value)) return value;
-  throw new CliError(`Unknown agent kind ${value}`, `use one of ${AGENT_KINDS.join(', ')}`);
+function agentKind(carnet: Carnet, value: string | undefined): string | undefined {
+  const known = [...carnet.kinds().resolved.keys()];
+  if (value === undefined || known.includes(value)) return value;
+  throw new CliError(`Unknown agent kind ${value}`, `use one of ${known.join(', ')}`);
 }
 
 const colorArgument = {
@@ -171,7 +166,7 @@ const statusCommand = defineCommand({
     const io = processIo({ color: args.color });
     try {
       const carnet = openCliCarnet(io, args.ws);
-      const options = { session: args.session, all: args.all, kind: agentKind(args.kind) };
+      const options = { session: args.session, all: args.all, kind: agentKind(carnet, args.kind) };
       if (!args.watch) {
         statusOnce(carnet, io, options);
         return;
@@ -221,7 +216,7 @@ const logCommand = defineCommand({
         count: Number(args.count) || 20,
         md: args.md,
         agents: args.agents,
-        kind: agentKind(args.kind),
+        kind: agentKind(carnet, args.kind),
       });
     } catch (error) {
       fail(io, error);
@@ -1097,6 +1092,111 @@ const configCommand = defineCommand({
   },
 });
 
+const kindsCommand = defineCommand({
+  meta: {
+    name: 'kinds',
+    description: "Agent kinds: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Kinds of the workspace, with their layer and tag' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = kindsList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description:
+          'Resolved fields of a kind, the definition that set each one, and its contract',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Kind name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = kindsShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your kinds and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = kindsCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
+const workflowsCommand = defineCommand({
+  meta: {
+    name: 'workflows',
+    description: "Workflows: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Workflows of the workspace, with their layer and steps' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = workflowsList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved steps of a workflow and the transition of each',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Workflow name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = workflowsShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your workflows and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = workflowsCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const profilesCommand = defineCommand({
   meta: {
     name: 'profiles',
@@ -1327,6 +1427,8 @@ export const main = defineCommand({
     ws: wsCommand,
     config: configCommand,
     profiles: profilesCommand,
+    kinds: kindsCommand,
+    workflows: workflowsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,

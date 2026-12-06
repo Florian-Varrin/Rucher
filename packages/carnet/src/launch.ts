@@ -1,32 +1,33 @@
-import type { Agent, AgentKind } from './agents.ts';
+import type { Agent } from './agents.ts';
+import { kindDefOf } from './kind-registry.ts';
 import type { Verdict } from './guard.ts';
 
 export const LAUNCH_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task', 'EnterPlanMode']);
 
 export const BUILT_IN_PLAN_DENIED =
-  'In a Rucher session a plan agent is a Rucher fork, never the built-in Plan subagent: use /rucher:start:plan (agent_start with kind plan, then Agent with subagent_type fork and the agent name as description). For a question with no change, use /rucher:start:research.';
+  'In a Rucher session a plan agent is a Rucher fork, never the built-in Plan subagent: use /rucher:start plan (agent_start with kind plan, then Agent with subagent_type fork and the agent name as description). For a question with no change, use /rucher:start research.';
 
-const EXPECTED_TYPES: Readonly<Record<AgentKind, string>> = {
-  research: 'fork, or the rucher research agent with --cold',
-  plan: 'fork, or the rucher plan agent with --cold',
-  implement: 'fork, or the rucher implement agent with --cold',
-  review: 'the rucher review agent',
-};
+// A custom kind runs cold as the cold agent of the built-in it extends; with none, only as a fork.
+function coldType(agent: Agent): string | undefined {
+  return kindDefOf(agent).root;
+}
 
 // The mode chosen at agent_start must be the one launched: a cold agent has its brief, not the
 // conversation, and a fork has no brief.
 function fitsKind(agent: Agent, subagentType: string | undefined): boolean {
   const type = subagentType ?? '';
-  const cold = new RegExp(`(^|:)${agent.kind}$`).test(type);
-  if (agent.kind === 'review') return cold;
+  const root = coldType(agent);
+  const cold = root !== undefined && new RegExp(`(^|:)${root}$`).test(type);
   if (agent.context === 'cold') return cold;
   if (agent.context === 'fork') return type === 'fork';
   return type === 'fork' || cold;
 }
 
 function expectedType(agent: Agent): string {
-  if (agent.kind === 'review' || agent.context === null) return EXPECTED_TYPES[agent.kind];
-  return agent.context === 'cold' ? `the rucher ${agent.kind} agent (it started cold)` : 'fork';
+  const root = coldType(agent);
+  if (agent.context === 'cold') return `the rucher ${root ?? agent.kind} agent (it started cold)`;
+  if (agent.context === 'fork' || !root) return 'fork';
+  return `fork, or the rucher ${root} agent with --cold`;
 }
 
 export interface LaunchCall {

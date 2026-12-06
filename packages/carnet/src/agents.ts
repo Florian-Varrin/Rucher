@@ -12,92 +12,94 @@ import {
   snapshot,
   toJsonColumn,
 } from './agent-json.ts';
+import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
+import { statusWhenDone, thenOf } from './end-steps.ts';
+import { kindDefOf, type KindRegistry } from './kind-registry.ts';
+import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
+import { endRunsOf } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
-export const AGENT_KINDS = ['research', 'plan', 'implement', 'review'] as const;
+export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
 
-export type AgentKind = (typeof AGENT_KINDS)[number];
-
-export const KIND_REQUIRED = 'kind is required: research, plan, implement or review';
-
-export const KIND_ACTIONS = {
-  research: 'inject',
-  plan: 'validate',
-  implement: 'apply',
-  review: 'triage',
-} as const satisfies Record<AgentKind, string>;
-
-export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
-
-export type AgentMode = 'fork' | 'cold';
-
-// The mode a kind launches in unless the launch says otherwise; a review never sees the conversation.
-export const KIND_MODES: Readonly<Record<AgentKind, AgentMode>> = {
-  research: 'fork',
-  plan: 'fork',
-  implement: 'fork',
-  review: 'cold',
-};
+export type { AgentMode } from '@rucher/protocol';
 
 export function agentMode(
-  kind: AgentKind,
+  kindDef: Pick<KindDefinition, 'name' | 'mode' | 'root'>,
   choice: { cold?: boolean | undefined; fork?: boolean | undefined } = {},
 ): AgentMode {
   if (choice.cold && choice.fork) {
     throw new CarnetError('INVALID_KIND', 'Pass cold or fork, not both');
   }
-  if (kind === 'review') {
-    if (choice.fork) throw new CarnetError('INVALID_KIND', 'A review always runs cold');
-    return 'cold';
+  const mode = choice.cold ? 'cold' : choice.fork ? 'fork' : kindDef.mode;
+  if (mode === 'cold' && !kindDef.root) {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `${kindDef.name} extends no built-in kind, whose cold agent would run it: launch it as a fork`,
+    );
   }
-  if (choice.cold) return 'cold';
-  if (choice.fork) return 'fork';
-  return KIND_MODES[kind];
+  return mode;
 }
 
-export function isAgentKind(value: unknown): value is AgentKind {
-  return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
+// The first access is the default; a worktree given at launch picks worktree when the kind allows it.
+export function accessOf(
+  kindDef: Pick<KindDefinition, 'access'>,
+  worktree: string | null | undefined,
+): KindAccess {
+  return worktree && kindDef.access.includes('worktree') ? 'worktree' : kindDef.access[0]!;
+}
+
+export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>): KindAccess {
+  return accessOf(kindDefOf(agent), agent.worktree);
+}
+
+// Words that still read as a built-in kind, beside each kind's name and abbr.
+const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
+const NAME_SEPARATOR = /[-_.\s]+/;
+
+function segmentsOf(text: string): string[] {
+  return text.toLowerCase().split(NAME_SEPARATOR).filter(Boolean);
+}
+
+function kindWords(kinds?: KindRegistry): string[] {
+  const named = kinds
+    ? [...kinds.resolved.values()].map((kind) => [kind.name, kind.value.abbr])
+    : BUILT_IN_KINDS.map((kind) => [kind.name, kind.fields.abbr]);
+  // Longest first, so a kind of several words wins over one of its own words.
+  return [...named.flat(), ...KIND_ALIASES]
+    .filter((word): word is string => Boolean(word))
+    .sort((left, right) => segmentsOf(right).length - segmentsOf(left).length);
+}
+
+function wordAt(segments: string[], word: string): number {
+  const wanted = segmentsOf(word);
+  return segments.findIndex((_, index) =>
+    wanted.every((segment, offset) => segments[index + offset] === segment),
+  );
 }
 
 // An agent keeps its name when promoted, so a kind in its name would turn false.
-const KIND_WORDS = new Set([
-  ...AGENT_KINDS,
-  'rs',
-  'pl',
-  'im',
-  'rv',
-  'impl',
-  'implementation',
-  'planning',
-  'analyze',
-  'analysis',
-  'an',
-]);
-
-export function kindWordIn(name: string): string | undefined {
-  return name
-    .toLowerCase()
-    .split(/[-_.\s]+/)
-    .find((segment) => KIND_WORDS.has(segment));
+export function kindWordIn(name: string, kinds?: KindRegistry): string | undefined {
+  const segments = segmentsOf(name);
+  return kindWords(kinds).find((word) => wordAt(segments, word) !== -1);
 }
 
-export function checkAgentName(name: string): void {
-  const word = kindWordIn(name);
-  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word));
+export function checkAgentName(name: string, kinds?: KindRegistry): void {
+  const word = kindWordIn(name, kinds);
+  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word, kinds));
 }
 
-function kindInNameText(name: string, word: string): string {
-  const rest = name
-    .split(/[-_.\s]+/)
-    .filter((segment) => segment.toLowerCase() !== word)
-    .join('-');
-  const example = rest && !kindWordIn(rest) ? rest : 'cache-ttl';
+function kindInNameText(name: string, word: string, kinds?: KindRegistry): string {
+  const segments = segmentsOf(name);
+  const at = wordAt(segments, word);
+  segments.splice(at, segmentsOf(word).length);
+  const rest = segments.join('-');
+  const example = rest && !kindWordIn(rest, kinds) ? rest : 'cache-ttl';
   return `Agent name "${name}" holds the kind word "${word}", but an agent keeps its name when promoted: name it after its task, like "${example}"`;
 }
 
@@ -116,9 +118,9 @@ export interface Agent {
   id: number;
   session: string;
   name: string;
-  kind: AgentKind;
-  promotedFrom: AgentKind | null;
-  // A review's target: an implement agent name, or main[:<range>].
+  kind: string;
+  promotedFrom: string | null;
+  // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
   target: string | null;
   // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
   blockedOn: string | null;
@@ -148,12 +150,15 @@ export interface Agent {
   attachments: Attachment[] | null;
   produced: Produced | null;
   recommendedThen: RecommendedThen | null;
+  // The workflow run it belongs to and the step it holds there.
+  workflowRun: number | null;
+  stepIndex: number | null;
 }
 
 export interface StartAgentInput {
   name: string;
   task: string;
-  kind: AgentKind;
+  kind: string;
   target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
@@ -163,11 +168,13 @@ export interface StartAgentInput {
   mission?: string | undefined;
   attachments?: Attachment[] | undefined;
   kindDef?: Snapshot | undefined;
+  // The kinds whose names and abbrs the name may not hold; the built-ins when absent.
+  kinds?: KindRegistry | undefined;
   backend?: string | undefined;
   model?: string | undefined;
+  workflowRun?: number | undefined;
+  stepIndex?: number | undefined;
 }
-
-export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'plan'];
 
 export interface UpdateAgentInput {
   status: AgentStatus;
@@ -193,8 +200,8 @@ export interface AgentRow {
   id: number;
   session: string;
   name: string;
-  kind: AgentKind;
-  promoted_from: AgentKind | null;
+  kind: string;
+  promoted_from: string | null;
   target: string | null;
   blocked_on: string | null;
   task: string | null;
@@ -220,6 +227,8 @@ export interface AgentRow {
   attachments: string | null;
   produced: string | null;
   recommended_then: string | null;
+  workflow_run: number | null;
+  step_index: number | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -254,6 +263,8 @@ export function toAgent(row: AgentRow): Agent {
     attachments: fromJsonColumn(attachmentsSchema, row.attachments),
     produced: fromJsonColumn(producedSchema, row.produced),
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
+    workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
+    stepIndex: row.step_index === null ? null : Number(row.step_index),
   };
 }
 
@@ -325,14 +336,19 @@ export function publishPending(ctx: Ctx, id: number, payload?: Record<string, un
 }
 
 // Covers a paired fork whose SubagentStop never arrives (crash, hook timeout).
-function publishOverdue(ctx: Ctx, session: string): void {
+export function sweepOverdue(ctx: Ctx, session?: string): Pick<Agent, 'id' | 'session'>[] {
   const before = new Date(ctx.now().getTime() - PUBLISH_FALLBACK_MILLISECONDS).toISOString();
+  const scope =
+    session === undefined
+      ? 'session IN (SELECT id FROM sessions WHERE workspace IS ?)'
+      : 'session = ?';
   const rows = ctx.db
     .prepare(
-      "SELECT id FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'",
+      `SELECT id, session FROM agents WHERE ${scope} AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'`,
     )
-    .all(session, before) as unknown as Pick<AgentRow, 'id'>[];
+    .all(session ?? ctx.workspace, before) as unknown as Pick<AgentRow, 'id' | 'session'>[];
   for (const row of rows) publishPending(ctx, Number(row.id));
+  return rows.map((row) => ({ id: Number(row.id), session: row.session }));
 }
 
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
@@ -340,7 +356,6 @@ export const AGENT_BY_NAME_SQL = `SELECT * FROM agents WHERE session = ? AND nam
   ORDER BY status = 'closed', id DESC LIMIT 1`;
 
 export function getAgent(ctx: Ctx, session: string, name: string): Agent | undefined {
-  publishOverdue(ctx, session);
   const row = ctx.db.prepare(AGENT_BY_NAME_SQL).get(session, name) as AgentRow | undefined;
   return row && toAgent(row);
 }
@@ -374,14 +389,14 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
   return agent;
 }
 
-// A review reads a finished diff: a running target is still moving, a closed one is already in main.
-function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
+// A target is a finished diff: a running agent is still moving, a closed one is already in main.
+function checkTarget(ctx: Ctx, session: string, target: string): void {
   if (mainTargetRange(target) !== undefined) return;
   const agent = getAgent(ctx, session, target);
-  if (!agent || agent.kind !== 'implement') {
+  if (!agent || agentAccess(agent) !== 'worktree') {
     throw new CarnetError(
       'INVALID_TARGET',
-      `Target "${target}" is not an implement agent of this session; use its name, or main[:<range>]`,
+      `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
     );
   }
   if (agent.status === 'running') {
@@ -390,34 +405,49 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
   if (agent.status === 'closed') {
     throw new CarnetError(
       'INVALID_TARGET',
-      `Target "${target}" is closed; review main[:<range>] instead`,
+      `Target "${target}" is closed; target main[:<range>] instead`,
     );
   }
 }
 
-export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
-  const name = sanitizeNote(input.name);
-  checkAgentName(name);
-  const kind = input.kind;
-  if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
-  if (input.worktree && kind !== 'implement') {
-    throw new CarnetError(
-      'INVALID_KIND',
-      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or plan agent with agent_promote`,
-    );
-  }
-  const target = input.target?.trim() || null;
-  if (kind === 'review' && !target) {
+/** The checked target an agent of this kind takes, or null when none was given. */
+function targetFor(
+  ctx: Ctx,
+  session: string,
+  kind: string,
+  kindDef: KindDefinition,
+  raw: string | undefined,
+): string | null {
+  const target = raw?.trim() || null;
+  if (kindDef.target === 'required' && !target) {
     throw new CarnetError(
       'INVALID_TARGET',
-      'A review needs a target: an implement agent name, or main[:<range>]',
+      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
     );
   }
-  if (kind !== 'review' && target) {
-    throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
+  if (kindDef.target === 'none' && target) {
+    throw new CarnetError('INVALID_TARGET', `A ${kind} agent takes no target`);
   }
-  if (target) checkReviewTarget(ctx, session, target);
-  if (input.sandbox) checkSandbox(ctx, session, name, kind, input.sandbox);
+  if (target) checkTarget(ctx, session, target);
+  return target;
+}
+
+export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
+  const name = sanitizeNote(input.name);
+  checkAgentName(name, input.kinds);
+  const kind = input.kind;
+  if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
+  const kindDef = kindDefOf({ name, kindDef: input.kindDef });
+  if (input.worktree && !kindDef.access.includes('worktree')) {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
+    );
+  }
+  const target = targetFor(ctx, session, kind, kindDef, input.target);
+  if (input.sandbox)
+    checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -427,8 +457,8 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
          sandbox, started_at, updated_at, status_since, backend, model, context, mission,
-         attachments, kind_def)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, workflow_run, step_index)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -444,10 +474,12 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       input.backend ?? CLAUDE_BACKEND,
       input.model ?? null,
-      input.context ?? (kind === 'review' ? 'cold' : null),
+      input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      input.workflowRun ?? null,
+      input.stepIndex ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
@@ -490,10 +522,10 @@ export function resolveAttachments(
         return { ...input, agent: idOf(input.agent) };
       case 'findings': {
         const review = getAgentById(ctx, idOf(input.review));
-        if (review?.kind !== 'review' || review.session !== session) {
+        if (!review || review.session !== session || !producesFindings(review)) {
           throw new CarnetError(
             'INVALID_ATTACHMENT',
-            `Findings come from a review agent of this session, not ${String(input.review)}`,
+            `Findings come from an agent of this session that reports them, not ${String(input.review)}`,
           );
         }
         return { ...input, review: review.id };
@@ -517,17 +549,24 @@ export function addAttachments(ctx: Ctx, id: number, added: readonly Attachment[
   return agentById(ctx, id);
 }
 
+function producesFindings(agent: Agent): boolean {
+  const produces = kindDefOf(agent).produces;
+  const possible = Array.isArray(produces) ? produces : produces.declared;
+  return possible === 'all' || possible.includes('findings');
+}
+
+// A sandbox is where a read-only agent may write; a worktree agent has its worktree.
 function checkSandbox(
   ctx: Ctx,
   session: string,
   name: string,
-  kind: AgentKind,
+  access: KindAccess,
   sandbox: string,
 ): void {
-  if (!SANDBOX_KINDS.includes(kind)) {
+  if (access !== 'read-only') {
     throw new CarnetError(
       'INVALID_KIND',
-      `Only a research or plan agent gets a sandbox; ${name} is ${kind}`,
+      `Only a read-only agent gets a sandbox; ${name} works in a worktree`,
     );
   }
   const holder = ctx.db
@@ -628,12 +667,6 @@ export function updateAgent(
   return agentById(ctx, current.id);
 }
 
-// A review's findings wait in 👀 review for triage.
-export function statusWhenDone(kind: AgentKind, hasQuestions: boolean): AgentStatus {
-  if (hasQuestions) return 'answer';
-  return kind === 'implement' ? 'apply' : 'review';
-}
-
 export function finishAgent(
   ctx: Ctx,
   session: string,
@@ -641,7 +674,10 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status = statusWhenDone(agent.kind, input.hasQuestions);
+  const status = statusWhenDone(
+    { ...agent, produced: input.produced ?? agent.produced },
+    input.hasQuestions,
+  );
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
@@ -664,11 +700,6 @@ export function finishAgent(
   return agentById(ctx, agent.id);
 }
 
-// Once the questions are answered, a plan agent's plan still waits for validation.
-export function statusAfterAnswers(kind: AgentKind): 'apply' | 'review' {
-  return kind === 'implement' ? 'apply' : 'review';
-}
-
 export function closeAgent(
   ctx: Ctx,
   session: string,
@@ -679,6 +710,7 @@ export function closeAgent(
   ctx.db
     .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE id = ?`)
     .run(nowIso(ctx), nowIso(ctx), agent.id);
+  endRunsOf(ctx, agent.id);
   logEvent(ctx, session, { ...event, agent: agent.name, agentId: agent.id });
   return agentById(ctx, agent.id);
 }
@@ -687,16 +719,18 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
   return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
 }
 
-const PROMOTIONS: Readonly<Partial<Record<AgentKind, readonly AgentKind[]>>> = {
-  research: ['plan', 'implement'],
-  plan: ['implement'],
-};
+export const PROMOTE_KIND_REQUIRED = 'kind is required: a kind its then lists as promote <kind>';
 
-export const PROMOTE_KIND_REQUIRED =
-  'kind is required: plan or implement for a research agent, implement for a plan one';
+/** The kinds an agent may be promoted to: the promote steps of its then. */
+export function promotionsOf(agent: Agent, kinds: KindRegistry): string[] {
+  return thenOf(agent, kinds)
+    .map(parseThen)
+    .filter((step) => step?.primitive === 'promote')
+    .map((step) => step!.kind!);
+}
 
 export interface PromoteAgentInput {
-  kind: AgentKind | undefined;
+  kind: string | undefined;
   worktree?: string | undefined;
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
@@ -705,6 +739,10 @@ export interface PromoteAgentInput {
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
+  target?: string | undefined;
+  kinds?: KindRegistry | undefined;
+  // The workflow step the promotion moves it to; undefined takes it out of its run.
+  stepIndex?: number | undefined;
 }
 
 export function promoteAgent(
@@ -715,39 +753,54 @@ export function promoteAgent(
 ): Agent {
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
-  if (!isAgentKind(target)) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
-  const allowed = PROMOTIONS[agent.kind] ?? [];
+  if (!target) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
+  if (!input.kinds) throw new CarnetError('INVALID_KIND', `${name} has no kind registry`);
+  const allowed = promotionsOf(agent, input.kinds);
   if (!allowed.includes(target)) {
     throw new CarnetError(
       'INVALID_KIND',
       allowed.length === 0
-        ? `A ${agent.kind} agent is never promoted; only research and plan are`
+        ? `A ${agent.kind} agent is never promoted: its then has no promote`
         : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
     );
   }
-  if (input.worktree && target !== 'implement') {
+  const targetDef = kindDefOf({ name, kindDef: input.kindDef });
+  if (input.worktree && !targetDef.access.includes('worktree')) {
     throw new CarnetError(
       'INVALID_KIND',
-      `A worktree means an implement agent: promote ${name} with kind implement`,
+      `A ${target} agent is read-only and takes no worktree: promote ${name} without one`,
     );
   }
+  const supplied = input.target?.trim() || null;
+  if (supplied === name) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `Target "${name}" is the agent being promoted; name another, or main[:<range>]`,
+    );
+  }
+  const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
-      `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
+      `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL
+         kind_def = ?, produced = NULL, recommended_then = NULL,
+         workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )
     .run(
       target,
+      nextTarget,
       agent.kind,
       input.worktree ?? null,
       input.baseCommit ?? null,
       nowIso(ctx),
       nowIso(ctx),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
+      input.stepIndex ?? null,
+      input.stepIndex ?? null,
       agent.id,
     );
   if (input.cold) {
@@ -801,7 +854,6 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
 }
 
 export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions = {}): Agent[] {
-  publishOverdue(ctx, session);
   const where = options.includeClosed ? '' : "AND status != 'closed'";
   const rows = ctx.db
     .prepare(`SELECT * FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`)

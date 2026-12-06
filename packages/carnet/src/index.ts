@@ -1,7 +1,6 @@
 export type {
   Agent,
   AgentContext,
-  AgentKind,
   KindStep,
   FinishAgentInput,
   ListAgentsOptions,
@@ -9,18 +8,25 @@ export type {
   UpdateAgentInput,
 } from './agents.ts';
 export {
-  AGENT_KINDS,
   CLAUDE_BACKEND,
   KIND_REQUIRED,
-  isAgentKind,
-  KIND_MODES,
   type AgentMode,
+  accessOf,
+  agentAccess,
   agentMode,
+  promotionsOf,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
-  SANDBOX_KINDS,
-  statusWhenDone,
 } from './agents.ts';
+export {
+  actionWord,
+  applicableThen,
+  deliverablesOf,
+  gesturesOf,
+  routeOf,
+  statusWhenDone,
+  thenOf,
+} from './end-steps.ts';
 export {
   type Attachment,
   type AttachmentInput,
@@ -44,10 +50,12 @@ export {
   type ClosedAgent,
   type OpenCarnetOptions,
   openCarnet,
+  openCarnetStore,
   openWorkspaceCarnet,
   openResolvedCarnet,
   type ResolvedCarnet,
 } from './carnet.ts';
+export { CarnetStore } from './store.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   archiveWorkspaceSessions,
@@ -92,6 +100,7 @@ export {
   nextAgent,
   type ReportDocument,
   reportDocument,
+  type ReportSummary,
 } from './kinds.ts';
 export {
   type AgentEventType,
@@ -209,7 +218,7 @@ export {
   checkToolCall,
   type DenyRule,
   GUARDED_TOOLS,
-  KIND_ACCESS,
+  builtInAccess,
   kindOfAgentType,
   scratchRoots,
   type ToolCall,
@@ -308,6 +317,14 @@ export {
   transcriptsIndexed,
 } from './search.ts';
 export { SEARCH_TRIGGER_NAMES, SEARCH_TRIGGERS } from './db/search-schema.ts';
+export { CHANGE_TRIGGER_NAMES, CHANGE_TRIGGERS } from './db/changes-schema.ts';
+export {
+  type Change,
+  type ChangeEntity,
+  type ChangeOp,
+  CHANGES_KEEP_DAYS,
+  CHANGES_PAGE,
+} from './changes.ts';
 export { readClaudeTranscript } from './hosts/claude-code-transcript.ts';
 export { claudeLastContext, claudeTranscriptUsage } from './hosts/claude-code-usage.ts';
 export {
@@ -361,9 +378,9 @@ export {
   EMOJI,
   isAgentStatus,
   isUserActionStatus,
-  KIND_ABBREVIATIONS,
-  KIND_LEGEND,
   KIND_TAG_PATTERN,
+  type KindInUse,
+  kindLegend,
   kindTag,
   LEGEND,
   MAIN_FAILED_EMOJI,
@@ -374,12 +391,16 @@ export {
 } from './status/model.ts';
 export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
+  agentAction,
+  formatClock,
   MAIN_FAILED_SUFFIX,
   MAIN_HEADER,
   MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
+  renderAgentListLine,
+  renderReportHeader,
   renderSections,
   renderStatus,
   renderMainLine,
@@ -393,6 +414,7 @@ export {
   renderNotesSummary,
   SIMILAR_PREFIX,
   type RenderOptions,
+  statusEmoji,
 } from './status/render.ts';
 export {
   labelStatusLine,
@@ -403,15 +425,38 @@ export {
   writeStatusLine,
 } from './status/line.ts';
 export {
-  buildStatusView,
-  formatClock,
-  type StatusLine,
+  type AgentDetail,
+  type AgentView,
+  agentView,
+  type FindingCounts,
+  type SessionView,
+  sessionView,
   type StatusView,
   type StatusViewOptions,
+  statusView,
 } from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
 export { type Turn, type TurnOptions, TURNS } from './turn.ts';
-export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
+export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput, stepText } from './steps.ts';
+export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
+export {
+  DISCUSS,
+  DISCUSSION_ITEMS,
+  type Discussion,
+  type DiscussionItem,
+  discussionReminder,
+} from './discussions.ts';
+export type { BriefResult } from './actions/brief.ts';
+export type {
+  CreateAgentInput,
+  CreateResult,
+  PromoteInput,
+  PromoteResult,
+} from './actions/launch.ts';
+export type { InjectInput, InjectResult } from './actions/report.ts';
+export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
+export { transaction } from './db/transaction.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {
   GENERATED_MARKER,
@@ -448,7 +493,33 @@ export {
 } from './config/profiles.ts';
 export { type Frontmatter, parseFrontmatter } from './frontmatter.ts';
 export {
+  type BuiltInKind,
+  builtInKind,
+  agentTag,
+  kindDefOf,
+  kindDirectories,
+  type KindRegistry,
+  kindBases,
+  kindRoot,
+  KINDS_DIRECTORY,
+  kindSnapshot,
+  loadKinds,
+  requireKind,
+} from './kind-registry.ts';
+export {
+  type BuiltInWorkflow,
+  findWorkflow,
+  loadWorkflows,
+  requireWorkflow,
+  stepTransition,
+  type WorkflowRegistry,
+  WORKFLOWS_DIRECTORY,
+  workflowSnapshot,
+} from './workflow-registry.ts';
+export { RUN_STATUSES, type RunStatus, type WorkflowRun } from './workflow-runs.ts';
+export {
   type Definition,
+  definitionDirectories,
   type Layer,
   type Layered,
   type LayeredOptions,

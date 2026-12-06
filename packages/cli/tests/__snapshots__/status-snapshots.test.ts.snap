@@ -1,0 +1,268 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`rucher status --all snapshot > all 1`] = `
+"HH:MM - test-workspace
+
+docs
+Main
+  idle
+
+Waiting on you
+  nothing
+
+Running
+  ⏳ [rs] docs
+
+shop
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [pl] cache       validate · 1 question
+  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth        inject
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+
+Notes  1 added
+
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status --all snapshot > all kind 1`] = `
+"HH:MM - test-workspace
+
+docs
+Main
+  idle
+
+Waiting on you
+  nothing
+
+Running
+  ⏳ [rs] docs
+
+shop
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1. 👀 [rs] auth  inject
+
+Running
+  nothing
+
+Notes  1 added
+
+[rs] research
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status --watch first frame snapshot 1`] = `
+[
+  "[?25l",
+  "[H[2JHH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [pl] cache       validate · 1 question
+  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth        inject
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+
+Notes
+  + #1  decision  auth stays in session
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer
+👀 review · 📥 apply · 🧪 test · ⏳ running",
+  "[?25h",
+]
+`;
+
+exports[`rucher status snapshot, once > color 1`] = `
+"[2mHH:MM[22m - [36mshop · test-workspace[39m
+
+[1mMain[22m
+[33m  ⏸ Step 1 — applying (waiting on you)[39m
+
+[1mWaiting on you[22m
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [2m[pl][22m cache       validate · 1 question
+  3. 👀 [2m[rv][22m webhook-qa  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [2m[rs][22m auth        inject
+
+[1mWaiting on agents[22m
+  ⏳ [2m[pl][22m waiter  → billing
+
+[1mRunning[22m
+  ⏳ [2m[im][22m billing — migrating the schema
+
+[1mNotes[22m
+  + #1  decision  auth stays in session
+
+[2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
+[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running[22m"
+`;
+
+exports[`rucher status snapshot, once > default 1`] = `
+"HH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [pl] cache       validate · 1 question
+  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth        inject
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+
+Notes
+  + #1  decision  auth stays in session
+
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status snapshot, once > kind 1`] = `
+"HH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1. ❓ [pl] cache  validate · 1 question
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  nothing
+
+Notes
+  + #1  decision  auth stays in session
+
+[pl] plan
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status snapshot, once > narrow 1`] = `
+"HH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waitin…
+
+Waiting on you
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [pl] cache       valid…
+  3. 👀 [rv] webhook-qa  triag…
+  4. 👀 [rs] auth        inject
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating …
+
+Notes
+  + #1  decision  auth stays …
+
+[im] implement · [pl] plan · …
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status snapshot, once > notes open 1`] = `
+"HH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  1.📌 📥 [im] webhook     apply
+  2. ❓ [pl] cache       validate · 1 question
+  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth        inject
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+
+Notes
+› + #1  decision  auth stays in session
+
+n fold · ↑↓ select · enter detail · d drop · q quit
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status snapshot, once > other 1`] = `
+"HH:MM - docs · test-workspace
+
+Main
+  idle
+
+Waiting on you
+  nothing
+
+Running
+  ⏳ [rs] docs
+
+[rs] research
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`rucher status snapshot, once > rows 1`] = `
+"HH:MM - shop · test-workspace
+
+Main
+  ⏸ Step 1 — applying (waiting on you)
+
+Waiting on you
+  … 4 more
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+  … 6 more
+
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;

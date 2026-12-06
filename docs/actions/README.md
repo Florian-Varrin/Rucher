@@ -1,0 +1,11 @@
+# Next actions
+
+`/rucher:next` calls `agent_report`, which ends with the steps for the agent's state, built by Carnet from these files: the text of the gesture the agent waits for, then one list of options from the `then` steps that still apply, the agent's recommended one first, then the gestures every agent has (Modify, Close, Later). One `AskUserQuestion` holds four options: Carnet lays out the first page as the recommended step, Close, Later and, when more remain, **More options (e)**, whose part lists the rest ([more](more.md)); Modify is the question's free text. A finished review's `then` steps are the routes of its findings instead. See [agents](../agents.md#how-an-agent-ends).
+
+Each file is generated into `packages/carnet/src/prompt/next-actions.ts`. The text before the first `<!-- next:<part> -->` marker is for human readers only. In the parts, `{{kind}}` and `{{Kind}}` stand for the kind a step names, `{{target}}` for the agent's target, `{{routes}}` for the routes of a review's findings, and in a workflow run `{{run}}`, `{{agent}}`, `{{round}}`, `{{rounds}}` and `{{worktree}}` for the run, the other agent of a loop, its rounds, and the worktree hint of a kind that works in one.
+
+- Gestures: [question](question.md), [plan](plan.md), [read](read.md), [triage](triage.md), [apply](apply.md).
+- `then` steps: [inject](inject.md), [promote](promote.md), [spawn](spawn.md), [resume source](resume-source.md), [waves](waves.md). `none` shows as Close.
+- Every agent: [modify](modify.md), [close](close.md), [later](later.md), [more](more.md).
+- An item under discussion: [discuss](discuss.md), first, with `{{items}}` for its header (`R <n>/<total>` or `Q <n>/<total>`).
+- An agent in a workflow run: [workflow](workflow.md); `promote` and `spawn` have a `workflow` part, the run's wording of the same step.

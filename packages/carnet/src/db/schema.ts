@@ -1,6 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
-import { SEARCH_BACKFILL, SEARCH_TABLES, SEARCH_TRIGGERS } from './search-schema.ts';
+import { CHANGE_TRIGGERS, CHANGES_TABLE } from './changes-schema.ts';
+import {
+  SEARCH_BACKFILL,
+  SEARCH_TABLES,
+  SEARCH_TRIGGER_NAMES,
+  SEARCH_TRIGGERS,
+} from './search-schema.ts';
+import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -12,6 +19,17 @@ const DISPOSABLE_SESSION = `workspace IS NULL
   AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
+const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+const AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox, launch_requested_at, status_since, backend, model, backend_ref,
+  kind_def, context, mission, attachments, produced, recommended_then`;
+
+const V20_KIND_DEF = `CASE kind ${Object.entries(V20_KIND_DEFS)
+  .map(([kind, definition]) => `WHEN ${sqlText(kind)} THEN ${sqlText(JSON.stringify(definition))}`)
+  .join(' ')} END`;
 
 export const migrations: readonly string[] = [
   `
@@ -610,9 +628,118 @@ CREATE UNIQUE INDEX reference_docs_session_path ON reference_docs(session, path)
   WHERE scope = 'session' AND removed_at IS NULL;
 CREATE INDEX reference_docs_session ON reference_docs(session);
 `,
+  // Every agent keeps the definition of its kind it runs under, so kind_def becomes NOT NULL.
+  `
+${SEARCH_TRIGGER_NAMES.map((name) => `DROP TRIGGER IF EXISTS ${name};`).join('\n')}
+CREATE TABLE agents_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL,
+  promoted_from TEXT,
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  status_since TEXT,
+  backend TEXT,
+  model TEXT,
+  backend_ref TEXT,
+  kind_def TEXT NOT NULL,
+  context TEXT CHECK (context IN ('fork', 'cold')),
+  mission TEXT,
+  attachments TEXT,
+  produced TEXT,
+  recommended_then TEXT
+);
+INSERT INTO agents_new (${AGENT_COLUMNS})
+SELECT ${AGENT_COLUMNS.replace('kind_def', `COALESCE(kind_def, ${V20_KIND_DEF})`)}
+FROM agents;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+CREATE UNIQUE INDEX agents_open_name ON agents(session, name) WHERE status != 'closed';
+CREATE INDEX agents_session_status ON agents(session, status);
+CREATE INDEX agents_session_name ON agents(session, name, id);
+CREATE INDEX agents_host_agent_id ON agents(session, host_agent_id);
+${SEARCH_TRIGGERS}`,
+  // A run keeps its workflow as launched, like an agent its kind; status is checked in code.
+  `
+CREATE TABLE workflow_runs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  step_index INTEGER NOT NULL,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  review_rounds INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX workflow_runs_session ON workflow_runs(session);
+CREATE INDEX workflow_runs_agent ON workflow_runs(agent_id);
+ALTER TABLE agents ADD COLUMN workflow_run INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL;
+ALTER TABLE agents ADD COLUMN step_index INTEGER;
+`,
+  `${CHANGES_TABLE}
+${CHANGE_TRIGGERS}`,
+  // The changes feed covers workflow runs too.
+  CHANGE_TRIGGERS,
+  // Implement's contract already hands in questions; v20 froze its produces at [worktree].
+  `
+UPDATE agents
+SET kind_def = json_set(kind_def, '$.produces', json('["questions","worktree"]'))
+WHERE json_extract(kind_def, '$.root') = 'implement'
+  AND json(json_extract(kind_def, '$.produces')) = '["worktree"]';
+`,
+  // An item under discussion stays as it was; the discussion holds the state until it settles.
+  // backend_ref: the thread holding the discussion, on hosts that open one.
+  `
+CREATE TABLE discussions (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  item TEXT NOT NULL CHECK (item IN ('finding', 'question')),
+  n INTEGER NOT NULL CHECK (n >= 1),
+  opened_at TEXT NOT NULL,
+  settled_at TEXT,
+  outcome TEXT,
+  backend_ref TEXT
+);
+CREATE UNIQUE INDEX discussions_open_item ON discussions(agent_id, item, n)
+  WHERE settled_at IS NULL;
+CREATE INDEX discussions_agent ON discussions(agent_id);
+ALTER TABLE review_findings ADD COLUMN deferred_this_round INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+  20: (db) => {
+    const names = Object.keys(V20_KIND_DEFS);
+    const unknown = db
+      .prepare(
+        `SELECT DISTINCT kind FROM agents WHERE kind_def IS NULL
+           AND kind NOT IN (${names.map(() => '?').join(', ')})`,
+      )
+      .all(...names) as { kind: string }[];
+    if (unknown.length === 0) return;
+    throw new Error(
+      `Every agent now keeps its kind's definition, and these kinds have no built-in one: ${unknown.map((row) => row.kind).join(', ')}. ` +
+        "Delete those agents with the previous rucher, or in SQL: DELETE FROM agents WHERE kind = '<kind>'",
+    );
+  },
   11: (db) => {
     const kept = db
       .prepare(

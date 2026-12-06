@@ -118,6 +118,7 @@ export function handleSessionStart(
   // A compaction happens inside a turn; any other start follows a turn that may have died unseen.
   if (source !== 'compact') carnet.turn.end(session.id);
   carnet.sessions.purge(session.id, purgeDays(env.RUCHER_PURGE_DAYS));
+  carnet.changes.purge();
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };
   const launchedVersion = env.RUCHER_PROMPT_VERSION || null;

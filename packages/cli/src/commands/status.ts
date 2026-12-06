@@ -1,10 +1,10 @@
 import {
-  type AgentKind,
   type Carnet,
   workspaceLabel,
   BLOCKED_HEADER,
-  KIND_LEGEND,
   KIND_TAG_PATTERN,
+  type KindInUse,
+  kindLegend,
   LEGEND,
   MAIN_HEADER,
   MAIN_IDLE,
@@ -12,12 +12,14 @@ import {
   type NotesMode,
   SIMILAR_PREFIX,
   renderSections,
+  formatClock,
   type Session,
-  type StatusView,
+  type SessionView,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { pluginLagNotice } from '../plugin.ts';
+import { refreshStatusLine } from '../status-line.ts';
 import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
 import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watch-keys.ts';
@@ -25,7 +27,7 @@ import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watc
 export interface StatusOptions {
   session?: string | undefined;
   all?: boolean | undefined;
-  kind?: AgentKind | undefined;
+  kind?: string | undefined;
   interaction?: WatchState | undefined;
   rows?: number | undefined;
 }
@@ -72,7 +74,9 @@ export function colorizeStatus(text: string, io: Io): string {
   return [paint(io).dim(time), ...rest.map((line) => colorizeLine(line, io))].join('\n');
 }
 
-function sessionName(session: Session): string {
+type Named = Pick<Session, 'id' | 'name'>;
+
+function sessionName(session: Named): string {
   return session.name ?? session.id.slice(0, 8);
 }
 
@@ -83,18 +87,12 @@ function sessionLabel(carnet: Carnet, session: Session, columns: number): string
   return room > 1 ? `${name} · ${truncate(workspaceLabel(carnet.workspace), room)}` : name;
 }
 
-function sessionHeader(session: Session, io: Io): string {
+function sessionHeader(session: Named, io: Io): string {
   return paint(io).cyan(truncate(sessionName(session), io.columns));
 }
 
-function sessionLines(
-  session: Session,
-  view: StatusView,
-  io: Io,
-  notes: NotesMode = 'full',
-): string[] {
-  if (session.status === 'archived')
-    return [paint(io).dim('  archived, see rucher sessions --all')];
+function sessionLines(view: SessionView, io: Io, notes: NotesMode = 'full'): string[] {
+  if (view.status === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
   return renderSections(view, { notes })
     .split('\n')
     .map((line) => colorizeLine(line, io));
@@ -114,14 +112,8 @@ function noteDetailLines(carnet: Carnet, id: number): string[] {
   return lines;
 }
 
-function interactiveLines(
-  carnet: Carnet,
-  session: Session,
-  view: StatusView,
-  io: Io,
-  state: WatchState,
-): string[] {
-  if (!state.notesOpen || session.status === 'archived') return sessionLines(session, view, io);
+function interactiveLines(carnet: Carnet, view: SessionView, io: Io, state: WatchState): string[] {
+  if (!state.notesOpen || view.status === 'archived') return sessionLines(view, io);
   const colors = paint(io);
   const raw = renderSections(view, { notes: 'expanded' }).split('\n');
   const header = raw.indexOf(NOTES_HEADER);
@@ -139,7 +131,7 @@ function interactiveLines(
   });
 }
 
-function footerLine(view: StatusView, io: Io, state: WatchState | undefined): string | null {
+function footerLine(view: SessionView, io: Io, state: WatchState | undefined): string | null {
   if (!state) return null;
   const colors = paint(io);
   if (state.reason !== null) {
@@ -150,43 +142,49 @@ function footerLine(view: StatusView, io: Io, state: WatchState | undefined): st
   return state.notesOpen ? colors.dim(KEYS_HINT) : null;
 }
 
-function hasSomethingToShow(carnet: Carnet, session: Session): boolean {
-  return (
-    carnet.agents.list(session.id).length > 0 ||
-    carnet.table.get(session.id) !== undefined ||
-    carnet.notes.activity(session.id).length > 0
-  );
-}
-
-function sessionBlock(session: Session, view: StatusView, io: Io): string {
-  return [sessionHeader(session, io), ...sessionLines(session, view, io, 'summary')].join('\n');
+function sessionBlock(view: SessionView, io: Io): string {
+  return [sessionHeader(view, io), ...sessionLines(view, io, 'summary')].join('\n');
 }
 
 const CUT_ORDER = ['Notes', 'Running', 'Waiting on agents', 'Waiting on you'];
 // Browsing notes keeps them on screen: the other sections give way first.
 const NOTES_OPEN_CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on you', 'Notes'];
 
-function legendLines(io: Io, fit: boolean): string[] {
+function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);
   const legend = fit ? wrapLegend(LEGEND, io.columns) : [LEGEND];
-  return [colors.dim(truncate(KIND_LEGEND, io.columns)), ...legend.map((line) => colors.dim(line))];
+  const kindLine = kindLegend(kinds);
+  return [
+    ...(kindLine ? [colors.dim(truncate(kindLine, io.columns))] : []),
+    ...legend.map((line) => colors.dim(line)),
+  ];
 }
 
 function layout(
   io: Io,
   rows: number | undefined,
-  parts: { head: string[]; body: string[]; footer: string[]; cutOrder: readonly string[] },
+  parts: {
+    head: string[];
+    body: string[];
+    footer: string[];
+    cutOrder: readonly string[];
+    kinds: readonly KindInUse[];
+  },
 ): string {
   if (rows === undefined) {
-    return [...parts.head, ...parts.body, '', ...parts.footer, ...legendLines(io, false)].join(
-      '\n',
-    );
+    return [
+      ...parts.head,
+      ...parts.body,
+      '',
+      ...parts.footer,
+      ...legendLines(io, false, parts.kinds),
+    ].join('\n');
   }
   const colors = paint(io);
   return fitToRows({
     head: parts.head,
     body: parts.body,
-    bottom: [...parts.footer, ...legendLines(io, true)],
+    bottom: [...parts.footer, ...legendLines(io, true, parts.kinds)],
     rows,
     cutOrder: parts.cutOrder,
     more: (count) => colors.dim(`  … ${count} more`),
@@ -197,18 +195,18 @@ function singleView(
   carnet: Carnet,
   session: Session,
   io: Io,
-  kind: AgentKind | undefined,
+  kind: string | undefined,
   state?: WatchState,
   rows?: number,
 ): string {
   const colors = paint(io);
-  const view = carnet.status.view(session, { kind });
+  const status = carnet.status.view({ session: session.id, kind });
+  const view = status.sessions[0]!;
+  const time = formatClock(new Date(status.at));
   const separator = ' - ';
-  const label = sessionLabel(carnet, session, io.columns - view.time.length - separator.length);
-  const title = `${colors.dim(view.time)}${separator}${colors.cyan(label)}`;
-  const body = state
-    ? interactiveLines(carnet, session, view, io, state)
-    : sessionLines(session, view, io);
+  const label = sessionLabel(carnet, session, io.columns - time.length - separator.length);
+  const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
+  const body = state ? interactiveLines(carnet, view, io, state) : sessionLines(view, io);
   const footer = footerLine(view, io, state);
   const lag = pluginLagNotice(session.pluginVersion);
   return layout(io, rows, {
@@ -216,16 +214,13 @@ function singleView(
     body,
     footer: footer ? [footer] : [],
     cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,
+    kinds: status.kinds,
   });
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
-  const sessions = options.all
-    ? carnet.sessions
-        .list({ includeTemp: true })
-        .filter((session) => hasSomethingToShow(carnet, session))
-    : [];
-  if (sessions.length === 0) {
+  const all = options.all ? carnet.status.view({ all: true, kind: options.kind }) : undefined;
+  if (!all || all.sessions.length === 0) {
     return singleView(
       carnet,
       resolveSession(carnet, options.session),
@@ -235,12 +230,8 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
       options.rows,
     );
   }
-  let time = '';
-  const blocks = sessions.map((session) => {
-    const view = carnet.status.view(session, { kind: options.kind });
-    time ||= view.time;
-    return sessionBlock(session, view, io);
-  });
+  const time = formatClock(new Date(all.at));
+  const blocks = all.sessions.map((view) => sessionBlock(view, io));
   const colors = paint(io);
   const separator = ' - ';
   const workspace = truncate(
@@ -253,6 +244,7 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     body: blocks.join('\n\n').split('\n'),
     footer: [],
     cutOrder: [],
+    kinds: all.kinds,
   });
 }
 
@@ -299,9 +291,20 @@ const SHOW_CURSOR = '\x1b[?25h';
 export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Promise<void> {
   return new Promise((resolve) => {
     let last = '';
+    let painted = { seq: -1, minute: '' };
     const interactive = options.keys !== undefined && !options.all;
     let state = INITIAL_WATCH_STATE;
+    const moment = () => {
+      let seq = Number.NaN;
+      try {
+        seq = carnet.changes.lastSeq();
+      } catch {
+        // NaN never equals itself: a failing read repaints on every tick.
+      }
+      return { seq, minute: formatClock(carnet.now()) };
+    };
     const repaint = () => {
+      painted = moment();
       let text: string;
       try {
         text = renderStatusView(carnet, io, {
@@ -317,9 +320,23 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       // A full-height frame ends on its last row: a trailing newline would scroll the top line away.
       io.stdout(`${CLEAR}${text}${io.rows === undefined ? '\n' : ''}`);
     };
-    // Typing a reason pauses the refresh so the prompt line stays put.
+    const sweep = () => {
+      try {
+        const published = carnet.agents.sweepOverdue();
+        for (const session of new Set(published.map((agent) => agent.session))) {
+          refreshStatusLine(carnet, session, io.env);
+        }
+      } catch {
+        return;
+      }
+    };
+    // A tick repaints only when Carnet changed or the clock turned, and never while a reason is
+    // typed, so the prompt line stays put.
     const timer = setInterval(() => {
-      if (state.reason === null) repaint();
+      sweep();
+      if (state.reason !== null) return;
+      const now = moment();
+      if (now.seq !== painted.seq || now.minute !== painted.minute) repaint();
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);
     let stopped = false;

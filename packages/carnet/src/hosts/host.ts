@@ -1,3 +1,4 @@
+import type { ThenPrimitive } from '@rucher/protocol';
 import { CarnetError } from '../errors.ts';
 import type { Workspace } from '../workspace/locate.ts';
 import type { Session } from '../sessions.ts';
@@ -145,6 +146,8 @@ export interface Host {
   id: string;
   displayName: string;
   orchestration: Orchestration;
+  // The then steps the host can run; the others never show as a next step.
+  thenPrimitives: readonly ThenPrimitive[];
   renderRunDirectory(workspace: Workspace): HostRender;
   // The host's own files kept per run directory, moved when a workspace is renamed.
   relocateProject?(

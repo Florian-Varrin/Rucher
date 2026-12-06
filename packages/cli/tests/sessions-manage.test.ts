@@ -86,7 +86,9 @@ test('drop archives, and only --purge deletes the transcript', () => {
   expect(existsSync(join(project, 'a1.jsonl'))).toBe(true);
 
   const io = makeIo({ env });
-  sessionsDrop(carnet, 'shop-auth', io, { purge: true });
+  sessionsDrop(new Carnet(carnet.db, carnet.workspace, { env }), 'shop-auth', io, {
+    purge: true,
+  });
   expect(existsSync(join(project, 'a1.jsonl'))).toBe(false);
   expect(existsSync(join(project, 'a1'))).toBe(false);
   expect(io.output.join('')).toContain(`deleted ${join(project, 'a1.jsonl')}`);

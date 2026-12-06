@@ -46,11 +46,16 @@ export function unpairedAgent(
   return row && toAgent(row);
 }
 
+// An agent whose kind hands in a plan, registered but not launched yet.
 export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
   const row = ctx.db
     .prepare(
       `SELECT * FROM agents
-       WHERE session = ? AND kind = 'plan' AND status = 'running' AND host_agent_id IS NULL
+       WHERE session = ? AND status = 'running' AND host_agent_id IS NULL
+         AND (
+           EXISTS (SELECT 1 FROM json_each(kind_def, '$.produces') WHERE value = 'plan')
+           OR EXISTS (SELECT 1 FROM json_each(kind_def, '$.produces.declared') WHERE value = 'plan')
+         )
        ORDER BY started_at ASC, id ASC LIMIT 1`,
     )
     .get(session) as AgentRow | undefined;

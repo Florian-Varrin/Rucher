@@ -13,11 +13,13 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
 - **NULLs are distinct in UNIQUE**: unique names among NULL keys need a second partial unique index.
 - **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
-- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` again, or search stops following that table (a test checks every trigger exists at the latest version).
+- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` and `CHANGE_TRIGGERS` again (also for `workflow_runs`), or search and the changes feed stop following that table (tests check every trigger exists at the latest version). The change triggers name no column, so an `ADD COLUMN` needs nothing.
 - **An upsert into `search_docs` uses `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`**: REPLACE deletes without firing delete triggers, which leaves the FTS index out of sync.
+- **A migration never imports generated or living code**: its SQL must stay what it was when it shipped. Migration 20 embeds the built-in kinds as frozen literals (`db/v20-kind-defs.ts`), not `prompt/kinds.ts`.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
-- **Reads write:** `getAgent`/`listAgents` publish overdue agents and MCP calls touch the session, so a read-only client would trigger writes.
+- **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
+- **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (carnet and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 
 ## Agents and reports
 
@@ -45,7 +47,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Kind confusion with a built-in subagent type happens before any skill body loads**: only descriptions, MCP instructions and core rules steer it; the PreToolUse deny on `Agent` is the backstop.
 - **Scratchpads sit under `/tmp/claude-<uid>` on Linux whatever `TMPDIR` says**, and macOS `/tmp` is `/private/tmp`: the guard compares real paths across all known roots.
 - **Pattern guards on Bash judge text, not effects**: quotes, comments and heredocs must be parsed as text; git global options (`-C`, `-c`) must be matched.
-- **Plugin command names follow their folder under `commands/`** (`start/review` gives `rucher:start:review`); `skills/` is read one level deep.
+- **Plugin skill names follow their folder under `skills/`**, read one level deep (`skills/start` gives `rucher:start`); a folder under `commands/` nests (`commands/start/review` gives `rucher:start:review`).
 - **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
 - **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
@@ -54,6 +56,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## CLI and tests
 
 - **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
+- **Definitions and `workspace.json` are cached by file stamp** (`mtimeMs`, size, inode): a test that rewrites one with the same size within one clock tick bumps its mtime (`utimesSync`) or reads the old definition.
 - **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
 - **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
 - **Shell completion never sees options typed after the cursor.**
@@ -61,7 +64,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The pane colours lines after truncation**: dimming a token must check it survived the cut.
 - **Node warns on stderr when `NO_COLOR` and `FORCE_COLOR` are both set**: binary tests cannot assert exact stderr.
 - **Use `pnpm exec vp check --fix`**, not `npx vp`, which does not pick the workspace's Vite+.
-- **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails.
+- **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails. Generated TypeScript is laid out the formatter's way too (`renderBuiltInKinds`).
+- **`packages/cli/scripts/` run while the packages build** (`pnpm run build`), before any `dist/` exists: they import other packages' sources by relative path, never `@rucher/carnet` or `@rucher/protocol`.
+- **Lint flags a `then` key** (`unicorn/no-thenable`): the rule is off, since `then` is a field of kind definitions.
 
 ## Git and releases
 

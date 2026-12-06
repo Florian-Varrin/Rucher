@@ -56,6 +56,7 @@ function populate(env: NodeJS.ProcessEnv, name: string, session: string, repos: 
   carnet.agents.start(session, { name: 'cache', task: 't', kind: 'plan' });
   writeFileSync(join(reports, 'cache.md'), `# ${name} cache\n`);
   writeFileSync(join(reports, 'cache.plan.md'), `# ${name} plan\n`);
+  writeFileSync(join(reports, 'cache.security-review.md'), `# ${name} security\n`);
   carnet.agents.finish(session, 'cache', {
     reportPath: join(reports, 'cache.md'),
     hasQuestions: false,
@@ -143,6 +144,9 @@ test('ws merge moves sessions, renumbered notes, files and conversations into th
   const reports = join(store.runDirectory, 'reports');
   expect(readFileSync(join(reports, 'shop-cache.md'), 'utf8')).toBe('# shop cache\n');
   expect(readFileSync(join(reports, 'shop-cache.plan.md'), 'utf8')).toBe('# shop plan\n');
+  expect(readFileSync(join(reports, 'shop-cache.security-review.md'), 'utf8')).toBe(
+    '# shop security\n',
+  );
   expect(readFileSync(join(reports, 'cache.md'), 'utf8')).toBe('# store cache\n');
   expect(
     rows(
@@ -215,6 +219,7 @@ test('the plan names the renumbering and every renamed file, and writes nothing'
   expect(plan.reports.map((move) => move.to.split('/').pop())).toEqual([
     'shop-cache.md',
     'shop-cache.plan.md',
+    'shop-cache.security-review.md',
   ]);
   expect(workspaceExists('shop', env)).toBe(true);
   expect(existsSync(shop.runDirectory)).toBe(true);

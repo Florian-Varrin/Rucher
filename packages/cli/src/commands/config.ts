@@ -1,10 +1,11 @@
 import { existsSync, readdirSync } from 'node:fs';
 import {
-  AGENT_KINDS,
   CarnetError,
   effectiveRun,
+  kindBases,
   globalConfigPath,
   loadGlobalConfig,
+  loadKinds,
   loadProfiles,
   loadWorkspace,
   profileLookup,
@@ -19,6 +20,8 @@ import {
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
+import { kindProblems } from './kinds.ts';
+import { workflowProblems } from './workflows.ts';
 import { profileProblems } from './profiles.ts';
 
 export interface ConfigShowOptions {
@@ -70,8 +73,12 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     const problems = workspace?.configProblem
       ? [workspace.configProblem, ...resolved.problems]
       : resolved.problems;
-    const kinds = options.kind ? [options.kind] : [...AGENT_KINDS];
-    const runs = kinds.map((kind) => ({ kind, ...effectiveRun(resolved, kind) }));
+    const registry = loadKinds(io.env, workspace);
+    const kinds = options.kind ? [options.kind] : [...registry.resolved.keys()];
+    const runs = kinds.map((kind) => ({
+      kind,
+      ...effectiveRun(resolved, kind, kindBases(registry, kind)),
+    }));
     if (options.json) {
       io.stdout(
         `${JSON.stringify(
@@ -138,20 +145,28 @@ function attempt<T>(errors: string[], run: () => T): T | undefined {
   }
 }
 
-function unknownKinds(source: Source | undefined, origin: string): string[] {
+function unknownKinds(
+  source: Source | undefined,
+  origin: string,
+  kinds: readonly string[],
+): string[] {
   return [...(source?.keys() ?? [])]
     .filter((key) => key.startsWith('run.kinds.'))
     .map((key) => key.slice('run.kinds.'.length))
-    .filter((kind) => !(AGENT_KINDS as readonly string[]).includes(kind))
-    .map((kind) => `${origin}: run.${kind} names no known kind (${AGENT_KINDS.join(', ')})`);
+    .filter((kind) => !kinds.includes(kind))
+    .map((kind) => `${origin}: run.${kind} names no known kind (${kinds.join(', ')})`);
 }
+
+const kindNames = (env: NodeJS.ProcessEnv, workspace?: Workspace) => [
+  ...loadKinds(env, workspace).resolved.keys(),
+];
 
 export function configCheck(io: Io, options: { workspace?: string | undefined } = {}): number {
   const errors: string[] = [];
   const warnings: string[] = [];
   const globalPath = globalConfigPath(io.env);
   const global = attempt(errors, () => loadGlobalConfig(io.env));
-  warnings.push(...unknownKinds(global, globalPath));
+  warnings.push(...unknownKinds(global, globalPath, kindNames(io.env)));
   const checked = [globalPath];
   const workspaces: Workspace[] = [];
   const reported = new Set<string>();
@@ -176,11 +191,15 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
     if (!workspace) continue;
     workspaces.push(workspace);
     if (workspace.configProblem) errors.push(workspace.configProblem);
-    warnings.push(...unknownKinds(workspace.config, `workspace ${name}`));
+    warnings.push(
+      ...unknownKinds(workspace.config, `workspace ${name}`, kindNames(io.env, workspace)),
+    );
     resolveFor(`workspace ${name}`, workspace);
   }
   errors.push(...profileProblems(io.env, workspaces));
-  checked.push('profiles');
+  errors.push(...kindProblems(io.env, workspaces));
+  errors.push(...workflowProblems(io.env, workspaces));
+  checked.push('profiles', 'kinds', 'workflows');
   for (const warning of warnings) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;

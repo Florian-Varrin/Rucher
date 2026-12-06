@@ -1,24 +1,21 @@
+import {
+  BACKEND_IDS,
+  type BackendId,
+  GESTURES,
+  type RunPair,
+  RunPairSchema,
+} from '@rucher/protocol';
 import * as z from 'zod/v4';
 import { CarnetError } from '../errors.ts';
 
-export const BACKENDS = ['claude', 'cursor'] as const;
-export type Backend = (typeof BACKENDS)[number];
+export const BACKENDS = BACKEND_IDS;
+export type Backend = BackendId;
+export type { RunPair };
 
 // Names only: endpoints and protocols arrive with the decider.
 export const DECIDER_PROVIDERS = ['cloudflare', 'typesafe', 'openai', 'ollama'] as const;
 
-export const GESTURES = [
-  'permission',
-  'read',
-  'question',
-  'launch',
-  'plan',
-  'triage',
-  'apply',
-  'commit',
-  'push',
-  'pr',
-] as const;
+export { GESTURES };
 
 export const DECISION_USAGES = [
   'permission',
@@ -33,36 +30,7 @@ export const DECISION_USAGES = [
   'dream',
 ] as const;
 
-export interface RunPair {
-  backend?: Backend | undefined;
-  model?: string | undefined;
-}
-
-function backendOf(value: string, context: z.core.$RefinementCtx<unknown>): Backend | undefined {
-  if ((BACKENDS as readonly string[]).includes(value)) return value as Backend;
-  context.addIssue({
-    code: 'custom',
-    message: `run uses a backend: ${BACKENDS.join(' or ')}, not ${value}`,
-  });
-  return undefined;
-}
-
-const pairSchema = z
-  .union([
-    z.string().min(1),
-    z.strictObject({ backend: z.string().min(1).optional(), model: z.string().min(1).optional() }),
-  ])
-  .transform((value, context): RunPair => {
-    if (typeof value === 'string') {
-      const slash = value.indexOf('/');
-      const backend = backendOf(slash === -1 ? value : value.slice(0, slash), context);
-      return slash === -1 ? { backend } : { backend, model: value.slice(slash + 1) };
-    }
-    return {
-      ...(value.backend === undefined ? {} : { backend: backendOf(value.backend, context) }),
-      ...(value.model === undefined ? {} : { model: value.model }),
-    };
-  });
+const pairSchema = RunPairSchema;
 
 const COUNT_UNITS: Record<string, number> = { k: 1e3, m: 1e6 };
 const DURATION_UNITS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };

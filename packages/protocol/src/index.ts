@@ -35,6 +35,46 @@ export {
   type RequestOptions,
 } from './client.ts';
 export { ERROR_CODES, type ErrorName, type ErrorObject, ProtocolError } from './errors.ts';
+export {
+  ACCESSES,
+  AGENT_MODES,
+  AccessSchema,
+  type AgentMode,
+  AgentModeSchema,
+  DEFINITION_LAYERS,
+  DEFINITION_NAME,
+  type DefinitionLayer,
+  DefinitionLayerSchema,
+  type Deliverable,
+  DELIVERABLES,
+  DeliverableSchema,
+  GESTURE_DELIVERABLE,
+  KIND_ABBR_PATTERN,
+  KIND_TARGETS,
+  type KindAccess,
+  type KindDefinition,
+  KindDefinitionSchema,
+  type KindFields,
+  KindFieldsSchema,
+  KindTargetSchema,
+  parseThen,
+  type Produces,
+  ProducesSchema,
+  SUPERVISOR_GESTURES,
+  type SupervisorGesture,
+  SupervisorGestureSchema,
+  THEN_PRIMITIVES,
+  ThenSchema,
+  type ThenPrimitive,
+  type ThenStep,
+  WORKFLOW_VIAS,
+  type WorkflowDefinition,
+  WorkflowDefinitionSchema,
+  type WorkflowFields,
+  WorkflowFieldsSchema,
+  type WorkflowStep,
+  WorkflowStepSchema,
+} from './kinds.ts';
 export { type EventName, type EventPayload, EVENTS, type Events, isEventName } from './events.ts';
 export { createLineDecoder, encodeLine, type LineDecoder, MAX_LINE_LENGTH } from './framing.ts';
 export {
@@ -96,5 +136,6 @@ export {
   OrchestrationSchema,
 } from './orchestration.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
+export { BACKEND_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';

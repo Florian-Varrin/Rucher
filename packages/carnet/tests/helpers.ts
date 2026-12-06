@@ -1,7 +1,15 @@
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { Carnet, type Workspace, MEMORY_DB, openDatabase } from '../src/index.ts';
+import type { KindDefinition } from '@rucher/protocol';
+import {
+  Carnet,
+  type Workspace,
+  loadKinds,
+  MEMORY_DB,
+  openDatabase,
+  requireKind,
+} from '../src/index.ts';
 
 export function tempDirectory(prefix = 'carnet-'): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -14,6 +22,10 @@ export function makeClock(start = '2026-10-31T15:41:00.000Z'): () => Date {
 
 export function testHome(): NodeJS.ProcessEnv {
   return { RUCHER_HOME: tempDirectory('rucher-home-') };
+}
+
+export function builtInDef(name: string): KindDefinition {
+  return requireKind(loadKinds(testHome(), null), name);
 }
 
 export function workspaceAt(root: string, name: string, repos: readonly string[]): Workspace {

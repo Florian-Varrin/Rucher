@@ -13,6 +13,8 @@ test('migrates an in-memory database to the latest version', () => {
     'active_days',
     'agent_questions',
     'agents',
+    'changes',
+    'discussions',
     'events',
     'note_citations',
     'note_repos',
@@ -28,7 +30,9 @@ test('migrates an in-memory database to the latest version', () => {
     'search_sources',
     'session_repos',
     'sessions',
+    'sqlite_sequence',
     'table_items',
+    'workflow_runs',
   ]);
   db.close();
 });
