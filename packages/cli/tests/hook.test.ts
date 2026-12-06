@@ -1,9 +1,11 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AGENT_BRIEF_HINT,
   createWorkspace,
   databasePath,
+  forkStartContext,
   migrations,
   openCarnet,
   OUTSIDE_RUCHER_NOTICE,
@@ -106,7 +108,7 @@ test('on resume it prints the session state as additional context', () => {
     hookSpecificOutput: { hookEventName: string; additionalContext: string };
   };
   expect(output.hookSpecificOutput.hookEventName).toBe('SessionStart');
-  expect(output.hookSpecificOutput.additionalContext).toContain('state when resumed');
+  expect(output.hookSpecificOutput.additionalContext).toContain('Full state: session_resume_info');
 });
 
 test('subagent hooks flag a fork that stopped without agent_done', () => {
@@ -234,6 +236,26 @@ test('named sub-agents get the reporting rules, forks inherit them', () => {
   expect(fork.output).toEqual([]);
 });
 
+test('a fork paired with its agent gets its contract at start, outside the main context', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'a-fork',
+    agent_type: 'fork',
+    description: 'cache',
+  });
+  expect(subagentStart(event, io)).toBe(0);
+  const context = JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string;
+  expect(context).toBe(forkStartContext({ name: 'cache', kind: 'plan' }));
+  expect(context).toContain('You are a plan agent');
+});
+
 test('a helper subagent started next to a launch leaves the agent for its fork', () => {
   const { root, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
@@ -260,7 +282,7 @@ test('a helper subagent started next to a launch leaves the agent for its fork',
   after.close();
 });
 
-test('post-tool-use adds a repo memory once, and stays silent otherwise', () => {
+test('post-tool-use stays silent, even on a repo with notes', () => {
   const { root, api, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
   carnet.notes.add({
@@ -269,22 +291,12 @@ test('post-tool-use adds a repo memory once, and stays silent otherwise', () => 
     repos: [api.split('/').pop() ?? ''],
   });
   carnet.close();
-  const payload = (input: Record<string, unknown>) =>
-    JSON.stringify({ session_id: SESSION, cwd: root, tool_name: 'Read', tool_input: input });
-  const first = makeIo({ env });
-  expect(postToolUse(payload({ file_path: join(api, 'src', 'pay.ts') }), first)).toBe(0);
-  const output = JSON.parse(first.output.join('')) as {
-    hookSpecificOutput: { hookEventName: string; additionalContext: string };
-  };
-  expect(output.hookSpecificOutput.hookEventName).toBe('PostToolUse');
-  expect(output.hookSpecificOutput.additionalContext).toContain('double charges');
-  const again = makeIo({ env });
-  postToolUse(payload({ file_path: join(api, 'src', 'other.ts') }), again);
-  expect(again.output).toEqual([]);
-  const outside = makeIo({ env });
-  postToolUse(payload({ file_path: join(root, 'notes.md') }), outside);
-  expect(outside.output).toEqual([]);
-  expect(outside.errors).toEqual([]);
+  const io = makeIo({ env });
+  const payload = { session_id: SESSION, cwd: root, tool_name: 'Read' };
+  const read = { ...payload, tool_input: { file_path: join(api, 'src', 'pay.ts') } };
+  expect(postToolUse(JSON.stringify(read), io)).toBe(0);
+  expect(io.output).toEqual([]);
+  expect(io.errors).toEqual([]);
 });
 
 function twoWorkspacesSharingApi() {
@@ -334,4 +346,56 @@ test('a known session id keeps the session in its workspace', () => {
   const inShop = openCarnet({ cwd: shop, env });
   expect(inShop.sessions.list({ includeTemp: true })).toEqual([]);
   inShop.close();
+});
+
+function subagentMetadata(agentId: string, description: string): string {
+  const directory = tempDirectory('transcripts-');
+  const subagents = join(directory, SESSION, 'subagents');
+  mkdirSync(subagents, { recursive: true });
+  writeFileSync(join(subagents, `agent-${agentId}.meta.json`), JSON.stringify({ description }));
+  return join(directory, `${SESSION}.jsonl`);
+}
+
+function startContext(io: ReturnType<typeof makeIo>): string {
+  return JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string;
+}
+
+test('parallel forks pair by the metadata beside the main transcript, not by start order', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = JSON.stringify({
+    session_id: SESSION,
+    cwd: root,
+    agent_id: 'id-b',
+    agent_type: 'fork',
+    transcript_path: subagentMetadata('id-b', 'bravo'),
+  });
+  expect(subagentStart(event, io)).toBe(0);
+  expect(startContext(io)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
+  const after = openCarnet({ cwd: root, env });
+  expect(after.agents.get(SESSION, 'bravo')?.hostAgentId).toBe('id-b');
+  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  after.close();
+});
+
+test('a fork paired by a guess between siblings gets the agent_brief hint, not a contract', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'alpha', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'bravo', task: 't', kind: 'implement' });
+  carnet.close();
+  const event = (agentId: string) =>
+    JSON.stringify({ session_id: SESSION, cwd: root, agent_id: agentId, agent_type: 'fork' });
+  const first = makeIo({ env });
+  expect(subagentStart(event('id-1'), first)).toBe(0);
+  expect(startContext(first)).toBe(AGENT_BRIEF_HINT);
+  const last = makeIo({ env });
+  expect(subagentStart(event('id-2'), last)).toBe(0);
+  expect(startContext(last)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
 });

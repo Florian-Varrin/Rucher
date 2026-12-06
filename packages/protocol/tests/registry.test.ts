@@ -1,0 +1,83 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from 'vite-plus/test';
+import { EVENTS, isMethodName, METHODS, parseLine, RequestSchema } from '../src/index.ts';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('final entries carry schemas, drafts name who fills them', () => {
+  for (const [name, entry] of [...Object.entries(METHODS), ...Object.entries(EVENTS)]) {
+    if (entry.status === 'final') {
+      expect('params' in entry || 'payload' in entry, name).toBe(true);
+    } else {
+      expect(entry.filledBy.length, name).toBeGreaterThan(0);
+    }
+  }
+  expect(
+    Object.keys(METHODS).filter((name) => METHODS[name as keyof typeof METHODS].status === 'final'),
+  ).toEqual(['initialize', 'server.status', 'server.stop', 'server.release']);
+  expect(EVENTS['agent.done'].reserved).toEqual(['produced', 'recommendedThen']);
+});
+
+test('every fixture exchange is valid against its method schemas', () => {
+  const files = readdirSync(join(root, 'fixtures')).filter((file) => file.endsWith('.json'));
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const fixture = JSON.parse(readFileSync(join(root, 'fixtures', file), 'utf8'));
+    expect(isMethodName(fixture.method), file).toBe(true);
+    const entry = METHODS[fixture.method as keyof typeof METHODS];
+    if (entry.status !== 'final') continue;
+    const request = RequestSchema.parse(fixture.request);
+    expect(request.method).toBe(fixture.method);
+    expect(entry.params.safeParse(request.params).success, file).toBe(true);
+    expect(entry.result.safeParse(fixture.response.result).success, file).toBe(true);
+  }
+});
+
+test('the NDJSON fixture parses line by line, final results match their schema', () => {
+  const lines = readFileSync(join(root, 'fixtures', 'handshake.ndjson'), 'utf8')
+    .trim()
+    .split('\n');
+  const methods = new Map<string | number, string>();
+  for (const line of lines) {
+    const message = parseLine(line);
+    if (message.kind === 'request') methods.set(message.message.id, message.message.method);
+    if (message.kind !== 'response' || !('result' in message.message)) continue;
+    const method = methods.get(message.message.id) as keyof typeof METHODS;
+    const entry = METHODS[method];
+    if (entry.status === 'final')
+      expect(entry.result.safeParse(message.message.result).success).toBe(true);
+  }
+  expect(methods.size).toBe(3);
+});
+
+function imports(file: string): string[] {
+  return [...readFileSync(file, 'utf8').matchAll(/from '([^']+)'/g)].map((match) => match[1] ?? '');
+}
+
+test('the root entry never reaches node built-ins', () => {
+  const seen = new Set<string>();
+  const queue = [join(root, 'src', 'index.ts')];
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of imports(file)) {
+      expect(specifier.startsWith('node:'), `${file} imports ${specifier}`).toBe(false);
+      if (specifier.startsWith('.')) queue.push(resolve(dirname(file), specifier));
+    }
+  }
+  expect(seen.has(join(root, 'src', 'node.ts'))).toBe(false);
+});
+
+test('no source still names the server by its old name', () => {
+  const files = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' }).filter(
+    (file) => file.endsWith('.ts'),
+  );
+  for (const file of files) {
+    expect(readFileSync(join(root, 'src', file), 'utf8').toLowerCase(), file).not.toContain(
+      'cadre',
+    );
+  }
+});

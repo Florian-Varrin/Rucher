@@ -1,11 +1,11 @@
 import type { Carnet } from '../carnet.ts';
-import type { Host, HostPromptPayload } from '../hosts/host.ts';
+import type { HookHost, HostPromptPayload } from '../hosts/host.ts';
 import type { Session } from '../sessions.ts';
 import type { TurnOptions } from '../turn.ts';
 
 export function handleUserPromptSubmit(
   carnet: Carnet,
-  host: Host,
+  host: HookHost,
   payload: HostPromptPayload,
   options: TurnOptions = {},
 ): Session {

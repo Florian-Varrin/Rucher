@@ -86,7 +86,7 @@ test('ws sync renders, then reports nothing to do', () => {
   expect(second.output.join('')).toBe('shop already in sync\n');
 });
 
-test('ws edit opens the instructions, then syncs', async () => {
+test('ws edit opens AGENTS.md, then syncs', async () => {
   const { env, workspace } = setup();
   const io = makeIo({ env });
   const opened: string[] = [];
@@ -99,26 +99,52 @@ test('ws edit opens the instructions, then syncs', async () => {
     },
   });
   expect(code).toBe(0);
-  expect(opened).toEqual([join(workspace.definition, 'CLAUDE.md')]);
-  expect(readFileSync(join(workspace.definition, 'CLAUDE.md'), 'utf8')).toBe('# shop\n');
+  expect(opened).toEqual([join(workspace.definition, 'AGENTS.md')]);
+  expect(readFileSync(join(workspace.definition, 'AGENTS.md'), 'utf8')).toBe('# shop\n');
 });
 
-test('ws edit opens AGENTS.md when the definition uses it, and reports both files', async () => {
+test('ws edit renames a legacy CLAUDE.md first, and reports both files', async () => {
   const { env, workspace } = setup();
-  rmSync(join(workspace.definition, 'CLAUDE.md'));
-  writeFileSync(join(workspace.definition, 'AGENTS.md'), '# shop\n');
+  rmSync(join(workspace.definition, 'AGENTS.md'));
+  writeFileSync(join(workspace.definition, 'CLAUDE.md'), '# shop\n');
   const opened: string[] = [];
   const openEditor = (file: string) => {
     opened.push(file);
     return 0;
   };
-  expect(await workspaceEdit(makeIo({ env }), { workspace: 'shop', openEditor })).toBe(0);
+  const first = makeIo({ env });
+  expect(await workspaceEdit(first, { workspace: 'shop', openEditor })).toBe(0);
   expect(opened).toEqual([join(workspace.definition, 'AGENTS.md')]);
+  expect(first.errors.join('')).toContain('renamed CLAUDE.md to AGENTS.md');
+  expect(readFileSync(join(workspace.definition, 'AGENTS.md'), 'utf8')).toBe('# shop\n');
   writeFileSync(join(workspace.definition, 'CLAUDE.md'), '# shop\n');
   const io = makeIo({ env });
   expect(await workspaceEdit(io, { workspace: 'shop', openEditor })).toBe(1);
   expect(io.errors.join('')).toContain('remove CLAUDE.md');
   expect(opened).toHaveLength(1);
+});
+
+test('ws edit --repo opens your instructions for that repo, ws show lists them', async () => {
+  const { env, api, workspace } = setup();
+  const repo = workspace.repos[0]!.name;
+  const opened: string[] = [];
+  const openEditor = (file: string) => {
+    opened.push(file);
+    writeFileSync(file, 'api notes\n');
+    return 0;
+  };
+  expect(await workspaceEdit(makeIo({ env }), { workspace: 'shop', repo, openEditor })).toBe(0);
+  expect(opened).toEqual([join(workspace.definition, 'repos', `${repo}.md`)]);
+  const unknown = makeIo({ env });
+  expect(await workspaceEdit(unknown, { workspace: 'shop', repo: 'nope', openEditor })).toBe(1);
+  expect(unknown.errors.join('')).toContain('nope is not a repo of shop');
+  writeFileSync(join(api, 'AGENTS.md'), 'api rules');
+  const show = makeIo({ env });
+  expect(workspaceShow(show, { workspace: 'shop' })).toBe(0);
+  const output = show.output.join('');
+  expect(output).toContain('instructions:\n  workspace: AGENTS.md\n');
+  expect(output).toContain(`  ${repo}: yours repos/${repo}.md, the repo's AGENTS.md (imported)`);
+  expect(existsSync(join(api, 'CLAUDE.md'))).toBe(false);
 });
 
 test('ws edit --json restores an invalid workspace.json unless asked to edit again', async () => {
@@ -152,6 +178,20 @@ test('ws edit --json restores an invalid workspace.json unless asked to edit aga
   });
   expect(fixed).toBe(0);
   expect(round).toBe(2);
+
+  const settings = { 'claude-code': { settings: { model: 'opus' } } };
+  const { hosts: _hosts, ...rest } = JSON.parse(original);
+  expect(
+    await workspaceEdit(makeIo({ env }), {
+      workspace: 'shop',
+      json: true,
+      openEditor: (path) => {
+        writeFileSync(path, JSON.stringify({ ...rest, backends: settings }));
+        return 0;
+      },
+    }),
+  ).toBe(0);
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...rest, hosts: settings });
 
   const failing = makeIo({ env });
   expect(await workspaceEdit(failing, { workspace: 'shop', openEditor: () => 1 })).toBe(1);
@@ -199,7 +239,7 @@ test('ws create writes the definition and renders the run directory', () => {
   expect(workspaceCreate('shop', io, { repos: [api] })).toBe(0);
   const workspace = loadWorkspace('shop', env);
   expect(workspace.repos.map((repo) => repo.path)).toEqual([api]);
-  expect(existsSync(join(workspace.definition, 'CLAUDE.md'))).toBe(true);
+  expect(existsSync(join(workspace.definition, 'AGENTS.md'))).toBe(true);
   expect(existsSync(workspace.runDirectory)).toBe(true);
   const output = io.output.join('');
   expect(output).toContain('shop created');
@@ -248,7 +288,7 @@ test('ws drop archives the sessions and keeps notes and run directory; --purge d
   const empty = openWorkspaceCarnet(createWorkspace('shop', { env }), { env });
   expect(empty.notes.list()).toHaveLength(0);
   empty.close();
-  expect(readFileSync(join(loadWorkspace('shop', env).definition, 'CLAUDE.md'), 'utf8')).toBe('');
+  expect(readFileSync(join(loadWorkspace('shop', env).definition, 'AGENTS.md'), 'utf8')).toBe('');
 });
 
 test('ws rename prints its plan on a dry run, then renames and names the backup', () => {
@@ -312,7 +352,7 @@ test('ws merge prints its plan, asks in a terminal, refuses without one, then me
     }),
   ).toBe(0);
   expect(io.output.join('')).toContain('merged shop into store');
-  expect(edited).toEqual([join(loadWorkspace('store', env2).definition, 'CLAUDE.md')]);
+  expect(edited).toEqual([join(loadWorkspace('store', env2).definition, 'AGENTS.md')]);
   expect(workspaceExists('shop', env2)).toBe(false);
 });
 

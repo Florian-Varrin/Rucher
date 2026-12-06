@@ -32,6 +32,9 @@ jobs:
       - name: Release guard tests
         run: bash .github/scripts/release-guard.test.sh
 
+      - name: Back-merge tests
+        run: bash .github/scripts/back-merge.test.sh
+
       - name: Branch contains the last stable release
         run: bash .github/scripts/release-guard.sh synced
 

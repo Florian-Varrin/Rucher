@@ -11,7 +11,8 @@ import { hostById } from '../hosts/host.ts';
 import { memoryMaxCharacters } from '../memory.ts';
 import { memoryHalfLife } from '../notes.ts';
 import { purgeDays } from '../purge.ts';
-import { resumeContext } from '../resume.ts';
+import { resumeSummary } from '../resume.ts';
+import { type Reference, referenceLine } from '../references.ts';
 import type { HookEnv, HookSessionPayload, Session } from '../sessions.ts';
 
 export interface SessionStartResult {
@@ -32,7 +33,6 @@ function adoptFork(carnet: Carnet, session: Session, env: HookEnv): Session {
   const parentId = env.RUCHER_SESSION_ID;
   if (!parentId || parentId === session.id || !carnet.sessions.get(parentId)) return session;
   let fork = carnet.sessions.setParent(session.id, parentId);
-  carnet.memory.copyRepos(parentId, session.id);
   const kind = env.RUCHER_SESSION_KIND;
   if (kind === 'active' || kind === 'temp') {
     fork = carnet.sessions.setKind(session.id, kind, env.RUCHER_SESSION_NAME || null);
@@ -47,14 +47,14 @@ function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Sess
   const parent = parentId && parentId !== session.id ? carnet.sessions.get(parentId) : undefined;
   if (!parent) return undefined;
   const hostEnv = env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR } : {};
-  if (!hostById(session.host).continues(parent, session.id, hostEnv)) return undefined;
-  carnet.memory.copyRepos(parent.id, session.id);
+  const launch = hostById(session.host).launch;
+  if (!launch?.continues(parent, session.id, hostEnv)) return undefined;
   let merged = carnet.sessions.merge(parent.id, session.id).session;
   merged = carnet.sessions.recordPromptVersion(merged.id, parent.promptVersion);
   return parent.parentId ? carnet.sessions.setParent(merged.id, parent.parentId) : merged;
 }
 
-// A fork inherits its parent's conversation, notes included.
+// A fork inherits its parent's conversation, notes included; a resumed transcript still holds them.
 function startMemory(
   carnet: Carnet,
   session: Session,
@@ -65,9 +65,35 @@ function startMemory(
     maxCharacters: memoryMaxCharacters(env.RUCHER_MEMORY_MAX_CHARACTERS),
     halfLifeDays: memoryHalfLife(env.RUCHER_MEMORY_HALF_LIFE_DAYS),
   };
-  if (source === 'startup' || source === 'clear') return carnet.memory.atStart(session, options);
-  if (source === 'resume' || source === 'compact') return carnet.memory.ofSession(session, options);
+  if (source === 'startup' || source === 'clear' || source === 'compact') {
+    return carnet.memory.atStart(session, options);
+  }
   return undefined;
+}
+
+export function invalidConfigNotice(problem: string): string {
+  return `rucher: workspace config ignored, cold agents refused until it is fixed (rucher config check): ${problem}`;
+}
+
+const LISTED_REFERENCES = 10;
+
+// The documents are a hint; the resume line, notes and notices must still reach the session.
+function listedReferences(carnet: Carnet, session: string): Reference[] {
+  try {
+    return carnet.references.list(session);
+  } catch {
+    return [];
+  }
+}
+
+function referencesContext(carnet: Carnet, session: string): string | undefined {
+  const references = listedReferences(carnet, session);
+  if (!references.length) return undefined;
+  const more = references.length > LISTED_REFERENCES ? ', ref_list for the rest' : '';
+  return [
+    `Reference documents of this session (${references.length}${more}), read them when the work needs them:`,
+    ...references.slice(0, LISTED_REFERENCES).map((reference) => `  ${referenceLine(reference)}`),
+  ].join('\n');
 }
 
 export function handleSessionStart(
@@ -97,12 +123,14 @@ export function handleSessionStart(
   const launchedVersion = env.RUCHER_PROMPT_VERSION || null;
   const contextParts: string[] = [];
   const notices: string[] = [];
-  if (hostById(session.host).rendersSystemPrompt(source)) {
+  if (hostById(session.host).hooks?.rendersSystemPrompt(source)) {
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
-  if (source === 'resume') contextParts.push(resumeContext(carnet, session));
+  if (source === 'resume') contextParts.push(resumeSummary(carnet, session));
   const memory = startMemory(carnet, session, source, env);
   if (memory) contextParts.push(memory);
+  const references = referencesContext(carnet, session.id);
+  if (references) contextParts.push(references);
   if (source === 'compact' && !launchedVersion) {
     contextParts.push(compactReminder(carnet.workspace, promptEnv));
   } else if (!env.RUCHER_SESSION_ID && !session.promptVersion) {
@@ -114,6 +142,8 @@ export function handleSessionStart(
   ) {
     notices.push(RULES_UPDATED_NOTICE);
   }
+  const configProblem = carnet.workspace?.configProblem;
+  if (configProblem) notices.push(invalidConfigNotice(configProblem));
   const additionalContext = contextParts.length ? contextParts.join('\n\n') : undefined;
   return { session, contextParts, notices, ...(additionalContext ? { additionalContext } : {}) };
 }

@@ -16,19 +16,36 @@ import {
   promoteAgent,
   type PromoteAgentInput,
   reorderQueue,
+  moveAgentStatus,
   startAgent,
   type StartAgentInput,
   updateAgent,
   type UpdateAgentInput,
+  getAgentById,
+  kindHistory,
+  requireAgent,
+  resolveAttachments,
+  addAttachments,
 } from './agents.ts';
+import { type Brief, buildBrief } from './brief.ts';
+import { addReference, listReferences, removeReference } from './references.ts';
+import { memoryHalfLife } from './notes.ts';
+import { CarnetError } from './errors.ts';
+import type { Attachment, AttachmentInput } from './agent-json.ts';
 import type { Ctx } from './context.ts';
+import { type AgentStatus } from './status/model.ts';
+import { sanitizeNote } from './status/note.ts';
 import { MEMORY_DB, openDatabase } from './db/open.ts';
 import { databasePath } from './paths.ts';
 import { logEvent, type LogEventInput, readEvents } from './events.ts';
 import {
   type DecisionInput,
   decideFindings,
+  deliverSent,
+  type FindingFilter,
   type FindingInput,
+  checkSpawnLink,
+  linkSpawned,
   listFindings,
   replaceFindings,
 } from './findings.ts';
@@ -45,13 +62,7 @@ import {
   requireWorkspace,
   resolveWorkspace,
 } from './workspace/locate.ts';
-import {
-  copyInjectedRepos,
-  type MemoryOptions,
-  repoMemory,
-  sessionMemory,
-  sessionStartMemory,
-} from './memory.ts';
+import { memoryMaxCharacters, type MemoryOptions, sessionStartMemory } from './memory.ts';
 import { mergeSessions } from './merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import {
@@ -61,6 +72,7 @@ import {
   citeNote,
   type DropNoteInput,
   dropNote,
+  dropNotes,
   getNote,
   listNotes,
   type ListNotesOptions,
@@ -108,6 +120,8 @@ import { type RenderOptions, renderSections, renderStatus } from './status/rende
 import { buildStatusView, type StatusViewOptions } from './status/view.ts';
 import {
   byHostAgentId,
+  confirmSubagent,
+  fallbackCandidates,
   pairSubagent,
   pendingPlanAgent,
   requestLaunch,
@@ -115,10 +129,21 @@ import {
   unpairedAgent,
 } from './subagents.ts';
 import { clearTable, getTable, setTable, type SetTableInput } from './table.ts';
+import {
+  forgetTranscript,
+  indexSession,
+  type IndexOptions,
+  refreshIndex,
+  reindex,
+  searchSessions,
+  type SearchOptions,
+} from './search.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
+import type { TranscriptUsage } from './hosts/host.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 export interface ClosedAgent extends Agent {
@@ -127,6 +152,7 @@ export interface ClosedAgent extends Agent {
 
 export class Carnet {
   readonly db: DatabaseSync;
+  readonly env: NodeJS.ProcessEnv;
   private readonly ctx: Ctx;
 
   constructor(
@@ -135,6 +161,7 @@ export class Carnet {
     options: CarnetOptions = {},
   ) {
     this.db = db;
+    this.env = options.env ?? process.env;
     this.ctx = { db, now: options.now ?? (() => new Date()), workspace: workspace?.name ?? null };
   }
 
@@ -195,7 +222,7 @@ export class Carnet {
   private releaseSandbox(agent: Agent): ClosedAgent {
     if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
-    clearSandbox(this.ctx, agent.session, agent.name);
+    clearSandbox(this.ctx, agent.id);
     return { ...agent, sandbox: null, sandboxRemoved };
   }
 
@@ -203,26 +230,69 @@ export class Carnet {
     let removed = 0;
     for (const row of closedSandboxes(this.ctx, session)) {
       if (removeSandbox(this.workspace, row.sandbox)) removed += 1;
-      clearSandbox(this.ctx, row.session, row.name);
+      clearSandbox(this.ctx, row.id);
     }
     return removed;
   }
 
   readonly agents = {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
+    require: (session: string, name: string) => requireAgent(this.ctx, session, name),
+    byId: (id: number) => getAgentById(this.ctx, id),
+    kindHistory: (id: number) => kindHistory(this.ctx, id),
+    resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
+      resolveAttachments(this.ctx, session, inputs, this.workspace?.runDirectory),
+    // A doc attachment adds a reference row before the start's own checks, which may still fail.
+    startWith: (
+      session: string,
+      input: Omit<StartAgentInput, 'attachments'>,
+      attachments?: readonly AttachmentInput[],
+    ) => {
+      this.ctx.db.exec('BEGIN IMMEDIATE');
+      try {
+        const agent = this.agents.start(session, {
+          ...input,
+          attachments: attachments && this.agents.resolveAttachments(session, attachments),
+        });
+        this.ctx.db.exec('COMMIT');
+        return agent;
+      } catch (error) {
+        this.ctx.db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    attach: (id: number, attachments: readonly Attachment[]) =>
+      addAttachments(this.ctx, id, attachments),
     start: (session: string, input: StartAgentInput) => {
       const sandbox = input.sandbox ? resolveSandbox(this.workspace, input.sandbox) : undefined;
+      const spawnedFrom = (input.attachments ?? []).filter(
+        (attachment) => attachment.type === 'findings',
+      );
+      for (const findings of spawnedFrom) {
+        checkSpawnLink(
+          this.ctx,
+          findings.review,
+          findings.n,
+          sanitizeNote(input.name),
+          input.kind ?? '',
+        );
+      }
       const agent = startAgent(this.ctx, session, { ...input, sandbox });
+      for (const findings of spawnedFrom) {
+        linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
+      }
       if (sandbox) createSandbox(sandbox);
       return agent;
     },
     update: (session: string, name: string, input: UpdateAgentInput) =>
       updateAgent(this.ctx, session, name, input),
+    moveStatus: (id: number, status: AgentStatus, note: string | null) =>
+      moveAgentStatus(this.ctx, id, status, note),
     finish: (session: string, name: string, input: FinishAgentInput) =>
       finishAgent(this.ctx, session, name, input),
     drop: (session: string, name: string, reason?: string) =>
       this.releaseSandbox(dropAgent(this.ctx, session, name, reason)),
-    close: (session: string, name: string, event: Omit<LogEventInput, 'agent'>) =>
+    close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
     promote: (session: string, name: string, input: PromoteAgentInput) => {
       const agent = promoteAgent(this.ctx, session, name, input);
@@ -240,12 +310,19 @@ export class Carnet {
       names?: readonly string[],
       agentType?: string,
     ) => pairSubagent(this.ctx, session, hostAgentId, names, agentType),
+    confirmSubagent: (session: string, hostAgentId: string, names: string[]) =>
+      confirmSubagent(this.ctx, session, hostAgentId, names),
+    fallbackCandidates: (session: string) => fallbackCandidates(this.ctx, session),
     unpaired: (session: string, names: readonly string[]) =>
       unpairedAgent(this.ctx, session, names),
     pendingPlan: (session: string) => pendingPlanAgent(this.ctx, session),
     requestLaunch: (session: string, name: string) => requestLaunch(this.ctx, session, name),
-    stopSubagent: (session: string, hostAgentId: string, names?: string[]) =>
-      stopSubagent(this.ctx, session, hostAgentId, names),
+    stopSubagent: (
+      session: string,
+      hostAgentId: string,
+      names?: string[],
+      usage?: TranscriptUsage,
+    ) => stopSubagent(this.ctx, session, hostAgentId, names, usage),
   };
 
   readonly questions = {
@@ -258,12 +335,17 @@ export class Carnet {
   };
 
   readonly findings = {
-    list: (session: string, agent: string, pendingOnly?: boolean) =>
-      listFindings(this.ctx, session, agent, pendingOnly),
+    list: (session: string, agent: string, filter?: FindingFilter) =>
+      listFindings(this.ctx, session, agent, filter),
     replace: (session: string, agent: string, inputs: readonly FindingInput[]) =>
       replaceFindings(this.ctx, session, agent, inputs),
-    decide: (session: string, agent: string, decisions: readonly DecisionInput[]) =>
-      decideFindings(this.ctx, session, agent, decisions),
+    decide: (
+      session: string,
+      agent: string,
+      decisions: readonly DecisionInput[],
+      override?: boolean,
+    ) => decideFindings(this.ctx, session, agent, decisions, override),
+    deliverSent: (session: string, agent: string) => deliverSent(this.ctx, session, agent),
   };
 
   readonly table = {
@@ -293,6 +375,8 @@ export class Carnet {
     list: (options?: ListNotesOptions) => listNotes(this.ctx, options),
     stale: (halfLifeDays?: number) => staleNotes(this.ctx, halfLifeDays),
     drop: (id: number, input: DropNoteInput) => dropNote(this.ctx, id, input),
+    dropMany: (ids: number[], input: Parameters<typeof dropNotes>[2]) =>
+      dropNotes(this.ctx, ids, input),
     cite: (id: number, input: CiteNoteInput) => citeNote(this.ctx, id, input),
     recordActiveDay: () => recordActiveDay(this.ctx),
     activity: (session: string) => sessionNoteActivity(this.ctx, session),
@@ -301,11 +385,79 @@ export class Carnet {
   readonly memory = {
     atStart: (session: Session, options?: MemoryOptions) =>
       sessionStartMemory(this.ctx, this.workspace, session, options),
-    ofSession: (session: Session, options?: MemoryOptions) =>
-      sessionMemory(this.ctx, this.workspace, session, options),
-    forRepo: (session: Session, repo: string, options?: MemoryOptions) =>
-      repoMemory(this.ctx, session, repo, options),
-    copyRepos: (from: string, into: string) => copyInjectedRepos(this.ctx, from, into),
+  };
+
+  readonly references = {
+    // With an agent, the document goes into that open agent's brief only.
+    add: (
+      session: string,
+      path: string,
+      options: { agent?: string | undefined; cwd?: string | undefined } = {},
+    ) => {
+      const agent = options.agent ? requireAgent(this.ctx, session, options.agent) : undefined;
+      if (agent?.status === 'closed') {
+        throw new CarnetError('INVALID_ATTACHMENT', `${agent.name} is closed`);
+      }
+      const reference = addReference(this.ctx, session, {
+        path,
+        scope: agent ? 'agent' : 'session',
+        cwd: options.cwd,
+        runDirectory: this.workspace?.runDirectory,
+      });
+      if (agent) addAttachments(this.ctx, agent.id, [{ type: 'ref', id: reference.id }]);
+      return reference;
+    },
+    list: (
+      session: string,
+      options: { agent?: string | undefined; all?: boolean | undefined } = {},
+    ) => {
+      const agent = options.agent ? requireAgent(this.ctx, session, options.agent) : undefined;
+      const ids = (agent?.attachments ?? []).flatMap((attachment) =>
+        attachment.type === 'ref' ? [attachment.id] : [],
+      );
+      return listReferences(this.ctx, session, { ids, all: options.all });
+    },
+    remove: (session: string, idOrPath: string) =>
+      removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory),
+  };
+
+  // The first read of a brief is logged once, with what it held.
+  brief(session: string, name: string): Brief {
+    const agent = requireAgent(this.ctx, session, name);
+    const brief = buildBrief(this.ctx, agent.id, {
+      maxCharacters: memoryMaxCharacters(this.env.RUCHER_MEMORY_MAX_CHARACTERS),
+      halfLifeDays: memoryHalfLife(this.env.RUCHER_MEMORY_HALF_LIFE_DAYS),
+    });
+    const logged = this.ctx.db
+      .prepare("SELECT 1 FROM events WHERE agent_id = ? AND type = 'briefed'")
+      .get(agent.id);
+    if (!logged) {
+      logEvent(this.ctx, session, {
+        type: 'briefed',
+        agent: agent.name,
+        agentId: agent.id,
+        note: `${brief.parts.length} part${brief.parts.length === 1 ? '' : 's'}`,
+        payload: {
+          parts: brief.parts.map((part) => ({
+            type: part.type,
+            chars: part.text?.length ?? 0,
+            bytes: part.bytes ?? null,
+            missing: part.missing ?? false,
+          })),
+        },
+      });
+    }
+    return brief;
+  }
+
+  readonly search = {
+    index: (session: string, options: IndexOptions = {}) =>
+      indexSession(this.ctx, session, { env: this.env, ...options }),
+    refresh: (all = false) => refreshIndex(this.ctx, { all, env: this.env }),
+    reindex: (all = false) => reindex(this.ctx, { all, env: this.env }),
+    forgetTranscript: (session: string) => forgetTranscript(this.ctx, session),
+    find: (question: string, options?: SearchOptions) =>
+      searchSessions(this.ctx, question, options),
   };
 
   readonly status = {
@@ -327,6 +479,7 @@ export interface OpenCarnetOptions extends CarnetOptions {
   cwd?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   dbPath?: string | undefined;
+  tolerant?: boolean | undefined;
 }
 
 function openStore(options: OpenCarnetOptions): DatabaseSync {

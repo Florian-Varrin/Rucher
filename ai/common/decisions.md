@@ -7,6 +7,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **The human keeps the hand.** Only the human launches agents, asks for a report and its next action, applies, tests and commits; agents propose and never commit, push or stash. Reason: review stays sequential (`docs/manifesto.md`).
 - **On top of Claude Code, not instead of it.** Rucher drives the official `claude` binary, its sessions, forks, hooks and MCP, with the user's own subscription. It never reads or reuses the OAuth token and has no hosted version (`README.md`).
 - **Logic in Carnet, few model tokens.** Tools infer state and defaults, one call per step, short text results. The model never maintains state or views by hand.
+- **Injected context is a budget.** Every session rereads the plugin's MCP texts, skill descriptions and hook output on each turn. Hooks inject only what the conversation lacks (resume: one line, notes in a small part at start and after compaction with other repos only counted, nothing on prompts or tool calls), full state is one tool call away, and a test caps the MCP instructions and tool definitions. `RUCHER_HOOK_DEBUG=1` with `rucher hook debug` measures the hooks.
+- **Notes hold what no repo can.** Carnet notes keep cross-repo facts, decisions in flight, dead ends and machine facts. A learning about one repo goes to that repo's own instructions, or to the workspace's `repos/<repo>.md` when it can't be committed there; the main proposes, the human decides. Repo instructions and notes otherwise say things twice and cost context on every session.
+- **The main's context is the multiplier.** Every fork inherits it on every turn, so procedures and contracts live in Carnet and arrive when needed: `agent_report` ends with the next-action steps for the agent's state, a plan inject is an outline (steps and files), a fork gets its contract from the `SubagentStart` hook and `agent_brief`, never pasted in its prompt. `/rucher:next` is a thin skill, and the `rucher` skill leaves reference tables to the docs. Steps and contracts are generated from `docs/kinds/*.md` into `packages/carnet/src/prompt/`.
 - **Carnet is always faithful.** "Main working" comes from hooks (turn start and main tool use set it, Stop clears it), never from a model-driven flag, which goes stale when a call is forgotten.
 - **No commit, apply or orchestration kind for forks.** Applying stays the main agent's step, one fork at a time.
 
@@ -18,24 +21,37 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **`ws rename` and `ws merge` refuse while a session of either workspace runs**, with no force: a running MCP server holds the old name.
 - **A workspace source holds `AGENTS.md` or `CLAUDE.md`, never both**, so rendering never has to choose silently.
 - **Sessions started without `rucher` get the full core rules at SessionStart**, so the MCP server instructions stay limited to tool selection.
+- **Conversation text is searched by default**, text only (no tool calls or outputs, thinking, images or injected reminders), capped per message and per session; `RUCHER_SEARCH_TRANSCRIPTS=0` opts out. The index stays on the machine with the transcripts it comes from.
+- **`rucher find` computes each session's recap when it shows it** (Main line, agents waiting, last journal events) rather than storing one: a stored recap goes stale on resume. `sessions.summary` is kept for a model-written summary.
 
 ## Agents
 
 - **Every agent has a kind**, and `agent_start` refuses a start without one, or a worktree on any kind but implement. A model that forgot the kind used to get a silent default.
-- **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher fork, never the built-in `Plan` subagent or plan mode; the guard denies those launches.
+- **Research vs plan:** gathering information goes to research even when a fix is likely; plan is for a wanted change. A plan agent is always a Rucher agent (fork, or `rucher:plan` cold), never the built-in `Plan` subagent or plan mode; the guard denies those launches.
 - **Research is a fork by default**, cold only on request, since a cold agent misses the decisions made in the conversation. **Review is always cold**, for an independent view.
+- **Plan and implement run as a fork by default, cold with `--cold`.** A fork inherits the whole main conversation, so it starts at the main's size and re-reads it every turn; a cold agent starts small from its brief. The mode is a property of the kind (`KIND_MODES`), changed per launch, with no config key. Implement is meant to default to cold once measured on real tasks (`rucher log` shows each agent's token use). An agent that ran cold continues cold when promoted: a new launch briefed with its kept report, since a resumed subagent keeps its type and tools.
 - **An agent name never holds a kind word or tag** (`agent_start` refuses it), since an agent keeps its name when promoted. Reviews are named `<target>-check`.
+- **An agent row is keyed by id, and a name is unique among open agents only.** A new start keeps the closed row, so that agent's questions, findings and events stay.
 - **The guard keeps only exact checks:** file-tool paths, `git commit/push/stash`, main launches. Other shell writes are the contract's job, since a regex cannot tell a writing command.
 - **Read-only kinds may write under Claude Code's per-user temp folder**, because the hook cannot see an agent's own scratchpad path.
 - **A research or plan sandbox lives only under the run directory's `sandboxes/`** and Carnet removes it on close, so deleting it can never reach a repo or the human's files.
 - **Cold plugin agents deny write tools** instead of listing allowed ones, since Carnet tool names change with the plugin's install name.
 - **Waiting on another agent is `blocked_on`, a derived view, not a status**, so no release write can be missed.
-- **Waiting on you is ordered by Carnet**: test first (an applied agent ties up the main repo), then answer, validate, triage, apply, inject, the rest; inside a rank, the longest waiting first (`status_since`). A `queue_reorder` pin lasts until the agent's status changes. `/rucher:next` without a name takes the first of this list as Carnet resolves it, not the model.
+- **Waiting on you is ordered by Carnet**: test first (an applied agent ties up the main repo), then answer, validate, triage, apply, inject, the rest, then reviews whose open findings are all deferred; inside a rank, the longest waiting first (`status_since`). A `queue_reorder` pin lasts until the agent's status changes. `/rucher:next` without a name takes the first of this list as Carnet resolves it, not the model.
 - **Questions and findings are numbered at storage**, findings blocking first, so the numbers the human answers match the display.
-- **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later keeps the review open.
+- **Review triage runs in two passes:** what to do with every finding first, then one grouped "how" for the fixes. Later records `deferred`: the review stays open, and its sent findings are delivered at the end of each round (`delivered_at`), not only at the close.
+- **A finding routed to a new agent is `spawned`** with the planned name and kind; the agent started with a `findings` attachment is linked to it (`spawned_agent`). `fixed` means fixed in main.
+- **A cold agent's brief is a mission plus attachments by reference, read by the agent itself** (`agent_brief`), never pasted by the main: the main's tokens are paid once for a few lines, not twice for a whole context (`docs/references.md`). `review_brief` and `review_context` were removed for it.
+- **Attachments store agent ids, never names**, so a later agent with the same name never changes a brief. A review's target is not an attachment: the brief reads `agents.target`.
+- **Reference documents are stored by path and read live, never inlined in a brief**: title, path and size only; the agent opens what it needs. An agent's own documents are scope `agent` rows its `ref` attachments point to, the one link, like `spawned_agent` for findings.
+- **The reviewer may propose a route** per finding; it is the recommended one, `send back` only while the target takes it.
 - **Every `agents.status` write goes through `statusChangeSql` or the shared close clause** (`packages/carnet/src/agents.ts`): a bulk close that set only `status` once let a pending status reopen the agent.
 - **MCP tool results are text only**: Claude Code shows the model `structuredContent` instead of text when both are present.
 
 ## Releases
 
-- **Two packages, independent versions; the plugin takes the CLI's.** Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
+- **Three packages, independent versions; the plugin takes the CLI's.** The release workflow publishes `@rucher/protocol` first, then `@rucher/carnet` and `@rucher/cli`. Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
+
+## Configuration
+
+- **Config files are JSON; definitions are markdown with YAML frontmatter**, parsed at runtime by the `yaml` package (frontmatter only). Profiles, kinds and workflows need nested values (`gestures: { commit: human }`, `then: [a, b]`), which a hand-written subset parser would have to cover anyway.

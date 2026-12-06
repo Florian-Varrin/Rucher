@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { Workspace } from './workspace/workspace.ts';
 
@@ -41,6 +41,17 @@ export function databasePath(env?: NodeJS.ProcessEnv): string {
   return join(rucherPaths(env).data, 'carnet.db');
 }
 
+// Windows has no Unix sockets: a per-user named pipe stands in.
+export function serverSocketPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'win32') {
+    return `\\\\.\\pipe\\rucher-server-${env.USERNAME || userInfo().username}`;
+  }
+  return join(rucherPaths(env).run, 'server.sock');
+}
+
 export function workspacesDirectory(env?: NodeJS.ProcessEnv): string {
   return join(rucherPaths(env).config, 'workspaces');
 }
@@ -69,6 +80,7 @@ export function sandboxesDirectory(workspace: Workspace): string {
   return join(workspace.runDirectory, 'sandboxes');
 }
 
-export function reportPath(workspace: Workspace, agentName: string): string {
-  return join(reportsDirectory(workspace), `${agentName}.md`);
+// The id keeps a reused name, or the same name in another session, from overwriting a report.
+export function reportPath(workspace: Workspace, agentName: string, agentId: number): string {
+  return join(reportsDirectory(workspace), `${agentName}-${agentId}.md`);
 }

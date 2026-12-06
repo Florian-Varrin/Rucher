@@ -1,13 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import {
-  BUILT_IN_PLAN_DENIED,
-  Carnet,
-  guardMainLaunch,
-  MEMORY_DB,
-  openDatabase,
-} from '../src/index.ts';
+import { BUILT_IN_PLAN_DENIED, Carnet, MEMORY_DB, openDatabase } from '../src/index.ts';
+import { guardMainLaunch } from './guard-helpers.ts';
 import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
 
 function setup() {
@@ -42,7 +37,7 @@ test('an Agent call naming a registered agent must use its kind subagent type', 
   carnet.agents.start(SESSION, { name: 'why', task: 't', kind: 'research' });
   carnet.agents.start(SESSION, { name: 'look', task: 't', kind: 'review', target: 'main' });
   expect(guardMainLaunch(carnet, agentCall('general-purpose', 'cache'))).toBe(
-    'cache is a Rucher plan agent: launch it with subagent_type fork, not general-purpose.',
+    'cache is a Rucher plan agent: launch it with subagent_type fork, or the rucher plan agent with --cold, not general-purpose.',
   );
   expect(guardMainLaunch(carnet, agentCall('fork', 'other', 'look'))).toMatch(
     /look is a Rucher review agent/,
@@ -50,6 +45,21 @@ test('an Agent call naming a registered agent must use its kind subagent type', 
   expect(guardMainLaunch(carnet, agentCall('rucher:research', 'why'))).toBeUndefined();
   expect(guardMainLaunch(carnet, agentCall('rucher:review', 'look'))).toBeUndefined();
   expect(guardMainLaunch(carnet, agentCall('fork', 'cache'))).toBeUndefined();
+});
+
+test('a plan or implement agent launches in the mode agent_start chose', () => {
+  const carnet = setup();
+  carnet.agents.start(SESSION, { name: 'cold-one', task: 't', kind: 'implement', context: 'cold' });
+  carnet.agents.start(SESSION, { name: 'fork-one', task: 't', kind: 'plan', context: 'fork' });
+  expect(guardMainLaunch(carnet, agentCall('rucher:implement', 'cold-one'))).toBeUndefined();
+  expect(guardMainLaunch(carnet, agentCall('fork', 'cold-one'))).toBe(
+    'cold-one is a Rucher implement agent: launch it with subagent_type the rucher implement agent (it started cold), not fork.',
+  );
+  expect(guardMainLaunch(carnet, agentCall('fork', 'fork-one'))).toBeUndefined();
+  expect(guardMainLaunch(carnet, agentCall('rucher:plan', 'fork-one'))).toMatch(
+    /launch it with subagent_type fork, not rucher:plan/,
+  );
+  expect(guardMainLaunch(carnet, agentCall('Plan', 'fork-one'))).toBe(BUILT_IN_PLAN_DENIED);
 });
 
 test('plan mode is denied only while a plan agent waits for its fork', () => {

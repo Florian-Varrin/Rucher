@@ -1,4 +1,5 @@
 import type { Agent, AgentKind } from './agents.ts';
+import type { Verdict } from './guard.ts';
 
 export const LAUNCH_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task', 'EnterPlanMode']);
 
@@ -7,16 +8,25 @@ export const BUILT_IN_PLAN_DENIED =
 
 const EXPECTED_TYPES: Readonly<Record<AgentKind, string>> = {
   research: 'fork, or the rucher research agent with --cold',
-  plan: 'fork',
-  implement: 'fork',
+  plan: 'fork, or the rucher plan agent with --cold',
+  implement: 'fork, or the rucher implement agent with --cold',
   review: 'the rucher review agent',
 };
 
-function fitsKind(kind: AgentKind, subagentType: string | undefined): boolean {
+// The mode chosen at agent_start must be the one launched: a cold agent has its brief, not the
+// conversation, and a fork has no brief.
+function fitsKind(agent: Agent, subagentType: string | undefined): boolean {
   const type = subagentType ?? '';
-  if (kind === 'plan' || kind === 'implement') return type === 'fork';
-  if (kind === 'research') return type === 'fork' || /(^|:)research$/.test(type);
-  return /(^|:)review$/.test(type);
+  const cold = new RegExp(`(^|:)${agent.kind}$`).test(type);
+  if (agent.kind === 'review') return cold;
+  if (agent.context === 'cold') return cold;
+  if (agent.context === 'fork') return type === 'fork';
+  return type === 'fork' || cold;
+}
+
+function expectedType(agent: Agent): string {
+  if (agent.kind === 'review' || agent.context === null) return EXPECTED_TYPES[agent.kind];
+  return agent.context === 'cold' ? `the rucher ${agent.kind} agent (it started cold)` : 'fork';
 }
 
 export interface LaunchCall {
@@ -27,14 +37,24 @@ export interface LaunchCall {
   pendingPlan?: Agent | undefined;
 }
 
-export function guardLaunch(call: LaunchCall): string | undefined {
+export function launchVerdict(call: LaunchCall): Verdict {
   if (call.toolName === 'EnterPlanMode') {
     const pending = call.pendingPlan;
-    if (!pending) return undefined;
-    return `${pending.name} is a Rucher plan agent waiting for its fork: launch it with Agent, subagent_type fork and description ${pending.name}, instead of plan mode.`;
+    if (!pending) return { allow: true };
+    return {
+      allow: false,
+      rule: 'plan-mode',
+      reason: `${pending.name} is a Rucher plan agent waiting for its fork: launch it with Agent, subagent_type fork and description ${pending.name}, instead of plan mode.`,
+    };
   }
-  if (call.subagentType === 'Plan') return BUILT_IN_PLAN_DENIED;
+  if (call.subagentType === 'Plan') {
+    return { allow: false, rule: 'built-in-plan', reason: BUILT_IN_PLAN_DENIED };
+  }
   const named = call.named;
-  if (!named || fitsKind(named.kind, call.subagentType)) return undefined;
-  return `${named.name} is a Rucher ${named.kind} agent: launch it with subagent_type ${EXPECTED_TYPES[named.kind]}, not ${call.subagentType ?? 'no subagent_type'}.`;
+  if (!named || fitsKind(named, call.subagentType)) return { allow: true };
+  return {
+    allow: false,
+    rule: 'launch-type',
+    reason: `${named.name} is a Rucher ${named.kind} agent: launch it with subagent_type ${expectedType(named)}, not ${call.subagentType ?? 'no subagent_type'}.`,
+  };
 }

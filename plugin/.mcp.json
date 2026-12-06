@@ -1,6 +1,6 @@
 {
   "carnet": {
     "command": "rucher",
-    "args": ["serve"]
+    "args": ["mcp"]
   }
 }

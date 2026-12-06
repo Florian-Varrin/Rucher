@@ -8,6 +8,7 @@ import {
   type WorkspaceRepo,
   workspaceExists,
   listWorkspaces,
+  loadableWorkspace,
   loadWorkspace,
 } from './workspace.ts';
 
@@ -54,16 +55,18 @@ export interface ResolveWorkspaceOptions {
   workspace?: string | undefined;
   cwd?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
+  // A named workspace whose file can't be read resolves to null instead of throwing.
+  tolerant?: boolean | undefined;
 }
 
-function namedWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace {
+function namedWorkspace(name: string, env: NodeJS.ProcessEnv, tolerant: boolean): Workspace | null {
   if (!workspaceExists(name, env)) {
     throw new CarnetError(
       'WORKSPACE_NOT_FOUND',
       `No workspace named ${name}: see "rucher ws list"`,
     );
   }
-  return loadWorkspace(name, env);
+  return tolerant ? (loadableWorkspace(name, env) ?? null) : loadWorkspace(name, env);
 }
 
 function byRunDirectory(
@@ -81,17 +84,20 @@ export function resolveWorkspace({
   workspace,
   cwd = process.cwd(),
   env = process.env,
+  tolerant = false,
 }: ResolveWorkspaceOptions = {}): WorkspaceResolution {
   if (db && sessionId) {
     const name = sessionWorkspaceName(db, sessionId);
     if (name !== undefined && workspaceExists(name, env)) {
-      return { workspace: loadWorkspace(name, env), origin: 'session' };
+      return { workspace: loadableWorkspace(name, env) ?? null, origin: 'session' };
     }
   }
-  if (workspace) return { workspace: namedWorkspace(workspace, env), origin: 'option' };
-  if (env.RUCHER_WS) return { workspace: namedWorkspace(env.RUCHER_WS, env), origin: 'env' };
+  if (workspace) return { workspace: namedWorkspace(workspace, env, tolerant), origin: 'option' };
+  if (env.RUCHER_WS) {
+    return { workspace: namedWorkspace(env.RUCHER_WS, env, tolerant), origin: 'env' };
+  }
   const projectDirectories = allHosts()
-    .map((host) => host.projectDirectory(env))
+    .map((host) => host.hooks?.projectDirectory(env))
     .filter((directory): directory is string => directory !== undefined);
   const directories = [resolve(cwd), ...projectDirectories.map((directory) => resolve(directory))];
   const runDirectoryWorkspace = byRunDirectory(listWorkspaces(env), directories);

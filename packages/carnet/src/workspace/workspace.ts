@@ -1,6 +1,16 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { workspaceConfig } from '../config/load.ts';
+import type { ConfigFile, Source } from '../config/schema.ts';
 import { CarnetError } from '../errors.ts';
 import { DEFAULT_HOST } from '../hosts/host.ts';
 import { defaultRunDirectory, workspacesDirectory, workspaceDefinition } from '../paths.ts';
@@ -15,18 +25,24 @@ export interface Workspace {
   definition: string;
   runDirectory: string;
   repos: WorkspaceRepo[];
-  backends: Record<string, { settings?: Record<string, unknown> }>;
+  hosts: Record<string, { settings?: Record<string, unknown> }>;
+  config: Source;
+  /** Why the config keys of workspace.json were ignored; they are then empty. */
+  configProblem?: string | undefined;
 }
 
-export interface WorkspaceFile {
+export interface WorkspaceFile extends ConfigFile {
   name?: string | undefined;
   repos?: { path: string; name?: string | undefined }[] | undefined;
-  backends?: Workspace['backends'] | undefined;
+  hosts?: Workspace['hosts'] | undefined;
+  /** Former name of hosts, still read. */
+  backends?: Workspace['hosts'] | undefined;
 }
 
 export const WORKSPACE_FILE = 'workspace.json';
 export const INSTRUCTIONS_FILE = 'CLAUDE.md';
 export const AGENTS_FILE = 'AGENTS.md';
+export const REPO_INSTRUCTIONS_DIRECTORY = 'repos';
 const WORKSPACE_NAME = /^[a-z0-9-]+$/;
 
 export function isWorkspaceName(name: string): boolean {
@@ -65,8 +81,31 @@ function readWorkspaceFile(name: string, env?: NodeJS.ProcessEnv): WorkspaceFile
   return JSON.parse(readFileSync(workspaceFilePath(name, env), 'utf8')) as WorkspaceFile;
 }
 
+export function workspaceFileHosts(file: WorkspaceFile): Workspace['hosts'] {
+  return file.hosts ?? file.backends ?? {};
+}
+
+/** Writes hosts under its current name, so an older backends key moves on the next write. */
+export function serializeWorkspaceFile(file: WorkspaceFile): string {
+  const { backends: _backends, ...rest } = file;
+  return `${JSON.stringify({ ...rest, hosts: workspaceFileHosts(file) }, null, 2)}\n`;
+}
+
 function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.ProcessEnv): void {
-  writeFileSync(workspaceFilePath(name, env), `${JSON.stringify(file, null, 2)}\n`);
+  writeFileSync(workspaceFilePath(name, env), serializeWorkspaceFile(file));
+}
+
+// Hooks of every session load workspaces, so a bad config key must not take the workspace down.
+function tolerantConfig(
+  file: WorkspaceFile,
+  origin: string,
+): Pick<Workspace, 'config' | 'configProblem'> {
+  try {
+    return { config: workspaceConfig({ ...file }, origin) };
+  } catch (error) {
+    if (!(error instanceof CarnetError)) throw error;
+    return { config: new Map(), configProblem: error.message };
+  }
 }
 
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
@@ -79,8 +118,24 @@ export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env
       const path = resolve(expandHome(repo.path, env));
       return { path, name: repo.name ?? basename(path) };
     }),
-    backends: file.backends ?? {},
+    hosts: workspaceFileHosts(file),
+    ...tolerantConfig(file, workspaceFilePath(name, env)),
   };
+}
+
+/** The workspace config where it decides something: an ignored invalid config is refused there. */
+export function usableWorkspaceConfig(workspace: Workspace | null | undefined): Source | undefined {
+  if (workspace?.configProblem) throw new CarnetError('CONFIG_INVALID', workspace.configProblem);
+  return workspace?.config;
+}
+
+// An unreadable workspace.json must not take the hooks down, the fork guard above all.
+export function loadableWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace | undefined {
+  try {
+    return loadWorkspace(name, env);
+  } catch {
+    return undefined;
+  }
 }
 
 export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[] {
@@ -89,11 +144,12 @@ export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[
   return readdirSync(directory)
     .filter((name) => workspaceExists(name, env))
     .sort()
-    .map((name) => loadWorkspace(name, env));
+    .map((name) => loadableWorkspace(name, env))
+    .filter((workspace): workspace is Workspace => workspace !== undefined);
 }
 
 export function workspaceHosts(workspace: Workspace): string[] {
-  const hosts = Object.keys(workspace.backends);
+  const hosts = Object.keys(workspace.hosts);
   return hosts.length ? hosts : [DEFAULT_HOST];
 }
 
@@ -133,21 +189,55 @@ export function createWorkspace(name: string, options: CreateWorkspaceOptions = 
   const runDirectory = defaultRunDirectory(name, env);
   mkdirSync(definition, { recursive: true });
   mkdirSync(runDirectory, { recursive: true });
-  writeWorkspaceFile(name, { name, repos, backends: {} }, env);
-  const instructions = join(definition, INSTRUCTIONS_FILE);
+  writeWorkspaceFile(name, { name, repos, hosts: {} }, env);
+  const instructions = join(definition, AGENTS_FILE);
   if (!existsSync(instructions)) writeFileSync(instructions, '');
   return loadWorkspace(name, env);
 }
 
+// CLAUDE.md is the legacy name, kept until migrateInstructions renames it.
 export function definitionInstructions(workspace: Workspace): string {
-  const agents = existsSync(join(workspace.definition, AGENTS_FILE));
-  if (agents && existsSync(join(workspace.definition, INSTRUCTIONS_FILE))) {
+  const legacy = existsSync(join(workspace.definition, INSTRUCTIONS_FILE));
+  if (legacy && existsSync(join(workspace.definition, AGENTS_FILE))) {
     throw new CarnetError(
       'WORKSPACE_INSTRUCTIONS_CONFLICT',
       `Workspace ${workspace.name} has both ${AGENTS_FILE} and ${INSTRUCTIONS_FILE} in ${workspace.definition}: remove ${INSTRUCTIONS_FILE}`,
     );
   }
-  return agents ? AGENTS_FILE : INSTRUCTIONS_FILE;
+  return legacy ? INSTRUCTIONS_FILE : AGENTS_FILE;
+}
+
+export function migrateInstructions(workspace: Workspace): boolean {
+  if (definitionInstructions(workspace) !== INSTRUCTIONS_FILE) return false;
+  renameSync(
+    join(workspace.definition, INSTRUCTIONS_FILE),
+    join(workspace.definition, AGENTS_FILE),
+  );
+  return true;
+}
+
+export function repoInstructionsPath(workspace: Workspace, repoName: string): string {
+  return join(workspace.definition, REPO_INSTRUCTIONS_DIRECTORY, `${repoName}.md`);
+}
+
+export interface RepoInstructionsFile {
+  repo: string;
+  path: string;
+  // No repo of the workspace has this name any more.
+  orphan: boolean;
+}
+
+export function repoInstructionFiles(workspace: Workspace): RepoInstructionsFile[] {
+  const directory = join(workspace.definition, REPO_INSTRUCTIONS_DIRECTORY);
+  if (!existsSync(directory)) return [];
+  const names = new Set(workspace.repos.map((repo) => repo.name));
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((item) => item.isFile() && item.name.endsWith('.md'))
+    .map((item) => {
+      const repo = item.name.slice(0, -'.md'.length);
+      return { repo, path: join(directory, item.name), orphan: !names.has(repo) };
+    })
+    .sort((a, b) => a.repo.localeCompare(b.repo));
 }
 
 export function addWorkspaceRepo(name: string, repo: string, env?: NodeJS.ProcessEnv): Workspace {

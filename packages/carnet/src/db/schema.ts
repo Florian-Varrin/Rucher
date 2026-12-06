@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
+import { SEARCH_BACKFILL, SEARCH_TABLES, SEARCH_TRIGGERS } from './search-schema.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -458,6 +459,157 @@ FROM review_findings;
 DROP TABLE review_findings;
 ALTER TABLE review_findings_new RENAME TO review_findings;
 `,
+  `
+-- Agents get an id: a closed agent keeps its row, questions, findings and events when its name is
+-- reused, and a name is unique among open agents only. Kinds, decisions and event types are
+-- checked in code, so adding one needs no rebuild.
+CREATE TABLE agents_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL
+    CHECK (status IN ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  host_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL,
+  promoted_from TEXT,
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  status_since TEXT,
+  backend TEXT,
+  model TEXT,
+  backend_ref TEXT,
+  kind_def TEXT,
+  context TEXT CHECK (context IN ('fork', 'cold')),
+  mission TEXT,
+  attachments TEXT,
+  produced TEXT,
+  recommended_then TEXT
+);
+-- A research agent could have been a fork or a cold one: nothing recorded which.
+INSERT INTO agents_new (session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox, launch_requested_at, status_since, backend, context)
+SELECT session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, host_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox, launch_requested_at, status_since, 'claude',
+  CASE kind WHEN 'review' THEN 'cold' WHEN 'research' THEN NULL ELSE 'fork' END
+FROM agents ORDER BY started_at, rowid;
+
+CREATE TABLE agent_questions_new (
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  text TEXT NOT NULL,
+  context TEXT,
+  recommendation TEXT NOT NULL,
+  alternatives TEXT NOT NULL DEFAULT '[]',
+  answer TEXT,
+  answered_at TEXT,
+  PRIMARY KEY (agent_id, n)
+);
+INSERT INTO agent_questions_new (agent_id, n, text, context, recommendation, alternatives,
+  answer, answered_at)
+SELECT agents_new.id, q.n, q.text, q.context, q.recommendation, q.alternatives, q.answer,
+  q.answered_at
+FROM agent_questions q JOIN agents_new ON agents_new.session = q.session AND agents_new.name = q.agent;
+
+CREATE TABLE review_findings_new (
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  severity TEXT NOT NULL CHECK (severity IN ('blocking', 'to_fix', 'suggestion')),
+  location TEXT,
+  text TEXT NOT NULL,
+  fix TEXT,
+  decision TEXT,
+  reason TEXT,
+  decided_at TEXT,
+  route TEXT,
+  spawn_name TEXT,
+  spawn_kind TEXT,
+  spawned_agent INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  delivered_at TEXT,
+  PRIMARY KEY (agent_id, n)
+);
+INSERT INTO review_findings_new (agent_id, n, severity, location, text, fix, decision, reason,
+  decided_at)
+SELECT agents_new.id, f.n, f.severity, f.location, f.text, f.fix, f.decision, f.reason,
+  f.decided_at
+FROM review_findings f JOIN agents_new ON agents_new.session = f.session AND agents_new.name = f.agent;
+
+-- An event older than its agent's row belonged to an earlier agent of that name, deleted when the
+-- name was reused: it keeps only the name.
+CREATE TABLE events_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  at TEXT NOT NULL,
+  type TEXT NOT NULL,
+  agent TEXT,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  commit_sha TEXT,
+  link TEXT,
+  note TEXT,
+  payload TEXT
+);
+INSERT INTO events_new (id, session, at, type, agent, agent_id, commit_sha, link, note)
+SELECT id, session, at, type, agent,
+  (SELECT agents_new.id FROM agents_new
+   WHERE agents_new.session = events.session AND agents_new.name = events.agent
+     AND agents_new.started_at <= events.at),
+  commit_sha, link, note
+FROM events;
+
+DROP TABLE agent_questions;
+DROP TABLE review_findings;
+DROP TABLE events;
+DROP TABLE agents;
+ALTER TABLE agents_new RENAME TO agents;
+ALTER TABLE agent_questions_new RENAME TO agent_questions;
+ALTER TABLE review_findings_new RENAME TO review_findings;
+ALTER TABLE events_new RENAME TO events;
+CREATE UNIQUE INDEX agents_open_name ON agents(session, name) WHERE status != 'closed';
+CREATE INDEX agents_session_status ON agents(session, status);
+CREATE INDEX agents_session_name ON agents(session, name, id);
+CREATE INDEX agents_host_agent_id ON agents(session, host_agent_id);
+CREATE INDEX events_session_at ON events(session, at);
+CREATE INDEX events_agent_id ON events(agent_id);
+
+ALTER TABLE sessions ADD COLUMN backend TEXT;
+ALTER TABLE sessions ADD COLUMN model TEXT;
+ALTER TABLE sessions ADD COLUMN backend_ref TEXT;
+ALTER TABLE sessions ADD COLUMN profile TEXT;
+ALTER TABLE sessions ADD COLUMN profile_def TEXT;
+UPDATE sessions SET backend = 'claude' WHERE host = 'claude-code';
+`,
+  `${SEARCH_TABLES}
+${SEARCH_TRIGGERS}
+${SEARCH_BACKFILL}`,
+  // `references` is an SQL keyword. An agent's own documents are scope 'agent' rows that its
+  // attachments point to; session documents go into every brief of the session.
+  `
+CREATE TABLE reference_docs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL CHECK (scope IN ('session', 'agent')),
+  path TEXT NOT NULL,
+  title TEXT,
+  added_at TEXT NOT NULL,
+  removed_at TEXT
+);
+CREATE UNIQUE INDEX reference_docs_session_path ON reference_docs(session, path)
+  WHERE scope = 'session' AND removed_at IS NULL;
+CREATE INDEX reference_docs_session ON reference_docs(session);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
@@ -497,8 +649,9 @@ function knownVersion(db: DatabaseSync): number {
   return version;
 }
 
-export function migrate(db: DatabaseSync): void {
-  if (knownVersion(db) >= migrations.length) return;
+// `target` stops early, so a test can check one migration on the shape it produced.
+export function migrate(db: DatabaseSync, target = migrations.length): void {
+  if (knownVersion(db) >= target) return;
   const foreignKeys = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
   // Table rebuilds need foreign keys off, and SQLite ignores that pragma inside a transaction.
   db.exec('PRAGMA foreign_keys = OFF');
@@ -509,7 +662,7 @@ export function migrate(db: DatabaseSync): void {
       db.exec('BEGIN IMMEDIATE');
       try {
         const version = knownVersion(db);
-        const migration = migrations[version];
+        const migration = version < target ? migrations[version] : undefined;
         if (migration === undefined) {
           db.exec('COMMIT');
           return;

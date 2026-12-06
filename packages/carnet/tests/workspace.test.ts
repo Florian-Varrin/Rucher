@@ -16,7 +16,9 @@ import {
   repoPathFor,
   resolveWorkspace,
   rucherPaths,
+  serverSocketPath,
   sessionWorkspaceName,
+  usableWorkspaceConfig,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -61,6 +63,14 @@ test('RUCHER_HOME holds every location, XDG variables otherwise', () => {
   expect(databasePath({ RUCHER_HOME: '/r' })).toBe('/r/data/carnet.db');
 });
 
+test('serverSocketPath sits in the run directory, a named pipe on Windows', () => {
+  expect(serverSocketPath({ XDG_RUNTIME_DIR: '/run/user/1000' }, 'linux')).toBe(
+    '/run/user/1000/rucher/server.sock',
+  );
+  expect(serverSocketPath({ RUCHER_HOME: '/r' }, 'darwin')).toBe('/r/run/server.sock');
+  expect(serverSocketPath({ USERNAME: 'shop' }, 'win32')).toBe('\\\\.\\pipe\\rucher-server-shop');
+});
+
 test('createWorkspace writes the definition and the run directory, the file system is the registry', () => {
   const { api, env } = setup();
   const workspace = createWorkspace('shop', { env, repos: [api] });
@@ -68,11 +78,11 @@ test('createWorkspace writes the definition and the run directory, the file syst
   expect(workspace.definition).toBe(join(home, 'config', 'workspaces', 'shop'));
   expect(workspace.runDirectory).toBe(join(home, 'data', 'workspaces', 'shop'));
   expect(existsSync(workspace.runDirectory)).toBe(true);
-  expect(readFileSync(join(workspace.definition, 'CLAUDE.md'), 'utf8')).toBe('');
+  expect(readFileSync(join(workspace.definition, 'AGENTS.md'), 'utf8')).toBe('');
   expect(JSON.parse(readFileSync(join(workspace.definition, 'workspace.json'), 'utf8'))).toEqual({
     name: 'shop',
     repos: [{ path: api, name: workspace.repos[0]?.name }],
-    backends: {},
+    hosts: {},
   });
   expect(listWorkspaces(env).map((listed) => listed.name)).toEqual(['shop']);
   expect(codeOf(() => createWorkspace('shop', { env }))).toBe('WORKSPACE_EXISTS');
@@ -108,13 +118,104 @@ test('addWorkspaceRepo and removeWorkspaceRepo keep the other fields of workspac
   const settings = { 'claude-code': { settings: { model: 'opus' } } };
   writeFileSync(
     file,
-    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), backends: settings }),
+    JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), hosts: settings }),
   );
   expect(addWorkspaceRepo('shop', web, env).repos.map((repo) => repo.path)).toEqual([api, web]);
   expect(addWorkspaceRepo('shop', web, env).repos).toHaveLength(2);
   expect(removeWorkspaceRepo('shop', api, env).repos.map((repo) => repo.path)).toEqual([web]);
-  expect(loadWorkspace('shop', env).backends).toEqual(settings);
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
   expect(codeOf(() => removeWorkspaceRepo('shop', api, env))).toBe('REPO_NOT_FOUND');
+});
+
+test('an older backends key is read as hosts and moves to hosts on the next write', () => {
+  const { api, web, env } = setup();
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  const file = join(workspace.definition, 'workspace.json');
+  const settings = { 'claude-code': { settings: { model: 'opus' } } };
+  const { hosts: _hosts, ...rest } = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...rest, backends: settings }));
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
+  addWorkspaceRepo('shop', web, env);
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  expect(written.hosts).toEqual(settings);
+  expect('backends' in written).toBe(false);
+  writeFileSync(file, JSON.stringify({ ...written, backends: { other: {} } }));
+  expect(loadWorkspace('shop', env).hosts).toEqual(settings);
+});
+
+test('workspace.json carries config keys, validated when the workspace loads', () => {
+  const { env } = setup();
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  const current = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...current, run: { review: 'claude/opus' } }));
+  expect(loadWorkspace('shop', env).config.get('run.kinds.review')).toEqual({
+    backend: 'claude',
+    model: 'opus',
+  });
+  writeFileSync(file, JSON.stringify({ ...current, atonomy: 'auto' }));
+  const unknownKey = loadWorkspace('shop', env);
+  expect(unknownKey.config.size).toBe(0);
+  expect(unknownKey.configProblem).toContain('atonomy');
+  expect(codeOf(() => usableWorkspaceConfig(unknownKey))).toBe('CONFIG_INVALID');
+  writeFileSync(file, JSON.stringify({ ...current, waves: { launch: 'later' } }));
+  const invalid = loadWorkspace('shop', env);
+  expect(invalid.repos).toEqual(workspace.repos);
+  expect(invalid.configProblem).toContain(`${file}: waves.launch`);
+  expect(() => usableWorkspaceConfig(invalid)).toThrow(`${file}: waves.launch`);
+});
+
+test('an unreadable or misconfigured workspace never hides the others', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  const blog = createWorkspace('blog', { env });
+  const blogFile = join(blog.definition, 'workspace.json');
+  writeFileSync(blogFile, '{ not json');
+  const misconfigured = createWorkspace('mail', { env });
+  const mailFile = join(misconfigured.definition, 'workspace.json');
+  writeFileSync(
+    mailFile,
+    JSON.stringify({ ...JSON.parse(readFileSync(mailFile, 'utf8')), atonomy: 'auto' }),
+  );
+  expect(listWorkspaces(env).map((workspace) => workspace.name)).toEqual(['mail', 'shop']);
+  expect(resolveWorkspace({ cwd: join(shop.runDirectory, 'reports'), env }).workspace?.name).toBe(
+    'shop',
+  );
+});
+
+test('a session whose workspace file is unreadable resolves to no workspace instead of failing', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  const carnet = openCarnet({ workspace: 'shop', env });
+  try {
+    carnet.sessions.create({ id: 'session-1', kind: 'temp', cwd: shop.runDirectory });
+    const file = join(shop.definition, 'workspace.json');
+    const valid = readFileSync(file, 'utf8');
+    for (const broken of ['{ "repos": [', JSON.stringify({ ...JSON.parse(valid), repos: 'api' })]) {
+      writeFileSync(file, broken);
+      expect(resolveWorkspace({ db: carnet.db, sessionId: 'session-1', env })).toEqual({
+        workspace: null,
+        origin: 'session',
+      });
+    }
+  } finally {
+    carnet.close();
+  }
+});
+
+test('a named workspace whose file is unreadable resolves to null only when tolerant', () => {
+  const { env } = setup();
+  const shop = createWorkspace('shop', { env });
+  writeFileSync(join(shop.definition, 'workspace.json'), '{ "repos": [');
+  expect(resolveWorkspace({ workspace: 'shop', env, tolerant: true })).toEqual({
+    workspace: null,
+    origin: 'option',
+  });
+  expect(resolveWorkspace({ env: { ...env, RUCHER_WS: 'shop' }, tolerant: true })).toEqual({
+    workspace: null,
+    origin: 'env',
+  });
+  expect(() => resolveWorkspace({ workspace: 'shop', env })).toThrow();
 });
 
 test('dropWorkspace removes the definition, and the run directory with purge', () => {

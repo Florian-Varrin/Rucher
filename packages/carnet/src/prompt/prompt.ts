@@ -5,6 +5,7 @@ import type { Workspace } from '../workspace/workspace.ts';
 import { corePromptPath, promptsDirectory } from '../paths.ts';
 import { shortId, type SessionKind } from '../sessions.ts';
 import { CORE_RULES } from './core-rules.ts';
+import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
 
 export const PROMPT_FILE = 'prompt.md';
 
@@ -49,12 +50,27 @@ export function rulesText(
     : base;
 }
 
+// The workspace instructions themselves reach Claude Code through the run directory's CLAUDE.md.
+export function contextText(workspace: Workspace | null): string {
+  if (!workspace) return '';
+  const context = workspaceContext(workspace, {
+    nativeFiles: CLAUDE_NATIVE_FILES,
+    workspaceText: false,
+  });
+  return contextAppend(context, { workspace: false, repoFiles: false });
+}
+
+function instructionsText(workspace: Workspace | null, env: NodeJS.ProcessEnv): string {
+  const context = contextText(workspace);
+  return context ? `${rulesText(workspace, env)}\n\n${context}` : rulesText(workspace, env);
+}
+
 // The identity block is left out so that renaming a session doesn't read as a rules change.
 export function rulesVersion(
   workspace: Workspace | null,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return createHash('sha256').update(rulesText(workspace, env)).digest('hex').slice(0, 12);
+  return createHash('sha256').update(instructionsText(workspace, env)).digest('hex').slice(0, 12);
 }
 
 export function assemblePrompt(
@@ -67,7 +83,7 @@ export function assemblePrompt(
     ? `This is the Rucher session ${label} (${session.kind}) of the ${workspace.name} workspace.`
     : `This is the Rucher session ${label} (${session.kind}), outside any workspace.`;
   return {
-    text: `${rulesText(workspace, env)}\n\n${identity}\n`,
+    text: `${instructionsText(workspace, env)}\n\n${identity}\n`,
     version: rulesVersion(workspace, env),
   };
 }
@@ -89,14 +105,14 @@ export function compactReminder(
   workspace: Workspace | null,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return `The conversation was just compacted and this session was not started by rucher, so its system prompt no longer holds the Rucher rules. ${rulesText(workspace, env)}`;
+  return `The conversation was just compacted and this session was not started by rucher, so its system prompt no longer holds the Rucher rules. ${instructionsText(workspace, env)}`;
 }
 
 export function outsideRucherContext(
   workspace: Workspace | null,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return `This session was started without rucher, so its system prompt does not hold the Rucher rules. ${rulesText(workspace, env)}`;
+  return `This session was started without rucher, so its system prompt does not hold the Rucher rules. ${instructionsText(workspace, env)}`;
 }
 
 export const OUTSIDE_RUCHER_NOTICE =

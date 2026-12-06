@@ -11,9 +11,12 @@ export function extractCoreRules(workflow: string): string {
   return match[1].trim();
 }
 
+export function templateLiteral(text: string): string {
+  return `\`${text.replace(/[`\\]/g, '\\$&').replace(/\$\{/g, '\\${')}\``;
+}
+
 export function renderCoreRules(workflow: string): string {
-  const rules = extractCoreRules(workflow).replace(/[`\\]/g, '\\$&').replace(/\$\{/g, '\\${');
-  return `// Generated from docs/workflow.md by pnpm run build. Do not edit.\nexport const CORE_RULES = \`${rules}\`;\n`;
+  return `// Generated from docs/workflow.md by pnpm run build. Do not edit.\nexport const CORE_RULES = ${templateLiteral(extractCoreRules(workflow))};\n`;
 }
 
 export function writeCoreRules(): void {

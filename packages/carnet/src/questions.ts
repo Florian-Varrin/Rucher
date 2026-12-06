@@ -1,3 +1,4 @@
+import { agentIdOf, requireAgentId } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
@@ -42,9 +43,14 @@ export function listQuestions(
   agent: string,
   openOnly = false,
 ): Question[] {
+  const id = agentIdOf(ctx, session, agent);
+  return id === undefined ? [] : questionsOf(ctx, id, openOnly);
+}
+
+export function questionsOf(ctx: Ctx, id: number, openOnly = false): Question[] {
   const rows = ctx.db
-    .prepare('SELECT * FROM agent_questions WHERE session = ? AND agent = ? ORDER BY n')
-    .all(session, agent) as unknown as QuestionRow[];
+    .prepare('SELECT * FROM agent_questions WHERE agent_id = ? ORDER BY n')
+    .all(id) as unknown as QuestionRow[];
   const total = rows.length;
   return rows
     .filter((row) => !openOnly || row.answer === null)
@@ -75,20 +81,18 @@ export function addQuestions(
       );
     }
   }
-  ctx.db
-    .prepare('DELETE FROM agent_questions WHERE session = ? AND agent = ? AND answer IS NULL')
-    .run(session, agent);
+  const id = requireAgentId(ctx, session, agent);
+  ctx.db.prepare('DELETE FROM agent_questions WHERE agent_id = ? AND answer IS NULL').run(id);
   const last = ctx.db
-    .prepare('SELECT COALESCE(MAX(n), 0) AS n FROM agent_questions WHERE session = ? AND agent = ?')
-    .get(session, agent) as { n: number };
+    .prepare('SELECT COALESCE(MAX(n), 0) AS n FROM agent_questions WHERE agent_id = ?')
+    .get(id) as { n: number };
   const insert = ctx.db.prepare(
-    `INSERT INTO agent_questions (session, agent, n, text, context, recommendation, alternatives)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO agent_questions (agent_id, n, text, context, recommendation, alternatives)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   inputs.forEach((input, index) => {
     insert.run(
-      session,
-      agent,
+      id,
       last.n + index + 1,
       input.text.trim(),
       input.context?.trim() || null,
@@ -113,11 +117,12 @@ export function answerQuestions(
       `No question ${missing.join(', ')} for ${agent}; agent_questions lists them`,
     );
   }
+  const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);
   const update = ctx.db.prepare(
-    'UPDATE agent_questions SET answer = ?, answered_at = ? WHERE session = ? AND agent = ? AND n = ?',
+    'UPDATE agent_questions SET answer = ?, answered_at = ? WHERE agent_id = ? AND n = ?',
   );
-  for (const answer of answers) update.run(answer.answer.trim(), at, session, agent, answer.n);
+  for (const answer of answers) update.run(answer.answer.trim(), at, id, answer.n);
   return listQuestions(ctx, session, agent);
 }
 

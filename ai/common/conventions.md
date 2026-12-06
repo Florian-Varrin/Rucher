@@ -12,12 +12,13 @@
 - Push logic into Carnet: tools infer state and defaults, take few required parameters, and return short text (see `decisions.md`).
 - Comments: as few as possible, only to explain a non-obvious why, never how; never refer to a function's call site; never refer to files outside Git.
 - Code and comments describe the present; history lives in Git.
+- Rucher's code, docs and prompts never assume this repo's `ai/` folder: it is this repo's own agent setup, not a Rucher feature. A repo Rucher works on may have its own committed agent instructions, or none.
 - Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
 
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files, then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files nor `packages/carnet/src/prompt/` (core rules, next steps, kind contracts), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests
@@ -36,8 +37,18 @@
 
 ## Branches and commits
 
-- Work lands on `develop`. `staging` (betas) and `master` (stable) are release branches the human merges into; never commit on them.
+- Work lands on `develop`. `staging` (betas) and `master` (stable) are release branches the human merges into ([Releasing](#releasing)); never commit on them.
 - Check `git branch --show-current` before applying or committing, and branch worktrees from `develop`.
 - Only the human commits. Agents never commit, push or stash.
 - Commit messages: one subject line, a plain sentence saying what changed and why, no conventional prefix, no body.
 - A change that ships (`packages/`, `plugin/`, root manifests, lockfile) needs a changeset before it reaches `staging` or `master` (`CONTRIBUTING.md`, "Releasing"). The human decides when to add one.
+
+## Releasing
+
+The human runs every step; CI does the bumps, tags and publishing (`CONTRIBUTING.md`).
+
+- **Beta:** merge `develop` into `staging` and push. Each beta needs a new changeset.
+- **Stable:** cut `release/<version>` from `develop`, never from `staging`, then merge it into `master` with a merge commit (admin bypass of the pull request rule; a squash loses the merge link) and push. `develop` holds the stable versions and no pre mode, so its pending changesets give the stable bumps directly; `staging` carries beta versions and `.changeset/pre.json`.
+- **Fixes made on the release branch** are merged back into `develop` too. Otherwise the production run's back-merge of `master` into `develop` brings the bump alone.
+- **After the run**, `staging` usually conflicts on its back-merge (beta versions, pre mode). Merge `master` into it by hand, taking `master`'s versions and deleting `.changeset/pre.json`, before the next beta push, or the release guard fails.
+- **Branches cut from `develop` for a later version** merge `develop` once the release is back-merged, to pick up the bump and keep migration numbers in order.

@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -44,6 +52,7 @@ function shop() {
   mkdirSync(join(workspace.runDirectory, 'reports'), { recursive: true });
   writeFileSync(report, '# spike\n');
   carnet.agents.finish(SESSION, 'spike', { reportPath: report, hasQuestions: false });
+  carnet.references.add(SESSION, report);
   const project = claudeProjectFolder(workspace.runDirectory, env);
   mkdirSync(join(project, 'memory'), { recursive: true });
   writeFileSync(join(project, `${SESSION}.jsonl`), '{}\n');
@@ -63,6 +72,8 @@ function column(carnet: ReturnType<typeof shop>['carnet'], sql: string): unknown
 
 test('ws rename moves the definition, run directory, Claude Code project folder, rows and paths', () => {
   const { env, workspace, carnet } = shop();
+  mkdirSync(join(workspace.definition, 'repos'), { recursive: true });
+  writeFileSync(join(workspace.definition, 'repos', 'api.md'), 'mine\n');
   const result = renameWorkspace(carnet.db, 'shop', 'store', {
     env,
     isAlive: notAlive,
@@ -87,12 +98,54 @@ test('ws rename moves the definition, run directory, Claude Code project folder,
   expect(column(carnet, 'SELECT sandbox FROM agents')).toEqual([
     join(store.runDirectory, 'sandboxes', 'spike'),
   ]);
+  expect(column(carnet, 'SELECT path FROM reference_docs')).toEqual([
+    join(store.runDirectory, 'reports', 'spike.md'),
+  ]);
   const config = JSON.parse(readFileSync(claudeConfigFile(env), 'utf8'));
   expect(config).toEqual({ theme: 'dark', projects: { [store.runDirectory]: { trusted: true } } });
   expect(result.trustMoved).toBe(true);
   expect(existsSync(join(result.backup, 'carnet.db'))).toBe(true);
   expect(result.backup.startsWith(backupsDirectory(env))).toBe(true);
   expect(existsSync(join(store.runDirectory, '.claude', 'settings.json'))).toBe(true);
+  expect(readFileSync(join(store.definition, 'repos', 'api.md'), 'utf8')).toBe('mine\n');
+});
+
+test('a rename rewrites a reference when the data directory is a symlink', () => {
+  const root = tempDirectory('ws-link-');
+  const realHome = join(root, 'real');
+  const linkHome = join(root, 'link');
+  mkdirSync(realHome);
+  symlinkSync(realHome, linkHome);
+  const claudeConfig = join(root, 'claude');
+  const home = join(root, 'home');
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: linkHome,
+    CLAUDE_CONFIG_DIR: claudeConfig,
+    HOME: home,
+  };
+  mkdirSync(claudeConfig);
+  mkdirSync(home);
+  const api = join(root, 'shop-api');
+  mkdirSync(api);
+  const workspace = createWorkspace('shop', { env, repos: [api] });
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  carnet.sessions.upsertFromHook({
+    session_id: SESSION,
+    cwd: workspace.runDirectory,
+    source: 'startup',
+  });
+  const report = join(workspace.runDirectory, 'reports', 'spike.md');
+  mkdirSync(join(workspace.runDirectory, 'reports'), { recursive: true });
+  writeFileSync(report, '# spike\n');
+  carnet.references.add(SESSION, realpathSync(report));
+  expect(column(carnet, 'SELECT path FROM reference_docs')).toEqual([report]);
+  carnet.db.prepare('UPDATE reference_docs SET path = ?').run(realpathSync(report));
+  renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
+  const store = loadWorkspace('store', env);
+  expect(column(carnet, 'SELECT path FROM reference_docs')).toEqual([
+    join(store.runDirectory, 'reports', 'spike.md'),
+  ]);
+  expect(existsSync(join(store.runDirectory, 'reports', 'spike.md'))).toBe(true);
 });
 
 test('a dry run writes nothing and still runs while a session runs', () => {

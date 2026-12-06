@@ -1,0 +1,17 @@
+{
+  "method": "server.status",
+  "request": { "jsonrpc": "2.0", "id": 2, "method": "server.status", "params": {} },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "version": "0.4.0",
+      "protocolVersion": 1,
+      "pid": 41213,
+      "startedAt": "2026-12-05T09:12:44.000Z",
+      "socketPath": "/run/user/1000/rucher/server.sock",
+      "clients": 2,
+      "runners": 3
+    }
+  }
+}

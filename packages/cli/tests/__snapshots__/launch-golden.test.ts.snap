@@ -1,0 +1,275 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > errors 1`] = `
+"error: An active session needs a name
+  rucher new <name> --ws shop
+error: A session named "shop-auth" already exists
+error: An active fork needs a name
+  rucher fork <session> <name> --active --ws shop
+error: A session named "shop-auth" already exists
+error: Session <short-1> has no conversation yet, nothing to fork
+  rucher resume <short-1> --ws shop
+error: The directory of session shop-gone no longer exists: <gone>
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > fork 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--resume",
+    "<id-0>",
+    "--fork-session",
+    "--name",
+    "shop-alt",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-0>.md",
+    "--add-dir",
+    "<api>"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "abcdef012345",
+    "RUCHER_SESSION_ID": "<id-0>",
+    "RUCHER_SESSION_KIND": "temp",
+    "RUCHER_SESSION_NAME": "shop-alt",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session shop-auth (active) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > fork active 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--resume",
+    "<id-0>",
+    "--fork-session",
+    "--name",
+    "shop-keep",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-0>.md",
+    "--add-dir",
+    "<api>"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "abcdef012345",
+    "RUCHER_SESSION_ID": "<id-0>",
+    "RUCHER_SESSION_KIND": "active",
+    "RUCHER_SESSION_NAME": "shop-keep",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session shop-auth (active) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > new active 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--session-id",
+    "<id-0>",
+    "--name",
+    "shop-auth",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-0>.md",
+    "--add-dir",
+    "<api>",
+    "--model",
+    "opus"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "4ae42d89f122",
+    "RUCHER_SESSION_ID": "<id-0>",
+    "RUCHER_SESSION_NAME": "shop-auth",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session shop-auth (active) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > new temp 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--session-id",
+    "<id-1>",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-1>.md",
+    "--add-dir",
+    "<api>"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "4ae42d89f122",
+    "RUCHER_SESSION_ID": "<id-1>",
+    "RUCHER_SESSION_NAME": "",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session <short-1> (temp) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > notices 1`] = `
+"no conversation yet for <short-1>: starting it
+warning: session <id-1> is archived
+no conversation yet for <short-1>: starting it
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > resume 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--resume",
+    "<id-0>",
+    "--name",
+    "shop-auth",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-0>.md",
+    "--add-dir",
+    "<api>",
+    "-p",
+    "hi"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "4ae42d89f122",
+    "RUCHER_SESSION_ID": "<id-0>",
+    "RUCHER_SESSION_NAME": "shop-auth",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session shop-auth (active) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > resume archived 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--session-id",
+    "<id-1>",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-1>.md",
+    "--add-dir",
+    "<api>"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "4ae42d89f122",
+    "RUCHER_SESSION_ID": "<id-1>",
+    "RUCHER_SESSION_NAME": "",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session <short-1> (temp) of the shop workspace.
+"
+`;
+
+exports[`launch commands, env, notices and prompt files stay byte-identical > resume fresh 1`] = `
+"{
+  "command": "claude",
+  "args": [
+    "--session-id",
+    "<id-1>",
+    "--append-system-prompt-file",
+    "<RUCHER_HOME>/state/prompts/<id-1>.md",
+    "--add-dir",
+    "<api>"
+  ],
+  "cwd": "<root>",
+  "env": {
+    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
+    "RUCHER_PROMPT_VERSION": "4ae42d89f122",
+    "RUCHER_SESSION_ID": "<id-1>",
+    "RUCHER_SESSION_NAME": "",
+    "RUCHER_WS": "shop"
+  }
+}
+--- prompt ---
+Rucher rules, always follow them:
+- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
+- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
+- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
+- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
+- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
+- To launch agents or handle their results, load the rucher skill: it holds the full workflow.
+
+This is the Rucher session <short-1> (temp) of the shop workspace.
+"
+`;

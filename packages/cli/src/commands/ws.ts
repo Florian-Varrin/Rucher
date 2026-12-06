@@ -1,9 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   addWorkspaceRepo,
   archiveWorkspaceSessions,
+  CLAUDE_BACKEND_NOTES,
+  CLAUDE_NATIVE_FILES,
   CarnetError,
   createWorkspace,
   definitionInstructions,
@@ -11,7 +13,10 @@ import {
   dropWorkspace,
   listWorkspaces,
   loadWorkspace,
+  migrateInstructions,
   openWorkspaceCarnet,
+  repoInstructionFiles,
+  repoInstructionsPath,
   removeWorkspaceRepo,
   type MergePlan,
   mergeWorkspaces,
@@ -22,8 +27,11 @@ import {
   renderRunDirectory,
   type Session,
   type TreeMove,
+  serializeWorkspaceFile,
   type Workspace,
   WORKSPACE_FILE,
+  type WorkspaceFile,
+  workspaceContext,
   workspaceSessionCounts,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
@@ -51,6 +59,7 @@ function carnetErrors(io: Io, run: () => number): number {
 function rendered(workspace: Workspace, io: Io): string[] {
   const result = renderRunDirectory(workspace, { env: io.env });
   return [
+    ...result.notices,
     ...result.written.map((path) => `written ${path}`),
     ...result.removed.map((path) => `removed ${path}`),
   ];
@@ -58,6 +67,33 @@ function rendered(workspace: Workspace, io: Io): string[] {
 
 function withChanges(line: string, changes: string[]): string {
   return `${line}${changes.length ? ` (${changes.join(', ')})` : ''}\n`;
+}
+
+const LOADING_LABELS = { native: 'loaded by Claude Code', listed: 'imported', skipped: 'skipped' };
+
+function instructionLines(workspace: Workspace, colors: ReturnType<typeof paint>): string[] {
+  const context = workspaceContext(workspace, {
+    nativeFiles: CLAUDE_NATIVE_FILES,
+    workspaceText: false,
+  });
+  const dim = (text: string) => colors.dim(text);
+  const file = definitionInstructions(workspace);
+  const lines = [
+    `  workspace: ${existsSync(join(workspace.definition, file)) ? file : dim('none')}`,
+  ];
+  if (existsSync(join(workspace.definition, CLAUDE_BACKEND_NOTES))) {
+    lines.push(`  Claude Code only: ${CLAUDE_BACKEND_NOTES}`);
+  }
+  for (const repo of context.repos) {
+    const own = repo.own.map((file) => `${file.file} ${dim(`(${LOADING_LABELS[file.loading]})`)}`);
+    lines.push(
+      `  ${repo.name}: yours ${repo.personal?.file ?? dim('none')}, the repo's ${own.length ? own.join(', ') : dim('none')}`,
+    );
+  }
+  for (const orphan of repoInstructionFiles(workspace).filter((file) => file.orphan)) {
+    lines.push(`  ${orphan.repo}: ${join('repos', `${orphan.repo}.md`)} ${dim('(no such repo)')}`);
+  }
+  return lines;
 }
 
 export function workspaceShow(io: Io, options: WorkspaceOptions = {}): number {
@@ -68,7 +104,7 @@ export function workspaceShow(io: Io, options: WorkspaceOptions = {}): number {
       ? workspace.repos.map((repo) => `  ${repo.name}  ${colors.dim(repo.path)}`).join('\n')
       : `  ${colors.dim('none')}`;
     io.stdout(
-      `${colors.bold(workspace.name)}\ndefinition: ${workspace.definition}\nrun directory: ${workspace.runDirectory}\nrepos:\n${repos}\n`,
+      `${colors.bold(workspace.name)}\ndefinition: ${workspace.definition}\nrun directory: ${workspace.runDirectory}\nrepos:\n${repos}\ninstructions:\n${instructionLines(workspace, colors).join('\n')}\n`,
     );
     return 0;
   });
@@ -122,6 +158,8 @@ export function workspacePath(io: Io, options: WorkspacePathOptions = {}): numbe
 
 export interface WorkspaceEditOptions extends WorkspaceOptions {
   json?: boolean | undefined;
+  // A repo name: its personal instructions, repos/<name>.md.
+  repo?: string | undefined;
   openEditor?: ((file: string) => number) | undefined;
   confirm?: ((question: string) => Promise<boolean>) | undefined;
 }
@@ -150,15 +188,32 @@ function invalidWorkspaceFile(name: string, io: Io): string | null {
   }
 }
 
+function editedFile(workspace: Workspace, options: WorkspaceEditOptions, io: Io): string {
+  if (options.json) return join(workspace.definition, WORKSPACE_FILE);
+  if (options.repo !== undefined) {
+    if (!workspace.repos.some((repo) => repo.name === options.repo)) {
+      throw new CarnetError(
+        'REPO_NOT_FOUND',
+        `${options.repo} is not a repo of ${workspace.name}: see "rucher ws show --ws ${workspace.name}"`,
+      );
+    }
+    const file = repoInstructionsPath(workspace, options.repo);
+    mkdirSync(dirname(file), { recursive: true });
+    if (!existsSync(file)) writeFileSync(file, '');
+    return file;
+  }
+  if (migrateInstructions(workspace)) {
+    io.stderr(`renamed CLAUDE.md to AGENTS.md in the definition of ${workspace.name}\n`);
+  }
+  return join(workspace.definition, definitionInstructions(workspace));
+}
+
 export async function workspaceEdit(io: Io, options: WorkspaceEditOptions = {}): Promise<number> {
   let workspace: Workspace;
   let file: string;
   try {
     workspace = currentWorkspace(io, options.workspace);
-    file = join(
-      workspace.definition,
-      options.json ? WORKSPACE_FILE : definitionInstructions(workspace),
-    );
+    file = editedFile(workspace, options, io);
   } catch (error) {
     if (error instanceof CarnetError) {
       io.stderr(`error: ${error.message}\n`);
@@ -182,7 +237,13 @@ export async function workspaceEdit(io: Io, options: WorkspaceEditOptions = {}):
       return 1;
     }
   }
+  if (options.json) moveBackendsKey(file);
   return workspaceSync(io, { workspace: workspace.name });
+}
+
+function moveBackendsKey(file: string): void {
+  const content = JSON.parse(readFileSync(file, 'utf8')) as WorkspaceFile;
+  if ('backends' in content) writeFileSync(file, serializeWorkspaceFile(content));
 }
 
 type IsAlive = (processId: number) => boolean;
@@ -401,7 +462,11 @@ function mergePlanLines(plan: MergePlan): string[] {
     ...(plan.settingsConflicts.length
       ? [`  settings kept from ${plan.into}: ${plan.settingsConflicts.join(', ')}`]
       : []),
-    `  ${plan.instructions} of ${plan.from} appended to ${plan.into}'s under ## Ex-workspace ${plan.from}`,
+    `  ${plan.instructions} of ${plan.from} appended to ${plan.into}'s AGENTS.md under ## Ex-workspace ${plan.from}`,
+    ...plan.repoInstructions.map(
+      (move) =>
+        `  repos/${basename(move.from)} of ${plan.from} appended to ${plan.into}'s repos/${basename(move.to)}`,
+    ),
     `  Claude Code project folder of ${plan.from} merged into ${plan.into}'s (conversations, memory), trust entry dropped`,
     ...moveList('reports', plan.reports),
     ...moveList('sandboxes', plan.sandboxes),

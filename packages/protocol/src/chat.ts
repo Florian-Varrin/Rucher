@@ -1,0 +1,55 @@
+export type ChatTarget = { to: 'main' } | { to: 'all' } | { to: 'agent'; name: string };
+
+export type ChatInput =
+  | { type: 'message'; target: ChatTarget; text: string }
+  | { type: 'agent'; kind?: string; name: string; instructions: string }
+  | { type: 'incomplete'; command: 'agent'; missing: 'name' | 'instructions' }
+  | { type: 'command'; name: string; args: string };
+
+export interface ChatContext {
+  agents: readonly string[];
+  kinds: readonly string[];
+}
+
+const MENTION = /^@([\w.-]+)(?:\s+([\s\S]*))?$/;
+const SLASH = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/;
+
+// Slash commands other than /agent pass through for the backend to run.
+export function parseChatInput(input: string, context: ChatContext): ChatInput {
+  const text = input.trim();
+  const slash = SLASH.exec(text);
+  if (slash) {
+    const [, name = '', args = ''] = slash;
+    return name === 'agent'
+      ? parseAgent(args, context)
+      : { type: 'command', name, args: args.trim() };
+  }
+  const mention = MENTION.exec(text);
+  if (mention) {
+    const [, name = '', rest = ''] = mention;
+    if (name === 'all') return { type: 'message', target: { to: 'all' }, text: rest.trim() };
+    if (context.agents.includes(name)) {
+      return { type: 'message', target: { to: 'agent', name }, text: rest.trim() };
+    }
+  }
+  return { type: 'message', target: { to: 'main' }, text };
+}
+
+function parseAgent(args: string, context: ChatContext): ChatInput {
+  let [word, after] = firstWord(args.trim());
+  let kind: string | undefined;
+  if (word !== undefined && context.kinds.includes(word)) {
+    kind = word;
+    [word, after] = firstWord(after);
+  }
+  if (word === undefined) return { type: 'incomplete', command: 'agent', missing: 'name' };
+  if (after === '') return { type: 'incomplete', command: 'agent', missing: 'instructions' };
+  return kind === undefined
+    ? { type: 'agent', name: word, instructions: after }
+    : { type: 'agent', kind, name: word, instructions: after };
+}
+
+function firstWord(text: string): [string | undefined, string] {
+  const match = /^(\S+)\s*([\s\S]*)$/.exec(text);
+  return match ? [match[1], (match[2] ?? '').trim()] : [undefined, ''];
+}

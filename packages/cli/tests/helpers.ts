@@ -28,7 +28,8 @@ export function workspaceAt(root: string, name: string, repos: readonly string[]
     definition: join(root, 'definition'),
     runDirectory: root,
     repos: repos.map((path) => ({ path, name: basename(path) })),
-    backends: {},
+    hosts: {},
+    config: new Map(),
   };
 }
 

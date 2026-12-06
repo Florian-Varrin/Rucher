@@ -4,7 +4,9 @@ What a workspace has learned, shared by every session of the workspace. For the 
 
 ## Why
 
-Sessions start blind. The journal records what happened in one session; a new session of the same workspace does not know that an approach was already tried and failed, that a decision was made, or that a repo hides a trap. Memory is a small set of notes, written through tools, and brought into the workspace's sessions when they concern the work.
+Sessions start blind. The journal records what happened in one session; a new session of the same workspace does not know that an approach was already tried and failed, that a decision was made, or that a repo hides a trap. Memory is a small set of notes, written through tools: a few come into each session at start, the rest on demand.
+
+Notes hold what no repo's instructions can: facts across repos, decisions still in flight, dead ends, this machine's setup. What one repo needs to know belongs in that repo's own instructions, or in the workspace's `repos/<repo>.md` when it can't be committed there ([workspaces.md](workspaces.md)).
 
 ## Three kinds of information
 
@@ -18,11 +20,11 @@ A journal event is a fact at a date. A note is a living claim: it stays true unt
 
 ## Notes
 
-| Kind       | Meaning                                   | Example                                                    |
-| ---------- | ----------------------------------------- | ---------------------------------------------------------- |
-| `learning` | something that works, or a trap in a repo | `[shop-api] the tests need REDIS_URL, even the unit tests` |
-| `dead_end` | tried and given up, with the reason       | `sessions on Workers: the cold start breaks the SSR cache` |
-| `decision` | a choice made, with the why               | `auth stays in sessions: the SSO partners need cookies`    |
+| Kind       | Meaning                             | Example                                                            |
+| ---------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `learning` | something that works, or a trap     | `[shop-api, shop-web] the web e2e tests need the api on port 4000` |
+| `dead_end` | tried and given up, with the reason | `sessions on Workers: the cold start breaks the SSR cache`         |
+| `decision` | a choice made, with the why         | `auth stays in sessions: the SSO partners need cookies`            |
 
 Rules for the text: one claim per note, under 200 characters, readable without context, with its reason. No backticks, no markdown, one line.
 
@@ -36,13 +38,13 @@ A dropped note is never deleted: `rucher notes --all` shows it with its reason. 
 
 ## Who writes
 
-Agents never call `note_add`: their report ends with a `## Learnings` section, one candidate note per line (`dead_end [shop-api] <text>`). The main agent records notes once per step, at its end: the `Learnings` of an agent when its work is applied, injected, closed or dropped (a dropped agent is the best source of dead ends), and what it learned itself. Nobody confirms a note: you see them in `rucher status` and correct afterwards with `rucher notes drop`, or `rucher notes add` by hand. The full rules are in the [workflow](workflow.md#memory).
+Agents never call `note_add`: their report ends with a `## Learnings` section, one candidate note per line (`dead_end [shop-api] <text>`). The main agent sorts them once per step, at its end: the `Learnings` of an agent when its work is applied, injected, closed or dropped (a dropped agent is the best source of dead ends), and what it learned itself. A learning about one repo is proposed for that repo's instructions or its `repos/<repo>.md`, and you decide; the rest becomes notes. Nobody confirms a note: you see them in `rucher status` and correct afterwards with `rucher notes drop`, or `rucher notes add` by hand. The full rules are in the [workflow](workflow.md#memory).
 
 ## Citations and weight
 
 An agent cites a note with `note_cite` when the note changed what it did ("avoided the Workers migration thanks to #14"), never for a plain read. The weight of a note is the sum of its citations, one per session, each halved every `RUCHER_MEMORY_HALF_LIFE_DAYS` active days (default 20). An active day is a day at least one session of the workspace worked, so a workspace paused for two months keeps its memory intact.
 
-The weight only orders notes inside a kind and feeds `rucher notes --stale`: notes older than 40 active days that were never cited, or whose weight fell close to zero, for you to review. Nothing is ever dropped automatically.
+The weight only orders notes inside a kind and feeds `rucher notes --stale`: notes older than 40 active days that were never cited, or whose weight fell close to zero, for you to review. Nothing is ever dropped automatically: to prune, pick the ids from `--stale` or `--md` and drop them in one call, ids and ranges, `--dry-run` first.
 
 ## Commands
 
@@ -56,6 +58,7 @@ rucher notes --stale                  # to review
 rucher notes --md > memory.md         # a view, never read back
 rucher notes add dead_end "…" --repo shop-api --repo shop-web
 rucher notes drop 14 --reason "…" [--replaced-by 31]
+rucher notes drop 1-60 101 --reason "moved to the repo's instructions" [--dry-run]
 ```
 
 ## In `rucher status`
@@ -75,23 +78,24 @@ Notes
 
 At start (`rucher hook session-start`):
 
-| Source             | Brought in                                                                   |
-| ------------------ | ---------------------------------------------------------------------------- |
-| `startup`, `clear` | the general notes, and the notes of the session's repo when it starts in one |
-| `resume`           | after the resume context, the notes the session already had                  |
-| `compact`          | the notes the session already had                                            |
+| Source                        | Brought in                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `startup`, `clear`, `compact` | the general notes, and the notes of the session's repo when it starts in one |
+| `resume`                      | nothing more: the resumed conversation still holds them                      |
 
-A session started in its workspace's run directory has no repo yet. A repo's notes come in the first time a tool touches a file of that repo (`rucher hook post-tool-use`, on `Read`, `Edit`, `Write`, `Grep`, `Glob` and `Bash`): the file path, the search path, or the shell's working directory for `Bash` (commands are not parsed). Once per repo and per session; a note shared with a repo already brought in is not repeated. Forks run in their parent's context, so they get nothing of their own.
+A session started in its workspace's run directory has no repo, so it gets only the general notes. Other repos' notes stay out of context: one line counts them, and `note_list` with `repo` reads them. Forks run in their parent's context, so they get nothing of their own; a cold agent's brief carries the same part, plus the notes attached to it.
 
 ```text
-Rucher memory, repo shop-web (2 notes, note_list for details):
+Rucher memory of the shop workspace (2 notes, note_list for details):
 
 Dead ends
   #14  SSR cache per tenant: key too wide, leaks across tenants
-Learnings
-  #21  [shop-web] the preview build needs NODE_ENV=production
+Decisions
+  #21  auth stays cookie based: partners need cookies
+
+Repo notes on demand (note_list repo): shop-api 3, shop-web 1
 ```
 
-Inside each kind, notes come by weight, newest first on a tie. Each injection stays under `RUCHER_MEMORY_MAX_CHARACTERS` (default 2000), on its own budget, separate from the resume context: learnings are cut first, then decisions, dead ends last, the lowest weight first inside a kind, and the header says how many were left out. Every message also marks the day as active (`active_days`), for the weights.
+Inside each kind, notes come by weight, newest first on a tie. The part stays under `RUCHER_MEMORY_MAX_CHARACTERS` (default 1000): learnings are cut first, then decisions, dead ends last, the lowest weight first inside a kind, and the header says how many were left out. Every message also marks the day as active (`active_days`), for the weights.
 
 To unfold, read and drop notes from the pane, see [its keys](status-pane.md#keys-in---watch).

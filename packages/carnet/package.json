@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
+    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

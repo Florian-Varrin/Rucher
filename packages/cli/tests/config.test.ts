@@ -1,0 +1,92 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createWorkspace, globalConfigPath } from '@rucher/carnet';
+import { expect, test } from 'vite-plus/test';
+import { configCheck, configPath, configShow } from '../src/commands/config.ts';
+import { makeIo, tempDirectory } from './helpers.ts';
+
+function setup() {
+  const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
+  const workspace = createWorkspace('shop', { env });
+  const file = join(workspace.definition, 'workspace.json');
+  const writeWorkspace = (extra: Record<string, unknown>) =>
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...extra }));
+  const writeGlobal = (config: unknown) => {
+    mkdirSync(dirname(globalConfigPath(env)), { recursive: true });
+    writeFileSync(globalConfigPath(env), JSON.stringify(config));
+  };
+  return { env, writeWorkspace, writeGlobal };
+}
+
+test('config path prints the global file in the config folder', () => {
+  const io = makeIo();
+  expect(configPath(io)).toBe(0);
+  expect(io.output.join('')).toBe(`${io.env.RUCHER_HOME}/config/config.json\n`);
+});
+
+test('config show --sources tells which level and source set each key and each run pair', () => {
+  const { env, writeWorkspace, writeGlobal } = setup();
+  writeGlobal({ run: { review: 'claude/opus' } });
+  writeWorkspace({ autonomy: 'assist' });
+  const io = makeIo({ env });
+  expect(configShow(io, { workspace: 'shop', sources: true })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('config of workspace shop');
+  expect(output).toContain('autonomy.profile = assist  workspace · key');
+  expect(output).toContain('waves.launch = confirm  workspace · profile assist');
+  expect(output).toContain('decide.decisions.permission.mode = shadow  workspace · profile assist');
+  expect(output).toContain('context.coldAbove = 80000  default');
+  expect(output).toMatch(/review\s+claude\/opus\s+run\.kinds\.review · global · key/);
+  expect(output).toMatch(/research\s+claude\/sonnet\s+run\.kinds\.research · default/);
+  expect(output).toMatch(/plan\s+claude \(its default model\)\s+run\.default · default/);
+  const json = makeIo({ env });
+  expect(configShow(json, { workspace: 'shop', kind: 'review', json: true })).toBe(0);
+  expect(JSON.parse(json.output.join('')).run).toEqual({
+    review: { backend: 'claude', model: 'opus', key: 'run.kinds.review' },
+  });
+});
+
+test('config show flags a pair the claude-code host cannot run', () => {
+  const { env, writeWorkspace } = setup();
+  writeWorkspace({ run: { review: 'cursor/grok-4.7' } });
+  const io = makeIo({ env });
+  expect(configShow(io, { workspace: 'shop', kind: 'review' })).toBe(0);
+  expect(io.output.join('')).toContain('cursor/grok-4.7');
+  expect(io.output.join('')).toContain('not in claude-code');
+});
+
+test('config show and check report an ignored workspace config instead of failing', () => {
+  const { env, writeWorkspace } = setup();
+  writeWorkspace({ atonomy: 'auto' });
+  const shown = makeIo({ env });
+  expect(configShow(shown, { workspace: 'shop' })).toBe(0);
+  expect(shown.output.join('')).toContain('config of workspace shop');
+  expect(shown.errors.join('')).toContain('warning: workspace config ignored:');
+  const json = makeIo({ env });
+  expect(configShow(json, { workspace: 'shop', json: true })).toBe(1);
+  expect(JSON.parse(json.output.join('')).problems[0]).toContain('atonomy');
+  const checked = makeIo({ env });
+  expect(configCheck(checked)).toBe(1);
+  expect(checked.errors.join('')).toContain('atonomy');
+});
+
+test('config check reports invalid files, unsafe autonomy and unknown kinds', () => {
+  const { env, writeWorkspace, writeGlobal } = setup();
+  const ok = makeIo({ env });
+  expect(configCheck(ok)).toBe(0);
+  expect(ok.output.join('')).toContain('config ok');
+  writeGlobal({ run: { reveiw: 'claude/opus' } });
+  writeWorkspace({ autonomy: { gestures: { commit: 'auto' } } });
+  const io = makeIo({ env });
+  expect(configCheck(io)).toBe(1);
+  const errors = io.errors.join('');
+  expect(errors).toContain('warning: ');
+  expect(errors).toContain('run.reveiw names no known kind');
+  expect(errors).toContain(
+    'error: workspace shop: autonomy.gestures.commit: auto needs apply.target: branch',
+  );
+  writeWorkspace({ waves: { launch: 'soon' } });
+  const invalid = makeIo({ env });
+  expect(configCheck(invalid, { workspace: 'shop' })).toBe(1);
+  expect(invalid.errors.join('')).toContain('waves.launch');
+});

@@ -1,0 +1,5 @@
+{
+  "method": "server.stop",
+  "request": { "jsonrpc": "2.0", "id": 3, "method": "server.stop", "params": {} },
+  "response": { "jsonrpc": "2.0", "id": 3, "result": { "stopping": false, "runners": 3 } }
+}
