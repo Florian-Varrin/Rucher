@@ -1,6 +1,6 @@
 # @rucher/cli
 
-## 0.4.0-beta.0
+## 0.4.0
 
 ### Minor Changes
 
@@ -29,7 +29,7 @@
 - Updated dependencies [81d5b5f]
 - Updated dependencies [81d5b5f]
 - Updated dependencies [81d5b5f]
-  - @rucher/carnet@0.4.0-beta.0
+  - @rucher/carnet@0.4.0
 
 ## 0.3.0
 

@@ -1,6 +1,6 @@
 # @rucher/carnet
 
-## 0.4.0-beta.0
+## 0.4.0
 
 ### Minor Changes
 
