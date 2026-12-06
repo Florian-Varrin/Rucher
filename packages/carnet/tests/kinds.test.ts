@@ -1301,25 +1301,25 @@ const nextOf = async (name: string) =>
   (await call('agent_report', { name })).text.split('\n\nNext:\n')[1];
 const action = (name: string, part: string) => NEXT_ACTIONS[name]?.[part] ?? `missing ${name}`;
 const recommended = (option: string) => option.replace(':**', ' (Recommended):**');
-const universals = [
-  action('modify', 'option'),
-  action('close', 'option'),
-  action('later', 'option'),
-];
+const closeLater = [action('close', 'option'), action('later', 'option')];
+const modify = action('modify', 'option');
 
 test('agent_report ends with the gesture of the agent state, then its then options', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '## For the main\n\nx') });
   const promote = action('promote', 'option');
+  const [inject, summarize] = recommended(action('inject', 'option')).split('\n');
   expect(await nextOf('auth')).toBe(
     [
       action('read', 'ask'),
+      [inject, ...closeLater, action('more', 'option')].join('\n'),
       [
-        recommended(action('inject', 'option')),
+        action('more', 'page'),
+        summarize,
         promote.replace('{{Kind}}', 'Plan').replace('{{kind}}', 'plan'),
         promote.replace('{{Kind}}', 'Implement').replace('{{kind}}', 'implement'),
-        ...universals,
       ].join('\n'),
+      modify,
       action('inject', 'steps'),
     ].join('\n\n'),
   );
@@ -1335,7 +1335,8 @@ test('agent_report ends with the gesture of the agent state, then its then optio
     [
       action('question', 'questions'),
       action('plan', 'ask'),
-      [recommended(implementNext), ...universals].join('\n'),
+      [recommended(implementNext), ...closeLater].join('\n'),
+      modify,
     ].join('\n\n'),
   );
 
@@ -1345,7 +1346,8 @@ test('agent_report ends with the gesture of the agent state, then its then optio
   expect(await nextOf('hook')).toBe(
     [
       action('apply', 'ask'),
-      [recommended(action('apply', 'option')), spawn, ...universals].join('\n'),
+      [recommended(action('apply', 'option')), ...closeLater, spawn].join('\n'),
+      modify,
       action('apply', 'steps'),
     ].join('\n\n'),
   );
@@ -1411,7 +1413,8 @@ test('a recommended next step shows as Recommended; one that does not apply is i
   const next = text.split('\n\nNext:\n')[1] ?? '';
   const options = next.split('\n\n')[1]?.split('\n') ?? [];
   expect(options[0]).toMatch(/^- \*\*Plan next \(Recommended\):\*\*/);
-  expect(options[1]).toBe(action('inject', 'option').split('\n')[0]);
+  expect(options.at(-1)).toBe(action('more', 'option'));
+  expect(next.split('\n\n')[2]?.split('\n')[1]).toBe(action('inject', 'option').split('\n')[0]);
 
   await call('agent_start', { name: 'look', task: 't', kind: 'research' });
   const ignored = await call('agent_done', {

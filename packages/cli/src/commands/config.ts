@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import {
   CarnetError,
   effectiveRun,
+  kindBases,
   globalConfigPath,
   loadGlobalConfig,
   loadKinds,
@@ -72,8 +73,12 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     const problems = workspace?.configProblem
       ? [workspace.configProblem, ...resolved.problems]
       : resolved.problems;
-    const kinds = options.kind ? [options.kind] : [...loadKinds(io.env, workspace).resolved.keys()];
-    const runs = kinds.map((kind) => ({ kind, ...effectiveRun(resolved, kind) }));
+    const registry = loadKinds(io.env, workspace);
+    const kinds = options.kind ? [options.kind] : [...registry.resolved.keys()];
+    const runs = kinds.map((kind) => ({
+      kind,
+      ...effectiveRun(resolved, kind, kindBases(registry, kind)),
+    }));
     if (options.json) {
       io.stdout(
         `${JSON.stringify(

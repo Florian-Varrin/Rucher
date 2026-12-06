@@ -8,6 +8,7 @@ import { loadProfiles, profileLookup } from '../config/profiles.ts';
 import { type ResolvedRun, resolveRun } from '../config/resolve.ts';
 import type { Backend } from '../config/schema.ts';
 import { CarnetError } from '../errors.ts';
+import { kindBases } from '../kind-registry.ts';
 import { reportPath, reportsDirectory } from '../paths.ts';
 import { keptReportPath } from '../report.ts';
 import { usableWorkspaceConfig } from '../workspace/workspace.ts';
@@ -67,6 +68,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   const given = input.backend !== undefined || input.model !== undefined;
   const run = resolveRun({
     kind,
+    bases: kindBases(carnet.kinds(), kind),
     context: cold ? 'cold' : 'fork',
     override: given ? { backend: input.backend, model: input.model } : step?.run,
     host: 'claude-code',
@@ -165,6 +167,7 @@ export function promote(
   if (nextStep?.run && input.kind) {
     resolveRun({
       kind: input.kind,
+      bases: kindBases(carnet.kinds(), input.kind),
       context: 'promote',
       override: nextStep.run,
       parent: {

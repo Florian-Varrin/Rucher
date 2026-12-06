@@ -58,9 +58,9 @@ Workflows load in the same layers as kinds: the built-in ones, yours in `~/.conf
 
 Carnet keeps each run in `workflow_runs`, with the workflow as launched, its current step and agent, and the rounds its loop sent back; each agent of a run knows its run and step.
 
-- **Between two steps, you always make the step's gesture**: read, validate, triage or apply. `/rucher:next` then leads with the run's transition, marked Recommended: `agent_promote` to the next kind, or `agent_start` with `workflow_run` for a spawned one. Modify, Close and Later stay; the kind's other `then` steps follow under "Alternatives, off the workflow". An agent's own recommendation shows in the summary without changing the transition.
+- **Between two steps, you always make the step's gesture**: read, validate, triage or apply. `/rucher:next` then leads with the run's transition, marked Recommended: `agent_promote` to the next kind, or `agent_start` with `workflow_run` for a spawned one. Close and Later stay beside it, Modify is free text, and the kind's other `then` steps wait behind **More options (e)** under "Alternatives, off the workflow". An agent's own recommendation shows in the summary without changing the transition.
 - **A spawned step** gets the open deliverable of the step before in its brief (its "For the main", its plan, its findings still open) and, when its kind needs a target, that agent as target. The agent before keeps waiting for its own gesture: an implementer reviewed in a run is still applied afterwards.
-- **A promotion off the path** (`e`, an alternative) takes the agent out of the run, which stops there.
+- **A promotion off the path** (an alternative behind More options, or `e`) takes the agent out of the run, which stops there.
 - **A run ends** when the agent of its last step closes. Before that, closing the current agent stops a run whose next step is a promotion; a spawn can still start from the closed agent's deliverable.
 
 ## Loops

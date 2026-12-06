@@ -247,7 +247,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
     (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-2);
   expect(
     await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
-  ).toBe('Model: sonnet (default)');
+  ).not.toMatch(/^Model:/);
   expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain('Report destination');
   const path = globalConfigPath(carnet.env);
   mkdirSync(dirname(path), { recursive: true });

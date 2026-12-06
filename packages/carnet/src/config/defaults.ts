@@ -3,9 +3,8 @@ import { GESTURES, parseConfig, type ConfigFile, type Source } from './schema.ts
 
 export const DEFAULT_PROFILE = 'off';
 
-// research keeps the cheaper model its cold agent always had.
 export const RUCHER_DEFAULTS: ConfigFile = {
-  run: { default: { backend: 'claude' }, kinds: { research: 'claude/sonnet' } },
+  run: { default: { backend: 'claude' } },
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
   context: { coldAbove: 80_000 },

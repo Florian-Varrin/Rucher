@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
   type CarnetError,
+  kindBases,
   kindDefOf,
   kindDirectories,
   loadKinds,
@@ -64,6 +65,8 @@ test('a workspace kind extends a built-in, keeps its root and its contract unles
   expect(security).toMatchObject({ layer: 'workspace', root: 'review', abbr: 'sr', mode: 'cold' });
   expect(security.contract).toContain('You are a review agent');
   expect(requireKind(kinds, 'deep-review').contract).toBe('Look for races.');
+  expect(kindBases(kinds, 'security-review')).toEqual(['review']);
+  expect(kindBases(kinds, 'review')).toEqual([]);
 });
 
 test('a kind with no built-in at the end of its chain has no root', () => {

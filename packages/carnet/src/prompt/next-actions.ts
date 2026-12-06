@@ -33,7 +33,11 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
     option: `- **Later:** nothing. The agent stays waiting.`,
   },
   modify: {
-    option: `- **Modify:** send the human's changes to the fork with \`SendMessage\`, and \`agent_step answered\` with \`next: running\`. It revises its work and finishes again, possibly with new questions.`,
+    option: `- **Modify,** the question's free text, never one of its options: send the human's changes to the fork with \`SendMessage\`, and \`agent_step answered\` with \`next: running\`. It revises its work and finishes again, possibly with new questions.`,
+  },
+  more: {
+    option: `- **More options (e):** ask again with the options below. The human typing \`e\` does the same.`,
+    page: `More options (e), in a second \`AskUserQuestion\`:`,
   },
   plan: {
     ask: `**Plan.** Once no question is open, show the plan's steps from the summary, adjusted to the answers, without fetching the plan: \`agent_inject\` of a plan gives only its outline, and \`full: true\` the whole text, which the main never needs. A plan of \`none: no change asked\` has nothing to implement: recommend Close. Then ask with \`AskUserQuestion\`. The question names \`rucher report <name>\`, which prints the whole plan with each answer beside its question in a terminal, and \`rucher report <name> --edit\`, which opens the report in \`$EDITOR\`, so the human can read the plan before choosing:`,
@@ -107,7 +111,7 @@ A new review of the same target can follow.`,
     option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
   },
   workflow: {
-    alternatives: `Alternatives, off the workflow; a promotion to another kind takes the agent out of its run:`,
+    alternatives: `Alternatives, off the workflow, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its run:`,
     worktree: `, in a worktree created at the base commit when the human allows one (\`git worktree add -b <name> <scratchpad>/wt/<name> <base>\`)`,
     back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
     waiting: `Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then.`,

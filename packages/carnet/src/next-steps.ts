@@ -153,18 +153,44 @@ function optionsBlock(
   }
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
-  const universals: string[] = [];
-  for (const universal of ['modify', 'close', 'later']) {
-    const option = part(universal, 'option');
-    if (!option) continue;
-    universals.push(universal === 'close' && closeRecommended ? recommend(option) : option);
+  const close = part('close', 'option');
+  // One step can offer several options, like inject and inject and summarize.
+  const [head, ...rest] = [...lead, ...options].flatMap((option) => option.split(/\n(?=- )/));
+  const first = [
+    head ?? '',
+    ...(close ? [closeRecommended ? recommend(close) : close] : []),
+    part('later', 'option') ?? '',
+  ].filter(Boolean);
+  const modify = part('modify', 'option') ?? '';
+  return [...optionPages(first, rest, workflowStep !== undefined), modify, ...steps].filter(
+    Boolean,
+  );
+}
+
+const QUESTION_OPTIONS = 4;
+
+/**
+ * AskUserQuestion holds four options: the rest goes behind More options, a page at a time. In a
+ * workflow run, every option but the run's step goes behind it, under the off-the-run warning.
+ */
+function optionPages(first: string[], rest: string[], offWorkflow: boolean): string[] {
+  const more = part('more', 'option') ?? '';
+  const pages: string[] = [];
+  let page = first;
+  let left = rest;
+  let header: string | undefined;
+  for (;;) {
+    const room = offWorkflow && !pages.length ? 0 : QUESTION_OPTIONS - page.length;
+    const fits = left.length <= room;
+    const take = fits ? left.length : Math.max(room - 1, 0);
+    const shown = left.slice(0, take);
+    left = left.slice(take);
+    pages.push([header, ...page, ...shown, ...(fits ? [] : [more])].filter(Boolean).join('\n'));
+    if (fits) return pages;
+    header =
+      pages.length === 1 && offWorkflow ? part('workflow', 'alternatives') : part('more', 'page');
+    page = [];
   }
-  const alternatives =
-    workflowStep && options.length ? [part('workflow', 'alternatives') ?? '', ...options] : [];
-  const listed = workflowStep
-    ? [...lead, ...universals, ...alternatives]
-    : [...lead, ...options, ...universals];
-  return [listed.join('\n'), ...steps];
 }
 
 function triageParts(carnet: Carnet, session: string, agent: Agent): string[] {

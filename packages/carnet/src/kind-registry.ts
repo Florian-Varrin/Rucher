@@ -212,6 +212,12 @@ export function loadKinds(
   });
 }
 
+/** The kinds a kind extends, nearest first, without itself. */
+export function kindBases(kinds: KindRegistry, name: string): string[] {
+  const chain = kinds.resolved.get(name)?.chain.map((definition) => definition.name) ?? [];
+  return [...new Set(chain)].filter((base) => base !== name);
+}
+
 /** The resolved definition an agent keeps: later edits of the kind never change it. */
 export function kindSnapshot(resolved: Resolved<KindFields>): KindDefinition {
   const fields = resolved.value;

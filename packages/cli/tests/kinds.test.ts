@@ -78,6 +78,7 @@ test('Carnet holds every next step and contract, generated from docs/actions and
     inject: ['option', 'steps', 'route'],
     later: ['option'],
     modify: ['option'],
+    more: ['option', 'page'],
     plan: ['ask'],
     promote: ['option', 'workflow'],
     question: ['questions'],

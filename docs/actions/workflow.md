@@ -4,7 +4,7 @@ An agent in a workflow run: the run's next step leads its options, the other `th
 
 <!-- next:alternatives -->
 
-Alternatives, off the workflow; a promotion to another kind takes the agent out of its run:
+Alternatives, off the workflow, behind More options (e) in a second `AskUserQuestion`; a promotion to another kind takes the agent out of its run:
 
 <!-- next:worktree -->
 

@@ -125,9 +125,10 @@ test('feature runs from research to review, a human gesture between each step', 
   expect(research).toContain(
     "**Plan next (Recommended):** the workflow's next step: `agent_promote` with `kind: plan`",
   );
-  expect(research).toContain('Alternatives, off the workflow');
-  expect(research.indexOf('**Modify:**')).toBeLessThan(research.indexOf('Alternatives'));
-  expect(research.slice(research.indexOf('Alternatives'))).toContain('**Inject:**');
+  const alternatives = research.indexOf('Alternatives, off the workflow');
+  expect(alternatives).toBeGreaterThan(research.indexOf('**More options (e):**'));
+  expect(research.indexOf('**Later:**')).toBeLessThan(alternatives);
+  expect(research.slice(alternatives)).toContain('**Inject:**');
 
   expect((await call('agent_promote', { name: 'cart', kind: 'plan' })).text).toContain(
     'workflow feature (run 1): step 2/4 plan',

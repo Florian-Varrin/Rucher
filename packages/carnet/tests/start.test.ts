@@ -75,7 +75,7 @@ test('agent_start gives the exact launch: a fork with what it starts from, or th
     mission: 'm',
   });
   expect(launchLine(cold.text)).toBe(
-    'Launch: Agent, subagent_type rucher:research, description docs, model sonnet, prompt starting "You are agent `docs`.", then the report path <scratchpad>/docs.md; it reads the rest with agent_brief',
+    'Launch: Agent, subagent_type rucher:research, description docs, prompt starting "You are agent `docs`.", then the report path <scratchpad>/docs.md; it reads the rest with agent_brief',
   );
   const free = await call('agent_start', {
     name: 'spike',

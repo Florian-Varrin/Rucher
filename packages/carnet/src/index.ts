@@ -499,6 +499,7 @@ export {
   kindDefOf,
   kindDirectories,
   type KindRegistry,
+  kindBases,
   kindRoot,
   KINDS_DIRECTORY,
   kindSnapshot,

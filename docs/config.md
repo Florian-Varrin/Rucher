@@ -62,12 +62,13 @@ For each key, the last value written wins:
 - **A level's own keys** correct the profile chosen at the same level: `"autonomy": { "profile": "bot", "gestures": { "commit": "human" } }`.
 - **A level that chooses no profile** keeps the one below it.
 
-`run.default` and `run.<kind>` are separate keys. A kind runs on `run.<kind>` when any level sets it, else on `run.default`:
+`run.default` and `run.<kind>` are separate keys. A kind runs on `run.<kind>` when any level sets it, else on the `run.<kind>` of the nearest kind it extends, else on `run.default`:
 
 - a global `run.review` therefore beats a workspace `run.default` for reviews;
+- a `security-review` that extends `review` runs on `run.review` until `run.security-review` is set;
 - a `run.<kind>` that names only a model keeps the backend below it.
 
-Rucher's defaults give research the `claude/sonnet` pair. Other kinds get `claude` with the host's own model.
+Rucher's defaults give every kind `claude` with the host's own model.
 
 `rucher config show --sources` prints each key with the level and the source that set it: `default`, `profile <name>` or `key`. It also prints the pair each kind runs on.
 
