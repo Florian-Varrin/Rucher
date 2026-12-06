@@ -181,4 +181,15 @@ rucher sessions clean --purge            # and delete their transcripts
 
 `clean` also sets back to `idle` the sessions still marked `running` whose Claude Code process is gone (a crash or a closed terminal ends a session without its `SessionEnd` hook).
 
+`clean` then removes the agent branches of the workspace's repos, those under `branches.prefix` (`rucher/<session>/<agent>-<suffix>`), with their worktree under the run directory's `worktrees/`. A branch pairs with its agent through the worktree path Carnet stored, so renaming or merging the session or the workspace changes nothing: the branch keeps its name, the session part is only a label.
+
+- Removed: the agent reached `committed`, or no agent row is left.
+- Kept and listed: the agent closed without `committed`, or the worktree has uncommitted changes or is locked. `--force` removes them too.
+- Never touched: an open agent's branch, a branch checked out outside the run directory's `worktrees/`, branches outside the prefix (those created before 0.5.0 included), and worktrees given by another path.
+
+```bash
+rucher sessions clean --dry-run          # also what would be removed
+rucher sessions clean --force            # also the kept branches and worktrees
+```
+
 `rucher log --agents` shows the agent journal without the session starts and ends.

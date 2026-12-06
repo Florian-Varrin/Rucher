@@ -863,6 +863,31 @@ export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions
   return rows.map(toAgent);
 }
 
+export interface AgentWorktree {
+  session: string;
+  name: string;
+  open: boolean;
+  worktree: string;
+  committed: boolean;
+}
+
+export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT session, name, status != 'closed' AS open, worktree,
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed
+       FROM agents WHERE worktree IS NOT NULL ORDER BY id`,
+    )
+    .all() as unknown as {
+    session: string;
+    name: string;
+    open: number;
+    worktree: string;
+    committed: number;
+  }[];
+  return rows.map((row) => ({ ...row, open: row.open === 1, committed: row.committed === 1 }));
+}
+
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {
   const at = nowIso(ctx);
   ctx.db.prepare('UPDATE agents SET queue_order = NULL WHERE session = ?').run(session);

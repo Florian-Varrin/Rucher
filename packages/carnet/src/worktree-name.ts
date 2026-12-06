@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { Carnet } from './carnet.ts';
 import { lenientSetting } from './config/profiles.ts';
+import type { Workspace } from './workspace/workspace.ts';
 
 export const DEFAULT_BRANCH_PREFIX = 'rucher/';
 
@@ -38,16 +39,20 @@ export function worktreeCommand(input: WorktreeNameInput): string {
   return `git worktree add -b ${branch} ${path} ${input.base ?? '<base>'}`;
 }
 
+export function branchPrefix(env: NodeJS.ProcessEnv, workspace: Workspace | null): string {
+  const prefix = lenientSetting(env, workspace, 'branches.prefix');
+  return typeof prefix === 'string' ? prefix : DEFAULT_BRANCH_PREFIX;
+}
+
 export function worktreeCommandFor(
   carnet: Carnet,
   session: string,
   name: string,
   base?: string,
 ): string {
-  const prefix = lenientSetting(carnet.env, carnet.workspace, 'branches.prefix');
   const row = carnet.sessions.get(session);
   return worktreeCommand({
-    prefix: typeof prefix === 'string' ? prefix : DEFAULT_BRANCH_PREFIX,
+    prefix: branchPrefix(carnet.env, carnet.workspace),
     label: row ? sessionLabel(row) : session.slice(0, 8),
     name,
     suffix: worktreeSuffix(),

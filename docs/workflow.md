@@ -71,7 +71,7 @@ An agent works alone, writes its report to a file, updates its status, then wait
 - The prompt states: the agent name, the task, the exact base commit, where to write the report (`<scratchpad>/<name>.md`), and ``Your contract and brief: `agent_brief` with your name.``. The contract says the rest: the report sections, questions and findings through `agent_done` only (Carnet adds them to the report), `agent_done` as the last tool action, then a one-line final message without results (`<name> done, report written`). The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
 - Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.
 - Only an agent whose kind works in a worktree gets one (implement, or free with `--worktree`), and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
-- Worktrees live under the run directory's `worktrees/<session>/`, on branches under `branches.prefix` (`rucher/<session>/<name>-<suffix>`), named by `WORKTREE_REQUIRED`. Remove the worktree and its branch once the work is committed in the main repo.
+- Worktrees live under the run directory's `worktrees/<session>/`, on branches under `branches.prefix` (`rucher/<session>/<name>-<suffix>`), named by `WORKTREE_REQUIRED`. Remove the worktree and its branch once the work is committed in the main repo; `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 

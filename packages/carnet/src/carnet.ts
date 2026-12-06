@@ -11,6 +11,7 @@ import {
   type FinishAgentInput,
   getAgent,
   agentAccess,
+  agentWorktrees,
   listAgents,
   type ListAgentsOptions,
   promoteAgent,
@@ -446,6 +447,7 @@ export class Carnet {
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
+    worktrees: () => agentWorktrees(this.ctx),
     sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
     reorderQueue: (session: string, names: string[]) =>
       this.write(() => reorderQueue(this.ctx, session, names)),
