@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
+import { CHANGE_TRIGGERS, CHANGES_TABLE } from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
   SEARCH_TABLES,
@@ -674,6 +675,8 @@ CREATE INDEX agents_session_status ON agents(session, status);
 CREATE INDEX agents_session_name ON agents(session, name, id);
 CREATE INDEX agents_host_agent_id ON agents(session, host_agent_id);
 ${SEARCH_TRIGGERS}`,
+  `${CHANGES_TABLE}
+${CHANGE_TRIGGERS}`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

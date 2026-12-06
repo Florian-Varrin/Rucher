@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { LEGEND } from '@rucher/carnet';
 import { renderStatusView, statusWatch } from '../src/commands/status.ts';
 import { CliError } from '../src/session.ts';
@@ -144,6 +144,26 @@ test('watch repaints only on change and stops on abort', async () => {
   controller.abort();
   await done;
   expect(io.output.at(-1)).toBe('\x1b[?25h');
+});
+
+test('watch renders again only when the changes feed moves or the minute turns', async () => {
+  const { carnet } = seeded();
+  const io = makeIo();
+  const view = vi.spyOn(carnet.status, 'view');
+  const clock = vi.spyOn(carnet, 'now').mockReturnValue(new Date('2026-10-31T15:41:10'));
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
+  const controller = new AbortController();
+  const done = statusWatch(carnet, io, { intervalMilliseconds: 5, signal: controller.signal });
+  await tick();
+  expect(view).toHaveBeenCalledTimes(1);
+  carnet.table.set(SESSION, { text: 'Step 2' });
+  await tick();
+  expect(view).toHaveBeenCalledTimes(2);
+  clock.mockReturnValue(new Date('2026-10-31T15:42:00'));
+  await tick();
+  expect(view).toHaveBeenCalledTimes(3);
+  controller.abort();
+  await done;
 });
 
 test('the header names the workspace, never the cwd', () => {

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Carnet, type CarnetOptions } from './carnet.ts';
+import { type Change, readChanges } from './changes.ts';
 import { CarnetError } from './errors.ts';
 import { sessionWorkspaceName } from './workspace-rows.ts';
 import { loadWorkspace, type Workspace } from './workspace/workspace.ts';
@@ -33,6 +34,11 @@ export class CarnetStore {
     const name = sessionWorkspaceName(this.db, id);
     if (name === undefined) throw new CarnetError('SESSION_NOT_FOUND', `Unknown session ${id}`);
     return this.workspace(name);
+  }
+
+  /** Every workspace's changes, in seq order. */
+  changesSince(seq: number, limit?: number): Change[] {
+    return readChanges(this.db, null, seq, limit);
   }
 
   close(): void {

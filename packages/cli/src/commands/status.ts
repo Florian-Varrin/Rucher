@@ -291,9 +291,20 @@ const SHOW_CURSOR = '\x1b[?25h';
 export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Promise<void> {
   return new Promise((resolve) => {
     let last = '';
+    let painted = { seq: -1, minute: '' };
     const interactive = options.keys !== undefined && !options.all;
     let state = INITIAL_WATCH_STATE;
+    const moment = () => {
+      let seq = Number.NaN;
+      try {
+        seq = carnet.changes.lastSeq();
+      } catch {
+        // NaN never equals itself: a failing read repaints on every tick.
+      }
+      return { seq, minute: formatClock(carnet.now()) };
+    };
     const repaint = () => {
+      painted = moment();
       let text: string;
       try {
         text = renderStatusView(carnet, io, {
@@ -319,10 +330,13 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
         return;
       }
     };
-    // Typing a reason pauses the refresh so the prompt line stays put.
+    // A tick repaints only when Carnet changed or the clock turned, and never while a reason is
+    // typed, so the prompt line stays put.
     const timer = setInterval(() => {
       sweep();
-      if (state.reason === null) repaint();
+      if (state.reason !== null) return;
+      const now = moment();
+      if (now.seq !== painted.seq || now.minute !== painted.minute) repaint();
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);
     let stopped = false;

@@ -77,7 +77,7 @@ When the pane is a terminal, `--watch` reads a few keys for the displayed sessio
 | `d`     | drop the selected note: type the reason, `enter` to drop, `esc` to cancel         |
 | `q`     | quit (`ctrl-c` too)                                                               |
 
-The refresh pauses while you type a reason. The drop is recorded for the displayed session. Without a terminal (a pipe, CI) `--watch` stays read-only.
+`--watch` repaints when Carnet records a change in the workspace, when the minute of the clock turns, on a key and on a resize; between them it only checks the last change number. The refresh pauses while you type a reason. The drop is recorded for the displayed session. Without a terminal (a pipe, CI) `--watch` stays read-only.
 
 ## In Claude Code
 

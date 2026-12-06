@@ -316,6 +316,14 @@ export {
   transcriptsIndexed,
 } from './search.ts';
 export { SEARCH_TRIGGER_NAMES, SEARCH_TRIGGERS } from './db/search-schema.ts';
+export { CHANGE_TRIGGER_NAMES, CHANGE_TRIGGERS } from './db/changes-schema.ts';
+export {
+  type Change,
+  type ChangeEntity,
+  type ChangeOp,
+  CHANGES_KEEP_DAYS,
+  CHANGES_PAGE,
+} from './changes.ts';
 export { readClaudeTranscript } from './hosts/claude-code-transcript.ts';
 export { claudeLastContext, claudeTranscriptUsage } from './hosts/claude-code-usage.ts';
 export {

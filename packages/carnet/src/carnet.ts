@@ -86,6 +86,7 @@ import {
   sessionNoteActivity,
 } from './notes.ts';
 import { purgeSessions } from './purge.ts';
+import { changesSince, lastSeq, purgeChanges } from './changes.ts';
 import {
   createSession,
   type CreateSessionInput,
@@ -491,6 +492,12 @@ export class Carnet {
     forgetTranscript: (session: string) => forgetTranscript(this.ctx, session),
     find: (question: string, options?: SearchOptions) =>
       searchSessions(this.ctx, question, options),
+  };
+
+  readonly changes = {
+    since: (seq: number, limit?: number) => changesSince(this.ctx, seq, limit),
+    lastSeq: () => lastSeq(this.ctx),
+    purge: (olderThanDays?: number) => purgeChanges(this.ctx, olderThanDays),
   };
 
   readonly status = {

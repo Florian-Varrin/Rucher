@@ -13,7 +13,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
 - **NULLs are distinct in UNIQUE**: unique names among NULL keys need a second partial unique index.
 - **Path prefix rewrites in SQL** compare `substr(col, 1, len + 1)` with the prefix plus a slash, not `LIKE`: home paths can hold `_` or `%`, and `shop` is a prefix of `shop-web`.
-- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` again, or search stops following that table (a test checks every trigger exists at the latest version).
+- **A table rebuild drops its triggers**: a migration that rebuilds `sessions`, `agents`, `notes`, `agent_questions`, `review_findings` or `events` runs `SEARCH_TRIGGERS` and `CHANGE_TRIGGERS` again, or search and the changes feed stop following that table (tests check every trigger exists at the latest version). The change triggers name no column, so an `ADD COLUMN` needs nothing.
 - **An upsert into `search_docs` uses `ON CONFLICT DO UPDATE`, never `INSERT OR REPLACE`**: REPLACE deletes without firing delete triggers, which leaves the FTS index out of sync.
 - **A migration never imports generated or living code**: its SQL must stay what it was when it shipped. Migration 20 embeds the built-in kinds as frozen literals (`db/v20-kind-defs.ts`), not `prompt/kinds.ts`.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
