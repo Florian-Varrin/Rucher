@@ -1,6 +1,6 @@
 {
   "name": "@rucher/protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Rucher server protocol: JSON-RPC 2.0 over NDJSON, method and event schemas, client",
   "keywords": [
     "agents",
