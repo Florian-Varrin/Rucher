@@ -143,6 +143,7 @@ import {
   touchSession,
   upsertFromHook,
 } from './sessions.ts';
+import { sessionDigest } from './status/digest.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
 import { agentView, sessionView, statusView, type StatusViewOptions } from './status/view.ts';
 import {
@@ -642,6 +643,8 @@ export class Carnet {
     render: (session: Session, options?: RenderOptions) =>
       renderStatus(statusView(this.ctx, { session: session.id }), options),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
+    digest: (session: Session) =>
+      sessionDigest(sessionView(this.ctx, session), openDiscussionsInSession(this.ctx, session.id)),
   };
 
   close(): void {

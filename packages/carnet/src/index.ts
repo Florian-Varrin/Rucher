@@ -416,6 +416,7 @@ export {
   type RenderOptions,
   statusEmoji,
 } from './status/render.ts';
+export { DIGEST_MAX_CHARACTERS, sessionDigest } from './status/digest.ts';
 export {
   labelStatusLine,
   renderStatusLine,
