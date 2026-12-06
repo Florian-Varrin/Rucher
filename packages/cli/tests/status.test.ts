@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { LEGEND } from '@rucher/carnet';
@@ -33,7 +33,7 @@ test('renders the default session as plain text without color', () => {
     'Running',
     '  ⏳ [pl] banner',
     '',
-    '[rs] research · [pl] plan · [im] implement · [rv] review',
+    '[pl] plan',
     '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
   ]);
 });
@@ -50,6 +50,17 @@ test('dims the kind tag so the agent name stands out', () => {
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
   expect(text).toContain('  ⏳ \x1b[2m[pl]\x1b[22m banner');
   expect(text).toContain('  1. ❓ \x1b[2m[pl]\x1b[22m dto');
+});
+
+test('a custom kind tag is dimmed too and named in the legend', () => {
+  const { carnet, root } = seeded();
+  const directory = join(root, 'definition', 'kinds');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'deep-plan.md'), '---\nextends: plan\nabbr: dp2\n---\n');
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'deep-plan' });
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('  ⏳ \x1b[2m[dp2]\x1b[22m cache');
+  expect(text).toContain('[dp2] deep-plan · [pl] plan');
 });
 
 test('leaves a kind tag cut by truncation plain', () => {
@@ -224,7 +235,7 @@ test('with a height, short content is padded so the legend holds the last rows',
   const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 20 }).split('\n');
   expect(lines).toHaveLength(20);
   expect(lines.at(-1)).toBe(LEGEND);
-  expect(lines.at(-2)).toBe('[rs] research · [pl] plan · [im] implement · [rv] review');
+  expect(lines.at(-2)).toBe('[pl] plan');
   expect(lines.at(-3)).toBe('');
 });
 
@@ -245,7 +256,7 @@ test('a narrow pane wraps the legend at its separators and keeps it at the botto
   const { carnet } = seeded();
   const lines = renderStatusView(carnet, makeIo({ columns: 40 }), { rows: 30 }).split('\n');
   expect(lines).toHaveLength(30);
-  const legend = lines.slice(lines.findIndex((line) => line.startsWith('[rs] research')) + 1);
+  const legend = lines.slice(lines.findIndex((line) => line === '[pl] plan') + 1);
   expect(legend.join(' · ')).toBe(LEGEND);
   expect(legend.length).toBeGreaterThan(1);
 });

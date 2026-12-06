@@ -100,12 +100,15 @@ export const ProducesSchema = z.union([
 ]);
 export type Produces = z.infer<typeof ProducesSchema>;
 
+/** A kind's short tag, as a pattern body to embed. */
+export const KIND_ABBR_PATTERN = '[a-z][a-z0-9]{1,3}';
+
 /** A kind file's frontmatter without name and extends: every field may come from its base. */
 export const KindFieldsSchema = z
   .object({
     abbr: z
       .string()
-      .regex(/^[a-z][a-z0-9]{1,3}$/, '2 to 4 lowercase letters or digits')
+      .regex(new RegExp(`^${KIND_ABBR_PATTERN}$`), '2 to 4 lowercase letters or digits')
       .optional(),
     mode: AgentModeSchema.optional(),
     access: z

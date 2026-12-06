@@ -1,4 +1,3 @@
-import type { AgentKind } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
@@ -58,7 +57,7 @@ export interface ReadEventsOptions {
   session: string;
   limit?: number | undefined;
   agentOnly?: boolean | undefined;
-  kind?: AgentKind | undefined;
+  kind?: string | undefined;
 }
 
 interface EventRow {

@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { AgentKind, CarnetError, StartAgentInput } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
@@ -196,6 +198,26 @@ test('a name holding a kind word is refused, since an agent keeps its name when 
   }
   expect(() => start('mc493-plan')()).toThrow('like "mc493"');
   for (const name of ['planet-sync', 'reviewer-ui', 'anchor', 'impl2', 'rsvp-form', 'main-check']) {
+    expect(codeOf(start(name)), name).toBeUndefined();
+  }
+});
+
+test('a name holding a workspace kind name or abbr is refused', () => {
+  const { carnet, root } = withSession();
+  const directory = join(root, 'definition', 'kinds');
+  mkdirSync(directory, { recursive: true });
+  const fields =
+    'mode: fork\naccess: read-only\nproduces: [report]\nsupervisor: [read]\nthen: [inject]';
+  writeFileSync(join(directory, 'audit.md'), `---\nabbr: au\n${fields}\n---\n`);
+  writeFileSync(join(directory, 'sec-audit.md'), `---\nabbr: sa\n${fields}\n---\n`);
+  const start = (name: string) => () =>
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'plan' });
+  for (const name of ['audit-cache', 'cache-au', 'fix-sec-audit-x', 'Cache.SA']) {
+    expect(codeOf(start(name)), name).toBe('INVALID_NAME');
+  }
+  expect(() => start('fix-sec-audit-x')()).toThrow('"sec-audit"');
+  expect(() => start('fix-sec-audit-x')()).toThrow('like "fix-x"');
+  for (const name of ['auditor', 'sec-fix', 'aural']) {
     expect(codeOf(start(name)), name).toBeUndefined();
   }
 });

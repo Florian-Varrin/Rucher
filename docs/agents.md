@@ -45,7 +45,7 @@ Kinds load in layers, each replacing a same name below it: the built-in ones, yo
 - a kind never extends one whose deliverable is `{ declared: all }`;
 - a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's, and a kind with `mode: cold` needs such a built-in.
 
-When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Statuses, next actions and the contract an agent receives still follow the built-in kind it extends.
+When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Statuses, next actions and the contract an agent receives still follow the built-in kind it extends.
 
 ## Launch
 

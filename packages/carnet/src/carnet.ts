@@ -3,7 +3,6 @@ import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   type Agent,
-  type AgentKind,
   clearSandbox,
   closeAgent,
   closedSandboxes,
@@ -288,8 +287,9 @@ export class Carnet {
           input.kind ?? '',
         );
       }
-      const kindDef = input.kindDef ?? (input.kind ? this.kindDefinition(input.kind) : undefined);
-      const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef });
+      const kinds = this.kinds();
+      const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
+      const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef, kinds });
       for (const findings of spawnedFrom) {
         linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
       }
@@ -357,7 +357,7 @@ export class Carnet {
       agent: string,
       decisions: readonly DecisionInput[],
       override?: boolean,
-    ) => decideFindings(this.ctx, session, agent, decisions, override),
+    ) => decideFindings(this.ctx, session, agent, decisions, override, this.kinds()),
     deliverSent: (session: string, agent: string) => deliverSent(this.ctx, session, agent),
   };
 
@@ -377,7 +377,7 @@ export class Carnet {
 
   readonly events = {
     log: (session: string, input: LogEventInput) => logEvent(this.ctx, session, input),
-    read: (session: string, limit?: number, agentOnly?: boolean, kind?: AgentKind) =>
+    read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
   };
 

@@ -15,7 +15,8 @@ import {
 import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
-import { kindDefOf } from './kind-registry.ts';
+import { kindDefOf, type KindRegistry } from './kind-registry.ts';
+import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
@@ -78,39 +79,48 @@ export function rootKindOf(agent: Pick<Agent, 'name' | 'kindDef'>): AgentKind | 
   return isAgentKind(root) ? root : undefined;
 }
 
+// Words that still read as a built-in kind, beside each kind's name and abbr.
+const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
+const NAME_SEPARATOR = /[-_.\s]+/;
+
+function segmentsOf(text: string): string[] {
+  return text.toLowerCase().split(NAME_SEPARATOR).filter(Boolean);
+}
+
+function kindWords(kinds?: KindRegistry): string[] {
+  const named = kinds
+    ? [...kinds.resolved.values()].map((kind) => [kind.name, kind.value.abbr])
+    : BUILT_IN_KINDS.map((kind) => [kind.name, kind.fields.abbr]);
+  // Longest first, so a kind of several words wins over one of its own words.
+  return [...named.flat(), ...KIND_ALIASES]
+    .filter((word): word is string => Boolean(word))
+    .sort((left, right) => segmentsOf(right).length - segmentsOf(left).length);
+}
+
+function wordAt(segments: string[], word: string): number {
+  const wanted = segmentsOf(word);
+  return segments.findIndex((_, index) =>
+    wanted.every((segment, offset) => segments[index + offset] === segment),
+  );
+}
+
 // An agent keeps its name when promoted, so a kind in its name would turn false.
-const KIND_WORDS = new Set([
-  ...AGENT_KINDS,
-  'rs',
-  'pl',
-  'im',
-  'rv',
-  'impl',
-  'implementation',
-  'planning',
-  'analyze',
-  'analysis',
-  'an',
-]);
-
-export function kindWordIn(name: string): string | undefined {
-  return name
-    .toLowerCase()
-    .split(/[-_.\s]+/)
-    .find((segment) => KIND_WORDS.has(segment));
+export function kindWordIn(name: string, kinds?: KindRegistry): string | undefined {
+  const segments = segmentsOf(name);
+  return kindWords(kinds).find((word) => wordAt(segments, word) !== -1);
 }
 
-export function checkAgentName(name: string): void {
-  const word = kindWordIn(name);
-  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word));
+export function checkAgentName(name: string, kinds?: KindRegistry): void {
+  const word = kindWordIn(name, kinds);
+  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word, kinds));
 }
 
-function kindInNameText(name: string, word: string): string {
-  const rest = name
-    .split(/[-_.\s]+/)
-    .filter((segment) => segment.toLowerCase() !== word)
-    .join('-');
-  const example = rest && !kindWordIn(rest) ? rest : 'cache-ttl';
+function kindInNameText(name: string, word: string, kinds?: KindRegistry): string {
+  const segments = segmentsOf(name);
+  const at = wordAt(segments, word);
+  segments.splice(at, segmentsOf(word).length);
+  const rest = segments.join('-');
+  const example = rest && !kindWordIn(rest, kinds) ? rest : 'cache-ttl';
   return `Agent name "${name}" holds the kind word "${word}", but an agent keeps its name when promoted: name it after its task, like "${example}"`;
 }
 
@@ -176,6 +186,8 @@ export interface StartAgentInput {
   mission?: string | undefined;
   attachments?: Attachment[] | undefined;
   kindDef?: Snapshot | undefined;
+  // The kinds whose names and abbrs the name may not hold; the built-ins when absent.
+  kinds?: KindRegistry | undefined;
   backend?: string | undefined;
   model?: string | undefined;
 }
@@ -408,7 +420,7 @@ function checkTarget(ctx: Ctx, session: string, target: string): void {
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
-  checkAgentName(name);
+  checkAgentName(name, input.kinds);
   const kind = input.kind;
   if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
   if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);

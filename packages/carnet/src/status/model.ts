@@ -1,3 +1,5 @@
+import { KIND_ABBR_PATTERN } from '@rucher/protocol';
+
 export const AGENT_STATUSES = [
   'running',
   'discussing',
@@ -30,21 +32,26 @@ export const MAIN_FAILED_EMOJI = '⚠';
 export const LEGEND =
   '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running';
 
-export const KIND_ABBREVIATIONS = {
-  research: 'rs',
-  plan: 'pl',
-  implement: 'im',
-  review: 'rv',
-} as const;
-
 // Brackets keep the kind apart from the agent's name even where there is no colour.
-export function kindTag(kind: string): string {
-  return `[${KIND_ABBREVIATIONS[kind as keyof typeof KIND_ABBREVIATIONS] ?? kind}]`;
+export function kindTag(abbr: string): string {
+  return `[${abbr}]`;
 }
 
-export const KIND_TAG_PATTERN = /\[(?:rs|pl|im|rv)\]/;
+export const KIND_TAG_PATTERN = new RegExp(`\\[${KIND_ABBR_PATTERN}\\]`);
 
-export const KIND_LEGEND = '[rs] research · [pl] plan · [im] implement · [rv] review';
+export interface KindInUse {
+  name: string;
+  abbr: string;
+}
+
+/** The kinds on screen, once each: a custom kind brings its own tag. */
+export function kindLegend(kinds: readonly KindInUse[]): string {
+  const byName = new Map(kinds.map((kind) => [kind.name, kind.abbr]));
+  return [...byName]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, abbr]) => `${kindTag(abbr)} ${name}`)
+    .join(' · ');
+}
 
 export function isAgentStatus(value: unknown): value is AgentStatus {
   return typeof value === 'string' && (AGENT_STATUSES as readonly string[]).includes(value);

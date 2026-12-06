@@ -1,4 +1,5 @@
 import { agentIdOf, checkAgentName, requireAgentId } from './agents.ts';
+import type { KindRegistry } from './kind-registry.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -192,6 +193,7 @@ export function decideFindings(
   agent: string,
   decisions: readonly DecisionInput[],
   override = false,
+  kinds?: KindRegistry,
 ): Finding[] {
   const current = new Map(listFindings(ctx, session, agent).map((finding) => [finding.n, finding]));
   const missing = decisions.filter((item) => !current.has(item.n)).map((item) => item.n);
@@ -248,7 +250,7 @@ export function decideFindings(
     );
   }
   for (const item of decisions) {
-    if (item.decision === 'spawned') checkAgentName(sanitizeNote(item.agent ?? ''));
+    if (item.decision === 'spawned') checkAgentName(sanitizeNote(item.agent ?? ''), kinds);
   }
   const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);

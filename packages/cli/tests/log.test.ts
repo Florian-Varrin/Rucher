@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { formatEvents, formatEventsMarkdown, logOnce } from '../src/commands/log.ts';
 import { makeCarnet, makeIo, SESSION } from './helpers.ts';
@@ -73,4 +75,15 @@ test('lines carry the agent kind, and --kind filters by it', () => {
   const markdown = makeIo();
   logOnce(carnet, markdown, { count: 20, md: true });
   expect(markdown.output.join('')).toContain('**started** research `scout`: Look');
+});
+
+test('a custom kind shows its own tag in the journal', () => {
+  const { carnet, root } = makeCarnet();
+  const directory = join(root, 'definition', 'kinds');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'deep-plan.md'), '---\nextends: plan\nabbr: dp\n---\n');
+  carnet.agents.start(SESSION, { name: 'cache', task: 'Look', kind: 'deep-plan' });
+  const io = makeIo();
+  logOnce(carnet, io, { count: 20 });
+  expect(io.output.join('')).toMatch(/started {4}\[dp\]  cache  Look\n$/);
 });

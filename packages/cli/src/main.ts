@@ -1,13 +1,5 @@
 import { rmSync } from 'node:fs';
-import {
-  AGENT_KINDS,
-  type AgentKind,
-  CarnetError,
-  type Carnet,
-  isAgentKind,
-  openResolvedCarnet,
-  openWorkspaceCarnet,
-} from '@rucher/carnet';
+import { CarnetError, type Carnet, openResolvedCarnet, openWorkspaceCarnet } from '@rucher/carnet';
 import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
@@ -132,12 +124,13 @@ async function askNamedWorkspace({
 }
 
 const kindArgument = {
-  kind: { type: 'string', description: AGENT_KINDS.join(', ') },
+  kind: { type: 'string', description: 'Agent kind, from rucher kinds list' },
 } as const;
 
-function agentKind(value: string | undefined): AgentKind | undefined {
-  if (value === undefined || isAgentKind(value)) return value;
-  throw new CliError(`Unknown agent kind ${value}`, `use one of ${AGENT_KINDS.join(', ')}`);
+function agentKind(carnet: Carnet, value: string | undefined): string | undefined {
+  const known = [...carnet.kinds().resolved.keys()];
+  if (value === undefined || known.includes(value)) return value;
+  throw new CliError(`Unknown agent kind ${value}`, `use one of ${known.join(', ')}`);
 }
 
 const colorArgument = {
@@ -172,7 +165,7 @@ const statusCommand = defineCommand({
     const io = processIo({ color: args.color });
     try {
       const carnet = openCliCarnet(io, args.ws);
-      const options = { session: args.session, all: args.all, kind: agentKind(args.kind) };
+      const options = { session: args.session, all: args.all, kind: agentKind(carnet, args.kind) };
       if (!args.watch) {
         statusOnce(carnet, io, options);
         return;
@@ -222,7 +215,7 @@ const logCommand = defineCommand({
         count: Number(args.count) || 20,
         md: args.md,
         agents: args.agents,
-        kind: agentKind(args.kind),
+        kind: agentKind(carnet, args.kind),
       });
     } catch (error) {
       fail(io, error);

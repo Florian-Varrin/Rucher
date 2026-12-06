@@ -1,10 +1,10 @@
 import {
-  type AgentKind,
   type Carnet,
   workspaceLabel,
   BLOCKED_HEADER,
-  KIND_LEGEND,
   KIND_TAG_PATTERN,
+  type KindInUse,
+  kindLegend,
   LEGEND,
   MAIN_HEADER,
   MAIN_IDLE,
@@ -25,7 +25,7 @@ import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watc
 export interface StatusOptions {
   session?: string | undefined;
   all?: boolean | undefined;
-  kind?: AgentKind | undefined;
+  kind?: string | undefined;
   interaction?: WatchState | undefined;
   rows?: number | undefined;
 }
@@ -166,27 +166,41 @@ const CUT_ORDER = ['Notes', 'Running', 'Waiting on agents', 'Waiting on you'];
 // Browsing notes keeps them on screen: the other sections give way first.
 const NOTES_OPEN_CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on you', 'Notes'];
 
-function legendLines(io: Io, fit: boolean): string[] {
+function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);
   const legend = fit ? wrapLegend(LEGEND, io.columns) : [LEGEND];
-  return [colors.dim(truncate(KIND_LEGEND, io.columns)), ...legend.map((line) => colors.dim(line))];
+  const kindLine = kindLegend(kinds);
+  return [
+    ...(kindLine ? [colors.dim(truncate(kindLine, io.columns))] : []),
+    ...legend.map((line) => colors.dim(line)),
+  ];
 }
 
 function layout(
   io: Io,
   rows: number | undefined,
-  parts: { head: string[]; body: string[]; footer: string[]; cutOrder: readonly string[] },
+  parts: {
+    head: string[];
+    body: string[];
+    footer: string[];
+    cutOrder: readonly string[];
+    kinds: readonly KindInUse[];
+  },
 ): string {
   if (rows === undefined) {
-    return [...parts.head, ...parts.body, '', ...parts.footer, ...legendLines(io, false)].join(
-      '\n',
-    );
+    return [
+      ...parts.head,
+      ...parts.body,
+      '',
+      ...parts.footer,
+      ...legendLines(io, false, parts.kinds),
+    ].join('\n');
   }
   const colors = paint(io);
   return fitToRows({
     head: parts.head,
     body: parts.body,
-    bottom: [...parts.footer, ...legendLines(io, true)],
+    bottom: [...parts.footer, ...legendLines(io, true, parts.kinds)],
     rows,
     cutOrder: parts.cutOrder,
     more: (count) => colors.dim(`  … ${count} more`),
@@ -197,7 +211,7 @@ function singleView(
   carnet: Carnet,
   session: Session,
   io: Io,
-  kind: AgentKind | undefined,
+  kind: string | undefined,
   state?: WatchState,
   rows?: number,
 ): string {
@@ -216,6 +230,7 @@ function singleView(
     body,
     footer: footer ? [footer] : [],
     cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,
+    kinds: view.kinds,
   });
 }
 
@@ -236,9 +251,11 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     );
   }
   let time = '';
+  const kinds: KindInUse[] = [];
   const blocks = sessions.map((session) => {
     const view = carnet.status.view(session, { kind: options.kind });
     time ||= view.time;
+    kinds.push(...view.kinds);
     return sessionBlock(session, view, io);
   });
   const colors = paint(io);
@@ -253,6 +270,7 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     body: blocks.join('\n\n').split('\n'),
     footer: [],
     cutOrder: [],
+    kinds,
   });
 }
 

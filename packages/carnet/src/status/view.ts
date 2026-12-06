@@ -1,16 +1,18 @@
 import { type Agent, KIND_ACTIONS, listAgents, rootKindOf } from '../agents.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { kindDefOf } from '../kind-registry.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
 import { listQuestions } from '../questions.ts';
 import type { Session } from '../sessions.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
-import { type AgentStatus, EMOJI, isUserActionStatus } from './model.ts';
+import { type AgentStatus, EMOJI, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface StatusLine {
   name: string;
   kind: string;
+  tag: KindInUse;
   status: AgentStatus;
   emoji: string;
   // What the human does next, or what a running agent is, with its detail.
@@ -27,6 +29,7 @@ export interface StatusView {
   waiting: StatusLine[];
   blocked: StatusLine[];
   running: StatusLine[];
+  kinds: KindInUse[];
   notes: NoteActivity[];
 }
 
@@ -123,10 +126,16 @@ function compareWaiting(ranks: Map<number, number>, left: Agent, right: Agent): 
   );
 }
 
+function kindInUse(agent: Agent): KindInUse {
+  const { name, abbr } = kindDefOf(agent);
+  return { name, abbr };
+}
+
 function toLine(agent: Agent, action: string | null): StatusLine {
   return {
     name: agent.name,
     kind: agent.kind,
+    tag: kindInUse(agent),
     status: agent.status,
     emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
     action,
@@ -172,6 +181,7 @@ export function buildStatusView(
     waiting,
     blocked,
     running,
+    kinds: [...waiting, ...blocked, ...running].map((line) => line.tag),
     notes: sessionNoteActivity(ctx, session.id),
   };
 }

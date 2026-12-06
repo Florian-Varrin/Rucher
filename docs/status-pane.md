@@ -35,7 +35,7 @@ Notes
   + #31  dead_end  similar to #12 · tenant SSR cache: key too wide, leaks between tenants
   ★ #14  cited     avoided the Workers migration
 
-[rs] research · [pl] plan · [im] implement · [rv] review
+[im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running
 ```
 
@@ -47,7 +47,7 @@ Notes
 - **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
 - **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: notes first, then running, then waiting, each cut to `… N more`.
 
-Each agent line shows its kind as a tag (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review), dimmed in a terminal, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the open findings (to decide or to route, or `N deferred` when all were put off) and the target for a review, `inject` for a research, `apply` for an implement, then `test`. See [agents.md](agents.md) for what each action does.
+Each agent line shows its kind as a tag, the `abbr` of the kind it runs (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a user or workspace kind's own, see [agents.md](agents.md#kind-definitions)), dimmed in a terminal; the first legend lists only the kinds on screen, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the open findings (to decide or to route, or `N deferred` when all were put off) and the target for a review, `inject` for a research, `apply` for an implement, then `test`. See [agents.md](agents.md) for what each action does.
 
 On a narrow terminal only the workspace is cut on the clock line, never the clock or the name; a note line keeps its `similar to #N` warning and cuts its text.
 

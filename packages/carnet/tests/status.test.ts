@@ -1,5 +1,14 @@
 import { expect, test } from 'vite-plus/test';
-import { formatClock, renderStatus, sanitizeNote, stepAgent } from '../src/index.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  formatClock,
+  KIND_TAG_PATTERN,
+  renderStatus,
+  renderStatusLine,
+  sanitizeNote,
+  stepAgent,
+} from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 test('sanitizeNote strips backticks and paths, caps at 60 characters', () => {
@@ -79,7 +88,7 @@ test('renderStatus matches the spec format', () => {
       'Running',
       '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
-      '[rs] research · [pl] plan · [im] implement · [rv] review',
+      '[pl] plan',
       '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
     ].join('\n'),
   );
@@ -167,4 +176,29 @@ test('a step replaces the agent note with its own, or clears it', () => {
   carnet.agents.update(SESSION, 'cart', { status: 'apply', note: 'kept' });
   carnet.agents.update(SESSION, 'cart', { status: 'apply' });
   expect(carnet.agents.get(SESSION, 'cart')?.note).toBe('kept');
+});
+
+test('a custom kind shows its own tag, and the legend lists only the kinds on screen', () => {
+  const { carnet, root } = withSession();
+  const directory = join(root, 'definition', 'kinds');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'deep-plan.md'), '---\nextends: plan\nabbr: dp\n---\n');
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'deep-plan' });
+  carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'plan' });
+  carnet.agents.finish(SESSION, 'cache', { reportPath: 'r.md', hasQuestions: true });
+
+  const view = carnet.status.view(carnet.sessions.require(SESSION));
+  const text = renderStatus(view);
+  expect(text).toContain('  1. ❓ [dp] cache');
+  expect(text).toContain('  ⏳ [pl] auth');
+  expect(text.split('\n').at(-2)).toBe('[dp] deep-plan · [pl] plan');
+  expect(renderStatusLine(view)).toContain('next: ❓ [dp] cache');
+  expect(KIND_TAG_PATTERN.test('[dp]')).toBe(true);
+  expect(KIND_TAG_PATTERN.test('[Dp]')).toBe(false);
+});
+
+test('no kind legend when no agent is on screen', () => {
+  const { carnet } = withSession();
+  const lines = renderStatus(carnet.status.view(carnet.sessions.require(SESSION))).split('\n');
+  expect(lines.at(-2)).toBe('');
 });

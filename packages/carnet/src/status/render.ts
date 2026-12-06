@@ -3,7 +3,7 @@ import type { TableItem } from '../table.ts';
 import type { Turn } from '../turn.ts';
 import {
   EMOJI,
-  KIND_LEGEND,
+  kindLegend,
   kindTag,
   LEGEND,
   MAIN_FAILED_EMOJI,
@@ -37,7 +37,7 @@ export function renderMainLine(item: TableItem | null, turn: Turn | null): strin
 }
 
 export function renderAgentLine(line: StatusLine, nameWidth = 0): string {
-  const head = `${line.emoji} ${kindTag(line.kind)} ${line.name}`;
+  const head = `${line.emoji} ${kindTag(line.tag.abbr)} ${line.name}`;
   const action = line.action
     ? ` ${' '.repeat(Math.max(nameWidth - line.name.length, 0))} ${line.action}`
     : '';
@@ -127,5 +127,8 @@ export function renderSections(view: StatusView, options: RenderOptions = {}): s
 }
 
 export function renderStatus(view: StatusView, options?: RenderOptions): string {
-  return [view.time, '', renderSections(view, options), '', KIND_LEGEND, LEGEND].join('\n');
+  const kinds = kindLegend(view.kinds);
+  return [view.time, '', renderSections(view, options), '', ...(kinds ? [kinds] : []), LEGEND].join(
+    '\n',
+  );
 }

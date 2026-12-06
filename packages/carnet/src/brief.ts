@@ -15,9 +15,8 @@ import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } fr
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
 import { extractSection, keptReportPath, readReport } from './report.ts';
-import { builtInKind } from './kind-registry.ts';
+import { agentTag, builtInKind } from './kind-registry.ts';
 import { getSession } from './sessions.ts';
-import { kindTag } from './status/model.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -126,7 +125,7 @@ function planPart(ctx: Ctx, source: Agent): BriefPart {
   const report = readReport(path);
   const text =
     report &&
-    planAsAnswered(`${source.name} ${kindTag(source.kind)}`, report, questionsOf(ctx, source.id));
+    planAsAnswered(`${source.name} ${agentTag(source)}`, report, questionsOf(ctx, source.id));
   return text && path
     ? { type: 'deliverable', title, path, text }
     : missingPart('deliverable', title);

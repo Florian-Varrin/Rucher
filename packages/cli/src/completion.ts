@@ -8,7 +8,6 @@ import {
   loadKinds,
   loadProfiles,
   NOTE_KINDS,
-  AGENT_KINDS,
   openCarnet,
   resolveWorkspace,
   shortId,
@@ -127,8 +126,13 @@ export function suggestKinds(context: CompletionContext, complete: Complete): vo
   });
 }
 
-export function suggestAgentKinds(complete: Complete): void {
-  for (const kind of AGENT_KINDS) complete(kind, '');
+export function suggestAgentKinds(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const kind of loadKinds(context.env, workspace).resolved.values()) {
+      complete(kind.name, kind.layer);
+    }
+  });
 }
 
 export function suggestNotes(context: CompletionContext, complete: Complete): void {
@@ -188,7 +192,7 @@ const repos: Handler = (complete) => suggestRepos(processContext(), complete);
 const directories: Handler = (complete) => suggestDirectories(processContext(), complete);
 const repoNames: Handler = (complete) => suggestRepoNames(processContext(), complete);
 const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
-const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
+const agentKinds: Handler = (complete) => suggestAgentKinds(processContext(), complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);

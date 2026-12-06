@@ -9,6 +9,7 @@ import { resolveConfig, resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput } from '../agent-json.ts';
+import { kindDefOf } from '../kind-registry.ts';
 import { FINDING_DECISIONS, FINDING_ROUTES, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
 import {
   answerQuestionsText,
@@ -232,6 +233,7 @@ const agentUpdate = defineTool({
     const text = renderAgentLine({
       name: agent.name,
       kind: agent.kind,
+      tag: kindDefOf(agent),
       status: agent.status,
       action: agent.blockedOn ? `→ ${agent.blockedOn}` : null,
       emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],

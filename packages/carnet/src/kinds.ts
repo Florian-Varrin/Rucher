@@ -14,7 +14,7 @@ import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
 import type { KindDefinition } from '@rucher/protocol';
-import { builtInKind, kindDefOf } from './kind-registry.ts';
+import { agentTag, builtInKind, kindDefOf } from './kind-registry.ts';
 import { NEXT_STEPS } from './prompt/next-actions.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
@@ -40,7 +40,7 @@ import {
   readReport,
 } from './report.ts';
 import { type Session, shortId } from './sessions.ts';
-import { EMOJI, kindTag } from './status/model.ts';
+import { EMOJI } from './status/model.ts';
 
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
@@ -301,7 +301,7 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
   }
   const section = (...names: string[]) => extractSection(report, names);
   const emoji = agent.status === 'closed' ? '' : `${EMOJI[agent.status]} `;
-  const lines = [`${name} ${kindTag(agent.kind)} ${emoji}→ ${kindAction(agent)}`];
+  const lines = [`${name} ${agentTag(agent)} ${emoji}→ ${kindAction(agent)}`];
   if (agent.kind === 'research') {
     lines.push(
       ...block('For the main', firstLines(section(...FOR_MAIN), 15)),
@@ -395,11 +395,7 @@ export function reportDocument(carnet: Carnet, session: string, name: string): R
   }
   const plan =
     agent.kind === 'plan'
-      ? planAsAnswered(
-          `${name} ${kindTag(agent.kind)}`,
-          report,
-          carnet.questions.list(session, name),
-        )
+      ? planAsAnswered(`${name} ${agentTag(agent)}`, report, carnet.questions.list(session, name))
       : undefined;
   return { text: plan ?? report.trimEnd(), path: agent.reportPath };
 }

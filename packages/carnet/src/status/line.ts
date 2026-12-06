@@ -28,7 +28,7 @@ export function renderStatusLine(view: StatusView, lag: string | null = null): s
   const [next] = view.waiting;
   if (next) {
     const action = next.action ? ` ${next.action}` : '';
-    parts.push(`next: ${next.emoji} ${kindTag(next.kind)} ${next.name}${action}`);
+    parts.push(`next: ${next.emoji} ${kindTag(next.tag.abbr)} ${next.name}${action}`);
     parts.push(counts(view.waiting));
   }
   if (view.running.length > 0) parts.push(`${EMOJI.running}${view.running.length}`);

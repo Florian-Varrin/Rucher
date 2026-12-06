@@ -49,6 +49,7 @@ export {
   DELIVERABLES,
   DeliverableSchema,
   GESTURE_DELIVERABLE,
+  KIND_ABBR_PATTERN,
   KIND_TARGETS,
   type KindAccess,
   type KindDefinition,

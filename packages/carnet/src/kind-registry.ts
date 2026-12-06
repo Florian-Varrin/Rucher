@@ -12,6 +12,7 @@ import {
 import { CarnetError } from './errors.ts';
 import { definitionDirectories, type Layered, loadLayered, type Resolved } from './layers.ts';
 import { BUILT_IN_KINDS } from './prompt/kinds.ts';
+import { kindTag } from './status/model.ts';
 import type { Workspace } from './workspace/workspace.ts';
 
 export const KINDS_DIRECTORY = 'kinds';
@@ -247,4 +248,8 @@ export function kindDefOf(agent: { name: string; kindDef: unknown }): KindDefini
   const parsed = KindDefinitionSchema.safeParse(agent.kindDef);
   if (parsed.success) return parsed.data;
   throw new CarnetError('INVALID_KIND', `${agent.name} has no readable kind definition`);
+}
+
+export function agentTag(agent: { name: string; kindDef: unknown }): string {
+  return kindTag(kindDefOf(agent).abbr);
 }
