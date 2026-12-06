@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DEFINITION_LAYERS, DEFINITION_NAME, type DefinitionLayer } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
@@ -105,11 +105,7 @@ function readLayer<T>(
   problems: LayerProblem[],
 ): Map<string, Definition<T>> {
   const definitions = new Map<string, Definition<T>>();
-  if (!existsSync(directory)) return definitions;
-  const files = readdirSync(directory)
-    .filter((file) => file.endsWith('.md'))
-    .sort();
-  for (const file of files) {
+  for (const file of definitionFiles(directory)) {
     const definition = fileDefinition(layer, join(directory, file), parse);
     const twin = definitions.get(definition.name);
     if (twin) {
@@ -126,8 +122,45 @@ function readLayer<T>(
   return definitions;
 }
 
-/** Built-in, user then workspace definitions; a same name replaces the one below it. */
+function definitionFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((file) => file.endsWith('.md'))
+    .sort();
+}
+
+function directoryStamp(directory: string): string {
+  return definitionFiles(directory)
+    .map((file) => {
+      const stat = statSync(join(directory, file), { throwIfNoEntry: false });
+      return stat ? `${file}:${stat.mtimeMs}:${stat.size}:${stat.ino}` : file;
+    })
+    .join('|');
+}
+
+const CACHE_SIZE = 64;
+const cache = new Map<string, { stamp: string; layered: Layered<unknown> }>();
+
+/**
+ * Built-in, user then workspace definitions; a same name replaces the one below it.
+ * Kept until a file of its folders changes: each kind of definition has folders of its own.
+ */
 export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
+  const key = JSON.stringify(options.directories);
+  const stamp = options.directories.map(({ path }) => directoryStamp(path)).join('\n');
+  const cached = cache.get(key);
+  cache.delete(key);
+  if (cached?.stamp === stamp) {
+    cache.set(key, cached);
+    return cached.layered as Layered<T>;
+  }
+  const layered = readLayered(options);
+  cache.set(key, { stamp, layered });
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return layered;
+}
+
+function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
   const problems: LayerProblem[] = [];
   const builtIns = new Map<string, Definition<T>>(
     options.builtIns.map((definition) => [

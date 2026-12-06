@@ -143,6 +143,7 @@ import {
 } from './search.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from './turn.ts';
 import type { TranscriptUsage } from './hosts/host.ts';
+import { CarnetStore } from './store.ts';
 
 export interface CarnetOptions {
   now?: () => Date;
@@ -512,10 +513,14 @@ export interface OpenCarnetOptions extends CarnetOptions {
   tolerant?: boolean | undefined;
 }
 
-function openStore(options: OpenCarnetOptions): DatabaseSync {
+function openDb(options: OpenCarnetOptions): DatabaseSync {
   const path = options.dbPath ?? databasePath(options.env);
   if (path !== MEMORY_DB) mkdirSync(dirname(path), { recursive: true });
   return openDatabase(path);
+}
+
+export function openCarnetStore(options: OpenCarnetOptions = {}): CarnetStore {
+  return new CarnetStore(openDb(options), options);
 }
 
 export function openCarnet(options: OpenCarnetOptions = {}): Carnet {
@@ -528,12 +533,12 @@ export interface ResolvedCarnet {
 }
 
 export function openResolvedCarnet(options: OpenCarnetOptions = {}): ResolvedCarnet {
-  const db = openStore(options);
+  const store = openCarnetStore(options);
   try {
-    const resolution = resolveWorkspace({ ...options, db });
-    return { carnet: new Carnet(db, resolution.workspace, options), resolution };
+    const resolution = resolveWorkspace({ ...options, db: store.db });
+    return { carnet: store.workspace(resolution.workspace), resolution };
   } catch (error) {
-    db.close();
+    store.close();
     throw error;
   }
 }
@@ -542,5 +547,5 @@ export function openWorkspaceCarnet(
   workspace: Workspace | null,
   options: OpenCarnetOptions = {},
 ): Carnet {
-  return new Carnet(openStore(options), workspace, options);
+  return openCarnetStore(options).workspace(workspace);
 }

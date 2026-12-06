@@ -55,6 +55,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## CLI and tests
 
 - **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
+- **Definitions and `workspace.json` are cached by file stamp** (`mtimeMs`, size, inode): a test that rewrites one with the same size within one clock tick bumps its mtime (`utimesSync`) or reads the old definition.
 - **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
 - **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
 - **Shell completion never sees options typed after the cursor.**

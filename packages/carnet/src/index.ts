@@ -50,10 +50,12 @@ export {
   type ClosedAgent,
   type OpenCarnetOptions,
   openCarnet,
+  openCarnetStore,
   openWorkspaceCarnet,
   openResolvedCarnet,
   type ResolvedCarnet,
 } from './carnet.ts';
+export { CarnetStore } from './store.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   archiveWorkspaceSessions,

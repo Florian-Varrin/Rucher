@@ -6,7 +6,9 @@ How the parts fit together today. Commands, files and statuses are described in 
 
 - `@rucher/carnet` holds all logic and state: one SQLite database per user (`node:sqlite`, WAL, no native dependency, Node 24+), shared by every workspace. Paths follow XDG; `RUCHER_HOME` puts everything under one folder (`docs/reference/files-and-env.md`).
 - Schema migrations are an array in `packages/carnet/src/db/schema.ts`, versioned by `PRAGMA user_version`, run under `BEGIN IMMEDIATE` on the first open by any command. A newer database than the code is refused (`SCHEMA_TOO_NEW`).
-- Data access is one function per operation taking a `Ctx { db, now }`; errors are one `CarnetError` with a code union (`docs/reference/errors.md`).
+- Data access is one function per operation taking a `Ctx { db, now, workspace }`; errors are one `CarnetError` with a code union (`docs/reference/errors.md`).
+- `Carnet` (`carnet.ts`) is the facade bound to one workspace. `CarnetStore` (`store.ts`) holds the one connection and gives each workspace its `Carnet`, routing a session by its row (`forSession`), so one process can serve every workspace; ids stay global. The CLI and hooks open a store through `openCarnet`, `openResolvedCarnet` or `openWorkspaceCarnet` and use the one `Carnet` it gives.
+- Definitions are cached by file stamp (name, `mtimeMs`, size, inode): `loadLayered` per set of folders, `loadWorkspace` per `workspace.json`. A changed file reloads only what reads it; the store rebuilds a workspace's `Carnet` when its `workspace.json` changes.
 - The CLI is a thin layer: citty parses, commands are plain functions taking an `Io` object, so tests run without spawning processes.
 
 ## Three writers into Carnet
