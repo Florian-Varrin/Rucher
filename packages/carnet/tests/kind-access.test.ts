@@ -23,6 +23,15 @@ const KINDS: Record<string, string> = {
   'security-review': 'extends: review\nabbr: sr',
   design: 'extends: plan\nabbr: ds',
   scout: 'extends: research\nabbr: sc\nthen: [inject, promote plan]',
+  brief:
+    'abbr: bf\nmode: fork\naccess: read-only\nproduces: { declared: [report] }\nsupervisor: [read]\nthen: [inject]',
+  ask: 'abbr: ak\nmode: fork\naccess: read-only\nproduces: { declared: [questions, report] }\nsupervisor: [read]\nthen: [inject]',
+  sketch:
+    'abbr: sk\nmode: fork\naccess: read-only\nproduces: { declared: [plan] }\nsupervisor: [plan]\nthen: [inject]',
+  handoff:
+    'abbr: ho\nmode: fork\naccess: worktree\nproduces: [worktree]\nsupervisor: [apply]\nthen: [promote review]',
+  trace:
+    'abbr: tc\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [promote notes]',
 };
 
 function withKinds() {
@@ -184,6 +193,68 @@ test('a kind runs cold only through the cold agent of a built-in it extends', ()
   );
 });
 
+test('plan mode waits on a declared plan, not on free', () => {
+  const { carnet } = withKinds();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'free' });
+  carnet.agents.start(SESSION, { name: 'layout', task: 't', kind: 'sketch' });
+  expect(guardMainLaunch(carnet, { session_id: SESSION, tool_name: 'EnterPlanMode' })).toMatch(
+    /layout is a Rucher plan agent waiting for its fork/,
+  );
+  carnet.agents.pairSubagent(SESSION, 'host-layout', ['layout'], 'fork');
+  expect(
+    guardMainLaunch(carnet, { session_id: SESSION, tool_name: 'EnterPlanMode' }),
+  ).toBeUndefined();
+});
+
+test('a questions list is refused unless the kind hands questions in', () => {
+  const { carnet, root } = withKinds();
+  const reportPath = join(root, 'report.md');
+  writeFileSync(reportPath, '## For the main\n\nx\n');
+  const questions = [{ text: 'Which?', recommendation: 'the first' }];
+  carnet.agents.start(SESSION, { name: 'memo', task: 't', kind: 'brief' });
+  expect(() => carnet.agents.finishWith(SESSION, 'memo', { reportPath, questions })).toThrow(
+    /not questions/,
+  );
+  expect(carnet.agents.get(SESSION, 'memo')?.status).toBe('running');
+  expect(carnet.questions.list(SESSION, 'memo')).toEqual([]);
+  carnet.agents.finishWith(SESSION, 'memo', { reportPath, hasQuestions: true });
+  expect(carnet.agents.get(SESSION, 'memo')?.status).toBe('answer');
+
+  carnet.agents.start(SESSION, { name: 'quiz', task: 't', kind: 'ask' });
+  carnet.agents.finishWith(SESSION, 'quiz', { reportPath, questions });
+  expect(carnet.agents.get(SESSION, 'quiz')?.status).toBe('answer');
+  expect(carnet.questions.list(SESSION, 'quiz')).toHaveLength(1);
+});
+
+test('a promotion that needs a target takes one, never itself, and keeps its step', () => {
+  const { carnet } = withKinds();
+  const now = '2026-12-06T00:00:00.000Z';
+  carnet.agents.start(SESSION, { name: 'pass', task: 't', kind: 'handoff', worktree: '/wt/pass' });
+  carnet.agents.update(SESSION, 'pass', { status: 'apply' });
+  expect(() => carnet.agents.promote(SESSION, 'pass', { kind: 'review' })).toThrow(
+    /needs a target/,
+  );
+  expect(carnet.agents.get(SESSION, 'pass')?.kind).toBe('handoff');
+  expect(() => carnet.agents.promote(SESSION, 'pass', { kind: 'review', target: 'pass' })).toThrow(
+    /is the agent being promoted/,
+  );
+  const id = carnet.agents.require(SESSION, 'pass').id;
+  const runId = Number(
+    carnet.db
+      .prepare(
+        `INSERT INTO workflow_runs (session, name, snapshot, step_index, agent_id, status, started_at, updated_at)
+         VALUES (?, 'feature', '{}', 0, ?, 'running', ?, ?)`,
+      )
+      .run(SESSION, id, now, now).lastInsertRowid,
+  );
+  carnet.db
+    .prepare('UPDATE agents SET workflow_run = ?, step_index = 0 WHERE id = ?')
+    .run(runId, id);
+  expect(
+    carnet.agents.promote(SESSION, 'pass', { kind: 'review', target: 'main', stepIndex: 1 }),
+  ).toMatchObject({ kind: 'review', target: 'main', stepIndex: 1, workflowRun: 1 });
+});
+
 test('an agent whose snapshot cannot be read gets no write', () => {
   const { carnet } = withKinds();
   carnet.agents.start(SESSION, { name: 'digest', task: 't', kind: 'notes' });
@@ -191,4 +262,17 @@ test('an agent whose snapshot cannot be read gets no write', () => {
   expect(writeBy(carnet, 'digest')(`${scratch}/s/r.md`)).toBe(
     'digest has no readable kind definition, so writes stay closed.',
   );
+});
+
+test('a promotion resets the target the same way a start does', () => {
+  const { carnet } = withKinds();
+  carnet.agents.start(SESSION, { name: 'probe', task: 't', kind: 'trace', target: 'main' });
+  carnet.agents.update(SESSION, 'probe', { status: 'review' });
+  expect(() => carnet.agents.promote(SESSION, 'probe', { kind: 'notes', target: 'main' })).toThrow(
+    /takes no target/,
+  );
+  expect(carnet.agents.promote(SESSION, 'probe', { kind: 'notes' })).toMatchObject({
+    kind: 'notes',
+    target: null,
+  });
 });

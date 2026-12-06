@@ -242,7 +242,8 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...block('Gaps', firstLines(section('gaps'), 3)),
     );
   }
-  const open = carnet.questions.list(session, name, true).length;
+  const asked = carnet.questions.list(session, name);
+  const open = asked.filter((question) => question.answer === null).length;
   if (handed.includes('plan')) {
     const plan = section(...PLAN);
     const steps = planSteps(plan);
@@ -258,7 +259,7 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
         : [`Plan: ${firstLines(plan, 1)[0] ?? 'none'}`]),
     );
   }
-  if (handed.includes('questions') || open > 0) lines.push(`Questions: ${open} open`);
+  if (asked.length > 0) lines.push(`Questions: ${open} open`);
   if (handed.includes('findings')) {
     const pending = carnet.findings.list(session, name, 'open');
     const bySeverity = ['blocking', 'to_fix', 'suggestion']

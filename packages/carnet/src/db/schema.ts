@@ -698,6 +698,13 @@ ALTER TABLE agents ADD COLUMN step_index INTEGER;
 ${CHANGE_TRIGGERS}`,
   // The changes feed covers workflow runs too.
   CHANGE_TRIGGERS,
+  // Implement's contract already hands in questions; v20 froze its produces at [worktree].
+  `
+UPDATE agents
+SET kind_def = json_set(kind_def, '$.produces', json('["questions","worktree"]'))
+WHERE json_extract(kind_def, '$.root') = 'implement'
+  AND json(json_extract(kind_def, '$.produces')) = '["worktree"]';
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

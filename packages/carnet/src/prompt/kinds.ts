@@ -57,7 +57,7 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
       abbr: 'im',
       mode: 'fork',
       access: 'worktree',
-      produces: ['worktree'],
+      produces: ['questions', 'worktree'],
       supervisor: ['apply'],
       then: ['apply', 'spawn review'],
     },

@@ -757,7 +757,6 @@ test('agent_report shows a plan without a plan its whole understanding', async (
       'No change asked.',
       'The cache expires after 60 s.',
       'Plan: none: no change asked',
-      'Questions: 0 open',
       `report: ${destination('how')}`,
     ].join('\n'),
   );
@@ -783,6 +782,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
     'Add the hook',
     `report: ${destination('hook')}`,
   ]);
+  expect(summary).not.toContain('Questions: 0 open');
 
   await call('agent_start', {
     name: 'hook-check',
@@ -1452,9 +1452,35 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   expect(next.startsWith(action('plan', 'ask'))).toBe(true);
   expect(next).toContain('**Implement next (Recommended):**');
   expect(next).not.toContain('**Plan next');
+  expect(next).not.toContain('**Review next');
   expect((await call('agent_list', { kind: 'free' })).text).toContain(
     'cache free [review] → validate',
   );
+  expect(
+    (await call('agent_promote', { name: 'cache', kind: 'implement', worktree: '/wt/cache' })).text,
+  ).toContain('promoted to implement');
+  expect(carnet.agents.get(SESSION, 'cache')?.kind).toBe('implement');
+});
+
+test('a questions list outside produces is refused; has_questions is not', async () => {
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  const refused = await call('agent_done', {
+    name: 'look',
+    report_path: report('look', '## For the main\n\nx'),
+    questions: [{ text: 'Which?', recommendation: 'the first' }],
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('hands in report, not questions');
+  expect(carnet.agents.get(SESSION, 'look')?.status).toBe('running');
+  expect(carnet.questions.list(SESSION, 'look')).toEqual([]);
+
+  const flagged = await call('agent_done', {
+    name: 'look',
+    report_path: report('look', '## For the main\n\nx'),
+    has_questions: true,
+  });
+  expect(flagged.isError).toBeFalsy();
+  expect(carnet.agents.get(SESSION, 'look')?.status).toBe('answer');
 });
 
 test('a free agent with a worktree hands it in to apply; findings need a kind that hands them in', async () => {

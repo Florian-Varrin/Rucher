@@ -3,7 +3,7 @@ name: implement
 abbr: im
 mode: fork
 access: worktree
-produces: [worktree]
+produces: [questions, worktree]
 supervisor: [apply]
 then: [apply, spawn review]
 ---

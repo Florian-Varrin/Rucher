@@ -80,7 +80,7 @@ export function mayProduce(agent: EndAgent, deliverable: Deliverable): boolean {
 
 /**
  * What a declared kind keeps from agent_done: the list given (else its findings, else a report),
- * plus its questions when it may declare them; each checked against the kind and the agent's access.
+ * plus a questions list when one was handed in; each checked against the kind and the agent's access.
  * A fixed kind keeps nothing: its deliverable is its kind's.
  */
 export function checkProduced(
@@ -96,9 +96,7 @@ export function checkProduced(
     ...new Set([
       ...given,
       ...(items.findings ? (['findings'] as const) : []),
-      ...(items.questions && !fixed && mayProduce(agent, 'questions')
-        ? (['questions'] as const)
-        : []),
+      ...(items.questions ? (['questions'] as const) : []),
     ]),
   ];
   const refused = wanted.filter((deliverable) => !mayProduce(agent, deliverable));
@@ -137,6 +135,7 @@ function compatibleThen(
   produced: readonly Deliverable[],
   kinds: KindRegistry,
 ): string[] {
+  if (produced.length === 0) return ['none'];
   const others = [...kinds.resolved.values()].filter(
     (kind) => kind.name !== self && fixedProduces(kind.value) !== undefined,
   );

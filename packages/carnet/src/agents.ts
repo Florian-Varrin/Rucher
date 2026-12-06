@@ -15,7 +15,7 @@ import {
 import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
-import { statusWhenDone } from './end-steps.ts';
+import { statusWhenDone, thenOf } from './end-steps.ts';
 import { kindDefOf, type KindRegistry } from './kind-registry.ts';
 import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
@@ -410,6 +410,28 @@ function checkTarget(ctx: Ctx, session: string, target: string): void {
   }
 }
 
+/** The checked target an agent of this kind takes, or null when none was given. */
+function targetFor(
+  ctx: Ctx,
+  session: string,
+  kind: string,
+  kindDef: KindDefinition,
+  raw: string | undefined,
+): string | null {
+  const target = raw?.trim() || null;
+  if (kindDef.target === 'required' && !target) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
+    );
+  }
+  if (kindDef.target === 'none' && target) {
+    throw new CarnetError('INVALID_TARGET', `A ${kind} agent takes no target`);
+  }
+  if (target) checkTarget(ctx, session, target);
+  return target;
+}
+
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
   const name = sanitizeNote(input.name);
   checkAgentName(name, input.kinds);
@@ -423,17 +445,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
   }
-  const target = input.target?.trim() || null;
-  if (kindDef.target === 'required' && !target) {
-    throw new CarnetError(
-      'INVALID_TARGET',
-      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
-    );
-  }
-  if (kindDef.target === 'none' && target) {
-    throw new CarnetError('INVALID_TARGET', `A ${kind} agent takes no target`);
-  }
-  if (target) checkTarget(ctx, session, target);
+  const target = targetFor(ctx, session, kind, kindDef, input.target);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
@@ -710,8 +722,8 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
 export const PROMOTE_KIND_REQUIRED = 'kind is required: a kind its then lists as promote <kind>';
 
 /** The kinds an agent may be promoted to: the promote steps of its then. */
-export function promotionsOf(agent: Pick<Agent, 'name' | 'kindDef'>): string[] {
-  return (kindDefOf(agent).then ?? [])
+export function promotionsOf(agent: Agent, kinds: KindRegistry): string[] {
+  return thenOf(agent, kinds)
     .map(parseThen)
     .filter((step) => step?.primitive === 'promote')
     .map((step) => step!.kind!);
@@ -727,6 +739,8 @@ export interface PromoteAgentInput {
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
+  target?: string | undefined;
+  kinds?: KindRegistry | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
 }
@@ -741,7 +755,8 @@ export function promoteAgent(
   const target = input.kind;
   if (!target) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
   if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
-  const allowed = promotionsOf(agent);
+  if (!input.kinds) throw new CarnetError('INVALID_KIND', `${name} has no kind registry`);
+  const allowed = promotionsOf(agent, input.kinds);
   if (!allowed.includes(target)) {
     throw new CarnetError(
       'INVALID_KIND',
@@ -757,10 +772,18 @@ export function promoteAgent(
       `A ${target} agent is read-only and takes no worktree: promote ${name} without one`,
     );
   }
+  const supplied = input.target?.trim() || null;
+  if (supplied === name) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `Target "${name}" is the agent being promoted; name another, or main[:<range>]`,
+    );
+  }
+  const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
     .prepare(
-      `UPDATE agents SET kind = ?, promoted_from = ?, status = 'running',
+      `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
          kind_def = ?, produced = NULL, recommended_then = NULL,
@@ -769,6 +792,7 @@ export function promoteAgent(
     )
     .run(
       target,
+      nextTarget,
       agent.kind,
       input.worktree ?? null,
       input.baseCommit ?? null,

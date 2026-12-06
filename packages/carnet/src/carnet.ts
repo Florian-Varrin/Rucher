@@ -405,8 +405,9 @@ export class Carnet {
       this.write(() => this.releaseSandbox(closeAgent(this.ctx, session, name, event))),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
       this.write(() => {
-        const kindDef = input.kindDef ?? (input.kind ? this.kindDefinition(input.kind) : undefined);
-        const agent = promoteAgent(this.ctx, session, name, { ...input, kindDef });
+        const kinds = this.kinds();
+        const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
+        const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
         return agentAccess(agent) === 'worktree'
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };

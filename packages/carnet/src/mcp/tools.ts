@@ -127,7 +127,7 @@ const agentStart = defineTool({
     sandbox: z
       .string()
       .optional()
-      .describe('Read-only kinds: throwaway writable folder under sandboxes/, removed at close'),
+      .describe('Read-only kinds: writable folder under sandboxes/, removed at close'),
     cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
     fork: z.boolean().optional().describe('--fork'),
     model: z.string().min(1).optional().describe('Cold agents only: --model override'),
@@ -294,7 +294,7 @@ const agentDone = defineTool({
   access: 'write',
   caller: 'agent',
   description:
-    'Forks: LAST tool action, then reply one line without results. Copies the report; questions (and review findings) go here only, never in the report.',
+    'Forks: LAST tool action, then reply one line without results. Copies the report; questions and findings go here only, never in the report.',
   schema: z.object({
     name: agentName,
     report_path: z.string().min(1).describe('Absolute path of the markdown report'),
@@ -424,18 +424,19 @@ const agentPromote = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to (pass the worktree for implement): send the fork the message line it returns, or relaunch it cold.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold.',
   schema: z.object({
     name: agentName,
     kind: z
       .string({ error: PROMOTE_KIND_REQUIRED })
       .min(1, { error: PROMOTE_KIND_REQUIRED })
-      .describe('plan, implement, or a kind its then names'),
+      .describe('A kind its then names'),
     worktree: z.string().optional().describe('Worktree for implement'),
     base_commit: z.string().optional().describe('Worktree base commit'),
-    cold: z.boolean().optional().describe('--cold: relaunch cold with the kept report attached'),
+    cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
     fork: z.boolean().optional().describe('--fork'),
     mission: z.string().optional().describe('Required when it continues cold'),
+    target: z.string().optional(),
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteText(carnet, sessionId, args.name, {
@@ -445,6 +446,7 @@ const agentPromote = defineTool({
       cold: args.cold,
       fork: args.fork,
       mission: args.mission,
+      target: args.target,
     }),
   }),
 });

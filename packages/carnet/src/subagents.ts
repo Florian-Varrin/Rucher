@@ -52,7 +52,10 @@ export function pendingPlanAgent(ctx: Ctx, session: string): Agent | undefined {
     .prepare(
       `SELECT * FROM agents
        WHERE session = ? AND status = 'running' AND host_agent_id IS NULL
-         AND EXISTS (SELECT 1 FROM json_each(kind_def, '$.produces') WHERE value = 'plan')
+         AND (
+           EXISTS (SELECT 1 FROM json_each(kind_def, '$.produces') WHERE value = 'plan')
+           OR EXISTS (SELECT 1 FROM json_each(kind_def, '$.produces.declared') WHERE value = 'plan')
+         )
        ORDER BY started_at ASC, id ASC LIMIT 1`,
     )
     .get(session) as AgentRow | undefined;
