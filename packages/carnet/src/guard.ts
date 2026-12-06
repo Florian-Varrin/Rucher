@@ -1,7 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { Agent, AgentKind } from './agents.ts';
+import type { Agent } from './agents.ts';
+import { builtInKind } from './kind-registry.ts';
 import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
 import { type GitCall, gitCalls } from './shell.ts';
 
@@ -11,13 +12,6 @@ const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
 // read-only writes only its scratchpad and sandbox, worktree only its worktree, and main is the
 // human's own session, where only launches are checked.
 export type Access = 'read-only' | 'worktree' | 'main';
-
-export const KIND_ACCESS: Readonly<Record<AgentKind, Access>> = {
-  research: 'read-only',
-  plan: 'read-only',
-  review: 'read-only',
-  implement: 'worktree',
-};
 
 export interface ToolCall {
   tool: string;
@@ -195,8 +189,14 @@ export function scratchRoots(env: { CLAUDE_CODE_TMPDIR?: string | undefined }): 
   return [...new Set(parents.map((parent) => join(parent, folder)))];
 }
 
-// Cold plugin agents may run without a Carnet row; their type names the kind.
-export function kindOfAgentType(agentType: string | undefined): AgentKind | undefined {
-  const match = /^rucher[\w-]*:(research|plan|implement|review)$/.exec(agentType ?? '');
-  return match?.[1] as AgentKind | undefined;
+// Cold plugin agents may run without a Carnet row; their type names the built-in kind they run.
+export function kindOfAgentType(agentType: string | undefined): string | undefined {
+  const name = /^rucher[\w-]*:([a-z0-9-]+)$/.exec(agentType ?? '')?.[1];
+  return name && builtInKind(name) ? name : undefined;
+}
+
+// Without a row there is no worktree, so the built-in's default access applies.
+export function builtInAccess(kind: string): Access | undefined {
+  const access = builtInKind(kind)?.fields.access;
+  return access === undefined ? undefined : [access].flat()[0];
 }

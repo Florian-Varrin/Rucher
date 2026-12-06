@@ -5,9 +5,10 @@ import tab from '@bomb.sh/tab/citty';
 import {
   workspaceRepoNames,
   listWorkspaces,
+  loadKinds,
+  loadWorkflows,
   loadProfiles,
   NOTE_KINDS,
-  AGENT_KINDS,
   openCarnet,
   resolveWorkspace,
   shortId,
@@ -117,8 +118,32 @@ export function suggestProfiles(context: CompletionContext, complete: Complete):
   });
 }
 
-export function suggestAgentKinds(complete: Complete): void {
-  for (const kind of AGENT_KINDS) complete(kind, '');
+export function suggestKinds(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const definition of loadKinds(context.env, workspace).top.values()) {
+      complete(definition.name, definition.layer);
+    }
+  });
+}
+
+export function suggestWorkflows(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    const kinds = loadKinds(context.env, workspace);
+    for (const definition of loadWorkflows(kinds, context.env, workspace).top.values()) {
+      complete(definition.name, definition.layer);
+    }
+  });
+}
+
+export function suggestAgentKinds(context: CompletionContext, complete: Complete): void {
+  quietly(() => {
+    const { workspace } = resolveWorkspace(inWorkspace(context));
+    for (const kind of loadKinds(context.env, workspace).resolved.values()) {
+      complete(kind.name, kind.layer);
+    }
+  });
 }
 
 export function suggestNotes(context: CompletionContext, complete: Complete): void {
@@ -178,10 +203,12 @@ const repos: Handler = (complete) => suggestRepos(processContext(), complete);
 const directories: Handler = (complete) => suggestDirectories(processContext(), complete);
 const repoNames: Handler = (complete) => suggestRepoNames(processContext(), complete);
 const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
-const agentKinds: Handler = (complete) => suggestAgentKinds(complete);
+const agentKinds: Handler = (complete) => suggestAgentKinds(processContext(), complete);
 const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
+const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
+const workflows: Handler = (complete) => suggestWorkflows(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
 
@@ -249,6 +276,20 @@ export const completionConfig = {
       subCommands: {
         list: { options: workspace },
         show: { args: { name: profiles }, options: workspace },
+        check: { options: workspace },
+      },
+    },
+    kinds: {
+      subCommands: {
+        list: { options: workspace },
+        show: { args: { name: kinds }, options: workspace },
+        check: { options: workspace },
+      },
+    },
+    workflows: {
+      subCommands: {
+        list: { options: workspace },
+        show: { args: { name: workflows }, options: workspace },
         check: { options: workspace },
       },
     },

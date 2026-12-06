@@ -15,7 +15,7 @@ function env(): NodeJS.ProcessEnv {
 }
 
 function line(carnet: ReturnType<typeof withSession>['carnet'], lag: string | null = null) {
-  return renderStatusLine(carnet.status.view(carnet.sessions.require(SESSION)), lag);
+  return renderStatusLine(carnet.status.session(carnet.sessions.require(SESSION)), lag);
 }
 
 test('nothing to show gives an empty line', () => {

@@ -1,9 +1,12 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { DEFINITION_LAYERS, DEFINITION_NAME, type DefinitionLayer } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
+import { rucherPaths } from './paths.ts';
+import type { Workspace } from './workspace/workspace.ts';
 
-export const LAYERS = ['built-in', 'user', 'workspace'] as const;
-export type Layer = (typeof LAYERS)[number];
+export const LAYERS = DEFINITION_LAYERS;
+export type Layer = DefinitionLayer;
 
 export interface Definition<T> {
   name: string;
@@ -47,10 +50,30 @@ export interface LayeredOptions<T> {
   parse: (meta: Record<string, unknown>, path: string) => T;
   merge: (base: T, child: T) => T;
   /** Problems of a resolved definition, which then stops resolving. */
-  check?: (value: T, name: string) => string[];
+  check?: (value: T, name: string, resolved: Resolved<T>) => string[];
+  /** Problems between definitions, once every name is resolved; each named one stops resolving. */
+  checkAll?: (resolved: ReadonlyMap<string, Resolved<T>>) => { name: string; message: string }[];
+  /** A name whose definition is invalid resolves to the valid one of the layer below, if any. */
+  fallback?: boolean;
+  /** Other folders this load reads, included in the cache key. */
+  reads?: readonly string[];
 }
 
-const NAME = /^[a-z0-9][a-z0-9-]*$/;
+const NAME = DEFINITION_NAME;
+
+/** The user's and the workspace's folders of one kind of definition. */
+export function definitionDirectories(
+  directory: string,
+  env: NodeJS.ProcessEnv = process.env,
+  workspace?: Pick<Workspace, 'definition'> | null,
+): { layer: 'user' | 'workspace'; path: string }[] {
+  return [
+    { layer: 'user', path: join(rucherPaths(env).config, directory) },
+    ...(workspace
+      ? [{ layer: 'workspace' as const, path: join(workspace.definition, directory) }]
+      : []),
+  ];
+}
 
 function fileDefinition<T>(
   layer: Layer,
@@ -84,11 +107,7 @@ function readLayer<T>(
   problems: LayerProblem[],
 ): Map<string, Definition<T>> {
   const definitions = new Map<string, Definition<T>>();
-  if (!existsSync(directory)) return definitions;
-  const files = readdirSync(directory)
-    .filter((file) => file.endsWith('.md'))
-    .sort();
-  for (const file of files) {
+  for (const file of definitionFiles(directory)) {
     const definition = fileDefinition(layer, join(directory, file), parse);
     const twin = definitions.get(definition.name);
     if (twin) {
@@ -105,8 +124,48 @@ function readLayer<T>(
   return definitions;
 }
 
-/** Built-in, user then workspace definitions; a same name replaces the one below it. */
+function definitionFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((file) => file.endsWith('.md'))
+    .sort();
+}
+
+function directoryStamp(directory: string): string {
+  return definitionFiles(directory)
+    .map((file) => {
+      const stat = statSync(join(directory, file), { throwIfNoEntry: false });
+      return stat ? `${file}:${stat.mtimeMs}:${stat.size}:${stat.ino}` : file;
+    })
+    .join('|');
+}
+
+const CACHE_SIZE = 64;
+const cache = new Map<string, { stamp: string; layered: Layered<unknown> }>();
+
+/**
+ * Built-in, user then workspace definitions; a same name replaces the one below it.
+ * Kept until a file of its folders, or of `reads`, changes.
+ */
 export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
+  const reads = options.reads ?? [];
+  const key = JSON.stringify([options.directories, reads]);
+  const stamp = [...options.directories.map(({ path }) => path), ...reads]
+    .map((path) => directoryStamp(path))
+    .join('\n');
+  const cached = cache.get(key);
+  cache.delete(key);
+  if (cached?.stamp === stamp) {
+    cache.set(key, cached);
+    return cached.layered as Layered<T>;
+  }
+  const layered = readLayered(options);
+  cache.set(key, { stamp, layered });
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return layered;
+}
+
+function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
   const problems: LayerProblem[] = [];
   const builtIns = new Map<string, Definition<T>>(
     options.builtIns.map((definition) => [
@@ -126,12 +185,22 @@ export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
   );
 
   // A base is looked up in the definition's own layer, then below; a definition never extends itself.
-  const baseOf = (definition: Definition<T>, index: number): Definition<T> | undefined => {
+  // With fallback, an invalid base gives way to the next one below, a cycle never does.
+  const baseOf = (
+    definition: Definition<T>,
+    index: number,
+    visiting: Set<Definition<T>>,
+  ): Definition<T> | undefined => {
+    let first: Definition<T> | undefined;
     for (let layer = index; layer >= 0; layer--) {
       const found = layers[layer]!.get(definition.extends!);
-      if (found && found !== definition) return found;
+      if (!found || found === definition) continue;
+      if (!options.fallback) return found;
+      first ??= found;
+      const outcome = resolve(found, layer, visiting);
+      if (typeof outcome !== 'string' || outcome.startsWith('extends cycle')) return found;
     }
-    return undefined;
+    return first;
   };
 
   const done = new Map<Definition<T>, Resolved<T> | string>();
@@ -149,9 +218,12 @@ export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
       if (definition.extends === undefined) {
         return { ...own, chain: [definition] } satisfies Resolved<T>;
       }
-      const base = baseOf(definition, index);
-      if (!base) return `extends ${definition.extends}, which is not defined`;
       visiting.add(definition);
+      const base = baseOf(definition, index, visiting);
+      if (!base) {
+        visiting.delete(definition);
+        return `extends ${definition.extends}, which is not defined`;
+      }
       const resolvedBase = resolve(base, layerIndex.get(base)!, visiting);
       visiting.delete(definition);
       if (typeof resolvedBase === 'string') {
@@ -168,28 +240,58 @@ export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
     const checked =
       typeof outcome === 'string'
         ? outcome
-        : (options.check?.(outcome.value, outcome.name) ?? []).join('; ') || outcome;
+        : (options.check?.(outcome.value, outcome.name, outcome) ?? []).join('; ') || outcome;
     // A cycle is only known once the walk comes back to its start, so it is not cached midway.
     if (!visiting.size) done.set(definition, checked);
     return checked;
   };
 
   const top = new Map<string, Definition<T>>();
-  const resolved = new Map<string, Resolved<T>>();
+  // Per name, its outcomes from the highest layer down.
+  const outcomes = new Map<string, (Resolved<T> | string)[]>();
   layers.forEach((layer, index) => {
     for (const definition of layer.values()) {
       const outcome = resolve(definition, index, new Set());
       top.set(definition.name, definition);
+      outcomes.set(definition.name, [outcome, ...(outcomes.get(definition.name) ?? [])]);
       if (typeof outcome === 'string') {
-        resolved.delete(definition.name);
         problems.push({
           name: definition.name,
           layer: definition.layer,
           path: definition.path,
           message: outcome,
         });
-      } else resolved.set(definition.name, outcome);
+      }
     }
   });
+  const candidates = new Map<string, Resolved<T>[]>();
+  for (const [name, list] of outcomes) {
+    candidates.set(
+      name,
+      (options.fallback ? list : list.slice(0, 1)).filter(
+        (outcome): outcome is Resolved<T> => typeof outcome !== 'string',
+      ),
+    );
+  }
+  const resolved = new Map<string, Resolved<T>>();
+  for (const [name, valid] of candidates) if (valid[0]) resolved.set(name, valid[0]);
+  for (;;) {
+    const issues = options.checkAll?.(resolved) ?? [];
+    if (issues.length === 0) break;
+    for (const issue of issues) {
+      const current = resolved.get(issue.name);
+      if (!current) continue;
+      problems.push({
+        name: current.name,
+        layer: current.layer,
+        path: current.path,
+        message: issue.message,
+      });
+      const valid = candidates.get(issue.name) ?? [];
+      valid.shift();
+      if (valid[0]) resolved.set(issue.name, valid[0]);
+      else resolved.delete(issue.name);
+    }
+  }
   return { top, resolved, problems };
 }

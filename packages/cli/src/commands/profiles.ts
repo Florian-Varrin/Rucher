@@ -18,7 +18,7 @@ export interface ProfilesOptions {
   json?: boolean | undefined;
 }
 
-function carnetErrors(io: Io, run: () => number): number {
+export function carnetErrors(io: Io, run: () => number): number {
   try {
     return run();
   } catch (error) {
@@ -30,7 +30,7 @@ function carnetErrors(io: Io, run: () => number): number {
   }
 }
 
-function currentWorkspace(io: Io, name: string | undefined): Workspace | undefined {
+export function currentWorkspace(io: Io, name: string | undefined): Workspace | undefined {
   return resolveWorkspace({ cwd: io.cwd, env: io.env, workspace: name }).workspace ?? undefined;
 }
 
@@ -137,7 +137,7 @@ export function profilesShow(io: Io, name: string, options: ProfilesOptions = {}
   });
 }
 
-function workspaceNames(io: Io, only: string | undefined): string[] {
+export function workspaceNames(io: Io, only: string | undefined): string[] {
   if (only) return [only];
   const directory = workspacesDirectory(io.env);
   if (!existsSync(directory)) return [];
@@ -159,7 +159,13 @@ export function profileProblems(env: NodeJS.ProcessEnv, workspaces: Workspace[])
   ];
 }
 
-export function profilesCheck(io: Io, options: ProfilesOptions = {}): number {
+/** Loads every workspace (or the one given) and reports the problems found in them. */
+export function checkDefinitions(
+  io: Io,
+  options: { workspace?: string | undefined },
+  label: string,
+  problems: (env: NodeJS.ProcessEnv, workspaces: Workspace[]) => string[],
+): number {
   const errors: string[] = [];
   const workspaces: Workspace[] = [];
   for (const name of workspaceNames(io, options.workspace)) {
@@ -170,9 +176,13 @@ export function profilesCheck(io: Io, options: ProfilesOptions = {}): number {
       errors.push(error.message);
     }
   }
-  errors.push(...profileProblems(io.env, workspaces));
+  errors.push(...problems(io.env, workspaces));
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;
-  io.stdout('profiles ok\n');
+  io.stdout(`${label} ok\n`);
   return 0;
+}
+
+export function profilesCheck(io: Io, options: ProfilesOptions = {}): number {
+  return checkDefinitions(io, options, 'profiles', profileProblems);
 }

@@ -1,7 +1,7 @@
 import type { Carnet } from './carnet.ts';
 import type { CarnetEvent } from './events.ts';
 import type { Session } from './sessions.ts';
-import { formatClock } from './status/view.ts';
+import { agentAction, formatClock } from './status/render.ts';
 
 export const RESUME_EVENTS = 20;
 export const RESUME_MAX_CHARACTERS = 2000;
@@ -53,14 +53,14 @@ function count(lines: readonly unknown[], label: string): string | undefined {
 // A resumed conversation already holds its history: one line says what changed hands, and
 // session_resume_info gives the full view when the main agent needs it.
 export function resumeSummary(carnet: Carnet, session: Session): string {
-  const view = carnet.status.view(session);
+  const view = carnet.status.session(session);
   const [next] = view.waiting;
   const waiting = next
-    ? `${view.waiting.length} waiting on you, first ${next.name} (${[next.kind, next.action].filter(Boolean).join(' ')})`
+    ? `${view.waiting.length} waiting on you, first ${next.name} (${[next.kind, agentAction(next)].filter(Boolean).join(' ')})`
     : undefined;
   const [last] = carnet.events.read(session.id, 1, true);
   const parts = [
-    view.table ? `Main: ${view.table.text}` : undefined,
+    view.main ? `Main: ${view.main.text}` : undefined,
     waiting,
     count(view.running, 'running'),
     count(view.blocked, 'blocked'),

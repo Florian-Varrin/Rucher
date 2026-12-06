@@ -16,26 +16,27 @@ The rules of the game for a Claude Code session that drives sub-agents (forks) w
 
 Every agent has a kind. The kind sets what it may do, the shape of its report and its next action.
 
-| Kind        | Role                                  | Writes code | Runs as                     | Next action |
-| ----------- | ------------------------------------- | ----------- | --------------------------- | ----------- |
-| `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject      |
-| `plan`      | plans a task, asks its open questions | no          | fork                        | validate    |
-| `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply       |
-| `review`    | reviews an implement agent or main    | no          | cold, always                | triage      |
+| Kind        | Role                                    | Writes code                  | Runs as                     | Next action           |
+| ----------- | --------------------------------------- | ---------------------------- | --------------------------- | --------------------- |
+| `research`  | answers one question                    | no                           | fork, or cold with `--cold` | inject                |
+| `plan`      | plans a task, asks its open questions   | no                           | fork                        | validate              |
+| `implement` | implements a task in its own worktree   | yes                          | fork with a worktree        | apply                 |
+| `review`    | reviews an implement agent or main      | no                           | cold, fork with `--fork`    | triage                |
+| `free`      | does its task, declares its deliverable | in a worktree given at start | fork                        | from what it declares |
 
 Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork started with `agent_start` (`kind: plan`), never Claude Code's built-in `Plan` subagent or plan mode.
 
-- **Launch:** `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure. The kind's contract reaches the agent from Carnet, never through the prompt: a fork gets it from its start hook and `agent_brief`, a cold agent from its definition. A request in words ("start a research on …") goes through the same skill.
-- **Next:** `/rucher:next [agent] [--text]` shows the summary of the agent's report from `agent_report`, then runs its next action by kind; without a name, it takes the first agent of "Waiting on you". Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
+- **Launch:** `/rucher:start <kind> <task> [--fork|--cold]` launches any kind, custom ones included: `agent_start` resolves the kind and returns the exact `Launch:` line, a fork or the cold agent of the kind's built-in root (`rucher:review` for a `security-review`). The kind's contract reaches the agent from Carnet, never through the prompt: a fork gets it from its start hook and `agent_brief`; a cold agent from its definition, or from `agent_brief` when its kind has a contract of its own. A request in words ("start a research on …") goes through the same skill.
+- **Next:** `/rucher:next [agent] [--text]` shows the summary of the agent's report from `agent_report`, then the gesture it waits for and the options of its kind's `then`, from what it hands in; without a name, it takes the first agent of "Waiting on you". Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
 
 <!-- skill:skip start -->
 
-- **Guard:** a `PreToolUse` hook denies what a kind forbids, where an exact check exists: Edit, Write and NotebookEdit outside the scratchpad (and a research or plan agent's sandbox) or outside an implement agent's worktree (a cold implement with no row: only the scratchpad), and a `git commit`, `push` or `stash` call from any fork (a real call, not text that mentions one), except commit and stash run inside a sandbox. Other shell writes are the contract's job, since no pattern catches them all. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied those tools; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
+- **Guard:** a `PreToolUse` hook denies what a kind forbids, where an exact check exists: Edit, Write and NotebookEdit outside the scratchpad (and a read-only agent's sandbox) or outside a worktree agent's worktree (a cold implement with no row: only the scratchpad), and a `git commit`, `push` or `stash` call from any fork (a real call, not text that mentions one), except commit and stash run inside a sandbox. Other shell writes are the contract's job, since no pattern catches them all. For the main agent, the same hook denies the built-in `Plan` subagent, plan mode while a plan agent waits for its fork, and an `Agent` call that names a registered agent with another kind's subagent type. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied those tools; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
 
 <!-- skill:skip end -->
 
-- **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation. The main writes it a `mission` of a few lines and passes what it starts from as `attachments` to `agent_start`, by reference: documents by path, another agent's plan or "For the main", findings, notes. It never pastes them. The agent reads the whole with `agent_brief`, with the session's reference documents and the workspace notes. A fork sees the conversation.
+- **A cold agent** (this plugin's `rucher:<kind>` agents, one per built-in kind) does not see the conversation. The main writes it a `mission` of a few lines and passes what it starts from as `attachments` to `agent_start`, by reference: documents by path, another agent's plan or "For the main", findings, notes. It never pastes them. The agent reads the whole with `agent_brief`, with the session's reference documents and the workspace notes. A fork sees the conversation.
 
 ## Roles and tools
 
@@ -65,10 +66,11 @@ Update **before and after** each piece of work, never batched at the end of a tu
 An agent works alone, writes its report to a file, updates its status, then waits.
 
 - Pick a short name for the task (what the human will read in the status pane), never a kind word like `plan` or `rv`, since an agent keeps its name when promoted (`INVALID_NAME`), and a one-line task. Call `agent_start` with both and the kind, then launch the agent in a later message, so it exists before it starts.
+- A workflow name in place of the kind starts a [workflow](workflows.md) run at its first step (`from` for another). After each gesture, `agent_report` leads with the run's next step: follow it.
 - Launch it with the agent name as the Agent tool `description`, and a prompt that starts with ``You are agent `<name>`.``, cold agents included. The hooks pair agents with Carnet by that name; start order is only a fallback, corrected at the fork's first guarded call.
 - The prompt states: the agent name, the task, the exact base commit, where to write the report (`<scratchpad>/<name>.md`), and ``Your contract and brief: `agent_brief` with your name.``. The contract says the rest: the report sections, questions and findings through `agent_done` only (Carnet adds them to the report), `agent_done` as the last tool action, then a one-line final message without results (`<name> done, report written`). The report ends with a `## Learnings` section (see [Memory](#memory)). Until the agent has really stopped, the pane shows it as `⏳ running · reporting`.
 - Agents never commit, push or stash. An agent writes its report only to its scratchpad; `agent_done` copies it into the workspace.
-- Only implement agents get a git worktree, and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
+- Only an agent whose kind works in a worktree gets one (implement, or free with `--worktree`), and only when the human allows worktrees. First step, always: `git reset --hard <exact base commit>`, then reinstall dependencies with the lockfile frozen, because worktrees can be created from stale commits.
 - Remove the worktree and its branch once the work is committed in the main repo.
 
 ### Promoting an agent
@@ -80,19 +82,19 @@ It continues as a fork, keeping its context, or cold, as a new launch briefed wi
 1. For implement, when the human allows worktrees, create one at the base commit.
 2. `agent_promote(name, kind, worktree, base_commit)`, with `kind` always given, plus `cold: true` and a `mission` to continue cold: the agent becomes that kind and ⏳ running, and its result says which way it continues.
 3. Fork: `SendMessage` to the fork: the `message` line `agent_promote` returned (its new contract comes from `agent_brief`), and the task. For implement, also the answers, the worktree, the first step (reset, frozen install), and to adjust the plan to the answers before implementing.
-4. Cold: launch `subagent_type: rucher:<kind>` with ``You are agent `<name>`.`` and the report path; the kept report is attached, and the brief gives the worktree.
+4. Cold: launch `subagent_type: rucher:<root>`, the cold agent of the kind's built-in root, with ``You are agent `<name>`.`` and the report path; the kept report is attached, and the brief gives the worktree.
 
 ## When an agent finishes
 
 - The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it (`/rucher:next`); the reports of other agents stay held, also when several finish together.
 - `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>-<id>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
-- The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
+- The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage), free from the deliverable it declares.
 - When the human asks for a report, `agent_report` gives its summary instead of the main agent reading the whole file into context. The human reads a report in full with `rucher report <name>` in a terminal, outside the conversation.
 - Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).
 
 ## Applying a fork
 
-An implement agent's work is applied through `/rucher:next`: `agent_report` gives the steps, from [kinds/implement.md](kinds/implement.md).
+An implement agent's work is applied through `/rucher:next`: `agent_report` gives the steps, from [actions/apply.md](actions/apply.md).
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
 
@@ -132,14 +134,14 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | Status     | Emoji | Who acts | Meaning                                    |
 | ---------- | ----- | -------- | ------------------------------------------ |
 | running    | ⏳    | agent    | working in the background                  |
-| discussing | 💬    | human    | under discussion                           |
+| discussing | 💬    | human    | a finding or question under discussion     |
 | answer     | ❓    | human    | questions waiting                          |
 | review     | 👀    | human    | to inject, to validate, findings to triage |
 | apply      | 📥    | human    | ready to apply                             |
 | test       | 🧪    | human    | applied, to test and commit                |
 | closed     | —     | —        | finished, hidden, kept in the journal      |
 
-The kind is shown as a tag before each agent's name: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
+The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
 "Waiting on you" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
 
@@ -162,7 +164,7 @@ The kind is shown as a tag before each agent's name: `[rs]` research, `[pl]` pla
 ## Where the rules live
 
 - **System prompt:** a session started with `rucher` gets the core rules below appended to its system prompt. Forks inherit it, and a fork paired with its agent gets its kind's contract from the `SubagentStart` hook, which reaches the fork without entering the main's context; named sub-agents (`Explore`, `general-purpose`, your own agents) get the sub-agent rules from that hook instead.
-- **Skills:** the workflow above, without its reference tables, is the plugin's `rucher` skill. Each kind's next-action steps and contract are generated from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
+- **Skills:** the workflow above, without its reference tables, is the plugin's `rucher` skill. The next-action steps are generated from [actions/](actions/) and each kind's contract from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
 - **Server instructions:** the Carnet MCP server tells every session which tool to use when; no workflow rules there. A session started without `rucher` gets the core rules from the `SessionStart` hook instead.
 
 `~/.config/rucher/prompt.md` replaces the core rules, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.

@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
+    "@rucher/protocol": "workspace:*",
     "yaml": "catalog:",
     "zod": "catalog:"
   },

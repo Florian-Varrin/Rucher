@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 const HEADING = /^##\s+(.+?)\s*$/;
 const FENCE = /^\s*(```|~~~)/;
@@ -72,6 +73,51 @@ export function appendToReport(path: string | null, markdown: string): void {
 }
 
 // A promoted agent's next report replaces this one, and a review still needs the plan.
-export function keptReportPath(report: string, kind: 'research' | 'plan'): string {
-  return report.replace(/(\.md)?$/, kind === 'plan' ? '.plan.md' : '.research.md');
+export function keptReportPath(report: string, kind: string): string {
+  return report.replace(/(\.md)?$/, `.${kind}.md`);
+}
+
+/** The reports a promoted agent kept beside its own, by the kind it had then. */
+export function keptReports(report: string): { kind: string; path: string }[] {
+  const stem = basename(report).replace(/\.md$/, '');
+  const folder = dirname(report);
+  let files: string[];
+  try {
+    files = readdirSync(folder);
+  } catch {
+    return [];
+  }
+  return files.flatMap((file) => {
+    const kind = file.startsWith(`${stem}.`)
+      ? /^([a-z0-9][a-z0-9-]*)\.md$/.exec(file.slice(stem.length + 1))?.[1]
+      : undefined;
+    return kind ? [{ kind, path: join(folder, file) }] : [];
+  });
+}
+
+// A plan's steps: its ### headings, else its numbered lines.
+export function planSteps(plan: string | undefined): string[] {
+  if (!plan) return [];
+  const headings = plan.split('\n').filter((line) => /^###\s/.test(line));
+  const steps =
+    headings.length > 0 ? headings : plan.split('\n').filter((line) => /^\d+\.\s/.test(line));
+  return steps.map((line) => line.replace(/^###\s+/, '').trim());
+}
+
+export function firstLines(text: string | undefined, max: number): string[] {
+  if (!text) return [];
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  return lines.length > max ? [...lines.slice(0, max), '…'] : lines;
+}
+
+const FILE_PATH = /`((?:[\w.@-]+\/)*[\w.@-]+\.(?:ts|tsx|js|mjs|json|md|yml|yaml|sh|sql))`/g;
+
+// The main validates and applies from steps and files; the full plan stays with the agent that
+// wrote it, or reaches a cold implementer through its brief.
+export function planOutline(plan: string): string {
+  const steps = planSteps(plan);
+  const files = [...new Set([...plan.matchAll(FILE_PATH)].map((match) => match[1]))];
+  const lines = steps.length > 0 ? steps : firstLines(plan, 15);
+  if (files.length > 0) lines.push(`Files: ${files.join(', ')}`);
+  return lines.join('\n');
 }

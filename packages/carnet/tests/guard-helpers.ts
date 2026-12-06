@@ -1,10 +1,9 @@
-import type { AgentKind } from '../src/agents.ts';
-import { checkToolCall, denyReason, KIND_ACCESS } from '../src/guard.ts';
+import { builtInAccess, checkToolCall, denyReason } from '../src/guard.ts';
 import type { HostToolPayload } from '../src/hosts/host.ts';
 import { type Carnet, mainLaunchVerdict } from '../src/index.ts';
 
 export interface GuardInput {
-  kind: AgentKind;
+  kind: string;
   toolName: string;
   filePath?: string | undefined;
   command?: string | undefined;
@@ -19,7 +18,7 @@ export function guardToolCall(input: GuardInput): string | undefined {
   const { kind, toolName, filePath, command, cwd, ...rest } = input;
   const call = { tool: toolName, filePath, command, cwd };
   return denyReason(
-    checkToolCall(KIND_ACCESS[kind], call, { label: `the ${kind} contract`, ...rest }),
+    checkToolCall(builtInAccess(kind)!, call, { label: `the ${kind} contract`, ...rest }),
   );
 }
 

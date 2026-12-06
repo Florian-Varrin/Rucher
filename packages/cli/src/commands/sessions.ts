@@ -1,14 +1,11 @@
-import { rmSync } from 'node:fs';
 import {
   type Carnet,
   formatClock,
   type Workspace,
   workspaceExists,
   workspaceLabel,
-  hostById,
   loadWorkspace,
   type MoveOptions,
-  moveSession,
   repoPathFor,
   type Session,
   shortId,
@@ -117,7 +114,7 @@ export function sessionsMove(
 ): void {
   const session = findSession(carnet, reference);
   const target = workspaced(workspaceReference, io).name;
-  const result = moveSession(carnet, session.id, target, options);
+  const result = carnet.sessions.move(session.id, target, options);
   const into = result.into ? ` into ${label(result.into)}` : '';
   const lines = [
     `${options.dryRun ? 'would move' : 'moved'} ${label(session)} from ${workspaceLabel(carnet.workspace)} to ${target}${into}`,
@@ -156,14 +153,10 @@ export function sessionsDemote(carnet: Carnet, reference: string, io: Io): void 
   io.stdout(`${label(session)} is now temp, cleaned by rucher sessions clean once idle\n`);
 }
 
-function purgeTranscripts(carnet: Carnet, session: Session, io: Io): void {
-  carnet.search.forgetTranscript(session.id);
-  const files = hostById(session.host).launch?.transcriptFiles(session, io.env) ?? [];
-  for (const file of files) {
-    rmSync(file, { recursive: true, force: true });
-    io.stdout(`  deleted ${file}\n`);
-  }
-  if (files.length === 0) io.stdout('  no transcript found\n');
+function droppedLines(dropped: { transcripts: string[] }, purge: boolean | undefined): string {
+  if (!purge) return '';
+  if (dropped.transcripts.length === 0) return '  no transcript found\n';
+  return dropped.transcripts.map((file) => `  deleted ${file}\n`).join('');
 }
 
 export interface DropOptions {
@@ -183,9 +176,8 @@ export function sessionsDrop(
       'drop it with --purge once it has ended',
     );
   }
-  carnet.sessions.drop(session.id);
-  io.stdout(`archived ${label(session)}\n`);
-  if (options.purge) purgeTranscripts(carnet, session, io);
+  const dropped = carnet.sessions.drop(session.id, { purge: options.purge });
+  io.stdout(`archived ${label(session)}\n${droppedLines(dropped, options.purge)}`);
 }
 
 const UNIT_MILLISECONDS: Readonly<Record<string, number>> = {
@@ -237,8 +229,7 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
       );
       continue;
     }
-    carnet.sessions.drop(session.id);
-    io.stdout(`archived ${label(session)}\n`);
-    if (options.purge) purgeTranscripts(carnet, session, io);
+    const dropped = carnet.sessions.drop(session.id, { purge: options.purge });
+    io.stdout(`archived ${label(session)}\n${droppedLines(dropped, options.purge)}`);
   }
 }

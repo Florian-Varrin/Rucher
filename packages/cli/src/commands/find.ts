@@ -35,11 +35,11 @@ interface Recap {
 
 // Read when shown, so a resumed session never shows a stale summary.
 function recap(carnet: Carnet, session: Session): Recap {
-  const view = carnet.status.view(session);
+  const view = carnet.status.session(session);
   const events = carnet.events.read(session.id, EVENTS_SHOWN, true);
   return {
-    main: renderMainLine(view.table, view.turn),
-    waiting: view.waiting.slice(0, WAITING_SHOWN).map((line) => renderAgentLine(line)),
+    main: renderMainLine(view.main, view.turn),
+    waiting: view.waiting.slice(0, WAITING_SHOWN).map((agent) => renderAgentLine(agent)),
     waitingCount: view.waiting.length,
     events: events.map((event) =>
       [formatClock(new Date(event.at)), event.type, event.agent ?? '', event.note ?? '']

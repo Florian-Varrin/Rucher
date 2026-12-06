@@ -4,7 +4,7 @@ description: 'Next action of a finished Rucher agent (first waiting when none is
 argument-hint: '[agent] [--text]'
 ---
 
-<!-- Generated from docs/kinds/*.md by pnpm run build. Do not edit. -->
+<!-- Generated from docs/actions/*.md by pnpm run build. Do not edit. -->
 
 # Next action of an agent
 

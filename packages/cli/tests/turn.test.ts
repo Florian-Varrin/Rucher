@@ -118,6 +118,16 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   const cold = decision(send(preToolUse, { ...edit, agent_id: 'c1', agent_type: 'rucher:review' }));
   expect(cold?.permissionDecision).toBe('deny');
   expect(cold?.permissionDecisionReason).toContain('the review contract is read-only');
+  const served = makeIo({ env: { ...env, RUCHER_AGENT_ID: '1' } });
+  const coldEdit = {
+    session_id: SESSION,
+    cwd: root,
+    ...edit,
+    agent_id: 'c1',
+    agent_type: 'rucher:review',
+  };
+  expect(preToolUse(JSON.stringify(coldEdit), served)).toBe(0);
+  expect(decision(served)?.permissionDecision).toBe('deny');
   const coldBash = (command: string) =>
     decision(
       send(preToolUse, {
@@ -330,7 +340,7 @@ test("the main agent's launches are guarded: built-in Plan, plan mode, wrong sub
     }),
   );
   expect(plan?.permissionDecision).toBe('deny');
-  expect(plan?.permissionDecisionReason).toContain('/rucher:start:plan');
+  expect(plan?.permissionDecisionReason).toContain('/rucher:start plan');
   const carnet = openCarnet({ cwd: root, env });
   carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
   carnet.close();

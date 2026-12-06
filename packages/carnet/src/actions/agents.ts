@@ -1,0 +1,299 @@
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { type Agent, agentAccess } from '../agents.ts';
+import type { Deliverable, RecommendedThen } from '../agent-json.ts';
+import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { DISCUSS, type Discussion } from '../discussions.ts';
+import { CarnetError } from '../errors.ts';
+import { applicableThen, checkProduced, routesOf, statusAfterAnswers } from '../end-steps.ts';
+import { type FindingInput, renderFindings } from '../findings.ts';
+import { thenContext } from '../next-steps.ts';
+import { type AnswerInput, type QuestionInput, renderQuestions } from '../questions.ts';
+import { reportPath, reportsDirectory } from '../paths.ts';
+import { appendToReport, hasSection, readReport } from '../report.ts';
+import { type AgentStatus, OPEN_AGENT_STATUSES } from '../status/model.ts';
+import { tableIsAbout } from '../table.ts';
+import { runStepOf } from '../workflow-steps.ts';
+import { syncDiscussionStatus } from './discussions.ts';
+
+export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
+
+export function requireOpenAgent(carnet: Carnet, session: string, name: string): Agent {
+  const agent = carnet.agents.get(session, name);
+  if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+  return agent;
+}
+
+export interface FinishWithInput {
+  reportPath: string;
+  hasQuestions?: boolean | undefined;
+  questions?: readonly QuestionInput[] | undefined;
+  findings?: readonly FindingInput[] | undefined;
+  produced?: readonly Deliverable[] | undefined;
+  recommendedThen?: RecommendedThen | undefined;
+}
+
+export interface FinishResult {
+  agent: Agent;
+  // Why the recommended next step was not kept, when it was not.
+  ignored?: string | undefined;
+}
+
+// The fork writes in its scratchpad; the run directory keeps the copy.
+function keepReport(carnet: Carnet, agent: Agent, reportFile: string): string {
+  if (!carnet.workspace) return reportFile;
+  const destination = reportPath(carnet.workspace, agent.name, agent.id);
+  if (resolve(reportFile) === destination || !existsSync(reportFile)) return reportFile;
+  mkdirSync(reportsDirectory(carnet.workspace), { recursive: true });
+  copyFileSync(reportFile, destination);
+  return destination;
+}
+
+// Structured questions and findings are the only copy the fork writes; the report gets them from here.
+export function finishWith(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: FinishWithInput,
+): FinishResult {
+  const agent = requireOpenAgent(carnet, session, name);
+  const kept = keepReport(carnet, agent, input.reportPath);
+  // A new hand-in replaces the items under discussion.
+  carnet.discussions.settle(agent.id, null, null);
+  const produced = checkProduced(agent, input.produced, {
+    questions: (input.questions?.length ?? 0) > 0,
+    findings: (input.findings?.length ?? 0) > 0,
+  });
+  const handedIn = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
+  const report = readReport(kept);
+  const appendable = (section: string) => report !== undefined && !hasSection(report, [section]);
+  const sections: string[] = [];
+  if (input.questions?.length) {
+    const open = carnet.questions
+      .add(session, name, input.questions)
+      .filter((question) => question.answer === null);
+    if (appendable('questions')) sections.push(renderQuestions(open));
+  }
+  if (input.findings?.length) {
+    const routes = routesOf(handedIn, carnet.kinds());
+    const findings = carnet.findings.replace(session, name, input.findings, routes);
+    if (appendable('findings')) sections.push(renderFindings(findings));
+  }
+  let ignored: string | undefined;
+  let recommendedThen = input.recommendedThen;
+  if (recommendedThen) {
+    const applicable = applicableThen(handedIn, thenContext(carnet, session, handedIn));
+    if (!applicable.includes(recommendedThen.then)) {
+      ignored = `recommended ${recommendedThen.then} ignored: not a next step of ${name} (${applicable.join(', ') || 'none'})`;
+      recommendedThen = undefined;
+    }
+  }
+  const openQuestions = carnet.questions.list(session, name, true).length;
+  const finished = carnet.agents.finish(session, name, {
+    reportPath: kept,
+    hasQuestions: openQuestions > 0 || input.hasQuestions === true,
+    produced,
+    recommendedThen,
+  });
+  for (const section of sections) appendToReport(kept, section);
+  return { agent: finished, ignored };
+}
+
+// An answer that puts the question off rather than answering it.
+const LATER = 'later';
+
+export interface AnswerResult {
+  agent: Agent;
+  answered: number;
+  later: number;
+  open: number;
+  total: number;
+  // Opened by this call.
+  discussing: Discussion[];
+  // Set once every question is answered: the agent moved there.
+  status: 'apply' | 'review' | null;
+}
+
+const keywordOf = (item: AnswerInput) => item.answer.trim().toLowerCase();
+
+export function answer(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  answers: readonly AnswerInput[],
+): AnswerResult {
+  const agent = requireOpenAgent(carnet, session, name);
+  // Later leaves a question open: the next /rucher:next asks it again. Discuss leaves it open too,
+  // under discussion until an answer or later settles it.
+  const later = answers.filter((item) => keywordOf(item) === LATER);
+  const discussed = answers.filter((item) => keywordOf(item) === DISCUSS);
+  const given = answers.filter((item) => !later.includes(item) && !discussed.includes(item));
+  const asked = carnet.questions.list(session, name);
+  const unknown = [...later, ...discussed].filter(
+    (item) => !asked.some((question) => question.n === item.n),
+  );
+  if (unknown.length) {
+    throw new CarnetError(
+      'QUESTION_NOT_FOUND',
+      `No question ${unknown.map((item) => item.n).join(', ')} for ${name}; agent_questions lists them`,
+    );
+  }
+  const questions = given.length ? carnet.questions.answer(session, name, given) : asked;
+  const answered = discussed.filter(
+    (item) => questions.find((question) => question.n === item.n)?.answer !== null,
+  );
+  if (answered.length) {
+    throw new CarnetError(
+      'QUESTION_ANSWERED',
+      `Question ${answered.map((item) => item.n).join(', ')} of ${name} is already answered: nothing to discuss`,
+    );
+  }
+  carnet.discussions.settle(
+    agent.id,
+    'question',
+    [...given, ...later].map((item) => ({ n: item.n, outcome: item.answer.trim() })),
+  );
+  if (discussed.length) {
+    carnet.discussions.open(
+      agent.id,
+      'question',
+      discussed.map((item) => item.n),
+    );
+  }
+  const open = questions.filter((question) => question.answer === null).length;
+  let status: AnswerResult['status'] = null;
+  let current = agent;
+  if (!open) {
+    status = statusAfterAnswers(agent);
+    carnet.events.log(session, { type: 'answered', agent: name });
+    current = carnet.agents.update(session, name, { status, note: null });
+  }
+  current = syncDiscussionStatus(carnet, agent.id) ?? current;
+  const discussing = carnet.discussions
+    .openOf(agent.id)
+    .filter(
+      (discussion) =>
+        discussion.item === 'question' && discussed.some((item) => item.n === discussion.n),
+    );
+  const lines = [...given]
+    .sort((first, second) => first.n - second.n)
+    .map((item) => `${item.n}. ${item.answer.trim()}`);
+  if (lines.length) {
+    const today = carnet.now().toISOString().slice(0, 10);
+    appendToReport(agent.reportPath, `## Answers (${today})\n\n${lines.join('\n')}`);
+  }
+  return {
+    agent: current,
+    answered: given.length,
+    later: later.length,
+    open,
+    total: questions.length,
+    discussing,
+    status,
+  };
+}
+
+export const AGENT_STEPS = [
+  'answered',
+  'applying',
+  'applied',
+  'tested',
+  'committed',
+  'dropped',
+] as const;
+export type AgentStep = (typeof AGENT_STEPS)[number];
+
+export interface StepAgentInput {
+  name: string;
+  step: AgentStep;
+  commit?: string | undefined;
+  note?: string | undefined;
+  next?: OpenAgentStatus | undefined;
+}
+
+export interface StepResult {
+  agent: Agent | ClosedAgent;
+  step: AgentStep;
+  status: AgentStatus;
+  sandboxRemoved: boolean;
+  commit?: string | undefined;
+  // Applying: reviews of the agent still open.
+  untriaged: string[];
+}
+
+const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
+  applied: 'test',
+  tested: 'test',
+};
+
+function clearTableOf(carnet: Carnet, session: string, name: string): void {
+  if (tableIsAbout(carnet.table.get(session), name)) carnet.table.clear(session);
+}
+
+export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
+  const { name, commit, note } = input;
+  const agent = requireOpenAgent(carnet, session, name);
+  const result = (current: Agent | ClosedAgent, extra: Partial<StepResult> = {}): StepResult => ({
+    agent: current,
+    step: input.step,
+    status: current.status,
+    sandboxRemoved: 'sandboxRemoved' in current ? current.sandboxRemoved : false,
+    untriaged: [],
+    ...extra,
+  });
+  switch (input.step) {
+    case 'applying': {
+      if (agentAccess(agent) !== 'worktree') {
+        throw new CarnetError(
+          'INVALID_KIND',
+          `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
+        );
+      }
+      carnet.table.set(session, { text: `${name} applying` });
+      const updated = carnet.agents.update(session, name, {
+        status: agent.status,
+        note: note ?? null,
+        blockedOn: null,
+      });
+      const untriaged = carnet.agents
+        .list(session)
+        .filter((other) => other.target === name)
+        .map((review) => review.name);
+      return result(updated, { untriaged });
+    }
+    case 'committed': {
+      if (!commit) throw new CarnetError('COMMIT_REQUIRED', 'The committed step needs the commit');
+      carnet.events.log(session, { type: 'committed', agent: name, commit, note });
+      const closed = carnet.agents.drop(session, name, `committed ${commit}`);
+      clearTableOf(carnet, session, name);
+      return result(closed, { commit });
+    }
+    case 'dropped': {
+      const closed = carnet.agents.drop(session, name, note);
+      clearTableOf(carnet, session, name);
+      return result(closed);
+    }
+    default: {
+      const next =
+        input.next ??
+        (input.step === 'answered'
+          ? statusAfterAnswers(agent)
+          : (DEFAULT_NEXT[input.step] as OpenAgentStatus));
+      carnet.events.log(session, { type: input.step, agent: name, note });
+      // A step means the human is handling the agent, so it no longer waits on another one.
+      const updated = carnet.agents.update(session, name, {
+        status: next,
+        note: note ?? null,
+        blockedOn: null,
+      });
+      // A loop's reviewer resumed: the round goes on from its side.
+      const runStep = runStepOf(carnet, agent);
+      if (runStep?.current && runStep.run.status === 'looping' && next === 'running') {
+        carnet.runs.setStatus(runStep.run.id, 'running');
+      }
+      // Once applied, the agent waits on the human under test, so the Main line lets it show there.
+      if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);
+      return result(updated);
+    }
+  }
+}
