@@ -14,7 +14,7 @@ How the parts fit together today. Commands, files and statuses are described in 
 
 ## Three writers into Carnet
 
-1. **The MCP server** (`packages/carnet/src/mcp/`, started by `rucher mcp` (`rucher serve` stays an alias), registered by the plugin as server `carnet`): the tools the main agent and its forks call. The server finds its session by the parent `claude` process recorded by the SessionStart hook, then by the host's session env variable, else `NO_SESSION`; it never caches the answer.
+1. **The MCP server** (`packages/carnet/src/mcp/`, started by `rucher mcp` (`rucher serve` stays an alias), registered by the plugin as server `carnet`): the tools the main agent and its forks call. The server finds its session from the agent `RUCHER_AGENT_ID` binds it to, else by the parent `claude` process recorded by the SessionStart hook, then by the host's session env variable, else `NO_SESSION`; it never caches the answer.
 2. **Hooks** (`plugin/hooks/hooks.json` → `rucher hook <event>` → `packages/carnet/src/hook/`): session start and end, prompt submit, Stop/StopFailure, Pre/PostToolUse, SubagentStart/Stop. They record sessions, the main turn, fork pairing and run the guard. A hook never blocks a Claude Code session on its own error.
 3. **The CLI** (`rucher ws`, `sessions`, `notes`, `new`/`resume`/`fork`): workspace and session management, launches.
 
