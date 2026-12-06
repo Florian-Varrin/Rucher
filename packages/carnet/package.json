@@ -1,6 +1,6 @@
 {
   "name": "@rucher/carnet",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Shared state for Rucher: sessions, agents, status and journal in SQLite",
   "keywords": [
     "agents",
