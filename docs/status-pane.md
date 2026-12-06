@@ -51,6 +51,8 @@ Each agent line shows its kind as a tag, the `abbr` of the kind it runs (`[rs]` 
 
 On a narrow terminal only the workspace is cut on the clock line, never the clock or the name; a note line keeps its `similar to #N` warning and cuts its text.
 
+The pane, the Claude Code line below, `agent_list` and the `/rucher:next` queue all read one status view from Carnet, so they always agree on the order and the counts.
+
 ## The Main line
 
 The Main line comes from two sources:

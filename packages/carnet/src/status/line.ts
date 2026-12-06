@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Carnet } from '../carnet.ts';
 import { rucherPaths } from '../paths.ts';
 import { EMOJI, kindTag } from './model.ts';
-import type { StatusLine, StatusView } from './view.ts';
+import { agentAction, statusEmoji } from './render.ts';
+import type { AgentView, SessionView } from './view.ts';
 
 export const STATUS_LINE_LABEL = 'rucher';
 
@@ -13,22 +14,26 @@ const TURN_LABELS = {
   failed: '⚠ turn failed',
 } as const;
 
-function counts(lines: readonly StatusLine[]): string {
+function counts(agents: readonly AgentView[]): string {
   const byEmoji = new Map<string, number>();
-  for (const line of lines) byEmoji.set(line.emoji, (byEmoji.get(line.emoji) ?? 0) + 1);
+  for (const agent of agents) {
+    const emoji = statusEmoji(agent.status);
+    byEmoji.set(emoji, (byEmoji.get(emoji) ?? 0) + 1);
+  }
   return [...byEmoji].map(([emoji, count]) => `${emoji}${count}`).join(' ');
 }
 
 // One line for Claude Code: what the main agent does, the next thing waiting on the human, then counts.
 // Bare, since Claude Code already names the plugin before a mod's line.
-export function renderStatusLine(view: StatusView, lag: string | null = null): string {
+export function renderStatusLine(view: SessionView, lag: string | null = null): string {
   if (lag) return lag;
   const parts: string[] = [];
   if (view.turn) parts.push(TURN_LABELS[view.turn]);
   const [next] = view.waiting;
   if (next) {
-    const action = next.action ? ` ${next.action}` : '';
-    parts.push(`next: ${next.emoji} ${kindTag(next.tag.abbr)} ${next.name}${action}`);
+    const text = agentAction(next);
+    const action = text ? ` ${text}` : '';
+    parts.push(`next: ${statusEmoji(next.status)} ${kindTag(next.abbr)} ${next.name}${action}`);
     parts.push(counts(view.waiting));
   }
   if (view.running.length > 0) parts.push(`${EMOJI.running}${view.running.length}`);
@@ -62,7 +67,7 @@ export function writeStatusLine(
     rmSync(path, { force: true });
     return;
   }
-  const line = renderStatusLine(carnet.status.view(session), options.lag ?? null);
+  const line = renderStatusLine(carnet.status.session(session), options.lag ?? null);
   mkdirSync(join(path, '..'), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, line ? `${line}\n` : '');

@@ -36,12 +36,12 @@ test('waiting order is questions, then by next action, unless reordered', () => 
   carnet.agents.finish(SESSION, 'ask', { reportPath: 'b.md', hasQuestions: true });
 
   const session = carnet.sessions.require(SESSION);
-  const view = carnet.status.view(session);
+  const view = carnet.status.session(session);
   expect(view.waiting.map((line) => line.name)).toEqual(['ask', 'first-check', 'apply-me']);
   expect(view.running.map((line) => line.name)).toEqual(['runner']);
 
   carnet.agents.reorderQueue(SESSION, ['apply-me', 'ask']);
-  expect(carnet.status.view(session).waiting.map((line) => line.name)).toEqual([
+  expect(carnet.status.session(session).waiting.map((line) => line.name)).toEqual([
     'apply-me',
     'ask',
     'first-check',
@@ -74,7 +74,10 @@ test('renderStatus matches the spec format', () => {
   carnet.table.set(SESSION, { text: 'Step 11 Preview/Run — applying' });
   carnet.turn.start(SESSION);
 
-  const view = { ...carnet.status.view(carnet.sessions.require(SESSION)), time: '16:41' };
+  const view = {
+    ...carnet.status.view({ session: SESSION }),
+    at: new Date(2026, 0, 1, 16, 41).toISOString(),
+  };
   expect(renderStatus(view)).toBe(
     [
       '16:41',
@@ -96,13 +99,13 @@ test('renderStatus matches the spec format', () => {
 
 test('renderStatus without table and with empty sections', () => {
   const { carnet } = withSession();
-  const view = { ...carnet.status.view(carnet.sessions.require(SESSION)), time: '09:00' };
+  const view = carnet.status.view({ session: SESSION });
   expect(renderStatus(view)).toContain('Waiting on you\n  nothing\n\nRunning\n  nothing\n');
   expect(renderStatus(view)).toContain('Main\n  idle\n\nWaiting on you');
 });
 
 function mainLine(carnet: ReturnType<typeof withSession>['carnet']): string | undefined {
-  const text = renderStatus(carnet.status.view(carnet.sessions.require(SESSION)));
+  const text = renderStatus(carnet.status.view({ session: SESSION }));
   const lines = text.split('\n');
   const index = lines.indexOf('Main');
   return index < 0 ? undefined : lines[index + 1];
@@ -142,7 +145,7 @@ test('an agent named on the Main line leaves Waiting on you until the line moves
     carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
   }
   const waiting = () =>
-    carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
+    carnet.status.session(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
   expect(waiting()).toEqual(['cart', 'cart-badge']);
   stepAgent(carnet, SESSION, { name: 'cart', step: 'applying' });
   expect(waiting()).toEqual(['cart-badge']);
@@ -157,7 +160,7 @@ test('an applied agent clears the Main line and waits first, under test', () => 
     carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
   }
   const waiting = () =>
-    carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
+    carnet.status.session(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
   stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applying' });
   stepAgent(carnet, SESSION, { name: 'cart-badge', step: 'applied' });
   expect(carnet.table.get(SESSION)).toBeUndefined();
@@ -187,18 +190,18 @@ test('a custom kind shows its own tag, and the legend lists only the kinds on sc
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'cache', { reportPath: 'r.md', hasQuestions: true });
 
-  const view = carnet.status.view(carnet.sessions.require(SESSION));
+  const view = carnet.status.view({ session: SESSION });
   const text = renderStatus(view);
   expect(text).toContain('  1. ❓ [dp] cache');
   expect(text).toContain('  ⏳ [pl] auth');
   expect(text.split('\n').at(-2)).toBe('[dp] deep-plan · [pl] plan');
-  expect(renderStatusLine(view)).toContain('next: ❓ [dp] cache');
+  expect(renderStatusLine(view.sessions[0]!)).toContain('next: ❓ [dp] cache');
   expect(KIND_TAG_PATTERN.test('[dp]')).toBe(true);
   expect(KIND_TAG_PATTERN.test('[Dp]')).toBe(false);
 });
 
 test('no kind legend when no agent is on screen', () => {
   const { carnet } = withSession();
-  const lines = renderStatus(carnet.status.view(carnet.sessions.require(SESSION))).split('\n');
+  const lines = renderStatus(carnet.status.view({ session: SESSION })).split('\n');
   expect(lines.at(-2)).toBe('');
 });

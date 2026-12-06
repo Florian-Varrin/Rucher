@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { renderSections } from '../src/index.ts';
+import { agentAction, renderSections } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function fixture() {
@@ -32,7 +32,7 @@ function fixture() {
 
 test('each line shows the kind and, while it waits, the next action with its detail', () => {
   const { carnet, session } = fixture();
-  expect(renderSections(carnet.status.view(session))).toBe(
+  expect(renderSections(carnet.status.session(session))).toBe(
     [
       'Main',
       '  idle',
@@ -55,16 +55,21 @@ test('the detail counts only what is still open', () => {
   const { carnet, session } = fixture();
   carnet.questions.answer(SESSION, 'cache', [{ n: 1, answer: 'Redis' }]);
   carnet.findings.decide(SESSION, 'webhook-qa', [{ n: 1, decision: 'fixed' }]);
-  const actions = carnet.status.view(session).waiting.map((line) => line.action);
-  expect(actions).toContain('validate · 1 question');
-  expect(actions).toContain('triage · 1 finding → main');
+  const waiting = carnet.status.session(session).waiting;
+  const byName = (name: string) => waiting.find((agent) => agent.name === name);
+  expect(byName('cache')?.detail).toEqual({ questions: 1 });
+  expect(byName('webhook-qa')?.detail).toEqual({
+    findings: { pending: 1, blocking: 0, deferred: 0 },
+  });
+  expect(waiting.map(agentAction)).toContain('validate · 1 question');
+  expect(waiting.map(agentAction)).toContain('triage · 1 finding → main');
 });
 
 test('applied agents on test come first, then questions and handovers, and a pin wins', () => {
   const { carnet, session } = fixture();
   carnet.agents.update(SESSION, 'webhook', { status: 'test' });
   carnet.agents.update(SESSION, 'billing', { status: 'test' });
-  const names = () => carnet.status.view(session).waiting.map((line) => line.name);
+  const names = () => carnet.status.session(session).waiting.map((line) => line.name);
   expect(names()).toEqual(['webhook', 'billing', 'cache', 'login', 'webhook-qa', 'auth']);
   carnet.agents.reorderQueue(SESSION, ['auth']);
   expect(names()[0]).toBe('auth');
@@ -72,12 +77,13 @@ test('applied agents on test come first, then questions and handovers, and a pin
 
 test('the kind filter keeps only agents of that kind', () => {
   const { carnet, session } = fixture();
-  const view = carnet.status.view(session, { kind: 'plan' });
+  const view = carnet.status.session(session, 'plan');
   expect(view.waiting.map((line) => line.name)).toEqual(['cache', 'login']);
   expect(view.running).toEqual([]);
-  expect(
-    carnet.status.view(session, { kind: 'implement' }).running.map((line) => line.name),
-  ).toEqual(['billing', 'sso']);
+  expect(carnet.status.session(session, 'implement').running.map((line) => line.name)).toEqual([
+    'billing',
+    'sso',
+  ]);
 });
 
 test('the journal filters events by the kind of their agent', () => {

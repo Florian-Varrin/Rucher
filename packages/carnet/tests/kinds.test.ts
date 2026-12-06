@@ -1088,7 +1088,7 @@ test('an override that opens a finding puts a triaged review back on Waiting on 
         .some((event) => event.type === 'reopened' && event.agent === name && event.note === null),
     ).toBe(true);
     expect(
-      carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name),
+      carnet.status.session(carnet.sessions.require(SESSION)).waiting.map((line) => line.name),
     ).toContain(name);
   }
 });

@@ -121,7 +121,7 @@ import {
   upsertFromHook,
 } from './sessions.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
-import { buildStatusView, type StatusViewOptions } from './status/view.ts';
+import { agentView, sessionView, statusView, type StatusViewOptions } from './status/view.ts';
 import {
   byHostAgentId,
   confirmSubagent,
@@ -494,11 +494,12 @@ export class Carnet {
   };
 
   readonly status = {
-    view: (session: Session, options?: StatusViewOptions) =>
-      buildStatusView(this.ctx, session, options),
-    render: (session: Session, options?: RenderOptions & StatusViewOptions) =>
-      renderStatus(buildStatusView(this.ctx, session, options), options),
-    sections: (session: Session) => renderSections(buildStatusView(this.ctx, session)),
+    view: (options: StatusViewOptions) => statusView(this.ctx, options),
+    session: (session: Session, kind?: string) => sessionView(this.ctx, session, kind),
+    agent: (agent: Agent) => agentView(this.ctx, agent),
+    render: (session: Session, options?: RenderOptions) =>
+      renderStatus(statusView(this.ctx, { session: session.id }), options),
+    sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
   };
 
   close(): void {

@@ -382,12 +382,16 @@ export {
 } from './status/model.ts';
 export { NOTE_MAX, sanitizeNote } from './status/note.ts';
 export {
+  agentAction,
+  formatClock,
   MAIN_FAILED_SUFFIX,
   MAIN_HEADER,
   MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
+  renderAgentListLine,
+  renderReportHeader,
   renderSections,
   renderStatus,
   renderMainLine,
@@ -401,6 +405,7 @@ export {
   renderNotesSummary,
   SIMILAR_PREFIX,
   type RenderOptions,
+  statusEmoji,
 } from './status/render.ts';
 export {
   labelStatusLine,
@@ -411,11 +416,15 @@ export {
   writeStatusLine,
 } from './status/line.ts';
 export {
-  buildStatusView,
-  formatClock,
-  type StatusLine,
+  type AgentDetail,
+  type AgentView,
+  agentView,
+  type FindingCounts,
+  type SessionView,
+  sessionView,
   type StatusView,
   type StatusViewOptions,
+  statusView,
 } from './status/view.ts';
 export type { SetTableInput, TableItem } from './table.ts';
 export { type Turn, type TurnOptions, TURNS } from './turn.ts';

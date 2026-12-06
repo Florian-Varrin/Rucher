@@ -12,8 +12,9 @@ import {
   type NotesMode,
   SIMILAR_PREFIX,
   renderSections,
+  formatClock,
   type Session,
-  type StatusView,
+  type SessionView,
 } from '@rucher/carnet';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
@@ -73,7 +74,9 @@ export function colorizeStatus(text: string, io: Io): string {
   return [paint(io).dim(time), ...rest.map((line) => colorizeLine(line, io))].join('\n');
 }
 
-function sessionName(session: Session): string {
+type Named = Pick<Session, 'id' | 'name'>;
+
+function sessionName(session: Named): string {
   return session.name ?? session.id.slice(0, 8);
 }
 
@@ -84,18 +87,12 @@ function sessionLabel(carnet: Carnet, session: Session, columns: number): string
   return room > 1 ? `${name} · ${truncate(workspaceLabel(carnet.workspace), room)}` : name;
 }
 
-function sessionHeader(session: Session, io: Io): string {
+function sessionHeader(session: Named, io: Io): string {
   return paint(io).cyan(truncate(sessionName(session), io.columns));
 }
 
-function sessionLines(
-  session: Session,
-  view: StatusView,
-  io: Io,
-  notes: NotesMode = 'full',
-): string[] {
-  if (session.status === 'archived')
-    return [paint(io).dim('  archived, see rucher sessions --all')];
+function sessionLines(view: SessionView, io: Io, notes: NotesMode = 'full'): string[] {
+  if (view.status === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
   return renderSections(view, { notes })
     .split('\n')
     .map((line) => colorizeLine(line, io));
@@ -115,14 +112,8 @@ function noteDetailLines(carnet: Carnet, id: number): string[] {
   return lines;
 }
 
-function interactiveLines(
-  carnet: Carnet,
-  session: Session,
-  view: StatusView,
-  io: Io,
-  state: WatchState,
-): string[] {
-  if (!state.notesOpen || session.status === 'archived') return sessionLines(session, view, io);
+function interactiveLines(carnet: Carnet, view: SessionView, io: Io, state: WatchState): string[] {
+  if (!state.notesOpen || view.status === 'archived') return sessionLines(view, io);
   const colors = paint(io);
   const raw = renderSections(view, { notes: 'expanded' }).split('\n');
   const header = raw.indexOf(NOTES_HEADER);
@@ -140,7 +131,7 @@ function interactiveLines(
   });
 }
 
-function footerLine(view: StatusView, io: Io, state: WatchState | undefined): string | null {
+function footerLine(view: SessionView, io: Io, state: WatchState | undefined): string | null {
   if (!state) return null;
   const colors = paint(io);
   if (state.reason !== null) {
@@ -151,16 +142,8 @@ function footerLine(view: StatusView, io: Io, state: WatchState | undefined): st
   return state.notesOpen ? colors.dim(KEYS_HINT) : null;
 }
 
-function hasSomethingToShow(carnet: Carnet, session: Session): boolean {
-  return (
-    carnet.agents.list(session.id).length > 0 ||
-    carnet.table.get(session.id) !== undefined ||
-    carnet.notes.activity(session.id).length > 0
-  );
-}
-
-function sessionBlock(session: Session, view: StatusView, io: Io): string {
-  return [sessionHeader(session, io), ...sessionLines(session, view, io, 'summary')].join('\n');
+function sessionBlock(view: SessionView, io: Io): string {
+  return [sessionHeader(view, io), ...sessionLines(view, io, 'summary')].join('\n');
 }
 
 const CUT_ORDER = ['Notes', 'Running', 'Waiting on agents', 'Waiting on you'];
@@ -217,13 +200,13 @@ function singleView(
   rows?: number,
 ): string {
   const colors = paint(io);
-  const view = carnet.status.view(session, { kind });
+  const status = carnet.status.view({ session: session.id, kind });
+  const view = status.sessions[0]!;
+  const time = formatClock(new Date(status.at));
   const separator = ' - ';
-  const label = sessionLabel(carnet, session, io.columns - view.time.length - separator.length);
-  const title = `${colors.dim(view.time)}${separator}${colors.cyan(label)}`;
-  const body = state
-    ? interactiveLines(carnet, session, view, io, state)
-    : sessionLines(session, view, io);
+  const label = sessionLabel(carnet, session, io.columns - time.length - separator.length);
+  const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
+  const body = state ? interactiveLines(carnet, view, io, state) : sessionLines(view, io);
   const footer = footerLine(view, io, state);
   const lag = pluginLagNotice(session.pluginVersion);
   return layout(io, rows, {
@@ -231,17 +214,13 @@ function singleView(
     body,
     footer: footer ? [footer] : [],
     cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,
-    kinds: view.kinds,
+    kinds: status.kinds,
   });
 }
 
 export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions): string {
-  const sessions = options.all
-    ? carnet.sessions
-        .list({ includeTemp: true })
-        .filter((session) => hasSomethingToShow(carnet, session))
-    : [];
-  if (sessions.length === 0) {
+  const all = options.all ? carnet.status.view({ all: true, kind: options.kind }) : undefined;
+  if (!all || all.sessions.length === 0) {
     return singleView(
       carnet,
       resolveSession(carnet, options.session),
@@ -251,14 +230,8 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
       options.rows,
     );
   }
-  let time = '';
-  const kinds: KindInUse[] = [];
-  const blocks = sessions.map((session) => {
-    const view = carnet.status.view(session, { kind: options.kind });
-    time ||= view.time;
-    kinds.push(...view.kinds);
-    return sessionBlock(session, view, io);
-  });
+  const time = formatClock(new Date(all.at));
+  const blocks = all.sessions.map((view) => sessionBlock(view, io));
   const colors = paint(io);
   const separator = ' - ';
   const workspace = truncate(
@@ -271,7 +244,7 @@ export function renderStatusView(carnet: Carnet, io: Io, options: StatusOptions)
     body: blocks.join('\n\n').split('\n'),
     footer: [],
     cutOrder: [],
-    kinds,
+    kinds: all.kinds,
   });
 }
 

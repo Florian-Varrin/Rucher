@@ -9,8 +9,6 @@ import { resolveConfig, resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput, deliverable, recommendedThen } from '../agent-json.ts';
-import { kindDefOf } from '../kind-registry.ts';
-import { gestureWord } from '../end-steps.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
@@ -40,7 +38,7 @@ import {
   OPEN_AGENT_STATUSES,
   USER_ACTION_STATUSES,
 } from '../status/model.ts';
-import { renderAgentLine, renderTableLine } from '../status/render.ts';
+import { renderAgentLine, renderAgentListLine, renderTableLine } from '../status/render.ts';
 import { formatTokens } from '../usage.ts';
 import { AGENT_STEPS, stepAgent } from '../steps.ts';
 
@@ -242,16 +240,11 @@ const agentUpdate = defineTool({
       reportPath: args.report_path,
       blockedOn: args.blocked_on,
     });
-    const text = renderAgentLine({
-      name: agent.name,
-      kind: agent.kind,
-      tag: kindDefOf(agent),
-      status: agent.status,
-      action: agent.blockedOn ? `→ ${agent.blockedOn}` : null,
-      emoji: agent.status === 'closed' ? '' : EMOJI[agent.status],
-      note: agent.note,
-      pinned: agent.queueOrder !== null,
-    });
+    const text = renderAgentLine(
+      carnet.status.agent(agent),
+      0,
+      agent.blockedOn ? `→ ${agent.blockedOn}` : null,
+    );
     return { text };
   },
 });
@@ -357,19 +350,8 @@ const agentList = defineTool({
     session,
   }),
   run: (carnet, sessionId, args) => {
-    const agents = carnet.agents
-      .list(sessionId)
-      .filter((agent) => !args.kind || agent.kind === args.kind);
-    const lines = agents.map((agent) => {
-      const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
-      const action = agent.status === 'running' ? '' : ` → ${gestureWord(agent)}`;
-      const target = agent.target ? ` on ${agent.target}` : '';
-      const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
-      const note = agent.note ? ` — ${agent.note}` : '';
-      const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
-      const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-      return `${emoji} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}`;
-    });
+    const [view] = carnet.status.view({ session: sessionId, kind: args.kind }).sessions;
+    const lines = (view?.agents ?? []).map(renderAgentListLine);
     return { text: lines.length ? lines.join('\n') : 'no open agents' };
   },
 });
@@ -575,8 +557,8 @@ const queueReorder = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     carnet.agents.reorderQueue(sessionId, args.names);
-    const view = carnet.status.view(carnet.sessions.require(sessionId));
-    const order = view.waiting.map((line) => line.name).join(', ');
+    const view = carnet.status.session(carnet.sessions.require(sessionId));
+    const order = view.waiting.map((agent) => agent.name).join(', ');
     return {
       text: order ? `Waiting order: ${order}` : 'nothing waiting',
     };

@@ -1,0 +1,267 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`agent_list, queue and report header snapshot > all 1`] = `
+"📥 webhook implement [apply] → apply (report: <root>/webhook.md)
+👀 auth research [review] → inject (report: <root>/auth.md)
+👀 login plan [review] → validate (report: <root>/login.md)
+👀 design plan [review] → validate (report: <root>/design.md)
+❓ cache plan [answer] → validate (report: <root>/cache.md)
+❓ prose plan [answer] → validate (report: <root>/prose.md)
+🧪 tested implement [test] → apply — run the e2e suite (report: <root>/tested.md)
+💬 chat research [discussing] → inject (report: <root>/chat.md)
+⏳ billing implement [running] — migrating the schema
+⏳ sso implement [running]
+⏳ waiter plan [running] blocked on billing
+⏳ loose research [running] blocked on gone
+👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md)
+👀 old-check review on tested [review] → triage (report: <root>/old-check.md)"
+`;
+
+exports[`agent_list, queue and report header snapshot > headers 1`] = `
+[
+  "auth [rs] 👀 → inject",
+  "cache [pl] ❓ → validate",
+  "design [pl] 👀 → validate",
+  "webhook-qa [rv] 👀 → triage",
+  "old-check [rv] 👀 → triage",
+  "webhook [im] 📥 → apply",
+  "tested [im] 🧪 → apply",
+]
+`;
+
+exports[`agent_list, queue and report header snapshot > next 1`] = `"auth"`;
+
+exports[`agent_list, queue and report header snapshot > none 1`] = `"no open agents"`;
+
+exports[`agent_list, queue and report header snapshot > reorder 1`] = `"Waiting order: cache, tested, prose, design, webhook-qa, webhook, auth, chat, old-check"`;
+
+exports[`agent_list, queue and report header snapshot > resume 1`] = `"Rucher session shop resumed: Main: login plan under review; 9 waiting on you, first cache (plan validate · 2 questions); 3 running; 1 blocked; last event HH:MM  finished  old-check  <root>/old-check.md. Full state: session_resume_info."`;
+
+exports[`agent_list, queue and report header snapshot > review 1`] = `
+"👀 webhook-qa review on main [review] → triage (report: <root>/webhook-qa.md)
+👀 old-check review on tested [review] → triage (report: <root>/old-check.md)"
+`;
+
+exports[`status line snapshot > empty 1`] = `""`;
+
+exports[`status line snapshot > lag 1`] = `"plugin lags"`;
+
+exports[`status line snapshot > other 1`] = `"⏳1"`;
+
+exports[`status line snapshot > waiting 1`] = `"⏸ waiting on you · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳3 · ⛓1"`;
+
+exports[`status line snapshot > working 1`] = `"⚙️ working · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳3 · ⛓1"`;
+
+exports[`status pane snapshot 1`] = `
+"HH:MM
+
+Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1.📌 👀 [rs] auth        inject
+  2. 🧪 [im] tested      test — run the e2e suite
+  3. ❓ [pl] cache       validate · 2 questions
+  4. ❓ [pl] prose       validate · questions
+  5. 👀 [pl] design      validate · plan
+  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  7. 📥 [im] webhook     apply
+  8. 💬 [rs] chat        discuss
+  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+  ⏳ [im] sso      promoted from plan
+  ⏳ [rs] loose
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies
+
+[im] implement · [pl] plan · [rs] research · [rv] review
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`status pane snapshot 2`] = `
+"HH:MM
+
+Main
+  idle
+
+Waiting on you
+  nothing
+
+Running
+  ⏳ [rs] docs
+
+Notes
+  + #3  dead_end  SSR cache per tenant
+
+[rs] research
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`status pane snapshot 3`] = `
+"HH:MM
+
+Main
+  idle
+
+Waiting on you
+  nothing
+
+Running
+  nothing
+
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > expanded 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1.📌 👀 [rs] auth        inject
+  2. 🧪 [im] tested      test — run the e2e suite
+  3. ❓ [pl] cache       validate · 2 questions
+  4. ❓ [pl] prose       validate · questions
+  5. 👀 [pl] design      validate · plan
+  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  7. 📥 [im] webhook     apply
+  8. 💬 [rs] chat        discuss
+  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+  ⏳ [im] sso      promoted from plan
+  ⏳ [rs] loose
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > full 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1.📌 👀 [rs] auth        inject
+  2. 🧪 [im] tested      test — run the e2e suite
+  3. ❓ [pl] cache       validate · 2 questions
+  4. ❓ [pl] prose       validate · questions
+  5. 👀 [pl] design      validate · plan
+  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  7. 📥 [im] webhook     apply
+  8. 💬 [rs] chat        discuss
+  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+  ⏳ [im] sso      promoted from plan
+  ⏳ [rs] loose
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > implement 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1. 🧪 [im] tested   test — run the e2e suite
+  2. 📥 [im] webhook  apply
+
+Running
+  ⏳ [im] billing — migrating the schema
+  ⏳ [im] sso      promoted from plan
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > plan 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1. ❓ [pl] cache   validate · 2 questions
+  2. ❓ [pl] prose   validate · questions
+  3. 👀 [pl] design  validate · plan
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  nothing
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > review 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  2. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+
+Running
+  nothing
+
+Notes
+  − #3  dropped   wrong
+  ★ #1  cited     kept it
+  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
+  + #1  decision  auth stays in session: SSO partners need cookies"
+`;
+
+exports[`status sections snapshot, per notes mode and kind > summary 1`] = `
+"Main
+  ⚙️ login plan under review (main working)
+
+Waiting on you
+  1.📌 👀 [rs] auth        inject
+  2. 🧪 [im] tested      test — run the e2e suite
+  3. ❓ [pl] cache       validate · 2 questions
+  4. ❓ [pl] prose       validate · questions
+  5. 👀 [pl] design      validate · plan
+  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
+  7. 📥 [im] webhook     apply
+  8. 💬 [rs] chat        discuss
+  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
+
+Waiting on agents
+  ⏳ [pl] waiter  → billing
+
+Running
+  ⏳ [im] billing — migrating the schema
+  ⏳ [im] sso      promoted from plan
+  ⏳ [rs] loose
+
+Notes  2 added · 1 cited · 1 dropped · 1 possible duplicate"
+`;

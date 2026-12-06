@@ -10,7 +10,6 @@ import {
   applicableThen,
   checkProduced,
   deliverablesOf,
-  gestureWord,
   mayProduce,
   routesOf,
   statusAfterAnswers,
@@ -43,6 +42,7 @@ import {
 } from './report.ts';
 import { type Session, shortId } from './sessions.ts';
 import { EMOJI } from './status/model.ts';
+import { renderReportHeader } from './status/render.ts';
 
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
@@ -172,7 +172,7 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {
     const row = carnet.sessions.get(session);
-    return row && carnet.status.view(row).waiting[0]?.name;
+    return row && carnet.status.session(row).waiting[0]?.name;
   }
   if (carnet.agents.get(session, prefix)) return prefix;
   const matches = carnet.agents
@@ -339,8 +339,7 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
     throw new CarnetError('REPORT_MISSING', `${name} has no report yet`);
   }
   const section = (...names: string[]) => extractSection(report, names);
-  const emoji = agent.status === 'closed' ? '' : `${EMOJI[agent.status]} `;
-  const lines = [`${name} ${agentTag(agent)} ${emoji}→ ${gestureWord(agent)}`];
+  const lines = [renderReportHeader(carnet.status.agent(agent))];
   const handed = deliverablesOf(agent);
   if (handed.includes('report')) {
     lines.push(
