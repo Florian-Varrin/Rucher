@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vite-plus/test';
-import { CHANGE_TRIGGER_NAMES } from '../src/db/changes-schema.ts';
 import { V20_KIND_DEFS } from '../src/db/v20-kind-defs.ts';
+import { V22_CHANGE_SOURCES } from '../src/db/v22-change-sources.ts';
 import { MEMORY_DB, migrate, schemaVersion } from '../src/index.ts';
 import { SESSION } from './helpers.ts';
 
@@ -50,7 +50,9 @@ test('v25 keeps a populated v24 database and adds discussions', () => {
   const triggers = (
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as { name: string }[]
   ).map((row) => row.name);
-  expect(triggers).toEqual(expect.arrayContaining([...CHANGE_TRIGGER_NAMES]));
+  expect(triggers).toEqual(
+    expect.arrayContaining(V22_CHANGE_SOURCES.map((source) => `${source.table}_changes_insert`)),
+  );
 
   const open = db.prepare(
     `INSERT INTO discussions (agent_id, item, n, opened_at) VALUES (?, 'finding', 1, ?)`,
