@@ -1,6 +1,7 @@
 export type {
   Agent,
   AgentContext,
+  AgentWorktree,
   KindStep,
   FinishAgentInput,
   ListAgentsOptions,
@@ -162,6 +163,7 @@ export {
   reportPath,
   reportsDirectory,
   sandboxesDirectory,
+  worktreesDirectory,
   serverSocketPath,
   rucherPaths,
   type RucherPaths,
@@ -416,6 +418,7 @@ export {
   type RenderOptions,
   statusEmoji,
 } from './status/render.ts';
+export { DIGEST_MAX_CHARACTERS, sessionDigest } from './status/digest.ts';
 export {
   labelStatusLine,
   renderStatusLine,
@@ -553,3 +556,4 @@ export {
   sourceLabel,
 } from './config/resolve.ts';
 export { eventUsage, formatTokens, formatUsage } from './usage.ts';
+export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './worktree-name.ts';

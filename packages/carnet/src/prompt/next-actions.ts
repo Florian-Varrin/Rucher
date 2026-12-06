@@ -14,7 +14,7 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 **Conflict** the main agent can't resolve: revert the partial apply, \`agent_step answered\` with \`next: running\` and note \`conflict\`, then send the fork the new base with \`SendMessage\`. It rebases its worktree and finishes again.`,
     commit: `**Tested:** when the agent is on 🧪 test, the human has tested the applied work. Ask with \`AskUserQuestion\`:
 
-- **Commit (Recommended):** with the report's commit message, after checking the branch, then \`agent_step committed\` with the sha (it closes the agent and clears its Main line), sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree. Free text can change the message.
+- **Commit (Recommended):** with the report's commit message, after checking the branch, then \`agent_step committed\` with the sha (it closes the agent and clears its Main line), sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch. Free text can change the message.
 - **Not yet:** nothing, it stays on test.`,
   },
   close: {
@@ -112,7 +112,7 @@ A new review of the same target can follow.`,
   },
   workflow: {
     alternatives: `Alternatives, off the workflow, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its run:`,
-    worktree: `, in a worktree created at the base commit when the human allows one (\`git worktree add -b <name> <scratchpad>/wt/<name> <base>\`)`,
+    worktree: `, in a worktree when the human allows one (without it, \`WORKTREE_REQUIRED\` gives the \`git worktree add\` command), or \`worktree: false\``,
     ask: `The agent it waited on is closed. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
     back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
     waiting: `Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,

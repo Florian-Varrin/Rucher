@@ -8,6 +8,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
   context: { coldAbove: 80_000 },
+  branches: { prefix: 'rucher/' },
 };
 
 type GestureValue = 'auto' | 'human';

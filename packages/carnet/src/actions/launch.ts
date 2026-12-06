@@ -14,6 +14,7 @@ import { keptReportPath } from '../report.ts';
 import { usableWorkspaceConfig } from '../workspace/workspace.ts';
 import { type WorkflowRun } from '../workflow-runs.ts';
 import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
+import { worktreeCommandFor, worktreeRequired } from '../worktree-name.ts';
 import { requireOpenAgent } from './agents.ts';
 
 const PLUGIN_UPDATE_HINT =
@@ -58,7 +59,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   if (input.worktree === undefined && kindDef.access[0] === 'worktree') {
     throw new CarnetError(
       'WORKTREE_REQUIRED',
-      `${kind} works in a worktree: create one at the base commit (git worktree add -b ${input.name} <scratchpad>/wt/${input.name} <base>) and call agent_start again with worktree, or worktree: false when the human allows none`,
+      worktreeRequired(kind, worktreeCommandFor(carnet, session, input.name, input.baseCommit)),
     );
   }
   const target =
@@ -115,7 +116,13 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   };
 }
 
-export type PromoteInput = Omit<PromoteAgentInput, 'kindDef' | 'kinds' | 'stepIndex'>;
+export type PromoteInput = Omit<
+  PromoteAgentInput,
+  'kindDef' | 'kinds' | 'stepIndex' | 'worktree'
+> & {
+  // False: a worktree kind the human allows to run without one.
+  worktree?: string | false | undefined;
+};
 
 export interface PromoteResult {
   agent: ClosedAgent;
@@ -178,7 +185,20 @@ export function promote(
     });
   }
   const stepIndex = onPath ? step.index + 1 : undefined;
-  const agent = carnet.agents.promote(session, name, { ...input, kindDef, cold, stepIndex });
+  const agent = carnet.agents.promote(session, name, {
+    ...input,
+    worktree: input.worktree || undefined,
+    worktreeRequired:
+      input.worktree === undefined && kindDef
+        ? worktreeRequired(
+            kindDef.name,
+            worktreeCommandFor(carnet, session, name, input.baseCommit),
+          )
+        : undefined,
+    kindDef,
+    cold,
+    stepIndex,
+  });
   const run = step?.current
     ? stepIndex === undefined
       ? { run: carnet.runs.setStatus(step.run.id, 'left'), left: true }

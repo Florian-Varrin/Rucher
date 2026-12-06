@@ -128,6 +128,10 @@ export function handleSessionStart(
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
   if (source === 'resume') contextParts.push(resumeSummary(carnet, session));
+  if (source === 'compact' || source === 'clear') {
+    const digest = carnet.status.digest(session);
+    if (digest) contextParts.push(digest);
+  }
   const memory = startMemory(carnet, session, source, env);
   if (memory) contextParts.push(memory);
   const references = referencesContext(carnet, session.id);

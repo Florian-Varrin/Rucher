@@ -194,3 +194,36 @@ test('a closed review reopened by override can be discussed, then closes again',
   ).toContain('auth-check triaged: 0 sent, 1 fixed, 2 ignored, closed');
   expect(status(carnet, 'auth-check')).toBe('closed');
 });
+
+test('each discussion opened or settled moves the feed, even when the status stays', () => {
+  const { carnet, root } = withSession();
+  review(carnet, root);
+  const discussions = (since: number) =>
+    carnet.changes
+      .since(since)
+      .filter((change) => change.entity === 'discussion')
+      .map((change) => [change.op, change.payload]);
+  const decide = (n: number, decision: string) =>
+    tool(carnet, 'review_decide', { name: 'auth-check', decisions: [{ n, decision }] });
+
+  let seq = carnet.changes.lastSeq();
+  decide(1, 'discuss');
+  expect(discussions(seq)).toEqual([
+    ['insert', expect.objectContaining({ item: 'finding', n: 1, settled: 0 })],
+  ]);
+
+  seq = carnet.changes.lastSeq();
+  decide(2, 'discuss');
+  expect(status(carnet, 'auth-check')).toBe('discussing');
+  expect(carnet.changes.lastSeq()).toBeGreaterThan(seq);
+  expect(discussions(seq)).toEqual([
+    ['insert', expect.objectContaining({ item: 'finding', n: 2, settled: 0 })],
+  ]);
+
+  seq = carnet.changes.lastSeq();
+  decide(1, 'fix');
+  expect(status(carnet, 'auth-check')).toBe('discussing');
+  expect(discussions(seq)).toEqual([
+    ['update', expect.objectContaining({ item: 'finding', n: 1, settled: 1 })],
+  ]);
+});

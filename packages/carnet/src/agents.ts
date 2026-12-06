@@ -743,6 +743,8 @@ export interface PromoteAgentInput {
   kinds?: KindRegistry | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
+  // Thrown as WORKTREE_REQUIRED when the agent would work in a worktree it doesn't have.
+  worktreeRequired?: string | undefined;
 }
 
 export function promoteAgent(
@@ -859,6 +861,31 @@ export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions
     .prepare(`SELECT * FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`)
     .all(session) as unknown as unknown as AgentRow[];
   return rows.map(toAgent);
+}
+
+export interface AgentWorktree {
+  session: string;
+  name: string;
+  open: boolean;
+  worktree: string;
+  committed: boolean;
+}
+
+export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
+  const rows = ctx.db
+    .prepare(
+      `SELECT session, name, status != 'closed' AS open, worktree,
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed
+       FROM agents WHERE worktree IS NOT NULL ORDER BY id`,
+    )
+    .all() as unknown as {
+    session: string;
+    name: string;
+    open: number;
+    worktree: string;
+    committed: number;
+  }[];
+  return rows.map((row) => ({ ...row, open: row.open === 1, committed: row.committed === 1 }));
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

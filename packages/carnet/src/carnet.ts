@@ -11,6 +11,7 @@ import {
   type FinishAgentInput,
   getAgent,
   agentAccess,
+  agentWorktrees,
   listAgents,
   type ListAgentsOptions,
   promoteAgent,
@@ -143,6 +144,7 @@ import {
   touchSession,
   upsertFromHook,
 } from './sessions.ts';
+import { sessionDigest } from './status/digest.ts';
 import { type RenderOptions, renderSections, renderStatus } from './status/render.ts';
 import { agentView, sessionView, statusView, type StatusViewOptions } from './status/view.ts';
 import {
@@ -430,6 +432,9 @@ export class Carnet {
         const kinds = this.kinds();
         const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
         const agent = promoteAgent(this.ctx, session, name, { ...input, kinds, kindDef });
+        if (input.worktreeRequired && agentAccess(agent) === 'worktree' && !agent.worktree) {
+          throw new CarnetError('WORKTREE_REQUIRED', input.worktreeRequired);
+        }
         return agentAccess(agent) === 'worktree'
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };
@@ -442,6 +447,7 @@ export class Carnet {
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
+    worktrees: () => agentWorktrees(this.ctx),
     sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
     reorderQueue: (session: string, names: string[]) =>
       this.write(() => reorderQueue(this.ctx, session, names)),
@@ -642,6 +648,8 @@ export class Carnet {
     render: (session: Session, options?: RenderOptions) =>
       renderStatus(statusView(this.ctx, { session: session.id }), options),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
+    digest: (session: Session) =>
+      sessionDigest(sessionView(this.ctx, session), openDiscussionsInSession(this.ctx, session.id)),
   };
 
   close(): void {

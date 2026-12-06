@@ -437,12 +437,22 @@ const sessionsMoveCommand = defineCommand({
 const sessionsCleanCommand = defineCommand({
   meta: {
     name: 'clean',
-    description: 'Archive temp sessions idle for a while; reset running ones whose process is gone',
+    description:
+      'Archive temp sessions idle for a while; reset running ones whose process is gone; remove applied agent branches',
   },
   args: {
     'older-than': { type: 'string', default: '7d', description: 'Idle time: 30m, 12h, 7d' },
     ...purgeArgument,
-    'dry-run': { type: 'boolean', default: false, description: 'Show what would be archived' },
+    force: {
+      type: 'boolean',
+      default: false,
+      description: 'Also remove agent branches and worktrees not committed or with changes',
+    },
+    'dry-run': {
+      type: 'boolean',
+      default: false,
+      description: 'Show what would be archived or removed',
+    },
     ...workspaceArgument,
   },
   setup: askWorkspace,
@@ -452,6 +462,7 @@ const sessionsCleanCommand = defineCommand({
       sessionsClean(carnet, io, {
         olderThan: args['older-than'],
         purge: args.purge,
+        force: args.force,
         dryRun: args['dry-run'],
       }),
     );

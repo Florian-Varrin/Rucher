@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { CarnetError } from '../errors.ts';
-import { CHANGE_TRIGGERS, CHANGES_TABLE } from './changes-schema.ts';
+import { CHANGES_TABLE, changeTriggers, DISCUSSION_CHANGE_SOURCE } from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
   SEARCH_TABLES,
@@ -8,6 +8,7 @@ import {
   SEARCH_TRIGGERS,
 } from './search-schema.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
+import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
 
 // Before v11, sessions started outside any workspace had none. Those that hold no work go;
 // the others stop the migration, since their workspace can't be guessed.
@@ -695,9 +696,9 @@ ALTER TABLE agents ADD COLUMN workflow_run INTEGER REFERENCES workflow_runs(id) 
 ALTER TABLE agents ADD COLUMN step_index INTEGER;
 `,
   `${CHANGES_TABLE}
-${CHANGE_TRIGGERS}`,
+${changeTriggers(V22_CHANGE_SOURCES)}`,
   // The changes feed covers workflow runs too.
-  CHANGE_TRIGGERS,
+  changeTriggers(V22_CHANGE_SOURCES),
   // Implement's contract already hands in questions; v20 froze its produces at [worktree].
   `
 UPDATE agents
@@ -723,6 +724,7 @@ CREATE UNIQUE INDEX discussions_open_item ON discussions(agent_id, item, n)
 CREATE INDEX discussions_agent ON discussions(agent_id);
 ALTER TABLE review_findings ADD COLUMN deferred_this_round INTEGER NOT NULL DEFAULT 0;
 `,
+  changeTriggers([DISCUSSION_CHANGE_SOURCE]),
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

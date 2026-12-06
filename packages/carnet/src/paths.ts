@@ -80,6 +80,10 @@ export function sandboxesDirectory(workspace: Workspace): string {
   return join(workspace.runDirectory, 'sandboxes');
 }
 
+export function worktreesDirectory(workspace: Workspace): string {
+  return join(workspace.runDirectory, 'worktrees');
+}
+
 // The id keeps a reused name, or the same name in another session, from overwriting a report.
 export function reportPath(workspace: Workspace, agentName: string, agentId: number): string {
   return join(reportsDirectory(workspace), `${agentName}-${agentId}.md`);

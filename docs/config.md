@@ -37,13 +37,16 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `backend-small`)                                                                    |
 | `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                               |
 | `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
+| `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |
 | `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                             |
 | `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
 
-**In the claude-code host, only `run` acts:**
+**In the claude-code host, only `run`, `context.coldAbove` and `branches.prefix` act:**
 
-- a cold research or review gets its model from it;
-- a fork keeps the main's model.
+- a cold research or review gets its model from `run`;
+- a fork keeps the main's model;
+- `agent_start` suggests `--cold` above `context.coldAbove`;
+- `WORKTREE_REQUIRED` names the agent's branch under `branches.prefix`.
 
 Every other key is checked, resolved and shown by `rucher config show`, and waits for the Rucher server.
 
