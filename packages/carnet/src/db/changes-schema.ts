@@ -2,9 +2,23 @@
 // No trigger names a column list: an ADD COLUMN leaves them as they are. A migration that rebuilds
 // one of these tables drops its triggers: it runs CHANGE_TRIGGERS again.
 
+export const CHANGE_ENTITIES = [
+  'session',
+  'agent',
+  'table',
+  'event',
+  'reference',
+  'workflow_run',
+  'note',
+  'question',
+  'finding',
+] as const;
+
+export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
+
 interface ChangeSource {
   table: string;
-  entity: string;
+  entity: ChangeEntity;
   id: string;
   session: string;
   workspace: string;
@@ -20,7 +34,7 @@ const AGENT_SESSION = '(SELECT session FROM agents WHERE agents.id = {r}.agent_i
 const AGENT_WORKSPACE = `(SELECT sessions.workspace FROM agents JOIN sessions ON sessions.id = agents.session
   WHERE agents.id = {r}.agent_id)`;
 
-const sessionScoped = (table: string, entity: string, id: string, payload = 'NULL') => ({
+const sessionScoped = (table: string, entity: ChangeEntity, id: string, payload = 'NULL') => ({
   table,
   entity,
   id,
@@ -29,7 +43,7 @@ const sessionScoped = (table: string, entity: string, id: string, payload = 'NUL
   payload,
 });
 
-const agentScoped = (table: string, entity: string) => ({
+const agentScoped = (table: string, entity: ChangeEntity) => ({
   table,
   entity,
   id: "{r}.agent_id || ':' || {r}.n",
@@ -39,7 +53,7 @@ const agentScoped = (table: string, entity: string) => ({
   parent: 'EXISTS (SELECT 1 FROM agents WHERE agents.id = {r}.agent_id)',
 });
 
-const noteChild = (table: string) => ({
+const noteChild = (table: string): ChangeSource => ({
   table,
   entity: 'note',
   id: '{r}.note',

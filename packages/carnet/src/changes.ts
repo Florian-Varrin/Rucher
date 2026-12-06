@@ -1,19 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Ctx } from './context.ts';
+import type { ChangeEntity } from './db/changes-schema.ts';
 
 export const CHANGES_KEEP_DAYS = 7;
 export const CHANGES_PAGE = 500;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
-export type ChangeEntity =
-  | 'session'
-  | 'agent'
-  | 'table'
-  | 'event'
-  | 'reference'
-  | 'note'
-  | 'question'
-  | 'finding';
+export type { ChangeEntity };
 
 export type ChangeOp = 'insert' | 'update' | 'delete';
 

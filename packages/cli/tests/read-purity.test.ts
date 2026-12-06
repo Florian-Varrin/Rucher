@@ -67,7 +67,7 @@ test('a status --watch tick publishes an overdue fork and refreshes its status l
   expect(existsSync(statusLinePath(SESSION, io.env))).toBe(true);
 });
 
-test('every hook is a no-op for a server-launched agent and opens no database', () => {
+test('every hook but the write guard is a no-op for a server-launched agent and opens no database', () => {
   const env = { RUCHER_HOME: tempDirectory('home-'), RUCHER_AGENT_ID: '1' };
   const payload = JSON.stringify({
     session_id: SESSION,
@@ -83,7 +83,6 @@ test('every hook is a no-op for a server-launched agent and opens no database', 
     subagentStop,
     userPromptSubmit,
     postToolUse,
-    preToolUse,
     sessionEnd,
     stopHook,
   ]) {
@@ -92,6 +91,9 @@ test('every hook is a no-op for a server-launched agent and opens no database', 
     expect(io.output).toEqual([]);
     expect(io.errors).toEqual([]);
   }
+  const io = makeIo({ env });
+  expect(preToolUse(payload.replace('"Edit"', '"Read"'), io)).toBe(0);
+  expect(io.output).toEqual([]);
   expect(existsSync(databasePath(env))).toBe(false);
 });
 

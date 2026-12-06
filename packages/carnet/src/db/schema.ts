@@ -737,7 +737,7 @@ const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
     if (unknown.length === 0) return;
     throw new Error(
       `Every agent now keeps its kind's definition, and these kinds have no built-in one: ${unknown.map((row) => row.kind).join(', ')}. ` +
-        "Close or delete those agents with the previous rucher, or in SQL: DELETE FROM agents WHERE kind = '<kind>'",
+        "Delete those agents with the previous rucher, or in SQL: DELETE FROM agents WHERE kind = '<kind>'",
     );
   },
   11: (db) => {
