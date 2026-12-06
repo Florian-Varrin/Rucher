@@ -10,7 +10,7 @@ The main agent of a session hands work to agents: forks that see the conversatio
 | `plan`      | `[pl]` | plans a task and asks its open questions                | no                           | fork, or cold with `--cold` | ❓ with questions, else 👀 | validate: answer the questions, then implement, modify, close or keep the plan |
 | `implement` | `[im]` | implements a task in its own worktree                   | yes                          | fork, or cold with `--cold` | 📥, or ❓ with questions   | apply: the worktree's diff lands in the main repo, then test and commit        |
 | `review`    | `[rv]` | reviews an implement agent's diff, or the main repo     | no                           | cold, or fork with `--fork` | 👀                         | triage: fix each finding (sent back, in main or by a new agent), or ignore it  |
-| `free`      | `[fr]` | does its task and declares what it hands in             | in a worktree given at start | fork                        | from what it declares      | from what it declares: read, validate, triage or apply                         |
+| `free`      | `[fr]` | does its task and declares what it hands in             | in a worktree given at start | fork, or cold with `--cold` | from what it declares      | from what it declares: read, validate, triage or apply                         |
 
 Every agent is started with its kind. Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher agent, fork or cold, never Claude Code's built-in `Plan` subagent or plan mode.
 
@@ -46,7 +46,7 @@ Kinds load in layers, each replacing a same name below it: the built-in ones, yo
 - a kind never extends one whose deliverable is `{ declared: all }`;
 - a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's, and a kind with `mode: cold` needs such a built-in.
 
-When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives still follows the built-in kind it extends.
+When an agent starts, Carnet keeps the resolved definition of its kind on it, and again at each promotion: editing a kind later never changes an agent already launched. `agent_start` and `agent_promote` take any registered kind. What an agent may write, how it launches, its target, its sandbox and the kinds it is promoted to follow that definition: `access`, `mode`, `target`, `produces` and the `promote` steps of `then`. Its tag in the status pane and the journal is that definition's `abbr`, and no agent name may hold the name or `abbr` of any registered kind. A kind with no built-in in its `extends` chain has no cold agent, so it runs as a fork only. Its status when done and its next actions follow its deliverable ([How an agent ends](#how-an-agent-ends)). The contract an agent receives is its definition's body, else the nearest one up its `extends` chain.
 
 ## How an agent ends
 
@@ -67,16 +67,22 @@ Every agent also offers **Modify** (send it changes), **Close** and **Later**; `
 
 ## Launch
 
-You launch agents; the main agent never does on its own. In Claude Code:
+You launch agents; the main agent never does on its own. In Claude Code, one command launches every kind, custom ones included:
 
-| Command                                                         | Launches                                                                                                                                                     |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/rucher:start:research <question> [--cold] [--sandbox <name>]` | a research fork, or the cold `research` agent with `--cold` (Sonnet, web tools); `--sandbox` gives it a throwaway folder to build and run things in          |
-| `/rucher:start:plan <task> [--cold] [--sandbox <name>]`         | a plan fork, or the cold `plan` agent with `--cold`; a throwaway folder on `--sandbox`                                                                       |
-| `/rucher:start:implement <task> [--cold]`                       | an implement fork, or the cold `implement` agent with `--cold`, in a git worktree when you allow worktrees                                                   |
-| `/rucher:start:review <agent \| main[:<range>]>`                | the cold `review` agent (the session's model) on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range |
+```text
+/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]
+```
 
-Asking in words ("start a research on …") works the same way. Each launch registers the agent in Carnet first, always with its kind (Carnet refuses a start without one, and a worktree on any kind but implement), then starts it with its kind's contract in its prompt.
+| Option             | Effect                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--fork`, `--cold` | the mode, when it differs from the kind's `mode` (review is cold by default, the other built-ins fork)                                  |
+| `--model`          | a cold agent's model, over the [configuration](config.md)                                                                               |
+| `--sandbox <name>` | a throwaway folder a read-only agent may build and run things in, removed when it closes                                                |
+| `--worktree`       | a git worktree for a kind whose `access` allows one besides read-only (`free`); implement gets one by default, when you allow worktrees |
+
+A kind that works on a target takes it first: `/rucher:start review <agent | main[:<range>]>`, on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range. Asking in words ("start a research on …") works the same way.
+
+The skill registers the agent with `agent_start`, always with its kind (Carnet refuses a start without one, an unknown kind, and a worktree on a read-only kind), and Carnet returns the exact launch in a `Launch:` line: a fork, or the cold agent of the kind's built-in root, the end of its `extends` chain (`rucher:review` for a `security-review`). No agent definition is generated per custom kind. The contract never goes through the prompt: a fork gets it from its start hook and `agent_brief`; a cold agent has its root's contract in its definition, and a kind with a contract of its own gets that one from `agent_brief`, which says it replaces the definition's.
 
 A **fork** inherits the conversation, so it knows what was decided. A **cold agent** sees nothing of it: it starts from a mission the main writes and what the main attaches by reference, which it reads with `agent_brief` ([briefs and references](references.md)), so its view isn't shaped by the author's reasoning. That's why a review is cold by default. A fork also costs more: it starts at the size of the main conversation and reads it again on every turn, where a cold agent starts small. `rucher log` shows each agent's token use when it finishes, so the two can be compared. A cold plan or implement agent suits a task that is written down (a validated plan, findings, a spec); when you promote an agent that ran cold, it continues cold, briefed with its kept report.
 
@@ -122,6 +128,6 @@ A **sandbox** is a folder Carnet creates empty under `<run directory>/sandboxes/
 
 **Launches by the main agent** go through the same hook:
 
-- `Agent` with the built-in `Plan` subagent type is denied in a Rucher session, with a pointer to `/rucher:start:plan`.
+- `Agent` with the built-in `Plan` subagent type is denied in a Rucher session, with a pointer to `/rucher:start plan`.
 - `EnterPlanMode` is denied while an agent whose kind produces a plan is registered and its fork not launched yet. Plan mode you toggle yourself is not a tool call and is never touched.
 - An `Agent` call whose description (or `You are agent` line) names a registered agent that has no subagent yet must use the subagent type of the mode it started in: `fork`, or the cold agent of the built-in kind its kind extends (`rucher:review` for a `security-review`). A mode left open at start takes either. When it passes, the next fork or Rucher cold agent pairs with that agent exactly; a helper subagent (Explore, general-purpose…) pairs only with an agent it names.

@@ -16,7 +16,7 @@ import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } fr
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
-import { agentTag, builtInKind } from './kind-registry.ts';
+import { agentTag, builtInKind, kindDefOf } from './kind-registry.ts';
 import { deliverablesOf } from './end-steps.ts';
 import { getSession } from './sessions.ts';
 
@@ -50,6 +50,8 @@ export interface Brief {
   task: string | null;
   mission: string | null;
   contract?: string | undefined;
+  // A cold agent's own contract, when its definition holds another one.
+  replacesDefinition?: boolean | undefined;
   parts: BriefPart[];
 }
 
@@ -276,8 +278,16 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
     context: agent.context,
     task: agent.task,
     mission: agent.mission,
-    // A cold agent's definition already holds its contract; a fork gets it here, for its current kind.
-    contract: agent.context === 'cold' ? undefined : builtInKind(agent.kind)?.contract,
+    ...contractOf(agent),
     parts,
   };
+}
+
+// A cold agent runs as its root's cold agent, whose definition holds the root's contract.
+function contractOf(agent: Agent): Pick<Brief, 'contract' | 'replacesDefinition'> {
+  const kindDef = kindDefOf(agent);
+  if (agent.context !== 'cold') return { contract: kindDef.contract || undefined };
+  const own = kindDef.root ? builtInKind(kindDef.root)?.contract : undefined;
+  if (!kindDef.contract || kindDef.contract === own) return {};
+  return { contract: kindDef.contract, replacesDefinition: true };
 }

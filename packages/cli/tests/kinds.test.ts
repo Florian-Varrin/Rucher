@@ -7,18 +7,18 @@ import {
   CARNET_PROMPT_DIRECTORY,
   carnetPromptFiles,
   KIND_NAMES,
-  LAUNCH_DIRECTORY,
   parseKind,
   PLUGIN_DIRECTORY,
   pluginFiles,
   readActions,
   readKinds,
+  readStartBody,
+  START_SKILL,
   writeKindFiles,
 } from '../scripts/kinds.ts';
 
-const files = pluginFiles(readKinds());
-// The built-ins with a start command of their own.
-const LAUNCHED = KIND_NAMES.filter((kind) => kind !== 'free');
+const files = pluginFiles(readKinds(), readStartBody());
+const start = files.get(START_SKILL) ?? '';
 
 function frontmatterOf(text: string): Record<string, string> {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -45,17 +45,15 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every built-in but free has a start command, and next covers every next action', () => {
+test('one start skill for every kind, a cold agent per built-in, and next covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
+    'agents/free.md',
     'agents/implement.md',
     'agents/plan.md',
     'agents/research.md',
     'agents/review.md',
-    'commands/start/implement/SKILL.md',
-    'commands/start/plan/SKILL.md',
-    'commands/start/research/SKILL.md',
-    'commands/start/review/SKILL.md',
     'skills/next/SKILL.md',
+    'skills/start/SKILL.md',
   ]);
   const next = files.get('skills/next/SKILL.md') ?? '';
   expect(frontmatterOf(next).name).toBe('next');
@@ -106,22 +104,26 @@ test('Carnet holds every next step and contract, generated from docs/actions and
   expect(inject).toContain('**Inject and summarize:**');
 });
 
-test('start commands ask for a task name without a kind word, and a review is named <target>-check', () => {
-  for (const kind of ['research', 'plan', 'implement']) {
-    expect(files.get(`commands/start/${kind}/SKILL.md`)).toContain('without a kind word');
-  }
-  expect(files.get('commands/start/review/SKILL.md')).toContain('`<target>-check`');
+test('the start skill names agents without a kind word, a review <target>-check, and launches as Carnet says', () => {
+  expect(start).toContain('without a kind word');
+  expect(start).toContain('`<target>-check`');
+  expect(start).toContain('`Launch:` line');
+  expect(start).not.toContain('## Contract');
+  for (const kind of KIND_NAMES) expect(start).not.toContain(`rucher:${kind}`);
+  expect(start.length).toBeLessThan(3000);
+  const fields = frontmatterOf(start);
+  expect(fields['argument-hint']).toMatch(/^<kind\|workflow> <task> \[--fork\|--cold\]/);
+  expect(start).toContain('Arguments: $ARGUMENTS');
 });
 
-test('launch descriptions route understanding to research and planned changes to plan', () => {
-  const description = (kind: string) =>
-    String(frontmatterOf(files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '').description);
-  expect(description('research')).toContain('how something works');
-  expect(description('plan')).toContain('for understanding alone, use research');
-  expect(description('plan')).toContain('never the built-in Plan subagent or plan mode');
+test('the start description routes understanding to research and planned changes to plan', () => {
+  const description = String(frontmatterOf(start).description);
+  expect(description).toContain('how something works');
+  expect(description).toContain('for understanding alone, use research');
+  expect(description).toContain('never the built-in Plan subagent or plan mode');
 });
 
-test('frontmatter is valid and every command stays reachable by the model', () => {
+test('frontmatter is valid and every skill and agent stays reachable by the model', () => {
   for (const [path, content] of files) {
     const fields = frontmatterOf(content);
     const name = path.startsWith('agents/')
@@ -131,23 +133,11 @@ test('frontmatter is valid and every command stays reachable by the model', () =
     expect(fields.description).toBeTruthy();
     expect(fields['disable-model-invocation']).toBeUndefined();
   }
-  for (const kind of LAUNCHED) {
-    const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
-    expect(frontmatterOf(launch)['argument-hint']).toBeTruthy();
-    expect(launch).toContain('Arguments: $ARGUMENTS');
+  for (const kind of KIND_NAMES) {
+    expect(frontmatterOf(files.get(`agents/${kind}.md`) ?? '').description).toContain(
+      `/rucher:start ${kind}`,
+    );
   }
-});
-
-test('a start command leaves the contract to Carnet; a cold agent keeps it in its definition', () => {
-  for (const kind of LAUNCHED) {
-    const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
-    expect(launch).not.toContain('## Contract');
-    expect(launch).not.toContain('the contract below');
-  }
-  expect(files.get(`${LAUNCH_DIRECTORY}/implement/SKILL.md`)).toContain(
-    'Your contract and brief: `agent_brief` with your name.',
-  );
-  expect(files.get('agents/research.md')).toContain('`## For the main`');
 });
 
 test('writing the plugin removes the folders it no longer generates', () => {
@@ -157,6 +147,7 @@ test('writing the plugin removes the folders it no longer generates', () => {
     'skills/report',
     'skills/research',
     'commands/start/analyze',
+    'commands/start/review',
   ]) {
     mkdirSync(join(plugin, stale), { recursive: true });
     writeFileSync(join(plugin, stale, 'SKILL.md'), 'stale');
@@ -167,9 +158,9 @@ test('writing the plugin removes the folders it no longer generates', () => {
   expect(existsSync(join(plugin, 'skills/validate'))).toBe(false);
   expect(existsSync(join(plugin, 'skills/report'))).toBe(false);
   expect(existsSync(join(plugin, 'skills/research'))).toBe(false);
-  expect(existsSync(join(plugin, 'commands/start/analyze'))).toBe(false);
+  expect(existsSync(join(plugin, 'commands'))).toBe(false);
   expect(readFileSync(join(plugin, 'skills/rucher/SKILL.md'), 'utf8')).toBe('kept');
-  expect(existsSync(join(plugin, 'commands/start/review/SKILL.md'))).toBe(true);
+  expect(existsSync(join(plugin, START_SKILL))).toBe(true);
 });
 
 test('cold agents keep the contract, no fixed model, and Write only for their report', () => {
@@ -183,6 +174,12 @@ test('cold agents keep the contract, no fixed model, and Write only for their re
     expect(content).toContain('agent_done');
   }
   expect(existsSync(`${PLUGIN_DIRECTORY}/agents/analyze.md`)).toBe(false);
+});
+
+test('the cold free agent has no tool fence, and works in a worktree only when its brief names one', () => {
+  const free = files.get('agents/free.md') ?? '';
+  expect(frontmatterOf(free).disallowedTools).toBeUndefined();
+  expect(free).toContain('When your brief names a worktree, start every shell command');
 });
 
 test('the cold plan agent stays read-only, and the cold implement agent edits from its worktree', () => {

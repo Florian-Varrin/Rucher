@@ -21,7 +21,7 @@ To use a local build instead of the published CLI: `ln -s "$PWD/packages/cli/dis
 
 ### Generated files
 
-- `plugin/skills/rucher/SKILL.md` and the core rules are generated from [docs/workflow.md](docs/workflow.md); the launch commands (`plugin/commands/start/*`), `plugin/skills/next/SKILL.md`, the cold agents (`plugin/agents/*`) and Carnet's built-in kinds (`packages/carnet/src/prompt/kinds.ts`) from [docs/kinds/](docs/kinds/); Carnet's next steps (`packages/carnet/src/prompt/next-actions.ts`) from [docs/actions/](docs/actions/), cut into parts by `<!-- next:<part> -->` markers. Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift.
+- `plugin/skills/rucher/SKILL.md` and the core rules are generated from [docs/workflow.md](docs/workflow.md); `plugin/skills/start/SKILL.md` (from [docs/kinds/README.md](docs/kinds/README.md)), `plugin/skills/next/SKILL.md`, the cold agents (`plugin/agents/*`) and Carnet's built-in kinds (`packages/carnet/src/prompt/kinds.ts`) from [docs/kinds/](docs/kinds/); Carnet's next steps (`packages/carnet/src/prompt/next-actions.ts`) from [docs/actions/](docs/actions/), cut into parts by `<!-- next:<part> -->` markers. Edit the docs, never the generated files: `pnpm run build` regenerates them, and the tests fail when they drift.
 - Docs describe the current state only; history lives in git and the changelogs.
 
 ## Releasing

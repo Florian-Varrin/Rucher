@@ -51,7 +51,7 @@ test('main and fork lifecycle through the protocol', async () => {
   const id = carnet.agents.require(SESSION, 'banner').id;
   const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
-    `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}`,
+    `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
   );
   expect(started.structured).toBeUndefined();
   expect(existsSync(dirname(destination))).toBe(true);
@@ -240,8 +240,9 @@ test('agent_start records the kind, refused when omitted, and a review target', 
 });
 
 test('agent_start gives a cold agent its model from the config, a fork none, and refuses what cannot run', async () => {
+  // The line before the launch, which always comes last.
   const lastLine = async (args: Record<string, unknown>) =>
-    (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-1);
+    (await call('agent_start', { task: 't', ...args })).text.split('\n').at(-2);
   expect(
     await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
   ).toBe('Model: sonnet (default)');

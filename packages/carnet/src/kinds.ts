@@ -5,7 +5,7 @@ import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
 import type { KindDefinition } from '@rucher/protocol';
-import { agentTag, builtInKind, kindDefOf } from './kind-registry.ts';
+import { agentTag, kindDefOf } from './kind-registry.ts';
 import {
   applicableThen,
   checkProduced,
@@ -47,10 +47,28 @@ import { EMOJI } from './status/model.ts';
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
-export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | undefined {
-  const contract = builtInKind(agent.kind)?.contract;
+export function forkStartContext(
+  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'>,
+): string | undefined {
+  const contract = kindDefOf(agent).contract;
   if (!contract) return undefined;
   return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+}
+
+/** The Agent call that launches a started agent, in the mode it started in. */
+export function launchText(agent: Agent): string {
+  const prompt = `prompt starting "You are agent \`${agent.name}\`."`;
+  const report = `the report path <scratchpad>/${agent.name}.md`;
+  if (agent.context === 'cold') {
+    const model = agent.model ? `, model ${agent.model}` : '';
+    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
+  }
+  const given = [
+    agent.baseCommit && `the base commit ${agent.baseCommit}`,
+    agent.worktree && `the worktree ${agent.worktree}`,
+    agent.sandbox && `the sandbox ${agent.sandbox}`,
+  ].filter(Boolean);
+  return `Launch: Agent, subagent_type fork, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
 }
 
 // Given instead of a contract when the pairing is only a guess between sibling launches.

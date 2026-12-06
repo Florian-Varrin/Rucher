@@ -40,7 +40,7 @@ Claude Code specifics (payload parsing, session ids, transcript paths, settings 
 
 ## Generated files
 
-`pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, the launch commands, the `next` skill and the cold agents from `docs/kinds/`, and the next-action texts (`prompt/next-actions.ts`, keyed by gesture, `then` step and universal) from `docs/actions/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
+`pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, the `start` skill (`docs/kinds/README.md`), the `next` skill and one cold agent per built-in kind from `docs/kinds/`, and the next-action texts (`prompt/next-actions.ts`, keyed by gesture, `then` step and universal) from `docs/actions/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
 
 ## Status line
 

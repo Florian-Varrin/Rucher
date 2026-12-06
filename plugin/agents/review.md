@@ -1,6 +1,6 @@
 ---
 name: review
-description: 'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.'
+description: 'Cold Rucher review agent: reviews a diff and reports on the code: bugs, gaps against the task or the plan, risks, quality. Only through /rucher:start review or a cold promotion.'
 disallowedTools: Edit, NotebookEdit
 ---
 

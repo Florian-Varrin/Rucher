@@ -1526,7 +1526,7 @@ test('a fork reads its contract in its brief and at start; a cold agent has it i
   });
   expect(carnet.brief(SESSION, 'fix').contract).toBe(builtInKind('implement')?.contract);
   expect(carnet.brief(SESSION, 'look').contract).toBeUndefined();
-  const start = forkStartContext({ name: 'fix', kind: 'implement' }) ?? '';
+  const start = forkStartContext(carnet.agents.require(SESSION, 'fix')) ?? '';
   expect(start).toMatch(/^You are agent `fix`, an implement agent\. Your contract:/);
   expect(start).toContain(builtInKind('implement')?.contract ?? 'missing');
 });

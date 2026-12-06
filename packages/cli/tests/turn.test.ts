@@ -330,7 +330,7 @@ test("the main agent's launches are guarded: built-in Plan, plan mode, wrong sub
     }),
   );
   expect(plan?.permissionDecision).toBe('deny');
-  expect(plan?.permissionDecisionReason).toContain('/rucher:start:plan');
+  expect(plan?.permissionDecisionReason).toContain('/rucher:start plan');
   const carnet = openCarnet({ cwd: root, env });
   carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
   carnet.close();

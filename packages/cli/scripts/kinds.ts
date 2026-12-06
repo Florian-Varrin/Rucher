@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Sources, not the packages: this script runs while the workspace packages build.
@@ -19,39 +19,8 @@ export interface KindDoc {
   kind: KindName;
   fields: KindFields;
   intro: string;
-  // Absent for a kind with no start command of its own.
-  launch: string | undefined;
   contract: string;
 }
-
-const LAUNCH_ARGUMENTS: Partial<Record<KindName, string>> = {
-  research: '<question> [--cold [--model <model>]] [--sandbox <name>]',
-  plan: '<task> [--cold [--model <model>]] [--sandbox <name>]',
-  implement: '<task> [--cold [--model <model>]]',
-  review: '<agent | main[:<range>]> [--model <model>]',
-};
-
-const LAUNCH_DESCRIPTIONS: Partial<Record<KindName, string>> = {
-  research:
-    'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.',
-  plan: 'Launch a Rucher plan agent (fork, or cold with --cold; never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
-  implement:
-    'Launch a Rucher implement agent (fork, or cold with --cold) coding in its own worktree. Only when the human asks for one.',
-  review:
-    'Launch a Rucher review agent: a cold agent reviewing an implement agent or the main repo. Only when the human asks.',
-};
-
-const COLD_DESCRIPTIONS: Partial<Record<KindName, string>> = {
-  research:
-    'Cold Rucher research agent: answers one question, changes nothing. Only through /rucher:start:research --cold.',
-  plan: 'Cold Rucher plan agent: plans a change from its brief, changes nothing. Only through /rucher:start:plan --cold or a cold promotion.',
-  implement:
-    'Cold Rucher implement agent: implements its brief in its worktree. Only through /rucher:start:implement --cold or a cold promotion.',
-  review:
-    'Cold Rucher review agent: reviews a diff, changes nothing. Only through /rucher:start:review.',
-};
-
-const article = (kind: KindName) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 const GENERATED = (source: string) =>
   `<!-- Generated from ${source} by pnpm run build. Do not edit. -->`;
@@ -75,17 +44,13 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     throw new Error(`docs/kinds/${kind}.md: ${issues.join('; ')}`);
   }
   const parts = sections(body);
-  const launch = parts.get('Launch');
   const contract = parts.get('Contract');
   if (!contract) throw new Error(`docs/kinds/${kind}.md needs a Contract section`);
-  if (launch && !LAUNCH_ARGUMENTS[kind]) {
-    throw new Error(`docs/kinds/${kind}.md has a Launch section but no launch arguments`);
-  }
   const intro = body
     .slice(0, body.search(/^## /m))
     .replace(/^# .*\n/m, '')
     .trim();
-  return { kind, fields: parsed.data, intro, launch, contract };
+  return { kind, fields: parsed.data, intro, contract };
 }
 
 export interface ActionDoc {
@@ -135,26 +100,32 @@ function frontmatter(fields: Record<string, string | boolean>): string {
   return `---\n${lines.join('\n')}\n---\n`;
 }
 
-export function renderLaunchSkill(doc: KindDoc): string {
-  const description = LAUNCH_DESCRIPTIONS[doc.kind];
-  const argumentHint = LAUNCH_ARGUMENTS[doc.kind];
-  if (!doc.launch || !description || !argumentHint) {
-    throw new Error(`${doc.kind} has no start command`);
-  }
+export const START_ARGUMENTS =
+  '<kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]';
+
+const START_MARKER = '<!-- skill:start -->';
+
+export function readStartBody(): string {
+  const text = readFileSync(`${KINDS_DIRECTORY}/README.md`, 'utf8');
+  const marker = text.indexOf(START_MARKER);
+  if (marker < 0) throw new Error(`docs/kinds/README.md has no ${START_MARKER} marker`);
+  return text.slice(marker + START_MARKER.length).trim();
+}
+
+export function renderStartSkill(body: string): string {
   return `${frontmatter({
-    name: doc.kind,
-    description,
-    'argument-hint': argumentHint,
+    name: 'start',
+    description:
+      'Launch a Rucher agent, fork or cold: research answers one question, like how something works or why, and changes nothing; plan plans a wanted change and asks its questions (never the built-in Plan subagent or plan mode; for understanding alone, use research); implement codes in its own worktree; review reads a diff and reports findings; free, or a custom kind. Only when the human asks for an agent.',
+    'argument-hint': START_ARGUMENTS,
   })}
-${GENERATED(`docs/kinds/${doc.kind}.md`)}
+${GENERATED('docs/kinds/README.md')}
 
-# Launch ${article(doc.kind)} agent
-
-${doc.intro}
+# Launch an agent
 
 Arguments: $ARGUMENTS
 
-${doc.launch}
+${body}
 `;
 }
 
@@ -241,18 +212,26 @@ const COLD_BRIEF =
   'You do not see the conversation. Your first call is `agent_brief` with your name: your mission, the documents to read (open them from their path when the work needs them), and what the main attached.';
 
 // Subagents share the main's working directory, so the worktree is reached by its path.
-const COLD_WORKTREE =
-  'Your brief names your worktree: start every shell command with `cd <worktree> &&` and give files by absolute path.';
+const IN_WORKTREE =
+  'start every shell command with `cd <worktree> &&` and give files by absolute path.';
+const COLD_WORKTREE = `Your brief names your worktree: ${IN_WORKTREE}`;
+const COLD_MAYBE_WORKTREE = `When your brief names a worktree, ${IN_WORKTREE}`;
+
+function firstSentence(text: string): string {
+  const sentence = /^[^.]*\./.exec(text)?.[0] ?? text;
+  return sentence.charAt(0).toLowerCase() + sentence.slice(1);
+}
 
 export function renderColdAgent(doc: KindDoc): string {
-  const description = COLD_DESCRIPTIONS[doc.kind];
-  if (!description) throw new Error(`${doc.kind} has no cold agent`);
-  // No model key: the model comes from the config at launch. The guard, not the tool list, keeps an
-  // implement agent's edits in its worktree.
+  const flag = doc.fields.mode === 'cold' ? '' : ' --cold';
+  const description = `Cold Rucher ${doc.kind} agent: ${firstSentence(doc.intro)} Only through /rucher:start ${doc.kind}${flag} or a cold promotion.`;
+  // No model key: the model comes from the config at launch. The guard, not the tool list, keeps a
+  // worktree agent's edits in its worktree.
   const fields: Record<string, string> = { name: doc.kind, description };
   const access = [doc.fields.access ?? []].flat();
   if (!access.includes('worktree')) fields.disallowedTools = 'Edit, NotebookEdit';
-  const brief = access.includes('worktree') ? `${COLD_BRIEF} ${COLD_WORKTREE}` : COLD_BRIEF;
+  const worktree = access[0] === 'worktree' ? COLD_WORKTREE : COLD_MAYBE_WORKTREE;
+  const brief = access.includes('worktree') ? `${COLD_BRIEF} ${worktree}` : COLD_BRIEF;
   return `${frontmatter(fields)}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 
@@ -262,22 +241,19 @@ ${doc.contract}
 `;
 }
 
-// Claude Code names a command by its folder under commands/, so start/<kind> reads /rucher:start:<kind>;
-// skills/ is read one level deep and can't nest.
-export const LAUNCH_DIRECTORY = 'commands/start';
+export const START_SKILL = 'skills/start/SKILL.md';
 
-export function pluginFiles(docs: KindDoc[]): Map<string, string> {
+export function pluginFiles(docs: KindDoc[], startBody: string): Map<string, string> {
   const files = new Map<string, string>();
-  for (const doc of docs) {
-    if (doc.launch) files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
-    if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
-  }
+  for (const doc of docs) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
+  files.set(START_SKILL, renderStartSkill(startBody));
   files.set('skills/next/SKILL.md', renderNextSkill());
   return files;
 }
 
 // Folders no longer generated: removed so a stale command never sits beside its new name.
 const RETIRED_FOLDERS = [
+  'commands/start',
   ...KIND_NAMES.map((kind) => `skills/${kind}`),
   ...['inject', 'validate', 'apply', 'triage', 'finish', 'report'].map(
     (action) => `skills/${action}`,
@@ -285,10 +261,16 @@ const RETIRED_FOLDERS = [
 ];
 
 export function writeKindFiles(pluginDirectory = PLUGIN_DIRECTORY): void {
-  for (const folder of [...RETIRED_FOLDERS, LAUNCH_DIRECTORY]) {
+  for (const folder of RETIRED_FOLDERS) {
     rmSync(`${pluginDirectory}/${folder}`, { recursive: true, force: true });
   }
-  for (const [path, content] of pluginFiles(readKinds())) {
+  if (
+    existsSync(`${pluginDirectory}/commands`) &&
+    !readdirSync(`${pluginDirectory}/commands`).length
+  ) {
+    rmSync(`${pluginDirectory}/commands`, { recursive: true });
+  }
+  for (const [path, content] of pluginFiles(readKinds(), readStartBody())) {
     const target = `${pluginDirectory}/${path}`;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);

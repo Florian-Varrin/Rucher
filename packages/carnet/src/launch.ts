@@ -5,7 +5,7 @@ import type { Verdict } from './guard.ts';
 export const LAUNCH_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task', 'EnterPlanMode']);
 
 export const BUILT_IN_PLAN_DENIED =
-  'In a Rucher session a plan agent is a Rucher fork, never the built-in Plan subagent: use /rucher:start:plan (agent_start with kind plan, then Agent with subagent_type fork and the agent name as description). For a question with no change, use /rucher:start:research.';
+  'In a Rucher session a plan agent is a Rucher fork, never the built-in Plan subagent: use /rucher:start plan (agent_start with kind plan, then Agent with subagent_type fork and the agent name as description). For a question with no change, use /rucher:start research.';
 
 // A custom kind runs cold as the cold agent of the built-in it extends; with none, only as a fork.
 function coldType(agent: Agent): string | undefined {

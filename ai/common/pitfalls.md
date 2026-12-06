@@ -46,7 +46,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Kind confusion with a built-in subagent type happens before any skill body loads**: only descriptions, MCP instructions and core rules steer it; the PreToolUse deny on `Agent` is the backstop.
 - **Scratchpads sit under `/tmp/claude-<uid>` on Linux whatever `TMPDIR` says**, and macOS `/tmp` is `/private/tmp`: the guard compares real paths across all known roots.
 - **Pattern guards on Bash judge text, not effects**: quotes, comments and heredocs must be parsed as text; git global options (`-C`, `-c`) must be matched.
-- **Plugin command names follow their folder under `commands/`** (`start/review` gives `rucher:start:review`); `skills/` is read one level deep.
+- **Plugin skill names follow their folder under `skills/`**, read one level deep (`skills/start` gives `rucher:start`); a folder under `commands/` nests (`commands/start/review` gives `rucher:start:review`).
 - **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
 - **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.

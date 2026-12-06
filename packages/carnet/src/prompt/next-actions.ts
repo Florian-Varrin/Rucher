@@ -61,7 +61,7 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
     route: `- **Send back to {{target}},** only while it is not applied: the finding joins its list of fixes;`,
   },
   spawn: {
-    option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start:{{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
+    option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start {{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
     route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
   },
   triage: {

@@ -21,6 +21,7 @@ import {
   nextAgent,
   reportSummary,
   openQuestionsText,
+  launchText,
   promoteText,
 } from '../kinds.ts';
 import { MAX_ALTERNATIVES } from '../questions.ts';
@@ -107,7 +108,7 @@ function coldAboveSetting(carnet: Carnet): unknown {
 const agentStart = defineTool({
   name: 'agent_start',
   description:
-    'Main only. Register an agent before launching it in a later message; returns its report destination.',
+    'Main only. Register an agent before launching it in a later message; returns its report destination and the exact launch.',
   schema: z.object({
     name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
     task: z.string().min(1).describe('One-line task given to the fork'),
@@ -195,7 +196,7 @@ const agentStart = defineTool({
       agent.mission || agent.attachments?.length
         ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
         : '';
-    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${mainContextLine(carnet, sessionId, cold)}`;
+    const extra = `${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${mainContextLine(carnet, sessionId, cold)}`;
     if (!workspace) {
       return {
         text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
