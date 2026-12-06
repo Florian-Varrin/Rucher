@@ -29,6 +29,7 @@ test('migrates an in-memory database to the latest version', () => {
     'session_repos',
     'sessions',
     'table_items',
+    'workflow_runs',
   ]);
   db.close();
 });

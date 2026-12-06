@@ -8,6 +8,7 @@ metadata:
 - Schema and migrations: `packages/carnet/src/db/schema.ts`; `schema-v<N>.test.ts` for migrations from v11 on, in `packages/carnet/tests`.
 - MCP tools and their zod schemas: `packages/carnet/src/mcp/tools.ts`; server instructions: `mcp/instructions.ts`; session resolution: `mcp/session.ts`.
 - Agent lifecycle and statuses: `packages/carnet/src/agents.ts`; per-kind behaviour and report summaries: `kinds.ts`; findings and triage routes: `findings.ts`; kind registry, checks and snapshots: `kind-registry.ts` (schemas in `packages/protocol/src/kinds.ts`).
+- Workflows: `workflow-registry.ts` (load, checks), `workflow-runs.ts` (the `workflow_runs` rows), `workflow-steps.ts` (an agent's place in its run, start of a run step, what a spawned step inherits); the run's effect on next steps is in `next-steps.ts` and `decideText` in `kinds.ts`.
 - Hooks: `packages/carnet/src/hook/` (logic), `packages/cli/src/commands/hook.ts` (entry), `plugin/hooks/hooks.json` (wiring).
 - Guard: `packages/carnet/src/guard.ts`, `launch.ts`, `shell.ts`; pairing: `subagents.ts`.
 - Claude Code specifics: `packages/carnet/src/hosts/claude-code.ts`.

@@ -173,6 +173,9 @@ export interface ThenContext {
   // A target that can still take sent work back.
   canResumeSource: boolean;
   planSteps: number;
+  // A workflow run's steps, put first in this order, and the one its agent already took.
+  first?: readonly string[] | undefined;
+  drop?: string | undefined;
 }
 
 /** The then steps that still apply, in the kind's order. */
@@ -180,7 +183,11 @@ export function applicableThen(
   agent: EndAgent & Pick<Agent, 'worktree' | 'status'>,
   context: ThenContext,
 ): string[] {
-  return thenOf(agent, context.kinds).filter((text) => {
+  const first = context.first ?? [];
+  const own = thenOf(agent, context.kinds).filter(
+    (text) => text !== context.drop && !first.includes(text),
+  );
+  return [...first, ...own].filter((text) => {
     const step = parseThen(text);
     if (!step || !context.host.includes(step.primitive)) return false;
     switch (step.primitive) {

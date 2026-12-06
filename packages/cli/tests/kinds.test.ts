@@ -78,13 +78,14 @@ test('Carnet holds every next step and contract, generated from docs/actions and
     later: ['option'],
     modify: ['option'],
     plan: ['ask'],
-    promote: ['option'],
+    promote: ['option', 'workflow'],
     question: ['questions'],
     read: ['ask'],
     'resume-source': ['option', 'route'],
-    spawn: ['option', 'route'],
+    spawn: ['option', 'route', 'workflow'],
     triage: ['triage', 'decide', 'route', 'after'],
     waves: ['option'],
+    workflow: ['alternatives', 'worktree', 'back', 'waiting', 'next'],
   });
   const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};
   expect(triage.decide).toContain('**Pass 1, what:**');
@@ -112,7 +113,10 @@ test('the start skill names agents without a kind word, a review <target>-check,
   for (const kind of KIND_NAMES) expect(start).not.toContain(`rucher:${kind}`);
   expect(start.length).toBeLessThan(3000);
   const fields = frontmatterOf(start);
-  expect(fields['argument-hint']).toMatch(/^<kind\|workflow> <task> \[--fork\|--cold\]/);
+  expect(fields['argument-hint']).toMatch(
+    /^<kind\|workflow> <task> \[--from <kind>\] \[--fork\|--cold\]/,
+  );
+  expect(start).toContain('`WORKTREE_REQUIRED`');
   expect(start).toContain('Arguments: $ARGUMENTS');
 });
 

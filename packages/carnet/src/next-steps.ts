@@ -12,6 +12,7 @@ import {
 import { hostById } from './hosts/host.ts';
 import { NEXT_ACTIONS } from './prompt/next-actions.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
+import { loopRounds, loopSpent, type RunStep, runStepOf, runThen } from './workflow-steps.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
 export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -20,15 +21,21 @@ export function canSendBack(carnet: Carnet, session: string, target: string | nu
   return !!source && source.status !== 'test' && source.status !== 'closed';
 }
 
-export function thenContext(carnet: Carnet, session: string, agent: Agent): ThenContext {
+export function thenContext(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  step: RunStep | undefined = runStepOf(carnet, agent),
+): ThenContext {
   const plan = deliverablesOf(agent).includes('plan')
     ? extractSection(readReport(agent.reportPath) ?? '', ['plan'])
     : undefined;
   return {
     kinds: carnet.kinds(),
     host: hostById(carnet.sessions.require(session).host).thenPrimitives,
-    canResumeSource: canSendBack(carnet, session, agent.target),
+    canResumeSource: canSendBack(carnet, session, agent.target) && !loopSpent(step),
     planSteps: planSteps(plan).length,
+    ...runThen(step),
   };
 }
 
@@ -45,18 +52,56 @@ function part(action: string, name: string): string | undefined {
   return NEXT_ACTIONS[ACTION_FILE[action] ?? action]?.[name];
 }
 
-function fill(text: string, values: { kind?: string | undefined; target?: string | null }): string {
+export interface FillValues {
+  kind?: string | undefined;
+  target?: string | null | undefined;
+  run?: number | undefined;
+  agent?: string | undefined;
+  round?: number | undefined;
+  rounds?: number | undefined;
+  worktree?: string | undefined;
+}
+
+export function fill(text: string, values: FillValues): string {
   const kind = values.kind ?? '';
   return text
     .replaceAll('{{kind}}', kind)
     .replaceAll('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1))
-    .replaceAll('{{target}}', values.target ?? 'its target');
+    .replaceAll('{{target}}', values.target ?? 'its target')
+    .replaceAll('{{run}}', String(values.run ?? ''))
+    .replaceAll('{{agent}}', values.agent ?? '')
+    .replaceAll('{{round}}', String(values.round ?? ''))
+    .replaceAll('{{rounds}}', String(values.rounds ?? ''))
+    .replaceAll('{{worktree}}', values.worktree ?? '');
 }
 
-function stepText(text: string, name: string, agent: Agent): string | undefined {
+// A kind that works in a worktree by default gets one before it starts.
+function worktreeHint(carnet: Carnet, kind: string | undefined): string {
+  const access = kind ? carnet.kinds().resolved.get(kind)?.value.access : undefined;
+  return [access].flat()[0] === 'worktree' ? (part('workflow', 'worktree') ?? '') : '';
+}
+
+function stepText(
+  text: string,
+  name: string,
+  agent: Agent,
+  values: FillValues = {},
+): string | undefined {
   const step = parseThen(text);
   const found = step && part(step.primitive, name);
-  return found && fill(found, { kind: step.kind, target: agent.target });
+  return found && fill(found, { kind: step.kind, target: agent.target, ...values });
+}
+
+/** The workflow's own wording of a then step, else its usual option. */
+export function workflowStepText(
+  carnet: Carnet,
+  text: string,
+  agent: Agent,
+  run: number,
+): string | undefined {
+  const kind = parseThen(text)?.kind;
+  const values = { run, worktree: worktreeHint(carnet, kind) };
+  return stepText(text, 'workflow', agent, values) ?? stepText(text, 'option', agent, values);
 }
 
 const RECOMMENDED = ' (Recommended)';
@@ -65,29 +110,60 @@ function recommend(option: string): string {
   return option.replace(/:\*\*|,\*\*/, (end) => `${RECOMMENDED}${end}`);
 }
 
-/** The options of an agent's then, its recommended step first, then every agent's own. */
-function optionsBlock(agent: Agent, applicable: readonly string[]): string[] {
-  const recommended = recommendedStep(agent, applicable);
+/**
+ * The options of an agent's then, its recommended step first, then every agent's own. In a
+ * workflow run, the run's step leads and the other then steps follow as alternatives.
+ */
+function optionsBlock(
+  carnet: Carnet,
+  agent: Agent,
+  applicable: readonly string[],
+  step: RunStep | undefined,
+): string[] {
+  const workflowStep = step?.current
+    ? runThen(step).first?.find((text) => applicable.includes(text))
+    : undefined;
+  const back = step?.backTo;
+  const recommended =
+    back !== undefined ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
   const ordered = recommended
     ? [recommended, ...applicable.filter((text) => text !== recommended)]
     : [...applicable];
+  const lead: string[] = [];
   const options: string[] = [];
   const steps: string[] = [];
+  if (back && step) {
+    const text = part('workflow', 'back');
+    const loopStep = step.run.workflow.steps[step.index + 1];
+    const round = step.run.reviewRounds;
+    const rounds = loopStep ? loopRounds(carnet, loopStep) : undefined;
+    if (text) lead.push(recommend(fill(text, { agent: back.name, round, rounds })));
+  }
   for (const text of ordered) {
-    const option = stepText(text, 'option', agent);
+    const option =
+      text === workflowStep
+        ? workflowStepText(carnet, text, agent, step!.run.id)
+        : stepText(text, 'option', agent);
     if (!option) continue;
-    options.push(text === recommended ? recommend(option) : option);
+    if (text === recommended) lead.push(recommend(option));
+    else options.push(option);
     const extra = stepText(text, 'steps', agent);
     if (extra) steps.push(extra);
   }
   const closeRecommended =
     recommended !== undefined && parseThen(recommended)?.primitive === 'none';
+  const universals: string[] = [];
   for (const universal of ['modify', 'close', 'later']) {
     const option = part(universal, 'option');
     if (!option) continue;
-    options.push(universal === 'close' && closeRecommended ? recommend(option) : option);
+    universals.push(universal === 'close' && closeRecommended ? recommend(option) : option);
   }
-  return [options.join('\n'), ...steps];
+  const alternatives =
+    workflowStep && options.length ? [part('workflow', 'alternatives') ?? '', ...options] : [];
+  const listed = workflowStep
+    ? [...lead, ...universals, ...alternatives]
+    : [...lead, ...options, ...universals];
+  return [listed.join('\n'), ...steps];
 }
 
 function triageParts(carnet: Carnet, session: string, agent: Agent): string[] {
@@ -105,7 +181,15 @@ function triageParts(carnet: Carnet, session: string, agent: Agent): string[] {
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
 export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  const step = runStepOf(carnet, agent);
   const parts: string[] = [];
+  if (step?.current && step.loop && agent.blockedOn) {
+    return fill(part('workflow', 'waiting') ?? '', {
+      agent: agent.blockedOn,
+      round: step.loop.used,
+      rounds: step.loop.rounds,
+    });
+  }
   if (carnet.questions.list(session, agent.name, true).length > 0) {
     parts.push(part('question', 'questions') ?? '');
   }
@@ -121,10 +205,25 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
       asked = true;
       parts.push(part(gesture, 'ask') ?? '');
       parts.push(
-        ...optionsBlock(agent, applicableThen(agent, thenContext(carnet, session, agent))),
+        ...optionsBlock(
+          carnet,
+          agent,
+          applicableThen(agent, thenContext(carnet, session, agent, step)),
+          step,
+        ),
       );
     }
   }
   const text = parts.filter(Boolean).join('\n\n');
   return text || undefined;
+}
+
+/** What a run does once its current agent's triage ended: its next step, or its end. */
+export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
+  const run = carnet.runs.get(step.run.id);
+  if (!run) return undefined;
+  if (run.status === 'done') return `Workflow ${run.name} (run ${run.id}) done`;
+  if (run.status !== 'running' || !step.transition?.startsWith('spawn ')) return undefined;
+  const option = workflowStepText(carnet, step.transition, agent, run.id);
+  return option && `${fill(part('workflow', 'next') ?? '', { run: run.id })}\n${option}`;
 }

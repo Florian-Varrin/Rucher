@@ -1,0 +1,360 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { beforeEach, expect, test } from 'vite-plus/test';
+import { type Carnet, loadKinds, loadWorkflows, rucherPaths } from '../src/index.ts';
+import { createCarnetServer } from '../src/mcp/index.ts';
+import { makeCarnet, SESSION, testHome } from './helpers.ts';
+
+let carnet: Carnet;
+let root: string;
+let client: Client;
+
+async function call(name: string, args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  const text = (result.content as { type: string; text?: string }[])
+    .map((content) => content.text ?? '')
+    .join('\n');
+  return { text, isError: result.isError === true };
+}
+
+beforeEach(async () => {
+  const made = makeCarnet();
+  carnet = made.carnet;
+  root = made.root;
+  const server = createCarnetServer({
+    carnet,
+    env: { CLAUDE_CODE_SESSION_ID: SESSION },
+    cwd: root,
+    ppid: 1,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(clientTransport);
+});
+
+function report(name: string, body: string): string {
+  const path = join(root, `${name}-${Math.random().toString(36).slice(2)}.md`);
+  writeFileSync(path, body);
+  return path;
+}
+
+function userWorkflow(env: NodeJS.ProcessEnv, file: string, text: string): void {
+  const directory = join(rucherPaths(env).config, 'workflows');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, file), text);
+}
+
+const run = (id: number) => carnet.runs.get(id)!;
+
+test('the built-in workflows load and hold', () => {
+  const env = testHome();
+  const workflows = loadWorkflows(loadKinds(env, null), env, null);
+  expect(workflows.problems).toEqual([]);
+  expect([...workflows.resolved.keys()].sort()).toEqual([
+    'bugfix',
+    'feature',
+    'plan-implement',
+    'spike',
+  ]);
+  expect(workflows.resolved.get('feature')?.value.steps?.map((step) => step.kind)).toEqual([
+    'research',
+    'plan',
+    'implement',
+    'review',
+  ]);
+});
+
+test('workflow checks refuse what a run could not follow, and extends finds cycles', () => {
+  const env = testHome();
+  const bad = (file: string, steps: string) =>
+    userWorkflow(env, `${file}.md`, `---\nname: ${file}\nsteps:\n${steps}\n---\n`);
+  bad('unknown', '  - kind: nope');
+  bad('jump', '  - kind: research\n  - kind: review\n    via: promote');
+  bad('loopy', '  - kind: research\n  - kind: plan\n    via: spawn\n    loop: { back: inject }');
+  bad(
+    'runner',
+    '  - kind: research\n    run: claude/opus\n  - kind: plan\n    via: promote\n    run: claude/sonnet',
+  );
+  bad('elsewhere', '  - kind: research\n    then: inject\n  - kind: plan\n    via: promote');
+  bad('research', '  - kind: research');
+  bad('first', '  - kind: research\n    via: spawn');
+  userWorkflow(env, 'a.md', '---\nname: a\nextends: b\n---\n');
+  userWorkflow(env, 'b.md', '---\nname: b\nextends: a\n---\n');
+  userWorkflow(
+    env,
+    'quick.md',
+    '---\nname: quick\nextends: feature\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n',
+  );
+  const workflows = loadWorkflows(loadKinds(env, null), env, null);
+  const problem = (name: string) =>
+    workflows.problems
+      .filter((item) => item.name === name)
+      .map((item) => item.message)
+      .join(' | ');
+  expect(problem('unknown')).toContain('no valid kind named nope');
+  expect(problem('jump')).toContain("via promote needs promote review in research's then");
+  expect(problem('loopy')).toContain("loop back inject is not in plan's then");
+  expect(problem('runner')).toContain("via promote keeps the agent's backend and model");
+  expect(problem('elsewhere')).toContain('leads elsewhere than the next step');
+  expect(problem('research')).toContain('a kind is named research too');
+  expect(problem('first')).toContain('the first step starts the run');
+  expect(problem('a')).toContain('extends cycle');
+  expect(workflows.resolved.has('a')).toBe(false);
+  expect(workflows.resolved.get('quick')?.value.steps).toHaveLength(2);
+});
+
+test('feature runs from research to review, a human gesture between each step', async () => {
+  const started = await call('agent_start', {
+    name: 'cart',
+    task: 'Add a cart',
+    kind: 'feature',
+    base_commit: 'abc',
+  });
+  expect(started.text).toContain(
+    'Workflow feature (run 1): step 1/4 research, next plan (promote)',
+  );
+  const cart = () => carnet.agents.require(SESSION, 'cart');
+  expect(cart()).toMatchObject({ kind: 'research', workflowRun: 1, stepIndex: 0 });
+
+  await call('agent_done', { name: 'cart', report_path: report('cart', '## For the main\n\nok') });
+  const research = (await call('agent_report', { name: 'cart' })).text;
+  expect(research).toContain('Workflow feature (run 1): step 1/4 research, next plan (promote)');
+  expect(research).toContain(
+    "**Plan next (Recommended):** the workflow's next step: `agent_promote` with `kind: plan`",
+  );
+  expect(research).toContain('Alternatives, off the workflow');
+  expect(research.indexOf('**Modify:**')).toBeLessThan(research.indexOf('Alternatives'));
+  expect(research.slice(research.indexOf('Alternatives'))).toContain('**Inject:**');
+
+  expect((await call('agent_promote', { name: 'cart', kind: 'plan' })).text).toContain(
+    'workflow feature (run 1): step 2/4 plan',
+  );
+  expect(run(1)).toMatchObject({ stepIndex: 1, status: 'running' });
+  await call('agent_done', {
+    name: 'cart',
+    report_path: report('cart', '## Plan\n\n1. Add the table\n2. Add the route'),
+    questions: [{ text: 'Session or user cart?', recommendation: 'user' }],
+  });
+  expect(cart().status).toBe('answer');
+  await call('agent_answer', { name: 'cart', answers: [{ n: 1, answer: 'user' }] });
+  const plan = (await call('agent_report', { name: 'cart' })).text;
+  expect(plan).toContain('**Implement next (Recommended):**');
+  expect(plan).toContain('in a worktree created at the base commit');
+
+  await call('agent_promote', { name: 'cart', kind: 'implement', worktree: '/wt/cart' });
+  expect(run(1)).toMatchObject({ stepIndex: 2 });
+  await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
+  expect(cart().status).toBe('apply');
+  const implement = (await call('agent_report', { name: 'cart' })).text;
+  expect(implement).toContain('**Spawn review (Recommended):**');
+  expect(implement).toContain('`workflow_run: 1`');
+  expect(implement.slice(implement.indexOf('Alternatives'))).toContain('**Apply:**');
+
+  expect(
+    (await call('agent_start', { name: 'cart-check', task: 'Review', workflow_run: 1 })).text,
+  ).toContain('MISSION_REQUIRED');
+  const review = await call('agent_start', {
+    name: 'cart-check',
+    task: 'Review the cart',
+    workflow_run: 1,
+    mission: 'Check the cart against its plan',
+  });
+  expect(review.text).toContain('step 4/4 review');
+  expect(review.text).toContain('subagent_type rucher:review');
+  expect(carnet.agents.require(SESSION, 'cart-check')).toMatchObject({
+    kind: 'review',
+    target: 'cart',
+    stepIndex: 3,
+  });
+  expect(run(1)).toMatchObject({
+    stepIndex: 3,
+    agentId: carnet.agents.require(SESSION, 'cart-check').id,
+  });
+  const afterSpawn = (await call('agent_report', { name: 'cart' })).text;
+  expect(afterSpawn).toContain('**Apply (Recommended):**');
+  expect(afterSpawn).not.toContain('Spawn review');
+
+  await call('agent_done', {
+    name: 'cart-check',
+    report_path: report('check', '## Verdict\n\nOK with remarks'),
+    findings: [{ severity: 'to_fix', text: 'no index', location: 'db.ts:3', route: 'in main' }],
+  });
+  const findings = (await call('review_findings', { name: 'cart-check' })).text;
+  expect(findings).toContain('route: send back (reviewer: in main)');
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'fix' }] });
+  const decided = await call('review_decide', {
+    name: 'cart-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  expect(decided.text).toContain(
+    'cart-check: round 1 of 3 sent back, stays open until cart finishes',
+  );
+  expect(decided.text).toContain('send to cart:');
+  expect(run(1)).toMatchObject({ status: 'looping', reviewRounds: 1 });
+  expect(carnet.agents.require(SESSION, 'cart-check')).toMatchObject({
+    status: 'review',
+    blockedOn: 'cart',
+  });
+  expect((await call('agent_report', { name: 'cart-check' })).text).toContain('Waits for cart');
+
+  await call('agent_step', { name: 'cart', step: 'answered', next: 'running' });
+  await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- index') });
+  const back = (await call('agent_report', { name: 'cart' })).text;
+  expect(back).toContain("**Back to cart-check (Recommended):** the workflow's loop, round 1 of 3");
+
+  await call('agent_step', { name: 'cart-check', step: 'answered', next: 'running' });
+  expect(run(1).status).toBe('running');
+  await call('agent_done', {
+    name: 'cart-check',
+    report_path: report('check', '## Verdict\n\nOK with remarks'),
+    findings: [{ severity: 'suggestion', text: 'rename' }],
+  });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'fix' }] });
+  const last = await call('review_decide', {
+    name: 'cart-check',
+    decisions: [{ n: 1, decision: 'fixed' }],
+  });
+  expect(last.text).toContain('cart-check triaged');
+  expect(last.text).toContain('Workflow feature (run 1) done');
+  expect(run(1).status).toBe('done');
+  expect((await call('agent_report', { name: 'cart' })).text).toContain('**Apply (Recommended):**');
+});
+
+test('a loop sends back at most its rounds, then the run goes on with the open findings', async () => {
+  userWorkflow(
+    carnet.env,
+    'twice.md',
+    [
+      '---',
+      'name: twice',
+      'steps:',
+      '  - kind: implement',
+      '  - kind: review',
+      '    via: spawn',
+      '    loop: { back: resume source, rounds: 2 }',
+      '  - kind: implement',
+      '    via: spawn',
+      '---',
+    ].join('\n'),
+  );
+  await call('agent_start', { name: 'ring', task: 't', kind: 'twice', worktree: '/wt/ring' });
+  await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
+  await call('agent_start', { name: 'ring-check', task: 't', workflow_run: 1, mission: 'm' });
+  const reviewer = carnet.agents.require(SESSION, 'ring-check').id;
+
+  for (const round of [1, 2]) {
+    await call('agent_done', {
+      name: 'ring-check',
+      report_path: report('check', '## Verdict\n\nNeeds rework'),
+      findings: [{ severity: 'blocking', text: `bug ${round}` }],
+    });
+    await call('review_decide', { name: 'ring-check', decisions: [{ n: 1, decision: 'fix' }] });
+    const sent = await call('review_decide', {
+      name: 'ring-check',
+      decisions: [{ n: 1, decision: 'sent' }],
+    });
+    expect(sent.text).toContain(`round ${round} of 2 sent back`);
+    await call('agent_step', { name: 'ring', step: 'answered', next: 'running' });
+    await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- y') });
+    await call('agent_step', { name: 'ring-check', step: 'answered', next: 'running' });
+    expect(carnet.agents.require(SESSION, 'ring-check').id).toBe(reviewer);
+  }
+  await call('agent_done', {
+    name: 'ring-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [
+      { severity: 'blocking', text: 'still wrong' },
+      { severity: 'suggestion', text: 'later' },
+    ],
+  });
+  const findings = (await call('review_findings', { name: 'ring-check' })).text;
+  expect(findings).not.toContain('send back');
+  await call('review_decide', {
+    name: 'ring-check',
+    decisions: [
+      { n: 1, decision: 'fix' },
+      { n: 2, decision: 'deferred' },
+    ],
+  });
+  const exit = await call('review_decide', {
+    name: 'ring-check',
+    decisions: [{ n: 1, decision: 'fixed' }],
+  });
+  expect(exit.text).toContain('ring-check: 1 deferred, stays open');
+  expect(exit.text).toContain('Workflow run 1 goes on with its next step:');
+  expect(exit.text).toContain('**Spawn implement:**');
+  expect(run(1)).toMatchObject({ status: 'running', reviewRounds: 2, stepIndex: 1 });
+
+  await call('agent_start', { name: 'ring-polish', task: 't', workflow_run: 1, worktree: false });
+  const next = carnet.agents.require(SESSION, 'ring-polish');
+  expect(next.attachments).toEqual([{ type: 'findings', review: reviewer, n: [2] }]);
+  expect(run(1)).toMatchObject({ stepIndex: 2, agentId: next.id, reviewRounds: 0 });
+  expect(carnet.brief(SESSION, 'ring-polish').parts.map((part) => part.title)).toContain(
+    'Findings 2 of ring-check',
+  );
+});
+
+test('--from skips steps, a run step refuses the wrong kind, and an off-path promote leaves the run', async () => {
+  expect(
+    (await call('agent_start', { name: 'auth', task: 't', kind: 'feature', from: 'waves' })).text,
+  ).toContain('Workflow feature has no waves step');
+  expect(
+    (await call('agent_start', { name: 'auth', task: 't', kind: 'research', from: 'plan' })).text,
+  ).toContain('from goes with a workflow');
+  const started = await call('agent_start', {
+    name: 'auth',
+    task: 't',
+    kind: 'bugfix',
+    from: 'implement',
+  });
+  expect(started.text).toContain('WORKTREE_REQUIRED');
+  await call('agent_start', { name: 'sso', task: 't', kind: 'feature', from: 'plan' });
+  expect(carnet.agents.require(SESSION, 'sso')).toMatchObject({ kind: 'plan', stepIndex: 1 });
+  expect((await call('agent_start', { name: 'x', task: 't', workflow_run: 1 })).text).toContain(
+    'goes on by promote implement',
+  );
+  await call('agent_start', { name: 'look', task: 't', kind: 'feature' });
+  await call('agent_done', { name: 'look', report_path: report('look', '## For the main\n\nok') });
+  expect(
+    (await call('agent_promote', { name: 'look', kind: 'implement', worktree: '/wt/l' })).text,
+  ).toContain('workflow feature (run 2) left: implement is off its path');
+  expect(run(2).status).toBe('left');
+  expect(carnet.agents.require(SESSION, 'look').workflowRun).toBeNull();
+});
+
+test('a step run is the launch level: a fork keeps the main backend, cold resolves it', async () => {
+  userWorkflow(
+    carnet.env,
+    'mixed.md',
+    ['---', 'name: mixed', 'steps:', '  - kind: research', '    run: cursor/grok', '---'].join(
+      '\n',
+    ),
+  );
+  expect((await call('agent_start', { name: 'deep', task: 't', kind: 'mixed' })).text).toContain(
+    'RUN_FIXED',
+  );
+  expect(
+    (
+      await call('agent_start', {
+        name: 'deep',
+        task: 't',
+        kind: 'mixed',
+        cold: true,
+        mission: 'm',
+      })
+    ).text,
+  ).toContain('BACKEND_UNAVAILABLE');
+});
+
+test('an invalid workflow is recorded and never stops a kind from starting', async () => {
+  userWorkflow(carnet.env, 'broken.md', '---\nname: broken\nsteps: nope\n---\n');
+  expect((await call('agent_start', { name: 'b', task: 't', kind: 'broken' })).text).toContain(
+    'INVALID_WORKFLOW',
+  );
+  expect((await call('agent_start', { name: 'r', task: 't', kind: 'research' })).text).toContain(
+    'r started',
+  );
+});

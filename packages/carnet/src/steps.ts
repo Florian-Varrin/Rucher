@@ -5,6 +5,7 @@ import { CarnetError } from './errors.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
 import { EMOJI, OPEN_AGENT_STATUSES } from './status/model.ts';
 import { tableIsAbout } from './table.ts';
+import { runStepOf } from './workflow-steps.ts';
 
 type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -80,6 +81,11 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
       carnet.events.log(session, { type: step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.
       carnet.agents.update(session, name, { status: next, note: note ?? null, blockedOn: null });
+      // A loop's reviewer resumed: the round goes on from its side.
+      const runStep = runStepOf(carnet, agent);
+      if (runStep?.current && runStep.run.status === 'looping' && next === 'running') {
+        carnet.runs.setStatus(runStep.run.id, 'running');
+      }
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || step !== 'answered') clearTableOf(carnet, session, name);
       return `logged ${step} · ${EMOJI[next]} ${name} ${next}`;

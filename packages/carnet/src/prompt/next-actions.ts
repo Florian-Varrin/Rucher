@@ -37,6 +37,7 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
   },
   promote: {
     option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: {{kind}}\`.`,
+    workflow: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.`,
   },
   question: {
     questions: `**Questions.** \`agent_questions(name)\` lists the open ones.
@@ -63,6 +64,7 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
   spawn: {
     option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start {{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
     route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
+    workflow: `- **Spawn {{kind}}:** the workflow's next step: \`agent_start\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
   },
   triage: {
     triage: `\`review_findings(name)\` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked \`deferred\`; **To route** those chosen for a fix whose route is not set. Its last line, \`next: decide\` or \`next: route\`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.`,
@@ -97,5 +99,12 @@ A new review of the same target can follow.`,
   },
   waves: {
     option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
+  },
+  workflow: {
+    alternatives: `Alternatives, off the workflow; a promotion to another kind takes the agent out of its run:`,
+    worktree: `, in a worktree created at the base commit when the human allows one (\`git worktree add -b <name> <scratchpad>/wt/<name> <base>\`)`,
+    back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
+    waiting: `Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then.`,
+    next: `Workflow run {{run}} goes on with its next step:`,
   },
 };

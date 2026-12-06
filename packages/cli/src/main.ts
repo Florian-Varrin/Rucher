@@ -15,6 +15,7 @@ import {
 import { configCheck, configPath, configShow } from './commands/config.ts';
 import { findOnce } from './commands/find.ts';
 import { kindsCheck, kindsList, kindsShow } from './commands/kinds.ts';
+import { workflowsCheck, workflowsList, workflowsShow } from './commands/workflows.ts';
 import { profilesCheck, profilesList, profilesShow } from './commands/profiles.ts';
 import { logOnce } from './commands/log.ts';
 import {
@@ -1144,6 +1145,58 @@ const kindsCommand = defineCommand({
   },
 });
 
+const workflowsCommand = defineCommand({
+  meta: {
+    name: 'workflows',
+    description: "Workflows: built-in, yours and the workspace's, resolved and checked",
+  },
+  default: 'list',
+  subCommands: {
+    list: defineCommand({
+      meta: { name: 'list', description: 'Workflows of the workspace, with their layer and steps' },
+      args: {
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = workflowsList(processIo({ color: args.color }), {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    show: defineCommand({
+      meta: {
+        name: 'show',
+        description: 'Resolved steps of a workflow and the transition of each',
+      },
+      args: {
+        name: { type: 'positional', required: true, description: 'Workflow name' },
+        ...workspaceArgument,
+        json: { type: 'boolean', default: false, description: 'Print JSON' },
+        ...colorArgument,
+      },
+      run({ args }) {
+        process.exitCode = workflowsShow(processIo({ color: args.color }), args.name, {
+          workspace: args.ws,
+          json: args.json,
+        });
+      },
+    }),
+    check: defineCommand({
+      meta: {
+        name: 'check',
+        description: "Check your workflows and every workspace's (or the one given)",
+      },
+      args: { ...workspaceArgument },
+      run({ args }) {
+        process.exitCode = workflowsCheck(processIo(), { workspace: args.ws });
+      },
+    }),
+  },
+});
+
 const profilesCommand = defineCommand({
   meta: {
     name: 'profiles',
@@ -1375,6 +1428,7 @@ export const main = defineCommand({
     config: configCommand,
     profiles: profilesCommand,
     kinds: kindsCommand,
+    workflows: workflowsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,
