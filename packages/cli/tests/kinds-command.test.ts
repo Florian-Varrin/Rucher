@@ -40,6 +40,7 @@ test('kinds list shows every layer with its tag, and the invalid ones', () => {
     'plan',
     'implement',
     'review',
+    'free',
     'broken',
   ]);
 });

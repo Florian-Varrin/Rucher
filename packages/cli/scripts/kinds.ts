@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Sources, not the packages: this script runs while the workspace packages build.
@@ -8,31 +8,30 @@ import { templateLiteral } from './prompt-core.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
+export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
 export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
 export const CARNET_PROMPT_DIRECTORY = `${repositoryRoot}packages/carnet/src/prompt`;
 
-export const KIND_NAMES = ['research', 'plan', 'implement', 'review'] as const;
+export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
 
 export interface KindDoc {
   kind: KindName;
   fields: KindFields;
   intro: string;
-  launch: string;
+  // Absent for a kind with no start command of its own.
+  launch: string | undefined;
   contract: string;
-  action: string;
-  nextAction: string;
-  nextSteps: Record<string, string>;
 }
 
-const LAUNCH_ARGUMENTS: Record<KindName, string> = {
+const LAUNCH_ARGUMENTS: Partial<Record<KindName, string>> = {
   research: '<question> [--cold [--model <model>]] [--sandbox <name>]',
   plan: '<task> [--cold [--model <model>]] [--sandbox <name>]',
   implement: '<task> [--cold [--model <model>]]',
   review: '<agent | main[:<range>]> [--model <model>]',
 };
 
-const LAUNCH_DESCRIPTIONS: Record<KindName, string> = {
+const LAUNCH_DESCRIPTIONS: Partial<Record<KindName, string>> = {
   research:
     'Launch a Rucher research agent (fork, or cold with --cold): answers one question, like how something works or why, and changes nothing. Only when the human asks for an agent.',
   plan: 'Launch a Rucher plan agent (fork, or cold with --cold; never the built-in Plan subagent or plan mode): plans a wanted change and asks its questions; for understanding alone, use research. Only when the human asks for an agent.',
@@ -76,40 +75,46 @@ export function parseKind(kind: KindName, text: string): KindDoc {
     throw new Error(`docs/kinds/${kind}.md: ${issues.join('; ')}`);
   }
   const parts = sections(body);
-  const actionTitle = [...parts.keys()].find((title) => title.startsWith('Next action: '));
   const launch = parts.get('Launch');
   const contract = parts.get('Contract');
-  if (!launch || !contract || !actionTitle) {
-    throw new Error(`docs/kinds/${kind}.md needs Launch, Contract and Next action sections`);
+  if (!contract) throw new Error(`docs/kinds/${kind}.md needs a Contract section`);
+  if (launch && !LAUNCH_ARGUMENTS[kind]) {
+    throw new Error(`docs/kinds/${kind}.md has a Launch section but no launch arguments`);
   }
   const intro = body
     .slice(0, body.search(/^## /m))
     .replace(/^# .*\n/m, '')
     .trim();
-  return {
-    kind,
-    fields: parsed.data,
-    intro,
-    launch,
-    contract,
-    action: actionTitle.slice('Next action: '.length),
-    nextAction: parts.get(actionTitle) ?? '',
-    nextSteps: nextStepParts(kind, parts.get(actionTitle) ?? ''),
-  };
+  return { kind, fields: parsed.data, intro, launch, contract };
+}
+
+export interface ActionDoc {
+  name: string;
+  parts: Record<string, string>;
 }
 
 const NEXT_MARKER = /^<!-- next:(\w+) -->$/m;
 
 // The text before the first marker is for human readers; Carnet returns only the marked parts.
-function nextStepParts(kind: KindName, nextAction: string): Record<string, string> {
-  const pieces = nextAction.split(NEXT_MARKER);
+export function parseAction(name: string, text: string): ActionDoc {
+  const pieces = text.split(NEXT_MARKER);
   if (pieces.length < 3)
-    throw new Error(`docs/kinds/${kind}.md has no <!-- next:<state> --> marker`);
-  const steps: Record<string, string> = {};
+    throw new Error(`docs/actions/${name}.md has no <!-- next:<part> --> marker`);
+  const parts: Record<string, string> = {};
   for (let index = 1; index < pieces.length; index += 2) {
-    steps[pieces[index] ?? ''] = (pieces[index + 1] ?? '').trim();
+    parts[pieces[index] ?? ''] = (pieces[index + 1] ?? '').trim();
   }
-  return steps;
+  return { name, parts };
+}
+
+export function readActions(): ActionDoc[] {
+  return readdirSync(ACTIONS_DIRECTORY)
+    .filter((file) => file.endsWith('.md') && file !== 'README.md')
+    .sort()
+    .map((file) => {
+      const name = file.slice(0, -'.md'.length);
+      return parseAction(name, readFileSync(`${ACTIONS_DIRECTORY}/${file}`, 'utf8'));
+    });
 }
 
 export function readKinds(): KindDoc[] {
@@ -131,10 +136,15 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export function renderLaunchSkill(doc: KindDoc): string {
+  const description = LAUNCH_DESCRIPTIONS[doc.kind];
+  const argumentHint = LAUNCH_ARGUMENTS[doc.kind];
+  if (!doc.launch || !description || !argumentHint) {
+    throw new Error(`${doc.kind} has no start command`);
+  }
   return `${frontmatter({
     name: doc.kind,
-    description: LAUNCH_DESCRIPTIONS[doc.kind],
-    'argument-hint': LAUNCH_ARGUMENTS[doc.kind],
+    description,
+    'argument-hint': argumentHint,
   })}
 ${GENERATED(`docs/kinds/${doc.kind}.md`)}
 
@@ -155,7 +165,7 @@ export function renderNextSkill(): string {
       'Next action of a finished Rucher agent (first waiting when none is named): inject, validate, apply, commit or triage. Only when the human asks.',
     'argument-hint': '[agent] [--text]',
   })}
-${GENERATED('docs/kinds/*.md')}
+${GENERATED('docs/actions/*.md')}
 
 # Next action of an agent
 
@@ -168,14 +178,15 @@ Only when the human asked. Call \`agent_report\` with the agent named in the arg
 const GENERATED_TS = (source: string) =>
   `// Generated from ${source} by pnpm run build. Do not edit.`;
 
-export function renderNextSteps(docs: KindDoc[]): string {
-  const kinds = docs.map((doc) => {
-    const states = Object.entries(doc.nextSteps).map(
-      ([state, text]) => `    ${state}: ${templateLiteral(text)},`,
+export function renderNextSteps(actions: ActionDoc[]): string {
+  const entries = actions.map((action) => {
+    const parts = Object.entries(action.parts).map(
+      ([part, text]) => `    ${part}: ${templateLiteral(text)},`,
     );
-    return `  ${doc.kind}: {\n${states.join('\n')}\n  },`;
+    const key = /^[a-z]+$/.test(action.name) ? action.name : `'${action.name}'`;
+    return `  ${key}: {\n${parts.join('\n')}\n  },`;
   });
-  return `${GENERATED_TS('docs/kinds/*.md')}\nexport const NEXT_STEPS: Record<string, Record<string, string>> = {\n${kinds.join('\n')}\n};\n`;
+  return `${GENERATED_TS('docs/actions/*.md')}\nexport const NEXT_ACTIONS: Record<string, Record<string, string>> = {\n${entries.join('\n')}\n};\n`;
 }
 
 const PRINT_WIDTH = 100;
@@ -209,9 +220,9 @@ export function renderBuiltInKinds(docs: KindDoc[]): string {
   return `${GENERATED_TS('docs/kinds/*.md')}\nimport type { BuiltInKind } from '../kind-registry.ts';\n\nexport const BUILT_IN_KINDS: readonly BuiltInKind[] = [\n${kinds.join('\n')}\n];\n`;
 }
 
-export function carnetPromptFiles(docs: KindDoc[]): Map<string, string> {
+export function carnetPromptFiles(docs: KindDoc[], actions: ActionDoc[]): Map<string, string> {
   return new Map([
-    ['next-actions.ts', renderNextSteps(docs)],
+    ['next-actions.ts', renderNextSteps(actions)],
     ['kinds.ts', renderBuiltInKinds(docs)],
   ]);
 }
@@ -221,7 +232,7 @@ const RETIRED_PROMPTS = ['kind-contracts.ts'];
 
 export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
   for (const file of RETIRED_PROMPTS) rmSync(`${directory}/${file}`, { force: true });
-  for (const [file, content] of carnetPromptFiles(readKinds())) {
+  for (const [file, content] of carnetPromptFiles(readKinds(), readActions())) {
     writeFileSync(`${directory}/${file}`, content);
   }
 }
@@ -258,7 +269,7 @@ export const LAUNCH_DIRECTORY = 'commands/start';
 export function pluginFiles(docs: KindDoc[]): Map<string, string> {
   const files = new Map<string, string>();
   for (const doc of docs) {
-    files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
+    if (doc.launch) files.set(`${LAUNCH_DIRECTORY}/${doc.kind}/SKILL.md`, renderLaunchSkill(doc));
     if (COLD_DESCRIPTIONS[doc.kind]) files.set(`agents/${doc.kind}.md`, renderColdAgent(doc));
   }
   files.set('skills/next/SKILL.md', renderNextSkill());

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import type { AgentKind, CarnetError, StartAgentInput } from '../src/index.ts';
+import type { CarnetError, StartAgentInput } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function codeOf(fn: () => unknown): string | undefined {
@@ -61,7 +61,7 @@ test('finish picks the next status from the kind', () => {
   const { carnet } = withSession();
   carnet.agents.start(SESSION, { name: 'build', task: 'b', kind: 'implement' });
   carnet.agents.update(SESSION, 'build', { status: 'apply' });
-  const finish = (kind: AgentKind, hasQuestions: boolean) => {
+  const finish = (kind: string, hasQuestions: boolean) => {
     const name = `${kind.slice(0, 3)}x-${hasQuestions}`;
     const target = kind === 'review' ? 'build' : undefined;
     carnet.agents.start(SESSION, { name, task: name, kind, target });

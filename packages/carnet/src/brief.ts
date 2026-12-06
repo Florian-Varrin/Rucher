@@ -3,6 +3,7 @@ import type { Attachment } from './agent-json.ts';
 import {
   type Agent,
   type AgentContext,
+  agentAccess,
   getAgent,
   getAgentById,
   mainTargetRange,
@@ -14,8 +15,9 @@ import { memoryPart, startNotes } from './memory.ts';
 import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } from './notes.ts';
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
-import { extractSection, keptReportPath, readReport } from './report.ts';
+import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { agentTag, builtInKind } from './kind-registry.ts';
+import { deliverablesOf } from './end-steps.ts';
 import { getSession } from './sessions.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
@@ -96,16 +98,15 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
       : 'target main, the uncommitted changes of the main repo';
   }
   const agent = getAgent(ctx, session, target);
-  if (agent?.kind !== 'implement') return undefined;
+  if (!agent || agentAccess(agent) !== 'worktree') return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
-  const lines = [`target ${target} (implement${from}, ${agent.status})`];
+  const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
   if (agent.reportPath) lines.push(`report: ${agent.reportPath}`);
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
-  for (const kind of ['research', 'plan'] as const) {
-    const kept = agent.reportPath ? keptReportPath(agent.reportPath, kind) : null;
-    if (kept && existsSync(kept)) lines.push(`${kind}: ${kept}`);
+  for (const kept of agent.reportPath ? keptReports(agent.reportPath) : []) {
+    lines.push(`${kept.kind}: ${kept.path}`);
   }
   const answered = questionsOf(ctx, agent.id).filter((question) => question.answer);
   if (answered.length) {
@@ -119,8 +120,11 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
 
 function planPart(ctx: Ctx, source: Agent): BriefPart {
   const title = `Plan of ${source.name}`;
-  // A plan promoted to implement keeps its plan beside the report the implement overwrites.
-  const kept = source.reportPath ? keptReportPath(source.reportPath, 'plan') : null;
+  // Promoted from its plan, an agent keeps it beside the report its new kind overwrites.
+  const kept =
+    source.reportPath && source.promotedFrom && !deliverablesOf(source).includes('plan')
+      ? keptReportPath(source.reportPath, source.promotedFrom)
+      : null;
   const path = kept && existsSync(kept) ? kept : source.reportPath;
   const report = readReport(path);
   const text =
@@ -250,7 +254,7 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
   if (workplace.length) {
     parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
   }
-  if (agent.kind === 'review' && agent.target) {
+  if (agent.target) {
     const text = targetText(ctx, agent.session, agent.target);
     parts.push(
       text

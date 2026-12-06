@@ -1,4 +1,5 @@
-import { agentAccess, statusAfterAnswers } from './agents.ts';
+import { agentAccess } from './agents.ts';
+import { statusAfterAnswers } from './end-steps.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
@@ -75,9 +76,7 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
     default: {
       const next =
         input.next ??
-        (step === 'answered'
-          ? statusAfterAnswers(agent.kind)
-          : (DEFAULT_NEXT[step] as OpenAgentStatus));
+        (step === 'answered' ? statusAfterAnswers(agent) : (DEFAULT_NEXT[step] as OpenAgentStatus));
       carnet.events.log(session, { type: step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.
       carnet.agents.update(session, name, { status: next, note: note ?? null, blockedOn: null });

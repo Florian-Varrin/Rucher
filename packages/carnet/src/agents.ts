@@ -15,6 +15,7 @@ import {
 import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
+import { statusWhenDone } from './end-steps.ts';
 import { kindDefOf, type KindRegistry } from './kind-registry.ts';
 import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
@@ -23,20 +24,7 @@ import { logEvent, type LogEventInput } from './events.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
-export const AGENT_KINDS = ['research', 'plan', 'implement', 'review'] as const;
-
-export type AgentKind = (typeof AGENT_KINDS)[number];
-
 export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
-
-export const KIND_ACTIONS = {
-  research: 'inject',
-  plan: 'validate',
-  implement: 'apply',
-  review: 'triage',
-} as const satisfies Record<AgentKind, string>;
-
-export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
 
 export type { AgentMode } from '@rucher/protocol';
 
@@ -67,16 +55,6 @@ export function accessOf(
 
 export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>): KindAccess {
   return accessOf(kindDefOf(agent), agent.worktree);
-}
-
-export function isAgentKind(value: unknown): value is AgentKind {
-  return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
-}
-
-/** The built-in kind an agent's kind extends, for what is still keyed by built-in names. */
-export function rootKindOf(agent: Pick<Agent, 'name' | 'kindDef'>): AgentKind | undefined {
-  const root = kindDefOf(agent).root;
-  return isAgentKind(root) ? root : undefined;
 }
 
 // Words that still read as a built-in kind, beside each kind's name and abbr.
@@ -661,12 +639,6 @@ export function updateAgent(
   return agentById(ctx, current.id);
 }
 
-// A review's findings wait in 👀 review for triage.
-export function statusWhenDone(kind: string, hasQuestions: boolean): AgentStatus {
-  if (hasQuestions) return 'answer';
-  return kind === 'implement' ? 'apply' : 'review';
-}
-
 export function finishAgent(
   ctx: Ctx,
   session: string,
@@ -674,7 +646,10 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status = statusWhenDone(agent.kind, input.hasQuestions);
+  const status = statusWhenDone(
+    { ...agent, produced: input.produced ?? agent.produced },
+    input.hasQuestions,
+  );
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
@@ -695,11 +670,6 @@ export function finishAgent(
     );
   if (!agent.hostAgentId) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
-}
-
-// Once the questions are answered, a plan agent's plan still waits for validation.
-export function statusAfterAnswers(kind: string): 'apply' | 'review' {
-  return kind === 'implement' ? 'apply' : 'review';
 }
 
 export function closeAgent(

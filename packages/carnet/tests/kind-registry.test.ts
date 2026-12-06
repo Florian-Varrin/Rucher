@@ -37,7 +37,7 @@ then: [inject]`;
 test('the built-in kinds load without problems and snapshot whole', () => {
   const kinds = setup().load();
   expect(kinds.problems).toEqual([]);
-  expect([...kinds.resolved.keys()]).toEqual(['research', 'plan', 'implement', 'review']);
+  expect([...kinds.resolved.keys()]).toEqual(['research', 'plan', 'implement', 'review', 'free']);
   const review = requireKind(kinds, 'review');
   expect(review).toMatchObject({
     name: 'review',
@@ -167,7 +167,7 @@ test('an unknown kind names the known ones; an invalid one gives its problem', (
       return (error as CarnetError).message;
     }
   };
-  expect(message('audit')).toBe('No kind named audit: research, plan, implement, review');
+  expect(message('audit')).toBe('No kind named audit: research, plan, implement, review, free');
   expect(message('broken')).toMatch(/^kind broken \(.*broken\.md\): /);
 });
 

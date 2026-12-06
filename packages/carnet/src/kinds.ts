@@ -1,22 +1,22 @@
 import { copyFileSync, existsSync } from 'node:fs';
-import {
-  type Agent,
-  KIND_ACTIONS,
-  agentMode,
-  type KindAction,
-  rootKindOf,
-  mainTargetRange,
-  type PromoteAgentInput,
-  statusAfterAnswers,
-  statusWhenDone,
-} from './agents.ts';
+import { type Agent, agentMode, mainTargetRange, type PromoteAgentInput } from './agents.ts';
+import type { Deliverable } from './agent-json.ts';
 import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
 import type { KindDefinition } from '@rucher/protocol';
 import { agentTag, builtInKind, kindDefOf } from './kind-registry.ts';
-import { NEXT_STEPS } from './prompt/next-actions.ts';
-import { sandboxRemovedSuffix } from './sandbox.ts';
+import {
+  applicableThen,
+  checkProduced,
+  deliverablesOf,
+  gestureWord,
+  mayProduce,
+  routesOf,
+  statusAfterAnswers,
+  statusWhenDone,
+} from './end-steps.ts';
+import { applicableRoutes, nextSteps, thenContext } from './next-steps.ts';
 import {
   type DecisionInput,
   type FindingInput,
@@ -26,6 +26,7 @@ import {
   recommendedRoute,
   renderFindings,
 } from './findings.ts';
+import type { RecommendedThen } from './agent-json.ts';
 import {
   type AnswerInput,
   type Question,
@@ -37,6 +38,7 @@ import {
   extractSection,
   hasSection,
   keptReportPath,
+  planSteps,
   readReport,
 } from './report.ts';
 import { type Session, shortId } from './sessions.ts';
@@ -55,16 +57,19 @@ export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | 
 export const AGENT_BRIEF_HINT =
   'Your contract: call `agent_brief` with the agent name your prompt gives you.';
 
-export function kindAction(agent: Pick<Agent, 'name' | 'kindDef'>): KindAction | 'read' {
-  const root = rootKindOf(agent);
-  return root ? KIND_ACTIONS[root] : 'read';
-}
-
 export interface FinishWithItemsInput {
   reportPath: string;
   hasQuestions?: boolean | undefined;
   questions?: readonly QuestionInput[] | undefined;
   findings?: readonly FindingInput[] | undefined;
+  produced?: readonly Deliverable[] | undefined;
+  recommendedThen?: RecommendedThen | undefined;
+}
+
+export interface Finished {
+  agent: Agent;
+  // Why the recommended next step was not kept, when it was not.
+  ignored?: string | undefined;
 }
 
 // Structured questions and findings are the only copy the fork writes; the report gets them from here.
@@ -73,14 +78,13 @@ export function finishWithItems(
   session: string,
   name: string,
   input: FinishWithItemsInput,
-): Agent {
+): Finished {
   const agent = requireAgent(carnet, session, name);
-  if (input.findings?.length && agent.kind !== 'review') {
-    throw new CarnetError(
-      'INVALID_KIND',
-      `Only a review agent reports findings; ${name} is ${agent.kind}`,
-    );
-  }
+  const produced = checkProduced(agent, input.produced, {
+    questions: (input.questions?.length ?? 0) > 0,
+    findings: (input.findings?.length ?? 0) > 0,
+  });
+  const handedIn = { ...agent, produced: produced ?? agent.produced, reportPath: input.reportPath };
   const report = readReport(input.reportPath);
   if (input.questions?.length) {
     const open = carnet.questions
@@ -91,16 +95,29 @@ export function finishWithItems(
     }
   }
   if (input.findings?.length) {
-    const findings = carnet.findings.replace(session, name, input.findings);
+    const routes = routesOf(handedIn, carnet.kinds());
+    const findings = carnet.findings.replace(session, name, input.findings, routes);
     if (report !== undefined && !hasSection(report, ['findings'])) {
       appendToReport(input.reportPath, renderFindings(findings));
     }
   }
+  let ignored: string | undefined;
+  let recommendedThen = input.recommendedThen;
+  if (recommendedThen) {
+    const applicable = applicableThen(handedIn, thenContext(carnet, session, handedIn));
+    if (!applicable.includes(recommendedThen.then)) {
+      ignored = `recommended ${recommendedThen.then} ignored: not a next step of ${name} (${applicable.join(', ') || 'none'})`;
+      recommendedThen = undefined;
+    }
+  }
   const openQuestions = carnet.questions.list(session, name, true).length;
-  return carnet.agents.finish(session, name, {
+  const finished = carnet.agents.finish(session, name, {
     reportPath: input.reportPath,
     hasQuestions: openQuestions > 0 || input.hasQuestions === true,
+    produced,
+    recommendedThen,
   });
+  return { agent: finished, ignored };
 }
 
 function requireAgent(carnet: Carnet, session: string, name: string): Agent {
@@ -173,6 +190,9 @@ function today(carnet: Carnet): string {
   return carnet.now().toISOString().slice(0, 10);
 }
 
+// An answer that puts the question off rather than answering it.
+const LATER = 'later';
+
 export function answerQuestionsText(
   carnet: Carnet,
   session: string,
@@ -180,14 +200,28 @@ export function answerQuestionsText(
   answers: readonly AnswerInput[],
 ): string {
   const agent = requireAgent(carnet, session, name);
-  const questions = carnet.questions.answer(session, name, answers);
-  const lines = [...answers]
+  // Later leaves a question open: the next /rucher:next asks it again.
+  const later = answers.filter((answer) => answer.answer.trim().toLowerCase() === LATER);
+  const given = answers.filter((answer) => !later.includes(answer));
+  const asked = carnet.questions.list(session, name);
+  const unknown = later.filter((answer) => !asked.some((question) => question.n === answer.n));
+  if (unknown.length) {
+    throw new CarnetError(
+      'QUESTION_NOT_FOUND',
+      `No question ${unknown.map((answer) => answer.n).join(', ')} for ${name}; agent_questions lists them`,
+    );
+  }
+  const questions = given.length ? carnet.questions.answer(session, name, given) : asked;
+  const lines = [...given]
     .sort((a, b) => a.n - b.n)
     .map((answer) => `${answer.n}. ${answer.answer.trim()}`);
-  appendToReport(agent.reportPath, `## Answers (${today(carnet)})\n\n${lines.join('\n')}`);
+  if (lines.length) {
+    appendToReport(agent.reportPath, `## Answers (${today(carnet)})\n\n${lines.join('\n')}`);
+  }
   const open = questions.filter((question) => question.answer === null).length;
-  if (open) return `answered ${answers.length} · ${open} of ${questions.length} open`;
-  const next = statusAfterAnswers(agent.kind);
+  const put = later.length ? ` · ${later.length} later` : '';
+  if (open) return `answered ${given.length}${put} · ${open} of ${questions.length} open`;
+  const next = statusAfterAnswers(agent);
   carnet.events.log(session, { type: 'answered', agent: name });
   carnet.agents.update(session, name, { status: next, note: null });
   return `all ${questions.length} answered · ${EMOJI[next]} ${name} ${next}`;
@@ -200,8 +234,14 @@ export interface InjectInput {
   full?: boolean | undefined;
   section?: string | undefined;
   echo?: boolean | undefined;
-  // False when the caller named a session to read: return the section and leave the agent open.
-  close?: boolean | undefined;
+}
+
+// A plan's agent, even once promoted from it, injects its plan's outline by default.
+function holdsPlan(carnet: Carnet, agent: Agent): boolean {
+  if (deliverablesOf(agent).includes('plan')) return true;
+  const from = agent.promotedFrom ? carnet.kinds().resolved.get(agent.promotedFrom) : undefined;
+  const produces = from?.value.produces;
+  return Array.isArray(produces) && produces.includes('plan');
 }
 
 export function injectReport(
@@ -215,11 +255,7 @@ export function injectReport(
   if (report === undefined) {
     throw new CarnetError('REPORT_MISSING', `${name} has no report to inject yet`);
   }
-  const names = input.section
-    ? [input.section]
-    : agent.kind === 'plan' || agent.promotedFrom === 'plan'
-      ? PLAN
-      : FOR_MAIN;
+  const names = input.section ? [input.section] : holdsPlan(carnet, agent) ? PLAN : FOR_MAIN;
   const planOutline = !input.full && !input.section && names === PLAN;
   const section = input.full ? report.trim() : extractSection(report, names);
   const text = planOutline && section !== undefined ? outline(section) : section;
@@ -231,17 +267,9 @@ export function injectReport(
   }
   const lineCount = text.split('\n').length;
   const note = `${input.full ? 'full report' : planOutline ? 'plan outline' : names[0]}, ${lineCount} lines`;
-  let removed = false;
-  if (input.close !== false && agent.kind === 'research' && agent.status !== 'closed') {
-    removed = carnet.agents.close(session, name, {
-      type: 'injected',
-      note,
-      link: agent.reportPath ?? undefined,
-    }).sandboxRemoved;
-  } else {
-    carnet.events.log(session, { type: 'injected', agent: name, note });
-  }
-  const confirmation = `${name} injected (${lineCount} lines)${sandboxRemovedSuffix(removed)}`;
+  // Inject only feeds the main: closing is its own step.
+  carnet.events.log(session, { type: 'injected', agent: name, agentId: agent.id, note });
+  const confirmation = `${name} injected (${lineCount} lines)`;
   return input.echo === false ? confirmation : `${confirmation}\n${text}`;
 }
 
@@ -279,14 +307,6 @@ function topLevelItems(text: string | undefined, max: number): string[] {
   );
 }
 
-function planSteps(plan: string | undefined): string[] {
-  if (!plan) return [];
-  const headings = plan.split('\n').filter((line) => /^###\s/.test(line));
-  const steps =
-    headings.length > 0 ? headings : plan.split('\n').filter((line) => /^\d+\.\s/.test(line));
-  return steps.map((line) => line.replace(/^###\s+/, '').trim());
-}
-
 function block(title: string, lines: string[]): string[] {
   return lines.length > 0 ? [`${title}:`, ...lines] : [];
 }
@@ -301,17 +321,19 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
   }
   const section = (...names: string[]) => extractSection(report, names);
   const emoji = agent.status === 'closed' ? '' : `${EMOJI[agent.status]} `;
-  const lines = [`${name} ${agentTag(agent)} ${emoji}→ ${kindAction(agent)}`];
-  if (agent.kind === 'research') {
+  const lines = [`${name} ${agentTag(agent)} ${emoji}→ ${gestureWord(agent)}`];
+  const handed = deliverablesOf(agent);
+  if (handed.includes('report')) {
     lines.push(
       ...block('For the main', firstLines(section(...FOR_MAIN), 15)),
       ...block('Gaps', firstLines(section('gaps'), 3)),
     );
-  } else if (agent.kind === 'plan') {
+  }
+  const open = carnet.questions.list(session, name, true).length;
+  if (handed.includes('plan')) {
     const plan = section(...PLAN);
     const steps = planSteps(plan);
-    const open = carnet.questions.list(session, name, true).length;
-    // Without steps the plan agent answered a question in Understanding, so show the answer whole.
+    // Without steps the agent answered a question in Understanding, so show the answer whole.
     const understanding = section('understanding');
     lines.push(
       ...block(
@@ -321,16 +343,10 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...(steps.length > 0
         ? block(`Plan, ${steps.length} steps`, steps)
         : [`Plan: ${firstLines(plan, 1)[0] ?? 'none'}`]),
-      `Questions: ${open} open`,
     );
-  } else if (agent.kind === 'implement') {
-    lines.push(
-      ...block('Done', topLevelItems(section('done'), 8)),
-      ...block('Deviations', firstLines(section('deviations'), 6)),
-      ...block('Risks', firstLines(section('risks'), 6)),
-      ...block('Commit message', firstLines(section('commit message')?.replace(/```\w*/g, ''), 1)),
-    );
-  } else {
+  }
+  if (handed.includes('questions') || open > 0) lines.push(`Questions: ${open} open`);
+  if (handed.includes('findings')) {
     const pending = carnet.findings.list(session, name, 'open');
     const bySeverity = ['blocking', 'to_fix', 'suggestion']
       .map((severity) => [severity, pending.filter((f) => f.severity === severity).length] as const)
@@ -345,6 +361,17 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
       ...block('Not verified', firstLines(section('not verified'), 3)),
     );
   }
+  if (handed.includes('worktree')) {
+    lines.push(
+      ...block('Done', topLevelItems(section('done'), 8)),
+      ...block('Deviations', firstLines(section('deviations'), 6)),
+      ...block('Risks', firstLines(section('risks'), 6)),
+      ...block('Commit message', firstLines(section('commit message')?.replace(/```\w*/g, ''), 1)),
+    );
+  }
+  if (agent.recommendedThen) {
+    lines.push(`Recommended next: ${agent.recommendedThen.then} (${agent.recommendedThen.reason})`);
+  }
   const contractSections = [...FOR_MAIN, ...PLAN, 'understanding', 'done', 'verdict'];
   if (!hasSection(report, contractSections)) {
     lines.push(...block('Report', firstLines(report.replace(/^#[^\n]*\n/, ''), 10)));
@@ -353,32 +380,6 @@ export function reportSummary(carnet: Carnet, session: string, name: string): st
   const steps = nextSteps(carnet, session, agent);
   if (steps) lines.push('', 'Next:', steps);
   return lines.join('\n');
-}
-
-// Only the part of the kind's next action that fits the agent's state, so the main never loads
-// every kind's procedure to handle one agent.
-function nextStates(carnet: Carnet, session: string, agent: Agent): string[] {
-  if (agent.kind === 'research') return ['inject'];
-  if (agent.kind === 'plan') {
-    const open = carnet.questions.list(session, agent.name, true).length;
-    return open > 0 ? ['questions', 'validate'] : ['validate'];
-  }
-  if (agent.kind === 'implement') return agent.status === 'test' ? ['commit'] : ['apply'];
-  const toDecide = carnet.findings
-    .list(session, agent.name, 'open')
-    .filter((finding) => finding.decision !== 'fix').length;
-  return toDecide > 0 ? ['triage', 'decide', 'route', 'after'] : ['triage', 'route', 'after'];
-}
-
-function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
-  if (agent.status === 'closed' || agent.status === 'running') return undefined;
-  const parts = NEXT_STEPS[agent.kind];
-  if (!parts) return undefined;
-  const text = nextStates(carnet, session, agent)
-    .map((state) => parts[state])
-    .filter(Boolean)
-    .join('\n\n');
-  return text || undefined;
 }
 
 export interface ReportDocument {
@@ -393,10 +394,9 @@ export function reportDocument(carnet: Carnet, session: string, name: string): R
   if (report === undefined || !agent.reportPath) {
     throw new CarnetError('REPORT_MISSING', `${name} has no report yet`);
   }
-  const plan =
-    agent.kind === 'plan'
-      ? planAsAnswered(`${name} ${agentTag(agent)}`, report, carnet.questions.list(session, name))
-      : undefined;
+  const plan = deliverablesOf(agent).includes('plan')
+    ? planAsAnswered(`${name} ${agentTag(agent)}`, report, carnet.questions.list(session, name))
+    : undefined;
   return { text: plan ?? report.trimEnd(), path: agent.reportPath };
 }
 
@@ -418,11 +418,11 @@ export function promoteText(
   const agent = carnet.agents.promote(session, name, { ...input, kindDef, cold });
   const lines = [`${EMOJI.running} ${name} promoted to ${agent.kind}`];
   const from = current.kind;
-  if ((from === 'research' || from === 'plan') && current.reportPath) {
+  if (current.reportPath) {
     if (existsSync(current.reportPath)) {
       const kept = keptReportPath(current.reportPath, from);
       copyFileSync(current.reportPath, kept);
-      lines.push(`${from === 'plan' ? 'plan' : 'research'} kept: ${kept}`);
+      lines.push(`${from} kept: ${kept}`);
       if (cold) {
         carnet.agents.attach(
           agent.id,
@@ -480,10 +480,10 @@ export function findingsText(
   const target = agent.target ? ` · target ${agent.target}` : '';
   const later = deferred > 0 ? ` (${deferred} deferred)` : '';
   const header = `${name}: ${toDecide.length} to decide${later}, ${toRoute.length} to route of ${all.length}${target}`;
-  const sendable = canSendBack(carnet, session, agent.target);
+  const routes = applicableRoutes(carnet, session, agent);
   const line = (finding: Finding) => {
     const after = isOpen(finding)
-      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${recommendedRoute(finding.severity, sendable, finding.route)}`
+      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${recommendedRoute(routes, finding.route) ?? 'none'}`
       : ` → ${decisionLabel(finding)}`;
     return `${formatFinding(finding)}${after}`;
   };
@@ -515,12 +515,6 @@ function decisionLabel(finding: Finding): string {
   return `${finding.decision}${spawn}${reason}`;
 }
 
-function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
-  if (!target || mainTargetRange(target) !== undefined) return false;
-  const source = carnet.agents.get(session, target);
-  return !!source && source.status !== 'test' && source.status !== 'closed';
-}
-
 export function decideText(
   carnet: Carnet,
   session: string,
@@ -529,8 +523,8 @@ export function decideText(
   override = false,
 ): string {
   const agent = requireAgent(carnet, session, name);
-  if (agent.kind !== 'review') {
-    throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, not review`);
+  if (!mayProduce(agent, 'findings')) {
+    throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, which hands in no findings`);
   }
   if (
     decisions.some((item) => item.decision === 'sent') &&
@@ -544,7 +538,7 @@ export function decideText(
   }
   const findings = carnet.findings.decide(session, name, decisions, override);
   if (agent.status === 'closed' && findings.some((finding) => isOpen(finding))) {
-    carnet.agents.moveStatus(agent.id, statusWhenDone(agent.kind, false), null);
+    carnet.agents.moveStatus(agent.id, statusWhenDone(agent, false), null);
     carnet.events.log(session, { type: 'reopened', agent: name, agentId: agent.id });
   }
   const toDecide = findings.filter((finding) => finding.decision === null).length;

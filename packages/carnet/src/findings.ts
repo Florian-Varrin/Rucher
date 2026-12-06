@@ -17,23 +17,15 @@ export const FINDING_DECISIONS = [
 ] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
-export const FINDING_ROUTES = ['send back', 'in main', 'implement', 'plan', 'research'] as const;
-export type FindingRoute = (typeof FINDING_ROUTES)[number];
+// send back, in main, or the kind of a new agent: the per-finding form of the review's then.
+export type FindingRoute = string;
 
-export const SPAWN_KINDS = ['implement', 'plan', 'research'] as const;
-export type SpawnKind = (typeof SPAWN_KINDS)[number];
-
-// Unapplied work goes back to its author; once applied, a suggestion is small enough for the
-// main agent and anything heavier gets its own implement agent. The reviewer's own route wins
-// while it is still possible.
+// The reviewer's route while it still applies, else the first that applies.
 export function recommendedRoute(
-  severity: FindingSeverity,
-  canSendBack: boolean,
+  applicable: readonly FindingRoute[],
   proposed?: FindingRoute | null,
-): FindingRoute {
-  if (proposed && (proposed !== 'send back' || canSendBack)) return proposed;
-  if (canSendBack) return 'send back';
-  return severity === 'suggestion' ? 'in main' : 'implement';
+): FindingRoute | undefined {
+  return proposed && applicable.includes(proposed) ? proposed : applicable[0];
 }
 
 export interface FindingInput {
@@ -56,7 +48,7 @@ export interface Finding {
   // The reviewer's proposed route.
   route: FindingRoute | null;
   spawnName: string | null;
-  spawnKind: SpawnKind | null;
+  spawnKind: string | null;
   spawnedAgent: number | null;
   deliveredAt: string | null;
 }
@@ -67,7 +59,7 @@ export interface DecisionInput {
   reason?: string | undefined;
   // Spawned only: the planned agent and its kind.
   agent?: string | undefined;
-  kind?: SpawnKind | undefined;
+  kind?: string | undefined;
 }
 
 // open: undecided, chosen to fix or deferred; undecided: no decision yet.
@@ -83,17 +75,13 @@ interface FindingRow {
   reason: string | null;
   route: FindingRoute | null;
   spawn_name: string | null;
-  spawn_kind: SpawnKind | null;
+  spawn_kind: string | null;
   spawned_agent: number | null;
   delivered_at: string | null;
 }
 
 export function isFindingDecision(value: unknown): value is FindingDecision {
   return typeof value === 'string' && (FINDING_DECISIONS as readonly string[]).includes(value);
-}
-
-export function isFindingRoute(value: unknown): value is FindingRoute {
-  return typeof value === 'string' && (FINDING_ROUTES as readonly string[]).includes(value);
 }
 
 // A deferred finding is put off, not settled: its review stays open.
@@ -154,14 +142,15 @@ export function replaceFindings(
   session: string,
   agent: string,
   inputs: readonly FindingInput[],
+  routes: readonly FindingRoute[],
 ): Finding[] {
   const badRoutes = inputs.filter(
-    (input) => input.route !== undefined && !isFindingRoute(input.route),
+    (input) => input.route !== undefined && !routes.includes(input.route),
   );
   if (badRoutes.length) {
     throw new CarnetError(
       'INVALID_ROUTE',
-      `Unknown route ${badRoutes.map((input) => `"${String(input.route)}"`).join(', ')}: use ${FINDING_ROUTES.join(', ')}`,
+      `Unknown route ${badRoutes.map((input) => `"${String(input.route)}"`).join(', ')}: use ${routes.join(', ')}`,
     );
   }
   const sorted = [...inputs].sort(
@@ -192,6 +181,7 @@ export function decideFindings(
   session: string,
   agent: string,
   decisions: readonly DecisionInput[],
+  spawnKinds: readonly string[],
   override = false,
   kinds?: KindRegistry,
 ): Finding[] {
@@ -221,13 +211,12 @@ export function decideFindings(
   }
   const unplanned = decisions.filter(
     (item) =>
-      item.decision === 'spawned' &&
-      (!item.agent?.trim() || !(SPAWN_KINDS as readonly string[]).includes(item.kind ?? '')),
+      item.decision === 'spawned' && (!item.agent?.trim() || !spawnKinds.includes(item.kind ?? '')),
   );
   if (unplanned.length) {
     throw new CarnetError(
       'INVALID_DECISION',
-      `Spawning finding ${unplanned.map((item) => item.n).join(', ')} needs the planned agent name and its kind (${SPAWN_KINDS.join(', ')})`,
+      `Spawning finding ${unplanned.map((item) => item.n).join(', ')} needs the planned agent name and its kind (${spawnKinds.join(', ')})`,
     );
   }
   const stray = decisions.filter(

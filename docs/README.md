@@ -21,4 +21,5 @@ Reference:
 - [MCP tools](reference/mcp.md): the Carnet tools and the statuses they enforce.
 - [Files and environment](reference/files-and-env.md): where data lives, environment variables.
 - [Error codes](reference/errors.md): what each refusal means and what to do.
-- [Agent kinds](kinds/): each kind's contract; the launch commands, `/rucher:next` and the cold agents are generated from them.
+- [Agent kinds](kinds/): each kind's contract; the launch commands and the cold agents are generated from them.
+- [Next actions](actions/): the steps `/rucher:next` follows, per gesture and per `then` step, generated into Carnet.

@@ -11,11 +11,14 @@ import {
   parseKind,
   PLUGIN_DIRECTORY,
   pluginFiles,
+  readActions,
   readKinds,
   writeKindFiles,
 } from '../scripts/kinds.ts';
 
 const files = pluginFiles(readKinds());
+// The built-ins with a start command of their own.
+const LAUNCHED = KIND_NAMES.filter((kind) => kind !== 'free');
 
 function frontmatterOf(text: string): Record<string, string> {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -42,7 +45,7 @@ test('the plugin skills and agents are generated from docs/kinds', () => {
   }
 });
 
-test('every kind has a start command, and next covers every next action', () => {
+test('every built-in but free has a start command, and next covers every next action', () => {
   expect([...files.keys()].sort()).toEqual([
     'agents/implement.md',
     'agents/plan.md',
@@ -62,31 +65,45 @@ test('every kind has a start command, and next covers every next action', () => 
   expect(next.length).toBeLessThan(1000);
 });
 
-test('Carnet holds every next step and contract, generated from docs/kinds', () => {
-  const docs = readKinds();
-  for (const [file, content] of carnetPromptFiles(docs)) {
+test('Carnet holds every next step and contract, generated from docs/actions and docs/kinds', () => {
+  const actions = readActions();
+  for (const [file, content] of carnetPromptFiles(readKinds(), actions)) {
     expect(readFileSync(`${CARNET_PROMPT_DIRECTORY}/${file}`, 'utf8')).toBe(content);
   }
-  const steps = Object.fromEntries(docs.map((doc) => [doc.kind, Object.keys(doc.nextSteps)]));
-  expect(steps).toEqual({
-    research: ['inject'],
-    plan: ['questions', 'validate'],
-    implement: ['apply', 'commit'],
-    review: ['triage', 'decide', 'route', 'after'],
+  const parts = Object.fromEntries(
+    actions.map((action) => [action.name, Object.keys(action.parts)]),
+  );
+  expect(parts).toEqual({
+    apply: ['ask', 'option', 'steps', 'commit'],
+    close: ['option'],
+    inject: ['option', 'steps', 'route'],
+    later: ['option'],
+    modify: ['option'],
+    plan: ['ask'],
+    promote: ['option'],
+    question: ['questions'],
+    read: ['ask'],
+    'resume-source': ['option', 'route'],
+    spawn: ['option', 'route'],
+    triage: ['triage', 'decide', 'route', 'after'],
+    waves: ['option'],
   });
-  const review = docs.find((doc) => doc.kind === 'review')?.nextSteps ?? {};
-  expect(review.decide).toContain('**Pass 1, what:**');
-  expect(review.route).toContain('**Accept all recommended (Recommended);**');
-  expect(review.after).toContain(
+  const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};
+  expect(triage.decide).toContain('**Pass 1, what:**');
+  expect(triage.route).toContain('**Accept all recommended (Recommended);**');
+  expect(triage.route).toContain('{{routes}}');
+  expect(triage.after).toContain(
     "attachments: [{type: 'findings', review: <review name>, n: [..]}]",
   );
-  expect(Object.values(review).join('\n')).not.toContain('review_brief');
-  expect(docs.find((doc) => doc.kind === 'implement')?.nextSteps.commit).toContain(
-    '**Commit (Recommended):**',
-  );
-  expect(docs.find((doc) => doc.kind === 'plan')?.nextSteps.validate).toContain(
+  expect(Object.values(triage).join('\n')).not.toContain('review_brief');
+  const apply = actions.find((action) => action.name === 'apply')?.parts ?? {};
+  expect(apply.commit).toContain('**Commit (Recommended):**');
+  expect(actions.find((action) => action.name === 'plan')?.parts.ask).toContain(
     '`rucher report <name> --edit`',
   );
+  const inject = actions.find((action) => action.name === 'inject')?.parts.option ?? '';
+  expect(inject).toContain('**Inject:**');
+  expect(inject).toContain('**Inject and summarize:**');
 });
 
 test('start commands ask for a task name without a kind word, and a review is named <target>-check', () => {
@@ -114,7 +131,7 @@ test('frontmatter is valid and every command stays reachable by the model', () =
     expect(fields.description).toBeTruthy();
     expect(fields['disable-model-invocation']).toBeUndefined();
   }
-  for (const kind of KIND_NAMES) {
+  for (const kind of LAUNCHED) {
     const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
     expect(frontmatterOf(launch)['argument-hint']).toBeTruthy();
     expect(launch).toContain('Arguments: $ARGUMENTS');
@@ -122,7 +139,7 @@ test('frontmatter is valid and every command stays reachable by the model', () =
 });
 
 test('a start command leaves the contract to Carnet; a cold agent keeps it in its definition', () => {
-  for (const kind of KIND_NAMES) {
+  for (const kind of LAUNCHED) {
     const launch = files.get(`${LAUNCH_DIRECTORY}/${kind}/SKILL.md`) ?? '';
     expect(launch).not.toContain('## Contract');
     expect(launch).not.toContain('the contract below');
@@ -183,12 +200,12 @@ test('each kind document declares the mode Carnet launches it in by default', ()
   for (const doc of readKinds()) expect(doc.fields.mode).toBe(builtInKind(doc.kind)?.fields.mode);
 });
 
-test('a kind document must declare its name, valid fields and its three sections', () => {
+test('a kind document must declare its name, valid fields and its contract', () => {
   expect(() => parseKind('research', '---\nname: analyze\n---\n')).toThrow(/declares name analyze/);
   expect(() => parseKind('research', '---\nname: research\nmode: sideways\n---\n')).toThrow(
     /docs\/kinds\/research.md: mode/,
   );
   expect(() => parseKind('research', '---\nname: research\n---\n## Launch\n\nx\n')).toThrow(
-    /needs Launch, Contract and Next action/,
+    /needs a Contract section/,
   );
 });

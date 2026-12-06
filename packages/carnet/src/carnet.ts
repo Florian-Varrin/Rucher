@@ -51,6 +51,7 @@ import {
   listFindings,
   replaceFindings,
 } from './findings.ts';
+import { routesOf, spawnKindsOf } from './end-steps.ts';
 import {
   type AnswerInput,
   addQuestions,
@@ -350,14 +351,30 @@ export class Carnet {
   readonly findings = {
     list: (session: string, agent: string, filter?: FindingFilter) =>
       listFindings(this.ctx, session, agent, filter),
-    replace: (session: string, agent: string, inputs: readonly FindingInput[]) =>
-      replaceFindings(this.ctx, session, agent, inputs),
+    // routes: those of the agent as stored, unless it is handing in a new deliverable.
+    replace: (
+      session: string,
+      agent: string,
+      inputs: readonly FindingInput[],
+      routes?: readonly string[],
+    ) =>
+      replaceFindings(
+        this.ctx,
+        session,
+        agent,
+        inputs,
+        routes ?? routesOf(requireAgent(this.ctx, session, agent), this.kinds()),
+      ),
     decide: (
       session: string,
       agent: string,
       decisions: readonly DecisionInput[],
       override?: boolean,
-    ) => decideFindings(this.ctx, session, agent, decisions, override, this.kinds()),
+    ) => {
+      const kinds = this.kinds();
+      const spawnKinds = spawnKindsOf(requireAgent(this.ctx, session, agent), kinds);
+      return decideFindings(this.ctx, session, agent, decisions, spawnKinds, override, kinds);
+    },
     deliverSent: (session: string, agent: string) => deliverSent(this.ctx, session, agent),
   };
 

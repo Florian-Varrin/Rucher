@@ -31,7 +31,7 @@ Claude Code specifics (payload parsing, session ids, transcript paths, settings 
 - **Pairing:** `agent_start` registers the agent; the PreToolUse hook on the `Agent` call marks the launch, and SubagentStart pairs the Claude Code subagent id (`host_agent_id`) with the agent named in the call. Names come from the subagent's metadata file (`<session>/subagents/agent-<id>.meta.json` beside the main transcript), readable from its start. The oldest unpaired running agent is only a fallback: the PreToolUse guard re-pairs by name at the subagent's first guarded call, and SubagentStart gives a guessed pairing between siblings no contract.
 - **Guard:** PreToolUse hooks check each agent's own calls against its kind (`packages/carnet/src/guard.ts`, `launch.ts`, `shell.ts`): file-tool paths, `git commit/push/stash`, and the main agent's launches (no built-in `Plan` subagent, a launch must fit the named agent's kind). The row is read on every call, so a promotion changes the fence at once. Table in `docs/agents.md`.
 - **Reports:** forks write in their scratchpad; `agent_done` copies the report into `<run directory>/reports/<name>-<id>.md`, and Carnet appends questions, findings, answers and decisions. A promoted agent's previous report is kept as `<name>-<id>.<kind>.md`.
-- **Kinds** come from a registry (`packages/carnet/src/kind-registry.ts`): the built-ins generated from `docs/kinds/*.md` into `prompt/kinds.ts`, then the user's and the workspace's `kinds/*.md`, with the zod schemas in `@rucher/protocol` (`src/kinds.ts`). `agents.kind_def` keeps the resolved definition (contract included) from start and each promotion, never null since schema v20. Per-kind behaviour still keys on the four built-in names (`agents.ts`, `kinds.ts`, `status/model.ts`, `findings.ts`, `guard.ts`) until it reads that snapshot.
+- **Kinds** come from a registry (`packages/carnet/src/kind-registry.ts`): the built-ins generated from `docs/kinds/*.md` into `prompt/kinds.ts`, then the user's and the workspace's `kinds/*.md`, with the zod schemas in `@rucher/protocol` (`src/kinds.ts`). `agents.kind_def` keeps the resolved definition (contract included) from start and each promotion, never null since schema v20. Behaviour reads that snapshot: access and launch in `agents.ts` and `guard.ts`, the end in `end-steps.ts` (deliverable, gestures, statuses, applicable `then`, finding routes) and `next-steps.ts` (the `Next:` text of `agent_report`, from the gesture and the `then` options).
 
 ## Configuration
 
@@ -40,7 +40,7 @@ Claude Code specifics (payload parsing, session ids, transcript paths, settings 
 
 ## Generated files
 
-`pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, and the launch commands, the `next` skill and the cold agents from `docs/kinds/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
+`pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, the launch commands, the `next` skill and the cold agents from `docs/kinds/`, and the next-action texts (`prompt/next-actions.ts`, keyed by gesture, `then` step and universal) from `docs/actions/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
 
 ## Status line
 

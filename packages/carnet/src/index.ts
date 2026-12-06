@@ -1,7 +1,6 @@
 export type {
   Agent,
   AgentContext,
-  AgentKind,
   KindStep,
   FinishAgentInput,
   ListAgentsOptions,
@@ -9,10 +8,8 @@ export type {
   UpdateAgentInput,
 } from './agents.ts';
 export {
-  AGENT_KINDS,
   CLAUDE_BACKEND,
   KIND_REQUIRED,
-  isAgentKind,
   type AgentMode,
   accessOf,
   agentAccess,
@@ -20,8 +17,16 @@ export {
   promotionsOf,
   PUBLISH_FALLBACK_MILLISECONDS,
   REPORTING_NOTE,
-  statusWhenDone,
 } from './agents.ts';
+export {
+  actionWord,
+  applicableThen,
+  deliverablesOf,
+  gesturesOf,
+  routeOf,
+  statusWhenDone,
+  thenOf,
+} from './end-steps.ts';
 export {
   type Attachment,
   type AttachmentInput,

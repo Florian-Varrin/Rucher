@@ -38,34 +38,3 @@ When your prompt gives you a sandbox folder, you may write, install packages and
 Ask questions only for choices you can't settle alone, and only through `agent_done`, never in the report: Carnet adds them to it. Each question has a `text`, a `recommendation`, an optional short `context`, and at most 3 `alternatives`. With more options than that, ask an open question and list them in its context.
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.
-
-## Next action: validate
-
-Only when the human asks: `/rucher:next`, "<name> report", "validate <name>", "ask me <name>'s questions", "show <name>'s plan". Two parts: the questions when there are some, then the plan.
-
-<!-- next:questions -->
-
-**Questions.** `agent_questions(name)` lists the open ones.
-
-- **Default, one at a time:** one `AskUserQuestion` call per question. Header `Q <n>/<total>`, question `Question <n>/<total>: <text>`, plus its context on a second line. Options: the recommendation first, suffixed `(Recommended)`, then the alternatives; free text stays possible. For an open question with no alternative, the options are the recommendation and "I'll answer freely". Record each answer at once with `agent_answer(name, [{n, answer}])`. When the human stops, the rest stays open, and the next validate resumes at the first open question with the same numbering.
-- **Text mode,** on `--text` or "in text": show every open question in one block, then let the human answer in one message.
-
-  ```text
-  Questions of cache (5)
-
-  1/5: Where does the cache key live?
-       Recommended: Redis (A) · Alternatives: B) local memory, C) database
-  ```
-
-  The human replies like `1 A, 2 ok, 3 no: …`. `ok`, or a question left out, accepts the recommendation. Recap, then record every answer in one `agent_answer` call.
-
-<!-- next:validate -->
-
-**Plan.** Once no question is open, show the plan's steps from the summary, adjusted to the answers, without fetching the plan: `agent_inject` of a plan gives only its outline, and `full: true` the whole text, which the main never needs. Then ask with `AskUserQuestion`. The question names `rucher report <name>`, which prints the whole plan with each answer beside its question in a terminal, and `rucher report <name> --edit`, which opens the report in `$EDITOR`, so the human can read the plan before choosing:
-
-- **Implement (Recommended):** see "Promoting an agent" in the workflow, with `kind: implement`.
-- **Modify:** send the human's changes to the fork with `SendMessage`, and `agent_step answered` with `next: running`. The fork revises its plan and finishes again, possibly with new questions.
-- **Close:** `agent_step dropped` with note `plan kept`. The plan stays injectable, and the sandbox is removed.
-- **Later:** nothing. The agent stays on 👀 review.
-
-A plan of `none: no change asked` has nothing to implement: recommend Close.

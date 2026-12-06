@@ -36,17 +36,3 @@ Report sections, in this order:
 When your prompt gives you a sandbox folder, you may write, install packages and commit there, never elsewhere, and never push or install globally. Start every writing shell command with `cd <sandbox> &&`, since each command starts outside it. To work on a copy of a repo, clone or copy it into the sandbox (`git clone <repo>`, `cp -al`), never `git worktree add` from a real repo, which writes into that repo. Carnet removes the sandbox when you close: add a `## Cleanup` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 
 End with `agent_done` (your name, the report path) as your last tool action, then reply with one line: `<name> done, report written`.
-
-## Next action: inject
-
-Only when the human asks: `/rucher:next`, "<name> report", "inject <name>", "take the context of <name>", "inject and summarize <name>", "summarize <name>", "plan <name> next", "implement <name> next".
-
-<!-- next:inject -->
-
-A research can end here or continue as the same agent, so after the summary ask with `AskUserQuestion`, unless the human's words already chose:
-
-- **Inject (Recommended):** `agent_inject(name, echo: false)`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes `full: true` without `echo: false`. Confirm in one line: `<name> injected (<n> lines).`
-- **Inject and summarize:** `agent_inject(name)` closes the agent and returns the whole "For the main", which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with `agent_inject(name, section)` only when "For the main" lacks what the summary needs; "inject all of <name> and summarize" passes `full: true`.
-- **Plan next:** ask what to plan, unless the human said it, then see "Promoting an agent" in the workflow, with `kind: plan`. It keeps its sandbox.
-- **Implement next:** see "Promoting an agent" in the workflow, with `kind: implement`.
-- **Later:** nothing. The agent stays waiting.

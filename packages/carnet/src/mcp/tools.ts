@@ -2,19 +2,19 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { AGENT_KINDS, KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
+import { KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { loadGlobalConfig } from '../config/load.ts';
 import { loadProfiles, profileLookup } from '../config/profiles.ts';
 import { resolveConfig, resolveRun, sourceLabel } from '../config/resolve.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
-import { attachmentInput } from '../agent-json.ts';
+import { attachmentInput, deliverable, recommendedThen } from '../agent-json.ts';
 import { kindDefOf } from '../kind-registry.ts';
-import { FINDING_DECISIONS, FINDING_ROUTES, FINDING_SEVERITIES, SPAWN_KINDS } from '../findings.ts';
+import { gestureWord } from '../end-steps.ts';
+import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
   decideText,
-  kindAction,
   findingsText,
   finishWithItems,
   injectReport,
@@ -270,12 +270,7 @@ const findingInput = z.object({
   location: z.string().optional().describe('file:line'),
   text: z.string().min(1),
   fix: z.string().optional().describe('Proposed fix, short'),
-  route: z
-    .enum(FINDING_ROUTES)
-    .optional()
-    .describe(
-      'Your fix route, if any: send back (before apply only), in main, or a new implement, plan or research agent',
-    ),
+  route: z.string().min(1).optional().describe("send back, in main, or a new agent's kind"),
 });
 
 const DONE_WORDS: Partial<Record<AgentStatus, string>> = {
@@ -300,22 +295,26 @@ const agentDone = defineTool({
       .array(questionInput)
       .optional()
       .describe('Choices for the human, each with a recommendation'),
-    findings: z.array(findingInput).optional().describe('Review agents only'),
+    findings: z.array(findingInput).optional(),
     has_questions: z.boolean().optional().describe('Only when the report asks outside questions'),
+    produced: z.array(deliverable).optional().describe('Declared kinds: what you hand in'),
+    recommended_then: recommendedThen.optional(),
   }),
   run: (carnet, sessionId, args) => {
-    const agent = finishWithItems(carnet, sessionId, args.name, {
+    const { agent, ignored } = finishWithItems(carnet, sessionId, args.name, {
       reportPath: copyReport(carnet, sessionId, args.name, args.report_path),
       questions: args.questions,
       findings: args.findings,
       hasQuestions: args.has_questions,
+      produced: args.produced,
+      recommendedThen: args.recommended_then,
     });
     const outcome = doneOutcome(agent.name, agent.pendingStatus ?? agent.status);
     const text =
       agent.status === 'running'
         ? `${outcome} once you stop; reply now with one line that carries no results`
         : outcome;
-    return { text };
+    return { text: ignored ? `${text}\n${ignored}` : text };
   },
 });
 
@@ -336,7 +335,7 @@ const agentList = defineTool({
   name: 'agent_list',
   description: 'Open agents: kind, status, next action, note, report.',
   schema: z.object({
-    kind: z.enum(AGENT_KINDS).optional().describe('Only agents of this kind'),
+    kind: z.string().min(1).optional().describe('Only agents of this kind'),
     session,
   }),
   run: (carnet, sessionId, args) => {
@@ -345,7 +344,7 @@ const agentList = defineTool({
       .filter((agent) => !args.kind || agent.kind === args.kind);
     const lines = agents.map((agent) => {
       const emoji = agent.status === 'closed' ? '' : EMOJI[agent.status];
-      const action = agent.status === 'running' ? '' : ` → ${kindAction(agent)}`;
+      const action = agent.status === 'running' ? '' : ` → ${gestureWord(agent)}`;
       const target = agent.target ? ` on ${agent.target}` : '';
       const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
       const note = agent.note ? ` — ${agent.note}` : '';
@@ -381,7 +380,7 @@ const agentAnswer = defineTool({
 const agentInject = defineTool({
   name: 'agent_inject',
   description:
-    "Main only, when asked. A report section for your context ('For the main', a plan's outline); closes a research unless session names another.",
+    "Main only, when asked. A report section for your context ('For the main', a plan's outline); never closes it.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
@@ -389,12 +388,11 @@ const agentInject = defineTool({
     echo: z.boolean().optional().describe('false: confirm only, agent_report showed it'),
     session,
   }),
-  run: (carnet, sessionId, args, currentId) => ({
+  run: (carnet, sessionId, args) => ({
     text: injectReport(carnet, sessionId, args.name, {
       section: args.section,
       full: args.full,
       echo: args.echo,
-      close: args.session === undefined || sessionId === currentId?.(),
     }),
   }),
 });
@@ -458,7 +456,7 @@ const reviewFindings = defineTool({
 const reviewDecide = defineTool({
   name: 'review_decide',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. A spawn name holding a kind word is refused. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
   schema: z.object({
     name: agentName,
     decisions: z
@@ -472,7 +470,7 @@ const reviewDecide = defineTool({
             .min(1)
             .optional()
             .describe('Spawned only: the name of the agent planned for it'),
-          kind: z.enum(SPAWN_KINDS).optional().describe('Spawned only: its kind'),
+          kind: z.string().min(1).optional().describe('Spawned only: its kind'),
         }),
       )
       .min(1),

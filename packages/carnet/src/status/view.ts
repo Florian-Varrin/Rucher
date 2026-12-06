@@ -1,4 +1,5 @@
-import { type Agent, KIND_ACTIONS, listAgents, rootKindOf } from '../agents.ts';
+import { type Agent, listAgents } from '../agents.ts';
+import { actionWord } from '../end-steps.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { kindDefOf } from '../kind-registry.ts';
@@ -53,16 +54,6 @@ const DEFERRED_RANK = REST_RANK + 1;
 
 function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
-}
-
-function actionWord(agent: Agent): string {
-  const { status } = agent;
-  const kind = rootKindOf(agent);
-  if (status === 'answer') return kind === 'plan' ? 'validate' : 'answer';
-  if (status === 'review' && kind && kind !== 'implement') return KIND_ACTIONS[kind];
-  if (status === 'apply' && kind === 'implement') return 'apply';
-  if (status === 'test') return status;
-  return status === 'discussing' ? 'discuss' : status;
 }
 
 function actionDetail(ctx: Ctx, agent: Agent, word: string): string | null {

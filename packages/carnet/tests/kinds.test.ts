@@ -6,7 +6,7 @@ import { beforeEach, expect, test } from 'vite-plus/test';
 import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
 import { builtInKind } from '../src/kind-registry.ts';
-import { NEXT_STEPS } from '../src/prompt/next-actions.ts';
+import { NEXT_ACTIONS } from '../src/prompt/next-actions.ts';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -187,11 +187,11 @@ test('agent_inject of another session returns the section and leaves the researc
     report_path: report('auth2', '## For the main\n\nKept.\n'),
   });
   expect((await call('agent_inject', { name: 'auth2', session: SESSION })).text).toContain('Kept.');
-  expect(carnet.agents.get(SESSION, 'auth2')?.status).toBe('closed');
+  expect(carnet.agents.get(SESSION, 'auth2')?.status).toBe('review');
   expect(sandbox && existsSync(sandbox)).toBe(true);
 });
 
-test('inject returns the section for the main, closes a research agent, and works once closed', async () => {
+test('inject returns the section for the main, never closes the agent, and works once closed', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   const body =
     '# auth\n\n## For the main\n\nTokens live 1 h.\nRefresh is lazy.\n\n## Findings\n\nlong';
@@ -199,7 +199,8 @@ test('inject returns the section for the main, closes a research agent, and work
   expect((await call('agent_inject', { name: 'auth' })).text).toBe(
     'auth injected (2 lines)\nTokens live 1 h.\nRefresh is lazy.',
   );
-  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('closed');
+  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('review');
+  await call('agent_step', { name: 'auth', step: 'dropped', note: 'injected' });
   const injected = carnet.events.read(SESSION).filter((event) => event.type === 'injected');
   expect(injected.map((event) => event.note)).toEqual(['for the main, 2 lines']);
   expect((await call('agent_inject', { name: 'auth', full: true })).text).toContain('## Findings');
@@ -615,7 +616,7 @@ test('findings belong to review agents, and a review of main cannot send finding
         findings: [{ severity: 'blocking', text: 'x' }],
       })
     ).text,
-  ).toContain('INVALID_KIND');
+  ).toContain('INVALID_DELIVERABLE');
   await call('agent_start', {
     name: 'mrv',
     task: 't',
@@ -693,7 +694,7 @@ test('agent_report summarises a research and inject echo false only confirms', a
   expect((await call('agent_inject', { name: 'auth', echo: false })).text).toBe(
     'auth injected (1 lines)',
   );
-  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('closed');
+  expect(carnet.agents.get(SESSION, 'auth')?.status).toBe('review');
 });
 
 test('extractSection skips a heading inside a code fence', () => {
@@ -905,7 +906,7 @@ test('reportDocument gives any other kind its whole report', async () => {
   expect(() => reportDocument(carnet, SESSION, 'late')).toThrow('late has no report yet');
 });
 
-test('once the work is applied, findings are routed to the main agent or a new agent', async () => {
+test('without a route of its own, a finding takes the first route that applies', async () => {
   await call('agent_start', {
     name: 'mrv',
     task: 't',
@@ -919,15 +920,15 @@ test('once the work is applied, findings are routed to the main agent or a new a
     findings: [
       { severity: 'suggestion', location: 'a.ts:1', text: 'rename' },
       { severity: 'blocking', location: 'guard.ts:21', text: 'text match', fix: 'parse' },
-      { severity: 'to_fix', location: 'guard.ts:68', text: 'one dir' },
+      { severity: 'to_fix', location: 'guard.ts:68', text: 'one dir', route: 'plan' },
     ],
   });
   expect((await call('review_findings', { name: 'mrv' })).text).toBe(
     [
       'mrv: 3 to decide, 0 to route of 3 · target main:a..b',
       'To decide:',
-      '1/3 [blocking] guard.ts:21 — text match (fix: parse) · route: implement',
-      '2/3 [to_fix] guard.ts:68 — one dir · route: implement',
+      '1/3 [blocking] guard.ts:21 — text match (fix: parse) · route: in main',
+      '2/3 [to_fix] guard.ts:68 — one dir · route: plan',
       '3/3 [suggestion] a.ts:1 — rename · route: in main',
       'next: decide',
     ].join('\n'),
@@ -952,7 +953,7 @@ test('an applied target no longer takes findings back', async () => {
   await call('agent_step', { name: 'hook', step: 'applying' });
   await call('agent_step', { name: 'hook', step: 'applied' });
   expect((await call('review_findings', { name: 'hook-check' })).text).toContain(
-    '1/1 [to_fix] — leak · route: implement',
+    '1/1 [to_fix] — leak · route: in main',
   );
   expect((await call('agent_brief', { name: 'hook-check' })).text).toContain(
     'target hook (implement, promoted from plan, test)',
@@ -1291,30 +1292,227 @@ test("the reviewer's route wins, send back only while the target takes it", asyn
   ).toBe(true);
 });
 
-test('agent_report ends with the next steps of the agent state only', async () => {
-  const nextOf = async (name: string) =>
-    (await call('agent_report', { name })).text.split('\n\nNext:\n')[1];
+const nextOf = async (name: string) =>
+  (await call('agent_report', { name })).text.split('\n\nNext:\n')[1];
+const action = (name: string, part: string) => NEXT_ACTIONS[name]?.[part] ?? `missing ${name}`;
+const recommended = (option: string) => option.replace(':**', ' (Recommended):**');
+const universals = [
+  action('modify', 'option'),
+  action('close', 'option'),
+  action('later', 'option'),
+];
+
+test('agent_report ends with the gesture of the agent state, then its then options', async () => {
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '## For the main\n\nx') });
-  expect(await nextOf('auth')).toBe(NEXT_STEPS.research?.inject);
+  const promote = action('promote', 'option');
+  expect(await nextOf('auth')).toBe(
+    [
+      action('read', 'ask'),
+      [
+        recommended(action('inject', 'option')),
+        promote.replace('{{Kind}}', 'Plan').replace('{{kind}}', 'plan'),
+        promote.replace('{{Kind}}', 'Implement').replace('{{kind}}', 'implement'),
+        ...universals,
+      ].join('\n'),
+      action('inject', 'steps'),
+    ].join('\n\n'),
+  );
 
+  await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
+  await call('agent_done', {
+    name: 'design',
+    report_path: report('design', '## Plan\n\n1. a\n2. b'),
+    questions: QUESTIONS,
+  });
+  const implementNext = promote.replace('{{Kind}}', 'Implement').replace('{{kind}}', 'implement');
+  expect(await nextOf('design')).toBe(
+    [
+      action('question', 'questions'),
+      action('plan', 'ask'),
+      [recommended(implementNext), ...universals].join('\n'),
+    ].join('\n\n'),
+  );
+
+  await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: '/wt/hook' });
+  await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\n- x') });
+  const spawn = action('spawn', 'option').replaceAll('{{kind}}', 'review');
+  expect(await nextOf('hook')).toBe(
+    [
+      action('apply', 'ask'),
+      [recommended(action('apply', 'option')), spawn, ...universals].join('\n'),
+      action('apply', 'steps'),
+    ].join('\n\n'),
+  );
+  await call('agent_step', { name: 'hook', step: 'applied' });
+  expect(await nextOf('hook')).toBe(action('apply', 'commit'));
+  await call('agent_step', { name: 'hook', step: 'committed', commit: 'abc' });
+  expect(await nextOf('hook')).toBeUndefined();
+});
+
+test('the routes of a review come from its then, send back only while the target takes it', async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-check',
+    report_path: report('hook-check', '## Verdict\n\nok'),
+    findings: [{ severity: 'to_fix', text: 'leak' }],
+  });
+  const next = (await nextOf('hook-check')) ?? '';
+  expect(next).toContain(action('triage', 'decide'));
+  expect(next).toContain(
+    [
+      action('resume-source', 'route').replaceAll('{{target}}', 'hook'),
+      action('inject', 'route'),
+      ...['implement', 'plan', 'research'].map((kind) =>
+        action('spawn', 'route')
+          .replaceAll('{{kind}}', kind)
+          .replace('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1)),
+      ),
+    ].join('\n'),
+  );
+  await call('agent_step', { name: 'hook', step: 'applied' });
+  expect(await nextOf('hook-check')).not.toContain('Send back');
+  expect(
+    (
+      await call('review_decide', {
+        name: 'hook-check',
+        decisions: [{ n: 1, decision: 'spawned', agent: 'leak-fix', kind: 'review' }],
+      })
+    ).text,
+  ).toContain('implement, plan, research');
+});
+
+test('a plan never shows waves on Claude Code, whatever its steps', async () => {
+  await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
+  await call('agent_done', {
+    name: 'design',
+    report_path: report('design', '## Plan\n\n### One\n\n### Two\n\n### Three'),
+  });
+  const next = (await nextOf('design')) ?? '';
+  expect(next).not.toContain('Waves');
+  expect(next).toContain('**Implement next (Recommended):**');
+});
+
+test('a recommended next step shows as Recommended; one that does not apply is ignored', async () => {
+  await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
+  const done = await call('agent_done', {
+    name: 'auth',
+    report_path: report('auth', '## For the main\n\nx'),
+    recommended_then: { then: 'promote plan', reason: 'choices to make' },
+  });
+  expect(done.text).toBe('👀 auth ready for review');
+  const text = (await call('agent_report', { name: 'auth' })).text;
+  expect(text).toContain('Recommended next: promote plan (choices to make)');
+  const next = text.split('\n\nNext:\n')[1] ?? '';
+  const options = next.split('\n\n')[1]?.split('\n') ?? [];
+  expect(options[0]).toMatch(/^- \*\*Plan next \(Recommended\):\*\*/);
+  expect(options[1]).toBe(action('inject', 'option').split('\n')[0]);
+
+  await call('agent_start', { name: 'look', task: 't', kind: 'research' });
+  const ignored = await call('agent_done', {
+    name: 'look',
+    report_path: report('look', '## For the main\n\nx'),
+    recommended_then: { then: 'spawn review', reason: 'why not' },
+  });
+  expect(ignored.text).toBe(
+    '👀 look ready for review\nrecommended spawn review ignored: not a next step of look (inject, promote plan, promote implement)',
+  );
+  expect(carnet.agents.get(SESSION, 'look')?.recommendedThen).toBeNull();
+  expect(await nextOf('look')).toContain('**Inject (Recommended):**');
+});
+
+test('a free agent declares its deliverable, which sets its gesture and its next steps', async () => {
+  await call('agent_start', { name: 'cache', task: 't', kind: 'free' });
+  const refused = await call('agent_done', {
+    name: 'cache',
+    report_path: report('cache', '## Plan\n\n1. a'),
+    produced: ['worktree'],
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('INVALID_DELIVERABLE');
+  expect(carnet.agents.get(SESSION, 'cache')?.status).toBe('running');
+
+  await call('agent_done', {
+    name: 'cache',
+    report_path: report('cache', '## Understanding\n\nx\n\n## Plan\n\n1. a\n2. b'),
+    produced: ['plan'],
+  });
+  const agent = carnet.agents.get(SESSION, 'cache');
+  expect(agent?.status).toBe('review');
+  expect(agent?.produced).toEqual(['plan']);
+  const text = (await call('agent_report', { name: 'cache' })).text;
+  expect(text.split('\n')[0]).toBe('cache [fr] 👀 → validate');
+  expect(text).toContain('Plan, 2 steps:');
+  const next = text.split('\n\nNext:\n')[1] ?? '';
+  expect(next.startsWith(action('plan', 'ask'))).toBe(true);
+  expect(next).toContain('**Implement next (Recommended):**');
+  expect(next).not.toContain('**Plan next');
+  expect((await call('agent_list', { kind: 'free' })).text).toContain(
+    'cache free [review] → validate',
+  );
+});
+
+test('a free agent with a worktree hands it in to apply; findings need a kind that hands them in', async () => {
+  await call('agent_start', { name: 'tidy', task: 't', kind: 'free', worktree: '/wt/tidy' });
+  await call('agent_done', {
+    name: 'tidy',
+    report_path: report('tidy', '## Done\n\n- x'),
+    produced: ['worktree'],
+  });
+  expect(carnet.agents.get(SESSION, 'tidy')?.status).toBe('apply');
+  const next = (await nextOf('tidy')) ?? '';
+  expect(next).toContain('**Apply (Recommended):**');
+  expect(next).toContain('**Spawn review:**');
+
+  await call('agent_start', { name: 'audit', task: 't', kind: 'free' });
+  await call('agent_done', {
+    name: 'audit',
+    report_path: report('audit', '## Verdict\n\nok'),
+    findings: [{ severity: 'to_fix', text: 'leak', route: 'plan' }],
+  });
+  expect(carnet.agents.get(SESSION, 'audit')?.produced).toEqual(['findings']);
+  expect((await call('agent_list', { kind: 'free' })).text).toContain(
+    'audit free [review] → triage',
+  );
+  expect(await nextOf('audit')).toContain(action('inject', 'route'));
+  expect((await call('review_findings', { name: 'audit' })).text).toContain(
+    '1/1 [to_fix] — leak · route: plan',
+  );
+  expect(
+    (
+      await call('review_decide', {
+        name: 'audit',
+        decisions: [{ n: 1, decision: 'spawned', agent: 'leak-fix', kind: 'implement' }],
+      })
+    ).text,
+  ).toContain('audit triaged');
+});
+
+test('a question answered later stays open, and the agent waits on it', async () => {
   await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
   await call('agent_done', {
     name: 'design',
     report_path: report('design', '## Plan\n\n1. a'),
     questions: QUESTIONS,
   });
-  expect(await nextOf('design')).toBe(
-    `${NEXT_STEPS.plan?.questions}\n\n${NEXT_STEPS.plan?.validate}`,
-  );
-
-  await call('agent_start', { name: 'hook', task: 't', kind: 'implement' });
-  await call('agent_done', { name: 'hook', report_path: report('hook', '## Done\n\n- x') });
-  expect(await nextOf('hook')).toBe(NEXT_STEPS.implement?.apply);
-  await call('agent_step', { name: 'hook', step: 'applied' });
-  expect(await nextOf('hook')).toBe(NEXT_STEPS.implement?.commit);
-  await call('agent_step', { name: 'hook', step: 'committed', commit: 'abc' });
-  expect(await nextOf('hook')).toBeUndefined();
+  expect(
+    (
+      await call('agent_answer', {
+        name: 'design',
+        answers: [
+          { n: 1, answer: 'Redis' },
+          { n: 2, answer: 'Later' },
+        ],
+      })
+    ).text,
+  ).toBe('answered 1 · 1 later · 2 of 3 open');
+  expect(carnet.questions.list(SESSION, 'design', true).map((question) => question.n)).toEqual([
+    2, 3,
+  ]);
+  expect(readFileSync(destination('design'), 'utf8')).not.toContain('2. Later');
+  expect(
+    (await call('agent_answer', { name: 'design', answers: [{ n: 9, answer: 'later' }] })).text,
+  ).toContain('QUESTION_NOT_FOUND');
 });
 
 test('a fork reads its contract in its brief and at start; a cold agent has it in its definition', async () => {

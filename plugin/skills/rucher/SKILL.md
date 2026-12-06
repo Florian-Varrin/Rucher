@@ -18,17 +18,18 @@ description: Rucher multi-agent workflow. Use when the human asks to start, run,
 
 Every agent has a kind. The kind sets what it may do, the shape of its report and its next action.
 
-| Kind        | Role                                  | Writes code | Runs as                     | Next action |
-| ----------- | ------------------------------------- | ----------- | --------------------------- | ----------- |
-| `research`  | answers one question                  | no          | fork, or cold with `--cold` | inject      |
-| `plan`      | plans a task, asks its open questions | no          | fork                        | validate    |
-| `implement` | implements a task in its own worktree | yes         | fork with a worktree        | apply       |
-| `review`    | reviews an implement agent or main    | no          | cold, always                | triage      |
+| Kind        | Role                                    | Writes code                  | Runs as                     | Next action           |
+| ----------- | --------------------------------------- | ---------------------------- | --------------------------- | --------------------- |
+| `research`  | answers one question                    | no                           | fork, or cold with `--cold` | inject                |
+| `plan`      | plans a task, asks its open questions   | no                           | fork                        | validate              |
+| `implement` | implements a task in its own worktree   | yes                          | fork with a worktree        | apply                 |
+| `review`    | reviews an implement agent or main      | no                           | cold, always                | triage                |
+| `free`      | does its task, declares its deliverable | in a worktree given at start | fork                        | from what it declares |
 
 Gathering information (how something works, why it behaves so, what exists) goes to research, even when a fix is likely afterwards. Plan is for a change whose approach must be planned. A plan agent is always a Rucher fork started with `agent_start` (`kind: plan`), never Claude Code's built-in `Plan` subagent or plan mode.
 
 - **Launch:** `/rucher:start:research`, `/rucher:start:plan`, `/rucher:start:implement` and `/rucher:start:review` hold each kind's launch procedure. The kind's contract reaches the agent from Carnet, never through the prompt: a fork gets it from its start hook and `agent_brief`, a cold agent from its definition. A request in words ("start a research on …") goes through the same skill.
-- **Next:** `/rucher:next [agent] [--text]` shows the summary of the agent's report from `agent_report`, then runs its next action by kind; without a name, it takes the first agent of "Waiting on you". Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
+- **Next:** `/rucher:next [agent] [--text]` shows the summary of the agent's report from `agent_report`, then the gesture it waits for and the options of its kind's `then`, from what it hands in; without a name, it takes the first agent of "Waiting on you". Requests in words go through it too: "auth report", "inject auth", "validate cache", "ask me the questions of cache in text", "apply webhook", "triage the review of webhook", "handle the next one".
 - **Never on your own.** The main agent shows a report and runs its next action only when the human asks for it, and asks back when the agent meant is unclear. It may only say that an agent is ready.
 
 - **A cold agent** (this plugin's `research` and `review` agents) does not see the conversation. The main writes it a `mission` of a few lines and passes what it starts from as `attachments` to `agent_start`, by reference: documents by path, another agent's plan or "For the main", findings, notes. It never pastes them. The agent reads the whole with `agent_brief`, with the session's reference documents and the workspace notes. A fork sees the conversation.
@@ -63,13 +64,13 @@ It continues as a fork, keeping its context, or cold, as a new launch briefed wi
 
 - The main agent says one line in the chat: `<name> finished, report ready`. Nothing more: no summary, no figures, no questions from the report, no action on it, even when the agent's final message carries results or when the human asks about something else. A report is presented only when the human asks for it (`/rucher:next`); the reports of other agents stay held, also when several finish together.
 - `agent_done` copies the report to the report destination `agent_start` returned: `<run directory>/reports/<name>-<id>.md`, in the workspace's run directory, outside the repos, never committed. One file per agent; the answers and decisions are appended there.
-- The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage).
+- The agent then waits on its next action: research 👀 (inject), plan ❓ with questions or 👀 (validate), implement 📥 (apply) or ❓ with questions, review 👀 (triage), free from the deliverable it declares.
 - When the human asks for a report, `agent_report` gives its summary instead of the main agent reading the whole file into context. The human reads a report in full with `rucher report <name>` in a terminal, outside the conversation.
 - Questions answered outside `agent_answer`: `agent_step answered` moves the agent on, or pass `next` (`running` if it resumes).
 
 ## Applying a fork
 
-An implement agent's work is applied through `/rucher:next`: `agent_report` gives the steps, from [kinds/implement.md](kinds/implement.md).
+An implement agent's work is applied through `/rucher:next`: `agent_report` gives the steps, from [actions/apply.md](actions/apply.md).
 
 Dropped work: revert it in the main repo, keep its patch in the scratchpad, promote its `Learnings` (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`. The event journal keeps the trace.
 

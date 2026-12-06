@@ -1,39 +1,11 @@
-// Generated from docs/kinds/*.md by pnpm run build. Do not edit.
-export const NEXT_STEPS: Record<string, Record<string, string>> = {
-  research: {
-    inject: `A research can end here or continue as the same agent, so after the summary ask with \`AskUserQuestion\`, unless the human's words already chose:
+// Generated from docs/actions/*.md by pnpm run build. Do not edit.
+export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
+  apply: {
+    ask: `The summary showed what was done. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
+    option: `- **Apply:** the steps under "Apply" below.`,
+    steps: `**Apply:**
 
-- **Inject (Recommended):** \`agent_inject(name, echo: false)\`: the summary already showed the "For the main" section, so it only closes the agent, removing its sandbox. "Inject all of <name>" passes \`full: true\` without \`echo: false\`. Confirm in one line: \`<name> injected (<n> lines).\`
-- **Inject and summarize:** \`agent_inject(name)\` closes the agent and returns the whole "For the main", which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with \`agent_inject(name, section)\` only when "For the main" lacks what the summary needs; "inject all of <name> and summarize" passes \`full: true\`.
-- **Plan next:** ask what to plan, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: plan\`. It keeps its sandbox.
-- **Implement next:** see "Promoting an agent" in the workflow, with \`kind: implement\`.
-- **Later:** nothing. The agent stays waiting.`,
-  },
-  plan: {
-    questions: `**Questions.** \`agent_questions(name)\` lists the open ones.
-
-- **Default, one at a time:** one \`AskUserQuestion\` call per question. Header \`Q <n>/<total>\`, question \`Question <n>/<total>: <text>\`, plus its context on a second line. Options: the recommendation first, suffixed \`(Recommended)\`, then the alternatives; free text stays possible. For an open question with no alternative, the options are the recommendation and "I'll answer freely". Record each answer at once with \`agent_answer(name, [{n, answer}])\`. When the human stops, the rest stays open, and the next validate resumes at the first open question with the same numbering.
-- **Text mode,** on \`--text\` or "in text": show every open question in one block, then let the human answer in one message.
-
-  \`\`\`text
-  Questions of cache (5)
-
-  1/5: Where does the cache key live?
-       Recommended: Redis (A) · Alternatives: B) local memory, C) database
-  \`\`\`
-
-  The human replies like \`1 A, 2 ok, 3 no: …\`. \`ok\`, or a question left out, accepts the recommendation. Recap, then record every answer in one \`agent_answer\` call.`,
-    validate: `**Plan.** Once no question is open, show the plan's steps from the summary, adjusted to the answers, without fetching the plan: \`agent_inject\` of a plan gives only its outline, and \`full: true\` the whole text, which the main never needs. Then ask with \`AskUserQuestion\`. The question names \`rucher report <name>\`, which prints the whole plan with each answer beside its question in a terminal, and \`rucher report <name> --edit\`, which opens the report in \`$EDITOR\`, so the human can read the plan before choosing:
-
-- **Implement (Recommended):** see "Promoting an agent" in the workflow, with \`kind: implement\`.
-- **Modify:** send the human's changes to the fork with \`SendMessage\`, and \`agent_step answered\` with \`next: running\`. The fork revises its plan and finishes again, possibly with new questions.
-- **Close:** \`agent_step dropped\` with note \`plan kept\`. The plan stays injectable, and the sandbox is removed.
-- **Later:** nothing. The agent stays on 👀 review.
-
-A plan of \`none: no change asked\` has nothing to implement: recommend Close.`,
-  },
-  implement: {
-    apply: `1. \`agent_step applying\`. The Main line names the agent and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+1. \`agent_step applying\`. The Main line names the agent and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
 2. Diff the worktree (\`git add -N\` for new files), \`git apply -3\` into the main repo, uncommitted. Resolve conflicts.
 3. Run typecheck and tests in the main repo. Audit the comments.
 4. Present only the check results, how to test, the open questions with recommendations, and a one-line commit message: the summary already showed what was done.
@@ -45,8 +17,55 @@ A plan of \`none: no change asked\` has nothing to implement: recommend Close.`,
 - **Commit (Recommended):** with the report's commit message, after checking the branch, then \`agent_step committed\` with the sha (it closes the agent and clears its Main line), sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree. Free text can change the message.
 - **Not yet:** nothing, it stays on test.`,
   },
-  review: {
-    triage: `\`review_findings(name)\` lists the open findings in two groups, each finding with its recommended route: the reviewer's when it gave one (\`send back\` only while possible), else \`send back\` while the target is an implement agent not yet applied, else \`in main\` for a suggestion and \`implement\` for the rest. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked \`deferred\`; **To route** those chosen for a fix whose route is not set. Its last line, \`next: decide\` or \`next: route\`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.`,
+  close: {
+    option: `- **Close:** \`agent_step dropped\` with a short note. Its report stays readable, and its sandbox is removed.`,
+  },
+  inject: {
+    option: `- **Inject:** \`agent_inject(name, echo: false)\` when the summary already showed the whole section ("For the main", or a plan's outline), else \`agent_inject(name)\`. "Inject all of <name>" passes \`full: true\` without \`echo: false\`. Confirm in one line: \`<name> injected (<n> lines).\`
+- **Inject and summarize:** \`agent_inject(name)\` returns the whole section, which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with \`agent_inject(name, section)\` only when the default one lacks what the summary needs; "inject all of <name> and summarize" passes \`full: true\`.`,
+    steps: `**After an inject,** the agent stays open: ask with \`AskUserQuestion\` whether to **Close (Recommended)** it (\`agent_step dropped\` with note \`injected\`, which removes its sandbox) or keep it for **Later**.`,
+    route: `- **In main:** the main agent makes the fix;`,
+  },
+  later: {
+    option: `- **Later:** nothing. The agent stays waiting.`,
+  },
+  modify: {
+    option: `- **Modify:** send the human's changes to the fork with \`SendMessage\`, and \`agent_step answered\` with \`next: running\`. It revises its work and finishes again, possibly with new questions.`,
+  },
+  plan: {
+    ask: `**Plan.** Once no question is open, show the plan's steps from the summary, adjusted to the answers, without fetching the plan: \`agent_inject\` of a plan gives only its outline, and \`full: true\` the whole text, which the main never needs. A plan of \`none: no change asked\` has nothing to implement: recommend Close. Then ask with \`AskUserQuestion\`. The question names \`rucher report <name>\`, which prints the whole plan with each answer beside its question in a terminal, and \`rucher report <name> --edit\`, which opens the report in \`$EDITOR\`, so the human can read the plan before choosing:`,
+  },
+  promote: {
+    option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: {{kind}}\`.`,
+  },
+  question: {
+    questions: `**Questions.** \`agent_questions(name)\` lists the open ones.
+
+- **Default, one at a time:** one \`AskUserQuestion\` call per question. Header \`Q <n>/<total>\`, question \`Question <n>/<total>: <text>\`, plus its context on a second line. Options: the recommendation first, suffixed \`(Recommended)\`, then the alternatives, then **Later**; free text stays possible. For an open question with no alternative, the options are the recommendation, "I'll answer freely" and Later. Record each answer at once with \`agent_answer(name, [{n, answer}])\`; Later records the answer \`later\`, which leaves the question open. When the human stops, the rest stays open too, and the next \`/rucher:next\` resumes at the first open question with the same numbering.
+- **Text mode,** on \`--text\` or "in text": show every open question in one block, then let the human answer in one message.
+
+  \`\`\`text
+  Questions of cache (5)
+
+  1/5: Where does the cache key live?
+       Recommended: Redis (A) · Alternatives: B) local memory, C) database
+  \`\`\`
+
+  The human replies like \`1 A, 2 ok, 3 no: …, 4 later\`. \`ok\`, or a question left out, accepts the recommendation; \`later\` leaves it open. Recap, then record every answer in one \`agent_answer\` call.`,
+  },
+  read: {
+    ask: `The summary showed the report. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
+  },
+  'resume-source': {
+    option: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\`, then \`SendMessage\` it what to rework: it finishes again.`,
+    route: `- **Send back to {{target}},** only while it is not applied: the finding joins its list of fixes;`,
+  },
+  spawn: {
+    option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start:{{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
+    route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
+  },
+  triage: {
+    triage: `\`review_findings(name)\` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked \`deferred\`; **To route** those chosen for a fix whose route is not set. Its last line, \`next: decide\` or \`next: route\`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.`,
     decide: `**Pass 1, what:** one question per finding to decide, one at a time by default (\`AskUserQuestion\`, header \`R <n>/<total>\`, the severity, location, text and proposed fix in the question, and \`deferred earlier\` for a deferred one):
 
 - **Fix (Recommended),** its description naming the recommended route: record \`fix\`;
@@ -61,13 +80,9 @@ A plan of \`none: no change asked\` has nothing to implement: recommend Close.`,
 
 The routes:
 
-- **Send back to the agent,** only while the target is an implement agent not yet applied: the finding joins its list of fixes;
-- **In main:** the main agent makes the fix;
-- **Implement agent:** a new agent fixes it;
-- **Plan agent:** a new agent plans the fix, when it needs choices;
-- **Research agent:** a new agent confirms the cause, when it is not certain.
+{{routes}}
 
-With send back available, a per-finding question offers send back, in main, implement and plan; research goes through free text. Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planned \`agent\` name and its \`kind\`; a finding to route can still be \`ignored\`, with its reason.
+A per-finding question offers the recommended route and the next ones up to four; the others go through free text. Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planned \`agent\` name and its \`kind\`; a finding to route can still be \`ignored\`, with its reason.
 
 A decided finding is refused (\`FINDING_DECIDED\`); pass \`override: true\` only to correct a mistake the human points out.
 
@@ -76,8 +91,11 @@ A decided finding is refused (\`FINDING_DECIDED\`); pass \`override: true\` only
 
 - **Sent findings:** \`agent_step answered\` on the target with \`next: running\`, then \`SendMessage\` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
-- **New agents,** all at once after the last finding was routed: \`agent_start\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\`, which links the findings to it (an implement agent gets its worktree first), then in a later message launch it as a fork with \`\`You are agent \`<name>\`.\`\`, the mission, and "Your contract and brief: \`agent_brief\` with your name.": the fork's start hook also gives its contract, and the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
+- **New agents,** all at once after the last finding was routed: \`agent_start\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\`, which links the findings to it (an agent with worktree access gets its worktree first), then in a later message launch it as a fork with \`\`You are agent \`<name>\`.\`\`, the mission, and "Your contract and brief: \`agent_brief\` with your name.": the fork's start hook also gives its contract, and the brief gives the review, its target and each finding with its location and proposed fix. Never paste the findings. Choosing Fix with an agent is the human's request to launch it.
 
 A new review of the same target can follow.`,
+  },
+  waves: {
+    option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
   },
 };

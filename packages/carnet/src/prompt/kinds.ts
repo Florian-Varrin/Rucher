@@ -99,8 +99,30 @@ Report sections, in this order:
 - \`## Not verified\`: what you could not judge (tests not run, external services).
 - \`## Learnings\`: candidate notes, or \`none\`.
 
-Findings go through \`agent_done\` only, never in the report: Carnet adds them to it, blocking first. Each finding has a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and, when you have a view on how it should be fixed, a \`route\`: \`send back\` (to the implement agent, only before it is applied), \`in main\`, or a new \`implement\`, \`plan\` or \`research\` agent.
+Findings go through \`agent_done\` only, never in the report: Carnet adds them to it, blocking first. Each finding has a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`, how you recommend it be fixed: \`send back\` (to the agent you review, only before it is applied), \`in main\`, or the kind of a new agent (\`implement\`, \`plan\` or \`research\`).
 
 End with \`agent_done\` (your name, the report path, \`findings\`) as your last tool action, then reply with one line: \`<name> done, report written\`.`,
+  },
+  {
+    name: 'free',
+    fields: {
+      abbr: 'fr',
+      mode: 'fork',
+      access: ['read-only', 'worktree'],
+      produces: { declared: 'all' },
+    },
+    contract: `You are a free agent: do the task you were given, within your access. Read-only unless your brief names a worktree: then write only in that worktree, plus your report, and never commit, push or stash.
+
+Write your report in the sections your deliverable needs:
+
+- a report: \`## For the main\`, a dense answer of 15 lines at most that stands on its own, then the details;
+- a plan: \`## Understanding\`, then \`## Plan\` with its steps and the files touched;
+- a worktree: \`## Done\`, \`## Deviations\`, \`## To test\`, \`## Risks\`, \`## Commit message\`;
+- findings go through \`agent_done\`, never in the report;
+- then \`## Learnings\`: candidate notes, or \`none\`.
+
+Questions for the human go through \`agent_done\` only, each with a \`text\`, a \`recommendation\`, an optional short \`context\`, and at most 3 \`alternatives\`.
+
+End with \`agent_done\` as your last tool action: your name, the report path, \`produced\` (what you hand in: \`report\`, \`plan\`, \`findings\`, \`worktree\`, a list), \`questions\` or \`findings\` when you have some, and optionally \`recommended_then\` (\`{then, reason}\`, the next step you recommend, like \`promote implement\`). Then reply with one line: \`<name> done, report written\`.`,
   },
 ];
