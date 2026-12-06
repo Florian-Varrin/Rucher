@@ -1,5 +1,5 @@
 import type { AnswerResult } from './actions/agents.ts';
-import type { DecideResult } from './actions/findings.ts';
+import type { DecideResult, TriageInput } from './actions/findings.ts';
 import type { CreateResult, PromoteResult } from './actions/launch.ts';
 import type { InjectInput, InjectResult } from './actions/report.ts';
 import type { RecommendedThen } from './agent-json.ts';
@@ -14,13 +14,8 @@ import { agentTag, kindDefOf } from './kind-registry.ts';
 import { deliverablesOf } from './end-steps.ts';
 import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
 import { runLabel, type RunStep, runStepOf } from './workflow-steps.ts';
-import {
-  type DecisionInput,
-  type Finding,
-  formatFinding,
-  isOpen,
-  recommendedRoute,
-} from './findings.ts';
+import { type Discussion, underDiscussionText } from './discussions.ts';
+import { type Finding, formatFinding, isOpen, recommendedRoute } from './findings.ts';
 import type { AnswerInput, Question } from './questions.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
 import { type Session, shortId } from './sessions.ts';
@@ -141,8 +136,10 @@ export function nextAgent(carnet: Carnet, session: string, prefix?: string): str
   throw new CarnetError('AGENT_AMBIGUOUS', `"${prefix}" matches ${names.join(', ')}: which one?`);
 }
 
-function formatQuestion(question: Question): string {
-  const lines = [`${question.n}/${question.total} ${question.text}`];
+function formatQuestion(question: Question, discussed: boolean): string {
+  const lines = [
+    `${question.n}/${question.total} ${question.text}${discussed ? ' · 💬 discussing' : ''}`,
+  ];
   if (question.context) lines.push(`  context: ${question.context}`);
   lines.push(`  recommended: ${question.recommendation}`);
   if (question.alternatives.length) {
@@ -151,19 +148,39 @@ function formatQuestion(question: Question): string {
   return lines.join('\n');
 }
 
+function discussedNumbers(carnet: Carnet, agent: Agent, item: Discussion['item']): number[] {
+  return carnet.discussions
+    .openOf(agent.id)
+    .filter((discussion) => discussion.item === item)
+    .map((discussion) => discussion.n);
+}
+
 export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
-  requireAgent(carnet, session, name);
+  const agent = requireAgent(carnet, session, name);
   const open = carnet.questions.list(session, name, true);
   if (!open.length) return `${name}: no open questions`;
   const total = open[0]?.total ?? open.length;
-  return [`${name}: ${open.length} of ${total} open`, ...open.map(formatQuestion)].join('\n');
+  const discussed = discussedNumbers(carnet, agent, 'question');
+  const lines = [
+    `${name}: ${open.length} of ${total} open`,
+    ...open.map((question) => formatQuestion(question, discussed.includes(question.n))),
+  ];
+  if (discussed.length) lines.push(`next: discuss ${discussed.join(', ')}`);
+  return lines.join('\n');
 }
 
 export function answerText(result: AnswerResult): string {
-  const { agent, answered, later, open, total, status } = result;
+  const { agent, answered, later, open, total, status, discussing } = result;
   const put = later ? ` · ${later} later` : '';
-  if (open || !status) return `answered ${answered}${put} · ${open} of ${total} open`;
-  return `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`;
+  const lines = discussing.map(underDiscussionText);
+  if (answered || later || !discussing.length) {
+    lines.unshift(
+      open || !status
+        ? `answered ${answered}${put} · ${open} of ${total} open`
+        : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
+    );
+  }
+  return lines.join('\n');
 }
 
 export function answerQuestionsText(
@@ -416,12 +433,23 @@ export function findingsText(
   if (!(openOnly ? open : all).length) {
     return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
   }
-  const toDecide = open.filter((finding) => finding.decision !== 'fix');
+  const discussed = discussedNumbers(carnet, agent, 'finding');
+  // Deferred in this round: asked again only once the round ends, unless under discussion.
+  const putOff = open.filter(
+    (finding) => finding.deferredThisRound && !discussed.includes(finding.n),
+  );
+  const toDecide = open.filter(
+    (finding) => finding.decision !== 'fix' && !putOff.includes(finding),
+  );
   const toRoute = open.filter((finding) => finding.decision === 'fix');
   const deferred = toDecide.filter((finding) => finding.decision === 'deferred').length;
   const target = agent.target ? ` · target ${agent.target}` : '';
-  const later = deferred > 0 ? ` (${deferred} deferred)` : '';
-  const header = `${name}: ${toDecide.length} to decide${later}, ${toRoute.length} to route of ${all.length}${target}`;
+  const later = [
+    deferred > 0 ? `${deferred} deferred` : '',
+    putOff.length > 0 ? `${putOff.length} deferred this round` : '',
+  ].filter(Boolean);
+  const laterText = later.length ? ` (${later.join(', ')})` : '';
+  const header = `${name}: ${toDecide.length} to decide${laterText}, ${toRoute.length} to route of ${all.length}${target}`;
   const routes = applicableRoutes(carnet, session, agent);
   // A workflow keeps its own route; the reviewer's other one only shows.
   const inRun = runStepOf(carnet, agent)?.current === true;
@@ -429,8 +457,9 @@ export function findingsText(
     const route = recommendedRoute(routes, inRun ? undefined : finding.route) ?? 'none';
     const signal =
       inRun && finding.route && finding.route !== route ? ` (reviewer: ${finding.route})` : '';
+    const discussing = discussed.includes(finding.n) ? ' · 💬 discussing' : '';
     const after = isOpen(finding)
-      ? `${finding.decision === 'deferred' ? ' · deferred' : ''} · route: ${route}${signal}`
+      ? `${finding.decision === 'deferred' ? ' · deferred' : ''}${discussing} · route: ${route}${signal}`
       : ` → ${decisionLabel(finding)}`;
     return `${formatFinding(finding)}${after}`;
   };
@@ -447,7 +476,8 @@ export function findingsText(
           all.filter((finding) => !isOpen(finding)),
         )),
   ];
-  if (toDecide.length + toRoute.length > 0) {
+  if (discussed.length) lines.push(`next: discuss ${discussed.join(', ')}`);
+  else if (toDecide.length + toRoute.length > 0) {
     lines.push(`next: ${toDecide.length > 0 ? 'decide' : 'route'}`);
   }
   return lines.join('\n');
@@ -465,8 +495,10 @@ function decisionLabel(finding: Finding): string {
 export function decideResultText(carnet: Carnet, result: DecideResult): string {
   const { agent, findings, toDecide, toRoute, sent } = result;
   const name = agent.name;
+  const discussing = result.discussing.map(underDiscussionText);
   if (result.outcome === 'pending') {
-    return `decided ${result.decided} · ${toDecide} to decide, ${toRoute} to route of ${findings.length}`;
+    const decided = `decided ${result.decided} · ${toDecide} to decide, ${toRoute} to route of ${findings.length}`;
+    return [...(result.decided ? [decided] : []), ...discussing].join('\n') || decided;
   }
   const lines: string[] = [];
   if (result.outcome === 'looping' && result.round) {
@@ -486,6 +518,7 @@ export function decideResultText(carnet: Carnet, result: DecideResult): string {
   // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
   const after = result.step ? runAfterClose(carnet, agent, result.step) : undefined;
   if (after) lines.push(after);
+  lines.push(...discussing);
   return lines.join('\n');
 }
 
@@ -493,7 +526,7 @@ export function decideText(
   carnet: Carnet,
   session: string,
   name: string,
-  decisions: readonly DecisionInput[],
+  decisions: readonly TriageInput[],
   override = false,
 ): string {
   return decideResultText(

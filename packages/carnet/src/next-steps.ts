@@ -9,6 +9,7 @@ import {
   routeOf,
   type ThenContext,
 } from './end-steps.ts';
+import { discussionLabel } from './discussions.ts';
 import { hostById } from './hosts/host.ts';
 import { NEXT_ACTIONS } from './prompt/next-actions.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
@@ -169,7 +170,7 @@ function optionsBlock(
 function triageParts(carnet: Carnet, session: string, agent: Agent): string[] {
   const toDecide = carnet.findings
     .list(session, agent.name, 'open')
-    .filter((finding) => finding.decision !== 'fix').length;
+    .filter((finding) => finding.decision !== 'fix' && !finding.deferredThisRound).length;
   const routes = applicableThen(agent, thenContext(carnet, session, agent))
     .map((text) => stepText(text, 'route', agent))
     .filter((text): text is string => Boolean(text));
@@ -183,12 +184,17 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
   const step = runStepOf(carnet, agent);
   const parts: string[] = [];
+  const discussed = carnet.discussions.openOf(agent.id).map(discussionLabel);
+  if (discussed.length) {
+    parts.push((part('discuss', 'discuss') ?? '').replaceAll('{{items}}', discussed.join(', ')));
+  }
   if (step?.current && step.loop && agent.blockedOn) {
-    return fill(part('workflow', 'waiting') ?? '', {
+    const waiting = fill(part('workflow', 'waiting') ?? '', {
       agent: agent.blockedOn,
       round: step.loop.used,
       rounds: step.loop.rounds,
     });
+    return [...parts, waiting].join('\n\n');
   }
   if (carnet.questions.list(session, agent.name, true).length > 0) {
     parts.push(part('question', 'questions') ?? '');

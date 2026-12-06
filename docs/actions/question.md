@@ -16,4 +16,6 @@ The agent handed in questions. They come before any other gesture.
        Recommended: Redis (A) · Alternatives: B) local memory, C) database
   ```
 
-  The human replies like `1 A, 2 ok, 3 no: …, 4 later`. `ok`, or a question left out, accepts the recommendation; `later` leaves it open. Recap, then record every answer in one `agent_answer` call.
+  The human replies like `1 A, 2 ok, 3 no: …, 4 later, 5 discuss`. `ok`, or a question left out, accepts the recommendation; `later` leaves it open. Recap, then record every answer in one `agent_answer` call.
+
+- **Discuss:** the question's own "Chat about this", `discuss` in text mode, or free text asking to talk it over. Record the answer `discuss`, which leaves the question open under discussion, give your view in a few lines (the stakes, the options, your recommendation), then **end your turn**, with no `AskUserQuestion` until the human settles it. Once settled, record the answer (or `later`), then `agent_questions` and go on at its `next:` line, in the same turn.

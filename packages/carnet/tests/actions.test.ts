@@ -254,6 +254,7 @@ const CLI_SOURCE = join(import.meta.dirname, '..', '..', 'cli', 'src');
 const LOW_LEVEL = new Set([
   'agents.ts',
   'changes.ts',
+  'discussions.ts',
   'events.ts',
   'findings.ts',
   'merge.ts',

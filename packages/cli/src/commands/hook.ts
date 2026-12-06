@@ -168,6 +168,11 @@ export function userPromptSubmit(stdinText: string, io: Io): number {
         const plugin = installedPlugin(io.env);
         syncPluginVersion(carnet, payload.session_id, plugin.version);
         handleUserPromptSubmit(carnet, host, payload, { trackTurn: plugin.endsTurns });
+        const additionalContext = carnet.discussions.reminder(payload.session_id);
+        if (additionalContext) {
+          const hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext };
+          io.stdout(`${JSON.stringify({ hookSpecificOutput })}\n`);
+        }
       },
       { sweep: true },
     );

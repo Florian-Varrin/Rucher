@@ -2,9 +2,15 @@ import { type Agent, mainTargetRange } from '../agents.ts';
 import type { Carnet } from '../carnet.ts';
 import { CarnetError } from '../errors.ts';
 import { mayProduce, statusWhenDone } from '../end-steps.ts';
-import { type DecisionInput, type Finding, isOpen } from '../findings.ts';
+import { DISCUSS, type Discussion } from '../discussions.ts';
+import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '../findings.ts';
 import { type RunStep, runStepOf } from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
+import { syncDiscussionStatus } from './discussions.ts';
+
+export type TriageInput = Omit<DecisionInput, 'decision'> & {
+  decision: FindingDecision | typeof DISCUSS;
+};
 
 export type DecideOutcome =
   // Findings are still to decide or route.
@@ -19,6 +25,8 @@ export type DecideOutcome =
 export interface DecideResult {
   agent: Agent;
   decided: number;
+  // Opened by this call.
+  discussing: Discussion[];
   findings: Finding[];
   toDecide: number;
   toRoute: number;
@@ -36,13 +44,15 @@ export function decideAndClose(
   carnet: Carnet,
   session: string,
   name: string,
-  decisions: readonly DecisionInput[],
+  input: readonly TriageInput[],
   override = false,
 ): DecideResult {
   const agent = requireOpenAgent(carnet, session, name);
   if (!mayProduce(agent, 'findings')) {
     throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, which hands in no findings`);
   }
+  const decisions = input.filter((item): item is DecisionInput => item.decision !== DISCUSS);
+  const discussed = input.filter((item) => item.decision === DISCUSS).map((item) => item.n);
   if (
     decisions.some((item) => item.decision === 'sent') &&
     agent.target &&
@@ -53,13 +63,33 @@ export function decideAndClose(
       `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
     );
   }
-  const findings = carnet.findings.decide(session, name, decisions, override);
+  const findings = decisions.length
+    ? carnet.findings.decide(session, name, decisions, override)
+    : carnet.findings.list(session, name);
+  checkDiscussable(findings, discussed, name);
+  carnet.discussions.settle(
+    agent.id,
+    'finding',
+    decisions.map((item) => ({
+      n: item.n,
+      outcome: [item.decision, item.agent, item.reason].filter(Boolean).join(' '),
+    })),
+  );
+  syncDiscussionStatus(carnet, agent.id);
   if (agent.status === 'closed' && findings.some((finding) => isOpen(finding))) {
     carnet.agents.moveStatus(agent.id, statusWhenDone(agent, false), null);
     carnet.events.log(session, { type: 'reopened', agent: name, agentId: agent.id });
   }
   const count = (decision: Finding['decision']) =>
     findings.filter((finding) => finding.decision === decision).length;
+  const discuss = (): Discussion[] => {
+    if (!discussed.length) return [];
+    carnet.discussions.open(agent.id, 'finding', discussed);
+    syncDiscussionStatus(carnet, agent.id);
+    return carnet.discussions
+      .openOf(agent.id)
+      .filter((discussion) => discussion.item === 'finding' && discussed.includes(discussion.n));
+  };
   const base = {
     decided: decisions.length,
     findings,
@@ -68,11 +98,19 @@ export function decideAndClose(
     deferred: count('deferred'),
   };
   if (base.toDecide + base.toRoute > 0) {
-    return { ...base, agent: carnet.agents.byId(agent.id) ?? agent, sent: [], outcome: 'pending' };
+    const discussing = discuss();
+    return {
+      ...base,
+      discussing,
+      agent: carnet.agents.byId(agent.id) ?? agent,
+      sent: [],
+      outcome: 'pending',
+    };
   }
   // The end of a round: what was sent goes to the target now, even while deferred findings keep
   // the review open.
   const sent = carnet.findings.deliverSent(session, name);
+  carnet.findings.endRound(session, name);
   const step = runStepOf(carnet, agent);
   // A loop round keeps the reviewer to resume once the target has fixed what it was sent.
   const sendsBack =
@@ -83,7 +121,8 @@ export function decideAndClose(
   if (sendsBack && step?.loop && agent.status !== 'closed') {
     round = { used: step.loop.used + 1, rounds: step.loop.rounds };
     carnet.runs.setStatus(step.run.id, 'looping', round.used);
-    carnet.agents.update(session, name, { status: agent.status, blockedOn: agent.target });
+    const status = (carnet.agents.byId(agent.id) ?? agent).status;
+    carnet.agents.update(session, name, { status, blockedOn: agent.target });
     outcome = 'looping';
   } else if (base.deferred > 0) {
     outcome = 'deferred';
@@ -99,8 +138,10 @@ export function decideAndClose(
     });
     outcome = 'closed';
   }
+  const discussing = discuss();
   return {
     ...base,
+    discussing,
     agent: carnet.agents.byId(agent.id) ?? agent,
     sent,
     outcome,
@@ -108,4 +149,21 @@ export function decideAndClose(
     note,
     step: step?.current && !sendsBack ? step : undefined,
   };
+}
+
+function checkDiscussable(findings: readonly Finding[], numbers: readonly number[], name: string) {
+  const missing = numbers.filter((n) => !findings.some((finding) => finding.n === n));
+  if (missing.length) {
+    throw new CarnetError(
+      'FINDING_NOT_FOUND',
+      `No finding ${missing.join(', ')} for ${name}; review_findings lists them`,
+    );
+  }
+  const settled = numbers.filter((n) => !isOpen(findings.find((finding) => finding.n === n)!));
+  if (settled.length) {
+    throw new CarnetError(
+      'FINDING_DECIDED',
+      `Finding ${settled.join(', ')} of ${name} is already decided: nothing to discuss`,
+    );
+  }
 }

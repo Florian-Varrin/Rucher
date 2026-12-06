@@ -53,6 +53,7 @@ import {
   type DecisionInput,
   decideFindings,
   deliverSent,
+  endTriageRound,
   type FindingFilter,
   type FindingInput,
   checkSpawnLink,
@@ -61,6 +62,15 @@ import {
   replaceFindings,
 } from './findings.ts';
 import { routesOf, spawnKindsOf } from './end-steps.ts';
+import {
+  discussionReminder,
+  type DiscussionItem,
+  openDiscussions,
+  openDiscussionsInSession,
+  openDiscussionsOf,
+  type SettledItem,
+  settleDiscussions,
+} from './discussions.ts';
 import {
   type AnswerInput,
   addQuestions,
@@ -169,7 +179,7 @@ import {
   type StepAgentInput,
   type StepResult,
 } from './actions/agents.ts';
-import { decideAndClose, type DecideResult } from './actions/findings.ts';
+import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import {
   create,
@@ -468,6 +478,20 @@ export class Carnet {
       this.write(() => answerQuestions(this.ctx, session, agent, answers)),
   };
 
+  readonly discussions = {
+    openOf: (agentId: number) => openDiscussionsOf(this.ctx, agentId),
+    inSession: (session: string) => openDiscussionsInSession(this.ctx, session),
+    reminder: (session: string) => discussionReminder(openDiscussionsInSession(this.ctx, session)),
+    open: (agentId: number, item: DiscussionItem, numbers: readonly number[]) =>
+      this.write(() => openDiscussions(this.ctx, agentId, item, numbers)),
+    // settled null: every open discussion of the agent, its items replaced.
+    settle: (
+      agentId: number,
+      item: DiscussionItem | null,
+      settled: readonly SettledItem[] | null,
+    ) => this.write(() => settleDiscussions(this.ctx, agentId, item, settled)),
+  };
+
   readonly findings = {
     list: (session: string, agent: string, filter?: FindingFilter) =>
       listFindings(this.ctx, session, agent, filter),
@@ -500,11 +524,13 @@ export class Carnet {
       }),
     deliverSent: (session: string, agent: string) =>
       this.write(() => deliverSent(this.ctx, session, agent)),
+    endRound: (session: string, agent: string) =>
+      this.write(() => endTriageRound(this.ctx, session, agent)),
     // A decision closes the review once nothing is left to decide or route.
     decideAndClose: (
       session: string,
       agent: string,
-      decisions: readonly DecisionInput[],
+      decisions: readonly TriageInput[],
       override = false,
     ): DecideResult =>
       this.write(() =>

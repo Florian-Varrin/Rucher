@@ -7,4 +7,5 @@ Each file is generated into `packages/carnet/src/prompt/next-actions.ts`. The te
 - Gestures: [question](question.md), [plan](plan.md), [read](read.md), [triage](triage.md), [apply](apply.md).
 - `then` steps: [inject](inject.md), [promote](promote.md), [spawn](spawn.md), [resume source](resume-source.md), [waves](waves.md). `none` shows as Close.
 - Every agent: [modify](modify.md), [close](close.md), [later](later.md).
+- An item under discussion: [discuss](discuss.md), first, with `{{items}}` for its header (`R <n>/<total>` or `Q <n>/<total>`).
 - An agent in a workflow run: [workflow](workflow.md); `promote` and `spawn` have a `workflow` part, the run's wording of the same step.

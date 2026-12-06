@@ -4,7 +4,7 @@ The agent handed in findings. Each finding gets a decision, then a route: the ro
 
 <!-- next:triage -->
 
-`review_findings(name)` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked `deferred`; **To route** those chosen for a fix whose route is not set. Its last line, `next: decide` or `next: route`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with `review_decide(name, [{n, decision, reason?, agent?, kind?}])`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.
+`review_findings(name)` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked `deferred`; **To route** those chosen for a fix whose route is not set. Its last line, `next: decide`, `next: route` or `next: discuss <n>`, names what to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with `review_decide(name, [{n, decision, reason?, agent?, kind?}])`. A finding deferred in this round stays out of To decide until the round ends (`deferred this round` in the header), so the list can be fetched again at any time.
 
 <!-- next:decide -->
 
@@ -12,8 +12,9 @@ The agent handed in findings. Each finding gets a decision, then a route: the ro
 
 - **Fix (Recommended),** its description naming the recommended route: record `fix`;
 - **Ignore,** with a short reason: record `ignored`;
-- **Discuss:** talk the finding over with the human, then ask it again;
 - **Later:** record `deferred`. The finding comes back the next time the human handles the review, which stays open; a review with only deferred findings waits last in "Waiting on you".
+
+**Discuss** is the question's own "Chat about this", or free text asking to talk the finding over: record `discuss` on it, give your view in a few lines (the stakes, the options, your recommendation), then **end your turn**, with no `AskUserQuestion` until the human settles it. Once settled, record the outcome, then `review_findings` and go on at its `next:` line, in the same turn.
 
 <!-- next:route -->
 
@@ -31,7 +32,7 @@ A per-finding question offers the recommended route and the next ones up to four
 
 A decided finding is refused (`FINDING_DECIDED`); pass `override: true` only to correct a mistake the human points out.
 
-`--text` shows every open finding with its route in one block; the human answers both passes in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`, where `fix` alone takes the recommended route and `later` records `deferred`. A finding to route takes `ok` for its recommended route, or another route.
+`--text` shows every open finding with its route in one block; the human answers both passes in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`, where `fix` alone takes the recommended route, `later` records `deferred`, and `discuss` is recorded with the others in the same call, then discussed as above. A finding to route takes `ok` for its recommended route, or another route.
 
 <!-- next:after -->
 

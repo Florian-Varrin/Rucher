@@ -14,6 +14,7 @@ export const EVENTS = {
   'note.changed': draft(A2),
   'journal.appended': draft(A2),
   'question.added': draft(`v16, ${A2}`),
+  'discussion.changed': draft(`v16, ${A2}`),
 
   'chat.delta': draft('server step 2'),
   'chat.message': draft('server step 2'),

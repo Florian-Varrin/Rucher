@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '../agents.ts';
 import type { Deliverable, RecommendedThen } from '../agent-json.ts';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { DISCUSS, type Discussion } from '../discussions.ts';
 import { CarnetError } from '../errors.ts';
 import { applicableThen, checkProduced, routesOf, statusAfterAnswers } from '../end-steps.ts';
 import { type FindingInput, renderFindings } from '../findings.ts';
@@ -13,6 +14,7 @@ import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, OPEN_AGENT_STATUSES } from '../status/model.ts';
 import { tableIsAbout } from '../table.ts';
 import { runStepOf } from '../workflow-steps.ts';
+import { syncDiscussionStatus } from './discussions.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -56,6 +58,8 @@ export function finishWith(
 ): FinishResult {
   const agent = requireOpenAgent(carnet, session, name);
   const kept = keepReport(carnet, agent, input.reportPath);
+  // A new hand-in replaces the items under discussion.
+  carnet.discussions.settle(agent.id, null, null);
   const produced = checkProduced(agent, input.produced, {
     questions: (input.questions?.length ?? 0) > 0,
     findings: (input.findings?.length ?? 0) > 0,
@@ -104,9 +108,13 @@ export interface AnswerResult {
   later: number;
   open: number;
   total: number;
+  // Opened by this call.
+  discussing: Discussion[];
   // Set once every question is answered: the agent moved there.
   status: 'apply' | 'review' | null;
 }
+
+const keywordOf = (item: AnswerInput) => item.answer.trim().toLowerCase();
 
 export function answer(
   carnet: Carnet,
@@ -115,11 +123,15 @@ export function answer(
   answers: readonly AnswerInput[],
 ): AnswerResult {
   const agent = requireOpenAgent(carnet, session, name);
-  // Later leaves a question open: the next /rucher:next asks it again.
-  const later = answers.filter((item) => item.answer.trim().toLowerCase() === LATER);
-  const given = answers.filter((item) => !later.includes(item));
+  // Later leaves a question open: the next /rucher:next asks it again. Discuss leaves it open too,
+  // under discussion until an answer or later settles it.
+  const later = answers.filter((item) => keywordOf(item) === LATER);
+  const discussed = answers.filter((item) => keywordOf(item) === DISCUSS);
+  const given = answers.filter((item) => !later.includes(item) && !discussed.includes(item));
   const asked = carnet.questions.list(session, name);
-  const unknown = later.filter((item) => !asked.some((question) => question.n === item.n));
+  const unknown = [...later, ...discussed].filter(
+    (item) => !asked.some((question) => question.n === item.n),
+  );
   if (unknown.length) {
     throw new CarnetError(
       'QUESTION_NOT_FOUND',
@@ -127,6 +139,27 @@ export function answer(
     );
   }
   const questions = given.length ? carnet.questions.answer(session, name, given) : asked;
+  const answered = discussed.filter(
+    (item) => questions.find((question) => question.n === item.n)?.answer !== null,
+  );
+  if (answered.length) {
+    throw new CarnetError(
+      'QUESTION_ANSWERED',
+      `Question ${answered.map((item) => item.n).join(', ')} of ${name} is already answered: nothing to discuss`,
+    );
+  }
+  carnet.discussions.settle(
+    agent.id,
+    'question',
+    [...given, ...later].map((item) => ({ n: item.n, outcome: item.answer.trim() })),
+  );
+  if (discussed.length) {
+    carnet.discussions.open(
+      agent.id,
+      'question',
+      discussed.map((item) => item.n),
+    );
+  }
   const open = questions.filter((question) => question.answer === null).length;
   let status: AnswerResult['status'] = null;
   let current = agent;
@@ -135,6 +168,13 @@ export function answer(
     carnet.events.log(session, { type: 'answered', agent: name });
     current = carnet.agents.update(session, name, { status, note: null });
   }
+  current = syncDiscussionStatus(carnet, agent.id) ?? current;
+  const discussing = carnet.discussions
+    .openOf(agent.id)
+    .filter(
+      (discussion) =>
+        discussion.item === 'question' && discussed.some((item) => item.n === discussion.n),
+    );
   const lines = [...given]
     .sort((first, second) => first.n - second.n)
     .map((item) => `${item.n}. ${item.answer.trim()}`);
@@ -148,6 +188,7 @@ export function answer(
     later: later.length,
     open,
     total: questions.length,
+    discussing,
     status,
   };
 }

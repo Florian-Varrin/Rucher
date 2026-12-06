@@ -134,7 +134,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | Status     | Emoji | Who acts | Meaning                                    |
 | ---------- | ----- | -------- | ------------------------------------------ |
 | running    | ⏳    | agent    | working in the background                  |
-| discussing | 💬    | human    | under discussion                           |
+| discussing | 💬    | human    | a finding or question under discussion     |
 | answer     | ❓    | human    | questions waiting                          |
 | review     | 👀    | human    | to inject, to validate, findings to triage |
 | apply      | 📥    | human    | ready to apply                             |

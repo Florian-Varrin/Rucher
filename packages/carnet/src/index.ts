@@ -439,7 +439,14 @@ export type { SetTableInput, TableItem } from './table.ts';
 export { type Turn, type TurnOptions, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput, stepText } from './steps.ts';
 export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
-export type { DecideOutcome, DecideResult } from './actions/findings.ts';
+export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
+export {
+  DISCUSS,
+  DISCUSSION_ITEMS,
+  type Discussion,
+  type DiscussionItem,
+  discussionReminder,
+} from './discussions.ts';
 export type { BriefResult } from './actions/brief.ts';
 export type {
   CreateAgentInput,

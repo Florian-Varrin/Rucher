@@ -51,6 +51,8 @@ export interface Finding {
   spawnKind: string | null;
   spawnedAgent: number | null;
   deliveredAt: string | null;
+  // Deferred since the last round ended: not asked again before the next one.
+  deferredThisRound: boolean;
 }
 
 export interface DecisionInput {
@@ -78,6 +80,7 @@ interface FindingRow {
   spawn_kind: string | null;
   spawned_agent: number | null;
   delivered_at: string | null;
+  deferred_this_round: number;
 }
 
 export function isFindingDecision(value: unknown): value is FindingDecision {
@@ -90,7 +93,7 @@ export function isOpen(finding: { decision: FindingDecision | null }): boolean {
 }
 
 const FINDING_COLUMNS =
-  'n, severity, location, text, fix, decision, reason, route, spawn_name, spawn_kind, spawned_agent, delivered_at';
+  'n, severity, location, text, fix, decision, reason, route, spawn_name, spawn_kind, spawned_agent, delivered_at, deferred_this_round';
 
 // Deferred findings come after the others, so the ones never asked are asked first.
 const OPEN_ORDER = (finding: Finding) => (finding.decision === 'deferred' ? 1 : 0);
@@ -110,6 +113,7 @@ function toFinding(row: FindingRow, total: number): Finding {
     spawnKind: row.spawn_kind,
     spawnedAgent: row.spawned_agent === null ? null : Number(row.spawned_agent),
     deliveredAt: row.delivered_at,
+    deferredThisRound: row.deferred_this_round === 1,
   };
 }
 
@@ -246,7 +250,7 @@ export function decideFindings(
   // The same spawn name and kind keep the agent already linked; a reason-only correction too.
   const update = ctx.db.prepare(
     `UPDATE review_findings SET decision = ?, reason = ?, decided_at = ?, spawn_name = ?,
-       spawn_kind = ?,
+       spawn_kind = ?, deferred_this_round = ?,
        spawned_agent = CASE WHEN ? = 1 AND spawn_name = ? AND spawn_kind = ? THEN spawned_agent
          ELSE NULL END
      WHERE agent_id = ? AND n = ?`,
@@ -261,6 +265,7 @@ export function decideFindings(
       at,
       spawnName,
       spawnKind,
+      item.decision === 'deferred' ? 1 : 0,
       spawned ? 1 : 0,
       spawnName,
       spawnKind,
@@ -269,6 +274,12 @@ export function decideFindings(
     );
   }
   return listFindings(ctx, session, agent);
+}
+
+export function endTriageRound(ctx: Ctx, session: string, agent: string): void {
+  ctx.db
+    .prepare('UPDATE review_findings SET deferred_this_round = 0 WHERE agent_id = ?')
+    .run(requireAgentId(ctx, session, agent));
 }
 
 // Sent findings not yet handed to their target: one message per target per round.

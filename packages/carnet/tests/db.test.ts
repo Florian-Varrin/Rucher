@@ -14,6 +14,7 @@ test('migrates an in-memory database to the latest version', () => {
     'agent_questions',
     'agents',
     'changes',
+    'discussions',
     'events',
     'note_citations',
     'note_repos',

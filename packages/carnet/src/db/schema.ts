@@ -705,6 +705,24 @@ SET kind_def = json_set(kind_def, '$.produces', json('["questions","worktree"]')
 WHERE json_extract(kind_def, '$.root') = 'implement'
   AND json(json_extract(kind_def, '$.produces')) = '["worktree"]';
 `,
+  // An item under discussion stays as it was; the discussion holds the state until it settles.
+  // backend_ref: the thread holding the discussion, on hosts that open one.
+  `
+CREATE TABLE discussions (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  item TEXT NOT NULL CHECK (item IN ('finding', 'question')),
+  n INTEGER NOT NULL CHECK (n >= 1),
+  opened_at TEXT NOT NULL,
+  settled_at TEXT,
+  outcome TEXT,
+  backend_ref TEXT
+);
+CREATE UNIQUE INDEX discussions_open_item ON discussions(agent_id, item, n)
+  WHERE settled_at IS NULL;
+CREATE INDEX discussions_agent ON discussions(agent_id);
+ALTER TABLE review_findings ADD COLUMN deferred_this_round INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

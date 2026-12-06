@@ -49,6 +49,7 @@ test('v24 adds questions to a frozen implement snapshot only', () => {
   expect(producesOf(db, 'build')).toEqual(['worktree', 'plan']);
   expect(producesOf(db, 'look')).toEqual(['report']);
 
+  migrate(db);
   const root = tempDirectory();
   mkdirSync(join(root, 'api'));
   const reportPath = join(root, 'report.md');

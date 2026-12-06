@@ -20,6 +20,9 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
   close: {
     option: `- **Close:** \`agent_step dropped\` with a short note. Its report stays readable, and its sandbox is removed.`,
   },
+  discuss: {
+    discuss: `**Under discussion: {{items}}.** Sum up in one line where it stood, then talk it over in plain chat, with no \`AskUserQuestion\`, over as many turns as the human needs. Once the human settles it, record the outcome (\`review_decide\` or \`agent_answer\`; \`later\` puts it off), then fetch the list again (\`review_findings\` or \`agent_questions\`) and go on at its \`next:\` line, in the same turn.`,
+  },
   inject: {
     option: `- **Inject:** \`agent_inject(name, echo: false)\` when the summary already showed the whole section ("For the main", or a plan's outline), else \`agent_inject(name)\`. "Inject all of <name>" passes \`full: true\` without \`echo: false\`. Confirm in one line: \`<name> injected (<n> lines).\`
 - **Inject and summarize:** \`agent_inject(name)\` returns the whole section, which the summary may have cut. Then write the human a summary of at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now theirs, with a recommendation. Read another section with \`agent_inject(name, section)\` only when the default one lacks what the summary needs; "inject all of <name> and summarize" passes \`full: true\`.`,
@@ -52,7 +55,9 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
        Recommended: Redis (A) · Alternatives: B) local memory, C) database
   \`\`\`
 
-  The human replies like \`1 A, 2 ok, 3 no: …, 4 later\`. \`ok\`, or a question left out, accepts the recommendation; \`later\` leaves it open. Recap, then record every answer in one \`agent_answer\` call.`,
+  The human replies like \`1 A, 2 ok, 3 no: …, 4 later, 5 discuss\`. \`ok\`, or a question left out, accepts the recommendation; \`later\` leaves it open. Recap, then record every answer in one \`agent_answer\` call.
+
+- **Discuss:** the question's own "Chat about this", \`discuss\` in text mode, or free text asking to talk it over. Record the answer \`discuss\`, which leaves the question open under discussion, give your view in a few lines (the stakes, the options, your recommendation), then **end your turn**, with no \`AskUserQuestion\` until the human settles it. Once settled, record the answer (or \`later\`), then \`agent_questions\` and go on at its \`next:\` line, in the same turn.`,
   },
   read: {
     ask: `The summary showed the report. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
@@ -67,13 +72,14 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
     workflow: `- **Spawn {{kind}}:** the workflow's next step: \`agent_start\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
   },
   triage: {
-    triage: `\`review_findings(name)\` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked \`deferred\`; **To route** those chosen for a fix whose route is not set. Its last line, \`next: decide\` or \`next: route\`, names the pass to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`. Ask the list fetched once at the start: a finding deferred in this round is not asked again before the next time the human handles the review.`,
+    triage: `\`review_findings(name)\` lists the open findings in two groups, each finding with its recommended route: the reviewer's while it still applies, else the first route that applies. **To decide** holds the findings with no decision yet, blocking first, then the ones deferred in an earlier round, marked \`deferred\`; **To route** those chosen for a fix whose route is not set. Its last line, \`next: decide\`, \`next: route\` or \`next: discuss <n>\`, names what to run, so a triage cut halfway resumes where it stopped. Triage runs in two passes, recording each answer at once with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`. A finding deferred in this round stays out of To decide until the round ends (\`deferred this round\` in the header), so the list can be fetched again at any time.`,
     decide: `**Pass 1, what:** one question per finding to decide, one at a time by default (\`AskUserQuestion\`, header \`R <n>/<total>\`, the severity, location, text and proposed fix in the question, and \`deferred earlier\` for a deferred one):
 
 - **Fix (Recommended),** its description naming the recommended route: record \`fix\`;
 - **Ignore,** with a short reason: record \`ignored\`;
-- **Discuss:** talk the finding over with the human, then ask it again;
-- **Later:** record \`deferred\`. The finding comes back the next time the human handles the review, which stays open; a review with only deferred findings waits last in "Waiting on you".`,
+- **Later:** record \`deferred\`. The finding comes back the next time the human handles the review, which stays open; a review with only deferred findings waits last in "Waiting on you".
+
+**Discuss** is the question's own "Chat about this", or free text asking to talk the finding over: record \`discuss\` on it, give your view in a few lines (the stakes, the options, your recommendation), then **end your turn**, with no \`AskUserQuestion\` until the human settles it. Once settled, record the outcome, then \`review_findings\` and go on at its \`next:\` line, in the same turn.`,
     route: `**Pass 2, how,** right after pass 1, for every finding to route. One \`AskUserQuestion\` lists them, each with its recommended route and, for a new agent, a short name from its location, never with a kind word; one agent per finding. Options:
 
 - **Accept all recommended (Recommended);**
@@ -88,7 +94,7 @@ A per-finding question offers the recommended route and the next ones up to four
 
 A decided finding is refused (\`FINDING_DECIDED\`); pass \`override: true\` only to correct a mistake the human points out.
 
-\`--text\` shows every open finding with its route in one block; the human answers both passes in one message, like \`1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>\`, where \`fix\` alone takes the recommended route and \`later\` records \`deferred\`. A finding to route takes \`ok\` for its recommended route, or another route.`,
+\`--text\` shows every open finding with its route in one block; the human answers both passes in one message, like \`1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>\`, where \`fix\` alone takes the recommended route, \`later\` records \`deferred\`, and \`discuss\` is recorded with the others in the same call, then discussed as above. A finding to route takes \`ok\` for its recommended route, or another route.`,
     after: `A round ends once nothing is left to decide or route. The result then lists the sent findings not delivered yet, under \`send to <target>:\`. With deferred findings left, it reads \`<name>: N deferred, stays open\`; otherwise the review is closed and \`triaged\` logged. Then:
 
 - **Sent findings:** \`agent_step answered\` on the target with \`next: running\`, then \`SendMessage\` them to its fork: it fixes them and finishes again.

@@ -185,6 +185,8 @@ test('feature runs from research to review, a human gesture between each step', 
   const findings = (await call('review_findings', { name: 'cart-check' })).text;
   expect(findings).toContain('route: send back (reviewer: in main)');
   await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'fix' }] });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'discuss' }] });
+  expect(carnet.agents.require(SESSION, 'cart-check').status).toBe('discussing');
   const decided = await call('review_decide', {
     name: 'cart-check',
     decisions: [{ n: 1, decision: 'sent' }],

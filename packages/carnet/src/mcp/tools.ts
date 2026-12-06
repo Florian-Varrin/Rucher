@@ -4,6 +4,7 @@ import { PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput, deliverable, recommendedThen } from '../agent-json.ts';
+import { DISCUSS } from '../discussions.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
@@ -284,7 +285,8 @@ const agentAnswer = defineTool({
   name: 'agent_answer',
   access: 'write',
   caller: 'main',
-  description: "Main only. Record the human's answers; the last one moves the agent on.",
+  description:
+    "Main only. Record the human's answers; the last one moves the agent on; discuss keeps one open.",
   schema: z.object({
     name: agentName,
     answers: z.array(z.object({ n: z.number().int().min(1), answer: z.string().min(1) })).min(1),
@@ -387,14 +389,14 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
   schema: z.object({
     name: agentName,
     decisions: z
       .array(
         z.object({
           n: z.number().int().min(1),
-          decision: z.enum(FINDING_DECISIONS),
+          decision: z.enum([...FINDING_DECISIONS, DISCUSS]),
           reason: z.string().optional(),
           agent: z
             .string()

@@ -94,6 +94,10 @@ export const METHODS = {
   'questions.answer': draft(`${V16}, ${A2}`),
   'findings.list': draft(`${V16}, ${A2}`),
   'findings.decide': draft(`${V16}, ${A2}`),
+  // A thread per item under discussion; it proposes, the human confirms through decide or answer.
+  'discussion.open': draft(`${V16}, ${A2}`, ['agent', 'item', 'n']),
+  'discussion.list': draft(`${V16}, ${A2}`),
+  'discussion.propose': draft(`${V16}, ${A2}`, ['outcome']),
 
   'permission.resolve': draft('server step 4'),
 

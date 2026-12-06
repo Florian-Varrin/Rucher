@@ -95,10 +95,12 @@ const REST_RANK = Object.keys(ACTION_RANK).length;
 const DEFERRED_RANK = REST_RANK + 1;
 
 function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
-  if (action === 'validate' || action === 'answer') {
-    return { questions: listQuestions(ctx, agent.session, agent.name, true).length };
-  }
-  if (action !== 'triage') return {};
+  const questions = () => listQuestions(ctx, agent.session, agent.name, true).length;
+  if (action === 'validate' || action === 'answer') return { questions: questions() };
+  if (action === 'discuss') {
+    const open = questions();
+    if (open > 0) return { questions: open };
+  } else if (action !== 'triage') return {};
   const pending = listFindings(ctx, agent.session, agent.name, 'open');
   return {
     findings: {
@@ -143,6 +145,12 @@ export function agentView(ctx: Ctx, agent: Agent): AgentView {
 
 function rankOf(view: AgentView): number {
   if (view.status === 'answer') return ACTION_RANK.answer as number;
+  // A discussion keeps the rank of the gesture it interrupted.
+  if (view.status === 'discussing') {
+    return view.detail.questions
+      ? (ACTION_RANK.answer as number)
+      : (ACTION_RANK[view.gesture] ?? REST_RANK);
+  }
   const findings = view.detail.findings;
   const onlyDeferred =
     findings !== undefined && findings.pending > 0 && findings.deferred === findings.pending;
