@@ -123,6 +123,9 @@ function kindProblemsOf(
     }
   }
   const root = kindRoot(resolved);
+  if (fields.mode === 'cold' && !root) {
+    problems.push('mode cold needs a built-in kind in its extends chain, whose cold agent runs it');
+  }
   const rootAccess = root ? accessList(builtInKind(root)!.fields) : [];
   const wider = access.filter((value) => root && !rootAccess.includes(value));
   if (wider.length) {

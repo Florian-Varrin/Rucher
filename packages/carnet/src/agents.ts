@@ -12,8 +12,10 @@ import {
   snapshot,
   toJsonColumn,
 } from './agent-json.ts';
+import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
+import { kindDefOf } from './kind-registry.ts';
 import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
@@ -24,7 +26,7 @@ export const AGENT_KINDS = ['research', 'plan', 'implement', 'review'] as const;
 
 export type AgentKind = (typeof AGENT_KINDS)[number];
 
-export const KIND_REQUIRED = 'kind is required: research, plan, implement or review';
+export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
 
 export const KIND_ACTIONS = {
   research: 'inject',
@@ -35,34 +37,45 @@ export const KIND_ACTIONS = {
 
 export type KindAction = (typeof KIND_ACTIONS)[AgentKind];
 
-export type AgentMode = 'fork' | 'cold';
-
-// The mode a kind launches in unless the launch says otherwise; a review never sees the conversation.
-export const KIND_MODES: Readonly<Record<AgentKind, AgentMode>> = {
-  research: 'fork',
-  plan: 'fork',
-  implement: 'fork',
-  review: 'cold',
-};
+export type { AgentMode } from '@rucher/protocol';
 
 export function agentMode(
-  kind: AgentKind,
+  kindDef: Pick<KindDefinition, 'name' | 'mode' | 'root'>,
   choice: { cold?: boolean | undefined; fork?: boolean | undefined } = {},
 ): AgentMode {
   if (choice.cold && choice.fork) {
     throw new CarnetError('INVALID_KIND', 'Pass cold or fork, not both');
   }
-  if (kind === 'review') {
-    if (choice.fork) throw new CarnetError('INVALID_KIND', 'A review always runs cold');
-    return 'cold';
+  const mode = choice.cold ? 'cold' : choice.fork ? 'fork' : kindDef.mode;
+  if (mode === 'cold' && !kindDef.root) {
+    throw new CarnetError(
+      'INVALID_KIND',
+      `${kindDef.name} extends no built-in kind, whose cold agent would run it: launch it as a fork`,
+    );
   }
-  if (choice.cold) return 'cold';
-  if (choice.fork) return 'fork';
-  return KIND_MODES[kind];
+  return mode;
+}
+
+// The first access is the default; a worktree given at launch picks worktree when the kind allows it.
+export function accessOf(
+  kindDef: Pick<KindDefinition, 'access'>,
+  worktree: string | null | undefined,
+): KindAccess {
+  return worktree && kindDef.access.includes('worktree') ? 'worktree' : kindDef.access[0]!;
+}
+
+export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>): KindAccess {
+  return accessOf(kindDefOf(agent), agent.worktree);
 }
 
 export function isAgentKind(value: unknown): value is AgentKind {
   return typeof value === 'string' && (AGENT_KINDS as readonly string[]).includes(value);
+}
+
+/** The built-in kind an agent's kind extends, for what is still keyed by built-in names. */
+export function rootKindOf(agent: Pick<Agent, 'name' | 'kindDef'>): AgentKind | undefined {
+  const root = kindDefOf(agent).root;
+  return isAgentKind(root) ? root : undefined;
 }
 
 // An agent keeps its name when promoted, so a kind in its name would turn false.
@@ -116,9 +129,9 @@ export interface Agent {
   id: number;
   session: string;
   name: string;
-  kind: AgentKind;
-  promotedFrom: AgentKind | null;
-  // A review's target: an implement agent name, or main[:<range>].
+  kind: string;
+  promotedFrom: string | null;
+  // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
   target: string | null;
   // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
   blockedOn: string | null;
@@ -153,7 +166,7 @@ export interface Agent {
 export interface StartAgentInput {
   name: string;
   task: string;
-  kind: AgentKind;
+  kind: string;
   target?: string | undefined;
   baseCommit?: string | undefined;
   worktree?: string | undefined;
@@ -166,8 +179,6 @@ export interface StartAgentInput {
   backend?: string | undefined;
   model?: string | undefined;
 }
-
-export const SANDBOX_KINDS: readonly AgentKind[] = ['research', 'plan'];
 
 export interface UpdateAgentInput {
   status: AgentStatus;
@@ -193,8 +204,8 @@ export interface AgentRow {
   id: number;
   session: string;
   name: string;
-  kind: AgentKind;
-  promoted_from: AgentKind | null;
+  kind: string;
+  promoted_from: string | null;
   target: string | null;
   blocked_on: string | null;
   task: string | null;
@@ -374,14 +385,14 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
   return agent;
 }
 
-// A review reads a finished diff: a running target is still moving, a closed one is already in main.
-function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
+// A target is a finished diff: a running agent is still moving, a closed one is already in main.
+function checkTarget(ctx: Ctx, session: string, target: string): void {
   if (mainTargetRange(target) !== undefined) return;
   const agent = getAgent(ctx, session, target);
-  if (!agent || agent.kind !== 'implement') {
+  if (!agent || agentAccess(agent) !== 'worktree') {
     throw new CarnetError(
       'INVALID_TARGET',
-      `Target "${target}" is not an implement agent of this session; use its name, or main[:<range>]`,
+      `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
     );
   }
   if (agent.status === 'running') {
@@ -390,7 +401,7 @@ function checkReviewTarget(ctx: Ctx, session: string, target: string): void {
   if (agent.status === 'closed') {
     throw new CarnetError(
       'INVALID_TARGET',
-      `Target "${target}" is closed; review main[:<range>] instead`,
+      `Target "${target}" is closed; target main[:<range>] instead`,
     );
   }
 }
@@ -399,26 +410,28 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const name = sanitizeNote(input.name);
   checkAgentName(name);
   const kind = input.kind;
-  if (!isAgentKind(kind)) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
+  if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
   if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
-  if (input.worktree && kind !== 'implement') {
+  const kindDef = kindDefOf({ name, kindDef: input.kindDef });
+  if (input.worktree && !kindDef.access.includes('worktree')) {
     throw new CarnetError(
       'INVALID_KIND',
-      `A worktree means an implement agent: start ${name} with kind implement, or promote a research or plan agent with agent_promote`,
+      `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
   }
   const target = input.target?.trim() || null;
-  if (kind === 'review' && !target) {
+  if (kindDef.target === 'required' && !target) {
     throw new CarnetError(
       'INVALID_TARGET',
-      'A review needs a target: an implement agent name, or main[:<range>]',
+      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
     );
   }
-  if (kind !== 'review' && target) {
-    throw new CarnetError('INVALID_TARGET', 'Only a review agent takes a target');
+  if (kindDef.target === 'none' && target) {
+    throw new CarnetError('INVALID_TARGET', `A ${kind} agent takes no target`);
   }
-  if (target) checkReviewTarget(ctx, session, target);
-  if (input.sandbox) checkSandbox(ctx, session, name, kind, input.sandbox);
+  if (target) checkTarget(ctx, session, target);
+  if (input.sandbox)
+    checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
     throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
@@ -445,7 +458,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       input.backend ?? CLAUDE_BACKEND,
       input.model ?? null,
-      input.context ?? (kind === 'review' ? 'cold' : null),
+      input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
@@ -491,10 +504,10 @@ export function resolveAttachments(
         return { ...input, agent: idOf(input.agent) };
       case 'findings': {
         const review = getAgentById(ctx, idOf(input.review));
-        if (review?.kind !== 'review' || review.session !== session) {
+        if (!review || review.session !== session || !producesFindings(review)) {
           throw new CarnetError(
             'INVALID_ATTACHMENT',
-            `Findings come from a review agent of this session, not ${String(input.review)}`,
+            `Findings come from an agent of this session that reports them, not ${String(input.review)}`,
           );
         }
         return { ...input, review: review.id };
@@ -518,17 +531,24 @@ export function addAttachments(ctx: Ctx, id: number, added: readonly Attachment[
   return agentById(ctx, id);
 }
 
+function producesFindings(agent: Agent): boolean {
+  const produces = kindDefOf(agent).produces;
+  const possible = Array.isArray(produces) ? produces : produces.declared;
+  return possible === 'all' || possible.includes('findings');
+}
+
+// A sandbox is where a read-only agent may write; a worktree agent has its worktree.
 function checkSandbox(
   ctx: Ctx,
   session: string,
   name: string,
-  kind: AgentKind,
+  access: KindAccess,
   sandbox: string,
 ): void {
-  if (!SANDBOX_KINDS.includes(kind)) {
+  if (access !== 'read-only') {
     throw new CarnetError(
       'INVALID_KIND',
-      `Only a research or plan agent gets a sandbox; ${name} is ${kind}`,
+      `Only a read-only agent gets a sandbox; ${name} works in a worktree`,
     );
   }
   const holder = ctx.db
@@ -630,7 +650,7 @@ export function updateAgent(
 }
 
 // A review's findings wait in 👀 review for triage.
-export function statusWhenDone(kind: AgentKind, hasQuestions: boolean): AgentStatus {
+export function statusWhenDone(kind: string, hasQuestions: boolean): AgentStatus {
   if (hasQuestions) return 'answer';
   return kind === 'implement' ? 'apply' : 'review';
 }
@@ -666,7 +686,7 @@ export function finishAgent(
 }
 
 // Once the questions are answered, a plan agent's plan still waits for validation.
-export function statusAfterAnswers(kind: AgentKind): 'apply' | 'review' {
+export function statusAfterAnswers(kind: string): 'apply' | 'review' {
   return kind === 'implement' ? 'apply' : 'review';
 }
 
@@ -688,16 +708,18 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
   return closeAgent(ctx, session, name, { type: 'dropped', note: reason });
 }
 
-const PROMOTIONS: Readonly<Partial<Record<AgentKind, readonly AgentKind[]>>> = {
-  research: ['plan', 'implement'],
-  plan: ['implement'],
-};
+export const PROMOTE_KIND_REQUIRED = 'kind is required: a kind its then lists as promote <kind>';
 
-export const PROMOTE_KIND_REQUIRED =
-  'kind is required: plan or implement for a research agent, implement for a plan one';
+/** The kinds an agent may be promoted to: the promote steps of its then. */
+export function promotionsOf(agent: Pick<Agent, 'name' | 'kindDef'>): string[] {
+  return (kindDefOf(agent).then ?? [])
+    .map(parseThen)
+    .filter((step) => step?.primitive === 'promote')
+    .map((step) => step!.kind!);
+}
 
 export interface PromoteAgentInput {
-  kind: AgentKind | undefined;
+  kind: string | undefined;
   worktree?: string | undefined;
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
@@ -716,21 +738,22 @@ export function promoteAgent(
 ): Agent {
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
-  if (!isAgentKind(target)) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  if (!target) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
   if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
-  const allowed = PROMOTIONS[agent.kind] ?? [];
+  const allowed = promotionsOf(agent);
   if (!allowed.includes(target)) {
     throw new CarnetError(
       'INVALID_KIND',
       allowed.length === 0
-        ? `A ${agent.kind} agent is never promoted; only research and plan are`
+        ? `A ${agent.kind} agent is never promoted: its then has no promote`
         : `${name} is ${agent.kind}: it is promoted to ${allowed.join(' or ')}, not ${target}`,
     );
   }
-  if (input.worktree && target !== 'implement') {
+  const targetDef = kindDefOf({ name, kindDef: input.kindDef });
+  if (input.worktree && !targetDef.access.includes('worktree')) {
     throw new CarnetError(
       'INVALID_KIND',
-      `A worktree means an implement agent: promote ${name} with kind implement`,
+      `A ${target} agent is read-only and takes no worktree: promote ${name} without one`,
     );
   }
   // The deliverable and the next move belonged to the previous contract.

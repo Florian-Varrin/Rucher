@@ -1,7 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import type { CarnetError } from '../src/index.ts';
 import { attachmentInput } from '../src/index.ts';
-import { SESSION, withSession } from './helpers.ts';
+import { builtInDef, SESSION, withSession } from './helpers.ts';
 
 const OTHER = 'a634d82e-3715-494b-815e-b84d7fb2f142';
 
@@ -87,11 +87,13 @@ test('a new agent records its backend, context, mission and attachments', () => 
 
 test('finish stores what the agent produced and recommends; promotion moves them to its event', () => {
   const { carnet } = withSession();
+  const research = builtInDef('research');
+  const plan = builtInDef('plan');
   carnet.agents.start(SESSION, {
     name: 'cache',
     task: 't',
     kind: 'research',
-    kindDef: { name: 'research', produces: ['report'] },
+    kindDef: research,
   });
   const finished = carnet.agents.finish(SESSION, 'cache', {
     reportPath: '/r.md',
@@ -114,11 +116,11 @@ test('finish stores what the agent produced and recommends; promotion moves them
   ).toBe('INVALID_JSON');
   const promoted = carnet.agents.promote(SESSION, 'cache', {
     kind: 'plan',
-    kindDef: { name: 'plan', produces: ['questions', 'plan'] },
+    kindDef: plan,
   });
   expect(promoted).toMatchObject({
     kind: 'plan',
-    kindDef: { name: 'plan', produces: ['questions', 'plan'] },
+    kindDef: plan,
     produced: null,
     recommendedThen: null,
   });
@@ -126,13 +128,13 @@ test('finish stores what the agent produced and recommends; promotion moves them
   expect(event?.payload).toEqual({
     from: 'research',
     to: 'plan',
-    kind_def: { name: 'research', produces: ['report'] },
+    kind_def: research,
     produced: ['report'],
     recommended_then: { then: 'promote plan', reason: 'needs choices' },
   });
   expect(carnet.agents.kindHistory(promoted.id).map((step) => [step.kind, step.kindDef])).toEqual([
-    ['research', { name: 'research', produces: ['report'] }],
-    ['plan', { name: 'plan', produces: ['questions', 'plan'] }],
+    ['research', research],
+    ['plan', plan],
   ]);
 });
 

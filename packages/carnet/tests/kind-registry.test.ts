@@ -101,6 +101,7 @@ test('single-kind constraints are problems', () => {
     kind('abbr: ch\nmode: fork\naccess: read-only\nproduces: { declared: [report, worktree] }'),
   );
   write('user', 'typo', kind(`${FULL}\nthen: [jump]`));
+  write('user', 'loner', kind(FULL.replace('fork', 'cold')));
   const problems = problemsOf(load());
   expect(problems.bare).toBe('mode is required; access is required; produces is required');
   expect(problems.writer).toBe('produces worktree needs access worktree only');
@@ -114,6 +115,9 @@ test('single-kind constraints are problems', () => {
   );
   expect(problems.chooser).toBe('declares a worktree its read-only access never allows');
   expect(problems.typo).toBeTruthy();
+  expect(problems.loner).toBe(
+    'mode cold needs a built-in kind in its extends chain, whose cold agent runs it',
+  );
 });
 
 test('a kind never extends one with an open deliverable', () => {

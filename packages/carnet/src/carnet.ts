@@ -11,7 +11,7 @@ import {
   finishAgent,
   type FinishAgentInput,
   getAgent,
-  isAgentKind,
+  agentAccess,
   listAgents,
   type ListAgentsOptions,
   promoteAgent,
@@ -176,7 +176,7 @@ export class Carnet {
     return loadKinds(this.env, this.workspace);
   }
 
-  private kindDefinition(kind: string): KindDefinition {
+  kindDefinition(kind: string): KindDefinition {
     return requireKind(this.kinds(), kind);
   }
 
@@ -288,8 +288,7 @@ export class Carnet {
           input.kind ?? '',
         );
       }
-      const kindDef =
-        input.kindDef ?? (isAgentKind(input.kind) ? this.kindDefinition(input.kind) : undefined);
+      const kindDef = input.kindDef ?? (input.kind ? this.kindDefinition(input.kind) : undefined);
       const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef });
       for (const findings of spawnedFrom) {
         linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
@@ -308,10 +307,9 @@ export class Carnet {
     close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.releaseSandbox(closeAgent(this.ctx, session, name, event)),
     promote: (session: string, name: string, input: PromoteAgentInput) => {
-      const kindDef =
-        input.kindDef ?? (isAgentKind(input.kind) ? this.kindDefinition(input.kind) : undefined);
+      const kindDef = input.kindDef ?? (input.kind ? this.kindDefinition(input.kind) : undefined);
       const agent = promoteAgent(this.ctx, session, name, { ...input, kindDef });
-      return agent.kind === 'implement'
+      return agentAccess(agent) === 'worktree'
         ? this.releaseSandbox(agent)
         : { ...agent, sandboxRemoved: false };
     },

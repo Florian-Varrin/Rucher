@@ -38,8 +38,8 @@ export const KIND_ABBREVIATIONS = {
 } as const;
 
 // Brackets keep the kind apart from the agent's name even where there is no colour.
-export function kindTag(kind: keyof typeof KIND_ABBREVIATIONS): string {
-  return `[${KIND_ABBREVIATIONS[kind]}]`;
+export function kindTag(kind: string): string {
+  return `[${KIND_ABBREVIATIONS[kind as keyof typeof KIND_ABBREVIATIONS] ?? kind}]`;
 }
 
 export const KIND_TAG_PATTERN = /\[(?:rs|pl|im|rv)\]/;

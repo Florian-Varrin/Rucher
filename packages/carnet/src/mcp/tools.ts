@@ -111,21 +111,22 @@ const agentStart = defineTool({
     name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
     task: z.string().min(1).describe('One-line task given to the fork'),
     kind: z
-      .enum(AGENT_KINDS, { error: KIND_REQUIRED })
+      .string({ error: KIND_REQUIRED })
+      .min(1, { error: KIND_REQUIRED })
       .describe(
-        'research (answers a question), plan (plans a change, asks questions), implement (codes in a worktree), review (reads a diff, reports findings)',
+        'research (answers a question), plan (plans a change, asks questions), implement (codes in a worktree), review (reads a diff, reports findings), or a custom one',
       ),
     target: z
       .string()
       .optional()
-      .describe('Review only, required: implement agent name or main[:<range>]'),
+      .describe('Required by review kinds: agent name or main[:<range>]'),
     base_commit: z.string().optional().describe('Commit the fork starts from'),
-    worktree: z.string().optional().describe('Implement only: worktree path when the fork has one'),
+    worktree: z.string().optional().describe('Worktree kinds: worktree path when the fork has one'),
     sandbox: z
       .string()
       .optional()
       .describe(
-        'Research or plan only: throwaway writable folder under the sandboxes folder, removed at close',
+        'Read-only kinds only: throwaway writable folder under the sandboxes folder, removed at close',
       ),
     cold: z.boolean().optional().describe('--cold: launch cold; the default comes from the kind'),
     fork: z
@@ -149,7 +150,8 @@ const agentStart = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const workspace = carnet.workspace;
-    const cold = agentMode(args.kind, { cold: args.cold, fork: args.fork }) === 'cold';
+    const kindDef = carnet.kindDefinition(args.kind);
+    const cold = agentMode(kindDef, { cold: args.cold, fork: args.fork }) === 'cold';
     const run = resolveRun({
       kind: args.kind,
       context: cold ? 'cold' : 'fork',
@@ -176,6 +178,7 @@ const agentStart = defineTool({
         name: args.name,
         task: args.task,
         kind: args.kind,
+        kindDef,
         target: args.target,
         baseCommit: args.base_commit,
         worktree: args.worktree,
@@ -411,12 +414,13 @@ const agentReport = defineTool({
 const agentPromote = defineTool({
   name: 'agent_promote',
   description:
-    'Main only, when asked. Continue an agent as plan or implement (pass the worktree for implement): send the fork the message line it returns, or relaunch it cold.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to (pass the worktree for implement): send the fork the message line it returns, or relaunch it cold.',
   schema: z.object({
     name: agentName,
     kind: z
-      .enum(['plan', 'implement'], { error: PROMOTE_KIND_REQUIRED })
-      .describe('plan or implement'),
+      .string({ error: PROMOTE_KIND_REQUIRED })
+      .min(1, { error: PROMOTE_KIND_REQUIRED })
+      .describe('plan, implement, or a kind its then names'),
     worktree: z.string().optional().describe('Worktree for implement'),
     base_commit: z.string().optional().describe('Worktree base commit'),
     cold: z.boolean().optional().describe('--cold: relaunch cold with the kept report attached'),

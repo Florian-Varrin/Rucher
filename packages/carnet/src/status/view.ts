@@ -1,4 +1,4 @@
-import { type Agent, type AgentKind, KIND_ACTIONS, listAgents } from '../agents.ts';
+import { type Agent, KIND_ACTIONS, listAgents, rootKindOf } from '../agents.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
@@ -10,7 +10,7 @@ import { type AgentStatus, EMOJI, isUserActionStatus } from './model.ts';
 
 export interface StatusLine {
   name: string;
-  kind: AgentKind;
+  kind: string;
   status: AgentStatus;
   emoji: string;
   // What the human does next, or what a running agent is, with its detail.
@@ -31,7 +31,7 @@ export interface StatusView {
 }
 
 export interface StatusViewOptions {
-  kind?: AgentKind | undefined;
+  kind?: string | undefined;
 }
 
 // A test ties the main repo up, so it comes first; then what resumes a fork; then new main-repo work;
@@ -53,9 +53,10 @@ function plural(count: number, word: string): string {
 }
 
 function actionWord(agent: Agent): string {
-  const { kind, status } = agent;
+  const { status } = agent;
+  const kind = rootKindOf(agent);
   if (status === 'answer') return kind === 'plan' ? 'validate' : 'answer';
-  if (status === 'review' && kind !== 'implement') return KIND_ACTIONS[kind];
+  if (status === 'review' && kind && kind !== 'implement') return KIND_ACTIONS[kind];
   if (status === 'apply' && kind === 'implement') return 'apply';
   if (status === 'test') return status;
   return status === 'discussing' ? 'discuss' : status;

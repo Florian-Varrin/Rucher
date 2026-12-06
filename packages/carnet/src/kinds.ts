@@ -1,10 +1,10 @@
 import { copyFileSync, existsSync } from 'node:fs';
 import {
   type Agent,
-  isAgentKind,
   KIND_ACTIONS,
   agentMode,
   type KindAction,
+  rootKindOf,
   mainTargetRange,
   type PromoteAgentInput,
   statusAfterAnswers,
@@ -13,7 +13,8 @@ import {
 import type { Carnet } from './carnet.ts';
 import { planAsAnswered } from './brief.ts';
 import { CarnetError } from './errors.ts';
-import { builtInKind } from './kind-registry.ts';
+import type { KindDefinition } from '@rucher/protocol';
+import { builtInKind, kindDefOf } from './kind-registry.ts';
 import { NEXT_STEPS } from './prompt/next-actions.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
 import {
@@ -54,8 +55,9 @@ export function forkStartContext(agent: Pick<Agent, 'name' | 'kind'>): string | 
 export const AGENT_BRIEF_HINT =
   'Your contract: call `agent_brief` with the agent name your prompt gives you.';
 
-export function kindAction(agent: Pick<Agent, 'kind'>): KindAction {
-  return KIND_ACTIONS[agent.kind];
+export function kindAction(agent: Pick<Agent, 'name' | 'kindDef'>): KindAction | 'read' {
+  const root = rootKindOf(agent);
+  return root ? KIND_ACTIONS[root] : 'read';
 }
 
 export interface FinishWithItemsInput {
@@ -409,14 +411,15 @@ export function promoteText(
   input: PromoteAgentInput,
 ): string {
   const current = requireAgent(carnet, session, name);
-  const cold = promotionIsCold(current, input);
+  const kindDef = input.kind ? carnet.kindDefinition(input.kind) : undefined;
+  const cold = promotionIsCold(current, input, kindDef);
   if (cold && !input.mission?.trim() && !current.mission) {
     throw new CarnetError(
       'MISSION_REQUIRED',
       `${name} continues cold and will not see the conversation: pass a mission`,
     );
   }
-  const agent = carnet.agents.promote(session, name, { ...input, cold });
+  const agent = carnet.agents.promote(session, name, { ...input, kindDef, cold });
   const lines = [`${EMOJI.running} ${name} promoted to ${agent.kind}`];
   const from = current.kind;
   if ((from === 'research' || from === 'plan') && current.reportPath) {
@@ -438,14 +441,18 @@ export function promoteText(
   if (agent.sandboxRemoved) lines.push('sandbox removed');
   lines.push(
     cold
-      ? `cold: launch the rucher ${agent.kind} agent; it reads its mission and the kept report with agent_brief`
+      ? `cold: launch the rucher ${kindDefOf(agent).root ?? agent.kind} agent; it reads its mission and the kept report with agent_brief`
       : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
   );
   return lines.join('\n');
 }
 
 // A cold agent has no conversation to resume as a fork.
-function promotionIsCold(current: Agent, input: PromoteAgentInput): boolean {
+function promotionIsCold(
+  current: Agent,
+  input: PromoteAgentInput,
+  kindDef: KindDefinition | undefined,
+): boolean {
   if (current.context === 'cold') {
     if (input.fork) {
       throw new CarnetError(
@@ -455,8 +462,8 @@ function promotionIsCold(current: Agent, input: PromoteAgentInput): boolean {
     }
     return true;
   }
-  if (!isAgentKind(input.kind)) return false;
-  return agentMode(input.kind, { cold: input.cold, fork: input.fork }) === 'cold';
+  if (!kindDef) return false;
+  return agentMode(kindDef, { cold: input.cold, fork: input.fork }) === 'cold';
 }
 
 export function findingsText(

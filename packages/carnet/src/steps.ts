@@ -1,4 +1,4 @@
-import { statusAfterAnswers } from './agents.ts';
+import { agentAccess, statusAfterAnswers } from './agents.ts';
 import type { Carnet } from './carnet.ts';
 import { CarnetError } from './errors.ts';
 import { sandboxRemovedSuffix } from './sandbox.ts';
@@ -42,10 +42,10 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
   }
   switch (step) {
     case 'applying': {
-      if (agent.kind !== 'implement') {
+      if (agentAccess(agent) !== 'worktree') {
         throw new CarnetError(
           'INVALID_KIND',
-          `${name} is ${agent.kind}: only an implement agent is applied`,
+          `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
         );
       }
       carnet.table.set(session, { text: `${name} applying` });
@@ -54,9 +54,7 @@ export function stepAgent(carnet: Carnet, session: string, input: StepAgentInput
         note: note ?? null,
         blockedOn: null,
       });
-      const reviews = carnet.agents
-        .list(session)
-        .filter((other) => other.kind === 'review' && other.target === name);
+      const reviews = carnet.agents.list(session).filter((other) => other.target === name);
       const warning = reviews.length
         ? `\nwarning: review ${reviews.map((review) => review.name).join(', ')} not triaged yet`
         : '';

@@ -111,7 +111,9 @@ test('carnet errors come back as tool errors, validation errors too', async () =
   expect(dup.text).toContain('AGENT_EXISTS');
   const kindless = await call('agent_start', { name: 'k', task: 't' });
   expect(kindless.isError).toBe(true);
-  expect(kindless.text).toContain('kind is required: research, plan, implement or review');
+  expect(kindless.text).toContain('kind is required: a registered kind');
+  const unknown = await call('agent_start', { name: 'u', task: 't', kind: 'poem' });
+  expect(unknown.text).toContain('No kind named poem: research, plan, implement, review');
   const planWithWorktree = await call('agent_start', {
     name: 'p',
     task: 't',
@@ -322,18 +324,15 @@ test('agent_start launches plan and implement as forks unless told cold, and che
     (await call('agent_start', { name: 'both', task: 't', kind: 'plan', cold: true, fork: true }))
       .text,
   ).toContain('INVALID_KIND');
-  expect(
-    (
-      await call('agent_start', {
-        name: 'forked-review',
-        task: 't',
-        kind: 'review',
-        target: 'main',
-        mission: 'Check it',
-        fork: true,
-      })
-    ).text,
-  ).toContain('INVALID_KIND');
+  const forked = await call('agent_start', {
+    name: 'forked-check',
+    task: 't',
+    kind: 'review',
+    target: 'main',
+    fork: true,
+  });
+  expect(forked.isError).toBeFalsy();
+  expect(carnet.agents.get(SESSION, 'forked-check')?.context).toBe('fork');
 });
 
 test('table_set sets text and status only, the turn stays with the hooks', async () => {

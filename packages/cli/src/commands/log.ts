@@ -22,9 +22,9 @@ export interface LogOptions {
 }
 
 // By agent id; by name for an event with no agent id.
-export type AgentKinds = ReadonlyMap<string | number, AgentKind>;
+export type AgentKinds = ReadonlyMap<string | number, string>;
 
-function kindOf(event: CarnetEvent, kinds: AgentKinds): AgentKind | undefined {
+function kindOf(event: CarnetEvent, kinds: AgentKinds): string | undefined {
   return (
     (event.agentId !== null ? kinds.get(event.agentId) : undefined) ??
     (event.agent ? kinds.get(event.agent) : undefined)

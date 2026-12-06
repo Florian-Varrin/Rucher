@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { KIND_MODES } from '@rucher/carnet';
+import { builtInKind } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import {
   CARNET_PROMPT_DIRECTORY,
@@ -180,7 +180,7 @@ test('the cold plan agent stays read-only, and the cold implement agent edits fr
 });
 
 test('each kind document declares the mode Carnet launches it in by default', () => {
-  for (const doc of readKinds()) expect(doc.fields.mode).toBe(KIND_MODES[doc.kind]);
+  for (const doc of readKinds()) expect(doc.fields.mode).toBe(builtInKind(doc.kind)?.fields.mode);
 });
 
 test('a kind document must declare its name, valid fields and its three sections', () => {
