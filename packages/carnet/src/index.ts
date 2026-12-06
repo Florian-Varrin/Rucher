@@ -100,6 +100,7 @@ export {
   nextAgent,
   type ReportDocument,
   reportDocument,
+  type ReportSummary,
 } from './kinds.ts';
 export {
   type AgentEventType,
@@ -439,6 +440,14 @@ export { type Turn, type TurnOptions, TURNS } from './turn.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput, stepText } from './steps.ts';
 export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
 export type { DecideOutcome, DecideResult } from './actions/findings.ts';
+export type { BriefResult } from './actions/brief.ts';
+export type {
+  CreateAgentInput,
+  CreateResult,
+  PromoteInput,
+  PromoteResult,
+} from './actions/launch.ts';
+export type { InjectInput, InjectResult } from './actions/report.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { transaction } from './db/transaction.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';

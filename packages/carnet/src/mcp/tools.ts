@@ -1,33 +1,26 @@
-import { mkdirSync } from 'node:fs';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
-import { KIND_REQUIRED, agentMode, PROMOTE_KIND_REQUIRED } from '../agents.ts';
-import { loadGlobalConfig } from '../config/load.ts';
-import { lenientSetting, loadProfiles, profileLookup } from '../config/profiles.ts';
-import { resolveRun, sourceLabel } from '../config/resolve.ts';
+import { PROMOTE_KIND_REQUIRED } from '../agents.ts';
 import { BACKENDS } from '../config/schema.ts';
 import { EVENT_TYPES } from '../events.ts';
 import { attachmentInput, deliverable, recommendedThen } from '../agent-json.ts';
-import { planRunStart, runLabel, runStepOf } from '../workflow-steps.ts';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '../findings.ts';
 import {
   answerQuestionsText,
+  createText,
   decideText,
   findingsText,
-  injectReport,
+  injectText,
   nextAgent,
-  reportSummary,
   openQuestionsText,
-  launchText,
-  promoteText,
+  promoteResultText,
+  renderReportSummary,
 } from '../kinds.ts';
 import { MAX_ALTERNATIVES } from '../questions.ts';
 import { referenceLine } from '../references.ts';
 import { CarnetError } from '../errors.ts';
 import { renderBrief } from './brief.ts';
-import { reportPath, reportsDirectory } from '../paths.ts';
 import { sandboxRemovedSuffix } from '../sandbox.ts';
-import { usableWorkspaceConfig } from '../workspace/workspace.ts';
 import { hostById } from '../hosts/host.ts';
 import { memoryHalfLife, type Note, NOTE_KINDS } from '../notes.ts';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
@@ -38,7 +31,6 @@ import {
   USER_ACTION_STATUSES,
 } from '../status/model.ts';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '../status/render.ts';
-import { formatTokens } from '../usage.ts';
 import { AGENT_STEPS, stepAgent } from '../steps.ts';
 
 export interface ToolOutput {
@@ -76,29 +68,6 @@ const session = z
   .describe('Another session to read (name or id prefix); omit for this one');
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
-
-const PLUGIN_UPDATE_HINT =
-  'An older rucher plugin never passes one: update the plugin and restart the session.';
-// Only a fork inherits the main's context, so its size is the reason to suggest cold.
-function mainContextLine(carnet: Carnet, sessionId: string, cold: boolean): string {
-  if (cold) return '';
-  const session = carnet.sessions.get(sessionId);
-  if (!session) return '';
-  const launch = hostById(session.host).launch;
-  const transcript = launch
-    ?.transcriptFiles(session, carnet.env)
-    .find((path) => path.endsWith('.jsonl'));
-  const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
-  if (!tokens) return '';
-  const coldAbove = coldAboveSetting(carnet);
-  const above = typeof coldAbove === 'number' && tokens > coldAbove;
-  return `\nMain context: ${formatTokens(tokens)}${above ? `, above context.coldAbove (${formatTokens(coldAbove)}): suggest --cold to the human` : ''}`;
-}
-
-// A fork must start even when a config file is broken, so the hint reads it leniently.
-function coldAboveSetting(carnet: Carnet): unknown {
-  return lenientSetting(carnet.env, carnet.workspace, 'context.coldAbove');
-}
 
 const agentStart = defineTool({
   name: 'agent_start',
@@ -145,85 +114,29 @@ const agentStart = defineTool({
         'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}, notes {ids|query}; after triage, findings {review, n: [..]} spawned for this name',
       ),
   }),
-  run: (carnet, sessionId, args) => {
-    const workspace = carnet.workspace;
-    const runStart = planRunStart(carnet, sessionId, {
-      kind: args.kind,
-      from: args.from,
-      workflowRun: args.workflow_run,
-    });
-    const step = runStart?.workflow.steps[runStart.index];
-    const kind = step?.kind ?? args.kind;
-    if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
-    const kindDef = carnet.kindDefinition(kind);
-    if (args.worktree === undefined && kindDef.access[0] === 'worktree') {
-      throw new CarnetError(
-        'WORKTREE_REQUIRED',
-        `${kind} works in a worktree: create one at the base commit (git worktree add -b ${args.name} <scratchpad>/wt/${args.name} <base>) and call agent_start again with worktree, or worktree: false when the human allows none`,
-      );
-    }
-    const worktree = args.worktree || undefined;
-    const target =
-      args.target ??
-      (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
-    const cold = agentMode(kindDef, { cold: args.cold, fork: args.fork }) === 'cold';
-    const given = args.backend !== undefined || args.model !== undefined;
-    const run = resolveRun({
-      kind,
-      context: cold ? 'cold' : 'fork',
-      override: given ? { backend: args.backend, model: args.model } : step?.run,
-      host: 'claude-code',
-      config: cold
-        ? {
-            global: loadGlobalConfig(carnet.env),
-            workspace: usableWorkspaceConfig(workspace),
-            profiles: profileLookup(loadProfiles(carnet.env, workspace)),
-          }
-        : undefined,
-    });
-    if (cold && !args.mission?.trim()) {
-      throw new CarnetError(
-        'MISSION_REQUIRED',
-        `${args.name} runs cold and does not see the conversation: pass a mission. ${PLUGIN_UPDATE_HINT}`,
-      );
-    }
-    const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
-    const agent = carnet.agents.startWith(
+  run: (carnet, sessionId, args) => ({
+    text: createText(
+      carnet,
       sessionId,
-      {
+      carnet.agents.create(sessionId, {
         name: args.name,
         task: args.task,
-        kind,
-        kindDef,
-        target,
+        kind: args.kind,
+        from: args.from,
+        workflowRun: args.workflow_run,
+        target: args.target,
         baseCommit: args.base_commit,
-        worktree,
+        worktree: args.worktree,
         sandbox: args.sandbox,
-        backend: run.backend,
-        model: run.model,
-        context: cold ? 'cold' : 'fork',
+        cold: args.cold,
+        fork: args.fork,
+        model: args.model,
+        backend: args.backend,
         mission: args.mission,
-      },
-      args.attachments,
-      runStart,
-    );
-    const agentStep = runStepOf(carnet, agent);
-    const workflowLine = agentStep ? `\n${runLabel(agentStep)}` : '';
-    const briefLine =
-      agent.mission || agent.attachments?.length
-        ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
-        : '';
-    const extra = `${workflowLine}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${mainContextLine(carnet, sessionId, cold)}`;
-    if (!workspace) {
-      return {
-        text: `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`,
-      };
-    }
-    mkdirSync(reportsDirectory(workspace), { recursive: true });
-    return {
-      text: `${EMOJI.running} ${agent.name} started in workspace ${workspace.name}\nReport destination: ${reportPath(workspace, agent.name, agent.id)}${extra}`,
-    };
-  },
+        attachments: args.attachments,
+      }),
+    ),
+  }),
 });
 
 const agentUpdate = defineTool({
@@ -395,11 +308,10 @@ const agentInject = defineTool({
     session,
   }),
   run: (carnet, sessionId, args) => ({
-    text: injectReport(carnet, sessionId, args.name, {
-      section: args.section,
-      full: args.full,
-      echo: args.echo,
-    }),
+    text: injectText(
+      carnet.agents.inject(sessionId, args.name, { section: args.section, full: args.full }),
+      args.echo,
+    ),
   }),
 });
 
@@ -415,7 +327,8 @@ const agentReport = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const name = nextAgent(carnet, sessionId, args.name);
-    return { text: name ? reportSummary(carnet, sessionId, name) : 'Nothing waiting on you.' };
+    if (!name) return { text: 'Nothing waiting on you.' };
+    return { text: renderReportSummary(carnet.agents.summary(sessionId, name)) };
   },
 });
 
@@ -439,15 +352,17 @@ const agentPromote = defineTool({
     target: z.string().optional(),
   }),
   run: (carnet, sessionId, args) => ({
-    text: promoteText(carnet, sessionId, args.name, {
-      kind: args.kind,
-      worktree: args.worktree,
-      baseCommit: args.base_commit,
-      cold: args.cold,
-      fork: args.fork,
-      mission: args.mission,
-      target: args.target,
-    }),
+    text: promoteResultText(
+      carnet.agents.promoteWith(sessionId, args.name, {
+        kind: args.kind,
+        worktree: args.worktree,
+        baseCommit: args.base_commit,
+        cold: args.cold,
+        fork: args.fork,
+        mission: args.mission,
+        target: args.target,
+      }),
+    ),
   }),
 });
 

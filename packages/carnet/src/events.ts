@@ -148,3 +148,9 @@ export function readEvents(
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
 }
+
+export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM events WHERE agent_id = ? AND type = ?')
+    .get(agentId, type);
+}

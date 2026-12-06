@@ -18,7 +18,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A migration never imports generated or living code**: its SQL must stay what it was when it shipped. Migration 20 embeds the built-in kinds as frozen literals (`db/v20-kind-defs.ts`), not `prompt/kinds.ts`.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
-- **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last.
+- **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
 - **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (carnet and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 
 ## Agents and reports

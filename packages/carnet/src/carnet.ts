@@ -40,9 +40,7 @@ import {
   setRunStatus,
 } from './workflow-runs.ts';
 import { handedOn, type RunStart } from './workflow-steps.ts';
-import { type Brief, buildBrief } from './brief.ts';
 import { addReference, listReferences, removeReference } from './references.ts';
-import { memoryHalfLife } from './notes.ts';
 import { CarnetError } from './errors.ts';
 import type { Attachment, AttachmentInput } from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
@@ -76,7 +74,7 @@ import {
   requireWorkspace,
   resolveWorkspace,
 } from './workspace/locate.ts';
-import { memoryMaxCharacters, type MemoryOptions, sessionStartMemory } from './memory.ts';
+import { type MemoryOptions, sessionStartMemory } from './memory.ts';
 import { mergeSessions } from './merge.ts';
 import { type MoveOptions, moveSession } from './move.ts';
 import { archiveWorkspaceSessions, deleteWorkspaceNotes } from './workspace-rows.ts';
@@ -172,6 +170,17 @@ import {
   type StepResult,
 } from './actions/agents.ts';
 import { decideAndClose, type DecideResult } from './actions/findings.ts';
+import { type BriefResult, receiveBrief } from './actions/brief.ts';
+import {
+  create,
+  type CreateAgentInput,
+  type CreateResult,
+  promote,
+  type PromoteInput,
+  type PromoteResult,
+} from './actions/launch.ts';
+import { inject, type InjectInput, type InjectResult } from './actions/report.ts';
+import { type ReportSummary, summarizeReport } from './kinds.ts';
 import { parseAction } from './actions/schemas.ts';
 
 export interface CarnetOptions {
@@ -361,6 +370,9 @@ export class Carnet {
         }
         return agent;
       }),
+    // A kind or a workflow step, checked (run settings, worktree, mission) then started.
+    create: (session: string, input: CreateAgentInput): CreateResult =>
+      this.write(() => create(this, session, parseAction('agent.create', input))),
     attach: (id: number, attachments: readonly Attachment[]) =>
       this.write(() => addAttachments(this.ctx, id, attachments)),
     start: (session: string, input: StartAgentInput) =>
@@ -412,6 +424,13 @@ export class Carnet {
           ? this.releaseSandbox(agent)
           : { ...agent, sandboxRemoved: false };
       }),
+    // The promotion, its run's advance and the kept report, as one.
+    promoteWith: (session: string, name: string, input: PromoteInput): PromoteResult =>
+      this.write(() => promote(this, session, name, parseAction('agent.promote', input))),
+    // A read: the report preview and the next steps.
+    summary: (session: string, name: string): ReportSummary => summarizeReport(this, session, name),
+    inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
+      this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
     reorderQueue: (session: string, names: string[]) =>
@@ -569,33 +588,9 @@ export class Carnet {
       this.write(() => removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory)),
   };
 
-  // The first read of a brief is logged once, with what it held.
-  brief(session: string, name: string): Brief {
-    const agent = requireAgent(this.ctx, session, name);
-    const brief = buildBrief(this.ctx, agent.id, {
-      maxCharacters: memoryMaxCharacters(this.env.RUCHER_MEMORY_MAX_CHARACTERS),
-      halfLifeDays: memoryHalfLife(this.env.RUCHER_MEMORY_HALF_LIFE_DAYS),
-    });
-    const logged = this.ctx.db
-      .prepare("SELECT 1 FROM events WHERE agent_id = ? AND type = 'briefed'")
-      .get(agent.id);
-    if (!logged) {
-      logEvent(this.ctx, session, {
-        type: 'briefed',
-        agent: agent.name,
-        agentId: agent.id,
-        note: `${brief.parts.length} part${brief.parts.length === 1 ? '' : 's'}`,
-        payload: {
-          parts: brief.parts.map((part) => ({
-            type: part.type,
-            chars: part.text?.length ?? 0,
-            bytes: part.bytes ?? null,
-            missing: part.missing ?? false,
-          })),
-        },
-      });
-    }
-    return brief;
+  // The first read of a brief is the "brief received" action: logged once, with what it held.
+  brief(session: string, name: string): BriefResult {
+    return this.write(() => receiveBrief(this, this.ctx, session, name));
   }
 
   readonly search = {

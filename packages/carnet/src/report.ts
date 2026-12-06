@@ -103,3 +103,21 @@ export function planSteps(plan: string | undefined): string[] {
     headings.length > 0 ? headings : plan.split('\n').filter((line) => /^\d+\.\s/.test(line));
   return steps.map((line) => line.replace(/^###\s+/, '').trim());
 }
+
+export function firstLines(text: string | undefined, max: number): string[] {
+  if (!text) return [];
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  return lines.length > max ? [...lines.slice(0, max), '…'] : lines;
+}
+
+const FILE_PATH = /`((?:[\w.@-]+\/)*[\w.@-]+\.(?:ts|tsx|js|mjs|json|md|yml|yaml|sh|sql))`/g;
+
+// The main validates and applies from steps and files; the full plan stays with the agent that
+// wrote it, or reaches a cold implementer through its brief.
+export function planOutline(plan: string): string {
+  const steps = planSteps(plan);
+  const files = [...new Set([...plan.matchAll(FILE_PATH)].map((match) => match[1]))];
+  const lines = steps.length > 0 ? steps : firstLines(plan, 15);
+  if (files.length > 0) lines.push(`Files: ${files.join(', ')}`);
+  return lines.join('\n');
+}
