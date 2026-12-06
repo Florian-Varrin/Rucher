@@ -55,6 +55,8 @@ export interface LayeredOptions<T> {
   checkAll?: (resolved: ReadonlyMap<string, Resolved<T>>) => { name: string; message: string }[];
   /** A name whose definition is invalid resolves to the valid one of the layer below, if any. */
   fallback?: boolean;
+  /** Other folders this load reads, included in the cache key. */
+  reads?: readonly string[];
 }
 
 const NAME = DEFINITION_NAME;
@@ -143,11 +145,14 @@ const cache = new Map<string, { stamp: string; layered: Layered<unknown> }>();
 
 /**
  * Built-in, user then workspace definitions; a same name replaces the one below it.
- * Kept until a file of its folders changes: each kind of definition has folders of its own.
+ * Kept until a file of its folders, or of `reads`, changes.
  */
 export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
-  const key = JSON.stringify(options.directories);
-  const stamp = options.directories.map(({ path }) => directoryStamp(path)).join('\n');
+  const reads = options.reads ?? [];
+  const key = JSON.stringify([options.directories, reads]);
+  const stamp = [...options.directories.map(({ path }) => path), ...reads]
+    .map((path) => directoryStamp(path))
+    .join('\n');
   const cached = cache.get(key);
   cache.delete(key);
   if (cached?.stamp === stamp) {

@@ -8,7 +8,7 @@ import {
 } from '@rucher/protocol';
 import { CarnetError } from './errors.ts';
 import { parseFrontmatter } from './frontmatter.ts';
-import type { KindRegistry } from './kind-registry.ts';
+import { kindDirectories, type KindRegistry } from './kind-registry.ts';
 import { definitionDirectories, type Layered, loadLayered, type Resolved } from './layers.ts';
 import { BUILT_IN_WORKFLOWS } from './prompt/workflows.ts';
 import type { Workspace } from './workspace/workspace.ts';
@@ -130,6 +130,7 @@ export function loadWorkflows(
     directories: definitionDirectories(WORKFLOWS_DIRECTORY, env, workspace),
     parse: (meta) => workflowFields(meta),
     merge: (base, child) => ({ ...base, ...child }),
+    reads: kindDirectories(env, workspace).map(({ path }) => path),
     check: (fields, name) => {
       if (!fields.steps) return ['steps is required'];
       const clash = kinds.top.has(name) ? [`a kind is named ${name} too`] : [];

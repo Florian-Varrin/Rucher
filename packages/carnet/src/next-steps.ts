@@ -22,6 +22,11 @@ export function canSendBack(carnet: Carnet, session: string, target: string | nu
   return !!source && source.status !== 'test' && source.status !== 'closed';
 }
 
+function agentIsOpen(carnet: Carnet, session: string, name: string): boolean {
+  const found = carnet.agents.get(session, name);
+  return found !== undefined && found.status !== 'closed';
+}
+
 export function thenContext(
   carnet: Carnet,
   session: string,
@@ -106,9 +111,19 @@ export function workflowStepText(
 }
 
 const RECOMMENDED = ' (Recommended)';
+const QUESTION_OPTIONS = 4;
 
 function recommend(option: string): string {
   return option.replace(/:\*\*|,\*\*/, (end) => `${RECOMMENDED}${end}`);
+}
+
+function loopBackLine(
+  agentName: string,
+  round: number | undefined,
+  rounds: number | undefined,
+): string | undefined {
+  const text = part('workflow', 'back');
+  return text && recommend(fill(text, { agent: agentName, round, rounds }));
 }
 
 /**
@@ -121,24 +136,28 @@ function optionsBlock(
   applicable: readonly string[],
   step: RunStep | undefined,
 ): string[] {
-  const workflowStep = step?.current
+  const back = step?.backTo;
+  const runStep = step?.current
     ? runThen(step).first?.find((text) => applicable.includes(text))
     : undefined;
-  const back = step?.backTo;
+  // A looping run refuses a spawn into it until Back is taken.
+  const workflowStep =
+    back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
   const recommended =
     back !== undefined ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
-  const ordered = recommended
-    ? [recommended, ...applicable.filter((text) => text !== recommended)]
+  const leading = recommended ?? workflowStep;
+  const ordered = leading
+    ? [leading, ...applicable.filter((text) => text !== leading)]
     : [...applicable];
   const lead: string[] = [];
   const options: string[] = [];
   const steps: string[] = [];
   if (back && step) {
-    const text = part('workflow', 'back');
     const loopStep = step.run.workflow.steps[step.index + 1];
-    const round = step.run.reviewRounds;
-    const rounds = loopStep ? loopRounds(carnet, loopStep) : undefined;
-    if (text) lead.push(recommend(fill(text, { agent: back.name, round, rounds })));
+    const rounds = step.loop?.rounds ?? (loopStep ? loopRounds(carnet, loopStep) : undefined);
+    const round = step.loop?.used ?? step.run.reviewRounds;
+    const line = loopBackLine(back.name, round, rounds);
+    if (line) lead.push(line);
   }
   for (const text of ordered) {
     const option =
@@ -156,18 +175,21 @@ function optionsBlock(
   const close = part('close', 'option');
   // One step can offer several options, like inject and inject and summarize.
   const [head, ...rest] = [...lead, ...options].flatMap((option) => option.split(/\n(?=- )/));
+  // Back leads a resumed loop step, the run's own step right after it.
+  const runHead = back && workflowStep ? rest.shift() : undefined;
   const first = [
     head ?? '',
+    runHead ?? '',
     ...(close ? [closeRecommended ? recommend(close) : close] : []),
     part('later', 'option') ?? '',
   ].filter(Boolean);
+  if (rest.length && first.length >= QUESTION_OPTIONS) {
+    rest.unshift(...first.splice(QUESTION_OPTIONS - 1));
+  }
+  const offWorkflow = workflowStep !== undefined && !back;
   const modify = part('modify', 'option') ?? '';
-  return [...optionPages(first, rest, workflowStep !== undefined), modify, ...steps].filter(
-    Boolean,
-  );
+  return [...optionPages(first, rest, offWorkflow), modify, ...steps].filter(Boolean);
 }
-
-const QUESTION_OPTIONS = 4;
 
 /**
  * AskUserQuestion holds four options: the rest goes behind More options, a page at a time. In a
@@ -215,12 +237,27 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     parts.push((part('discuss', 'discuss') ?? '').replaceAll('{{items}}', discussed.join(', ')));
   }
   if (step?.current && step.loop && agent.blockedOn) {
-    const waiting = fill(part('workflow', 'waiting') ?? '', {
-      agent: agent.blockedOn,
-      round: step.loop.used,
-      rounds: step.loop.rounds,
-    });
-    return [...parts, waiting].join('\n\n');
+    // Waiting is derived: once that agent is closed, this agent offers the way back.
+    if (agentIsOpen(carnet, session, agent.blockedOn)) {
+      const waiting = fill(part('workflow', 'waiting') ?? '', {
+        agent: agent.blockedOn,
+        round: step.loop.used,
+        rounds: step.loop.rounds,
+      });
+      return [...parts, waiting].join('\n\n');
+    }
+    const resumed = { ...step, backTo: agent };
+    parts.push(part('workflow', 'ask') ?? '');
+    parts.push(
+      ...optionsBlock(
+        carnet,
+        agent,
+        applicableThen(agent, thenContext(carnet, session, agent, resumed)),
+        resumed,
+      ),
+    );
+    const text = parts.filter(Boolean).join('\n\n');
+    return text || undefined;
   }
   if (carnet.questions.list(session, agent.name, true).length > 0) {
     parts.push(part('question', 'questions') ?? '');

@@ -70,14 +70,21 @@ function sessionOutdated(name: string): CarnetError {
   );
 }
 
-// A server-launched agent acts only as itself: its name argument must be its own.
-function checkBound(tool: ToolDefinition, args: Record<string, unknown>, bound?: Agent): void {
+// A server-launched agent acts only as itself: a name or agent argument must be its own, and an
+// omitted agent on a write is this agent, not the main.
+function bindArgs(tool: ToolDefinition, args: Record<string, unknown>, bound?: Agent): void {
   if (!bound) return;
   if (tool.caller === 'main') {
     throw new CarnetError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
   }
-  if (typeof args.name === 'string' && sanitizeNote(args.name) !== bound.name) {
-    throw new CarnetError('AGENT_BOUND', `${bound.name} can only act as itself, not ${args.name}`);
+  for (const key of ['name', 'agent']) {
+    const value = args[key];
+    if (typeof value === 'string' && sanitizeNote(value) !== bound.name) {
+      throw new CarnetError('AGENT_BOUND', `${bound.name} can only act as itself, not ${value}`);
+    }
+  }
+  if (tool.access === 'write' && 'agent' in tool.schema.shape && args.agent === undefined) {
+    args.agent = bound.name;
   }
 }
 
@@ -110,7 +117,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             throw sessionOutdated(tool.name);
           }
           const { carnet, resolver } = open();
-          checkBound(tool, args, resolver.boundAgent());
+          bindArgs(tool, args, resolver.boundAgent());
           const write = tool.access === 'write';
           const sessionId =
             takesSession(tool.schema) && args.session !== undefined

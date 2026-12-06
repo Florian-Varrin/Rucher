@@ -68,6 +68,6 @@ Carnet keeps each run in `workflow_runs`, with the workflow as launched, its cur
 A loop step goes back and forth with the step before, the same agent on each side: the implementer keeps its context, the reviewer knows what it asked.
 
 1. The reviewer's findings come to triage with `send back` first while rounds are left. A round that sends findings back keeps the reviewer open, waiting on the implementer (`→ <implementer>` in "Waiting on agents").
-2. The implementer fixes them and finishes; its next step is **Back to the reviewer**, resumed with `SendMessage`.
+2. The implementer fixes them and finishes; its next step is **Back to the reviewer**, resumed with `SendMessage`. If the implementer is closed instead (committed or dropped), the reviewer stops waiting and offers **Back** itself, the run's own step right after it.
 3. The reviewer reviews again. Once `rounds` are spent, `send back` no longer shows.
 4. The loop ends when a triage sends nothing back. The run then goes on with its next step, whose brief gets the findings still open, or ends when there is none.

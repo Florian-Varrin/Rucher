@@ -66,6 +66,85 @@ test('an agent id that is not an open agent of the session is refused', async ()
   expect((await closed('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
 });
 
+test('a bound agent cannot journal or cite as someone else', async () => {
+  const { carnet, root, env } = boundAgent();
+  carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
+  const note = carnet.notes.add({ kind: 'learning', text: 'Carts expire after a day' }).note;
+  const call = await connect(carnet, env, root);
+
+  const logged = await call('log_event', { type: 'committed', agent: 'other', commit: 'abc123' });
+  expect(logged.isError).toBe(true);
+  expect(logged.text).toMatch(/^AGENT_BOUND:/);
+  expect(carnet.events.read(SESSION).some((event) => event.type === 'committed')).toBe(false);
+
+  const dropped = await call('log_event', { type: 'dropped', agent: 'other' });
+  expect(dropped.text).toMatch(/^AGENT_BOUND:/);
+  const promoted = await call('log_event', { type: 'promoted', agent: 'other' });
+  expect(promoted.text).toMatch(/^AGENT_BOUND:/);
+  expect(
+    carnet.events
+      .read(SESSION)
+      .some((event) => event.agent === 'other' && event.type !== 'started'),
+  ).toBe(false);
+
+  const cited = await call('note_cite', {
+    id: note.id,
+    why: 'kept the old runtime',
+    agent: 'other',
+  });
+  expect(cited.isError).toBe(true);
+  expect(cited.text).toMatch(/^AGENT_BOUND:/);
+  expect(carnet.notes.show(note.id).citations).toEqual([]);
+
+  expect(
+    (await call('log_event', { type: 'committed', agent: 'banner', commit: 'def456' })).isError,
+  ).toBe(false);
+  expect(
+    carnet.events
+      .read(SESSION)
+      .some((event) => event.agent === 'banner' && event.type === 'committed'),
+  ).toBe(true);
+  expect(
+    (await call('note_cite', { id: note.id, why: 'kept the old runtime', agent: 'banner' }))
+      .isError,
+  ).toBe(false);
+  expect(carnet.notes.show(note.id).citations).toMatchObject([{ agent: 'banner' }]);
+
+  expect((await call('log_event', { type: 'tested' })).isError).toBe(false);
+  expect(carnet.events.read(SESSION).find((event) => event.type === 'tested')).toMatchObject({
+    agent: 'banner',
+  });
+  expect((await call('note_cite', { id: note.id, why: 'from this fork' })).isError).toBe(false);
+  expect(carnet.notes.show(note.id).citations.at(-1)).toMatchObject({
+    agent: 'banner',
+    why: 'from this fork',
+  });
+});
+
+test('without a bound agent, journal and cite keep the named agent', async () => {
+  const { carnet, root } = makeCarnet();
+  carnet.sessions.ensure(SESSION, root);
+  carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
+  const note = carnet.notes.add({ kind: 'learning', text: 'Carts expire after a day' }).note;
+  const call = await connect(carnet, { CLAUDE_CODE_SESSION_ID: SESSION }, root);
+  expect((await call('log_event', { type: 'promoted', agent: 'other' })).isError).toBe(false);
+  expect(
+    carnet.events
+      .read(SESSION)
+      .some((event) => event.agent === 'other' && event.type === 'promoted'),
+  ).toBe(true);
+  expect((await call('note_cite', { id: note.id, why: 'kept it', agent: 'other' })).isError).toBe(
+    false,
+  );
+  expect(carnet.notes.show(note.id).citations).toMatchObject([{ agent: 'other' }]);
+  expect((await call('log_event', { type: 'tested' })).isError).toBe(false);
+  expect(carnet.events.read(SESSION).find((event) => event.type === 'tested')?.agent).toBeNull();
+  expect((await call('note_cite', { id: note.id, why: 'from the main' })).isError).toBe(false);
+  expect(
+    carnet.notes.show(note.id).citations.find((citation) => citation.why === 'from the main'),
+  ).toMatchObject({ agent: null });
+});
+
 test('without RUCHER_AGENT_ID, an inherited RUCHER_SESSION_ID is ignored', async () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.ensure(SESSION, root);

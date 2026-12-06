@@ -87,7 +87,7 @@ test('Carnet holds every next step and contract, generated from docs/actions and
     spawn: ['option', 'route', 'workflow'],
     triage: ['triage', 'decide', 'route', 'after'],
     waves: ['option'],
-    workflow: ['alternatives', 'worktree', 'back', 'waiting', 'next'],
+    workflow: ['alternatives', 'worktree', 'ask', 'back', 'waiting', 'next'],
   });
   const triage = actions.find((action) => action.name === 'triage')?.parts ?? {};
   expect(triage.decide).toContain('**Pass 1, what:**');

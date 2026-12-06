@@ -1,11 +1,18 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeEach, expect, test } from 'vite-plus/test';
-import { type Carnet, loadKinds, loadWorkflows, rucherPaths } from '../src/index.ts';
+import {
+  type Carnet,
+  createWorkspace,
+  loadKinds,
+  loadWorkflows,
+  openCarnetStore,
+  rucherPaths,
+} from '../src/index.ts';
 import { createCarnetServer } from '../src/mcp/index.ts';
-import { makeCarnet, SESSION, testHome } from './helpers.ts';
+import { makeCarnet, SESSION, tempDirectory, testHome } from './helpers.ts';
 
 let carnet: Carnet;
 let root: string;
@@ -350,6 +357,134 @@ test('a step run is the launch level: a fork keeps the main backend, cold resolv
       })
     ).text,
   ).toContain('BACKEND_UNAVAILABLE');
+});
+
+test('closing the implementer lets the loop reviewer resume', async () => {
+  userWorkflow(
+    carnet.env,
+    'loop.md',
+    [
+      '---',
+      'name: loop',
+      'steps:',
+      '  - kind: implement',
+      '  - kind: review',
+      '    via: spawn',
+      '    loop: { back: resume source, rounds: 2 }',
+      '---',
+    ].join('\n'),
+  );
+  await call('agent_start', { name: 'cart', task: 't', kind: 'loop', worktree: '/wt/cart' });
+  await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
+  await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
+  await call('agent_done', {
+    name: 'cart-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'to_fix', text: 'no index' }],
+  });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'fix' }] });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'sent' }] });
+  const reviewer = () => carnet.agents.require(SESSION, 'cart-check');
+  expect(reviewer()).toMatchObject({ blockedOn: 'cart' });
+  expect(run(1).status).toBe('looping');
+
+  await call('agent_step', { name: 'cart', step: 'applied' });
+  expect(carnet.agents.require(SESSION, 'cart').status).toBe('test');
+  expect((await call('agent_report', { name: 'cart-check' })).text).toContain(
+    'Nothing to do here until then',
+  );
+
+  await call('agent_step', { name: 'cart', step: 'committed', commit: 'abc123' });
+  expect(carnet.agents.require(SESSION, 'cart').status).toBe('closed');
+  expect(reviewer()).toMatchObject({ status: 'review', blockedOn: 'cart' });
+  expect(run(1).status).toBe('looping');
+  const resumed = (await call('agent_report', { name: 'cart-check' })).text;
+  expect(resumed).toContain('Ask with `AskUserQuestion`');
+  expect(resumed).toContain(
+    "**Back to cart-check (Recommended):** the workflow's loop, round 1 of 2",
+  );
+  expect(resumed).toContain('**Close:**');
+  expect(resumed).toContain('**Later:**');
+  expect(resumed).not.toContain('Nothing to do here until then');
+
+  await call('agent_step', { name: 'cart-check', step: 'answered', next: 'running' });
+  expect(reviewer().status).toBe('running');
+  expect(reviewer().blockedOn).toBeNull();
+  expect(run(1).status).toBe('running');
+});
+
+test('a feature reviewer resumed after its implementer closed keeps the run step up front', async () => {
+  await call('agent_start', {
+    name: 'cart',
+    task: 't',
+    kind: 'feature',
+    from: 'implement',
+    worktree: '/wt/cart',
+  });
+  await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
+  await call('agent_start', { name: 'cart-check', task: 't', workflow_run: 1, mission: 'm' });
+  await call('agent_done', {
+    name: 'cart-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'to_fix', text: 'no index' }],
+  });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'fix' }] });
+  await call('review_decide', { name: 'cart-check', decisions: [{ n: 1, decision: 'sent' }] });
+  await call('agent_step', { name: 'cart', step: 'dropped' });
+  expect(carnet.agents.require(SESSION, 'cart').status).toBe('closed');
+
+  const resumed = (await call('agent_report', { name: 'cart-check' })).text;
+  const firstPage = resumed.slice(0, resumed.indexOf('**More options (e):**'));
+  expect(firstPage).toContain('**Back to cart-check (Recommended):**');
+  expect(firstPage).toContain('**Inject:**');
+  expect(firstPage).toContain('**Close:**');
+  expect(resumed).not.toContain('Alternatives, off the workflow');
+});
+
+test('a kind edit reloads workflow checks on one store', () => {
+  const env = {
+    RUCHER_HOME: tempDirectory('rucher-home-'),
+    CLAUDE_CONFIG_DIR: tempDirectory('claude-config-'),
+  };
+  createWorkspace('shop', { env });
+  const store = openCarnetStore({ env });
+  const shop = store.workspace('shop');
+  const definition = shop.requireWorkspace().definition;
+  const workflowFile = join(definition, 'workflows', 'gate.md');
+  const kindFile = join(definition, 'kinds', 'scout.md');
+  mkdirSync(join(definition, 'workflows'), { recursive: true });
+  mkdirSync(join(definition, 'kinds'), { recursive: true });
+  const workflow = (then: string) =>
+    ['---', 'name: gate', 'steps:', '  - kind: scout', `    then: ${then}`, '---', ''].join('\n');
+  const kind = (then: string) =>
+    ['---', 'extends: research', 'abbr: sc', 'then:', `  - ${then}`, '---', 'Look.', ''].join('\n');
+  const gate = () => shop.workflows();
+  const resolved = () => gate().resolved.has('gate');
+
+  writeFileSync(workflowFile, workflow('inject'));
+  expect(resolved()).toBe(false);
+  expect(
+    gate().problems.some((problem) => problem.message.includes('no valid kind named scout')),
+  ).toBe(true);
+
+  writeFileSync(kindFile, kind('inject'));
+  utimesSync(kindFile, new Date('2030-01-01'), new Date('2030-01-01'));
+  expect(resolved()).toBe(true);
+  expect(gate()).toBe(gate());
+
+  writeFileSync(kindFile, kind('promote plan'));
+  utimesSync(kindFile, new Date('2030-01-02'), new Date('2030-01-02'));
+  expect(resolved()).toBe(false);
+  expect(
+    gate()
+      .problems.map((problem) => problem.message)
+      .join('\n'),
+  ).toContain("then inject is not in scout's then");
+
+  writeFileSync(workflowFile, workflow('promote plan'));
+  utimesSync(workflowFile, new Date('2030-01-03'), new Date('2030-01-03'));
+  expect(resolved()).toBe(true);
+  store.close();
 });
 
 test('an invalid workflow is recorded and never stops a kind from starting', async () => {
