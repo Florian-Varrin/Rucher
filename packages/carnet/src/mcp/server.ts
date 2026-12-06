@@ -1,8 +1,10 @@
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
+import type { Agent } from '../agents.ts';
 import type { Carnet } from '../carnet.ts';
 import { openCarnet, type OpenCarnetOptions } from '../carnet.ts';
 import { CarnetError } from '../errors.ts';
+import { sanitizeNote } from '../status/note.ts';
 import * as z from 'zod/v4';
 import { INSTRUCTIONS } from './instructions.ts';
 import {
@@ -10,7 +12,7 @@ import {
   type SessionResolver,
   type SessionResolverOptions,
 } from './session.ts';
-import { TOOLS } from './tools.ts';
+import { type ToolDefinition, TOOLS } from './tools.ts';
 
 export const SERVER_NAME = 'carnet';
 export const SERVER_VERSION = '0.0.0';
@@ -68,6 +70,17 @@ function sessionOutdated(name: string): CarnetError {
   );
 }
 
+// A server-launched agent acts only as itself: its name argument must be its own.
+function checkBound(tool: ToolDefinition, args: Record<string, unknown>, bound?: Agent): void {
+  if (!bound) return;
+  if (tool.caller === 'main') {
+    throw new CarnetError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
+  }
+  if (typeof args.name === 'string' && sanitizeNote(args.name) !== bound.name) {
+    throw new CarnetError('AGENT_BOUND', `${bound.name} can only act as itself, not ${args.name}`);
+  }
+}
+
 function errorResult(error: CarnetError): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: `${error.code}: ${error.message}` }] };
 }
@@ -97,10 +110,12 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             throw sessionOutdated(tool.name);
           }
           const { carnet, resolver } = open();
+          checkBound(tool, args, resolver.boundAgent());
+          const write = tool.access === 'write';
           const sessionId =
             takesSession(tool.schema) && args.session !== undefined
-              ? resolver.resolve(args.session as string)
-              : resolver.resolve();
+              ? resolver.resolve(args.session as string, { write })
+              : resolver.resolve(undefined, { write });
           // Resolved only on demand: a read of another session must not fail or touch this one.
           const currentId = () => {
             try {
@@ -110,7 +125,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             }
           };
           const out = tool.run(carnet, sessionId, args, currentId);
-          options.afterTool?.(carnet, sessionId);
+          if (write) options.afterTool?.(carnet, sessionId);
           return { content: [{ type: 'text', text: out.text }] };
         } catch (error) {
           if (error instanceof CarnetError) return errorResult(error);

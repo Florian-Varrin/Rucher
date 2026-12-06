@@ -26,6 +26,7 @@ import {
   requireAgent,
   resolveAttachments,
   addAttachments,
+  sweepOverdue,
 } from './agents.ts';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from './kind-registry.ts';
@@ -316,6 +317,7 @@ export class Carnet {
         : { ...agent, sandboxRemoved: false };
     },
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
+    sweepOverdue: (session?: string) => sweepOverdue(this.ctx, session),
     reorderQueue: (session: string, names: string[]) => reorderQueue(this.ctx, session, names),
     byHostAgentId: (session: string, hostAgentId: string) =>
       byHostAgentId(this.ctx, session, hostAgentId),

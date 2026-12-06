@@ -123,13 +123,18 @@ test("main's agent_update publishes the pending outcome first", () => {
   expect(finishedEvents(carnet)).toHaveLength(1);
 });
 
-test('a pending outcome is published on read after the fallback delay', () => {
+test('a pending outcome stays pending through reads and is published by a sweep after the fallback delay', () => {
   const { carnet, clock } = pairedAgent();
   clock.advance(119_000);
-  expect(carnet.agents.get(SESSION, 'fork')?.status).toBe('running');
+  expect(carnet.agents.sweepOverdue(SESSION)).toEqual([]);
   clock.advance(2_000);
+  expect(carnet.agents.list(SESSION).map((agent) => agent.status)).toEqual(['running']);
+  expect(finishedEvents(carnet)).toHaveLength(0);
+  const id = carnet.agents.require(SESSION, 'fork').id;
+  expect(carnet.agents.sweepOverdue()).toEqual([{ id, session: SESSION }]);
   expect(carnet.agents.list(SESSION).map((agent) => agent.status)).toEqual(['answer']);
   expect(finishedEvents(carnet)).toHaveLength(1);
+  expect(carnet.agents.sweepOverdue(SESSION)).toEqual([]);
 });
 
 test('the status view shows a reporting fork as running with its note', () => {
@@ -240,6 +245,7 @@ test('a closed agent with a pending outcome is never reopened on read', () => {
 test('a stop after the fallback published the agent adds its usage to the finished event', () => {
   const { carnet, clock } = pairedAgent();
   clock.advance(180_000);
+  carnet.agents.sweepOverdue(SESSION);
   expect(carnet.agents.get(SESSION, 'fork')?.status).toBe('answer');
   const usage = {
     turns: 1,

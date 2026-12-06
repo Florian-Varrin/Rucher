@@ -171,7 +171,8 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
 // model never sorts the queue itself.
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {
-    return carnet.status.view(carnet.sessions.require(session)).waiting[0]?.name;
+    const row = carnet.sessions.get(session);
+    return row && carnet.status.view(row).waiting[0]?.name;
   }
   if (carnet.agents.get(session, prefix)) return prefix;
   const matches = carnet.agents

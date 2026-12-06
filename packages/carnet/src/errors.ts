@@ -30,6 +30,7 @@ export type CarnetErrorCode =
   | 'INVALID_NAME'
   | 'AGENT_NOT_FOUND'
   | 'AGENT_AMBIGUOUS'
+  | 'AGENT_BOUND'
   | 'INVALID_TARGET'
   | 'INVALID_BLOCKER'
   | 'INVALID_KIND'

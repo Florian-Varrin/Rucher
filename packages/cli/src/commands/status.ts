@@ -18,6 +18,7 @@ import {
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { pluginLagNotice } from '../plugin.ts';
+import { refreshStatusLine } from '../status-line.ts';
 import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
 import { INITIAL_WATCH_STATE, type Key, pressKey, type WatchState } from './watch-keys.ts';
@@ -335,8 +336,19 @@ export function statusWatch(carnet: Carnet, io: Io, options: WatchOptions): Prom
       // A full-height frame ends on its last row: a trailing newline would scroll the top line away.
       io.stdout(`${CLEAR}${text}${io.rows === undefined ? '\n' : ''}`);
     };
+    const sweep = () => {
+      try {
+        const published = carnet.agents.sweepOverdue();
+        for (const session of new Set(published.map((agent) => agent.session))) {
+          refreshStatusLine(carnet, session, io.env);
+        }
+      } catch {
+        return;
+      }
+    };
     // Typing a reason pauses the refresh so the prompt line stays put.
     const timer = setInterval(() => {
+      sweep();
       if (state.reason === null) repaint();
     }, options.intervalMilliseconds);
     const offResize = options.onResize?.(repaint);

@@ -48,8 +48,15 @@ export interface ToolOutput {
   text: string;
 }
 
+export type ToolAccess = 'read' | 'write';
+export type ToolCaller = 'main' | 'agent' | 'any';
+
 export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   name: string;
+  // A read never writes: no session row, no touch, no status line refresh.
+  access: ToolAccess;
+  // Who may call it when the process is bound to an agent; main tools are refused there.
+  caller: ToolCaller;
   description: string;
   schema: Schema;
   run: (
@@ -107,6 +114,8 @@ function coldAboveSetting(carnet: Carnet): unknown {
 
 const agentStart = defineTool({
   name: 'agent_start',
+  access: 'write',
+  caller: 'main',
   description:
     'Main only. Register an agent before launching it in a later message; returns its report destination and the exact launch.',
   schema: z.object({
@@ -211,6 +220,8 @@ const agentStart = defineTool({
 
 const agentUpdate = defineTool({
   name: 'agent_update',
+  access: 'write',
+  caller: 'any',
   description:
     "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on when an agent waits on another.",
   schema: z.object({
@@ -287,6 +298,8 @@ function doneOutcome(name: string, status: AgentStatus): string {
 
 const agentDone = defineTool({
   name: 'agent_done',
+  access: 'write',
+  caller: 'agent',
   description:
     'Forks: LAST tool action, then reply one line without results. Copies the report; questions (and review findings) go here only, never in the report.',
   schema: z.object({
@@ -321,6 +334,8 @@ const agentDone = defineTool({
 
 const agentDrop = defineTool({
   name: 'agent_drop',
+  access: 'write',
+  caller: 'main',
   description: 'Main only. Close an agent whose work is committed or abandoned.',
   schema: z.object({
     name: agentName,
@@ -334,6 +349,8 @@ const agentDrop = defineTool({
 
 const agentList = defineTool({
   name: 'agent_list',
+  access: 'read',
+  caller: 'any',
   description: 'Open agents: kind, status, next action, note, report.',
   schema: z.object({
     kind: z.string().min(1).optional().describe('Only agents of this kind'),
@@ -359,6 +376,8 @@ const agentList = defineTool({
 
 const agentQuestions = defineTool({
   name: 'agent_questions',
+  access: 'read',
+  caller: 'main',
   description: "Main only. An agent's open questions with recommendations and alternatives.",
   schema: z.object({ name: agentName, session }),
   run: (carnet, sessionId, args) => ({
@@ -368,6 +387,8 @@ const agentQuestions = defineTool({
 
 const agentAnswer = defineTool({
   name: 'agent_answer',
+  access: 'write',
+  caller: 'main',
   description: "Main only. Record the human's answers; the last one moves the agent on.",
   schema: z.object({
     name: agentName,
@@ -380,6 +401,8 @@ const agentAnswer = defineTool({
 
 const agentInject = defineTool({
   name: 'agent_inject',
+  access: 'write',
+  caller: 'main',
   description:
     "Main only, when asked. A report section for your context ('For the main', a plan's outline); never closes it.",
   schema: z.object({
@@ -400,6 +423,8 @@ const agentInject = defineTool({
 
 const agentReport = defineTool({
   name: 'agent_report',
+  access: 'read',
+  caller: 'main',
   description:
     "Main only, on /rucher:next: summary of an agent's report (named, else first waiting), then the steps of its next action. Show the summary as is, follow the steps.",
   schema: z.object({
@@ -414,6 +439,8 @@ const agentReport = defineTool({
 
 const agentPromote = defineTool({
   name: 'agent_promote',
+  access: 'write',
+  caller: 'main',
   description:
     'Main only, when asked. Continue an agent as a kind its then promotes to (pass the worktree for implement): send the fork the message line it returns, or relaunch it cold.',
   schema: z.object({
@@ -442,6 +469,8 @@ const agentPromote = defineTool({
 
 const reviewFindings = defineTool({
   name: 'review_findings',
+  access: 'read',
+  caller: 'main',
   description:
     "Main only. A review's open findings with recommended routes (the reviewer's when given): to decide (deferred ones last), then to route; the last line names the next pass.",
   schema: z.object({
@@ -456,6 +485,8 @@ const reviewFindings = defineTool({
 
 const reviewDecide = defineTool({
   name: 'review_decide',
+  access: 'write',
+  caller: 'main',
   description:
     'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
   schema: z.object({
@@ -487,6 +518,8 @@ const reviewDecide = defineTool({
 
 const agentBrief = defineTool({
   name: 'agent_brief',
+  access: 'write',
+  caller: 'agent',
   description:
     "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
   schema: z.object({ name: agentName }),
@@ -495,6 +528,8 @@ const agentBrief = defineTool({
 
 const refList = defineTool({
   name: 'ref_list',
+  access: 'read',
+  caller: 'any',
   description:
     'Reference documents of the session, or also of one agent: title, path, size. Read them by path.',
   schema: z.object({
@@ -513,6 +548,8 @@ const refList = defineTool({
 function removedTool(name: string) {
   return defineTool({
     name,
+    access: 'read',
+    caller: 'any',
     description: 'Removed.',
     schema: z.looseObject({}),
     run: () => {
@@ -529,6 +566,8 @@ const reviewBrief = removedTool('review_brief');
 
 const queueReorder = defineTool({
   name: 'queue_reorder',
+  access: 'write',
+  caller: 'main',
   description:
     'Main only, when asked. Pin agents first in Waiting on you, each until its status changes.',
   schema: z.object({
@@ -546,6 +585,8 @@ const queueReorder = defineTool({
 
 const tableSet = defineTool({
   name: 'table_set',
+  access: 'write',
+  caller: 'main',
   description:
     'Main only. Set the Main line: what you handle, and the next human action once the turn ends.',
   schema: z.object({
@@ -560,6 +601,8 @@ const tableSet = defineTool({
 
 const agentStep = defineTool({
   name: 'agent_step',
+  access: 'write',
+  caller: 'main',
   description:
     "Main only. One call per step of a fork's work. answered → apply or review, applying (implement), applied → test, tested, committed (commit required) → closed, dropped (note = reason) → closed.",
   schema: z.object({
@@ -574,6 +617,8 @@ const agentStep = defineTool({
 
 const tableClear = defineTool({
   name: 'table_clear',
+  access: 'write',
+  caller: 'main',
   description: 'Main only. Empty the Main line.',
   schema: z.object({}),
   run: (carnet, sessionId) => {
@@ -584,6 +629,8 @@ const tableClear = defineTool({
 
 const logEvent = defineTool({
   name: 'log_event',
+  access: 'write',
+  caller: 'any',
   description: 'Journal event outside the agent tools, which log their own.',
   schema: z.object({
     type: z.enum(EVENT_TYPES),
@@ -609,6 +656,8 @@ const sessionName = z.string().trim().min(1).describe('Short session name, used 
 
 const sessionNew = defineTool({
   name: 'session_new',
+  access: 'write',
+  caller: 'main',
   description:
     'When the human names the session: makes it active and resumable with rucher resume <name>.',
   schema: z.object({
@@ -630,6 +679,8 @@ const sessionNew = defineTool({
 
 const sessionList = defineTool({
   name: 'session_list',
+  access: 'read',
+  caller: 'any',
   description: "The workspace's sessions, latest first; temp and archived on request.",
   schema: z.object({
     include_temp: z.boolean().optional(),
@@ -650,6 +701,8 @@ const sessionList = defineTool({
 
 const sessionDrop = defineTool({
   name: 'session_drop',
+  access: 'write',
+  caller: 'main',
   description: 'Main only, when asked. Archive a session and close its open agents.',
   schema: z.object({
     name: z.string().trim().min(1).describe('Session name, id or id prefix'),
@@ -662,6 +715,8 @@ const sessionDrop = defineTool({
 
 const sessionResumeInfo = defineTool({
   name: 'session_resume_info',
+  access: 'read',
+  caller: 'main',
   description:
     'Full state of a session (this one by default): status view, last events, resume command.',
   schema: z.object({
@@ -678,6 +733,8 @@ const sessionResumeInfo = defineTool({
 
 const logRead = defineTool({
   name: 'log_read',
+  access: 'read',
+  caller: 'any',
   description: 'Last journal events, oldest first.',
   schema: z.object({
     limit: z.number().int().min(1).max(200).optional().describe('Number of events, default 20'),
@@ -700,6 +757,8 @@ export function noteLine(note: Note): string {
 
 const noteAdd = defineTool({
   name: 'note_add',
+  access: 'write',
+  caller: 'main',
   description:
     "Main only, end of a step: what no repo's instructions hold. Similar notes in the result: drop or replace rather than pile up.",
   schema: z.object({
@@ -728,6 +787,8 @@ const noteAdd = defineTool({
 
 const noteList = defineTool({
   name: 'note_list',
+  access: 'read',
+  caller: 'any',
   description: "Active notes, dead ends first. Check before an approach; repo for a repo's notes.",
   schema: z.object({
     kind: z.enum(NOTE_KINDS).optional(),
@@ -754,6 +815,8 @@ const noteList = defineTool({
 
 const noteDrop = defineTool({
   name: 'note_drop',
+  access: 'write',
+  caller: 'main',
   description: 'Main only. Close a wrong or outdated note.',
   schema: z.object({
     id: noteId,
@@ -773,6 +836,8 @@ const noteDrop = defineTool({
 
 const noteCite = defineTool({
   name: 'note_cite',
+  access: 'write',
+  caller: 'any',
   description:
     'Cite a note that changed what you did, never for a plain read; citations rank notes.',
   schema: z.object({

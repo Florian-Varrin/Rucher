@@ -31,7 +31,9 @@ import { refreshStatusLine } from '../status-line.ts';
 // These payloads follow Claude Code's hook format, the only host with hooks today.
 const host: HookHost = claudeCodeHooks;
 
+// A server-launched agent's hooks would act on the launcher's session: the server tracks it.
 function runHook(io: Io, run: () => void): number {
+  if (io.env.RUCHER_AGENT_ID) return 0;
   try {
     run();
   } catch (error) {
@@ -45,7 +47,7 @@ function withCarnet(
   payload: { cwd?: string | undefined; session_id?: string | undefined },
   io: Io,
   use: (carnet: ReturnType<typeof openCarnet>, resolution: WorkspaceResolution) => void,
-  { guard = false }: { guard?: boolean } = {},
+  { guard = false, sweep = false }: { guard?: boolean; sweep?: boolean } = {},
 ): void {
   const { carnet, resolution } = openResolvedCarnet({
     cwd: payload.cwd ?? io.cwd,
@@ -61,6 +63,7 @@ function withCarnet(
     const named = resolution.origin === 'option' || resolution.origin === 'env';
     if (!carnet.workspace && !known && !(guard && named)) return;
     use(carnet, resolution);
+    if (sweep && payload.session_id) carnet.agents.sweepOverdue(payload.session_id);
     if (payload.session_id) refreshStatusLine(carnet, payload.session_id, io.env);
   } finally {
     carnet.close();
@@ -138,26 +141,36 @@ export function subagentStart(stdinText: string, io: Io): number {
 export function subagentStop(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSubagentPayload(stdinText);
-    withCarnet(payload, io, (carnet) => {
-      const transcript = payload.agent_transcript_path;
-      carnet.agents.stopSubagent(
-        payload.session_id,
-        payload.agent_id,
-        host.subagentNames(payload),
-        transcript ? claudeTranscriptUsage(transcript) : undefined,
-      );
-    });
+    withCarnet(
+      payload,
+      io,
+      (carnet) => {
+        const transcript = payload.agent_transcript_path;
+        carnet.agents.stopSubagent(
+          payload.session_id,
+          payload.agent_id,
+          host.subagentNames(payload),
+          transcript ? claudeTranscriptUsage(transcript) : undefined,
+        );
+      },
+      { sweep: true },
+    );
   });
 }
 
 export function userPromptSubmit(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parsePromptPayload(stdinText);
-    withCarnet(payload, io, (carnet) => {
-      const plugin = installedPlugin(io.env);
-      syncPluginVersion(carnet, payload.session_id, plugin.version);
-      handleUserPromptSubmit(carnet, host, payload, { trackTurn: plugin.endsTurns });
-    });
+    withCarnet(
+      payload,
+      io,
+      (carnet) => {
+        const plugin = installedPlugin(io.env);
+        syncPluginVersion(carnet, payload.session_id, plugin.version);
+        handleUserPromptSubmit(carnet, host, payload, { trackTurn: plugin.endsTurns });
+      },
+      { sweep: true },
+    );
   });
 }
 
@@ -191,10 +204,15 @@ function indexForSearch(
 export function sessionEnd(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseSessionEndPayload(stdinText);
-    withCarnet(payload, io, (carnet) => {
-      handleSessionEnd(carnet, payload);
-      indexForSearch(carnet, payload, io);
-    });
+    withCarnet(
+      payload,
+      io,
+      (carnet) => {
+        handleSessionEnd(carnet, payload);
+        indexForSearch(carnet, payload, io);
+      },
+      { sweep: true },
+    );
   });
 }
 
@@ -253,9 +271,14 @@ export function preToolUse(stdinText: string, io: Io): number {
 export function stopHook(stdinText: string, io: Io): number {
   return runHook(io, () => {
     const payload = host.parseStopPayload(stdinText);
-    withCarnet(payload, io, (carnet) => {
-      handleStop(carnet, payload);
-      indexForSearch(carnet, payload, io);
-    });
+    withCarnet(
+      payload,
+      io,
+      (carnet) => {
+        handleStop(carnet, payload);
+        indexForSearch(carnet, payload, io);
+      },
+      { sweep: true },
+    );
   });
 }

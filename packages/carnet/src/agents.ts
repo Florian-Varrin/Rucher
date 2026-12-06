@@ -326,14 +326,19 @@ export function publishPending(ctx: Ctx, id: number, payload?: Record<string, un
 }
 
 // Covers a paired fork whose SubagentStop never arrives (crash, hook timeout).
-function publishOverdue(ctx: Ctx, session: string): void {
+export function sweepOverdue(ctx: Ctx, session?: string): Pick<Agent, 'id' | 'session'>[] {
   const before = new Date(ctx.now().getTime() - PUBLISH_FALLBACK_MILLISECONDS).toISOString();
+  const scope =
+    session === undefined
+      ? 'session IN (SELECT id FROM sessions WHERE workspace IS ?)'
+      : 'session = ?';
   const rows = ctx.db
     .prepare(
-      "SELECT id FROM agents WHERE session = ? AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'",
+      `SELECT id, session FROM agents WHERE ${scope} AND pending_status IS NOT NULL AND done_at <= ? AND status != 'closed'`,
     )
-    .all(session, before) as unknown as Pick<AgentRow, 'id'>[];
+    .all(session ?? ctx.workspace, before) as unknown as Pick<AgentRow, 'id' | 'session'>[];
   for (const row of rows) publishPending(ctx, Number(row.id));
+  return rows.map((row) => ({ id: Number(row.id), session: row.session }));
 }
 
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
@@ -341,7 +346,6 @@ export const AGENT_BY_NAME_SQL = `SELECT * FROM agents WHERE session = ? AND nam
   ORDER BY status = 'closed', id DESC LIMIT 1`;
 
 export function getAgent(ctx: Ctx, session: string, name: string): Agent | undefined {
-  publishOverdue(ctx, session);
   const row = ctx.db.prepare(AGENT_BY_NAME_SQL).get(session, name) as AgentRow | undefined;
   return row && toAgent(row);
 }
@@ -808,7 +812,6 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
 }
 
 export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions = {}): Agent[] {
-  publishOverdue(ctx, session);
   const where = options.includeClosed ? '' : "AND status != 'closed'";
   const rows = ctx.db
     .prepare(`SELECT * FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`)

@@ -26,6 +26,10 @@ Choices that hold today, with their reason. A decision that changes is edited he
 
 ## Agents
 
+- **Overdue agents are published by sweeps, never by reads**: `sweepOverdue` (an agent done for 120 s whose `SubagentStop` never came) runs at the `Stop`, `SubagentStop`, `UserPromptSubmit` and `SessionEnd` hooks and on each `rucher status --watch` tick, which then rewrites the status line of the sessions it moved. Stop and SessionEnd alone would leave a fork running while the main is idle.
+- **Only `RUCHER_AGENT_ID` marks an injected MCP identity**: in host mode `RUCHER_SESSION_ID` is the launcher's session (a fork's parent, a stale id after a resume), so the MCP reads it only beside `RUCHER_AGENT_ID`, and then binds every call to that agent (`caller` on each tool; `AGENT_BOUND` otherwise). Hooks of such a process exit at once: the server tracks it.
+- **`agent_brief` is a write**: its first call is the "brief received" action that logs `briefed`.
+
 - **A kind never extends `free`** (or any kind whose deliverable is `{ declared: all }`; `rucher kinds check` refuses it). Free is the general case of the engine, not a base: it has nothing to inherit, its defaults are the most permissive and unsafe to inherit, and a kind extending it would have no built-in root whose cold agent runs it.
 - **An invalid kind replacing a name gives way to the valid definition below it**, with the problem reported, so a broken override never removes a built-in. Profiles keep dropping the name.
 - **`agents.kind_def` is never null**: migration 20 gave older agents the built-in definition of their kind as frozen in that migration, never the generated one, and code reads the snapshot with no fallback to the registry.
