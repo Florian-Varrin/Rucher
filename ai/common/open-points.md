@@ -7,3 +7,7 @@ Not settled or not built yet. A resolved point is deleted; its reason moves to `
 - **The MCP session resolver reads `RUCHER_SESSION_ID` only beside `RUCHER_AGENT_ID`**: without a bound agent, a server started outside Claude Code's hook flow and without the host's session variable answers `NO_SESSION`.
 - **Waves and structured plans are not built**: plan's `then` names `waves`, which only a host that schedules agents runs, so it never shows in Claude Code.
 - **The fork guard does not catch every shell write** by design (`decisions.md`); the contract covers the rest.
+- **Later always keeps an agent in Waiting on you**, at its usual rank. A Later chosen because the agent depends on another agent's work (a CI change that needs a package another agent has not committed yet) should move it to Waiting on agents, through `blocked_on`, and bring it back by itself. Undecided:
+  - Later takes an optional `blocked_on: <agent>`, offered by the main as "Later, after `<agent>`" only when the report names the dependency.
+  - The release point: `blocked_on` is released when its target finishes today, while this case needs the target applied or committed, so it needs an `until` or a fixed rule for Later.
+  - A plain Later, with no dependency, stays in Waiting on you but ranks last, like a review whose findings are all deferred, and its line says `later`.
