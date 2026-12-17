@@ -1,6 +1,6 @@
 import { loadKinds, loadWorkflows } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -59,18 +59,30 @@ test('the built-in workflows load and hold', () => {
     null,
   );
   expect(workflows.problems).toEqual([]);
-  expect([...workflows.resolved.keys()].sort()).toEqual([
-    'bugfix',
-    'feature',
-    'plan-implement',
-    'spike',
-  ]);
+  expect([...workflows.resolved.keys()].sort()).toEqual(['bugfix', 'feature', 'plan-implement']);
   expect(workflows.resolved.get('feature')?.value.steps?.map((step) => step.kind)).toEqual([
     'research',
     'plan',
     'implement',
     'review',
   ]);
+});
+
+test('spike is no longer built in: a user one still runs, and its run reads from its snapshot', async () => {
+  expect((await call('agent_start', { name: 'probe', task: 't', kind: 'spike' })).isError).toBe(
+    true,
+  );
+  const file = join(rucherPaths(carnet.env).config, 'workflows', 'spike.md');
+  userWorkflow(carnet.env, 'spike.md', '---\nname: spike\nsteps:\n  - kind: research\n---\n');
+  expect((await call('agent_start', { name: 'probe', task: 't', kind: 'spike' })).text).toContain(
+    'Workflow spike (run 1): step 1/1 research',
+  );
+  rmSync(file);
+  await call('agent_done', {
+    name: 'probe',
+    report_path: report('probe', '## For the main\n\nok'),
+  });
+  expect((await call('agent_report', { name: 'probe' })).text).toContain('Workflow spike (run 1)');
 });
 
 test('workflow checks refuse what a run could not follow, and extends finds cycles', () => {

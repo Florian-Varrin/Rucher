@@ -7,7 +7,6 @@ A workflow chains agent kinds and says what happens between two steps: it narrow
 | `feature`        | research → plan → implement → review |
 | `bugfix`         | plan → implement → review            |
 | `plan-implement` | plan → implement                     |
-| `spike`          | research                             |
 
 ## Starting one
 
