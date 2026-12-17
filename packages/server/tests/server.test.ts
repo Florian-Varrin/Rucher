@@ -230,6 +230,9 @@ test('an interrupt settles a pending permission for every client', async () => {
   const { server } = await boot();
   const client = await connect(server);
   await client.request('session.create', { workspace: 'shop', name: 'stop', kind: 'active' });
+  expect((await client.request('server.status', {})).sessions).toEqual([
+    { id: expect.any(String), name: 'stop' },
+  ]);
   const asked = next(client, 'permission.requested');
   await client.request('chat.send', { session: 'stop', target: { to: 'main' }, text: 'ask go' });
   const request = await asked;

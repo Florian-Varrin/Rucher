@@ -48,6 +48,19 @@ test('config show --sources tells which level and source set each key and each r
   });
 });
 
+test('config show prints a model-only run key with the harness from the level below', () => {
+  const { env, writeWorkspace } = setup();
+  writeWorkspace({ run: { review: { model: 'haiku' } } });
+  const io = makeIo({ env });
+  expect(configShow(io, { workspace: 'shop', sources: true })).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain(
+    'run.kinds.review = haiku (harness from the level below)  workspace · key',
+  );
+  expect(output).not.toContain('undefined');
+  expect(output).toMatch(/review\s+claude-code\/haiku\s+run\.kinds\.review · workspace · key/);
+});
+
 test('config show flags a pair the claude-code interface cannot run', () => {
   const { env, writeWorkspace } = setup();
   writeWorkspace({ run: { review: 'grok-build/grok-4.7' } });

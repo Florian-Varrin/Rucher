@@ -49,7 +49,7 @@ export const ServerStatusResultSchema = z.object({
   clients: count,
   runners: count,
   // The sessions the server holds.
-  sessions: z.array(z.string()),
+  sessions: z.array(z.object({ id: z.string().min(1), name: z.string().nullable() })),
   logPath: z.string().min(1),
   // Never the tokens: each agent gets its own.
   mcp: z.object({ url: z.string().min(1) }).nullable(),

@@ -99,7 +99,7 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       ...(status.mcp ? [`mcp: ${status.mcp.url}`] : []),
       `log: ${status.logPath}`,
       `clients: ${status.clients}, sessions: ${status.runners}`,
-      ...status.sessions.map((session) => `  ${session}`),
+      ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',
   );
   return 0;

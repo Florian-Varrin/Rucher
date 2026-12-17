@@ -107,6 +107,10 @@ test('chat creates a server session, talks to its main, answers a permission', a
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
 
   io.output.length = 0;
+  expect(await serverStatus(io, false)).toBe(0);
+  expect(io.output.join('')).toContain('sessions: 1\n  cache\n');
+
+  io.output.length = 0;
   expect(await serverStop(io, false)).toBe(1);
   expect(io.errors.join('')).toContain('1 session(s) still open');
 
