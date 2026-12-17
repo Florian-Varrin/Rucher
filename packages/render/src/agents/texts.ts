@@ -82,9 +82,9 @@ export function createText(input: CreateTextInput): string {
       : '';
   const extra = `${workflowLine}${deliverLine(agent)}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
-    return `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`;
+    return `${EMOJI.running} ${agent.name} started outside any workspace\nagent_done keeps the report where the agent writes it${extra}`;
   }
-  return `${EMOJI.running} ${agent.name} started in workspace ${input.workspace}\nReport destination: ${input.reportPath}${extra}`;
+  return `${EMOJI.running} ${agent.name} started in workspace ${input.workspace}\nagent_done copies the report to ${input.reportPath}${extra}`;
 }
 
 // Given instead of a contract when the pairing is only a guess between sibling launches.

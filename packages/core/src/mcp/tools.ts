@@ -95,7 +95,7 @@ const agentStart = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only. Register an agent before launching it in a later message; returns its report destination and the exact launch.',
+    'Main only. Register an agent before launching it in a later message; returns the exact launch.',
   schema: z.object({
     name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
     task: z.string().min(1).describe('One-line task given to the fork'),

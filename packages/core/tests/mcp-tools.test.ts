@@ -55,7 +55,7 @@ test('main and fork lifecycle through the protocol', async () => {
   const id = carnet.agents.require(SESSION, 'banner').id;
   const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
-    `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
+    `⏳ banner started in workspace ${carnet.workspace?.name}\nagent_done copies the report to ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
   );
   expect(started.structured).toBeUndefined();
   expect(existsSync(dirname(destination))).toBe(true);
@@ -252,7 +252,9 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   expect(
     await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
   ).not.toMatch(/^Model:/);
-  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain('Report destination');
+  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain(
+    'agent_done copies the report to',
+  );
   const path = globalConfigPath(rucherPaths(carnet.env).config);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify({ run: { review: 'claude-code/opus' } }));
