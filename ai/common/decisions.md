@@ -78,7 +78,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **MCP tool results are text only**: Claude Code shows the model `structuredContent` instead of text when both are present.
 - **Carnet holds data only, core decides, harness packages translate.** Carnet is the published, reusable store: no file, process or machine access, so a server or another client can embed it; files it needs to know of come through a port on `Ctx` (`documents`). Core composes registries, files and transactions; a harness package turns one harness's payloads, launch and files into core's contract, and the entry points register it.
 - **No manual detach; liveness is a PID plus its start time; reads never detach.** The launcher attaches its child and detaches it on exit; a crash is found at the next attach, since a dead or recycled pid no longer matches its start stamp. A read only reports a dead holder as detached, so status views stay writeless.
-- **Package dependency rules are a lint rule** (`import-js/no-restricted-paths` in `vite.config.ts`), not dependency-cruiser: one check, `vp check`, already run everywhere.
+- **Package dependency rules are a lint rule** (`import-js/no-restricted-paths` and per-package `no-restricted-imports` in `vite.config.ts`), not dependency-cruiser: one check, `vp check`, already run everywhere. Core's files that still use `node:fs` or `node:os` are listed in `CORE_OS_DEBT` until they go through system; a new one fails the lint.
 
 ## Server
 

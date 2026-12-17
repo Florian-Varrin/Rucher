@@ -8,29 +8,10 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   carnet: ['protocol'],
   render: ['protocol', 'config', 'carnet'],
   core: ['protocol', 'config', 'carnet', 'system', 'render'],
-  'harness-claude-code': ['protocol', 'config', 'carnet', 'system', 'render', 'core'],
-  mcp: ['protocol', 'config', 'carnet', 'system', 'render', 'core'],
-  server: [
-    'protocol',
-    'config',
-    'carnet',
-    'system',
-    'render',
-    'core',
-    'harness-claude-code',
-    'mcp',
-  ],
-  cli: [
-    'protocol',
-    'config',
-    'carnet',
-    'system',
-    'render',
-    'core',
-    'harness-claude-code',
-    'mcp',
-    'server',
-  ],
+  'harness-claude-code': ['protocol', 'carnet', 'system', 'core'],
+  mcp: ['protocol', 'carnet', 'render', 'core'],
+  server: ['protocol', 'config', 'system', 'core', 'harness-claude-code', 'mcp'],
+  cli: ['protocol', 'config', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
 };
 
 const PACKAGES = Object.keys(ALLOWED_IMPORTS);
@@ -43,6 +24,103 @@ const zones = PACKAGES.map((name) => ({
   ),
   message: `@rucher/${name} may only import ${ALLOWED_IMPORTS[name]!.map((other) => `@rucher/${other}`).join(', ') || 'no other package'}.`,
 }));
+
+type Restriction = { message: string; regex?: string; group?: string[] };
+type RestrictedNames = { name: string; importNames: string[]; message: string };
+
+const OS_ACCESS: Restriction = {
+  regex: '^(node:)?(fs|child_process|os)(/.*)?$',
+  message: 'Files, processes and the machine are reached through @rucher/system.',
+};
+
+const tool = (scope: string, owner: string): Restriction => ({
+  group: [`${scope}/*`],
+  message: `Only @rucher/${owner} knows ${scope}.`,
+});
+
+// A tool's SDK stays in the one package that translates it.
+const TOOLS: Record<string, Restriction[]> = Object.fromEntries(
+  PACKAGES.map((name) => [
+    name,
+    [
+      ...(name.startsWith('harness-') ? [] : [tool('@anthropic-ai', 'harness-claude-code')]),
+      ...(name === 'mcp' ? [] : [tool('@modelcontextprotocol', 'mcp')]),
+    ],
+  ]),
+);
+
+// Config only reads its definition files.
+const CONFIG_WRITES: RestrictedNames[] = [
+  {
+    name: 'node:fs',
+    importNames: [
+      'appendFileSync',
+      'copyFileSync',
+      'cpSync',
+      'default',
+      'mkdirSync',
+      'renameSync',
+      'rmSync',
+      'unlinkSync',
+      'writeFileSync',
+    ],
+    message: '@rucher/config only reads its definition files.',
+  },
+];
+
+const OWN_IMPORTS: Record<string, { paths?: RestrictedNames[]; patterns: Restriction[] }> = {
+  carnet: { patterns: [OS_ACCESS] },
+  core: { patterns: [OS_ACCESS] },
+  config: {
+    paths: CONFIG_WRITES,
+    patterns: [{ ...OS_ACCESS, regex: '^(node:)?(fs/promises|child_process|os)(/.*)?$' }],
+  },
+};
+
+// Core files that still reach the OS directly: move them behind @rucher/system, then drop them here.
+const CORE_OS_DEBT = [
+  'actions/agents.ts',
+  'actions/launch.ts',
+  'brief.ts',
+  'carnet.ts',
+  'context-files.ts',
+  'documents.ts',
+  'guard.ts',
+  'launch-plan.ts',
+  'prompt/prompt.ts',
+  'render.ts',
+  'report.ts',
+  'run-directory-files.ts',
+  'sandbox.ts',
+  'search.ts',
+  'shell.ts',
+  'status/line.ts',
+  'workspace/backup.ts',
+  'workspace/git-trees.ts',
+  'workspace/merge.ts',
+  'workspace/rename.ts',
+  'workspace/undo.ts',
+  'workspace/workspace.ts',
+];
+
+const restricted = (paths: RestrictedNames[], patterns: Restriction[]) => ({
+  'no-restricted-imports': ['error', { paths, patterns }] as ['error', object],
+});
+
+const overrides = [
+  ...PACKAGES.map((name) => ({
+    files: [`packages/${name}/src/**`],
+    rules: restricted(OWN_IMPORTS[name]?.paths ?? [], [
+      ...(OWN_IMPORTS[name]?.patterns ?? []),
+      ...TOOLS[name]!,
+    ]),
+  })),
+  // A later override replaces the rule's options: these files keep only the tool limits.
+  {
+    files: CORE_OS_DEBT.map((file) => `packages/core/src/${file}`),
+    rules: restricted([], TOOLS.core!),
+  },
+];
 
 export default defineConfig({
   staged: {
@@ -61,6 +139,7 @@ export default defineConfig({
       'unicorn/no-thenable': 'off',
       'import-js/no-restricted-paths': ['error', { zones }],
     },
+    overrides,
     settings: {
       // The development condition resolves a package to its sources, so zones match without a build.
       'import/resolver': { typescript: { conditionNames: ['development', 'import', 'default'] } },
