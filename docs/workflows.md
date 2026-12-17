@@ -24,7 +24,7 @@ A markdown file whose YAML frontmatter holds the steps, and whose body is free n
 ```markdown
 ---
 name: feature-mix
-extends: feature # optional: steps not set here come from it, replaced whole
+extends: feature # optional: steps merge by index with its own, see below
 steps:
   - kind: research
     run: claude-code/opus
@@ -44,6 +44,8 @@ steps:
 - `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
 - `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
 - `loop`: `{ back, rounds }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3).
+
+With `extends`, `steps` merges by index with the extended workflow's: each step overrides the fields it sets on the step at the same index, a value such as `run` or `loop` replaced whole, and a step beyond the inherited list is added at the end. A step may then leave out its `kind`, so masking a built-in under its own name to set models takes only the `run` lines (`- {}` keeps a step as it is). A step that names another kind replaces the one below whole, since its `via`, `then`, `run` and `loop` belonged to that kind. The checks run on the merged steps.
 
 Workflows load in the same layers as kinds: the built-in ones, yours in `~/.config/rucher/workflows/*.md`, then the workspace's in `workflows/*.md` of its definition. An invalid one is ignored and reported; it never stops a kind from starting. The checks (`rucher workflows check`, also part of `rucher config check`):
 

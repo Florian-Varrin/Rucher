@@ -53,6 +53,22 @@ function samePair(left: WorkflowStep['run'], right: WorkflowStep['run']): boolea
   );
 }
 
+type StepFields = NonNullable<WorkflowFields['steps']>[number];
+
+// A step that changes the kind replaces the one below whole: its via, then, run and loop belong to that kind.
+function mergeSteps(
+  base: readonly StepFields[] | undefined,
+  child: readonly StepFields[] | undefined,
+): StepFields[] | undefined {
+  if (!base || !child) return child ? [...child] : base && [...base];
+  const merged = base.map((step, index) => {
+    const own = child[index];
+    if (!own) return step;
+    return own.kind === undefined || own.kind === step.kind ? { ...step, ...own } : own;
+  });
+  return [...merged, ...child.slice(base.length)];
+}
+
 function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): string[] {
   const problems: string[] = [];
   // The step whose agent a promotion continues: its run is the agent's.
@@ -126,12 +142,19 @@ export function loadWorkflows(
     builtIns: builtIns(),
     directories: definitionDirectories(WORKFLOWS_DIRECTORY, userFolder, workspace),
     parse: (meta) => workflowFields(meta),
-    merge: (base, child) => ({ ...base, ...child }),
+    merge: (base, child) => {
+      const steps = mergeSteps(base.steps, child.steps);
+      return steps ? { steps } : {};
+    },
     reads: kindDirectories(userFolder, workspace).map(({ path }) => path),
     check: (fields, name) => {
       if (!fields.steps) return ['steps is required'];
       const clash = kinds.top.has(name) ? [`a kind is named ${name} too`] : [];
-      return [...clash, ...stepProblems(fields.steps, kinds)];
+      const kindless = fields.steps.flatMap((step, index) =>
+        step.kind === undefined ? [`step ${index + 1}: kind is required`] : [],
+      );
+      if (kindless.length) return [...clash, ...kindless];
+      return [...clash, ...stepProblems(fields.steps as WorkflowStep[], kinds)];
     },
   });
 }

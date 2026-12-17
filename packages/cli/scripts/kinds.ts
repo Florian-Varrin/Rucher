@@ -208,9 +208,10 @@ export function parseWorkflow(file: string, text: string): WorkflowDoc {
   if (name !== file) throw new Error(`docs/workflows/${file}.md declares name ${String(name)}`);
   if (base !== undefined) throw new Error(`docs/workflows/${file}.md: a built-in extends nothing`);
   const parsed = WorkflowFieldsSchema.safeParse(rest);
-  if (!parsed.success || !parsed.data.steps) {
+  const kindless = parsed.data?.steps?.some((step) => step.kind === undefined);
+  if (!parsed.success || !parsed.data.steps || kindless) {
     const issues = parsed.success
-      ? ['steps: required']
+      ? [kindless ? 'steps: each needs a kind' : 'steps: required']
       : parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
     throw new Error(`docs/workflows/${file}.md: ${issues.join('; ')}`);
   }

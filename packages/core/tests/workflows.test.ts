@@ -89,11 +89,6 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   bad('first', '  - kind: research\n    via: spawn');
   userWorkflow(env, 'a.md', '---\nname: a\nextends: b\n---\n');
   userWorkflow(env, 'b.md', '---\nname: b\nextends: a\n---\n');
-  userWorkflow(
-    env,
-    'quick.md',
-    '---\nname: quick\nextends: feature\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n',
-  );
   const workflows = loadWorkflows(
     loadKinds(rucherPaths(env).config, null),
     rucherPaths(env).config,
@@ -113,7 +108,75 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   expect(problem('first')).toContain('the first step starts the run');
   expect(problem('a')).toContain('extends cycle');
   expect(workflows.resolved.has('a')).toBe(false);
-  expect(workflows.resolved.get('quick')?.value.steps).toHaveLength(2);
+});
+
+test('extends merges steps by index, a step beyond the inherited list added at the end', () => {
+  const env = testHome();
+  userWorkflow(
+    env,
+    'feature.md',
+    [
+      '---',
+      'name: feature',
+      'extends: feature',
+      'steps:',
+      '  - run: grok-build/grok-4.7',
+      '  - {}',
+      '  - kind: implement',
+      '  - run: claude-code/opus',
+      '---',
+      '',
+    ].join('\n'),
+  );
+  userWorkflow(
+    env,
+    'append.md',
+    '---\nname: append\nextends: plan-implement\nsteps:\n  - {}\n  - {}\n  - kind: review\n    via: spawn\n---\n',
+  );
+  userWorkflow(
+    env,
+    'swap.md',
+    '---\nname: swap\nextends: feature\nsteps:\n  - {}\n  - kind: implement\n---\n',
+  );
+  userWorkflow(env, 'bare.md', '---\nname: bare\nsteps:\n  - run: claude-code\n---\n');
+  userWorkflow(
+    env,
+    'rerun.md',
+    '---\nname: rerun\nextends: feature\nsteps:\n  - run: claude-code/opus\n  - run: claude-code/sonnet\n---\n',
+  );
+  const workflows = loadWorkflows(
+    loadKinds(rucherPaths(env).config, null),
+    rucherPaths(env).config,
+    null,
+  );
+  const problem = (name: string) =>
+    workflows.problems
+      .filter((item) => item.name === name)
+      .map((item) => item.message)
+      .join(' | ');
+  expect(problem('feature')).toBe('');
+  expect(workflows.resolved.get('feature')?.layer).toBe('user');
+  expect(workflows.resolved.get('feature')?.value.steps).toEqual([
+    { kind: 'research', run: { harness: 'grok-build', model: 'grok-4.7' } },
+    { kind: 'plan', via: 'promote' },
+    { kind: 'implement', via: 'promote' },
+    {
+      kind: 'review',
+      via: 'spawn',
+      loop: { back: 'resume source' },
+      then: 'inject',
+      run: { harness: 'claude-code', model: 'opus' },
+    },
+  ]);
+  expect(problem('append')).toBe('');
+  expect(workflows.resolved.get('append')?.value.steps?.map((step) => step.kind)).toEqual([
+    'plan',
+    'implement',
+    'review',
+  ]);
+  expect(problem('swap')).toContain('step 2 (implement): via promote or via spawn');
+  expect(problem('bare')).toContain('step 1: kind is required');
+  expect(problem('rerun')).toContain("via promote keeps the agent's harness and model");
 });
 
 test('feature runs from research to review, a human gesture between each step', async () => {
