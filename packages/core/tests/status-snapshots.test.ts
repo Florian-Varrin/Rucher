@@ -82,20 +82,7 @@ function fixture() {
   carnet.agents.reorderQueue(SESSION, ['auth']);
   carnet.table.set(SESSION, { text: 'login plan under review', status: 'review' });
   carnet.turn.start(SESSION);
-  const decision = carnet.notes.add({
-    kind: 'decision',
-    text: 'auth stays in session: SSO partners need cookies',
-    session: SESSION,
-  });
-  carnet.notes.add({
-    kind: 'decision',
-    text: 'auth stays in the session: SSO partners need cookies',
-    session: SESSION,
-  });
   carnet.sessions.ensure(OTHER);
-  const leak = carnet.notes.add({ kind: 'dead_end', text: 'SSR cache per tenant', session: OTHER });
-  carnet.notes.cite(decision.note.id, { why: 'kept it', session: SESSION });
-  carnet.notes.drop(leak.note.id, { reason: 'wrong', session: SESSION });
   carnet.agents.start(OTHER, { name: 'docs', task: 't', kind: 'research' });
   carnet.sessions.ensure(EMPTY);
   return { carnet, root };
@@ -128,11 +115,9 @@ test('status pane snapshot', () => {
   expect(mask(made, renderStatus(statusOf(made, EMPTY)))).toMatchSnapshot();
 });
 
-test('status sections snapshot, per notes mode and kind', () => {
+test('status sections snapshot, per kind', () => {
   const made = fixture();
-  for (const notes of ['full', 'summary', 'expanded'] as const) {
-    expect(renderSections(sessionView(made), { notes })).toMatchSnapshot(notes);
-  }
+  expect(renderSections(sessionView(made))).toMatchSnapshot('all kinds');
   for (const kind of ['plan', 'review', 'implement']) {
     expect(renderSections(sessionView(made, SESSION, kind))).toMatchSnapshot(kind);
   }

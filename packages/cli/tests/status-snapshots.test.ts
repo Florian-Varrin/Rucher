@@ -1,6 +1,5 @@
 import { expect, test } from 'vite-plus/test';
 import { renderStatusView, statusWatch } from '../src/commands/status.ts';
-import { INITIAL_WATCH_STATE } from '../src/commands/watch-keys.ts';
 import { makeCarnet, makeIo, SESSION } from './helpers.ts';
 
 const OTHER = 'a1b2c3d4-0000-4000-8000-000000000002';
@@ -33,7 +32,6 @@ function fixture() {
   carnet.agents.reorderQueue(SESSION, ['webhook']);
   carnet.table.set(SESSION, { text: 'Step 1 — applying', status: 'apply' });
   carnet.turn.wait(SESSION);
-  carnet.notes.add({ kind: 'decision', text: 'auth stays in session', session: SESSION });
   carnet.sessions.ensure(OTHER);
   carnet.sessions.name(OTHER, 'docs');
   carnet.agents.start(OTHER, { name: 'docs', task: 't', kind: 'research' });
@@ -63,14 +61,6 @@ test('rucher status snapshot, once', () => {
   expect(
     masked(renderStatusView(carnet, makeIo({ columns: 200 }), { session: 'shop', rows: 14 })),
   ).toMatchSnapshot('rows');
-  expect(
-    masked(
-      renderStatusView(carnet, makeIo(), {
-        session: 'shop',
-        interaction: { ...INITIAL_WATCH_STATE, notesOpen: true },
-      }),
-    ),
-  ).toMatchSnapshot('notes open');
 });
 
 test('rucher status --all snapshot', () => {

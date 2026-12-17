@@ -7,7 +7,6 @@ A workflow chains agent kinds and says what happens between two steps: it narrow
 | `feature`        | research → plan → implement → review |
 | `bugfix`         | plan → implement → review            |
 | `plan-implement` | plan → implement                     |
-| `spike`          | research                             |
 
 ## Starting one
 
@@ -24,7 +23,7 @@ A markdown file whose YAML frontmatter holds the steps, and whose body is free n
 ```markdown
 ---
 name: feature-mix
-extends: feature # optional: steps not set here come from it, replaced whole
+extends: feature # optional: steps merge by index with its own, see below
 steps:
   - kind: research
     run: claude-code/opus
@@ -42,14 +41,18 @@ steps:
 - `kind`: a registered kind.
 - `via`: `promote` (the same agent, `agent_promote`) or `spawn` (a new agent, `agent_start` with `workflow_run`). Every step but the first has one.
 - `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
-- `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
+- `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's, so a fork step's `run` may only name the main's own (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
+- `mode`: `fork` or `cold`, the launch level like `--fork` and `--cold`, which still win when given. Without it, the step takes its kind's default. A step's fork is always a fork of the main, never of the agent before: the main holds the discussion. On a promotion, `mode: cold` continues the agent cold.
 - `loop`: `{ back, rounds }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3).
+
+With `extends`, `steps` merges by index with the extended workflow's: each step overrides the fields it sets on the step at the same index, a value such as `run` or `loop` replaced whole, and a step beyond the inherited list is added at the end. A step may then leave out its `kind`, so masking a built-in under its own name to set models takes only the `run` lines (`- {}` keeps a step as it is). A step that names another kind replaces the one below whole, since its `via`, `then`, `run` and `loop` belonged to that kind. The checks run on the merged steps.
 
 Workflows load in the same layers as kinds: the built-in ones, yours in `~/.config/rucher/workflows/*.md`, then the workspace's in `workflows/*.md` of its definition. An invalid one is ignored and reported; it never stops a kind from starting. The checks (`rucher workflows check`, also part of `rucher config check`):
 
 - every step's kind exists and is valid; a workflow never has a kind's name;
 - the first step has no `via` and no `loop`, every other one has a `via`;
 - `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its harness and model;
+- `mode: fork` needs `via: spawn`, since a promotion keeps its agent;
 - a step's `then` is one of its kind's, and leads to the next step when there is one;
 - `loop` goes on a `via: spawn` step whose kind hands in findings, with `back: resume source` among its kind's `then`;
 - `extends` never loops.

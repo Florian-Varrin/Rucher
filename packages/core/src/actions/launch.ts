@@ -10,12 +10,11 @@ import type { KindDefinition } from '@rucher/protocol';
 import type { AttachmentInput } from '@rucher/carnet';
 import { type Agent, agentMode, KIND_REQUIRED, type PromoteAgentInput } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
-import { loadGlobalConfig, usableWorkspaceConfig } from '@rucher/config';
-import { loadProfiles, profileLookup } from '@rucher/config';
+import { configLevels } from '../config.ts';
 import { type ConfigLevels, resolveDeliver, type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
-import { reportPath, reportsDirectory, rucherPaths } from '@rucher/system';
+import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
 import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
@@ -53,15 +52,6 @@ export interface CreateResult {
   reportPath?: string | undefined;
 }
 
-function configLevels(carnet: Carnet): Omit<ConfigLevels, 'session'> {
-  const paths = rucherPaths(carnet.env);
-  return {
-    global: loadGlobalConfig(paths.config),
-    workspace: usableWorkspaceConfig(carnet.workspace),
-    profiles: profileLookup(loadProfiles(paths.config, carnet.workspace)),
-  };
-}
-
 /** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
 function withDeliver(
   carnet: Carnet,
@@ -90,7 +80,7 @@ function withDeliver(
     }).value;
   let value: Deliver;
   try {
-    value = resolve(configLevels(carnet));
+    value = resolve(configLevels(carnet.env, carnet.workspace));
   } catch (error) {
     // A broken config file never stops a fork from starting: the kind's deliver holds.
     if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
@@ -129,15 +119,36 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   const target =
     input.target ??
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
-  const cold = agentMode(kindDef, { cold: input.cold, fork: input.fork }) === 'cold';
+  const launched = input.cold || input.fork;
+  const cold =
+    agentMode(kindDef, {
+      cold: launched ? input.cold : step?.mode === 'cold',
+      fork: launched ? input.fork : step?.mode === 'fork',
+    }) === 'cold';
   const given = input.harness !== undefined || input.model !== undefined;
+  const bases = kindBases(carnet.kinds(), kind);
+  // A step's fork is a fork of the main: its run may only name the main's own.
+  if (!cold && !given && step?.run) {
+    const main = carnet.sessions.require(session);
+    resolveRun({
+      kind,
+      bases,
+      context: 'fork',
+      override: step.run,
+      parent: {
+        harness: (main.harness ?? undefined) as Harness | undefined,
+        model: main.model ?? undefined,
+      },
+      interface: 'claude-code',
+    });
+  }
   const run = resolveRun({
     kind,
-    bases: kindBases(carnet.kinds(), kind),
+    bases,
     context: cold ? 'cold' : 'fork',
-    override: given ? { harness: input.harness, model: input.model } : step?.run,
+    override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
     interface: 'claude-code',
-    config: cold ? configLevels(carnet) : undefined,
+    config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
   });
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
@@ -231,16 +242,20 @@ export function promote(
       definition.access.includes('worktree') ? worktree : undefined,
       input.deliver,
     );
-  const cold = promotionIsCold(current, input, kindDef);
+  const step = runStepOf(carnet, current);
+  const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
+  const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
+  const cold = promotionIsCold(
+    current,
+    input.cold || input.fork ? input : { ...input, cold: nextStep?.mode === 'cold' },
+    kindDef,
+  );
   if (cold && !input.mission?.trim() && !current.mission) {
     throw new RucherError(
       'MISSION_REQUIRED',
       `${name} continues cold and will not see the conversation: pass a mission`,
     );
   }
-  const step = runStepOf(carnet, current);
-  const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
-  const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
   if (nextStep?.run && input.kind) {
     resolveRun({
       kind: input.kind,

@@ -10,15 +10,11 @@ test('migrates an in-memory database to the latest version', () => {
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all() as unknown as { name: string }[];
   expect(tables.map((table) => table.name)).toEqual([
-    'active_days',
     'agent_questions',
     'agents',
     'changes',
     'discussions',
     'events',
-    'note_citations',
-    'note_repos',
-    'notes',
     'reference_docs',
     'review_findings',
     'search_docs',
@@ -28,7 +24,6 @@ test('migrates an in-memory database to the latest version', () => {
     'search_index_docsize',
     'search_index_idx',
     'search_sources',
-    'session_repos',
     'sessions',
     'sqlite_sequence',
     'table_items',

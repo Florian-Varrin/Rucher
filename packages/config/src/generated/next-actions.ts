@@ -21,6 +21,15 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 - **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
 - **Not yet:** it stays on test.`,
   },
+  blocked: {
+    blocked: `**Blocked by its environment: {{cause}}.** Show the human the cause and what the agent tried (the report's Blocked section). Fixing the environment is the human's call: propose the fix, and never work around it in the agent's place. Then ask with \`AskUserQuestion\`:
+
+- **Resume (Recommended)**, once the environment is fixed: \`agent_step answered\` (it moves back to running), then \`SendMessage\` the agent that the environment is fixed and to go on where it stopped.
+- **Close:** \`agent_step dropped\` with the cause as its note.
+- **Later:** nothing. The agent stays blocked.
+
+Modify is the question's free text: \`agent_step answered\`, then \`SendMessage\` the human's changes with the fix.`,
+  },
   close: {
     option: `- **Close:** \`agent_step dropped\` with a short note. Its report stays readable, and its sandbox is removed.`,
   },

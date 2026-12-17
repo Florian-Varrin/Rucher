@@ -20,7 +20,6 @@ import { renderRunDirectory } from '../render.ts';
 import { GENERATED_MARKER, mergeSettings } from '../run-directory-files.ts';
 import {
   mergeWorkspaceRows,
-  nextNoteNumber,
   runningWorkspaceSessions,
   workspaceRowCounts,
   type RunningSessionRow,
@@ -58,9 +57,6 @@ export interface MergePlan {
   from: string;
   into: string;
   rows: WorkspaceRowCounts;
-  // from's notes are shifted to start at firstNumber in into, keeping their order.
-  firstNumber: number;
-  lastNumber: number;
   running: RunningSessionRow[];
   reposAdded: string[];
   reposRenamed: [string, string][];
@@ -245,17 +241,11 @@ export function planWorkspaceMerge(
   const instructions = definitionInstructions(from);
   definitionInstructions(into);
   const rows = workspaceRowCounts(db, fromName);
-  const firstNumber = nextNoteNumber(db, intoName);
   const trees = treeMoves(db, from, into);
-  const top = db
-    .prepare('SELECT COALESCE(MAX(number), 0) AS top FROM notes WHERE workspace = ?')
-    .get(fromName) as { top: number };
   return {
     from: fromName,
     into: intoName,
     rows,
-    firstNumber,
-    lastNumber: firstNumber - 1 + Number(top.top),
     running: busy(db, [fromName, intoName], options.isAlive),
     reposAdded: repos.added,
     reposRenamed: repos.renamed,
@@ -269,7 +259,7 @@ export function planWorkspaceMerge(
   };
 }
 
-// A repo both workspaces hold under different names takes into's name, like in the notes.
+// A repo both workspaces hold under different names takes into's name.
 function repoInstructionMoves(
   from: Workspace,
   into: Workspace,

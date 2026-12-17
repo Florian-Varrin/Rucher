@@ -11,15 +11,12 @@ import {
 } from '@rucher/carnet';
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
-import { memoryPart, startNotes } from './memory.ts';
-import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
 import { getReference, listReferences } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
 import { agentTag } from '@rucher/render';
 import { deliverablesOf } from '@rucher/carnet';
-import { getSession } from '@rucher/carnet';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -30,8 +27,7 @@ export type BriefPartType =
   | 'reference'
   | 'deliverable'
   | 'for_main'
-  | 'findings'
-  | 'notes';
+  | 'findings';
 
 // Documents and full reports stay files the agent opens; only short extracts carry text.
 export interface BriefPart {
@@ -54,11 +50,6 @@ export interface Brief {
   // A cold agent's own contract, when its definition holds another one.
   replacesDefinition?: boolean | undefined;
   parts: BriefPart[];
-}
-
-export interface BriefOptions {
-  maxCharacters?: number | undefined;
-  halfLifeDays?: number | undefined;
 }
 
 function decisionLines(questions: readonly Question[]): string[] {
@@ -188,43 +179,6 @@ function findingsPart(ctx: Ctx, attachment: Extract<Attachment, { type: 'finding
   };
 }
 
-function attachedNotes(
-  ctx: Ctx,
-  attachment: Extract<Attachment, { type: 'notes' }>,
-  halfLifeDays: number,
-): { notes: WeightedNote[]; missing: number[] } {
-  const all = listNotes(ctx, { halfLifeDays, query: attachment.query });
-  if (!attachment.ids) return { notes: all, missing: [] };
-  const notes = all.filter((note) => attachment.ids?.includes(note.id));
-  const found = new Set(notes.map((note) => note.id));
-  return { notes, missing: attachment.ids.filter((id) => !found.has(id)) };
-}
-
-function notesPart(ctx: Ctx, agent: Agent, options: BriefOptions): BriefPart[] {
-  const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
-  const byId = new Map<number, WeightedNote>();
-  const add = (notes: WeightedNote[]) => notes.forEach((note) => byId.set(note.id, note));
-  const missing: number[] = [];
-  for (const attachment of agent.attachments ?? []) {
-    if (attachment.type !== 'notes') continue;
-    const attached = attachedNotes(ctx, attachment, halfLifeDays);
-    add(attached.notes);
-    missing.push(...attached.missing);
-  }
-  const session = getSession(ctx, agent.session);
-  const cold = agent.context === 'cold' && session;
-  if (cold) add(startNotes(ctx, session.repo, halfLifeDays));
-  const notes = [...byId.values()].sort(compareNotes);
-  const parts: BriefPart[] = [];
-  const text =
-    cold || notes.length
-      ? memoryPart(ctx, 'Workspace notes', notes, options.maxCharacters)
-      : undefined;
-  if (text) parts.push({ type: 'notes', title: 'Workspace notes', text });
-  for (const id of new Set(missing)) parts.push(missingPart('notes', `Note #${id}`));
-  return parts;
-}
-
 function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
   const ids = (agent.attachments ?? []).flatMap((attachment) =>
     attachment.type === 'ref' ? [attachment.id] : [],
@@ -245,7 +199,7 @@ function referenceParts(ctx: Ctx, agent: Agent): BriefPart[] {
   ];
 }
 
-export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}): Brief {
+export function buildBrief(ctx: Ctx, agentId: number): Brief {
   const agent = getAgentById(ctx, agentId);
   if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
   const parts: BriefPart[] = [];
@@ -271,7 +225,6 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment));
   }
-  parts.push(...notesPart(ctx, agent, options));
   return {
     agentId: agent.id,
     name: agent.name,

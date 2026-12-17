@@ -166,6 +166,11 @@ export function summarizeReport(carnet: Carnet, session: string, name: string): 
     recommendedThen: agent.recommendedThen ?? undefined,
     next: nextSteps(carnet, session, agent),
   };
+  // Its deliverable was never made: what stopped it is all there is to read.
+  if (agent.status === 'blocked') {
+    summary.blocked = firstLines(section('blocked'), 6);
+    return summary;
+  }
   if (handed.includes('report')) {
     summary.report = {
       forMain: firstLines(section(...FOR_MAIN_SECTIONS), 15),

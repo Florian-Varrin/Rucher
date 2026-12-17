@@ -15,7 +15,6 @@ export interface MoveResult {
   skippedAgents: string[];
   movedEvents: number;
   movedTable: boolean;
-  keptNotes: number;
 }
 
 function count(carnet: Carnet, sql: string, ...parameters: string[]): number {
@@ -42,7 +41,7 @@ function sessionNamed(carnet: Carnet, workspace: string, name: string): Session 
 }
 
 // One database holds every workspace: moving a session only changes its workspace, and its agents,
-// events and Main line follow its id. Notes stay in the workspace they were written in.
+// events and Main line follow its id.
 export function moveSession(
   carnet: Carnet,
   sessionId: string,
@@ -77,12 +76,6 @@ export function moveSession(
       session.id,
     ),
     movedTable: hasTable(session.id) && !(into && hasTable(into.id)),
-    keptNotes: count(
-      carnet,
-      'SELECT COUNT(*) AS total FROM notes WHERE session = ? OR dropped_session = ?',
-      session.id,
-      session.id,
-    ),
   };
   if (options.dryRun) return result;
   if (into) carnet.sessions.merge(session.id, into.id);

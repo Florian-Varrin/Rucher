@@ -28,7 +28,7 @@ Report sections, in this order:
 - `## To test`: the commands and the cases to check.
 - `## Risks`
 - `## Commit message`: one line.
-- `## Learnings`: candidate notes, or `none`.
+- `## Learnings`: candidate learnings, or `none`.
 
 Questions for the human go through `agent_done`, not the report: each a `text`, a `recommendation`, an optional `context`, at most 3 `alternatives`. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 

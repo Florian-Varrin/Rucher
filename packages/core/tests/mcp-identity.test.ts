@@ -40,7 +40,7 @@ test('a bound agent acts as itself with no hook row', async () => {
   const call = await connect(carnet, env, root, identity);
   expect((await call('agent_brief', { name: 'banner' })).isError).toBe(false);
   expect((await call('agent_update', { name: 'banner', status: 'running' })).isError).toBe(false);
-  expect((await call('note_list')).isError).toBe(false);
+  expect((await call('log_read')).isError).toBe(false);
   const report = join(root, 'banner.md');
   writeFileSync(report, '# banner\n');
   expect((await call('agent_done', { name: 'banner', report_path: report })).text).toContain(
@@ -71,10 +71,9 @@ test('an agent id that is not an open agent of the session is refused', async ()
   expect((await closed('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
 });
 
-test('a bound agent cannot journal or cite as someone else', async () => {
+test('a bound agent cannot journal as someone else', async () => {
   const { carnet, root, env, identity } = boundAgent();
   carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
-  const note = carnet.notes.add({ kind: 'learning', text: 'Carts expire after a day' }).note;
   const call = await connect(carnet, env, root, identity);
 
   const logged = await call('log_event', { type: 'committed', agent: 'other', commit: 'abc123' });
@@ -92,15 +91,6 @@ test('a bound agent cannot journal or cite as someone else', async () => {
       .some((event) => event.agent === 'other' && event.type !== 'started'),
   ).toBe(false);
 
-  const cited = await call('note_cite', {
-    id: note.id,
-    why: 'kept the old runtime',
-    agent: 'other',
-  });
-  expect(cited.isError).toBe(true);
-  expect(cited.text).toMatch(/^AGENT_BOUND:/);
-  expect(carnet.notes.show(note.id).citations).toEqual([]);
-
   expect(
     (await call('log_event', { type: 'committed', agent: 'banner', commit: 'def456' })).isError,
   ).toBe(false);
@@ -109,28 +99,17 @@ test('a bound agent cannot journal or cite as someone else', async () => {
       .read(SESSION)
       .some((event) => event.agent === 'banner' && event.type === 'committed'),
   ).toBe(true);
-  expect(
-    (await call('note_cite', { id: note.id, why: 'kept the old runtime', agent: 'banner' }))
-      .isError,
-  ).toBe(false);
-  expect(carnet.notes.show(note.id).citations).toMatchObject([{ agent: 'banner' }]);
 
   expect((await call('log_event', { type: 'tested' })).isError).toBe(false);
   expect(carnet.events.read(SESSION).find((event) => event.type === 'tested')).toMatchObject({
     agent: 'banner',
   });
-  expect((await call('note_cite', { id: note.id, why: 'from this fork' })).isError).toBe(false);
-  expect(carnet.notes.show(note.id).citations.at(-1)).toMatchObject({
-    agent: 'banner',
-    why: 'from this fork',
-  });
 });
 
-test('without a bound agent, journal and cite keep the named agent', async () => {
+test('without a bound agent, the journal keeps the named agent', async () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.ensure(SESSION, root);
   carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
-  const note = carnet.notes.add({ kind: 'learning', text: 'Carts expire after a day' }).note;
   const call = await connect(carnet, { CLAUDE_CODE_SESSION_ID: SESSION }, root);
   expect((await call('log_event', { type: 'promoted', agent: 'other' })).isError).toBe(false);
   expect(
@@ -138,16 +117,8 @@ test('without a bound agent, journal and cite keep the named agent', async () =>
       .read(SESSION)
       .some((event) => event.agent === 'other' && event.type === 'promoted'),
   ).toBe(true);
-  expect((await call('note_cite', { id: note.id, why: 'kept it', agent: 'other' })).isError).toBe(
-    false,
-  );
-  expect(carnet.notes.show(note.id).citations).toMatchObject([{ agent: 'other' }]);
   expect((await call('log_event', { type: 'tested' })).isError).toBe(false);
   expect(carnet.events.read(SESSION).find((event) => event.type === 'tested')?.agent).toBeNull();
-  expect((await call('note_cite', { id: note.id, why: 'from the main' })).isError).toBe(false);
-  expect(
-    carnet.notes.show(note.id).citations.find((citation) => citation.why === 'from the main'),
-  ).toMatchObject({ agent: null });
 });
 
 test('a main identity resolves its session and keeps the main tools', async () => {

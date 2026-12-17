@@ -55,20 +55,31 @@ test('the v19 fixture still matches migrations 1 to 19', () => {
   const fresh = new DatabaseSync(MEMORY_DB);
   migrate(fresh, 19);
   expect(schemaVersion(fixture)).toBe(19);
-  expect(schemaOf(fixture)).toEqual(schemaOf(fresh));
+  // The live search triggers no longer cover notes, which the last migration drops.
+  const withoutNoteSearch = (db: DatabaseSync) =>
+    schemaOf(db).filter((sql) => !sql.startsWith('CREATE TRIGGER notes_search_'));
+  expect(withoutNoteSearch(fixture)).toEqual(withoutNoteSearch(fresh));
 });
 
 test('a populated v19 database migrates to the current schema whole', () => {
   const path = v19File();
   const before = new DatabaseSync(path);
   const counts = tableCounts(before);
+  const { noteDocs } = before
+    .prepare("SELECT count(*) AS noteDocs FROM search_docs WHERE source = 'note'")
+    .get() as { noteDocs: number };
   before.close();
+  expect(noteDocs).toBeGreaterThan(0);
+  counts.search_docs = (counts.search_docs ?? 0) - noteDocs;
   expect(counts.agents).toBe(12);
 
   const db = openDatabase(path);
   expect(schemaVersion(db)).toBe(migrations.length);
   const after = tableCounts(db);
-  for (const [table, count] of Object.entries(counts)) expect(after[table], table).toBe(count);
+  const dropped = ['notes', 'note_repos', 'note_citations', 'active_days', 'session_repos'];
+  for (const [table, count] of Object.entries(counts)) {
+    expect(after[table], table).toBe(dropped.includes(table) ? undefined : count);
+  }
   expect(after).toMatchObject({ workflow_runs: 0, discussions: 0 });
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(db.prepare('PRAGMA integrity_check').all()).toEqual([{ integrity_check: 'ok' }]);
@@ -122,7 +133,6 @@ test('Carnet reads and writes a database migrated from v19', () => {
   expect(carnet.agents.require(SHOP, 'cache-why').id).toBe(12);
   const found = carnet.search.find('Redis');
   expect(found.sessions.map((match) => match.session.id)).toEqual([SHOP]);
-  expect(carnet.search.find('kept by the workspace').notes).toHaveLength(1);
 
   const seq = carnet.changes.lastSeq();
   carnet.agents.update(SHOP, 'purge', { status: 'running', note: 'refill locked' });

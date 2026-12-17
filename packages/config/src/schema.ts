@@ -32,7 +32,6 @@ export const DECISION_USAGES = [
   'notify',
   'loop',
   'plans',
-  'dream',
 ] as const;
 
 const pairSchema = RunPairSchema;

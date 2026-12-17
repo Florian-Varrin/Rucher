@@ -7,5 +7,6 @@ Each file is generated into `packages/config/src/generated/next-actions.ts`. The
 - Gestures: [question](question.md), [plan](plan.md), [read](read.md), [triage](triage.md), [apply](apply.md), and [deliver](deliver.md) in place of apply when an agent's `deliver` keeps its worktree or sends it to its own branch. `{{branch}}` and `{{base}}` stand there for the agent's branch and the main checkout's.
 - `then` steps: [inject](inject.md), [promote](promote.md), [spawn](spawn.md), [resume source](resume-source.md), [waves](waves.md). `none` shows as Close.
 - Every agent: [modify](modify.md), [close](close.md), [later](later.md), [more](more.md).
+- An agent blocked by its environment: [blocked](blocked.md), alone, with `{{cause}}` for the cause it gave.
 - An item under discussion: [discuss](discuss.md), first, with `{{items}}` for its header (`R <n>/<total>` or `Q <n>/<total>`).
 - An agent in a workflow run: [workflow](workflow.md); `promote` and `spawn` have a `workflow` part, the run's wording of the same step.

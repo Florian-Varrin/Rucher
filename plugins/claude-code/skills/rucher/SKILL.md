@@ -28,7 +28,7 @@ Research gathers information (how something works, why, what exists), even when 
 
 ## Status
 
-Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
+Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
 
 ## Launching an agent
 
@@ -50,12 +50,13 @@ An agent can continue under another kind (research into plan or implement, a val
 
 - `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
 - The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓, review 👀 triage, free from what it declares.
+- An agent its environment stops (a service down, a missing dependency, a tool failing) ends with `agent_done` `blocked: { on: 'environment', cause, tried }` instead of working around it, and waits 🚧 blocked with its cause. Once the human fixed the environment, `agent_step answered` puts it back to running, and `SendMessage` resumes it.
 - `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
 - Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.
 
 ## Applying or dropping
 
-An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`.
+An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of dead ends), then `agent_step dropped` with the reason as `note`.
 
 ## Keeping the main lean
 
@@ -63,9 +64,7 @@ Every fork inherits the main's context on every turn, so what the main holds, ea
 
 ## Memory
 
-Notes hold what no repo's instructions can: cross-repo facts, decisions in flight, dead ends, this machine's setup. A session gets a few at start; `note_list` finds the rest.
+Rucher keeps no memory of its own: what is worth keeping lives in files the human can read and correct.
 
-- **Learnings:** a report ends with candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos; `none` when there is nothing. Only the main agent records notes.
-- **Sorting:** the main sorts Learnings once, at the end of a step (an agent applied, injected, closed or dropped, or its own work), when the outcome is known. A learning about one repo goes to that repo's instructions, or to the workspace's `repos/<repo>.md` when it can't be committed there: propose the line, the human decides. A note takes the rest: one claim with its reason, under 200 characters, no markdown.
-- **Before an approach,** check the notes in context, and `note_list` with `repo` or `query` when unsure: a `dead_end` saves the next session the same wall.
-- **`note_drop`** a wrong or outdated note with its reason, adding the corrected one first as `replaced_by`. **`note_cite`** only when a note changed what you did, with what it changed: citations rank notes.
+- **Learnings:** a report ends with candidate learnings, one per line, `[<repo>, ...] <text>` with the repos only when it holds for some repos; `none` when there is nothing. Agents never write them anywhere else.
+- **Sorting:** the main sorts Learnings once, at the end of a step (an agent applied, injected, closed or dropped, or its own work), when the outcome is known. It proposes the line and where it goes, the human decides: a durable fact across repos in the workspace's `AGENTS.md`, how to work on one repo in the workspace's `repos/<repo>.md`, a repo's own conventions in that repo's files, as its instructions say. A decision in flight or a dead end of the task stays in the journal and the reports.

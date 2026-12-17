@@ -14,11 +14,10 @@ import {
   prepareFork,
   prepareNew,
   prepareResume,
+  resolvedConfig,
   type SessionKind,
 } from '@rucher/core';
-import { loadGlobalConfig, resolveConfig } from '@rucher/config';
 import { INTERFACES, type InterfaceId } from '@rucher/protocol';
-import { rucherPaths } from '@rucher/system';
 import { rucherInjection } from '../injection.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
@@ -81,10 +80,7 @@ export function newSessionInterface(carnet: Carnet, io: Io, flag?: string): Inte
     }
     return flag as InterfaceId;
   }
-  const resolved = resolveConfig({
-    global: loadGlobalConfig(rucherPaths(io.env).config),
-    workspace: carnet.workspace?.config,
-  });
+  const resolved = resolvedConfig(io.env, carnet.workspace, { strict: false, profiles: false });
   return (resolved.values.get('interface') as InterfaceId | undefined) ?? 'claude-code';
 }
 

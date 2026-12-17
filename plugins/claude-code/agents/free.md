@@ -15,7 +15,7 @@ Write your report in the sections your deliverable needs:
 - a plan: `## Understanding`, then `## Plan` with its steps and the files touched;
 - a worktree: `## Done`, `## Deviations`, `## To test`, `## Risks`, `## Commit message`;
 - findings go through `agent_done`, not the report;
-- then `## Learnings`: candidate notes, or `none`.
+- then `## Learnings`: candidate learnings, or `none`.
 
 Questions for the human go through `agent_done`, each with a `text`, a `recommendation`, an optional short `context`, and at most 3 `alternatives`.
 

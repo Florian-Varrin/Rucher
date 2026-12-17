@@ -66,7 +66,6 @@ function hitLabel(hit: SearchHit): string {
   if (hit.source === 'transcript') return `transcript ${day(hit.at)}`.trim();
   if (hit.source === 'event') return `journal ${hit.title}`;
   if (hit.source === 'report' || hit.source === 'agent') return `${hit.source} ${hit.title}`;
-  if (hit.source === 'note') return `note ${hit.title}`;
   return hit.source;
 }
 
@@ -126,7 +125,6 @@ function jsonResults(carnet: Carnet, results: SearchResults, pending: boolean): 
       hits: match.hits.map((hit) => ({ ...hit, snippet: plain(hit.snippet) })),
       resume: resumeHint(carnet, match.session),
     })),
-    notes: results.notes.map((note) => ({ ...note, snippet: plain(note.snippet) })),
   };
 }
 
@@ -151,17 +149,6 @@ export function findOnce(carnet: Carnet, io: Io, options: FindOptions): void {
   }
   const colors = paint(io);
   const blocks = results.sessions.map((match) => renderMatch(carnet, match, io, all));
-  if (results.notes.length > 0) {
-    blocks.push(
-      [
-        colors.bold('Notes'),
-        ...results.notes.map(
-          (note) =>
-            `  ${colors.dim(`#${note.number} ${note.kind}${all ? ` · ${note.workspace}` : ''}`)}  ${highlight(note.snippet, colors, io)}`,
-        ),
-      ].join('\n'),
-    );
-  }
   if (blocks.length === 0) blocks.push(colors.dim(`no session matches "${question}"`));
   if (pending) {
     blocks.push(colors.dim('the index is still catching up: rucher find --reindex reads it all'));

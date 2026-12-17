@@ -24,7 +24,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus" }` is accepted too.
-  - Harnesses: `claude-code` and `cursor`.
+  - Harnesses: `claude-code` and `grok-build`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
 - **`deliver`:** how far a worktree agent's code goes, as a level (`worktree`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.
@@ -37,7 +37,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category.             |
 | `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none) |
 | `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                    |
-| `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                               |
+| `context.coldAbove`                           | context size over which a cold agent is suggested (`180k` by default)                                                                                                               |
 | `server.idleMinutes`                          | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                   |
 | `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
 | `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |

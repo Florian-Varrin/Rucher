@@ -40,7 +40,7 @@ name: bot-prudent
 extends: bot
 gestures: { commit: human, triage: human }
 budget: { tokens: 500k, reviewRounds: 2 }
-run: { review: cursor/grok-4.7 }
+run: { review: grok-build/grok-4.7 }
 ---
 Bot for client repos: it prepares, I keep triage and commits.
 `;
@@ -62,7 +62,7 @@ test('the spec example extends bot and keeps only what changes', () => {
   expect(source.get('autonomy.gestures.push')).toBe('auto');
   expect(source.get('deliver')).toEqual({ level: 'pr', target: 'task' });
   expect(source.get('autonomy.budget.tokens')).toBe(500_000);
-  expect(source.get('run.kinds.review')).toEqual({ harness: 'cursor', model: 'grok-4.7' });
+  expect(source.get('run.kinds.review')).toEqual({ harness: 'grok-build', model: 'grok-4.7' });
   expect(loadProfiles(env).resolved.get('bot-prudent')!.body).toContain('client repos');
 });
 
@@ -159,5 +159,5 @@ test('the resolver applies a custom profile chosen at a level', () => {
       interface: 'rucher',
       config: { workspace: parseConfig({ autonomy: 'bot-prudent' }, 'workspace'), profiles },
     }),
-  ).toMatchObject({ harness: 'cursor', model: 'grok-4.7' });
+  ).toMatchObject({ harness: 'grok-build', model: 'grok-4.7' });
 });

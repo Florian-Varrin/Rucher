@@ -17,7 +17,6 @@ export const SEARCH_LIMITS = {
 export type SearchSource =
   | 'session'
   | 'agent'
-  | 'note'
   | 'question'
   | 'finding'
   | 'event'
@@ -27,7 +26,6 @@ export type SearchSource =
 const SOURCE_WEIGHTS: Readonly<Record<SearchSource, number>> = {
   session: 3,
   agent: 2,
-  note: 2,
   report: 2,
   question: 1.5,
   finding: 1.5,
@@ -349,17 +347,8 @@ export interface SessionMatch {
   partial: boolean;
 }
 
-export interface NoteMatch {
-  number: number;
-  workspace: string;
-  kind: string;
-  snippet: string;
-  score: number;
-}
-
 export interface SearchResults {
   sessions: SessionMatch[];
-  notes: NoteMatch[];
 }
 
 export interface SearchOptions {
@@ -372,14 +361,12 @@ export interface SearchOptions {
 
 interface HitRow {
   source: SearchSource;
-  session: string | null;
+  session: string;
   agent_id: number | null;
   at: string | null;
   title: string;
   snippet: string;
   rank: number;
-  note_number: number | null;
-  note_workspace: string | null;
 }
 
 const CANDIDATES = 400;
@@ -398,21 +385,19 @@ export function searchSessions(
   options: SearchOptions = {},
 ): SearchResults {
   const query = searchQuery(question);
-  if (!query) return { sessions: [], notes: [] };
+  if (!query) return { sessions: [] };
   const all = options.all ?? false;
   const candidates = options.candidates ?? CANDIDATES;
   const rows = ctx.db
     .prepare(
       `SELECT d.source, d.session, d.agent_id, d.at, d.title,
          snippet(search_index, -1, '${SNIPPET_OPEN}', '${SNIPPET_CLOSE}', '…', 14) AS snippet,
-         bm25(search_index, 5.0, 1.0) AS rank,
-         n.number AS note_number, n.workspace AS note_workspace
+         bm25(search_index, 5.0, 1.0) AS rank
        FROM search_index
        JOIN search_docs d ON d.id = search_index.rowid
-       LEFT JOIN sessions s ON s.id = d.session
-       LEFT JOIN notes n ON d.source = 'note' AND n.id = CAST(d.key AS INTEGER)
+       JOIN sessions s ON s.id = d.session
        WHERE search_index MATCH ?
-         AND (? OR COALESCE(s.workspace, n.workspace) = ?)
+         AND (? OR s.workspace = ?)
        ORDER BY (-bm25(search_index, 5.0, 1.0)) * (${SOURCE_WEIGHT_SQL}) * (${RECENCY_SQL}) DESC
        LIMIT ?`,
     )
@@ -424,21 +409,8 @@ export function searchSessions(
       candidates,
     ) as unknown as HitRow[];
   const bySession = new Map<string, SearchHit[]>();
-  const notes: NoteMatch[] = [];
   for (const row of rows) {
     const score = -Number(row.rank) * (SOURCE_WEIGHTS[row.source] ?? 1);
-    if (row.session === null) {
-      if (row.note_number !== null && row.note_workspace !== null) {
-        notes.push({
-          number: Number(row.note_number),
-          workspace: row.note_workspace,
-          kind: row.title,
-          snippet: row.snippet,
-          score,
-        });
-      }
-      continue;
-    }
     const hits = bySession.get(row.session) ?? [];
     hits.push({
       source: row.source,
@@ -469,8 +441,7 @@ export function searchSessions(
   sessions.sort((left, right) => right.score - left.score);
   const limited = sessions.slice(0, options.limit ?? 5);
   for (const match of limited) match.partial = transcriptPartial(ctx, match.session.id);
-  notes.sort((left, right) => right.score - left.score);
-  return { sessions: limited, notes: notes.slice(0, options.limit ?? 5) };
+  return { sessions: limited };
 }
 
 // The best hit of each source first, so two snippets show two different places.

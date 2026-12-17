@@ -9,21 +9,19 @@ The main passes both to `agent_start`:
 - **`mission`:** a few lines in the main's words: the goal, what the discussion settled or ruled out, what to return. It is required for a cold agent (`MISSION_REQUIRED`).
 - **`attachments`:** what the agent starts from. Agents are named, and Carnet stores their id, so a later agent with the same name never changes a brief.
 
-| Attachment                                               | In the brief                                                                   |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `{type: 'doc', path}`                                    | a markdown document, stored as a reference of this agent: title, path and size |
-| `{type: 'ref', id}`                                      | a reference already recorded: title, path and size                             |
-| `{type: 'deliverable', agent, section: 'plan'}`          | that agent's plan as answered, each question beside its answer                 |
-| `{type: 'deliverable', agent, section: 'report'}`        | the path and size of that agent's report                                       |
-| `{type: 'for_main', agent}`                              | the "For the main" section of that agent's report                              |
-| `{type: 'findings', review, n: [..]}`                    | those findings, with the review's target; links them to the agent              |
-| `{type: 'notes', ids: [..]}` or `{type: 'notes', query}` | those workspace notes                                                          |
+| Attachment                                        | In the brief                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `{type: 'doc', path}`                             | a markdown document, stored as a reference of this agent: title, path and size |
+| `{type: 'ref', id}`                               | a reference already recorded: title, path and size                             |
+| `{type: 'deliverable', agent, section: 'plan'}`   | that agent's plan as answered, each question beside its answer                 |
+| `{type: 'deliverable', agent, section: 'report'}` | the path and size of that agent's report                                       |
+| `{type: 'for_main', agent}`                       | the "For the main" section of that agent's report                              |
+| `{type: 'findings', review, n: [..]}`             | those findings, with the review's target; links them to the agent              |
 
 The brief also always holds:
 
 - the **session's reference documents** (below);
-- for a **review**, its target: the task, report, worktree, base commit, kept plan and answered questions of the implement agent, or the main range;
-- for a **cold agent**, the workspace notes a session start would give (general notes and the session's repos), capped the same way (`RUCHER_MEMORY_MAX_CHARACTERS`).
+- for a **review**, its target: the task, report, worktree, base commit, kept plan and answered questions of the implement agent, or the main range.
 
 Documents are never inlined: the agent opens them from their path when its work needs them. What no longer resolves (a deleted file, a closed agent without that section) shows as `(missing)` instead of failing. The first read of a brief logs `briefed` in the journal.
 

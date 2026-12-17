@@ -131,14 +131,7 @@ export {
 } from './guard.ts';
 export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
 export {
-  MEMORY_MAX_CHARACTERS,
-  type MemoryOptions,
-  memoryMaxCharacters,
-  renderMemory,
-} from './memory.ts';
-export {
   type Brief,
-  type BriefOptions,
   type BriefPart,
   type BriefPartType,
   buildBrief,
@@ -195,7 +188,6 @@ export {
 } from './launch-plan.ts';
 export {
   type IndexOptions,
-  type NoteMatch,
   SEARCH_LIMITS,
   type SearchHit,
   type SearchOptions,
@@ -233,14 +225,6 @@ export {
   renderMainLine,
   renderTableLine,
   BLOCKED_HEADER,
-  NOTES_FOLD_LINES,
-  NOTES_HEADER,
-  type NotesMode,
-  renderNoteLine,
-  renderNotes,
-  renderNotesSummary,
-  SIMILAR_PREFIX,
-  type RenderOptions,
   statusEmoji,
 } from '@rucher/render';
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
@@ -275,3 +259,25 @@ export * from './mcp/index.ts';
 export * from './attach.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export {
+  configLevels,
+  type ConfigLevelsOptions,
+  definitions,
+  type Definitions,
+  globalConfig,
+  resolvedConfig,
+} from './config.ts';
+export {
+  effectiveRun,
+  globalConfigPath,
+  kindBases,
+  type KindRegistry,
+  kindSnapshot,
+  type Layered,
+  type ResolvedConfig,
+  type Source,
+  sourceLabel,
+  type WorkflowRegistry,
+  workflowSnapshot,
+} from '@rucher/config';
+export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';

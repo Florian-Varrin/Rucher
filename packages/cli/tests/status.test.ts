@@ -34,7 +34,7 @@ test('renders the default session as plain text without color', () => {
     '  ⏳ [pl] banner',
     '',
     '[pl] plan',
-    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
   ]);
 });
 

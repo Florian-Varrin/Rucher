@@ -26,7 +26,7 @@ const parse = (value: unknown) => parseConfig(value, 'test');
 
 test('short forms flatten to the long ones', () => {
   const short = parse({
-    run: { default: 'claude-code/opus', review: 'cursor/grok-4.7' },
+    run: { default: 'claude-code/opus', review: 'grok-build/grok-4.7' },
     autonomy: 'assist',
     decider: 'cloudflare/clef-flash',
     context: { coldAbove: '80k' },
@@ -34,7 +34,7 @@ test('short forms flatten to the long ones', () => {
   const long = parse({
     run: {
       default: { harness: 'claude-code', model: 'opus' },
-      kinds: { review: { harness: 'cursor', model: 'grok-4.7' } },
+      kinds: { review: { harness: 'grok-build', model: 'grok-4.7' } },
     },
     autonomy: { profile: 'assist' },
     decide: { model: 'cloudflare/clef-flash' },
@@ -61,6 +61,7 @@ test('unknown keys, bad values and literal secrets are refused', () => {
     'unknown key autonomy.gestures.merge',
   );
   expect(() => parse({ run: { default: 'gpt/4' } })).toThrow('run uses a harness');
+  expect(() => parse({ run: { review: 'cursor/grok-4.7' } })).toThrow('not cursor');
   expect(() => parse({ decider: 'clef' })).toThrow('provider/model');
   expect(() => parse({ providers: { cloudflare: { token: 'abc' } } })).toThrow('use env:NAME');
   expect(() => parse({ decide: { decisions: { permission: { above: 2 } } } })).toThrow(
@@ -83,7 +84,7 @@ test('no config resolves to profile off: confirm, everything human, every kind o
   expect(values.get('decide.decisions.permission.mode')).toBe('off');
   expect(values.has('deliver')).toBe(false);
   expect(values.get('decide.model')).toBe('none');
-  expect(values.get('context.coldAbove')).toBe(80000);
+  expect(values.get('context.coldAbove')).toBe(180000);
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
   expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
   expect(problems).toEqual([]);
@@ -266,7 +267,7 @@ test('a kind without its own run pair takes the nearest one it extends, then run
 });
 
 test('the claude-code interface refuses another harness', () => {
-  const workspace = parse({ run: { review: 'cursor/grok-4.7' } });
+  const workspace = parse({ run: { review: 'grok-build/grok-4.7' } });
   expect(() =>
     resolveRun({
       kind: 'review',
@@ -274,17 +275,17 @@ test('the claude-code interface refuses another harness', () => {
       interface: 'claude-code',
       config: { workspace },
     }),
-  ).toThrow('workspace run.kinds.review asks cursor/grok-4.7 for review');
+  ).toThrow('workspace run.kinds.review asks grok-build/grok-4.7 for review');
   expect(
     resolveRun({ kind: 'review', context: 'cold', interface: 'rucher', config: { workspace } }),
-  ).toMatchObject({ harness: 'cursor', model: 'grok-4.7' });
+  ).toMatchObject({ harness: 'grok-build', model: 'grok-4.7' });
   expect(
     codeOf(() =>
       resolveRun({
         kind: 'research',
         context: 'cold',
         interface: 'claude-code',
-        override: { harness: 'cursor' },
+        override: { harness: 'grok-build' },
       }),
     ),
   ).toBe('HARNESS_UNAVAILABLE');

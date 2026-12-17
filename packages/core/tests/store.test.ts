@@ -32,20 +32,9 @@ test('one store and one connection serve two workspaces, each seeing only its ow
   beta.sessions.name(B_SESSION, 'billing', 'Invoice numbering');
   alpha.agents.start(A_SESSION, { name: 'cart-ttl', task: 'Plan the eviction', kind: 'plan' });
   beta.agents.start(B_SESSION, { name: 'invoice-seq', task: 'Plan the sequence', kind: 'plan' });
-  alpha.notes.add({ kind: 'learning', text: 'Carts expire after a day' });
-  beta.notes.add({ kind: 'learning', text: 'Invoices never reuse a number' });
-  alpha.notes.recordActiveDay();
 
   expect(alpha.sessions.list().map((session) => session.id)).toEqual([A_SESSION]);
   expect(beta.sessions.list().map((session) => session.id)).toEqual([B_SESSION]);
-  expect(alpha.notes.list().map((note) => note.text)).toEqual(['Carts expire after a day']);
-  expect(beta.notes.list().map((note) => note.text)).toEqual(['Invoices never reuse a number']);
-  expect(
-    store.db
-      .prepare('SELECT workspace FROM active_days')
-      .all()
-      .map((row) => row.workspace),
-  ).toEqual(['alpha']);
 
   const find = (carnet: typeof alpha, question: string) =>
     carnet.search.find(question).sessions.map((match) => match.session.id);

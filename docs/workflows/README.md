@@ -5,4 +5,3 @@ One file per built-in workflow: its steps in the frontmatter, then free notes. `
 - [feature](feature.md): research → plan → implement → review.
 - [bugfix](bugfix.md): plan → implement → review.
 - [plan-implement](plan-implement.md): plan → implement.
-- [spike](spike.md): research.

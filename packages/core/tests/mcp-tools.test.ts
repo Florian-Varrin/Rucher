@@ -55,7 +55,7 @@ test('main and fork lifecycle through the protocol', async () => {
   const id = carnet.agents.require(SESSION, 'banner').id;
   const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
-    `⏳ banner started in workspace ${carnet.workspace?.name}\nReport destination: ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
+    `⏳ banner started in workspace ${carnet.workspace?.name}\nagent_done copies the report to ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
   );
   expect(started.structured).toBeUndefined();
   expect(existsSync(dirname(destination))).toBe(true);
@@ -166,41 +166,6 @@ test('a lazy carnet that has no workspace answers NO_WORKSPACE instead of failin
   expect(JSON.stringify(result.content)).toContain('NO_WORKSPACE');
 });
 
-test('notes through the protocol: add, duplicate warning, list, cite, drop', async () => {
-  const added = await call('note_add', {
-    kind: 'dead_end',
-    text: 'sessions on Workers: the cold start breaks the SSR cache',
-    repos: ['api'],
-    agent: 'banner',
-  });
-  expect(added.text).toBe(
-    'added #1 dead_end [api] sessions on Workers: the cold start breaks the SSR cache',
-  );
-  const duplicate = await call('note_add', {
-    kind: 'dead_end',
-    text: 'sessions on Workers: cold start breaks the SSR cache',
-  });
-  expect(duplicate.text).toContain('Similar active notes, possible duplicate:\n#1 dead_end');
-  expect((await call('note_add', { kind: 'learning', text: 'x', repos: ['web'] })).isError).toBe(
-    true,
-  );
-  expect((await call('note_list', { repo: 'api' })).text).toBe(
-    '#1 dead_end [api] sessions on Workers: the cold start breaks the SSR cache',
-  );
-  expect((await call('note_cite', { id: 1, why: 'kept the old runtime' })).text).toBe(
-    'cited #1: kept the old runtime',
-  );
-  expect(carnet.notes.show(1).citations[0]).toMatchObject({ session: SESSION });
-  expect((await call('note_drop', { id: 2, reason: 'duplicate of #1', replaced_by: 1 })).text).toBe(
-    'dropped #2, replaced by #1',
-  );
-  expect(carnet.notes.get(2)).toMatchObject({ droppedSession: SESSION });
-  expect((await call('note_list', { include_dropped: true })).text).toContain(
-    '(dropped: duplicate of #1)',
-  );
-  expect((await call('note_cite', { id: 9, why: 'nothing' })).isError).toBe(true);
-});
-
 test('agent_done copies the report to the workspace destination', async () => {
   await call('agent_start', { name: 'copied', task: 't', kind: 'plan' });
   const source = join(made.root, 'copied-scratch.md');
@@ -252,7 +217,9 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   expect(
     await lastLine({ name: 'web-docs', kind: 'research', cold: true, mission: 'Check it' }),
   ).not.toMatch(/^Model:/);
-  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain('Report destination');
+  expect(await lastLine({ name: 'web-look', kind: 'research' })).toContain(
+    'agent_done copies the report to',
+  );
   const path = globalConfigPath(rucherPaths(carnet.env).config);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify({ run: { review: 'claude-code/opus' } }));
@@ -273,7 +240,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
   const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
   expect(fork.text).toContain("A fork keeps the main's harness and model");
   expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();
-  writeFileSync(path, JSON.stringify({ run: { review: 'cursor/grok-4.7' } }));
+  writeFileSync(path, JSON.stringify({ run: { review: 'grok-build/grok-4.7' } }));
   const other = await call('agent_start', {
     name: 'made-rv',
     task: 't',

@@ -8,6 +8,7 @@ export const EMOJI: Record<Exclude<AgentStatus, 'closed'>, string> = {
   review: '👀',
   apply: '📥',
   test: '🧪',
+  blocked: '🚧',
 };
 
 export const MAIN_WORKING_EMOJI = '⚙️';
@@ -15,7 +16,7 @@ export const MAIN_WAITING_EMOJI = '⏸';
 export const MAIN_FAILED_EMOJI = '⚠';
 
 export const LEGEND =
-  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running';
+  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running';
 
 // Brackets keep the kind apart from the agent's name even where there is no colour.
 export function kindTag(abbr: string): string {

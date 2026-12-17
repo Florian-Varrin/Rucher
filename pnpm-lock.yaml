@@ -375,9 +375,6 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 'catalog:'
         version: 0.3.345(@anthropic-ai/sdk@1.21.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
-      '@rucher/carnet':
-        specifier: workspace:*
-        version: link:../carnet
       '@rucher/core':
         specifier: workspace:*
         version: link:../core
@@ -403,18 +400,12 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
         version: 2.4.0
-      '@rucher/carnet':
-        specifier: workspace:*
-        version: link:../carnet
       '@rucher/core':
         specifier: workspace:*
         version: link:../core
       '@rucher/protocol':
         specifier: workspace:*
         version: link:../protocol
-      '@rucher/render':
-        specifier: workspace:*
-        version: link:../render
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -475,9 +466,6 @@ importers:
       '@rucher/carnet':
         specifier: workspace:*
         version: link:../carnet
-      '@rucher/config':
-        specifier: workspace:*
-        version: link:../config
       '@rucher/core':
         specifier: workspace:*
         version: link:../core

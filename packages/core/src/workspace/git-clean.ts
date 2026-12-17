@@ -1,7 +1,8 @@
 import { basename, join } from 'node:path';
-import { type AgentWorktree, branchPrefix, type Carnet } from '@rucher/core';
+import type { AgentWorktree } from '@rucher/carnet';
 import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
-import type { Io } from '../io.ts';
+import type { Carnet } from '../carnet.ts';
+import { branchPrefix } from '../worktree-name.ts';
 
 export interface GitCleanOptions {
   force?: boolean | undefined;
@@ -84,7 +85,11 @@ function removeWorktree(repo: string, worktree: Worktree, force: boolean): void 
   git(repo, ['worktree', 'remove', ...forced, worktree.path]);
 }
 
-export function gitCleanup(carnet: Carnet, io: Io, options: GitCleanOptions = {}): void {
+export function gitCleanup(
+  carnet: Carnet,
+  report: (line: string) => void,
+  options: GitCleanOptions = {},
+): void {
   const workspace = carnet.workspace;
   if (!workspace) return;
   const prefix = branchPrefix(carnet.env, workspace);
@@ -110,23 +115,23 @@ export function gitCleanup(carnet: Carnet, io: Io, options: GitCleanOptions = {}
       try {
         const own = unshipped(owners);
         if (own) {
-          io.stdout(`kept ${what}: ${own}\n`);
+          report(`kept ${what}: ${own}`);
           continue;
         }
         const reasons = keepReasons(owners, worktree);
         if (reasons.length && !options.force) {
-          io.stdout(`kept ${what}: ${reasons.join(', ')} (--force removes it)\n`);
+          report(`kept ${what}: ${reasons.join(', ')} (--force removes it)`);
           continue;
         }
         if (options.dryRun) {
-          io.stdout(`would remove ${what}\n`);
+          report(`would remove ${what}`);
           continue;
         }
         if (worktree) removeWorktree(repo.path, worktree, Boolean(options.force));
         git(repo.path, ['branch', '-D', branch]);
-        io.stdout(`removed ${what}\n`);
+        report(`removed ${what}`);
       } catch (error) {
-        io.stdout(`could not remove ${what}: ${(error as Error).message}\n`);
+        report(`could not remove ${what}: ${(error as Error).message}`);
       }
     }
   }

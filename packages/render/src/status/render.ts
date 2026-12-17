@@ -1,5 +1,4 @@
 import { DEFAULT_INTERFACE } from '@rucher/protocol';
-import type { NoteActivity } from '@rucher/carnet';
 import type { TableItem } from '@rucher/carnet';
 import type { Turn } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
@@ -65,6 +64,7 @@ function actionDetail(agent: AgentView): string | null {
     // Questions asked only in the report prose have no count to show.
     return agent.status === 'answer' ? 'questions' : 'plan';
   }
+  if (agent.action === 'unblock') return `environment: ${agent.blockedCause ?? '?'}`;
   if (agent.action !== 'triage') return null;
   const pending = findings?.pending ?? 0;
   const deferred = findings?.deferred ?? 0;
@@ -104,56 +104,7 @@ function nameWidth(agents: readonly AgentView[]): number {
   return Math.max(0, ...agents.map((agent) => agent.name.length));
 }
 
-export const NOTES_HEADER = 'Notes';
-export const NOTES_FOLD_LINES = 5;
-const ACTIVITY_MARK = { added: '+', cited: '★', dropped: '−' } as const;
-const LABEL_WIDTH = 'dead_end'.length;
-export const SIMILAR_PREFIX = 'similar to ';
-
-export type NotesMode = 'full' | 'summary' | 'expanded';
-
-export interface RenderOptions {
-  notes?: NotesMode | undefined;
-}
-
-export function renderNotesSummary(notes: NoteActivity[]): string {
-  const count = (activity: NoteActivity['activity']) =>
-    notes.filter((item) => item.activity === activity).length;
-  const duplicates = notes.filter(
-    (item) => item.activity === 'added' && item.similarNotes.length > 0,
-  ).length;
-  const parts = [
-    count('added') && `${count('added')} added`,
-    count('cited') && `${count('cited')} cited`,
-    count('dropped') && `${count('dropped')} dropped`,
-    duplicates && plural(duplicates, 'possible duplicate'),
-  ].filter(Boolean);
-  return `${NOTES_HEADER}  ${parts.join(' · ')}`;
-}
-
-export function renderNoteLine(item: NoteActivity, idWidth: number): string {
-  const id = `#${item.note}`.padEnd(idWidth);
-  const label = (item.activity === 'added' ? item.kind : item.activity).padEnd(LABEL_WIDTH);
-  let text = item.text;
-  // Before the text, so a narrow terminal cuts the note rather than the duplicate warning.
-  if (item.activity === 'added' && item.similarNotes.length > 0) {
-    text = `${SIMILAR_PREFIX}${item.similarNotes.map((note) => `#${note}`).join(', ')} · ${text}`;
-  }
-  if (item.activity === 'dropped' && item.replacedBy !== null)
-    text = `replaced by #${item.replacedBy}`;
-  return `${ACTIVITY_MARK[item.activity]} ${id}  ${label}  ${text}`;
-}
-
-export function renderNotes(notes: NoteActivity[], mode: NotesMode = 'full'): string[] {
-  if (notes.length === 0) return [];
-  if (mode === 'summary' || (mode === 'full' && notes.length > NOTES_FOLD_LINES)) {
-    return [renderNotesSummary(notes)];
-  }
-  const idWidth = Math.max(...notes.map((item) => `#${item.note}`.length));
-  return [NOTES_HEADER, ...notes.map((item) => `  ${renderNoteLine(item, idWidth)}`)];
-}
-
-export function renderSections(view: SessionView, options: RenderOptions = {}): string {
+export function renderSections(view: SessionView): string {
   const out: string[] = [];
   // Always shown, so the sections below never jump when a turn starts or ends.
   out.push(MAIN_HEADER, `  ${renderMainLine(view.main, view.turn)}`, '');
@@ -172,14 +123,12 @@ export function renderSections(view: SessionView, options: RenderOptions = {}): 
   if (view.running.length === 0) out.push('  nothing');
   const runningWidth = nameWidth(view.running);
   for (const line of view.running) out.push(`  ${renderAgentLine(line, runningWidth)}`);
-  const notes = renderNotes(view.notes, options.notes);
-  if (notes.length > 0) out.push('', ...notes);
   return out.join('\n');
 }
 
-export function renderStatus(view: StatusView, options?: RenderOptions): string {
+export function renderStatus(view: StatusView): string {
   const kinds = kindLegend(view.kinds);
-  const sections = view.sessions.map((session) => renderSections(session, options));
+  const sections = view.sessions.map((session) => renderSections(session));
   return [
     formatClock(new Date(view.at)),
     '',
@@ -198,7 +147,11 @@ export function renderReportHeader(agent: AgentView): string {
 export function renderAgentListLine(agent: AgentView): string {
   const action = agent.status === 'running' ? '' : ` → ${agent.gesture}`;
   const target = agent.target ? ` on ${agent.target}` : '';
-  const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
+  const blocked = agent.blockedOn
+    ? ` blocked on ${agent.blockedOn}`
+    : agent.blockedCause
+      ? ` blocked by environment: ${agent.blockedCause}`
+      : '';
   const note = agent.note ? ` — ${agent.note}` : '';
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';

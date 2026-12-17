@@ -200,6 +200,7 @@ export const WorkflowStepSchema = z
     via: z.enum(WORKFLOW_VIAS).optional(),
     then: ThenSchema.optional(),
     run: RunPairSchema.optional(),
+    mode: AgentModeSchema.optional(),
     loop: z
       .object({ back: ThenSchema, rounds: z.number().int().positive().optional() })
       .strict()
@@ -208,9 +209,9 @@ export const WorkflowStepSchema = z
   .strict();
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
-/** A workflow file's frontmatter without name and extends. */
+/** A workflow file's frontmatter without name and extends. Steps are partial: `extends` merges them by index. */
 export const WorkflowFieldsSchema = z
-  .object({ steps: z.array(WorkflowStepSchema).min(1).optional() })
+  .object({ steps: z.array(WorkflowStepSchema.partial()).min(1).optional() })
   .strict();
 export type WorkflowFields = z.infer<typeof WorkflowFieldsSchema>;
 

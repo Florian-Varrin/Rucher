@@ -7,6 +7,7 @@ import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
+import { ENVIRONMENT_RULE, renderAgentLine } from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -437,6 +438,10 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       '## Mission',
       '',
       'Check it',
+      '',
+      '## Environment',
+      '',
+      ENVIRONMENT_RULE,
       '',
       '## Target hook',
       '',
@@ -1179,6 +1184,10 @@ test('a spawned finding records its planned agent and links to it at start', asy
       '',
       builtInKind('implement')?.contract,
       '',
+      '## Environment',
+      '',
+      ENVIRONMENT_RULE,
+      '',
       '## Findings 1 of mrv',
       `file: ${destination('mrv')}`,
       '',
@@ -1554,4 +1563,77 @@ test('a fork reads its contract in its brief and at start; a cold agent has it i
   const start = forkStartContext(carnet.agents.require(SESSION, 'fix')) ?? '';
   expect(start).toMatch(/^You are agent `fix`, an implement agent\. Your contract:/);
   expect(start).toContain(builtInKind('implement')?.contract ?? 'missing');
+});
+
+const BLOCKED = {
+  on: 'environment',
+  cause: 'Postgres refuses connections on 5432',
+  tried: 'pg_isready, a restart of the test container',
+};
+
+test('an agent stopped by its environment waits blocked with its cause, then resumes', async () => {
+  await call('agent_start', { name: 'db', task: 't', kind: 'research' });
+  const source = report('db', '# db\n\nStarted on the schema.\n');
+  expect(
+    (await call('agent_done', { name: 'db', report_path: source, blocked: BLOCKED })).text,
+  ).toBe('🚧 db blocked by its environment');
+  const copied = readFileSync(destination('db'), 'utf8');
+  expect(copied).toContain(
+    '## Blocked: environment\n\nCause: Postgres refuses connections on 5432\n\nTried: pg_isready, a restart of the test container',
+  );
+  const agent = carnet.agents.require(SESSION, 'db');
+  expect(agent.status).toBe('blocked');
+  expect(agent.blockedCause).toBe(BLOCKED.cause);
+  const [view] = carnet.status.view({ session: SESSION }).sessions;
+  expect(view?.waiting.map((item) => [item.name, item.action, item.blockedCause])).toEqual([
+    ['db', 'unblock', BLOCKED.cause],
+  ]);
+  expect(renderAgentLine(view!.waiting[0]!)).toBe(
+    '🚧 [rs] db  unblock · environment: Postgres refuses connections on 5432',
+  );
+  expect((await call('agent_list')).text).toContain(
+    '[blocked] blocked by environment: Postgres refuses connections on 5432',
+  );
+  const summary = (await call('agent_report', { name: 'db' })).text;
+  expect(summary).toContain('Blocked:\nCause: Postgres refuses connections on 5432');
+  expect(summary).toContain(
+    '**Blocked by its environment: Postgres refuses connections on 5432.**',
+  );
+  expect(summary).not.toContain('For the main');
+
+  await call('agent_step', { name: 'db', step: 'answered' });
+  const resumed = carnet.agents.require(SESSION, 'db');
+  expect(resumed.status).toBe('running');
+  expect(resumed.blockedCause).toBeNull();
+});
+
+test('a blocked end comes alone, with a one-line cause, and writes a report when there is none', async () => {
+  await call('agent_start', { name: 'db', task: 't', kind: 'plan' });
+  const source = report('db', '# db\n');
+  const mixed = await call('agent_done', {
+    name: 'db',
+    report_path: source,
+    blocked: BLOCKED,
+    questions: QUESTIONS,
+  });
+  expect(mixed.isError).toBe(true);
+  expect(mixed.text).toContain(
+    'db ends blocked by its environment: it hands in no questions with it',
+  );
+  const multiline = await call('agent_done', {
+    name: 'db',
+    report_path: source,
+    blocked: { ...BLOCKED, cause: 'down\nsince noon' },
+  });
+  expect(multiline.isError).toBe(true);
+  expect(multiline.text).toContain('the cause of a blocked end is one line');
+
+  const missing = join(root, 'never-written.md');
+  await call('agent_done', { name: 'db', report_path: missing, blocked: BLOCKED });
+  expect(readFileSync(destination('db'), 'utf8')).toContain('# db\n\n## Blocked: environment');
+});
+
+test('every agent is told once to stop on a broken environment', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'implement', worktree: false });
+  expect(forkStartContext(carnet.agents.require(SESSION, 'fix'))).toContain(ENVIRONMENT_RULE);
 });

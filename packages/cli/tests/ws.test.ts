@@ -207,7 +207,6 @@ function sessionIn(name: string, env: NodeJS.ProcessEnv, harnessPid?: number) {
   carnet.sessions.name(SESSION, 'shop-auth', 'Login flow');
   if (harnessPid)
     carnet.db.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(SESSION);
-  carnet.notes.add({ kind: 'learning', text: 'The api needs a seed before tests' });
   carnet.close();
 }
 
@@ -260,7 +259,7 @@ test('ws drop refuses while a session of the workspace is running', () => {
   expect(workspaceErrors(gone, () => workspaceDrop('nope', gone))).toBe(1);
 });
 
-test('ws drop archives the sessions and keeps notes and run directory; --purge deletes them', () => {
+test('ws drop archives the sessions and keeps the run directory; --purge deletes it', () => {
   const env = home();
   const runDirectory = createWorkspace('shop', { env }).runDirectory;
   sessionIn('shop', env);
@@ -273,16 +272,13 @@ test('ws drop archives the sessions and keeps notes and run directory; --purge d
   const back = createWorkspace('shop', { env });
   const carnet = openWorkspaceCarnet(back, { env });
   expect(carnet.sessions.get(SESSION)?.status).toBe('archived');
-  expect(carnet.notes.list()).toHaveLength(1);
   carnet.close();
 
   const purge = makeIo({ env });
   expect(workspaceDrop('shop', purge, { purge: true, isAlive: () => false })).toBe(0);
-  expect(purge.output.join('')).toContain('notes deleted: 1');
+  expect(purge.output.join('')).toContain(`run directory ${back.runDirectory} removed`);
   expect(existsSync(back.runDirectory)).toBe(false);
-  const empty = openWorkspaceCarnet(createWorkspace('shop', { env }), { env });
-  expect(empty.notes.list()).toHaveLength(0);
-  empty.close();
+  createWorkspace('shop', { env });
   expect(readFileSync(join(loadWorkspace('shop', env).definition, 'AGENTS.md'), 'utf8')).toBe('');
 });
 

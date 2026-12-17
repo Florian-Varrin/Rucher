@@ -48,14 +48,4 @@ steps:
 
 Plan, then implement with the same agent. Typical use: a step of a larger plan that needs planning first.`,
   },
-  {
-    name: 'spike',
-    source: `---
-name: spike
-steps:
-  - kind: research
----
-
-One research agent; its report comes back to you with every next step of research.`,
-  },
 ];

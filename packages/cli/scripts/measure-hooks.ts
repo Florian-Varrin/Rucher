@@ -1,5 +1,5 @@
 // What each hook injects into the model, in bytes and estimated tokens, on a throwaway home:
-// once on a fresh session, once on a session holding agents, notes and references.
+// once on a fresh session, once on a session holding agents and references.
 // Runs the built CLI: pnpm run build first.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -81,14 +81,6 @@ function populate(): void {
   const carnet = openCarnet({ env: home, workspace: 'shop' });
   try {
     carnet.table.set(SESSION, { text: 'Waiting on cache-check findings', status: 'review' });
-    for (let i = 1; i <= 40; i += 1) {
-      carnet.notes.add({
-        kind: ['learning', 'decision', 'dead_end'][i % 3]!,
-        text: `Note ${i}: the catalog cache refills on product update and keeps a TTL per route, so a stale price lasts at most one minute`,
-        repos: i % 2 ? ['api'] : [],
-        session: SESSION,
-      });
-    }
     for (let i = 1; i <= 12; i += 1) {
       const path = join(workspace.runDirectory, 'docs', `spec-${i}.md`);
       mkdirSync(join(workspace.runDirectory, 'docs'), { recursive: true });

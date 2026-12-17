@@ -33,8 +33,7 @@
               "agents": [],
               "waiting": [],
               "blocked": [],
-              "running": [],
-              "notes": []
+              "running": []
             }
           ],
           "kinds": []

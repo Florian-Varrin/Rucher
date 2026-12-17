@@ -2,8 +2,6 @@ import type { Carnet } from '../carnet.ts';
 import type { SessionEventType } from '@rucher/carnet';
 import { RULES_UPDATED_NOTICE, rulesVersion } from '../prompt/prompt.ts';
 import { interfaceById } from '../harnesses/registry.ts';
-import { memoryMaxCharacters } from '../memory.ts';
-import { memoryHalfLife } from '@rucher/carnet';
 import { purgeDays } from '@rucher/carnet';
 import { resumeSummary } from '../resume.ts';
 import { type Reference } from '@rucher/carnet';
@@ -45,30 +43,13 @@ function adoptContinuation(carnet: Carnet, session: Session, env: HookEnv): Sess
   return parent.parentId ? carnet.sessions.setParent(merged.id, parent.parentId) : merged;
 }
 
-// A fork inherits its parent's conversation, notes included; a resumed transcript still holds them.
-function startMemory(
-  carnet: Carnet,
-  session: Session,
-  source: string,
-  env: HookEnv,
-): string | undefined {
-  const options = {
-    maxCharacters: memoryMaxCharacters(env.RUCHER_MEMORY_MAX_CHARACTERS),
-    halfLifeDays: memoryHalfLife(env.RUCHER_MEMORY_HALF_LIFE_DAYS),
-  };
-  if (source === 'startup' || source === 'clear' || source === 'compact') {
-    return carnet.memory.atStart(session, options);
-  }
-  return undefined;
-}
-
 export function invalidConfigNotice(problem: string): string {
   return `rucher: workspace config ignored, cold agents refused until it is fixed (rucher config check): ${problem}`;
 }
 
 const LISTED_REFERENCES = 10;
 
-// The documents are a hint; the resume line, notes and notices must still reach the session.
+// The documents are a hint; the resume line and notices must still reach the session.
 function listedReferences(carnet: Carnet, session: string): Reference[] {
   try {
     return carnet.references.list(session);
@@ -88,20 +69,13 @@ function referencesContext(carnet: Carnet, session: string): string | undefined 
 }
 
 // The session state a conversation lacks after a start, a resume, a compaction or a clear.
-export function sessionContext(
-  carnet: Carnet,
-  session: Session,
-  source: string,
-  env: HookEnv,
-): string[] {
+export function sessionContext(carnet: Carnet, session: Session, source: string): string[] {
   const parts: string[] = [];
   if (source === 'resume') parts.push(resumeSummary(carnet, session));
   if (source === 'compact' || source === 'clear') {
     const digest = carnet.status.digest(session);
     if (digest) parts.push(digest);
   }
-  const memory = startMemory(carnet, session, source, env);
-  if (memory) parts.push(memory);
   const references = referencesContext(carnet, session.id);
   if (references) parts.push(references);
   return parts;
@@ -138,7 +112,7 @@ export function handleSessionStart(
   if (interfaceById(session.interface).hooks?.rendersSystemPrompt(source)) {
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
-  contextParts.push(...sessionContext(carnet, session, source, env));
+  contextParts.push(...sessionContext(carnet, session, source));
   if (
     session.promptVersion &&
     session.promptVersion !== rulesVersion(carnet.workspace, promptEnv)

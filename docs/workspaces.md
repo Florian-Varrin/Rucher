@@ -23,7 +23,7 @@ cd "$(rucher ws path shop)"          # the run directory (--def for the definiti
 rucher ws list                       # the workspaces, with repo and session counts
 rucher ws rename shop store          # rename the workspace (--dry-run to see what moves)
 rucher ws merge store shop           # merge store into shop, then remove store
-rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
+rucher ws drop store                 # archive its sessions, remove the definition
 ```
 
 `workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
@@ -35,22 +35,21 @@ rucher ws drop store                 # archive its sessions, remove the definiti
 1. the definition, with the `name` in `workspace.json`;
 2. the run directory, with the reports, sandboxes and git worktrees inside it; each worktree is repaired (`git worktree repair`) so its repo finds it at the new path;
 3. Claude Code's project folder for the run directory, with the transcripts, subagent folders and memory;
-4. the Carnet rows: sessions, notes and active days, and every stored path under the run directory, agents' worktrees included.
+4. the Carnet rows: sessions, and every stored path under the run directory, agents' worktrees included.
 
 The trust entry of `~/.claude.json` follows, and the run directory is synced.
 
 Inside the transcripts, the old `cwd` values stay as history, and so does the prompt history Claude Code keeps per folder.
 
-The rename is refused while a session of the workspace runs, and when the new name is taken, including by the notes or sessions a `ws drop` kept. Before anything moves, it saves a copy of the database in `~/.local/state/rucher/backups/`. If a step fails, the folders that moved are moved back and the database is left unchanged. `--dry-run` prints what would move and changes nothing.
+The rename is refused while a session of the workspace runs, and when the new name is taken, including by the sessions a `ws drop` kept. Before anything moves, it saves a copy of the database in `~/.local/state/rucher/backups/`. If a step fails, the folders that moved are moved back and the database is left unchanged. `--dry-run` prints what would move and changes nothing.
 
 ## Merging two workspaces
 
 `rucher ws merge <from> <into>` moves everything of `from` into `into`, then removes `from`:
 
 - **Carnet:**
-  - `from`'s sessions and active days move to `into`;
-  - `from`'s notes are numbered after `into`'s last one, in their order;
-  - a repo both workspaces hold under different names takes `into`'s name in the notes.
+  - `from`'s sessions move to `into`;
+  - a repo both workspaces hold under different names takes `into`'s name in the sessions.
 - **Run directory:**
   - reports and sandboxes move to `into`'s; a name already taken gets a `<from>-` prefix, and a report keeps its kept plan or research under the same prefix;
   - a git tree (a folder holding `.git`: a worktree, a clone, or an orphan worktree no repo registers) moves whole and keeps its place, with a `<from>-` prefix when taken; a worktree is repaired at its new path, keeps its uncommitted changes, and the agent holding it follows; the plan lists each tree on one line;

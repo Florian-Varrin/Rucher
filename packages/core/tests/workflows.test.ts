@@ -1,6 +1,6 @@
 import { loadKinds, loadWorkflows } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -59,18 +59,30 @@ test('the built-in workflows load and hold', () => {
     null,
   );
   expect(workflows.problems).toEqual([]);
-  expect([...workflows.resolved.keys()].sort()).toEqual([
-    'bugfix',
-    'feature',
-    'plan-implement',
-    'spike',
-  ]);
+  expect([...workflows.resolved.keys()].sort()).toEqual(['bugfix', 'feature', 'plan-implement']);
   expect(workflows.resolved.get('feature')?.value.steps?.map((step) => step.kind)).toEqual([
     'research',
     'plan',
     'implement',
     'review',
   ]);
+});
+
+test('spike is no longer built in: a user one still runs, and its run reads from its snapshot', async () => {
+  expect((await call('agent_start', { name: 'probe', task: 't', kind: 'spike' })).isError).toBe(
+    true,
+  );
+  const file = join(rucherPaths(carnet.env).config, 'workflows', 'spike.md');
+  userWorkflow(carnet.env, 'spike.md', '---\nname: spike\nsteps:\n  - kind: research\n---\n');
+  expect((await call('agent_start', { name: 'probe', task: 't', kind: 'spike' })).text).toContain(
+    'Workflow spike (run 1): step 1/1 research',
+  );
+  rmSync(file);
+  await call('agent_done', {
+    name: 'probe',
+    report_path: report('probe', '## For the main\n\nok'),
+  });
+  expect((await call('agent_report', { name: 'probe' })).text).toContain('Workflow spike (run 1)');
 });
 
 test('workflow checks refuse what a run could not follow, and extends finds cycles', () => {
@@ -87,13 +99,9 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   bad('elsewhere', '  - kind: research\n    then: inject\n  - kind: plan\n    via: promote');
   bad('research', '  - kind: research');
   bad('first', '  - kind: research\n    via: spawn');
+  bad('forked', '  - kind: research\n  - kind: plan\n    via: promote\n    mode: fork');
   userWorkflow(env, 'a.md', '---\nname: a\nextends: b\n---\n');
   userWorkflow(env, 'b.md', '---\nname: b\nextends: a\n---\n');
-  userWorkflow(
-    env,
-    'quick.md',
-    '---\nname: quick\nextends: feature\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n',
-  );
   const workflows = loadWorkflows(
     loadKinds(rucherPaths(env).config, null),
     rucherPaths(env).config,
@@ -111,9 +119,78 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   expect(problem('elsewhere')).toContain('leads elsewhere than the next step');
   expect(problem('research')).toContain('a kind is named research too');
   expect(problem('first')).toContain('the first step starts the run');
+  expect(problem('forked')).toContain('mode fork needs via spawn');
   expect(problem('a')).toContain('extends cycle');
   expect(workflows.resolved.has('a')).toBe(false);
-  expect(workflows.resolved.get('quick')?.value.steps).toHaveLength(2);
+});
+
+test('extends merges steps by index, a step beyond the inherited list added at the end', () => {
+  const env = testHome();
+  userWorkflow(
+    env,
+    'feature.md',
+    [
+      '---',
+      'name: feature',
+      'extends: feature',
+      'steps:',
+      '  - run: grok-build/grok-4.7',
+      '  - {}',
+      '  - kind: implement',
+      '  - run: claude-code/opus',
+      '---',
+      '',
+    ].join('\n'),
+  );
+  userWorkflow(
+    env,
+    'append.md',
+    '---\nname: append\nextends: plan-implement\nsteps:\n  - {}\n  - {}\n  - kind: review\n    via: spawn\n---\n',
+  );
+  userWorkflow(
+    env,
+    'swap.md',
+    '---\nname: swap\nextends: feature\nsteps:\n  - {}\n  - kind: implement\n---\n',
+  );
+  userWorkflow(env, 'bare.md', '---\nname: bare\nsteps:\n  - run: claude-code\n---\n');
+  userWorkflow(
+    env,
+    'rerun.md',
+    '---\nname: rerun\nextends: feature\nsteps:\n  - run: claude-code/opus\n  - run: claude-code/sonnet\n---\n',
+  );
+  const workflows = loadWorkflows(
+    loadKinds(rucherPaths(env).config, null),
+    rucherPaths(env).config,
+    null,
+  );
+  const problem = (name: string) =>
+    workflows.problems
+      .filter((item) => item.name === name)
+      .map((item) => item.message)
+      .join(' | ');
+  expect(problem('feature')).toBe('');
+  expect(workflows.resolved.get('feature')?.layer).toBe('user');
+  expect(workflows.resolved.get('feature')?.value.steps).toEqual([
+    { kind: 'research', run: { harness: 'grok-build', model: 'grok-4.7' } },
+    { kind: 'plan', via: 'promote' },
+    { kind: 'implement', via: 'promote' },
+    {
+      kind: 'review',
+      via: 'spawn',
+      loop: { back: 'resume source' },
+      then: 'inject',
+      run: { harness: 'claude-code', model: 'opus' },
+    },
+  ]);
+  expect(problem('append')).toBe('');
+  expect(workflows.resolved.get('append')?.value.steps?.map((step) => step.kind)).toEqual([
+    'plan',
+    'implement',
+    'review',
+  ]);
+  expect(problem('swap')).toContain('step 2 (implement): via promote or via spawn');
+  expect(problem('bare')).toContain('step 1: kind is required');
+  expect(problem('rerun')).toContain("via promote keeps the agent's harness and model");
 });
 
 test('feature runs from research to review, a human gesture between each step', async () => {
@@ -342,7 +419,7 @@ test('a step run is the launch level: a fork keeps the main harness, cold resolv
   userWorkflow(
     carnet.env,
     'mixed.md',
-    ['---', 'name: mixed', 'steps:', '  - kind: research', '    run: cursor/grok', '---'].join(
+    ['---', 'name: mixed', 'steps:', '  - kind: research', '    run: grok-build/grok', '---'].join(
       '\n',
     ),
   );
@@ -360,6 +437,61 @@ test('a step run is the launch level: a fork keeps the main harness, cold resolv
       })
     ).text,
   ).toContain('HARNESS_UNAVAILABLE');
+});
+
+test('a step mode is the launch level: the launch flags win, a fork step keeps the main run', async () => {
+  userWorkflow(
+    carnet.env,
+    'chain.md',
+    [
+      '---',
+      'name: chain',
+      'steps:',
+      '  - { kind: research, mode: cold }',
+      '  - { kind: plan, via: promote, mode: cold }',
+      '---',
+    ].join('\n'),
+  );
+  expect((await call('agent_start', { name: 'deep', task: 't', kind: 'chain' })).text).toContain(
+    'MISSION_REQUIRED',
+  );
+  await call('agent_start', { name: 'deep', task: 't', kind: 'chain', fork: true });
+  expect(carnet.agents.require(SESSION, 'deep').context).toBe('fork');
+  await call('agent_done', { name: 'deep', report_path: report('deep', '## For the main\nx\n') });
+  expect((await call('agent_promote', { name: 'deep', kind: 'plan' })).text).toContain(
+    'MISSION_REQUIRED',
+  );
+  await call('agent_promote', { name: 'deep', kind: 'plan', mission: 'm' });
+  expect(carnet.agents.require(SESSION, 'deep').context).toBe('cold');
+
+  const main = carnet.sessions.require(SESSION);
+  userWorkflow(
+    carnet.env,
+    'forked.md',
+    [
+      '---',
+      'name: forked',
+      'steps:',
+      `  - { kind: review, mode: fork, run: ${main.harness}/other }`,
+      '---',
+    ].join('\n'),
+  );
+  expect(
+    (await call('agent_start', { name: 'look', task: 't', kind: 'forked', target: 'main' })).text,
+  ).toContain('RUN_FIXED');
+  userWorkflow(
+    carnet.env,
+    'forked.md',
+    [
+      '---',
+      'name: forked',
+      'steps:',
+      `  - { kind: review, mode: fork, run: ${main.harness} }`,
+      '---',
+    ].join('\n'),
+  );
+  await call('agent_start', { name: 'look', task: 't', kind: 'forked', target: 'main' });
+  expect(carnet.agents.require(SESSION, 'look').context).toBe('fork');
 });
 
 test('closing the implementer lets the loop reviewer resume', async () => {

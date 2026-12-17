@@ -1,5 +1,5 @@
 import type { Brief, BriefPart } from '../brief.ts';
-import { formatBytes } from '@rucher/render';
+import { ENVIRONMENT_RULE, formatBytes } from '@rucher/render';
 
 function partLines(part: BriefPart): string[] {
   const missing = part.missing ? ' (missing)' : '';
@@ -22,6 +22,7 @@ export function renderBrief(brief: Brief): string {
       : [];
     lines.push('## Contract', '', ...replaces, brief.contract, '');
   }
+  lines.push('## Environment', '', ENVIRONMENT_RULE, '');
   const references = brief.parts.filter((part) => part.type === 'reference');
   if (references.length) {
     lines.push('## Documents to read', '', ...references.flatMap(partLines), '');

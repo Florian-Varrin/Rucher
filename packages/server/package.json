@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "@rucher/carnet": "workspace:*",
-    "@rucher/config": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/harness-claude-code": "workspace:*",
     "@rucher/mcp": "workspace:*",

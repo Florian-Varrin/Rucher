@@ -63,6 +63,9 @@ export const ACTION_SCHEMAS = {
       .optional(),
     produced: z.array(deliverable).optional(),
     recommendedThen: recommendedThen.optional(),
+    blocked: z
+      .object({ on: z.literal('environment'), cause: z.string().min(1), tried: z.string().min(1) })
+      .optional(),
   }),
   'questions.answer': z.array(z.object({ n: z.number().int(), answer: z.string() })),
   'agent.step': z.object({

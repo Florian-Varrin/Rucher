@@ -49,47 +49,19 @@ test('workspaces sharing one database only see their own sessions', () => {
   expect(codeOf(() => shop.sessions.find(BLOG.slice(0, 6)))).toBe('SESSION_NOT_FOUND');
 });
 
-test('a session needs a workspace, and so do notes', () => {
+test('a session needs a workspace', () => {
   const db = openDatabase(MEMORY_DB);
   const loose = workspaceCarnet(db, null);
   expect(
     codeOf(() => loose.sessions.create({ id: LOOSE, kind: 'active', name: 'scratch', cwd: '/' })),
   ).toBe('NO_WORKSPACE');
   expect(loose.sessions.list()).toEqual([]);
-  expect(codeOf(() => loose.notes.add({ kind: 'learning', text: 'No workspace here' }))).toBe(
-    'NO_WORKSPACE',
-  );
-});
-
-test('note numbers start at 1 in each workspace and drive drop, cite and replacement', () => {
-  const { shop, blog } = twoWorkspaces();
-  shop.notes.add({ kind: 'learning', text: 'The cart caches for a minute' });
-  shop.notes.add({ kind: 'decision', text: 'Prices are stored in cents' });
-  const first = blog.notes.add({ kind: 'learning', text: 'Drafts are never indexed' }).note;
-  expect(first.id).toBe(1);
-  expect(shop.notes.list().map((note) => note.id)).toEqual([2, 1]);
-  shop.notes.cite(1, { why: 'Kept the cart cache' });
-  shop.notes.drop(2, { reason: 'Prices moved to a service', replacedBy: 1 });
-  expect(shop.notes.get(2)).toMatchObject({ replacedBy: 1 });
-  expect(shop.notes.show(1).citations.map((citation) => citation.note)).toEqual([1]);
-  expect(blog.notes.show(1).citationCount).toBe(0);
-  expect(codeOf(() => blog.notes.get(2) ?? blog.notes.show(2))).toBe('NOTE_NOT_FOUND');
-});
-
-test('active days are counted per workspace', () => {
-  const { db, shop, blog } = twoWorkspaces();
-  shop.notes.recordActiveDay();
-  blog.notes.recordActiveDay();
-  const days = db.prepare('SELECT workspace FROM active_days ORDER BY workspace').all();
-  expect(days.map((row) => row.workspace)).toEqual(['blog', 'shop']);
 });
 
 test('the seams resolve and archive a workspace by name', () => {
   const { db, shop } = twoWorkspaces();
   shop.sessions.create({ id: SHOP, kind: 'active', name: 'auth', cwd: '/shop' });
   shop.agents.start(SHOP, { name: 'cart', task: 'Show the cart', kind: 'plan' });
-  shop.notes.add({ kind: 'learning', text: 'The cart caches for a minute' });
-  shop.notes.recordActiveDay();
   expect(sessionWorkspaceName(db, SHOP)).toBe('shop');
   expect(sessionWorkspaceName(db, BLOG)).toBeUndefined();
   expect(archiveWorkspaceSessions(db, 'shop', '2026-11-03T10:00:00.000Z')).toBe(1);
@@ -107,7 +79,7 @@ test('v9 keeps the rows of a v8 database, under the empty workspace name', () =>
     `INSERT INTO notes (kind, text, created_at) VALUES ('learning', 'Old note', '2026-11-01')`,
   );
   db.exec(`INSERT INTO active_days (day) VALUES ('2026-11-01')`);
-  migrate(db);
+  migrate(db, 10);
   expect(sessionWorkspaceName(db, SHOP)).toBe('');
   expect(db.prepare('SELECT workspace, number FROM notes').get()).toEqual({
     workspace: '',

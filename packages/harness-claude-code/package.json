@@ -32,7 +32,6 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "catalog:",
-    "@rucher/carnet": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/protocol": "workspace:*",
     "@rucher/system": "workspace:*"

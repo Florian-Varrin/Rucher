@@ -14,6 +14,7 @@ import {
 } from './agent-json.ts';
 import {
   type AgentMode,
+  DEFAULT_HARNESS,
   type KindAccess,
   type KindCatalog,
   type KindDefinition,
@@ -23,7 +24,6 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
-import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
 import { endRunsOf } from './workflow-runs.ts';
@@ -117,8 +117,6 @@ export function mainTargetRange(target: string): string | null | undefined {
 
 export type AgentContext = 'fork' | 'cold';
 
-export const CLAUDE_CODE_HARNESS = 'claude-code';
-
 export interface Agent {
   id: number;
   session: string;
@@ -146,7 +144,7 @@ export interface Agent {
   statusSince: string;
   harness: string | null;
   model: string | null;
-  // The harness's own id for the agent: an SDK session, a Cursor agent.
+  // The harness's own id for the agent: an SDK session, a Grok Build agent.
   harnessRef: string | null;
   // The resolved kind as launched or last promoted, so a kind edited later never changes it.
   kindDef: Snapshot | null;
@@ -158,6 +156,8 @@ export interface Agent {
   // The workflow run it belongs to and the step it holds there.
   workflowRun: number | null;
   stepIndex: number | null;
+  // Why its environment stopped it, while it waits blocked.
+  blockedCause: string | null;
 }
 
 export interface StartAgentInput {
@@ -195,6 +195,8 @@ export interface FinishAgentInput {
   hasQuestions: boolean;
   produced?: Produced | undefined;
   recommendedThen?: RecommendedThen | undefined;
+  // Ends blocked by its environment instead of handing work in.
+  blockedCause?: string | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -234,6 +236,7 @@ export interface AgentRow {
   recommended_then: string | null;
   workflow_run: number | null;
   step_index: number | null;
+  blocked_cause: string | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -270,6 +273,7 @@ export function toAgent(row: AgentRow): Agent {
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
+    blockedCause: row.blocked_cause,
   };
 }
 
@@ -477,7 +481,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       at,
       at,
-      input.harness ?? CLAUDE_CODE_HARNESS,
+      input.harness ?? DEFAULT_HARNESS,
       input.model ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
@@ -512,13 +516,6 @@ export function resolveAttachments(
         const reference = getReference(ctx, input.id);
         if (reference?.session !== session || reference.removedAt) {
           throw new RucherError('INVALID_ATTACHMENT', `No reference ${input.id} in this session`);
-        }
-        return input;
-      }
-      case 'notes': {
-        const unknown = (input.ids ?? []).filter((id) => !getNote(ctx, id));
-        if (unknown.length) {
-          throw new RucherError('INVALID_ATTACHMENT', `No note ${unknown.join(', ')}`);
         }
         return input;
       }
@@ -658,7 +655,9 @@ export function updateAgent(
   ctx.db
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
-         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE id = ?`,
+         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ?,
+         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END
+       WHERE id = ?`,
     )
     .run(
       note,
@@ -667,6 +666,7 @@ export function updateAgent(
       input.reportPath ?? null,
       blockedOn,
       nowIso(ctx),
+      input.status,
       current.id,
     );
   return agentById(ctx, current.id);
@@ -679,16 +679,16 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status = statusWhenDone(
-    { ...agent, produced: input.produced ?? agent.produced },
-    input.hasQuestions,
-  );
+  const status = input.blockedCause
+    ? 'blocked'
+    : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
-         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then)
+         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
+         blocked_cause = ?
        WHERE id = ?`,
     )
     .run(
@@ -699,6 +699,7 @@ export function finishAgent(
       at,
       toJsonColumn(producedSchema, input.produced, 'produced'),
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
+      input.blockedCause ?? null,
       agent.id,
     );
   if (!agent.harnessAgentId) publishPending(ctx, agent.id);

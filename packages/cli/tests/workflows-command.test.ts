@@ -25,7 +25,7 @@ function setup() {
 }
 
 const QUICK =
-  '---\nname: quick\nextends: feature\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n';
+  '---\nname: quick\nextends: plan-implement\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n';
 const OPUS = QUICK.replace('via: promote', 'via: promote\n    run: claude-code/opus');
 
 test('workflows list shows the built-ins and the layers, show gives each step its transition', () => {
@@ -35,7 +35,7 @@ test('workflows list shows the built-ins and the layers, show gives each step it
   expect(workflowsList(io, { workspace: 'shop' })).toBe(0);
   const output = io.output.join('');
   expect(output).toMatch(/feature\s+built-in\s+research → plan → implement → review/);
-  expect(output).toMatch(/quick\s+workspace\s+plan → implement extends feature/);
+  expect(output).toMatch(/quick\s+workspace\s+plan → implement extends plan-implement/);
   const show = makeIo({ env });
   expect(workflowsShow(show, 'feature')).toBe(0);
   const text = show.output.join('');

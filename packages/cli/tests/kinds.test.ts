@@ -63,7 +63,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
   expect(next.length).toBeLessThan(1000);
 });
 
-test('Carnet holds every next step and contract, generated from docs/actions and docs/kinds', () => {
+test('Config holds every next step and contract, generated from docs/actions and docs/kinds', () => {
   const actions = readActions();
   for (const [file, content] of generatedFiles(readKinds(), actions)) {
     expect(readFileSync(`${GENERATED_DIRECTORY}/${file}`, 'utf8')).toBe(content);
@@ -73,6 +73,7 @@ test('Carnet holds every next step and contract, generated from docs/actions and
   );
   expect(parts).toEqual({
     apply: ['ask', 'option', 'steps', 'now', 'commit'],
+    blocked: ['blocked'],
     close: ['option'],
     deliver: ['keep', 'option', 'commit', 'steps', 'push', 'pr'],
     discuss: ['discuss'],

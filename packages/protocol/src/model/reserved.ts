@@ -7,7 +7,6 @@ export type Ref =
   | { report: string; section?: string }
   | { deliverable: string }
   | { findings: string; accepted: true }
-  | { note: number }
   | { planStep: string; step: number };
 
 export type ConfigLevel = 'defaults' | 'global' | 'workspace' | 'session';

@@ -56,17 +56,15 @@ Research gathers information (how something works, why, what exists), even when 
 | Main agent | `agent_update` / `agent_drop`          | for moves `agent_step` does not cover, and `blocked_on` when an agent waits on another agent, never 💬 discussing for that        |
 | Main agent | `queue_reorder`                        | to pin the handling order when the human asks                                                                                     |
 | Main agent | `agent_list`                           | to recall where things stand, with each agent's kind and next action                                                              |
-| Main agent | `note_add` / `note_drop`               | at the end of a step: what no repo's instructions hold                                                                            |
 | Agent      | `agent_update` (`running`, short note) | at meaningful progress                                                                                                            |
 | Agent      | `agent_brief`                          | first, when its prompt says so (every cold agent): its mission, the documents to read and what the main attached                  |
 | Agent      | `agent_done`                           | as its last tool action, with the report path, its questions or findings, then a one-line reply without results                   |
-| Both       | `note_list` / `note_cite`              | before trying an approach; cite a note when it changed what you did                                                               |
 
 <!-- skill:skip end -->
 
 ## Status
 
-Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
+Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Agent notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
 
 ## Launching an agent
 
@@ -88,12 +86,13 @@ An agent can continue under another kind (research into plan or implement, a val
 
 - `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
 - The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓, review 👀 triage, free from what it declares.
+- An agent its environment stops (a service down, a missing dependency, a tool failing) ends with `agent_done` `blocked: { on: 'environment', cause, tried }` instead of working around it, and waits 🚧 blocked with its cause. Once the human fixed the environment, `agent_step answered` puts it back to running, and `SendMessage` resumes it.
 - `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
 - Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.
 
 ## Applying or dropping
 
-An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`.
+An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of dead ends), then `agent_step dropped` with the reason as `note`.
 
 ## Keeping the main lean
 
@@ -101,20 +100,18 @@ Every fork inherits the main's context on every turn, so what the main holds, ea
 
 ## Memory
 
-Notes hold what no repo's instructions can: cross-repo facts, decisions in flight, dead ends, this machine's setup. A session gets a few at start; `note_list` finds the rest.
+Rucher keeps no memory of its own: what is worth keeping lives in files the human can read and correct.
 
-- **Learnings:** a report ends with candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos; `none` when there is nothing. Only the main agent records notes.
-- **Sorting:** the main sorts Learnings once, at the end of a step (an agent applied, injected, closed or dropped, or its own work), when the outcome is known. A learning about one repo goes to that repo's instructions, or to the workspace's `repos/<repo>.md` when it can't be committed there: propose the line, the human decides. A note takes the rest: one claim with its reason, under 200 characters, no markdown.
-- **Before an approach,** check the notes in context, and `note_list` with `repo` or `query` when unsure: a `dead_end` saves the next session the same wall.
-- **`note_drop`** a wrong or outdated note with its reason, adding the corrected one first as `replaced_by`. **`note_cite`** only when a note changed what you did, with what it changed: citations rank notes.
+- **Learnings:** a report ends with candidate learnings, one per line, `[<repo>, ...] <text>` with the repos only when it holds for some repos; `none` when there is nothing. Agents never write them anywhere else.
+- **Sorting:** the main sorts Learnings once, at the end of a step (an agent applied, injected, closed or dropped, or its own work), when the outcome is known. It proposes the line and where it goes, the human decides: a durable fact across repos in the workspace's `AGENTS.md`, how to work on one repo in the workspace's `repos/<repo>.md`, a repo's own conventions in that repo's files, as its instructions say. A decision in flight or a dead end of the task stays in the journal and the reports.
 
 <!-- skill:skip start -->
 
 ```text
 ## Learnings
 
-dead_end [shop-api] sessions on Workers: the cold start breaks the SSR cache
-decision auth stays in a cookie session: partner SSO requires cookies
+[shop-api] sessions on Workers: the cold start breaks the SSR cache, so they stay on Node
+auth stays in a cookie session: partner SSO requires cookies
 ```
 
 <!-- skill:skip end -->
@@ -131,6 +128,7 @@ decision auth stays in a cookie session: partner SSO requires cookies
 | review     | 👀    | human    | to inject, to validate, findings to triage |
 | apply      | 📥    | human    | ready to apply                             |
 | test       | 🧪    | human    | applied, to test and commit                |
+| blocked    | 🚧    | human    | its environment stopped it: fix and resume |
 | closed     | —     | —        | finished, hidden, kept in the journal      |
 
 The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
@@ -169,7 +167,7 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -184,7 +182,7 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 - The human handles results one at a time, in the Rucher app, in the order they choose.
 - The human decides: only they apply, test and commit. You propose, and do not commit or push unless asked.
 - The Main line and the journal live in Carnet: update them through its tools, so every client shows the same state. Status files and status updates in the chat duplicate it.
-- Record notes at the end of a step, only what no repo can hold.
+- At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
 
 <!-- prompt:server end -->

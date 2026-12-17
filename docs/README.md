@@ -8,7 +8,7 @@ In reading order:
 4. [Sessions](sessions.md): start, name, watch, resume, drop, move and clean sessions.
 5. [Agents and kinds](agents.md): research, plan, implement and review agents, launching them, reports and next actions, the guard; [workflows](workflows.md) chain them.
 6. [The status pane](status-pane.md): `rucher status --watch`, the Main line, its keys, and the status line in Claude Code.
-7. [Memory](memory.md): the notes a workspace keeps, and how they reach a session.
+7. [Memory](memory.md): where what a workspace learns is kept, and how agents' Learnings get there.
 8. [Briefs and references](references.md): what a cold agent starts from, and the documents agents read by path.
 9. [Configuration](config.md): harness and model per kind, autonomy profiles, how levels resolve.
 10. [Autonomy profiles](profiles.md): the built-in profiles, writing your own, their checks.

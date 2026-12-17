@@ -29,22 +29,13 @@ export const AgentViewSchema = z.object({
   }),
   blockedOn: z.string().nullable(),
   blocked: z.boolean(),
+  blockedCause: z.string().nullable(),
   note: z.string().nullable(),
   pinned: z.boolean(),
   promotedFrom: z.string().nullable(),
   reportPath: z.string().nullable(),
   sandbox: z.string().nullable(),
   target: z.string().nullable(),
-});
-
-export const NoteActivitySchema = z.object({
-  activity: z.string(),
-  note: z.number().int(),
-  kind: z.string(),
-  text: z.string(),
-  similarNotes: z.array(z.number().int()),
-  replacedBy: z.number().int().nullable(),
-  at: z.string(),
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
@@ -62,7 +53,6 @@ export const SessionViewSchema = z.object({
   waiting: z.array(AgentViewSchema),
   blocked: z.array(AgentViewSchema),
   running: z.array(AgentViewSchema),
-  notes: z.array(NoteActivitySchema),
 });
 
 export const StatusViewSchema = z.object({

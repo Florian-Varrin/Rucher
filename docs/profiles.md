@@ -35,7 +35,7 @@ name: bot-prudent
 extends: bot
 gestures: { commit: human, triage: human }
 budget: { tokens: 500k, reviewRounds: 2 }
-run: { review: cursor/grok-4.7 }
+run: { review: grok-build/grok-4.7 }
 ---
 
 Bot for client repos: it prepares, I keep triage and commits.
