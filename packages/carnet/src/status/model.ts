@@ -5,12 +5,20 @@ export const AGENT_STATUSES = [
   'review',
   'apply',
   'test',
+  'blocked',
   'closed',
 ] as const;
 
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
-export const USER_ACTION_STATUSES = ['discussing', 'answer', 'review', 'apply', 'test'] as const;
+export const USER_ACTION_STATUSES = [
+  'discussing',
+  'answer',
+  'review',
+  'apply',
+  'test',
+  'blocked',
+] as const;
 
 export type UserActionStatus = (typeof USER_ACTION_STATUSES)[number];
 

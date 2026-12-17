@@ -34,7 +34,7 @@ Running
   ⏳ [im] sso      promoted from plan
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running
 ```
 
 - **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.

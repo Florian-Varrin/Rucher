@@ -157,6 +157,8 @@ export interface Agent {
   // The workflow run it belongs to and the step it holds there.
   workflowRun: number | null;
   stepIndex: number | null;
+  // Why its environment stopped it, while it waits blocked.
+  blockedCause: string | null;
 }
 
 export interface StartAgentInput {
@@ -194,6 +196,8 @@ export interface FinishAgentInput {
   hasQuestions: boolean;
   produced?: Produced | undefined;
   recommendedThen?: RecommendedThen | undefined;
+  // Ends blocked by its environment instead of handing work in.
+  blockedCause?: string | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -233,6 +237,7 @@ export interface AgentRow {
   recommended_then: string | null;
   workflow_run: number | null;
   step_index: number | null;
+  blocked_cause: string | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -269,6 +274,7 @@ export function toAgent(row: AgentRow): Agent {
     recommendedThen: fromJsonColumn(recommendedThenSchema, row.recommended_then),
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
+    blockedCause: row.blocked_cause,
   };
 }
 
@@ -650,7 +656,9 @@ export function updateAgent(
   ctx.db
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
-         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ? WHERE id = ?`,
+         report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ?,
+         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END
+       WHERE id = ?`,
     )
     .run(
       note,
@@ -659,6 +667,7 @@ export function updateAgent(
       input.reportPath ?? null,
       blockedOn,
       nowIso(ctx),
+      input.status,
       current.id,
     );
   return agentById(ctx, current.id);
@@ -671,16 +680,16 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
-  const status = statusWhenDone(
-    { ...agent, produced: input.produced ?? agent.produced },
-    input.hasQuestions,
-  );
+  const status = input.blockedCause
+    ? 'blocked'
+    : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
   const at = nowIso(ctx);
   // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
-         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then)
+         produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
+         blocked_cause = ?
        WHERE id = ?`,
     )
     .run(
@@ -691,6 +700,7 @@ export function finishAgent(
       at,
       toJsonColumn(producedSchema, input.produced, 'produced'),
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
+      input.blockedCause ?? null,
       agent.id,
     );
   if (!agent.harnessAgentId) publishPending(ctx, agent.id);

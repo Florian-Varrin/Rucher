@@ -28,6 +28,11 @@ const AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_
   target, blocked_on, sandbox, launch_requested_at, status_since, backend, model, backend_ref,
   kind_def, context, mission, attachments, produced, recommended_then`;
 
+const V30_AGENT_COLUMNS = `id, session, name, task, status, note, report_path, base_commit, worktree,
+  queue_order, started_at, updated_at, harness_agent_id, pending_status, done_at, kind, promoted_from,
+  target, blocked_on, sandbox, launch_requested_at, status_since, harness, model, harness_ref,
+  kind_def, context, mission, attachments, produced, recommended_then, workflow_run, step_index`;
+
 const V20_KIND_DEF = `CASE kind ${Object.entries(V20_KIND_DEFS)
   .map(([kind, definition]) => `WHEN ${sqlText(kind)} THEN ${sqlText(JSON.stringify(definition))}`)
   .join(' ')} END`;
@@ -822,6 +827,59 @@ DROP TABLE note_repos;
 DROP TABLE notes;
 DROP TABLE active_days;
 DROP TABLE session_repos;
+`,
+  // An agent stopped by its environment waits on the human as blocked, with the cause it gave.
+  `
+CREATE TABLE agents_new (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id),
+  name TEXT NOT NULL,
+  task TEXT,
+  status TEXT NOT NULL CHECK (status IN
+    ('running', 'discussing', 'answer', 'review', 'apply', 'test', 'blocked', 'closed')),
+  note TEXT,
+  report_path TEXT,
+  base_commit TEXT,
+  worktree TEXT,
+  queue_order INTEGER,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  harness_agent_id TEXT,
+  pending_status TEXT,
+  done_at TEXT,
+  kind TEXT NOT NULL,
+  promoted_from TEXT,
+  target TEXT,
+  blocked_on TEXT,
+  sandbox TEXT,
+  launch_requested_at TEXT,
+  status_since TEXT,
+  harness TEXT,
+  model TEXT,
+  harness_ref TEXT,
+  kind_def TEXT NOT NULL,
+  context TEXT CHECK (context IN ('fork', 'cold')),
+  mission TEXT,
+  attachments TEXT,
+  produced TEXT,
+  recommended_then TEXT,
+  workflow_run INTEGER REFERENCES workflow_runs(id) ON DELETE SET NULL,
+  step_index INTEGER,
+  blocked_cause TEXT
+);
+INSERT INTO agents_new (${V30_AGENT_COLUMNS})
+SELECT ${V30_AGENT_COLUMNS} FROM agents;
+DROP TABLE agents;
+-- Other tables' triggers name agents: the modern rename would refuse them while it is gone.
+PRAGMA legacy_alter_table = ON;
+ALTER TABLE agents_new RENAME TO agents;
+PRAGMA legacy_alter_table = OFF;
+CREATE UNIQUE INDEX agents_open_name ON agents(session, name) WHERE status != 'closed';
+CREATE INDEX agents_session_status ON agents(session, status);
+CREATE INDEX agents_session_name ON agents(session, name, id);
+CREATE INDEX agents_harness_agent_id ON agents(session, harness_agent_id);
+${SEARCH_TRIGGERS}
+${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'agents'))}
 `,
 ];
 

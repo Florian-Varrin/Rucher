@@ -64,6 +64,7 @@ function actionDetail(agent: AgentView): string | null {
     // Questions asked only in the report prose have no count to show.
     return agent.status === 'answer' ? 'questions' : 'plan';
   }
+  if (agent.action === 'unblock') return `environment: ${agent.blockedCause ?? '?'}`;
   if (agent.action !== 'triage') return null;
   const pending = findings?.pending ?? 0;
   const deferred = findings?.deferred ?? 0;
@@ -146,7 +147,11 @@ export function renderReportHeader(agent: AgentView): string {
 export function renderAgentListLine(agent: AgentView): string {
   const action = agent.status === 'running' ? '' : ` → ${agent.gesture}`;
   const target = agent.target ? ` on ${agent.target}` : '';
-  const blocked = agent.blockedOn ? ` blocked on ${agent.blockedOn}` : '';
+  const blocked = agent.blockedOn
+    ? ` blocked on ${agent.blockedOn}`
+    : agent.blockedCause
+      ? ` blocked by environment: ${agent.blockedCause}`
+      : '';
   const note = agent.note ? ` — ${agent.note}` : '';
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';

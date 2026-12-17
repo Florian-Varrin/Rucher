@@ -30,7 +30,7 @@ Running
   ⏳ [im] billing — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --all snapshot > all kind 1`] = `
@@ -57,7 +57,7 @@ Running
   nothing
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --watch first frame snapshot 1`] = `
@@ -102,7 +102,7 @@ Running
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer
-👀 review · 📥 apply · 🧪 test · ⏳ running",
+👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
   "[?25h",
 ]
 `;
@@ -126,7 +126,7 @@ exports[`rucher status snapshot, once > color 1`] = `
   ⏳ [2m[im][22m billing — migrating the schema
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
-[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running[22m"
+[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
 `;
 
 exports[`rucher status snapshot, once > default 1`] = `
@@ -148,7 +148,7 @@ Running
   ⏳ [im] billing — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > kind 1`] = `
@@ -167,7 +167,7 @@ Running
   nothing
 
 [pl] plan
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > narrow 1`] = `
@@ -189,7 +189,7 @@ Running
   ⏳ [im] billing — migrating …
 
 [im] implement · [pl] plan · …
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > other 1`] = `
@@ -205,7 +205,7 @@ Running
   ⏳ [rs] docs
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > rows 1`] = `
@@ -222,5 +222,5 @@ Waiting on agents
   … 3 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;

@@ -1,5 +1,5 @@
 import { deliverText, RucherError } from '@rucher/protocol';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
@@ -40,6 +40,14 @@ export interface FinishWithInput {
   findings?: readonly FindingInput[] | undefined;
   produced?: readonly Deliverable[] | undefined;
   recommendedThen?: RecommendedThen | undefined;
+  blocked?: BlockedInput | undefined;
+}
+
+// The agent's environment stops it: it ends here rather than work around it.
+export interface BlockedInput {
+  on: 'environment';
+  cause: string;
+  tried: string;
 }
 
 export interface FinishResult {
@@ -58,6 +66,53 @@ function keepReport(carnet: Carnet, agent: Agent, reportFile: string): string {
   return destination;
 }
 
+function blockedSection(blocked: BlockedInput): string {
+  return `## Blocked: ${blocked.on}\n\nCause: ${blocked.cause}\n\nTried: ${blocked.tried}`;
+}
+
+// A blocked end replaces the work, so it comes alone, with its cause on one line.
+function checkBlocked(name: string, input: FinishWithInput & { blocked: BlockedInput }): void {
+  const others = [
+    input.questions?.length && 'questions',
+    input.findings?.length && 'findings',
+    input.produced?.length && 'produced',
+    input.recommendedThen && 'recommended_then',
+  ].filter(Boolean);
+  if (others.length) {
+    throw new RucherError(
+      'INVALID_DELIVERABLE',
+      `${name} ends blocked by its ${input.blocked.on}: it hands in no ${others.join(', ')} with it`,
+    );
+  }
+  if (/\n/.test(input.blocked.cause.trim())) {
+    throw new RucherError('INVALID_INPUT', `${name}: the cause of a blocked end is one line`);
+  }
+}
+
+function finishBlocked(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  input: FinishWithInput & { blocked: BlockedInput },
+): FinishResult {
+  checkBlocked(agent.name, input);
+  const blocked = { ...input.blocked, cause: input.blocked.cause.trim() };
+  // A report is still the record of what was tried, even when the agent wrote none.
+  if (!existsSync(input.reportPath)) writeFileSync(input.reportPath, `# ${agent.name}\n`);
+  const kept = keepReport(carnet, agent, input.reportPath);
+  carnet.discussions.settle(agent.id, null, null);
+  const report = readReport(kept);
+  const finished = carnet.agents.finish(session, agent.name, {
+    reportPath: kept,
+    hasQuestions: false,
+    blockedCause: blocked.cause,
+  });
+  if (report !== undefined && !hasSection(report, ['blocked'])) {
+    appendToReport(kept, blockedSection(blocked));
+  }
+  return { agent: finished };
+}
+
 // Structured questions and findings are the only copy the fork writes; the report gets them from here.
 export function finishWith(
   carnet: Carnet,
@@ -66,6 +121,8 @@ export function finishWith(
   input: FinishWithInput,
 ): FinishResult {
   const agent = requireOpenAgent(carnet, session, name);
+  if (input.blocked)
+    return finishBlocked(carnet, session, agent, { ...input, blocked: input.blocked });
   const kept = keepReport(carnet, agent, input.reportPath);
   // A new hand-in replaces the items under discussion.
   carnet.discussions.settle(agent.id, null, null);
@@ -345,7 +402,9 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       const next =
         input.next ??
         (input.step === 'answered'
-          ? statusAfterAnswers(agent)
+          ? agent.status === 'blocked'
+            ? 'running'
+            : statusAfterAnswers(agent)
           : (DEFAULT_NEXT[input.step] as OpenAgentStatus));
       carnet.events.log(session, { type: input.step, agent: name, note });
       // A step means the human is handling the agent, so it no longer waits on another one.

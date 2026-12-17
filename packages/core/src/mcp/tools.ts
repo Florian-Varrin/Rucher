@@ -212,6 +212,7 @@ const findingInput = z.object({
 });
 
 const DONE_WORDS: Partial<Record<AgentStatus, string>> = {
+  blocked: 'blocked by its environment',
   answer: 'needs answers',
   review: 'ready for review',
   apply: 'ready to apply',
@@ -239,6 +240,16 @@ const agentDone = defineTool({
     has_questions: z.boolean().optional().describe('Only when the report asks outside questions'),
     produced: z.array(deliverable).optional().describe('Declared kinds: what you hand in'),
     recommended_then: recommendedThen.optional(),
+    blocked: z
+      .object({
+        on: z.literal('environment'),
+        cause: z.string().min(1).describe('One line'),
+        tried: z.string().min(1).describe('What you tried before stopping'),
+      })
+      .optional()
+      .describe(
+        'Your environment stops you (service down, missing dependency, tool failing): end here instead of working around it',
+      ),
   }),
   run: (carnet, sessionId, args) => {
     const { agent, ignored } = carnet.agents.finishWith(sessionId, args.name, {
@@ -248,6 +259,7 @@ const agentDone = defineTool({
       hasQuestions: args.has_questions,
       produced: args.produced,
       recommendedThen: args.recommended_then,
+      blocked: args.blocked,
     });
     const outcome = doneOutcome(agent.name, agent.pendingStatus ?? agent.status);
     const text =
@@ -509,7 +521,7 @@ const agentStep = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review, applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),

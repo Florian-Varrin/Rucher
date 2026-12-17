@@ -5,4 +5,4 @@ export const INSTRUCTIONS = `Carnet tracks agents, the Main line, sessions and t
 - Your own work: table_set, table_clear. Recall: agent_list, log_read, session_resume_info.
 - Agents: agent_brief first when the prompt says so, agent_update at progress, agent_done last.
 
-Statuses name the next action: running ⏳ · discussing 💬 · answer ❓ · review 👀 · apply 📥 · test 🧪. Agent notes and Main line: under 60 characters, no paths, no backticks.`;
+Statuses name the next action: running ⏳ · discussing 💬 · answer ❓ · review 👀 · apply 📥 · test 🧪 · blocked 🚧. Agent notes and Main line: under 60 characters, no paths, no backticks.`;

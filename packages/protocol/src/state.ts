@@ -29,6 +29,7 @@ export const AgentViewSchema = z.object({
   }),
   blockedOn: z.string().nullable(),
   blocked: z.boolean(),
+  blockedCause: z.string().nullable(),
   note: z.string().nullable(),
   pinned: z.boolean(),
   promotedFrom: z.string().nullable(),

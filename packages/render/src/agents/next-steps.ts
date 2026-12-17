@@ -264,6 +264,9 @@ function askText(gesture: string, agent: Agent, delivery: Delivery | undefined):
 export function nextStepsText(input: NextStepsInput): string | undefined {
   const { agent, step } = input;
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  if (agent.status === 'blocked') {
+    return part('blocked', 'blocked')?.replaceAll('{{cause}}', agent.blockedCause ?? 'no cause');
+  }
   const parts: string[] = [];
   const discussed = input.discussions.map(discussionLabel);
   if (discussed.length) {

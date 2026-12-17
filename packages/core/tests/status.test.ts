@@ -92,7 +92,7 @@ test('renderStatus matches the spec format', () => {
       '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
       '[pl] plan',
-      '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running',
+      '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
     ].join('\n'),
   );
 });

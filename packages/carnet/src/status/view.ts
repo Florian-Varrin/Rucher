@@ -43,6 +43,8 @@ export interface AgentView {
   blockedOn: string | null;
   // Waits on a blocker that is still open.
   blocked: boolean;
+  // Why its environment stopped it.
+  blockedCause: string | null;
   note: string | null;
   pinned: boolean;
   promotedFrom: string | null;
@@ -85,6 +87,7 @@ export interface StatusViewOptions {
 const ACTION_RANK: Record<string, number> = {
   test: 0,
   answer: 1,
+  unblock: 1,
   validate: 2,
   triage: 3,
   apply: 4,
@@ -129,6 +132,7 @@ function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
     blockedOn: agent.blockedOn,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
     blocked: agent.blockedOn !== null && open.has(agent.blockedOn),
+    blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
     promotedFrom: agent.promotedFrom,

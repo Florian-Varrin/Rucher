@@ -19,6 +19,10 @@ import { formatTokens } from '../usage.ts';
 import { renderReportHeader } from '../status/render.ts';
 import { type RunStep, runLabel } from './run-step.ts';
 
+// Said once for every kind: a workaround would hand in a wrong result as a good one.
+export const ENVIRONMENT_RULE =
+  "If your environment keeps you from working (a service down, a missing dependency, a port taken, a key absent, a tool failing with no message), stop: end with `agent_done` and `blocked: { on: 'environment', cause, tried }` instead of working around it, such as by disabling a test or changing a config.";
+
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
@@ -27,7 +31,7 @@ export function forkStartContext(
 ): string | undefined {
   const contract = kindDefOf(agent).contract;
   if (!contract) return undefined;
-  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n${ENVIRONMENT_RULE}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
 }
 
 /** The Agent call that launches a started agent, in the mode it started in. */
@@ -220,6 +224,8 @@ export interface ReportSummary {
   recommendedThen?: RecommendedThen | undefined;
   // The report's opening, when it holds none of the contract sections.
   excerpt?: string[] | undefined;
+  // Why its environment stopped it, and what it tried.
+  blocked?: string[] | undefined;
   next?: string | undefined;
 }
 
@@ -227,6 +233,7 @@ export interface ReportSummary {
 export function renderReportSummary(summary: ReportSummary): string {
   const lines = [renderReportHeader(summary.agent)];
   if (summary.step) lines.push(runLabel(summary.step));
+  if (summary.blocked) lines.push(...block('Blocked', summary.blocked));
   if (summary.report) {
     lines.push(
       ...block('For the main', summary.report.forMain),

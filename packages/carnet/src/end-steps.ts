@@ -92,6 +92,7 @@ export function actionWord(
   committed = false,
 ): string {
   const { status } = agent;
+  if (status === 'blocked') return 'unblock';
   if (status === 'answer') return gesturesOf(agent).includes('question') ? 'validate' : 'answer';
   const gesture = mainGesture(agent);
   if (gesture === 'apply' && (status === 'apply' || status === 'review')) {
