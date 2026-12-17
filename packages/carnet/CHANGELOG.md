@@ -1,5 +1,24 @@
 # @rucher/carnet
 
+## 0.6.0-beta.1
+
+### Minor Changes
+
+- b49cbf3: An agent whose environment stops it ends with `agent_done` blocked, giving the cause on one line and what it tried, instead of working around it. It waits in "Waiting on you" as blocked with its cause, not finished, and `agent_step answered` sends it back to work. Schema v30 adds the `blocked` status and the `blocked_cause` column; the protocol's agent view gains `blockedCause`.
+- dfa1998: Breaking change. `CLAUDE_CODE_HARNESS` is removed from `@rucher/carnet` with no alias: import `DEFAULT_HARNESS`, new in `@rucher/protocol`, instead. The value stays `claude-code`.
+- 01681cd: Breaking change. The `cursor` harness is renamed `grok-build`, with no alias: `cursor` is refused in config, profiles and launch options. Schema v28 rewrites it in agents, sessions, saved profiles and workflow run snapshots, and a 0.5 `hosts` or `backends` key named `cursor` is read as `grok-build`.
+- 01681cd: Breaking change. Carnet notes are removed: the `note_*` tools, `rucher notes`, their injection at session start, `dream`, the `notes` attachment and the Learnings note kinds are gone, with no alias. Schema v29 deletes every note without export: run `rucher notes --md` on 0.6.0-beta.1 or earlier before upgrading to keep them, and move what is worth keeping into instruction files. A config with `decide.decisions.dream` no longer validates. `rucher ws drop --purge` now deletes only the run directory.
+
+### Patch Changes
+
+- Updated dependencies [b49cbf3]
+- Updated dependencies [dfa1998]
+- Updated dependencies [01681cd]
+- Updated dependencies [01681cd]
+- Updated dependencies [b49cbf3]
+- Updated dependencies [b49cbf3]
+  - @rucher/protocol@0.3.0-beta.1
+
 ## 0.6.0-beta.0
 
 ### Minor Changes
