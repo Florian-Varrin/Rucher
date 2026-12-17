@@ -97,6 +97,9 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
       if (step.run && !samePair(step.run, steps[origin]?.run)) {
         problems.push(`${label}: via promote keeps the agent's harness and model, so no other run`);
       }
+      if (step.mode === 'fork') {
+        problems.push(`${label}: mode fork needs via spawn, since a promotion keeps its agent`);
+      }
     } else {
       origin = index;
     }

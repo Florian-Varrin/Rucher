@@ -200,6 +200,7 @@ export const WorkflowStepSchema = z
     via: z.enum(WORKFLOW_VIAS).optional(),
     then: ThenSchema.optional(),
     run: RunPairSchema.optional(),
+    mode: AgentModeSchema.optional(),
     loop: z
       .object({ back: ThenSchema, rounds: z.number().int().positive().optional() })
       .strict()

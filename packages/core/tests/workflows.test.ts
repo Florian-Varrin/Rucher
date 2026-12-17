@@ -87,6 +87,7 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   bad('elsewhere', '  - kind: research\n    then: inject\n  - kind: plan\n    via: promote');
   bad('research', '  - kind: research');
   bad('first', '  - kind: research\n    via: spawn');
+  bad('forked', '  - kind: research\n  - kind: plan\n    via: promote\n    mode: fork');
   userWorkflow(env, 'a.md', '---\nname: a\nextends: b\n---\n');
   userWorkflow(env, 'b.md', '---\nname: b\nextends: a\n---\n');
   const workflows = loadWorkflows(
@@ -106,6 +107,7 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   expect(problem('elsewhere')).toContain('leads elsewhere than the next step');
   expect(problem('research')).toContain('a kind is named research too');
   expect(problem('first')).toContain('the first step starts the run');
+  expect(problem('forked')).toContain('mode fork needs via spawn');
   expect(problem('a')).toContain('extends cycle');
   expect(workflows.resolved.has('a')).toBe(false);
 });
@@ -423,6 +425,61 @@ test('a step run is the launch level: a fork keeps the main harness, cold resolv
       })
     ).text,
   ).toContain('HARNESS_UNAVAILABLE');
+});
+
+test('a step mode is the launch level: the launch flags win, a fork step keeps the main run', async () => {
+  userWorkflow(
+    carnet.env,
+    'chain.md',
+    [
+      '---',
+      'name: chain',
+      'steps:',
+      '  - { kind: research, mode: cold }',
+      '  - { kind: plan, via: promote, mode: cold }',
+      '---',
+    ].join('\n'),
+  );
+  expect((await call('agent_start', { name: 'deep', task: 't', kind: 'chain' })).text).toContain(
+    'MISSION_REQUIRED',
+  );
+  await call('agent_start', { name: 'deep', task: 't', kind: 'chain', fork: true });
+  expect(carnet.agents.require(SESSION, 'deep').context).toBe('fork');
+  await call('agent_done', { name: 'deep', report_path: report('deep', '## For the main\nx\n') });
+  expect((await call('agent_promote', { name: 'deep', kind: 'plan' })).text).toContain(
+    'MISSION_REQUIRED',
+  );
+  await call('agent_promote', { name: 'deep', kind: 'plan', mission: 'm' });
+  expect(carnet.agents.require(SESSION, 'deep').context).toBe('cold');
+
+  const main = carnet.sessions.require(SESSION);
+  userWorkflow(
+    carnet.env,
+    'forked.md',
+    [
+      '---',
+      'name: forked',
+      'steps:',
+      `  - { kind: review, mode: fork, run: ${main.harness}/other }`,
+      '---',
+    ].join('\n'),
+  );
+  expect(
+    (await call('agent_start', { name: 'look', task: 't', kind: 'forked', target: 'main' })).text,
+  ).toContain('RUN_FIXED');
+  userWorkflow(
+    carnet.env,
+    'forked.md',
+    [
+      '---',
+      'name: forked',
+      'steps:',
+      `  - { kind: review, mode: fork, run: ${main.harness} }`,
+      '---',
+    ].join('\n'),
+  );
+  await call('agent_start', { name: 'look', task: 't', kind: 'forked', target: 'main' });
+  expect(carnet.agents.require(SESSION, 'look').context).toBe('fork');
 });
 
 test('closing the implementer lets the loop reviewer resume', async () => {
