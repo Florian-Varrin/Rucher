@@ -1,6 +1,6 @@
+import { RucherError } from '@rucher/protocol';
 import { agentIdOf, requireAgentId } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 
 export const MAX_ALTERNATIVES = 3;
 
@@ -75,7 +75,7 @@ export function addQuestions(
 ): Question[] {
   for (const input of inputs) {
     if ((input.alternatives?.length ?? 0) > MAX_ALTERNATIVES) {
-      throw new CarnetError(
+      throw new RucherError(
         'INVALID_QUESTIONS',
         `A question takes at most ${MAX_ALTERNATIVES} alternatives; list more in its text`,
       );
@@ -112,7 +112,7 @@ export function answerQuestions(
   const known = new Set(listQuestions(ctx, session, agent).map((question) => question.n));
   const missing = answers.filter((answer) => !known.has(answer.n)).map((answer) => answer.n);
   if (missing.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'QUESTION_NOT_FOUND',
       `No question ${missing.join(', ')} for ${agent}; agent_questions lists them`,
     );
@@ -124,17 +124,4 @@ export function answerQuestions(
   );
   for (const answer of answers) update.run(answer.answer.trim(), at, id, answer.n);
   return listQuestions(ctx, session, agent);
-}
-
-export function renderQuestions(questions: readonly Question[]): string {
-  const blocks = questions.map((question) => {
-    const lines = [`${question.n}. ${question.text}`];
-    if (question.context) lines.push(`   Context: ${question.context}`);
-    lines.push(`   Recommendation: ${question.recommendation}`);
-    if (question.alternatives.length) {
-      lines.push(`   Alternatives: ${question.alternatives.join(' · ')}`);
-    }
-    return lines.join('\n');
-  });
-  return `## Questions\n\n${blocks.join('\n')}`;
 }

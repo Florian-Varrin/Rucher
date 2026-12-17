@@ -15,8 +15,8 @@ export {
 } from './autonomy.ts';
 export type {
   Access,
-  Backend,
-  BackendId,
+  Harness,
+  HarnessId,
   Brief,
   Capabilities,
   ModelInfo,
@@ -24,7 +24,7 @@ export type {
   RunnerEvent,
   RunnerInput,
   StartOpts,
-} from './backend.ts';
+} from './harness.ts';
 export { type ChatContext, type ChatInput, type ChatTarget, parseChatInput } from './chat.ts';
 export {
   type Client,
@@ -35,6 +35,7 @@ export {
   type RequestOptions,
 } from './client.ts';
 export { ERROR_CODES, type ErrorName, type ErrorObject, ProtocolError } from './errors.ts';
+export { RucherError, type RucherErrorCode } from './rucher-error.ts';
 export {
   ACCESSES,
   AGENT_MODES,
@@ -54,6 +55,8 @@ export {
   type KindAccess,
   type KindDefinition,
   KindDefinitionSchema,
+  kindDefOf,
+  type KindCatalog,
   type KindFields,
   KindFieldsSchema,
   KindTargetSchema,
@@ -67,6 +70,7 @@ export {
   ThenSchema,
   type ThenPrimitive,
   type ThenStep,
+  stepTransition,
   WORKFLOW_VIAS,
   type WorkflowDefinition,
   WorkflowDefinitionSchema,
@@ -128,14 +132,16 @@ export type {
   TaskTemplate,
 } from './model/reserved.ts';
 export {
-  HOSTS,
-  type Host,
-  HostSchema,
-  ORCHESTRATIONS,
-  type Orchestration,
-  OrchestrationSchema,
-} from './orchestration.ts';
+  DEFAULT_INTERFACE,
+  INTERFACES,
+  type InterfaceId,
+  InterfaceSchema,
+  MODES,
+  type Mode,
+  ModeSchema,
+  modeOf,
+} from './interface.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
-export { BACKEND_IDS, type RunPair, RunPairSchema } from './run.ts';
+export { HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';

@@ -1,7 +1,7 @@
+import { RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
-import { CarnetError } from './errors.ts';
-import type { Workspace } from './workspace/locate.ts';
+import type { Workspace } from './workspace/model.ts';
 
 export const NOTE_KINDS = ['dead_end', 'decision', 'learning'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
@@ -115,16 +115,16 @@ const MARKDOWN = /\*\*|__|\[[^\]]*\]\([^)]*\)|^#{1,6}\s|^[-*+]\s/;
 
 function cleanText(value: string, label: string): string {
   const text = value.trim().replace(/[ \t]+/g, ' ');
-  if (!text) throw new CarnetError('INVALID_NOTE', `${label} is empty`);
+  if (!text) throw new RucherError('INVALID_NOTE', `${label} is empty`);
   if (text.length >= NOTE_TEXT_LIMIT) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_NOTE',
       `${label} must stay under ${NOTE_TEXT_LIMIT} characters (${text.length})`,
     );
   }
-  if (/[\r\n]/.test(text)) throw new CarnetError('INVALID_NOTE', `${label} must be one line`);
-  if (text.includes('`')) throw new CarnetError('INVALID_NOTE', `${label} must not use backticks`);
-  if (MARKDOWN.test(text)) throw new CarnetError('INVALID_NOTE', `${label} must not use markdown`);
+  if (/[\r\n]/.test(text)) throw new RucherError('INVALID_NOTE', `${label} must be one line`);
+  if (text.includes('`')) throw new RucherError('INVALID_NOTE', `${label} must not use backticks`);
+  if (MARKDOWN.test(text)) throw new RucherError('INVALID_NOTE', `${label} must not use markdown`);
   return text;
 }
 
@@ -137,7 +137,7 @@ function cleanRepos(workspace: Workspace, repos: string[] | undefined): string[]
   const unique = [...new Set((repos ?? []).map((repo) => repo.trim()).filter(Boolean))];
   const unknown = unique.filter((repo) => !known.includes(repo));
   if (unknown.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_NOTE',
       `Unknown repo ${unknown.join(', ')} (workspace repos: ${known.join(', ') || 'none'})`,
     );
@@ -215,7 +215,7 @@ function noteRow(ctx: Ctx, number: number): NoteRow | undefined {
 
 function noteId(ctx: Ctx, number: number): number {
   const row = noteRow(ctx, number);
-  if (!row) throw new CarnetError('NOTE_NOT_FOUND', `Unknown note #${number}`);
+  if (!row) throw new RucherError('NOTE_NOT_FOUND', `Unknown note #${number}`);
   return row.id;
 }
 
@@ -226,13 +226,13 @@ export function getNote(ctx: Ctx, id: number): Note | null {
 
 export function requireNote(ctx: Ctx, id: number): Note {
   const note = getNote(ctx, id);
-  if (!note) throw new CarnetError('NOTE_NOT_FOUND', `Unknown note #${id}`);
+  if (!note) throw new RucherError('NOTE_NOT_FOUND', `Unknown note #${id}`);
   return note;
 }
 
 function requireActiveNote(ctx: Ctx, id: number): Note {
   const note = requireNote(ctx, id);
-  if (note.droppedAt) throw new CarnetError('INVALID_NOTE', `Note #${id} is dropped`);
+  if (note.droppedAt) throw new RucherError('INVALID_NOTE', `Note #${id} is dropped`);
   return note;
 }
 
@@ -288,10 +288,10 @@ function activeNotesOfKind(ctx: Ctx, kind: NoteKind): Note[] {
 
 export function addNote(ctx: Ctx, workspace: Workspace | null, input: AddNoteInput): AddNoteResult {
   if (workspace === null || ctx.workspace === null) {
-    throw new CarnetError('NO_WORKSPACE', 'Notes belong to a workspace: this session has none');
+    throw new RucherError('NO_WORKSPACE', 'Notes belong to a workspace: this session has none');
   }
   if (!isNoteKind(input.kind)) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_NOTE',
       `Invalid note kind "${input.kind}" (use ${NOTE_KINDS.join(', ')})`,
     );
@@ -333,7 +333,7 @@ export function addNote(ctx: Ctx, workspace: Workspace | null, input: AddNoteInp
 
 export function listNotes(ctx: Ctx, options: ListNotesOptions = {}): WeightedNote[] {
   if (options.kind !== undefined && !isNoteKind(options.kind)) {
-    throw new CarnetError('INVALID_NOTE', `Invalid note kind "${options.kind}"`);
+    throw new RucherError('INVALID_NOTE', `Invalid note kind "${options.kind}"`);
   }
   const conditions: string[] = ['workspace IS ?'];
   const parameters: (string | null)[] = [ctx.workspace];
@@ -388,7 +388,7 @@ export function dropNote(ctx: Ctx, id: number, input: DropNoteInput): Note {
   const reason = cleanText(input.reason, 'Drop reason');
   if (input.replacedBy !== undefined) {
     if (input.replacedBy === id) {
-      throw new CarnetError('INVALID_NOTE', `Note #${id} cannot replace itself`);
+      throw new RucherError('INVALID_NOTE', `Note #${id} cannot replace itself`);
     }
     requireActiveNote(ctx, input.replacedBy);
   }

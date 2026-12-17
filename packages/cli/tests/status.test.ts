@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
-import { LEGEND } from '@rucher/carnet';
+import { LEGEND } from '@rucher/core';
 import { renderStatusView, statusWatch } from '../src/commands/status.ts';
 import { CliError } from '../src/session.ts';
 import { makeCarnet, makeIo, SESSION } from './helpers.ts';

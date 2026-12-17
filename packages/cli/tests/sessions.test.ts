@@ -4,7 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import { planResume } from '../src/commands/launch.ts';
 import { sessionsMerge, sessionsOnce } from '../src/commands/sessions.ts';
 import { CliError } from '../src/session.ts';
-import { makeCarnet, makeIo, SESSION, writeConversation } from './helpers.ts';
+import { makeCarnet, makeIo, SESSION, withoutInjection, writeConversation } from './helpers.ts';
 
 test('sessions lists active sessions, --all adds temp and archived ones', () => {
   const { carnet } = makeCarnet();
@@ -42,7 +42,8 @@ test('resume targets claude --resume with the session id from its original cwd',
   carnet.sessions.name(SESSION, 'shop-auth');
   const io = makeIo();
   writeConversation(io.env, join(root, 'api'), SESSION);
-  expect(planResume(carnet, io, 'shop-auth')).toMatchObject({
+  const resumed = planResume(carnet, io, 'shop-auth');
+  expect({ ...resumed, args: withoutInjection(resumed.args) }).toMatchObject({
     command: 'claude',
     args: [
       '--resume',
@@ -56,7 +57,7 @@ test('resume targets claude --resume with the session id from its original cwd',
     ],
     cwd: join(root, 'api'),
   });
-  expect(planResume(carnet, io, SESSION).args).toEqual([
+  expect(withoutInjection(planResume(carnet, io, SESSION).args)).toEqual([
     '--resume',
     SESSION,
     '--name',
@@ -104,7 +105,7 @@ test('sessions merge and resume accept the short ids shown by rucher sessions', 
   expect(carnet.agents.get(SESSION, 'lost')?.status).toBe('running');
   const io = makeIo();
   writeConversation(io.env, join(root, 'api'), SESSION);
-  expect(planResume(carnet, io, SESSION.slice(0, 8)).args).toEqual([
+  expect(withoutInjection(planResume(carnet, io, SESSION.slice(0, 8)).args)).toEqual([
     '--resume',
     SESSION,
     '--append-system-prompt-file',

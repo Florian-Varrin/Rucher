@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const WORKFLOW_PATH = `${repositoryRoot}docs/workflow.md`;
-export const SKILL_PATH = `${repositoryRoot}plugin/skills/rucher/SKILL.md`;
+export const SKILL_PATH = `${repositoryRoot}plugins/claude-code/skills/rucher/SKILL.md`;
 
 const FRONTMATTER = `---
 name: rucher

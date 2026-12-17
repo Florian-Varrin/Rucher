@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Writes protocol=, carnet= and cli=true|false to $GITHUB_OUTPUT from `changeset status`.
+# Writes protocol=, carnet= and cli=true|false to $GITHUB_OUTPUT from `changeset status`, and fails
+# when code bundled into the cli changed since its last release without a changeset naming it.
 set -euo pipefail
 
 output="${GITHUB_OUTPUT:-/dev/stdout}"
@@ -32,6 +33,9 @@ released() {
 protocol=$(released @rucher/protocol packages/protocol/package.json)
 carnet=$(released @rucher/carnet packages/carnet/package.json)
 cli=$(released @rucher/cli packages/cli/package.json)
+
+# The private packages and the plugin ship inside the CLI and are never versioned.
+CLI_BUMPED=$cli bash "$(dirname "$0")/release-guard.sh" bundled
 rm -f changeset-status.json
 
 if [ "$protocol" != "true" ] && [ "$carnet" != "true" ] && [ "$cli" != "true" ]; then

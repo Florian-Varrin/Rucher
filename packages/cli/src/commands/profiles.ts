@@ -1,15 +1,8 @@
+import { type Layered, loadProfiles, type Source } from '@rucher/config';
+import { RucherError } from '@rucher/protocol';
+import { rucherPaths, workspacesDirectory } from '@rucher/system';
 import { existsSync, readdirSync } from 'node:fs';
-import {
-  CarnetError,
-  type Layered,
-  loadProfiles,
-  loadWorkspace,
-  resolveWorkspace,
-  type Source,
-  type Workspace,
-  workspaceExists,
-  workspacesDirectory,
-} from '@rucher/carnet';
+import { loadWorkspace, resolveWorkspace, type Workspace, workspaceExists } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 
@@ -22,7 +15,7 @@ export function carnetErrors(io: Io, run: () => number): number {
   try {
     return run();
   } catch (error) {
-    if (error instanceof CarnetError) {
+    if (error instanceof RucherError) {
       io.stderr(`error: ${error.message}\n`);
       return 1;
     }
@@ -44,9 +37,9 @@ function firstLine(text: string): string {
 }
 
 function valueText(value: unknown): string {
-  if (value && typeof value === 'object' && 'backend' in value) {
-    const pair = value as { backend?: string; model?: string };
-    return [pair.backend, pair.model].filter(Boolean).join('/');
+  if (value && typeof value === 'object' && 'harness' in value) {
+    const pair = value as { harness?: string; model?: string };
+    return [pair.harness, pair.model].filter(Boolean).join('/');
   }
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
@@ -55,7 +48,7 @@ export function profilesList(io: Io, options: ProfilesOptions = {}): number {
   return carnetErrors(io, () => {
     const colors = paint(io);
     const workspace = currentWorkspace(io, options.workspace);
-    const profiles = loadProfiles(io.env, workspace);
+    const profiles = loadProfiles(rucherPaths(io.env).config, workspace);
     const rows = [...profiles.top.values()].map((definition) => ({
       name: definition.name,
       layer: definition.layer,
@@ -85,7 +78,7 @@ export function profilesShow(io: Io, name: string, options: ProfilesOptions = {}
   return carnetErrors(io, () => {
     const colors = paint(io);
     const workspace = currentWorkspace(io, options.workspace);
-    const profiles = loadProfiles(io.env, workspace);
+    const profiles = loadProfiles(rucherPaths(io.env).config, workspace);
     const resolved = profiles.resolved.get(name);
     if (!resolved) {
       const problem = profiles.problems.find((candidate) => candidate.name === name);
@@ -154,8 +147,8 @@ export function profileProblems(env: NodeJS.ProcessEnv, workspaces: Workspace[])
       .map((problem) => `${problem.path ?? `built-in ${problem.name}`}: ${problem.message}`)
       .filter((text) => !seen.has(text) && seen.add(text));
   return [
-    ...collect(loadProfiles(env)),
-    ...workspaces.flatMap((workspace) => collect(loadProfiles(env, workspace))),
+    ...collect(loadProfiles(rucherPaths(env).config)),
+    ...workspaces.flatMap((workspace) => collect(loadProfiles(rucherPaths(env).config, workspace))),
   ];
 }
 
@@ -172,7 +165,7 @@ export function checkDefinitions(
     try {
       workspaces.push(loadWorkspace(name, io.env));
     } catch (error) {
-      if (!(error instanceof CarnetError)) throw error;
+      if (!(error instanceof RucherError)) throw error;
       errors.push(error.message);
     }
   }

@@ -25,7 +25,11 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "--append-system-prompt-file",
     "<RUCHER_HOME>/state/prompts/<id-0>.md",
     "--add-dir",
-    "<api>"
+    "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
   ],
   "cwd": "<root>",
   "env": {
@@ -63,7 +67,11 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "--append-system-prompt-file",
     "<RUCHER_HOME>/state/prompts/<id-0>.md",
     "--add-dir",
-    "<api>"
+    "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
   ],
   "cwd": "<root>",
   "env": {
@@ -101,6 +109,10 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
     "<RUCHER_HOME>/state/prompts/<id-0>.md",
     "--add-dir",
     "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}",
     "--model",
     "opus"
   ],
@@ -136,7 +148,11 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
     "--append-system-prompt-file",
     "<RUCHER_HOME>/state/prompts/<id-1>.md",
     "--add-dir",
-    "<api>"
+    "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
   ],
   "cwd": "<root>",
   "env": {
@@ -180,6 +196,10 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
     "<RUCHER_HOME>/state/prompts/<id-0>.md",
     "--add-dir",
     "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}",
     "-p",
     "hi"
   ],
@@ -215,7 +235,11 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
     "--append-system-prompt-file",
     "<RUCHER_HOME>/state/prompts/<id-1>.md",
     "--add-dir",
-    "<api>"
+    "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
   ],
   "cwd": "<root>",
   "env": {
@@ -249,7 +273,11 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
     "--append-system-prompt-file",
     "<RUCHER_HOME>/state/prompts/<id-1>.md",
     "--add-dir",
-    "<api>"
+    "<api>",
+    "--plugin-dir",
+    "<repository>/plugins/claude-code",
+    "--mcp-config",
+    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
   ],
   "cwd": "<root>",
   "env": {

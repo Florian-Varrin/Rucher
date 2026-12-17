@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Usage: release-guard.sh synced | version | changesets
+# Usage: release-guard.sh synced | version | changesets | bundled
 #   synced      HEAD contains the last stable release commit of each package.
 #   version     each bumped package's version is above its last stable, and a beta is not a
 #               pre-release of a released version (expects RELEASE_CHANNEL, PROTOCOL_BUMPED, CARNET_BUMPED,
 #               CLI_BUMPED).
 #   changesets  no pending changeset was already consumed by a stable release.
+#   bundled     what ships inside the cli changed since its last release only with a changeset naming
+#               it (expects CLI_BUMPED).
 set -euo pipefail
 
 PACKAGES="protocol carnet cli"
+BUNDLED_PATHS=(packages/system packages/config packages/core packages/render packages/harness-claude-code
+  packages/mcp plugins)
 
 last_stable() {
   git for-each-ref --format='%(refname:short)' "refs/tags/$1-v*" |
@@ -92,12 +96,25 @@ check_changesets() {
   return "$failed"
 }
 
+check_bundled() {
+  local last changed
+  last=$(git describe --tags --abbrev=0 --match 'cli-v*' HEAD 2>/dev/null || true)
+  [ -n "$last" ] && [ "${CLI_BUMPED:-false}" != "true" ] || return 0
+  # Package READMEs stay in the repo; everything under plugins/ is copied into the cli package.
+  changed=$(git diff --name-only "$last" HEAD -- "${BUNDLED_PATHS[@]}" | grep -v '^packages/[^/]*/README\.md$' || true)
+  [ -n "$changed" ] || return 0
+  echo "::error::These files ship inside @rucher/cli and changed since $last; add a changeset naming @rucher/cli:"
+  echo "$changed"
+  return 1
+}
+
 case "${1:-}" in
   synced) check_synced ;;
   version) check_version ;;
   changesets) check_changesets ;;
+  bundled) check_bundled ;;
   *)
-    echo "usage: $0 synced | version | changesets" >&2
+    echo "usage: $0 synced | version | changesets | bundled" >&2
     exit 2
     ;;
 esac

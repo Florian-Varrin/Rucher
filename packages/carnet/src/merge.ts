@@ -1,9 +1,9 @@
+import { RucherError } from '@rucher/protocol';
 import { mergeReferences } from './references.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { transaction } from './db/transaction.ts';
-import { CarnetError } from './errors.ts';
 import { requireSession, type Session } from './sessions.ts';
 
 export interface MergeResult {
@@ -41,7 +41,7 @@ export function agentMergePlan(db: DatabaseSync, fromId: string, intoId: string)
 
 export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeResult {
   if (fromId === intoId) {
-    throw new CarnetError('SESSION_MERGE_INVALID', 'Cannot merge a session into itself');
+    throw new RucherError('SESSION_MERGE_INVALID', 'Cannot merge a session into itself');
   }
   const from = requireSession(ctx, fromId);
   const into = requireSession(ctx, intoId);

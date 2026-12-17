@@ -1,7 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
-import { type AgentWorktree, branchPrefix, type Carnet, worktreesDirectory } from '@rucher/carnet';
+import { basename, join } from 'node:path';
+import { type AgentWorktree, branchPrefix, type Carnet } from '@rucher/core';
+import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Io } from '../io.ts';
 
 export interface GitCleanOptions {
@@ -14,28 +13,6 @@ interface Worktree {
   branch?: string | undefined;
   locked: boolean;
   prunable: boolean;
-}
-
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    stdio: 'pipe',
-    timeout: 30_000,
-  });
-}
-
-function gitError(error: unknown): string {
-  const stderr = (error as { stderr?: string | Buffer }).stderr?.toString().trim();
-  return stderr || (error as Error).message;
-}
-
-function realPath(path: string): string {
-  return existsSync(path) ? realpathSync(path) : resolve(path);
-}
-
-function strictlyInside(path: string, folder: string): boolean {
-  const rest = relative(folder, path);
-  return rest !== '' && !rest.startsWith('..') && !isAbsolute(rest);
 }
 
 function listWorktrees(repo: string): Worktree[] {
@@ -129,7 +106,7 @@ export function gitCleanup(carnet: Carnet, io: Io, options: GitCleanOptions = {}
         git(repo.path, ['branch', '-D', branch]);
         io.stdout(`removed ${what}\n`);
       } catch (error) {
-        io.stdout(`could not remove ${what}: ${gitError(error)}\n`);
+        io.stdout(`could not remove ${what}: ${(error as Error).message}\n`);
       }
     }
   }

@@ -165,7 +165,7 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 
 - **System prompt:** a session started with `rucher` gets the core rules below appended to its system prompt. Forks inherit it, and a fork paired with its agent gets its kind's contract from the `SubagentStart` hook, which reaches the fork without entering the main's context; named sub-agents (`Explore`, `general-purpose`, your own agents) get the sub-agent rules from that hook instead.
 - **Skills:** the workflow above, without its reference tables, is the plugin's `rucher` skill. The next-action steps are generated from [actions/](actions/) and each kind's contract from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
-- **Server instructions:** the Carnet MCP server tells every session which tool to use when; no workflow rules there. A session started without `rucher` gets the core rules from the `SessionStart` hook instead.
+- **Server instructions:** the Rucher MCP server tells every session which tool to use when; no workflow rules there.
 
 `~/.config/rucher/prompt.md` replaces the core rules, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.
 

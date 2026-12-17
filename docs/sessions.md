@@ -10,7 +10,7 @@ A Carnet session is one Claude Code conversation inside a workspace. It holds:
 - the Main line: what the main agent is handling now, with ⚙️ while it works, ⏸ while it waits on an answer and ⚠ after a failed turn;
 - the journal: started, finished, answered, applied, tested, committed, dropped.
 
-You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a workspace: started by `rucher`, which sets `RUCHER_WS`, or in its run directory. Other conversations, a repo of a workspace included, are not recorded. The MCP server then writes every tool call of that conversation into it.
+You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a session `rucher` started, which sets `RUCHER_WS` and injects the plugin. Conversations started without `rucher` get no hooks and are not recorded. The MCP server then writes every tool call of that conversation into it.
 
 A session has a **kind**, which says whether it is worth keeping, and a **status**, which says what its process is doing. The two are independent.
 
@@ -39,13 +39,13 @@ rucher tmp                    # a temporary one (a name is optional: rucher tmp 
 rucher new shop-auth -- --model opus   # arguments after -- go to Claude Code
 ```
 
-`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits; a `SessionEnd` hook does the same for sessions started without `rucher`.
+`rucher` creates the session in Carnet, renders the workspace's run directory, then runs Claude Code from it, so the workspace instructions load and every repo is reachable. Run from inside a repo, it still starts in the run directory and records that repo as the session's starting repo; outside any workspace, it refuses to start and asks for `--ws`. Claude Code gets the session's id (`--session-id`), its name as title (`--name`) and each repo of the workspace with `--add-dir`; the environment carries `RUCHER_SESSION_ID`, `RUCHER_SESSION_NAME`, `RUCHER_WS` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, so the `CLAUDE.md` of each repo loads too; a repo's `AGENTS.md` loads through an import in the generated `CLAUDE.md` of a workspace using `AGENTS.md`, once Claude Code's external imports prompt is approved. The session is `running` while Claude Code runs and `idle` once it exits.
 
 Each launch renders the workspace's run directory first (see [workspaces](workspaces.md#rendering-the-run-directory)); accept Claude Code's trust prompt in the first session of a new workspace (see [trust](workspaces.md#trust)).
 
 A session keeps the directory it was launched in: Claude Code stores its transcript there, so hooks never change the recorded `cwd`, even after a `cd`. `resume` and `fork` start from it, and fail with `SESSION_CWD_MISSING` when it no longer exists.
 
-Starting `claude` directly from a run directory still works: the hooks record the session as `temp`. Anywhere else, a repo of a workspace included, a session started without `rucher` is not recorded.
+Starting `claude` directly records nothing, from a run directory too: the hooks and the MCP server come with `rucher`.
 
 In a side pane, watch it:
 
@@ -112,9 +112,11 @@ rucher resume                 # pick from the workspace's sessions (fzf when ins
 rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--active to keep it)
 ```
 
-`rucher resume <name|id>` looks the session up and runs its host's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. An archived session can still be resumed, with a warning; resuming it brings it back into use. Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
+`rucher resume <name|id>` looks the session up and runs its harness's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. An archived session can still be resumed, with a warning; resuming it brings it back into use. Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
 
-Before resuming, `rucher resume` asks the host whether the session is still live (`claude agents --json` for Claude Code, given 3 seconds; any failure resumes as usual). A session running in the background is attached instead (`claude attach <id>`), and one open in another terminal is refused with a pointer to `rucher fork`. Neither counts as a launch, so the live session is never marked ended.
+A session is attached to the process `rucher` launched for it: `rucher new`, `tmp` and `resume` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. There is no detach command.
+
+Before resuming, `rucher resume` asks the harness whether the session is still live (`claude agents --json` for Claude Code, given 3 seconds; any failure resumes as usual). A session running in the background is attached instead (`claude attach <id>`), and one open in another terminal is refused with a pointer to `rucher fork`. Neither counts as a launch, so the live session is never marked ended.
 
 `rucher fork <session> [<name>] [--active]` resumes the session with `--fork-session`: Claude Code gives the branch a new id, and the `SessionStart` hook records it as a child of the original. The branch is `temp` unless `--active` is given, which needs a name.
 

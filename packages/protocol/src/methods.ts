@@ -74,7 +74,7 @@ export const METHODS = {
     'name',
     'instructions',
     'context',
-    'backend',
+    'harness',
     'model',
     'refs',
   ]),

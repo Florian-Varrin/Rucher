@@ -62,8 +62,6 @@ The Main line comes from two sources:
 
 Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
 
-The hooks also record the plugin's version when a session starts. When the plugin is older than the CLI, the session's context and a yellow line under the clock say to update it, and a plugin whose hooks can't end a turn never starts one, so ⚙️ never sticks (see [troubleshooting](troubleshooting.md#the-plugin-is-behind-the-cli)).
-
 ## Keys in `--watch`
 
 When the pane is a terminal, `--watch` reads a few keys for the displayed session (not with `--all`, where only `q` works):
@@ -87,9 +85,9 @@ The plugin pins one line under Claude Code's prompt, beside your own status line
 rucher: ⚙️ working · next: ❓ [pl] cache validate · 2 questions · ❓1 👀2 · ⏳3 · ⛓1
 ```
 
-It holds the Main state, the first agent waiting on you with its next action (the one `/rucher:next` takes without a name), counts by status, then the running (`⏳`) and blocked (`⛓`) agents; a plugin behind the CLI replaces it with the update warning. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
+It holds the Main state, the first agent waiting on you with its next action (the one `/rucher:next` takes without a name), counts by status, then the running (`⏳`) and blocked (`⛓`) agents. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
 
-- **The plugin's mod** (`plugin/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
+- **The plugin's mod** (`plugins/claude-code/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
 - **In your own status line script**, add the line with `rucher statusline`, which reads Claude Code's status line JSON on stdin and prints the line for its `session_id`, prefixed with `rucher · `, or nothing:
 
   ```bash

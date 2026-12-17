@@ -1,5 +1,5 @@
-import { claudeCodeHooks } from '@rucher/carnet';
-import { serveCarnet } from '@rucher/carnet/mcp';
+import { claudeCodeHooks } from '@rucher/harness-claude-code';
+import { serveCarnet } from '@rucher/mcp';
 import type { Io } from '../io.ts';
 import { refreshStatusLine } from '../status-line.ts';
 

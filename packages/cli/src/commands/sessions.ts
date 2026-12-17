@@ -1,3 +1,4 @@
+import { processAlive } from '@rucher/system';
 import {
   type Carnet,
   formatClock,
@@ -9,7 +10,7 @@ import {
   repoPathFor,
   type Session,
   shortId,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
@@ -194,16 +195,6 @@ export function parseDuration(value: string): number {
   return Number(match[1]) * (UNIT_MILLISECONDS[match[2] || 'd'] ?? 0);
 }
 
-export function processIsAlive(processId: number): boolean {
-  try {
-    process.kill(processId, 0);
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to another user.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 export interface CleanOptions {
   olderThan?: string | undefined;
   purge?: boolean | undefined;
@@ -215,7 +206,7 @@ export interface CleanOptions {
 export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}): void {
   const olderThan = parseDuration(options.olderThan ?? '7d');
   if (!options.dryRun) {
-    for (const session of carnet.sessions.resetDead(options.isAlive ?? processIsAlive)) {
+    for (const session of carnet.sessions.resetDead(options.isAlive ?? processAlive)) {
       io.stdout(`${label(session)} was marked running but its process is gone: now idle\n`);
     }
   }

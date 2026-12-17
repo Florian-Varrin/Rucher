@@ -1,4 +1,4 @@
-import { createWorkspace, openWorkspaceCarnet, loadWorkspace } from '@rucher/carnet';
+import { createWorkspace, openWorkspaceCarnet, loadWorkspace } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { workspaceChoices, workspaceLines } from '../src/commands/picker.ts';
 import { withoutWorkspaceOption } from '../src/main.ts';

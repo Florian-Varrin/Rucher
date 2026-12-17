@@ -1,5 +1,6 @@
+import { RucherError } from '@rucher/protocol';
 import { rmSync } from 'node:fs';
-import { CarnetError, type Carnet, openResolvedCarnet, openWorkspaceCarnet } from '@rucher/carnet';
+import { type Carnet, openResolvedCarnet, openWorkspaceCarnet } from '@rucher/core';
 import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
@@ -43,6 +44,7 @@ import {
   liveAttach,
   planResume,
   positionals,
+  runLaunch,
   spawnLaunch,
   splitPassthrough,
   startLaunch,
@@ -93,7 +95,7 @@ import { CliError } from './session.ts';
 function fail(io: Io, error: unknown): never {
   if (error instanceof CliError) {
     io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
-  } else if (error instanceof CarnetError) {
+  } else if (error instanceof RucherError) {
     io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
   } else {
     io.stderr(`error: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -391,7 +393,7 @@ const sessionsDemoteCommand = defineCommand({
 });
 
 const purgeArgument = {
-  purge: { type: 'boolean', default: false, description: 'Also delete the host transcript' },
+  purge: { type: 'boolean', default: false, description: 'Also delete the harness transcript' },
 } as const;
 
 const sessionsDropCommand = defineCommand({
@@ -681,24 +683,38 @@ async function launch(
   workspace: string | undefined,
   plan: (carnet: Carnet) => CliLaunch | AttachLaunch | Promise<CliLaunch | AttachLaunch>,
 ): Promise<void> {
+  let carnet: Carnet | undefined;
+  const close = (): void => {
+    carnet?.close();
+    carnet = undefined;
+  };
   try {
-    const carnet = openCliCarnet(io, workspace);
+    carnet = openCliCarnet(io, workspace);
+    const { workspace: opened } = carnet;
     const launchPlan = await plan(carnet);
     if ('attach' in launchPlan) {
-      carnet.close();
+      close();
       process.exitCode = spawnLaunch(launchPlan, io.env);
       return;
     }
-    startLaunch(carnet, launchPlan);
-    carnet.close();
-    const exitCode = spawnLaunch(launchPlan, io.env);
+    let pid: number | undefined;
+    const exitCode = await runLaunch(launchPlan, io.env, (started) => {
+      pid = started;
+      try {
+        startLaunch(carnet!, launchPlan, started);
+      } finally {
+        close();
+      }
+    });
     // The same workspace as at launch, whatever the session's process did to the cwd.
-    const after = openWorkspaceCarnet(carnet.workspace, { env: io.env });
-    finishLaunch(after, launchPlan);
+    const after = openWorkspaceCarnet(opened, { env: io.env });
+    finishLaunch(after, launchPlan, pid);
     after.close();
     process.exitCode = exitCode;
   } catch (error) {
     fail(io, error);
+  } finally {
+    close();
   }
 }
 
@@ -756,7 +772,7 @@ const tmpCommand = defineCommand({
 const resumeCommand = defineCommand({
   meta: {
     name: 'resume',
-    description: `Resume a session in its host, or pick one when none is given. ${passthroughHelp}`,
+    description: `Resume a session in its harness, or pick one when none is given. ${passthroughHelp}`,
   },
   args: {
     session: {
@@ -1068,7 +1084,7 @@ const configCommand = defineCommand({
     show: defineCommand({
       meta: {
         name: 'show',
-        description: 'Resolved config of the workspace, and the backend and model of each kind',
+        description: 'Resolved config of the workspace, and the harness and model of each kind',
       },
       args: {
         ...workspaceArgument,
@@ -1263,7 +1279,7 @@ const profilesCommand = defineCommand({
 const hookCommand = defineCommand({
   meta: {
     name: 'hook',
-    description: 'Agent host hook entry points (Claude Code, JSON payload on stdin)',
+    description: 'Harness hook entry points (Claude Code, JSON payload on stdin)',
   },
   subCommands: {
     'session-start': defineCommand({
@@ -1411,7 +1427,7 @@ const statusLineCommand = defineCommand({
 });
 
 const mcpCommand = defineCommand({
-  meta: { name: 'mcp', description: 'Run the Carnet MCP server over stdio' },
+  meta: { name: 'mcp', description: 'Run the Rucher MCP server over stdio' },
   run() {
     runMcp(processIo());
   },
@@ -1443,7 +1459,5 @@ export const main = defineCommand({
     hook: hookCommand,
     statusline: statusLineCommand,
     mcp: mcpCommand,
-    // Kept for plugins that still start the server as rucher serve.
-    serve: mcpCommand,
   },
 });

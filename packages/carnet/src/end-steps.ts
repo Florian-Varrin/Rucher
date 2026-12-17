@@ -2,15 +2,16 @@ import {
   type Deliverable,
   DELIVERABLES,
   GESTURE_DELIVERABLE,
+  type KindCatalog,
   type KindDefinition,
+  kindDefOf,
   type KindFields,
   parseThen,
+  RucherError,
   type SupervisorGesture,
   type ThenPrimitive,
 } from '@rucher/protocol';
 import { type Agent, agentAccess } from './agents.ts';
-import { CarnetError } from './errors.ts';
-import { kindDefOf, type KindRegistry } from './kind-registry.ts';
 import type { AgentStatus } from './status/model.ts';
 
 // Several deliverables are handled in this order: questions → plan → report → findings → worktree.
@@ -102,14 +103,14 @@ export function checkProduced(
   const refused = wanted.filter((deliverable) => !mayProduce(agent, deliverable));
   if (refused.length) {
     const allowed = isFixed(kindDef) ? kindDef.produces.join(', ') : 'its declared list';
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DELIVERABLE',
       `${agent.name} (${kindDef.name}) hands in ${allowed}, not ${refused.join(', ')}`,
     );
   }
   if (fixed) return undefined;
   if (wanted.includes('worktree') && agentAccess(agent) !== 'worktree') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DELIVERABLE',
       `${agent.name} has no worktree to hand in: it runs read-only`,
     );
@@ -133,7 +134,7 @@ function fixedProduces(fields: KindFields): readonly Deliverable[] | undefined {
 function compatibleThen(
   self: string,
   produced: readonly Deliverable[],
-  kinds: KindRegistry,
+  kinds: KindCatalog,
 ): string[] {
   if (produced.length === 0) return ['none'];
   const others = [...kinds.resolved.values()].filter(
@@ -160,15 +161,15 @@ function compatibleThen(
 }
 
 /** The kind's then, or what fits the declared deliverable. */
-export function thenOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function thenOf(agent: EndAgent, kinds: KindCatalog): string[] {
   const kindDef = kindDefOf(agent);
   return kindDef.then ?? compatibleThen(kindDef.name, deliverablesOf(agent), kinds);
 }
 
 export interface ThenContext {
-  kinds: KindRegistry;
-  // The primitives the session's host can run.
-  host: readonly ThenPrimitive[];
+  kinds: KindCatalog;
+  // The primitives the session's interface can run.
+  primitives: readonly ThenPrimitive[];
   // A target that can still take sent work back.
   canResumeSource: boolean;
   planSteps: number;
@@ -188,7 +189,7 @@ export function applicableThen(
   );
   return [...first, ...own].filter((text) => {
     const step = parseThen(text);
-    if (!step || !context.host.includes(step.primitive)) return false;
+    if (!step || !context.primitives.includes(step.primitive)) return false;
     switch (step.primitive) {
       case 'apply':
         return agent.worktree !== null && agent.status !== 'test' && agent.status !== 'closed';
@@ -227,11 +228,11 @@ export function routeOf(text: string): string | undefined {
 }
 
 /** Every route the kind allows, before applicability. */
-export function routesOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function routesOf(agent: EndAgent, kinds: KindCatalog): string[] {
   return thenOf(agent, kinds).flatMap((text) => routeOf(text) ?? []);
 }
 
-export function spawnKindsOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function spawnKindsOf(agent: EndAgent, kinds: KindCatalog): string[] {
   return thenOf(agent, kinds).flatMap((text) => {
     const step = parseThen(text);
     return step?.primitive === 'spawn' ? [step.kind!] : [];

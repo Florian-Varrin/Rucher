@@ -15,10 +15,9 @@ import {
   formatClock,
   type Session,
   type SessionView,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
-import { pluginLagNotice } from '../plugin.ts';
 import { refreshStatusLine } from '../status-line.ts';
 import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
@@ -208,9 +207,8 @@ function singleView(
   const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
   const body = state ? interactiveLines(carnet, view, io, state) : sessionLines(view, io);
   const footer = footerLine(view, io, state);
-  const lag = pluginLagNotice(session.pluginVersion);
   return layout(io, rows, {
-    head: [title, ...(lag ? [colors.yellow(truncate(lag, io.columns))] : []), ''],
+    head: [title, ''],
     body,
     footer: footer ? [footer] : [],
     cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,

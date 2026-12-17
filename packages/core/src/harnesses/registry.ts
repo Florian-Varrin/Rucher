@@ -1,0 +1,196 @@
+import { RucherError } from '@rucher/protocol';
+import type { TranscriptUsage } from '@rucher/carnet';
+import type { Mode, ThenPrimitive } from '@rucher/protocol';
+import type { Workspace } from '../workspace/locate.ts';
+import type { HarnessSessionPayload, Session } from '@rucher/carnet';
+import { rucherServer } from './rucher.ts';
+import type { LaunchPlan } from '../launch-plan.ts';
+import type { UndoStep } from '../workspace/undo.ts';
+
+export type { HarnessSessionPayload } from '@rucher/carnet';
+
+export interface HarnessPromptPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  session_title?: string | undefined;
+  transcript_path?: string | undefined;
+}
+
+export interface HarnessSubagentPayload {
+  session_id: string;
+  agent_id: string;
+  agent_type?: string | undefined;
+  cwd?: string | undefined;
+  description?: string | undefined;
+  agent_transcript_path?: string | undefined;
+  // The main session's transcript, from which the subagent's own files are found at its start.
+  transcript_path?: string | undefined;
+}
+
+export interface HarnessStopPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  failed: boolean;
+  transcript_path?: string | undefined;
+}
+
+export interface HarnessSessionEndPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  reason?: string | undefined;
+  transcript_path?: string | undefined;
+}
+
+// One exchange of a conversation: a prompt and the text answered to it.
+export interface TranscriptChunk {
+  offset: number;
+  at: string | null;
+  text: string;
+}
+
+export interface TranscriptSlice {
+  chunks: TranscriptChunk[];
+  nextOffset: number;
+  size: number;
+}
+
+export interface HarnessToolPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  tool_name?: string | undefined;
+  agent_id?: string | undefined;
+  agent_type?: string | undefined;
+  transcript_path?: string | undefined;
+  path?: string | undefined;
+  file_path?: string | undefined;
+  command?: string | undefined;
+  // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
+  subagent_type?: string | undefined;
+  launched_names?: string[] | undefined;
+}
+
+export interface HarnessCommand {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+export interface RunDirectoryRender {
+  written: string[];
+  removed: string[];
+}
+
+export interface RelocatedFolder {
+  from: string;
+  to: string;
+}
+
+export interface ProjectRelocation {
+  moves: RelocatedFolder[];
+  // In the order applied, so they undo in reverse.
+  undo: UndoStep[];
+}
+
+export interface HarnessHooks {
+  processId(env: NodeJS.ProcessEnv): number | null;
+  sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
+  projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
+  parseSessionPayload(json: string): HarnessSessionPayload;
+  parseStopPayload(json: string): HarnessStopPayload;
+  parsePromptPayload(json: string): HarnessPromptPayload;
+  parseSubagentPayload(json: string): HarnessSubagentPayload;
+  parseSessionEndPayload(json: string): HarnessSessionEndPayload;
+  parseToolPayload(json: string): HarnessToolPayload;
+  subagentNames(payload: HarnessSubagentPayload): string[];
+  subagentInheritsContext(payload: HarnessSubagentPayload): boolean;
+  rendersSystemPrompt(source: string): boolean;
+  promptTitle(payload: HarnessPromptPayload): string | undefined;
+}
+
+export type { TranscriptUsage } from '@rucher/carnet';
+
+export type LiveSession = { kind: 'background'; id: string } | { kind: 'interactive' };
+
+export interface HarnessLaunch {
+  command(plan: LaunchPlan, passthrough?: readonly string[]): HarnessCommand;
+  // Where the harness is still running the session, if anywhere; undefined when it can't tell.
+  liveSession?(sessionId: string, env?: NodeJS.ProcessEnv): LiveSession | undefined;
+  attachCommand?(id: string): HarnessCommand;
+  renameInstruction(name: string): string;
+  transcriptFiles(session: Session, env?: NodeJS.ProcessEnv): string[];
+  readTranscript?(path: string, fromOffset: number, maxBytes: number): TranscriptSlice;
+  transcriptUsage?(path: string): TranscriptUsage | undefined;
+  lastContext?(path: string): number | undefined;
+  hasConversation(session: Session, env?: NodeJS.ProcessEnv): boolean;
+  // True when the harness carried the parent's conversation on under childId, rather than forking it.
+  continues(parent: Session, childId: string, env?: NodeJS.ProcessEnv): boolean;
+}
+
+export interface Interface {
+  id: string;
+  displayName: string;
+  mode: Mode;
+  // The harness whose files this interface renders and moves; none for the server.
+  harness?: string;
+  // The then steps the interface can run; the others never show as a next step.
+  thenPrimitives: readonly ThenPrimitive[];
+  renderRunDirectory(workspace: Workspace): RunDirectoryRender;
+  // The harness's own files kept per run directory, moved when a workspace is renamed.
+  relocateProject?(
+    from: string,
+    to: string,
+    env: NodeJS.ProcessEnv,
+    mode?: 'move' | 'merge',
+  ): ProjectRelocation | null;
+  moveTrust?(from: string, to: string | null, env: NodeJS.ProcessEnv): boolean;
+  hooks?: HarnessHooks;
+  launch?: HarnessLaunch;
+}
+
+export { DEFAULT_INTERFACE } from '@rucher/protocol';
+
+// Entry points register the harnesses they ship; core knows only the interface contract.
+const INTERFACES: Record<string, Interface> = { [rucherServer.id]: rucherServer };
+
+export function registerInterface(iface: Interface): void {
+  INTERFACES[iface.id] = iface;
+}
+
+export function allInterfaces(): Interface[] {
+  return Object.values(INTERFACES);
+}
+
+export function interfaceById(id: string): Interface {
+  const found = INTERFACES[id];
+  if (!found) {
+    throw new RucherError(
+      'UNKNOWN_INTERFACE',
+      `Unknown interface "${id}" (available: ${Object.keys(INTERFACES).join(', ')})`,
+    );
+  }
+  return found;
+}
+
+/** The interfaces that work with a harness's files, as workspace.json `harnesses` keys name it. */
+export function interfacesOfHarness(harness: string): Interface[] {
+  return Object.values(INTERFACES).filter((iface) => iface.harness === harness);
+}
+
+export function harnessHooks(id: string): HarnessHooks {
+  const found = interfaceById(id);
+  if (!found.hooks) {
+    throw new RucherError('INTERFACE_WITHOUT_HOOKS', `${found.displayName} sessions run no hooks`);
+  }
+  return found.hooks;
+}
+
+export function harnessLaunch(id: string): HarnessLaunch {
+  const found = interfaceById(id);
+  if (!found.launch) {
+    throw new RucherError(
+      'INTERFACE_CANNOT_LAUNCH',
+      `${found.displayName} sessions are not launched from the command line`,
+    );
+  }
+  return found.launch;
+}

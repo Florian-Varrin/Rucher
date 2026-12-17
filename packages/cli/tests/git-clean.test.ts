@@ -7,7 +7,7 @@ import {
   loadWorkspace,
   openWorkspaceCarnet,
   type Workspace,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { gitCleanup } from '../src/commands/git-clean.ts';
 import { sessionsClean, sessionsMerge, sessionsRename } from '../src/commands/sessions.ts';

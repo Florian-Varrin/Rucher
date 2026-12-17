@@ -1,0 +1,84 @@
+import { type Agent, mainTargetRange } from '@rucher/carnet';
+import type { Carnet } from './carnet.ts';
+import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
+import { nextStepsText, runAfterCloseText, runThen } from '@rucher/render';
+import { interfaceById } from './harnesses/registry.ts';
+import { extractSection, planSteps, readReport } from './report.ts';
+import { loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+
+// Sent findings and resumed work reach a target that is still a fork waiting on the human.
+export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
+  if (!target || mainTargetRange(target) !== undefined) return false;
+  const source = carnet.agents.get(session, target);
+  return !!source && source.status !== 'test' && source.status !== 'closed';
+}
+
+function agentIsOpen(carnet: Carnet, session: string, name: string): boolean {
+  const found = carnet.agents.get(session, name);
+  return found !== undefined && found.status !== 'closed';
+}
+
+export function thenContext(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  step: RunStep | undefined = runStepOf(carnet, agent),
+): ThenContext {
+  const plan = deliverablesOf(agent).includes('plan')
+    ? extractSection(readReport(agent.reportPath) ?? '', ['plan'])
+    : undefined;
+  return {
+    kinds: carnet.kinds(),
+    primitives: interfaceById(carnet.sessions.require(session).interface).thenPrimitives,
+    canResumeSource: canSendBack(carnet, session, agent.target) && !loopSpent(step),
+    planSteps: planSteps(plan).length,
+    ...runThen(step),
+  };
+}
+
+/** The routes a finding of this agent can take now, in its then's order. */
+export function applicableRoutes(carnet: Carnet, session: string, agent: Agent): string[] {
+  return applicableThen(agent, thenContext(carnet, session, agent)).flatMap(
+    (text) => routeOf(text) ?? [],
+  );
+}
+
+function worktreeKinds(carnet: Carnet): string[] {
+  return [...carnet.kinds().resolved]
+    .filter(([, kind]) => [kind.value.access].flat()[0] === 'worktree')
+    .map(([name]) => name);
+}
+
+export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  const step = runStepOf(carnet, agent);
+  const loopStep = step && step.run.workflow.steps[step.index + 1];
+  const blockedOnOpen =
+    !!step?.current &&
+    !!step.loop &&
+    !!agent.blockedOn &&
+    agentIsOpen(carnet, session, agent.blockedOn);
+  const resumed =
+    step?.current && step.loop && agent.blockedOn && !blockedOnOpen
+      ? applicableThen(agent, thenContext(carnet, session, agent, { ...step, backTo: agent }))
+      : undefined;
+  return nextStepsText({
+    agent,
+    step,
+    discussions: carnet.discussions.openOf(agent.id),
+    blockedOnOpen,
+    openQuestions: carnet.questions.list(session, agent.name, true).length,
+    toDecide: carnet.findings
+      .list(session, agent.name, 'open')
+      .filter((finding) => finding.decision !== 'fix' && !finding.deferredThisRound).length,
+    applicable: applicableThen(agent, thenContext(carnet, session, agent, step)),
+    resumedApplicable: resumed,
+    nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
+    worktreeKinds: worktreeKinds(carnet),
+  });
+}
+
+export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
+  const run = carnet.runs.get(step.run.id);
+  return run && runAfterCloseText(run, step.transition, agent, worktreeKinds(carnet));
+}

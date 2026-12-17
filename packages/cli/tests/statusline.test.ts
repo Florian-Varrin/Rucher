@@ -1,4 +1,4 @@
-import { createWorkspace, rulesVersion, statusLinePath } from '@rucher/carnet';
+import { createWorkspace, rulesVersion, statusLinePath } from '@rucher/core';
 import { dirname } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { userPromptSubmit } from '../src/commands/hook.ts';

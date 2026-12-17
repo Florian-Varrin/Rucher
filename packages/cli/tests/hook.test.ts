@@ -1,19 +1,17 @@
+import { loadKinds, requireKind } from '@rucher/config';
+import { databasePath, rucherPaths } from '@rucher/system';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AGENT_BRIEF_HINT,
   createWorkspace,
-  databasePath,
   forkStartContext,
-  loadKinds,
   migrations,
   openCarnet,
-  OUTSIDE_RUCHER_NOTICE,
-  requireKind,
   rulesVersion,
   SUBAGENT_RULES,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
@@ -25,7 +23,7 @@ import {
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
 
 const builtIn = (kind: string) =>
-  requireKind(loadKinds({ RUCHER_HOME: tempDirectory('home-') }, null), kind);
+  requireKind(loadKinds(rucherPaths({ RUCHER_HOME: tempDirectory('home-') }).config, null), kind);
 
 function workspace() {
   const api = tempDirectory('repo-api-');
@@ -56,7 +54,7 @@ test('records the session of the launcher workspace with pid and repo', () => {
   expect(carnet.sessions.get(SESSION)).toMatchObject({
     kind: 'temp',
     repo: api.split('/').at(-1),
-    hostPid: 4242,
+    harnessPid: 4242,
   });
   carnet.close();
 });
@@ -137,7 +135,7 @@ test('subagent hooks flag a fork that stopped without agent_done', () => {
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'lost')).toMatchObject({
     status: 'review',
-    hostAgentId: 'a1',
+    harnessAgentId: 'a1',
   });
   after.close();
 });
@@ -228,22 +226,13 @@ test('a stop names its fork even when the starts arrived in the wrong order', ()
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'memory')).toMatchObject({
     status: 'review',
-    hostAgentId: 'id-memory',
+    harnessAgentId: 'id-memory',
   });
   expect(after.agents.get(SESSION, 'launch')).toMatchObject({
     status: 'running',
-    hostAgentId: 'id-launch',
+    harnessAgentId: 'id-launch',
   });
   after.close();
-});
-
-test('a session started without rucher is warned on stderr and in context', () => {
-  const { root, env } = workspace();
-  const io = makeIo({ env: { RUCHER_HOME: env.RUCHER_HOME, CLAUDE_PID: env.CLAUDE_PID } });
-  const payload = JSON.stringify({ session_id: SESSION, cwd: root, source: 'startup' });
-  expect(sessionStart(payload, io)).toBe(0);
-  expect(io.errors).toEqual([`${OUTSIDE_RUCHER_NOTICE}\n`]);
-  expect(io.output.join('')).toContain('started without rucher');
 });
 
 test('named sub-agents get the reporting rules, forks inherit them', () => {
@@ -309,7 +298,7 @@ test('a helper subagent started next to a launch leaves the agent for its fork',
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'cache')).toMatchObject({
     status: 'running',
-    hostAgentId: 'a-fork',
+    harnessAgentId: 'a-fork',
   });
   after.close();
 });
@@ -412,8 +401,8 @@ test('parallel forks pair by the metadata beside the main transcript, not by sta
     forkStartContext({ name: 'bravo', kind: 'implement', kindDef: builtIn('implement') }),
   );
   const after = openCarnet({ cwd: root, env });
-  expect(after.agents.get(SESSION, 'bravo')?.hostAgentId).toBe('id-b');
-  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  expect(after.agents.get(SESSION, 'bravo')?.harnessAgentId).toBe('id-b');
+  expect(after.agents.get(SESSION, 'alpha')?.harnessAgentId).toBeNull();
   after.close();
 });
 

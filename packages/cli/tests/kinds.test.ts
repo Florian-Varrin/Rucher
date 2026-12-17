@@ -1,11 +1,11 @@
+import { builtInKind } from '@rucher/config';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { builtInKind } from '@rucher/carnet';
 import { expect, test } from 'vite-plus/test';
 import {
-  CARNET_PROMPT_DIRECTORY,
-  carnetPromptFiles,
+  GENERATED_DIRECTORY,
+  generatedFiles,
   KIND_NAMES,
   parseKind,
   PLUGIN_DIRECTORY,
@@ -65,8 +65,8 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
 
 test('Carnet holds every next step and contract, generated from docs/actions and docs/kinds', () => {
   const actions = readActions();
-  for (const [file, content] of carnetPromptFiles(readKinds(), actions)) {
-    expect(readFileSync(`${CARNET_PROMPT_DIRECTORY}/${file}`, 'utf8')).toBe(content);
+  for (const [file, content] of generatedFiles(readKinds(), actions)) {
+    expect(readFileSync(`${GENERATED_DIRECTORY}/${file}`, 'utf8')).toBe(content);
   }
   const parts = Object.fromEntries(
     actions.map((action) => [action.name, Object.keys(action.parts)]),

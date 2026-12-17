@@ -8,7 +8,7 @@ import {
   type Session,
   shortId,
   workspaceLastActive,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { CliError, withWorkspace } from '../session.ts';
 
 export function pickerSessions(carnet: Carnet): Session[] {

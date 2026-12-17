@@ -31,7 +31,7 @@ function anchors(file: string): Set<string> {
 const files = [
   join(root, 'README.md'),
   join(root, 'CONTRIBUTING.md'),
-  join(root, 'plugin/README.md'),
+  join(root, 'plugins/claude-code/README.md'),
   ...markdownFiles(join(root, 'docs')),
 ];
 

@@ -1,8 +1,8 @@
+import { kindDefOf } from '@rucher/protocol';
 import { type Agent, listAgents } from '../agents.ts';
 import { actionWord, gestureWord } from '../end-steps.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { kindDefOf } from '../kind-registry.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
 import { listQuestions } from '../questions.ts';
 import {

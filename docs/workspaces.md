@@ -6,7 +6,7 @@ A workspace is a set of related repos that you work on together, with their shar
 
 A workspace has two folders:
 
-- **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos), `AGENTS.md` (the shared instructions, in no backend's format), `repos/<repo>.md` (your own instructions for one repo, optional) and an optional `prompt.md` of rules for its sessions.
+- **The definition**, `~/.config/rucher/workspaces/<name>/`, is what you edit and can keep in your dotfiles: `workspace.json` (the repos), `AGENTS.md` (the shared instructions, in no harness's format), `repos/<repo>.md` (your own instructions for one repo, optional) and an optional `prompt.md` of rules for its sessions.
 - **The run directory**, `~/.local/share/rucher/workspaces/<name>/`, is the cwd of the workspace's sessions, never edited by hand: copies of the instructions, a generated `.claude/settings.json` giving access to the repos, and the agents' reports in `reports/`. Claude Code files transcripts by cwd, so the path changes only through `rucher ws rename`, which moves the transcripts with it.
 
 The repos stay where they are and are referenced by path; nothing is written inside them. Every workspace shares one Carnet database, `~/.local/share/rucher/carnet.db`.
@@ -26,7 +26,7 @@ rucher ws merge store shop           # merge store into shop, then remove store
 rucher ws drop store                 # archive its sessions, remove the definition, keep its notes
 ```
 
-`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `hosts`: per host id (`claude-code`), `settings` merged into the generated settings (an older file's `backends` key is still read, and moves to `hosts` on the next write). It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
+`workspace.json` holds the workspace's `name`, its `repos` (`{ "path": "~/code/shop-api", "name": "api" }`, the name defaulting to the folder's), and `harnesses`: per harness id (`claude-code`), `settings` merged into the generated settings. It may also hold the [configuration](config.md) keys of the workspace (`run`, `autonomy`…). Two repos of a workspace can't share a name.
 
 ## Renaming a workspace
 
@@ -86,8 +86,8 @@ At each `rucher new`, `tmp`, `fork` and `resume`, and with `rucher ws sync`, Ruc
 - creates it and its `reports/` folder;
 - copies every `.md` file at the top of the definition except `prompt.md` (the instructions and the files they import), each with a marker comment, so their relative `@` imports resolve inside the run directory; a copy whose definition file is gone is removed;
 - renames a `CLAUDE.md` left in the definition to `AGENTS.md`, and says so;
-- generates a `CLAUDE.md` importing `@AGENTS.md`, `@backends/claude.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
-- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `hosts["claude-code"].settings` merged over them (lists joined without duplicates);
+- generates a `CLAUDE.md` importing `@AGENTS.md`, `@harnesses/claude-code.md` when the definition has that file (copied too, for instructions meant for Claude Code only), and the `AGENTS.md` of each repo that has no `CLAUDE.md`;
+- writes `.claude/settings.json` from scratch: a `"//"` marker, `permissions.additionalDirectories` from the repos, a `permissions.deny` `Edit(/<file>)` rule for each copy, then the workspace's `harnesses["claude-code"].settings` merged over them (lists joined without duplicates);
 - touches nothing else: reports, `.mcp.json`, skills, `settings.local.json` and any other file stay.
 
 A definition with both `AGENTS.md` and `CLAUDE.md` fails to render with `WORKSPACE_INSTRUCTIONS_CONFLICT`, naming the file to remove. A generated file carries the marker and is rewritten without asking; a hand-written file of the same name in the run directory is refused, never overwritten. Edit the instructions in the definition, with `rucher ws edit`: sessions are denied edits of the copies.

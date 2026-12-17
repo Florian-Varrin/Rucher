@@ -9,9 +9,8 @@ on:
     paths:
       - 'packages/**'
       - '!packages/**/*.md'
-      - 'plugin/**'
-      - '!plugin/README.md'
-      - '.claude-plugin/**'
+      - 'plugins/**'
+      - '!plugins/**/README.md'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

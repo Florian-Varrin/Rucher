@@ -1,13 +1,13 @@
+import { databasePath } from '@rucher/system';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type Carnet,
   createWorkspace,
-  databasePath,
   openCarnet,
   rulesVersion,
   statusLinePath,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,

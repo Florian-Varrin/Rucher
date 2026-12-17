@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, rulesVersion } from '@rucher/carnet';
+import { createWorkspace, rulesVersion } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { postToolUse, sessionStart, userPromptSubmit } from '../src/commands/hook.ts';
 import {

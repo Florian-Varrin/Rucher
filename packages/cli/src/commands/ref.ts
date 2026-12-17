@@ -1,4 +1,4 @@
-import { type Carnet, referenceLine } from '@rucher/carnet';
+import { type Carnet, referenceLine } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { resolveSession } from '../session.ts';

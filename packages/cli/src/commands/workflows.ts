@@ -1,11 +1,7 @@
-import {
-  loadKinds,
-  loadWorkflows,
-  stepTransition,
-  type Workspace,
-  type WorkflowRegistry,
-  workflowSnapshot,
-} from '@rucher/carnet';
+import { stepTransition } from '@rucher/protocol';
+import { loadKinds, loadWorkflows, type WorkflowRegistry, workflowSnapshot } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { type Workspace } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { carnetErrors, checkDefinitions, currentWorkspace } from './profiles.ts';
@@ -16,7 +12,11 @@ export interface WorkflowsOptions {
 }
 
 function registry(env: NodeJS.ProcessEnv, workspace?: Workspace | null): WorkflowRegistry {
-  return loadWorkflows(loadKinds(env, workspace), env, workspace);
+  return loadWorkflows(
+    loadKinds(rucherPaths(env).config, workspace),
+    rucherPaths(env).config,
+    workspace,
+  );
 }
 
 export function workflowsList(io: Io, options: WorkflowsOptions = {}): number {
@@ -80,7 +80,7 @@ export function workflowsShow(io: Io, name: string, options: WorkflowsOptions = 
     snapshot.steps.forEach((step, index) => {
       const via = step.via ? ` via ${step.via}` : '';
       const run = step.run
-        ? ` run ${[step.run.backend, step.run.model].filter(Boolean).join('/')}`
+        ? ` run ${[step.run.harness, step.run.model].filter(Boolean).join('/')}`
         : '';
       const loop = step.loop
         ? ` loop ${step.loop.back}${step.loop.rounds === undefined ? '' : ` × ${step.loop.rounds}`}`

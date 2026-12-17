@@ -1,6 +1,11 @@
-import { type Deliverable, DeliverableSchema, DELIVERABLES, ThenSchema } from '@rucher/protocol';
+import {
+  type Deliverable,
+  DELIVERABLES,
+  DeliverableSchema,
+  RucherError,
+  ThenSchema,
+} from '@rucher/protocol';
 import * as z from 'zod/v4';
-import { CarnetError } from './errors.ts';
 
 export { type Deliverable, DELIVERABLES };
 export const deliverable = DeliverableSchema;
@@ -64,7 +69,7 @@ export function toJsonColumn<T>(
   if (value === null || value === undefined) return null;
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    throw new CarnetError('INVALID_JSON', `Invalid ${field}: ${z.prettifyError(parsed.error)}`);
+    throw new RucherError('INVALID_JSON', `Invalid ${field}: ${z.prettifyError(parsed.error)}`);
   }
   return JSON.stringify(parsed.data);
 }

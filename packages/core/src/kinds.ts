@@ -1,0 +1,284 @@
+import { rucherPaths } from '@rucher/system';
+import { RucherError } from '@rucher/protocol';
+import type { AnswerInput, Agent, Discussion, Finding, Session } from '@rucher/carnet';
+import { deliverablesOf, shortId } from '@rucher/carnet';
+import { agentTag } from '@rucher/render';
+import { lenientSetting } from '@rucher/config';
+import {
+  answerText,
+  createText,
+  decideResultText,
+  findingsText as findingsTextOf,
+  injectText,
+  openQuestionsText as openQuestionsTextOf,
+  type ReportSummary,
+  renderReportSummary,
+} from '@rucher/render';
+import type { DecideResult, TriageInput } from './actions/findings.ts';
+import type { CreateResult } from './actions/launch.ts';
+import type { InjectInput } from './actions/report.ts';
+import type { Carnet } from './carnet.ts';
+import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
+import { interfaceById } from './harnesses/registry.ts';
+import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
+import { runStepOf } from './workflow-steps.ts';
+import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
+
+function mainContext(
+  carnet: Carnet,
+  sessionId: string,
+): { tokens: number; coldAbove?: number | undefined } | undefined {
+  const session = carnet.sessions.get(sessionId);
+  if (!session) return undefined;
+  const launch = interfaceById(session.interface).launch;
+  const transcript = launch
+    ?.transcriptFiles(session, carnet.env)
+    .find((path) => path.endsWith('.jsonl'));
+  const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
+  if (!tokens) return undefined;
+  // A fork must start even when a config file is broken, so the hint reads it leniently.
+  const coldAbove = lenientSetting(
+    rucherPaths(carnet.env).config,
+    carnet.workspace,
+    'context.coldAbove',
+  );
+  return { tokens, coldAbove: typeof coldAbove === 'number' ? coldAbove : undefined };
+}
+
+export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
+  return createText({
+    ...result,
+    workspace: carnet.workspace?.name,
+    mainContext: result.cold ? undefined : mainContext(carnet, session),
+  });
+}
+
+function requireAgent(carnet: Carnet, session: string, name: string): Agent {
+  const agent = carnet.agents.get(session, name);
+  if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+  return agent;
+}
+
+// The human reads a report from another terminal, so the asking session isn't always the most
+// recently active one: every open session is searched, and an open agent wins over a closed homonym.
+export function locateAgent(carnet: Carnet, name: string): { session: Session; agent: Agent } {
+  const found = carnet.sessions.list({ includeTemp: true }).flatMap((session) => {
+    const agent = carnet.agents.get(session.id, name);
+    return agent ? [{ session, agent }] : [];
+  });
+  const open = found.filter((entry) => entry.agent.status !== 'closed');
+  const only = found.length === 1 ? found[0] : open.length === 1 ? open[0] : undefined;
+  if (only) return only;
+  if (found.length === 0) {
+    throw new RucherError(
+      'AGENT_NOT_FOUND',
+      `No agent "${name}" in the open sessions of this workspace`,
+    );
+  }
+  const labels = found.map((entry) => entry.session.name ?? shortId(entry.session.id));
+  throw new RucherError(
+    'AGENT_AMBIGUOUS',
+    `"${name}" is in several sessions: ${labels.join(', ')}; pass --session`,
+  );
+}
+
+// The named agent (or the only one starting with it), else the first of Waiting on you, so the
+// model never sorts the queue itself.
+export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
+  if (!prefix) {
+    const row = carnet.sessions.get(session);
+    return row && carnet.status.session(row).waiting[0]?.name;
+  }
+  if (carnet.agents.get(session, prefix)) return prefix;
+  const matches = carnet.agents
+    .list(session, { includeClosed: true })
+    .filter((agent) => agent.name.startsWith(prefix))
+    .map((agent) => agent.name);
+  const names = [...new Set(matches)];
+  if (names.length === 1) return names[0];
+  if (names.length === 0) {
+    throw new RucherError('AGENT_NOT_FOUND', `No agent "${prefix}" in this session`);
+  }
+  throw new RucherError('AGENT_AMBIGUOUS', `"${prefix}" matches ${names.join(', ')}: which one?`);
+}
+
+function discussedNumbers(carnet: Carnet, agent: Agent, item: Discussion['item']): number[] {
+  return carnet.discussions
+    .openOf(agent.id)
+    .filter((discussion) => discussion.item === item)
+    .map((discussion) => discussion.n);
+}
+
+export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+  const agent = requireAgent(carnet, session, name);
+  return openQuestionsTextOf(
+    name,
+    carnet.questions.list(session, name, true),
+    discussedNumbers(carnet, agent, 'question'),
+  );
+}
+
+export function answerQuestionsText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  answers: readonly AnswerInput[],
+): string {
+  return answerText(carnet.agents.answer(session, name, answers));
+}
+
+export function injectReport(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: InjectInput & { echo?: boolean | undefined },
+): string {
+  return injectText(carnet.agents.inject(session, name, input), input.echo);
+}
+
+const firstParagraph = (text: string | undefined, max: number): string[] =>
+  firstLines(text?.split(/\n\s*\n/)[0], max);
+
+const TOP_LEVEL_ITEM = /^(-|\*|\d+\.)\s|^\*\*/;
+
+function topLevelItems(text: string | undefined, max: number): string[] {
+  return firstLines(
+    text
+      ?.split('\n')
+      .filter((line) => TOP_LEVEL_ITEM.test(line))
+      .join('\n'),
+    max,
+  );
+}
+
+export function summarizeReport(carnet: Carnet, session: string, name: string): ReportSummary {
+  const agent = requireAgent(carnet, session, name);
+  const report = readReport(agent.reportPath);
+  if (report === undefined || !agent.reportPath) {
+    throw new RucherError('REPORT_MISSING', `${name} has no report yet`);
+  }
+  const section = (...names: string[]) => extractSection(report, names);
+  const handed = deliverablesOf(agent);
+  const summary: ReportSummary = {
+    agent: carnet.status.agent(agent),
+    reportPath: agent.reportPath,
+    step: runStepOf(carnet, agent),
+    recommendedThen: agent.recommendedThen ?? undefined,
+    next: nextSteps(carnet, session, agent),
+  };
+  if (handed.includes('report')) {
+    summary.report = {
+      forMain: firstLines(section(...FOR_MAIN_SECTIONS), 15),
+      gaps: firstLines(section('gaps'), 3),
+    };
+  }
+  if (handed.includes('plan')) {
+    const plan = section(...PLAN_SECTIONS);
+    const steps = planSteps(plan);
+    const understanding = section('understanding');
+    summary.plan =
+      steps.length > 0
+        ? { understanding: firstParagraph(understanding, 5), steps }
+        : { understanding: firstLines(understanding, 15), steps, first: firstLines(plan, 1)[0] };
+  }
+  const asked = carnet.questions.list(session, name);
+  if (asked.length > 0) {
+    const open = asked.filter((question) => question.answer === null).length;
+    summary.questions = { open, total: asked.length };
+  }
+  if (handed.includes('findings')) {
+    const pending = carnet.findings.list(session, name, 'open');
+    const count = (keep: (finding: Finding) => boolean) => pending.filter(keep).length;
+    summary.findings = {
+      verdict: firstLines(section('verdict'), 1),
+      pending: {
+        blocking: count((finding) => finding.severity === 'blocking'),
+        to_fix: count((finding) => finding.severity === 'to_fix'),
+        suggestion: count((finding) => finding.severity === 'suggestion'),
+      },
+      toRoute: count((finding) => finding.decision === 'fix'),
+      deferred: count((finding) => finding.decision === 'deferred'),
+      notVerified: firstLines(section('not verified'), 3),
+    };
+  }
+  if (handed.includes('worktree')) {
+    summary.worktree = {
+      done: topLevelItems(section('done'), 8),
+      deviations: firstLines(section('deviations'), 6),
+      risks: firstLines(section('risks'), 6),
+      commitMessage: firstLines(section('commit message')?.replace(/```\w*/g, ''), 1),
+    };
+  }
+  const contractSections = [
+    ...FOR_MAIN_SECTIONS,
+    ...PLAN_SECTIONS,
+    'understanding',
+    'done',
+    'verdict',
+  ];
+  if (!hasSection(report, contractSections)) {
+    summary.excerpt = firstLines(report.replace(/^#[^\n]*\n/, ''), 10);
+  }
+  return summary;
+}
+
+export function reportSummary(carnet: Carnet, session: string, name: string): string {
+  return renderReportSummary(summarizeReport(carnet, session, name));
+}
+
+export interface ReportDocument {
+  text: string;
+  path: string;
+}
+
+// What the human reads in full before validating: the plan as written, each question beside its answer.
+export function reportDocument(carnet: Carnet, session: string, name: string): ReportDocument {
+  const agent = requireAgent(carnet, session, name);
+  const report = readReport(agent.reportPath);
+  if (report === undefined || !agent.reportPath) {
+    throw new RucherError('REPORT_MISSING', `${name} has no report yet`);
+  }
+  const plan = deliverablesOf(agent).includes('plan')
+    ? planAsAnswered(`${name} ${agentTag(agent)}`, report, carnet.questions.list(session, name))
+    : undefined;
+  return { text: plan ?? report.trimEnd(), path: agent.reportPath };
+}
+
+export function findingsText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  openOnly: boolean,
+): string {
+  const agent = requireAgent(carnet, session, name);
+  return findingsTextOf(
+    {
+      agent,
+      all: carnet.findings.list(session, name),
+      open: carnet.findings.list(session, name, 'open'),
+      discussed: discussedNumbers(carnet, agent, 'finding'),
+      routes: applicableRoutes(carnet, session, agent),
+      inRun: runStepOf(carnet, agent)?.current === true,
+    },
+    openOnly,
+  );
+}
+
+function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
+  // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
+  const after = result.step ? runAfterClose(carnet, result.agent, result.step) : undefined;
+  return decideResultText(result, after);
+}
+
+export function decideText(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  decisions: readonly TriageInput[],
+  override = false,
+): string {
+  return decideResultTextOf(
+    carnet,
+    carnet.findings.decideAndClose(session, name, decisions, override),
+  );
+}

@@ -5,7 +5,7 @@ import {
   openResolvedCarnet,
   requireWorkspace,
   resolveWorkspace,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { pickWorkspace, type WorkspaceChoice, workspaceChoices } from './commands/picker.ts';
 import type { Io } from './io.ts';
 import { CliError } from './session.ts';

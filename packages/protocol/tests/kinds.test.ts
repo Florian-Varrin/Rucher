@@ -30,13 +30,13 @@ test('a workflow step takes a run pair and a loop', () => {
     WorkflowStepSchema.parse({
       kind: 'review',
       via: 'spawn',
-      run: 'claude/opus',
+      run: 'claude-code/opus',
       loop: { back: 'resume source', rounds: 2 },
     }),
   ).toEqual({
     kind: 'review',
     via: 'spawn',
-    run: { backend: 'claude', model: 'opus' },
+    run: { harness: 'claude-code', model: 'opus' },
     loop: { back: 'resume source', rounds: 2 },
   });
   expect(WorkflowStepSchema.safeParse({ kind: 'review', run: 'gpt/x' }).success).toBe(false);

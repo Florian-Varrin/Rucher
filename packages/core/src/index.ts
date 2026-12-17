@@ -1,0 +1,268 @@
+export * from '@rucher/render';
+export * from '@rucher/carnet';
+export {
+  Carnet,
+  type CarnetOptions,
+  type ClosedAgent,
+  type OpenCarnetOptions,
+  openCarnet,
+  openCarnetStore,
+  openWorkspaceCarnet,
+  openResolvedCarnet,
+  type ResolvedCarnet,
+} from './carnet.ts';
+export { CarnetStore } from './store.ts';
+export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
+export {
+  type FolderMove,
+  planWorkspaceRename,
+  type RenamePlan,
+  type RenameResult,
+  renameWorkspace,
+  type RenameWorkspaceOptions,
+} from './workspace/rename.ts';
+export {
+  type FileMove,
+  type MergePlan,
+  type MergeResult as WorkspaceMergeResult,
+  mergeWorkspaces,
+  type MergeWorkspacesOptions,
+  planWorkspaceMerge,
+} from './workspace/merge.ts';
+export { type GitTreeHolder, type TreeMove } from './workspace/git-trees.ts';
+export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
+export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export type { ReportSummary } from '@rucher/render';
+export {
+  addWorkspaceRepo,
+  createWorkspace,
+  type CreateWorkspaceOptions,
+  dropWorkspace,
+  type DropWorkspaceOptions,
+  AGENTS_FILE,
+  type Workspace,
+  WORKSPACE_FILE,
+  type WorkspaceFile,
+  type WorkspaceRepo,
+  workspaceExists,
+  workspaceFileHarnesses,
+  serializeWorkspaceFile,
+  workspaceHarnesses,
+  workspaceInterfaces,
+  INSTRUCTIONS_FILE,
+  isWorkspaceName,
+  listWorkspaces,
+  loadWorkspace,
+  migrateInstructions,
+  removeWorkspaceRepo,
+  REPO_INSTRUCTIONS_DIRECTORY,
+  repoInstructionFiles,
+  repoInstructionsPath,
+  type RepoInstructionsFile,
+  definitionInstructions,
+} from './workspace/workspace.ts';
+export {
+  workspaceLabel,
+  type WorkspaceOrigin,
+  type WorkspaceResolution,
+  isInside,
+  repoNameFor,
+  repoPathFor,
+  requireWorkspace,
+  resolveWorkspace,
+  type ResolveWorkspaceOptions,
+} from './workspace/locate.ts';
+export {
+  CLAUDE_CODE_HARNESS_NOTES,
+  CLAUDE_NATIVE_FILES,
+  contextAppend,
+  type ContextAppendOptions,
+  type ContextOptions,
+  type ContextText,
+  REPO_INSTRUCTION_FILES,
+  type RepoContext,
+  type RepoOwnFile,
+  type WorkspaceContext,
+  workspaceContext,
+} from './context-files.ts';
+export { handleSessionEnd, handleStop } from './hook/session-end.ts';
+export {
+  handleSessionStart,
+  invalidConfigNotice,
+  type SessionStartResult,
+} from './hook/session-start.ts';
+export {
+  type AppendPromptFile,
+  appendPromptFile,
+  assemblePrompt,
+  type AssembledPrompt,
+  baseRules,
+  contextText,
+  workspaceRules,
+  PROMPT_FILE,
+  type PromptSession,
+  RULES_UPDATED_NOTICE,
+  rulesText,
+  rulesVersion,
+  SUBAGENT_RULES,
+} from './prompt/prompt.ts';
+export { handleUserPromptSubmit } from './hook/user-prompt-submit.ts';
+export {
+  handleToolStart,
+  handleToolUse,
+  mainLaunchVerdict,
+  subagentVerdict,
+  WAITING_TOOL,
+} from './hook/post-tool-use.ts';
+export {
+  type Access,
+  type CallContext,
+  checkToolCall,
+  type DenyRule,
+  GUARDED_TOOLS,
+  builtInAccess,
+  kindOfAgentType,
+  scratchRoots,
+  type ToolCall,
+  toolCallOf,
+  type Verdict,
+} from './guard.ts';
+export { BUILT_IN_PLAN_DENIED, LAUNCH_TOOLS, type LaunchCall, launchVerdict } from './launch.ts';
+export {
+  MEMORY_MAX_CHARACTERS,
+  type MemoryOptions,
+  memoryMaxCharacters,
+  renderMemory,
+} from './memory.ts';
+export {
+  type Brief,
+  type BriefOptions,
+  type BriefPart,
+  type BriefPartType,
+  buildBrief,
+  planAsAnswered,
+} from './brief.ts';
+export {
+  allInterfaces,
+  registerInterface,
+  DEFAULT_INTERFACE,
+  type HarnessHooks,
+  type Interface,
+  type HarnessCommand,
+  type RunDirectoryRender,
+  interfaceById,
+  harnessHooks,
+  type HarnessLaunch,
+  type LiveSession,
+  harnessLaunch,
+  type HarnessPromptPayload,
+  type HarnessSessionEndPayload,
+  type HarnessToolPayload,
+  type HarnessSessionPayload,
+  type HarnessSubagentPayload,
+  type ProjectRelocation,
+  type RelocatedFolder,
+  type TranscriptChunk,
+  type TranscriptSlice,
+  type TranscriptUsage,
+} from './harnesses/registry.ts';
+export { rucherServer } from './harnesses/rucher.ts';
+export {
+  buildLaunchPlan,
+  checkForkOptions,
+  launchEnded,
+  type LaunchMode,
+  type LaunchPlan,
+  type LaunchPlanInput,
+  launchStarted,
+  type McpServerEntry,
+  type RucherInjection,
+  prepareFork,
+  type PrepareForkOptions,
+  prepareNew,
+  type PrepareNewOptions,
+  prepareResume,
+  type PreparedResume,
+  type SystemAppend,
+  withWorkspace,
+} from './launch-plan.ts';
+export {
+  type IndexOptions,
+  type NoteMatch,
+  SEARCH_LIMITS,
+  type SearchHit,
+  type SearchOptions,
+  type SearchResults,
+  type SearchSource,
+  type SessionMatch,
+  SNIPPET_CLOSE,
+  SNIPPET_OPEN,
+  searchQuery,
+  transcriptsIndexed,
+} from './search.ts';
+export {
+  formatEventLine,
+  RESUME_EVENTS,
+  RESUME_MAX_CHARACTERS,
+  resumeContext,
+  resumeSummary,
+  type ResumeContextOptions,
+  sessionLabel,
+} from './resume.ts';
+export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
+export {
+  agentAction,
+  formatClock,
+  MAIN_FAILED_SUFFIX,
+  MAIN_HEADER,
+  MAIN_IDLE,
+  MAIN_WAITING_SUFFIX,
+  MAIN_WORKING_SUFFIX,
+  renderAgentLine,
+  renderAgentListLine,
+  renderReportHeader,
+  renderSections,
+  renderStatus,
+  renderMainLine,
+  renderTableLine,
+  BLOCKED_HEADER,
+  NOTES_FOLD_LINES,
+  NOTES_HEADER,
+  type NotesMode,
+  renderNoteLine,
+  renderNotes,
+  renderNotesSummary,
+  SIMILAR_PREFIX,
+  type RenderOptions,
+  statusEmoji,
+} from '@rucher/render';
+export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
+export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
+export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
+export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
+export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
+export type { BriefResult } from './actions/brief.ts';
+export type {
+  CreateAgentInput,
+  CreateResult,
+  PromoteInput,
+  PromoteResult,
+} from './actions/launch.ts';
+export type { InjectInput, InjectResult } from './actions/report.ts';
+export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
+export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
+export {
+  GENERATED_MARKER,
+  MARKDOWN_MARKER,
+  markdownCopy,
+  mergeSettings,
+  removeStaleCopies,
+  writeGenerated,
+} from './run-directory-files.ts';
+export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
+export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './worktree-name.ts';
+export * from './harnesses/registry.ts';
+export { shellQuote, type UndoStep } from './workspace/undo.ts';
+export * from './mcp/index.ts';
+export * from './attach.ts';

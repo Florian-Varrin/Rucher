@@ -1,4 +1,4 @@
-import { createWorkspace, openCarnet } from '@rucher/carnet';
+import { createWorkspace, openCarnet } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { sessionsMove } from '../src/commands/sessions.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';

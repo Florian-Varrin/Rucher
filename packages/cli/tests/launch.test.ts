@@ -1,6 +1,7 @@
+import { RucherError } from '@rucher/protocol';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { CarnetError, createWorkspace, openCarnet } from '@rucher/carnet';
+import { createWorkspace, openCarnet } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { sessionEnd, sessionStart } from '../src/commands/hook.ts';
 import {
@@ -10,11 +11,12 @@ import {
   planNew,
   planResume,
   positionals,
+  runLaunch,
   splitPassthrough,
   startLaunch,
 } from '../src/commands/launch.ts';
 import { pickerLines, pickerSessions } from '../src/commands/picker.ts';
-import { makeIo, tempDirectory, writeConversation } from './helpers.ts';
+import { makeIo, tempDirectory, withoutInjection, writeConversation } from './helpers.ts';
 
 function shopWorkspace() {
   const api = join(tempDirectory('repos-'), 'shop-api');
@@ -41,7 +43,7 @@ test("rucher new starts a named active session from the workspace's run director
     passthrough: ['--model', 'opus'],
   });
   expect(plan.command).toBe('claude');
-  expect(plan.args).toEqual([
+  expect(withoutInjection(plan.args)).toEqual([
     '--session-id',
     plan.plan.sessionId,
     '--name',
@@ -53,6 +55,21 @@ test("rucher new starts a named active session from the workspace's run director
     '--model',
     'opus',
   ]);
+  const injected = plan.args.slice(plan.args.indexOf('--plugin-dir'));
+  expect(injected.slice(0, 3)).toEqual([
+    '--plugin-dir',
+    expect.stringMatching(/plugins\/claude-code$/),
+    '--mcp-config',
+  ]);
+  expect(JSON.parse(injected[3]!)).toEqual({
+    mcpServers: {
+      rucher: {
+        command: process.execPath,
+        args: [expect.stringMatching(/cli\.mjs$/), 'mcp'],
+        env: {},
+      },
+    },
+  });
   expect(plan.cwd).toBe(root);
   expect(plan.env).toEqual({
     RUCHER_SESSION_ID: plan.plan.sessionId,
@@ -78,7 +95,7 @@ test("rucher new starts a named active session from the workspace's run director
 test('rucher tmp starts a temp session, named or not', () => {
   const { api, carnet } = shopWorkspace();
   const unnamed = planNew(carnet, makeIo(), { kind: 'temp' });
-  expect(unnamed.args).toEqual([
+  expect(withoutInjection(unnamed.args)).toEqual([
     '--session-id',
     unnamed.plan.sessionId,
     '--append-system-prompt-file',
@@ -105,7 +122,7 @@ test('a launch runs the session, and its exit ends it once', () => {
   finishLaunch(carnet, plan);
   expect(carnet.events.read(id).filter((event) => event.type === 'session.ended')).toHaveLength(1);
   const resume = planResume(carnet, makeIo({ env }), 'shop-auth', ['-p', 'hi']);
-  expect(resume.args).toEqual([
+  expect(withoutInjection(resume.args)).toEqual([
     '--resume',
     id,
     '--name',
@@ -127,7 +144,7 @@ test('rucher fork branches a session; the hook records the child with its parent
   carnet.sessions.recordPromptVersion(parent.plan.sessionId ?? '', 'abcdef012345');
   writeConversation(env, root, parent.plan.sessionId ?? '');
   const fork = planFork(carnet, makeIo({ env }), 'shop-auth', { name: 'shop-auth-alt' });
-  expect(fork.args).toEqual([
+  expect(withoutInjection(fork.args)).toEqual([
     '--resume',
     parent.plan.sessionId,
     '--fork-session',
@@ -239,7 +256,7 @@ test('resume starts a session closed before its first message under the same id 
   const id = plan.plan.sessionId ?? '';
   const io = makeIo({ env });
   const fresh = planResume(carnet, io, 'shop-auth');
-  expect(fresh.args).toEqual([
+  expect(withoutInjection(fresh.args)).toEqual([
     '--session-id',
     id,
     '--name',
@@ -275,14 +292,14 @@ test('fork refuses a session with no conversation yet and points to resume', () 
   } catch (caught) {
     error = caught;
   }
-  expect(error).toBeInstanceOf(CarnetError);
+  expect(error).toBeInstanceOf(RucherError);
   expect(error).toMatchObject({
     message: 'Session shop-auth has no conversation yet, nothing to fork',
     hint: 'rucher resume shop-auth --ws shop',
   });
 });
 
-test('resume attaches to a session the host runs in the background, without marking a launch', () => {
+test('resume attaches to a session the harness runs in the background, without marking a launch', () => {
   const { carnet, env } = shopWorkspace();
   const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
   const id = created.plan.sessionId ?? '';
@@ -303,4 +320,38 @@ test('resume refuses a session open in another terminal, and resumes one not liv
     liveAttach(carnet, makeIo({ env }), 'shop-auth', () => ({ kind: 'interactive' })),
   ).toThrowError(/already open in another terminal/);
   expect(liveAttach(carnet, makeIo({ env }), 'shop-auth', () => undefined)).toBeUndefined();
+});
+
+test('resume refuses a session a live launcher child holds, and takes it once the child is gone', () => {
+  const { carnet, env } = shopWorkspace();
+  const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  startLaunch(carnet, created, process.pid);
+  let error: RucherError | undefined;
+  try {
+    liveAttach(carnet, makeIo({ env }), 'shop-auth', () => undefined);
+  } catch (caught) {
+    error = caught as RucherError;
+  }
+  expect(error?.code).toBe('ATTACHED');
+  finishLaunch(carnet, created, process.pid);
+  expect(carnet.sessions.require(created.plan.sessionId ?? '').attachedTo).toBeNull();
+  expect(liveAttach(carnet, makeIo({ env }), 'shop-auth', () => undefined)).toBeUndefined();
+});
+
+test('a launch whose attach fails stops the child and fails once it is gone', async () => {
+  const { carnet, env } = shopWorkspace();
+  const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  let child: number | undefined;
+  const launch = {
+    ...created,
+    command: process.execPath,
+    args: ['-e', 'setTimeout(() => {}, 60000)'],
+  };
+  await expect(
+    runLaunch(launch, env, (pid) => {
+      child = pid;
+      throw new RucherError('ATTACHED', 'held');
+    }),
+  ).rejects.toThrow('held');
+  expect(() => process.kill(child!, 0)).toThrow();
 });

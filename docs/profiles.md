@@ -2,7 +2,7 @@
 
 A profile is a named set of [configuration](config.md) keys: which gestures the supervisor takes, what the decider decides, where applies land. You choose one at any level with `autonomy`, and every key it fixes stays overridable at that level.
 
-In the claude-code host no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server.
+In the claude-code interface no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server.
 
 ## Built-in profiles
 

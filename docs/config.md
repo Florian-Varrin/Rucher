@@ -1,11 +1,11 @@
 # Configuration
 
-Which backend and model each agent runs on, and the autonomy settings the Rucher server will act on. With no configuration at all, Rucher behaves as described in the rest of these docs: profile `off`, every gesture yours.
+Which harness and model each agent runs on, and the autonomy settings the Rucher server will act on. With no configuration at all, Rucher behaves as described in the rest of these docs: profile `off`, every gesture yours.
 
 ## Where it lives
 
 - **Global:** `~/.config/rucher/config.json` (`$XDG_CONFIG_HOME/rucher/config.json`, or `$RUCHER_HOME/config/config.json`). `rucher config path` prints it. The file is optional.
-- **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `hosts` (`rucher ws edit --json`).
+- **Workspace:** the same keys in the workspace's `workspace.json`, beside `name`, `repos` and `harnesses` (`rucher ws edit --json`).
 - **Launch:** `--model` on a cold `/rucher:start <kind>` (`--cold`, or a kind cold by default like review), or a workflow step's `run`.
 
 Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INVALID`, naming the file and the key. In a `workspace.json`, the workspace still loads with its config keys ignored, so its sessions and hooks keep working: each session start warns, `rucher config check` and `rucher config show` report it, and launching a cold agent is refused until it is fixed.
@@ -14,17 +14,17 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 
 ```json
 {
-  "run": { "default": "claude/opus", "review": "claude/sonnet" },
+  "run": { "default": "claude-code/opus", "review": "claude-code/sonnet" },
   "autonomy": "off",
   "decider": "none"
 }
 ```
 
-- **`run`:** backend and model, as `backend/model`, or `backend` alone for that backend's default model.
+- **`run`:** harness and model, as `harness/model`, or `harness` alone for that harness's default model.
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
-  - The long form `{ "backend": "claude", "model": "opus" }` is accepted too.
-  - Backends: `claude` and `cursor`.
+  - The long form `{ "harness": "claude-code", "model": "opus" }` is accepted too.
+  - Harnesses: `claude-code` and `cursor`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "gestures", "budget", "stopAfterEscalations" }`.
 - **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`.
 
@@ -34,14 +34,14 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category.             |
 | `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none) |
-| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `backend-small`)                                                                    |
+| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                    |
 | `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                               |
 | `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
 | `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |
 | `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                             |
 | `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
 
-**In the claude-code host, only `run`, `context.coldAbove` and `branches.prefix` act:**
+**In the claude-code interface, only `run`, `context.coldAbove` and `branches.prefix` act:**
 
 - a cold research or review gets its model from `run`;
 - a fork keeps the main's model;
@@ -69,19 +69,19 @@ For each key, the last value written wins:
 
 - a global `run.review` therefore beats a workspace `run.default` for reviews;
 - a `security-review` that extends `review` runs on `run.review` until `run.security-review` is set;
-- a `run.<kind>` that names only a model keeps the backend below it.
+- a `run.<kind>` that names only a model keeps the harness below it.
 
-Rucher's defaults give every kind `claude` with the host's own model.
+Rucher's defaults give every kind `claude-code` with the harness's own model.
 
 `rucher config show --sources` prints each key with the level and the source that set it: `default`, `profile <name>` or `key`. It also prints the pair each kind runs on.
 
 **Forks and promotions:**
 
-- a fork runs on the main's backend and model;
+- a fork runs on the main's harness and model;
 - a promotion keeps the agent's;
 - a model given for either is refused with `RUN_FIXED`.
 
-The claude-code host runs `claude` only. A cold agent resolved to another backend is refused with `BACKEND_UNAVAILABLE`.
+The claude-code interface runs the `claude-code` harness only. A cold agent resolved to another harness is refused with `HARNESS_UNAVAILABLE`.
 
 ## Profiles
 

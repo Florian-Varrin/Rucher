@@ -1,10 +1,10 @@
 # Agent kinds
 
-One file per built-in kind: its fields in the frontmatter, then a one-line intro and its `## Contract`, the prompt an agent of that kind follows. `pnpm run build` generates Carnet's built-in kinds (`packages/carnet/src/prompt/kinds.ts`) and one cold agent per kind (`plugin/agents/<kind>.md`) from them. The format and the user and workspace layers are in [agents](../agents.md).
+One file per built-in kind: its fields in the frontmatter, then a one-line intro and its `## Contract`, the prompt an agent of that kind follows. `pnpm run build` generates Carnet's built-in kinds (`packages/config/src/generated/kinds.ts`) and one cold agent per kind (`plugins/claude-code/agents/<kind>.md`) from them. The format and the user and workspace layers are in [agents](../agents.md).
 
 - [research](research.md), [plan](plan.md), [implement](implement.md), [review](review.md), [free](free.md).
 
-Every kind, custom ones included, and every [workflow](../workflows.md) starts with `/rucher:start <kind|workflow>`. The text after the marker below is that skill's body (`plugin/skills/start/SKILL.md`): Carnet resolves the kind at `agent_start` and returns the exact launch, so the skill holds nothing per kind.
+Every kind, custom ones included, and every [workflow](../workflows.md) starts with `/rucher:start <kind|workflow>`. The text after the marker below is that skill's body (`plugins/claude-code/skills/start/SKILL.md`): Carnet resolves the kind at `agent_start` and returns the exact launch, so the skill holds nothing per kind.
 
 <!-- skill:start -->
 

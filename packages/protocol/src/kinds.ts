@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import { type Gesture, GestureSchema } from './autonomy.ts';
 import { RunPairSchema } from './run.ts';
+import { RucherError } from './rucher-error.ts';
 
 export const DEFINITION_LAYERS = ['built-in', 'user', 'workspace'] as const;
 export const DefinitionLayerSchema = z.enum(DEFINITION_LAYERS);
@@ -167,3 +168,23 @@ export const WorkflowDefinitionSchema = z.object({
   notes: z.string(),
 });
 export type WorkflowDefinition = z.infer<typeof WorkflowDefinitionSchema>;
+
+/** An agent's kind as snapshotted when it started or was last promoted. */
+export function kindDefOf(agent: { name: string; kindDef: unknown }): KindDefinition {
+  const parsed = KindDefinitionSchema.safeParse(agent.kindDef);
+  if (parsed.success) return parsed.data;
+  throw new RucherError('INVALID_KIND', `${agent.name} has no readable kind definition`);
+}
+
+/** The kinds known at a moment, as a resolved registry gives them. */
+export interface KindCatalog {
+  resolved: ReadonlyMap<string, { name: string; value: KindFields }>;
+}
+
+/** The then of a workflow step: its own, else the next step's arrival. */
+export function stepTransition(steps: readonly WorkflowStep[], index: number): string | undefined {
+  const step = steps[index];
+  const next = steps[index + 1];
+  if (step?.then) return step.then;
+  return next ? `${next.via ?? 'spawn'} ${next.kind}` : undefined;
+}

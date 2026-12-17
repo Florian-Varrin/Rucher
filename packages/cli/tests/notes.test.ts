@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Carnet, MEMORY_DB, openDatabase } from '@rucher/carnet';
+import { Carnet, MEMORY_DB, openDatabase } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   notesAdd,

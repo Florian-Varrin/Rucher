@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, openCarnet } from '@rucher/carnet';
+import { createWorkspace, openCarnet } from '@rucher/core';
 import type { ArgsDef, CommandDef } from 'citty';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -158,7 +158,7 @@ async function argumentPaths(command: CommandDef, path: string[]): Promise<strin
   const subCommands = (await resolve(command.subCommands)) ?? {};
   const nested = await Promise.all(
     Object.entries(subCommands)
-      .filter(([name]) => !['hook', 'mcp', 'serve', 'complete'].includes(name))
+      .filter(([name]) => !['hook', 'mcp', 'complete'].includes(name))
       .map(async ([name, sub]) => argumentPaths(await resolve(sub), [...path, name])),
   );
   return [...own, ...nested.flat()];
@@ -196,8 +196,8 @@ test('report suggests the agents of every open session once, closed ones include
   ]);
 });
 
-test('rucher mcp runs the Carnet MCP server, rucher serve stays an alias of it', () => {
+test('rucher mcp runs the MCP server and has no alias', () => {
   const subCommands = main.subCommands as Record<string, unknown>;
   expect(subCommands.mcp).toBeDefined();
-  expect(subCommands.serve).toBe(subCommands.mcp);
+  expect(subCommands.serve).toBeUndefined();
 });

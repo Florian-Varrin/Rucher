@@ -19,12 +19,12 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`references` is an SQL keyword** (`REFERENCES`): the reference documents table is `reference_docs`.
 - **`node:sqlite` `.all()`** returns `Record<string, SQLOutputValue>[]`: cast through `unknown` to row types.
 - **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
-- **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (carnet and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
+- **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (core and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 
 ## Agents and reports
 
 - **A name lookup returns the open agent, else the latest closed one**: closed agents keep their history under a reused name, so every write goes by agent id.
-- **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole and run `git worktree repair` from the new path.
+- **Report and worktree paths are absolute** (`agents.report_path`, `agents.worktree`, `events.link`): any run-directory move must rewrite them, move git trees whole (`findGitTrees` in `@rucher/system`) and run `git worktree repair` from the new path.
 - **Reference paths are stored in the run directory's own form** (`reference_docs.path`, `references.ts`). A real path under that directory is mapped back to it. The rename also rewrites `realpath` of the old run directory when that differs, so a row stored before the mapping, or resolved from a physical cwd, still moves.
 - **A report family** (`x.md`, `x.plan.md`, `x.research.md`) is renamed as a whole on a merge collision, since the kept paths derive from `report_path`.
 - **Report sections end at the next `##` outside code fences**: a fenced example heading must not cut a section.
@@ -32,14 +32,12 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A resumed fork keeps its pairing but gets no new worktree**: create one before resuming it as implement.
 - **Subagents share the main's working directory**: a cold implement agent reaches its worktree by absolute paths and `cd <worktree> &&`, as a fork does; the guard checks writes against the agent's worktree, not the cwd.
 - **The harness blocks a fork's Write outside its scratchpad for report files**, so reports are written in the scratchpad and copied by `agent_done`.
-- **A reboot clears `/tmp`**, scratchpads and any worktree there: put implement worktrees beside the repo.
+- **A reboot clears `/tmp`**, scratchpads and any worktree there: Rucher puts agent worktrees under `<run directory>/worktrees/<session>/`, never in `/tmp`.
 
 ## Claude Code behaviour
 
-- **Plugin hooks run in every Claude Code session on the machine**: outside a workspace they stay silent unless `rucher` launched the session.
 - **Hooks load every workspace to find their own**, and a hook error is swallowed, which opens the fork guard: loading a workspace must never throw on a config key (it is ignored and recorded), and one unreadable `workspace.json` is skipped, never fatal to the list. A workspace named by `RUCHER_WS` or `--ws` that cannot be opened still denies a fork with no row; if the session was never recorded, `EnterPlanMode` and the built-in `Plan` launch are denied too.
-- **The CLI and the plugin update separately**: a new CLI can run under old plugin hooks, so a state set by one hook needs its clearing hook registered too. Claude Code keeps old plugin versions under its plugin cache; `installed_plugins.json` says which one is installed.
-- **A session started before a plugin update keeps the old plugin root**, so its hooks report the plugin behind the CLI: restart the session.
+- **An old marketplace install would load the hooks twice**: the run directory's `.claude/settings.json` sets `enabledPlugins` `rucher@rucher` and `rucher-beta@rucher` to false; a session started outside the run directory with that install still runs its hooks.
 - **Stop and StopFailure fire at the end of every main turn**, text-only turns included, to the same command (`hook_event_name` tells them apart).
 - **A compaction fires SessionStart with source `compact` inside a running turn**: a turn reset at SessionStart must skip it.
 - **Claude Code writes a transcript only at the first message**: a session closed before it has a Carnet row but nothing to resume.
@@ -69,6 +67,11 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails. Generated TypeScript is laid out the formatter's way too (`renderBuiltInKinds`).
 - **`packages/cli/scripts/` run while the packages build** (`pnpm run build`), before any `dist/` exists: they import other packages' sources by relative path, never `@rucher/carnet` or `@rucher/protocol`.
 - **Lint flags a `then` key** (`unicorn/no-thenable`): the rule is off, since `then` is a field of kind definitions.
+- **The dependency rule only sees imports it can resolve**: `eslint-plugin-import` needs the TypeScript resolver with the `development` condition, since the packages have no `main`; an unresolved package import passes the lint, and only the missing `dependencies` entry (a type error) catches it. Oxlint reserves the plugin names `import` and `import-x`, hence the `import-js` alias.
+
+- **A PID is recycled**: compare its start stamp (`processStart`) too, as `holderAlive` does; a bare `processAlive` takes a new process for the old holder.
+- **A private package's build must not see its tests**: core's and mcp's tests import the harness sources by relative path, and a pack whose tsconfig includes `tests/` emits `.d.ts` files next to those sources. Their packs use `tsconfig.build.json` (`src` only).
+- **The harness registry starts empty but for `rucher`**: a process or test that never calls `registerInterface(claudeCode)` gets `UNKNOWN_INTERFACE`. The CLI does it in `cli.ts`, the tests in their `setup.ts`. A side-effect import does not do it in the bundle: the CLI package is `sideEffects: false`.
 
 ## Git and releases
 

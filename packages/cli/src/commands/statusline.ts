@@ -1,4 +1,4 @@
-import { labelStatusLine, statusLinePath } from '@rucher/carnet';
+import { labelStatusLine, statusLinePath } from '@rucher/core';
 import { dirname } from 'node:path';
 import type { Io } from '../io.ts';
 import { readStatusLine } from '../status-line.ts';

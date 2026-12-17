@@ -1,6 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, openCarnet } from '@rucher/carnet';
+import { createWorkspace, openCarnet } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { planFork, planNew, planResume } from '../src/commands/launch.ts';
 import { makeIo, tempDirectory, writeConversation } from './helpers.ts';
@@ -88,7 +89,14 @@ test('launch commands, env, notices and prompt files stay byte-identical', () =>
   mkdirSync(gone);
   carnet.sessions.create({ id: 'shop-gone-id', kind: 'active', name: 'shop-gone', cwd: gone });
   rmSync(gone, { recursive: true });
-  const normalise = normaliser([activeId, tempId], { root, api, gone, ...env });
+  const normalise = normaliser([activeId, tempId], {
+    root,
+    api,
+    gone,
+    ...env,
+    node: process.execPath,
+    repository: fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, ''),
+  });
   const errors = [
     failure(() => planNew(carnet, io(), { kind: 'active' })),
     failure(() => planNew(carnet, io(), { kind: 'active', name: 'shop-auth' })),

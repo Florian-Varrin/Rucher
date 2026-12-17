@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
+import { createWorkspace, openCarnet, rulesVersion } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
@@ -383,6 +383,6 @@ test('a fork paired with a sibling by start order is judged as itself from its f
   expect(write('/wt/b/report.md')).toBe('');
   expect(write('/wt/a/src.ts')).toContain('its worktree /wt/b');
   const after = openCarnet({ cwd: root, env });
-  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  expect(after.agents.get(SESSION, 'alpha')?.harnessAgentId).toBeNull();
   after.close();
 });

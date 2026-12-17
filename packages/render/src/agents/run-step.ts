@@ -1,0 +1,40 @@
+import type { WorkflowStep } from '@rucher/protocol';
+import type { Agent, WorkflowRun } from '@rucher/carnet';
+
+export interface RunStep {
+  run: WorkflowRun;
+  index: number;
+  step: WorkflowStep;
+  // The agent holds the run's step and the run waits on its gesture.
+  current: boolean;
+  // Current: the then step that moves the run on, when there is a next step or the step sets one.
+  transition?: string | undefined;
+  // Past its step: the spawn it gave, no longer a next step of its own.
+  taken?: string | undefined;
+  // Current on a loop step: the rounds it may send back and those already sent.
+  loop?: { back: string; rounds: number; used: number } | undefined;
+  // A loop sent work back to this agent: once it finishes, this reviewer is resumed.
+  backTo?: Agent | undefined;
+}
+
+export function runThen(step: RunStep | undefined): {
+  first?: string[] | undefined;
+  drop?: string | undefined;
+} {
+  if (!step) return {};
+  if (!step.current) return { drop: step.taken };
+  const roundsLeft = step.loop && step.loop.used < step.loop.rounds;
+  const first = [roundsLeft ? step.loop!.back : undefined, step.transition].filter(
+    (text): text is string => text !== undefined,
+  );
+  return first.length ? { first } : {};
+}
+
+export function runLabel(step: RunStep): string {
+  const { run, index } = step;
+  const steps = run.workflow.steps;
+  const next = step.current ? steps[index + 1] : undefined;
+  const after = next ? `, next ${next.kind} (${next.via ?? 'spawn'})` : '';
+  const loop = step.loop ? `, round ${step.loop.used} of ${step.loop.rounds} sent back` : '';
+  return `Workflow ${run.name} (run ${run.id}): step ${index + 1}/${steps.length} ${steps[index]?.kind}${after}${loop}`;
+}

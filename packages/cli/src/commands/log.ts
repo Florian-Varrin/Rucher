@@ -7,7 +7,7 @@ import {
   formatUsage,
   workspaceLabel,
   type Session,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { resolveSession } from '../session.ts';

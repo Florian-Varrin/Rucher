@@ -1,8 +1,10 @@
-import { writeCarnetPrompts, writeKindFiles } from './kinds.ts';
+import { copyPlugin } from './copy-plugin.ts';
+import { writeGeneratedDefinitions, writeKindFiles } from './kinds.ts';
 import { writeCoreRules } from './prompt-core.ts';
 import { writeSkill } from './skill.ts';
 
 writeSkill();
 writeKindFiles();
-writeCarnetPrompts();
+writeGeneratedDefinitions();
 writeCoreRules();
+copyPlugin();

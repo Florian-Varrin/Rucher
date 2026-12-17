@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { WORKFLOW_PATH } from './skill.ts';
 
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-export const CORE_RULES_PATH = `${repositoryRoot}packages/carnet/src/prompt/core-rules.ts`;
+export const CORE_RULES_PATH = `${repositoryRoot}packages/config/src/generated/core-rules.ts`;
 
 export function extractCoreRules(workflow: string): string {
   const match = /<!-- prompt:core start -->([\s\S]*?)<!-- prompt:core end -->/.exec(workflow);

@@ -26,13 +26,12 @@ protocol_version=$(jq -r .version packages/protocol/package.json)
 carnet_version=$(jq -r .version packages/carnet/package.json)
 cli_version=$(jq -r .version packages/cli/package.json)
 
-# The plugin has no code of its own: it ships with the CLI it runs.
+# The plugin has no code of its own: it ships inside the CLI package.
 set_json() {
   jq --arg version "$cli_version" "$2" "$1" > "$1.next"
   mv "$1.next" "$1"
 }
-set_json plugin/.claude-plugin/plugin.json '.version = $version'
-set_json .claude-plugin/marketplace.json '(.plugins[] | select(.name == "rucher") | .version) = $version'
+set_json plugins/claude-code/.claude-plugin/plugin.json '.version = $version'
 
 # changeset and jq rewrite files in their own style; the bump commit must pass `vp check`.
 pnpm exec vp fmt

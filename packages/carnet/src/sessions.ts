@@ -1,13 +1,19 @@
+import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
-import { CLAUDE_BACKEND, closeAgentsWhere } from './agents.ts';
+import { CLAUDE_CODE_HARNESS, closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 import { logEvent } from './events.ts';
-import { type Workspace, repoNameFor } from './workspace/locate.ts';
-import { DEFAULT_HOST, type HostSessionPayload } from './hosts/host.ts';
+import { type Workspace, repoNameFor } from './workspace/model.ts';
+import { DEFAULT_INTERFACE } from '@rucher/protocol';
 
 export type SessionKind = 'active' | 'temp';
 export type SessionStatus = 'running' | 'idle' | 'archived';
+
+// The process driving a session: the server, or one interactive harness process, told apart from a
+// recycled pid by its start time.
+export type AttachedTo =
+  | { kind: 'server' }
+  | { kind: 'interactive'; pid: number; pidStart: string; at: string };
 
 export interface Session {
   id: string;
@@ -18,20 +24,21 @@ export interface Session {
   status: SessionStatus;
   cwd: string | null;
   repo: string | null;
-  host: string;
-  hostPid: number | null;
+  interface: string;
+  mode: Mode;
+  attachedTo: AttachedTo | null;
+  harnessPid: number | null;
   hookedAt: string | null;
   lastTitle: string | null;
   parentId: string | null;
   promptVersion: string | null;
-  pluginVersion: string | null;
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
-  // The main agent's backend and model; backendRef is its id there when it differs from id.
-  backend: string | null;
+  // The main agent's harness and model; harnessRef is its id there when it differs from id.
+  harness: string | null;
   model: string | null;
-  backendRef: string | null;
+  harnessRef: string | null;
   profile: string | null;
   // The resolved profile and where each setting came from, frozen for the session.
   profileDef: Snapshot | null;
@@ -46,27 +53,35 @@ interface SessionRow {
   status: SessionStatus;
   cwd: string | null;
   repo: string | null;
-  host: string;
-  host_pid: number | null;
+  interface: string;
+  mode: Mode;
+  attached_to: string | null;
+  harness_pid: number | null;
   hooked_at: string | null;
   last_title: string | null;
   parent_id: string | null;
   prompt_version: string | null;
-  plugin_version: string | null;
   created_at: string;
   last_active_at: string;
   ended_at: string | null;
-  backend: string | null;
+  harness: string | null;
   model: string | null;
-  backend_ref: string | null;
+  harness_ref: string | null;
   profile: string | null;
   profile_def: string | null;
 }
 
-export type HookSessionPayload = HostSessionPayload;
+export interface HarnessSessionPayload {
+  session_id: string;
+  cwd?: string | undefined;
+  source?: string | undefined;
+  session_title?: string | undefined;
+}
+
+export type HookSessionPayload = HarnessSessionPayload;
 
 export interface HookEnv {
-  host?: string | undefined;
+  interface?: string | undefined;
   processId?: number | null | undefined;
   RUCHER_PURGE_DAYS?: string | undefined;
   RUCHER_HOME?: string | undefined;
@@ -85,7 +100,7 @@ export interface CreateSessionInput {
   name?: string | null | undefined;
   cwd: string;
   repo?: string | null | undefined;
-  host?: string | undefined;
+  interface?: string | undefined;
 }
 
 export interface ListSessionsOptions {
@@ -93,13 +108,13 @@ export interface ListSessionsOptions {
   includeArchived?: boolean | undefined;
 }
 
-const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, host, host_pid, hooked_at, last_title,
-  parent_id, prompt_version, plugin_version, created_at, last_active_at, ended_at, backend, model,
-  backend_ref, profile, profile_def`;
+const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, harness, model,
+  harness_ref, profile, profile_def`;
 
-// The claude-code host only runs Claude; other hosts set their backend themselves.
-function hostBackend(host: string): string | null {
-  return host === DEFAULT_HOST ? CLAUDE_BACKEND : null;
+// The claude-code interface is its own harness; the others set their harness themselves.
+function interfaceHarness(id: string): string | null {
+  return id === DEFAULT_INTERFACE ? CLAUDE_CODE_HARNESS : null;
 }
 
 function toSession(row: SessionRow): Session {
@@ -112,19 +127,20 @@ function toSession(row: SessionRow): Session {
     status: row.status,
     cwd: row.cwd,
     repo: row.repo,
-    host: row.host,
-    hostPid: row.host_pid,
+    interface: row.interface,
+    mode: row.mode,
+    attachedTo: row.attached_to === null ? null : (JSON.parse(row.attached_to) as AttachedTo),
+    harnessPid: row.harness_pid,
     hookedAt: row.hooked_at,
     lastTitle: row.last_title,
     parentId: row.parent_id,
     promptVersion: row.prompt_version,
-    pluginVersion: row.plugin_version,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
-    backend: row.backend,
+    harness: row.harness,
     model: row.model,
-    backendRef: row.backend_ref,
+    harnessRef: row.harness_ref,
     profile: row.profile,
     profileDef: fromJsonColumn(snapshot, row.profile_def),
   };
@@ -132,7 +148,7 @@ function toSession(row: SessionRow): Session {
 
 function workspaceOf(ctx: Ctx): string {
   if (ctx.workspace !== null) return ctx.workspace;
-  throw new CarnetError('NO_WORKSPACE', 'A session belongs to a workspace: there is none here');
+  throw new RucherError('NO_WORKSPACE', 'A session belongs to a workspace: there is none here');
 }
 
 export function getSession(ctx: Ctx, id: string): Session | undefined {
@@ -144,7 +160,7 @@ export function getSession(ctx: Ctx, id: string): Session | undefined {
 
 export function requireSession(ctx: Ctx, id: string): Session {
   const session = getSession(ctx, id);
-  if (!session) throw new CarnetError('SESSION_NOT_FOUND', `Unknown session ${id}`);
+  if (!session) throw new RucherError('SESSION_NOT_FOUND', `Unknown session ${id}`);
   return session;
 }
 
@@ -159,7 +175,7 @@ export function ensureSession(
   const at = nowIso(ctx);
   ctx.db
     .prepare(
-      `INSERT INTO sessions (id, workspace, cwd, repo, backend, created_at, last_active_at)
+      `INSERT INTO sessions (id, workspace, cwd, repo, harness, created_at, last_active_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
@@ -167,7 +183,7 @@ export function ensureSession(
       workspaceOf(ctx),
       cwd ?? null,
       workspace ? repoNameFor(workspace, cwd) : null,
-      hostBackend(DEFAULT_HOST),
+      interfaceHarness(DEFAULT_INTERFACE),
       at,
       at,
     );
@@ -176,22 +192,22 @@ export function ensureSession(
 
 function nameTaken(error: unknown, name: string | null | undefined): never {
   if (name && error instanceof Error && error.message.includes('UNIQUE')) {
-    throw new CarnetError('SESSION_NAME_TAKEN', `A session named "${name}" already exists`);
+    throw new RucherError('SESSION_NAME_TAKEN', `A session named "${name}" already exists`);
   }
   throw error;
 }
 
 export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
   if (input.kind === 'active' && !input.name) {
-    throw new CarnetError('SESSION_NAME_REQUIRED', 'An active session needs a name');
+    throw new RucherError('SESSION_NAME_REQUIRED', 'An active session needs a name');
   }
   const at = nowIso(ctx);
   try {
     ctx.db
       .prepare(
-        `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, host, backend,
+        `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, interface, mode, harness,
            last_title, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -200,8 +216,9 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
         input.kind,
         input.cwd,
         input.repo ?? null,
-        input.host ?? DEFAULT_HOST,
-        hostBackend(input.host ?? DEFAULT_HOST),
+        input.interface ?? DEFAULT_INTERFACE,
+        modeOf((input.interface ?? DEFAULT_INTERFACE) as InterfaceId),
+        interfaceHarness(input.interface ?? DEFAULT_INTERFACE),
         input.name ?? null,
         at,
         at,
@@ -221,7 +238,7 @@ export function setSessionKind(
   const session = requireSession(ctx, id);
   const nextName = name ?? session.name;
   if (kind === 'active' && !nextName) {
-    throw new CarnetError('SESSION_NAME_REQUIRED', 'An active session needs a name');
+    throw new RucherError('SESSION_NAME_REQUIRED', 'An active session needs a name');
   }
   try {
     ctx.db
@@ -247,7 +264,7 @@ function titleAvailable(ctx: Ctx, id: string, title: string): boolean {
   return !owner || owner.id === id;
 }
 
-// The Rucher name is canonical: a host title only renames the session when the title itself
+// The Rucher name is canonical: a harness title only renames the session when the title itself
 // changed since it was last seen, so a rename made in Rucher survives the next prompt.
 export function adoptTitle(ctx: Ctx, id: string, rawTitle: string | undefined): Session {
   const session = requireSession(ctx, id);
@@ -272,25 +289,26 @@ export function upsertFromHook(
   env: HookEnv = {},
 ): Session {
   const at = nowIso(ctx);
-  const host = env.host ?? DEFAULT_HOST;
-  const hostPid = env.processId ?? null;
+  const id = env.interface ?? DEFAULT_INTERFACE;
+  const harnessPid = env.processId ?? null;
   const repo = workspace ? repoNameFor(workspace, payload.cwd) : null;
   const existing = getSession(ctx, payload.session_id);
   if (!existing) {
     ctx.db
       .prepare(
-        `INSERT INTO sessions (id, workspace, cwd, repo, host, backend, host_pid, hooked_at,
-           created_at, last_active_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, workspace, cwd, repo, interface, mode, harness, harness_pid,
+           hooked_at, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         payload.session_id,
         workspaceOf(ctx),
         payload.cwd ?? null,
         repo,
-        host,
-        hostBackend(host),
-        hostPid,
+        id,
+        modeOf(id as InterfaceId),
+        interfaceHarness(id),
+        harnessPid,
         at,
         at,
         at,
@@ -299,7 +317,7 @@ export function upsertFromHook(
     ctx.db
       .prepare(
         `UPDATE sessions
-         SET last_active_at = ?, hooked_at = ?, cwd = ?, repo = ?, host = ?, host_pid = ?
+         SET last_active_at = ?, hooked_at = ?, cwd = ?, repo = ?, interface = ?, harness_pid = ?
          WHERE id = ?`,
       )
       .run(
@@ -308,8 +326,8 @@ export function upsertFromHook(
         // Claude Code keeps transcripts under the launch cwd; the hook's cwd follows every `cd`.
         existing.cwd ?? payload.cwd ?? null,
         existing.cwd ? existing.repo : (repo ?? existing.repo),
-        host,
-        hostPid ?? existing.hostPid,
+        id,
+        harnessPid ?? existing.harnessPid,
         payload.session_id,
       );
   }
@@ -333,7 +351,7 @@ export function nameSession(ctx: Ctx, id: string, name: string, purpose?: string
       .run(name, purpose ?? null, nowIso(ctx), id);
   } catch (error) {
     if (error instanceof Error && error.message.includes('UNIQUE')) {
-      throw new CarnetError('SESSION_NAME_TAKEN', `A session named "${name}" already exists`);
+      throw new RucherError('SESSION_NAME_TAKEN', `A session named "${name}" already exists`);
     }
     throw error;
   }
@@ -402,7 +420,7 @@ export function findSession(ctx: Ctx, reference: string): Session {
     if (only && others.length === 0) return toSession(only);
     if (only) {
       const matches = rows.map((row) => shortId(row.id)).join(', ');
-      throw new CarnetError(
+      throw new RucherError(
         'SESSION_AMBIGUOUS',
         `Session id "${reference}" matches several sessions: ${matches}`,
       );
@@ -412,26 +430,22 @@ export function findSession(ctx: Ctx, reference: string): Session {
     isIdPrefix && reference.length < MINIMUM_ID_PREFIX
       ? ` (an id prefix needs at least ${MINIMUM_ID_PREFIX} characters)`
       : '';
-  throw new CarnetError('SESSION_NOT_FOUND', `Unknown session "${reference}"${hint}`);
+  throw new RucherError('SESSION_NOT_FOUND', `Unknown session "${reference}"${hint}`);
 }
 
-export function sessionByHostProcess(
+export function sessionByHarnessProcess(
   ctx: Ctx,
-  host: string,
+  id: string,
   processId: number,
 ): Session | undefined {
   const row = ctx.db
     .prepare(
       `SELECT ${COLUMNS} FROM sessions
-       WHERE host = ? AND host_pid = ? AND hooked_at IS NOT NULL
+       WHERE interface = ? AND harness_pid = ? AND hooked_at IS NOT NULL
        ORDER BY hooked_at DESC, rowid DESC LIMIT 1`,
     )
-    .get(host, processId) as SessionRow | undefined;
+    .get(id, processId) as SessionRow | undefined;
   return row && toSession(row);
-}
-
-export function recordPluginVersion(ctx: Ctx, id: string, version: string | null): void {
-  ctx.db.prepare('UPDATE sessions SET plugin_version = ? WHERE id = ?').run(version, id);
 }
 
 export function recordPromptVersion(ctx: Ctx, id: string, version: string | null): Session {
@@ -463,14 +477,14 @@ export function setSessionStatus(ctx: Ctx, id: string, status: SessionStatus): S
 
 function refuseWhileRunning(session: Session, action: string): void {
   if (session.status === 'running') {
-    throw new CarnetError(
+    throw new RucherError(
       'SESSION_RUNNING',
       `Session ${session.name ?? shortId(session.id)} is running: ${action} it once it has ended`,
     );
   }
 }
 
-// last_title keeps the host title last seen: the old title then matches it and doesn't undo the rename.
+// last_title keeps the harness title last seen: the old title then matches it and doesn't undo the rename.
 export function renameSession(ctx: Ctx, id: string, name: string): Session {
   const session = requireSession(ctx, id);
   refuseWhileRunning(session, 'rename');
@@ -485,11 +499,11 @@ export function renameSession(ctx: Ctx, id: string, name: string): Session {
 export function promoteSession(ctx: Ctx, id: string, name?: string): Session {
   const session = requireSession(ctx, id);
   if (session.kind === 'active') {
-    throw new CarnetError('SESSION_KIND_INVALID', `Session ${session.name} is already active`);
+    throw new RucherError('SESSION_KIND_INVALID', `Session ${session.name} is already active`);
   }
   const nextName = name ?? session.name;
   if (!nextName) {
-    throw new CarnetError('SESSION_NAME_REQUIRED', 'An active session needs a name');
+    throw new RucherError('SESSION_NAME_REQUIRED', 'An active session needs a name');
   }
   if (nextName !== session.name) refuseWhileRunning(session, 'rename');
   try {
@@ -503,7 +517,7 @@ export function promoteSession(ctx: Ctx, id: string, name?: string): Session {
 export function demoteSession(ctx: Ctx, id: string): Session {
   const session = requireSession(ctx, id);
   if (session.kind === 'temp') {
-    throw new CarnetError(
+    throw new RucherError(
       'SESSION_KIND_INVALID',
       `Session ${session.name ?? shortId(session.id)} is already temp`,
     );
@@ -530,6 +544,32 @@ export function resetDeadSessions(ctx: Ctx, isAlive: (processId: number) => bool
       .prepare(`SELECT ${COLUMNS} FROM sessions WHERE status = 'running'`)
       .all() as unknown as SessionRow[]
   ).map(toSession);
-  const dead = running.filter((session) => session.hostPid === null || !isAlive(session.hostPid));
+  const dead = running.filter(
+    (session) => session.harnessPid === null || !isAlive(session.harnessPid),
+  );
   return dead.map((session) => endSession(ctx, session.id));
+}
+
+// Takes the session over without checking for a live holder.
+export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session {
+  requireSession(ctx, id);
+  ctx.db
+    .prepare(
+      `UPDATE sessions SET attached_to = ?, status = 'running', last_active_at = ?, ended_at = NULL
+       WHERE id = ?`,
+    )
+    .run(JSON.stringify(holder), nowIso(ctx), id);
+  return requireSession(ctx, id);
+}
+
+// Only the holder that attached lets go: a later attach has already replaced it.
+export function detachSession(
+  ctx: Ctx,
+  id: string,
+  isHolder: (holder: AttachedTo) => boolean,
+): Session {
+  const session = requireSession(ctx, id);
+  if (!session.attachedTo || !isHolder(session.attachedTo)) return session;
+  ctx.db.prepare('UPDATE sessions SET attached_to = NULL WHERE id = ?').run(id);
+  return requireSession(ctx, id);
 }
