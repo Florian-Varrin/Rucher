@@ -69,7 +69,7 @@ function requireFree(db: DatabaseSync, name: string, env: NodeJS.ProcessEnv): vo
       ? 'a definition folder'
       : null,
     existsSync(defaultRunDirectory(name, env)) ? 'a run directory' : null,
-    rows.sessions + rows.notes + rows.activeDays > 0 ? 'sessions or notes kept after a drop' : null,
+    rows.sessions > 0 ? 'sessions kept after a drop' : null,
   ].filter((reason): reason is string => reason !== null);
   if (taken.length) {
     throw new RucherError(

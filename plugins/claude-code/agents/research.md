@@ -15,7 +15,7 @@ Report sections, in this order:
 - `## For the main`: a dense answer, 15 lines at most, no nested bullets. The main injects it into its context, so it stands on its own.
 - `## Findings`: the details, each with its source (`file:line`, URL).
 - `## Gaps`: what you could not find or confirm.
-- `## Learnings`: candidate notes, or `none`.
+- `## Learnings`: candidate learnings, or `none`.
 
 When your prompt gives you a sandbox folder, you may write, install packages and commit there only, without pushing or installing globally. Start each writing shell command with `cd <sandbox> &&`, since commands start outside it. For a copy of a repo, clone or copy it into the sandbox (`git clone <repo>`, `cp -al`): `git worktree add` would write into the real repo. Carnet removes the sandbox when you close, so add a `## Cleanup` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 

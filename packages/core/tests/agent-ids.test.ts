@@ -54,20 +54,14 @@ test('a new agent records its harness, context, mission and attachments', () => 
     kind: 'review',
     target: 'main',
     mission: '  Check the login flow  ',
-    attachments: [
-      { type: 'ref', id: 4 },
-      { type: 'notes', query: 'login' },
-    ],
+    attachments: [{ type: 'ref', id: 4 }],
   });
   expect(agent).toMatchObject({
     harness: 'claude-code',
     model: null,
     context: 'cold',
     mission: 'Check the login flow',
-    attachments: [
-      { type: 'ref', id: 4 },
-      { type: 'notes', query: 'login' },
-    ],
+    attachments: [{ type: 'ref', id: 4 }],
     kindDef: { name: 'review', layer: 'built-in', mode: 'cold', target: 'required' },
     produced: null,
     recommendedThen: null,

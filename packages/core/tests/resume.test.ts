@@ -45,37 +45,16 @@ test('a session started by rucher gets context only on resume', () => {
   expect(resumed.additionalContext).toContain('resumed: no open agent');
 });
 
-test('resume context shows the session notes as a summary line', () => {
-  const { carnet } = withSession();
-  carnet.notes.add({
-    kind: 'decision',
-    text: 'auth stays cookie based: partners need cookies',
-    session: SESSION,
-  });
-  const context = resumeContext(carnet, carnet.sessions.require(SESSION));
-  expect(context).toContain('Notes  1 added');
-  expect(context).not.toContain('+ #1');
-});
-
-test('resume injects the one-line summary only: the transcript keeps the notes', () => {
+test('resume injects the one-line summary only', () => {
   const { carnet, root } = withSession();
-  carnet.notes.add({
-    kind: 'decision',
-    text: 'auth stays cookie based',
-    session: SESSION,
-  });
   const base = { session_id: SESSION, cwd: root };
   const env = {
     RUCHER_SESSION_ID: SESSION,
     RUCHER_PROMPT_VERSION: rulesVersion(carnet.requireWorkspace(), {}),
   };
-  expect(
-    handleSessionStart(carnet, { ...base, source: 'startup' }, env).additionalContext,
-  ).toContain('auth stays cookie based');
   const resumed = handleSessionStart(carnet, { ...base, source: 'resume' }, env);
   expect(resumed.contextParts[0]).toContain('resumed:');
   expect(resumed.contextParts[0]).not.toContain('\n');
-  expect(resumed.additionalContext).not.toContain('auth stays cookie based');
 });
 
 test('the resume summary is one line naming what waits, what runs and the last step', () => {

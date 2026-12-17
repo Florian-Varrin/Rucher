@@ -26,15 +26,6 @@ function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
       review: agent,
       n: z.array(z.number().int().min(1)).min(1),
     }),
-    z
-      .object({
-        type: z.literal('notes'),
-        ids: z.array(z.number().int().positive()).min(1).optional(),
-        query: z.string().min(1).optional(),
-      })
-      .refine((notes) => notes.ids !== undefined || notes.query !== undefined, {
-        message: 'notes needs ids or a query',
-      }),
   ] as const;
 }
 

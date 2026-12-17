@@ -42,12 +42,11 @@ function start(carnet: Carnet, root: string, source: string) {
   return handleSessionStart(carnet, { session_id: SESSION, cwd: root, source }, env);
 }
 
-test('compact and clear put the session state before the memory; resume keeps its one line', () => {
+test('compact and clear put the session state first; resume keeps its one line', () => {
   const { carnet, root } = withSession();
   seed(carnet, root);
-  carnet.notes.add({ kind: 'decision', text: 'auth stays cookie based', session: SESSION });
   for (const source of ['compact', 'clear']) {
-    const [digest, memory] = start(carnet, root, source).contextParts;
+    const [digest] = start(carnet, root, source).contextParts;
     expect(digest).toMatch(/^Rucher session .+, current state:\nMain: Reviewing the theme\n/);
     expect(digest).toContain('Waiting on you\n');
     expect(digest).toMatch(/\n {2}.+ cache +validate · 2 questions/);
@@ -56,7 +55,6 @@ test('compact and clear put the session state before the memory; resume keeps it
       /Open discussions\n {2}💬 Q 2\/2 of queue under discussion since \d\d:\d\d/,
     );
     expect(digest).toContain('Agents: 1 running, 1 blocked');
-    expect(memory).toContain('auth stays cookie based');
   }
   const resumed = start(carnet, root, 'resume');
   expect(resumed.contextParts[0]).toMatch(/resumed: .*session_resume_info\.$/);

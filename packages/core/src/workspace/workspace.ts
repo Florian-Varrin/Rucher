@@ -212,7 +212,7 @@ function checkedRepo(path: string, env?: NodeJS.ProcessEnv): string {
   return absolute;
 }
 
-// Notes reference repos by name, so two repos cannot share one.
+// Sessions and repo instructions reference repos by name, so two repos cannot share one.
 function requireDistinctNames(workspace: string, repos: readonly WorkspaceRepo[]): void {
   const names = repos.map((repo) => repo.name);
   const shared = names.find((name, index) => names.indexOf(name) !== index);

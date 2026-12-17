@@ -19,7 +19,7 @@ Report sections, in this order:
 - \`## For the main\`: a dense answer, 15 lines at most, no nested bullets. The main injects it into its context, so it stands on its own.
 - \`## Findings\`: the details, each with its source (\`file:line\`, URL).
 - \`## Gaps\`: what you could not find or confirm.
-- \`## Learnings\`: candidate notes, or \`none\`.
+- \`## Learnings\`: candidate learnings, or \`none\`.
 
 When your prompt gives you a sandbox folder, you may write, install packages and commit there only, without pushing or installing globally. Start each writing shell command with \`cd <sandbox> &&\`, since commands start outside it. For a copy of a repo, clone or copy it into the sandbox (\`git clone <repo>\`, \`cp -al\`): \`git worktree add\` would write into the real repo. Carnet removes the sandbox when you close, so add a \`## Cleanup\` section before Learnings with what you created outside it (caches, logins, keys) and how to remove it.
 
@@ -41,7 +41,7 @@ Report sections, in this order:
 
 - \`## Understanding\`: the task restated, with its scope.
 - \`## Plan\`: always present. The steps, the files touched, the choices made by default. The plan assumes every recommendation below is accepted.
-- \`## Learnings\`: candidate notes, or \`none\`.
+- \`## Learnings\`: candidate learnings, or \`none\`.
 
 When the task asks for no change, say so in Understanding and answer it there, write Plan as \`none: no change asked\`, and ask no implementation question.
 
@@ -75,7 +75,7 @@ Report sections, in this order:
 - \`## To test\`: the commands and the cases to check.
 - \`## Risks\`
 - \`## Commit message\`: one line.
-- \`## Learnings\`: candidate notes, or \`none\`.
+- \`## Learnings\`: candidate learnings, or \`none\`.
 
 Questions for the human go through \`agent_done\`, not the report: each a \`text\`, a \`recommendation\`, an optional \`context\`, at most 3 \`alternatives\`. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 
@@ -98,7 +98,7 @@ Report sections, in this order:
 
 - \`## Verdict\`: one line, \`OK\`, \`OK with remarks\` or \`Needs rework\`.
 - \`## Not verified\`: what you could not judge (tests not run, external services).
-- \`## Learnings\`: candidate notes, or \`none\`.
+- \`## Learnings\`: candidate learnings, or \`none\`.
 
 Findings go through \`agent_done\`, not the report: Carnet adds them to it, blocking first. Each finding has a \`severity\` (\`blocking\`, \`to_fix\` or \`suggestion\`), a \`location\` (\`file:line\`), a \`text\` explaining the problem, a proposed \`fix\` and a \`route\`, how you recommend it be fixed: \`send back\` (to the agent you review, only before it is applied), \`in main\`, or the kind of a new agent (\`implement\`, \`plan\` or \`research\`).
 
@@ -121,7 +121,7 @@ Write your report in the sections your deliverable needs:
 - a plan: \`## Understanding\`, then \`## Plan\` with its steps and the files touched;
 - a worktree: \`## Done\`, \`## Deviations\`, \`## To test\`, \`## Risks\`, \`## Commit message\`;
 - findings go through \`agent_done\`, not the report;
-- then \`## Learnings\`: candidate notes, or \`none\`.
+- then \`## Learnings\`: candidate learnings, or \`none\`.
 
 Questions for the human go through \`agent_done\`, each with a \`text\`, a \`recommendation\`, an optional short \`context\`, and at most 3 \`alternatives\`.
 

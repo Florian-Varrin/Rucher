@@ -24,10 +24,6 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
   });
 }
 
-export function deleteWorkspaceNotes(db: DatabaseSync, name: string): number {
-  return Number(db.prepare('DELETE FROM notes WHERE workspace = ?').run(name).changes);
-}
-
 export function workspaceSessionCounts(db: DatabaseSync): Map<string, number> {
   const rows = db
     .prepare(
@@ -91,20 +87,15 @@ export function rewriteRunDirectory(
 
 export interface WorkspaceRowCounts {
   sessions: number;
-  notes: number;
-  activeDays: number;
 }
 
 export function workspaceRowCounts(db: DatabaseSync, name: string): WorkspaceRowCounts {
-  const count = (table: string) =>
-    Number(
-      (
-        db.prepare(`SELECT COUNT(*) AS total FROM ${table} WHERE workspace = ?`).get(name) as {
-          total: number;
-        }
-      ).total,
-    );
-  return { sessions: count('sessions'), notes: count('notes'), activeDays: count('active_days') };
+  const row = db
+    .prepare('SELECT COUNT(*) AS total FROM sessions WHERE workspace = ?')
+    .get(name) as {
+    total: number;
+  };
+  return { sessions: Number(row.total) };
 }
 
 export interface RunningSessionRow {
@@ -143,9 +134,7 @@ export function renameWorkspaceRows(
 ): WorkspaceRowCounts & { paths: number } {
   return transaction(db, () => {
     const counts = workspaceRowCounts(db, names.from);
-    for (const table of ['sessions', 'notes', 'active_days']) {
-      db.prepare(`UPDATE ${table} SET workspace = ? WHERE workspace = ?`).run(names.to, names.from);
-    }
+    db.prepare('UPDATE sessions SET workspace = ? WHERE workspace = ?').run(names.to, names.from);
     return {
       ...counts,
       paths: rewriteRunDirectory(db, runDirectories.from, runDirectories.to, realFrom),
@@ -163,48 +152,18 @@ export interface MergeRowsInput {
   repos: ReadonlyMap<string, string>;
 }
 
-export interface MergeRowsResult extends WorkspaceRowCounts {
-  firstNumber: number;
-}
-
-export function nextNoteNumber(db: DatabaseSync, name: string): number {
-  const row = db
-    .prepare('SELECT COALESCE(MAX(number), 0) AS top FROM notes WHERE workspace = ?')
-    .get(name) as { top: number };
-  return Number(row.top) + 1;
-}
-
-export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): MergeRowsResult {
+export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): WorkspaceRowCounts {
   const { from, into } = input.names;
   return transaction(db, () => {
     const counts = workspaceRowCounts(db, from);
     for (const [fromName, intoName] of input.repos) {
-      db.prepare(
-        `UPDATE note_repos SET repo = ?
-         WHERE repo = ? AND note IN (SELECT id FROM notes WHERE workspace = ?)`,
-      ).run(intoName, fromName, from);
-      db.prepare(
-        `UPDATE session_repos SET repo = ?
-         WHERE repo = ? AND session IN (SELECT id FROM sessions WHERE workspace = ?)`,
-      ).run(intoName, fromName, from);
       db.prepare('UPDATE sessions SET repo = ? WHERE repo = ? AND workspace = ?').run(
         intoName,
         fromName,
         from,
       );
     }
-    const firstNumber = nextNoteNumber(db, into);
-    // Offset, not renumbered densely: from's order and gaps stay, and no number can clash.
-    db.prepare('UPDATE notes SET workspace = ?, number = number + ? WHERE workspace = ?').run(
-      into,
-      firstNumber - 1,
-      from,
-    );
     db.prepare('UPDATE sessions SET workspace = ? WHERE workspace = ?').run(into, from);
-    db.prepare(
-      'INSERT OR IGNORE INTO active_days (workspace, day) SELECT ?, day FROM active_days WHERE workspace = ?',
-    ).run(into, from);
-    db.prepare('DELETE FROM active_days WHERE workspace = ?').run(from);
     const fromDirectory = input.runDirectories.from;
     for (const [oldPath, newPath] of input.paths) {
       // A row stored under the real path of a renamed file must follow the rename too.
@@ -215,6 +174,6 @@ export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): Mer
       rewriteRunDirectory(db, oldPath, newPath, realOld);
     }
     rewriteRunDirectory(db, input.runDirectories.from, input.runDirectories.into, input.realFrom);
-    return { ...counts, firstNumber };
+    return counts;
   });
 }

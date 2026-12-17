@@ -126,9 +126,6 @@ export function sessionsMove(
       : []),
     `  events moved: ${result.movedEvents}`,
     `  Main line moved: ${result.movedTable ? 'yes' : 'no'}`,
-    ...(result.keptNotes
-      ? [`  notes kept in ${workspaceLabel(carnet.workspace)}: ${result.keptNotes}`]
-      : []),
   ];
   io.stdout(`${lines.join('\n')}\n`);
 }

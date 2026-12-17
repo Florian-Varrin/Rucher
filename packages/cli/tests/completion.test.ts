@@ -10,7 +10,6 @@ import {
   suggestAgents,
   suggestDirectories,
   suggestWorkspaces,
-  suggestNotes,
   suggestRepoNames,
   suggestRepos,
   suggestSessions,
@@ -81,7 +80,6 @@ function twoWorkspaces() {
   const id = 'd4e5f6a7-0000-4000-8000-000000000000';
   carnet.sessions.upsertFromHook({ session_id: id, cwd: blog, source: 'startup' });
   carnet.sessions.name(id, 'blog', 'Same name as its workspace');
-  carnet.notes.add({ kind: 'learning', text: 'Feeds are cached' });
   carnet.close();
   return { env, meta, api, blog, blogRepo };
 }
@@ -110,13 +108,10 @@ test('--ws wins over the run directory, and over the workspace a cursor word hin
   ).toEqual(['shop-auth', 'b7d2e9c4']);
 });
 
-test('--ws also scopes notes and repo names, and stops at the passthrough', () => {
+test('--ws also scopes repo names, and stops at the passthrough', () => {
   const { env, meta } = twoWorkspaces();
   const outside = tempDirectory('outside-');
-  const words = ['notes', 'show', '--ws', 'blog', ''];
-  expect(collect((complete) => suggestNotes(context(outside, env, words), complete))).toEqual([
-    '1',
-  ]);
+  const words = ['ws', 'edit', '--ws', 'blog', ''];
   expect(collect((complete) => suggestRepoNames(context(outside, env, words), complete))).toEqual(
     expect.arrayContaining([expect.stringMatching(/^blog-api-/)]),
   );
@@ -131,7 +126,6 @@ test('an unknown --ws suggests nothing and throws nothing', () => {
   const words = ['resume', '--ws', 'nope', ''];
   expect(collect((complete) => suggestSessions(context(meta, env, words), complete))).toEqual([]);
   expect(collect((complete) => suggestRepos(context(meta, env, words), complete))).toEqual([]);
-  expect(collect((complete) => suggestNotes(context(meta, env, words), complete))).toEqual([]);
 });
 
 test('inline values split, except the word under the cursor', () => {

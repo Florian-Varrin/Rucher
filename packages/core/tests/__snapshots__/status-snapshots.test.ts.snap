@@ -76,12 +76,6 @@ Running
   ⏳ [im] sso      promoted from plan
   ⏳ [rs] loose
 
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies
-
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
@@ -97,9 +91,6 @@ Waiting on you
 
 Running
   ⏳ [rs] docs
-
-Notes
-  + #3  dead_end  SSR cache per tenant
 
 [rs] research
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
@@ -120,7 +111,7 @@ Running
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
 
-exports[`status sections snapshot, per notes mode and kind > expanded 1`] = `
+exports[`status sections snapshot, per kind > all kinds 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
@@ -142,47 +133,10 @@ Running
   👀 [pl] login    validate · plan
   ⏳ [im] billing — migrating the schema
   ⏳ [im] sso      promoted from plan
-  ⏳ [rs] loose
-
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies"
+  ⏳ [rs] loose"
 `;
 
-exports[`status sections snapshot, per notes mode and kind > full 1`] = `
-"Main
-  ⚙️ login plan under review (main working)
-
-Waiting on you
-  1.📌 👀 [rs] auth        inject
-  2. 🧪 [im] tested      test — run the e2e suite
-  3. ❓ [pl] cache       validate · 2 questions
-  4. ❓ [pl] prose       validate · questions
-  5. 👀 [pl] design      validate · plan
-  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
-  7. 📥 [im] webhook     apply
-  8. 💬 [rs] chat        discuss
-  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
-
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-
-Running
-  👀 [pl] login    validate · plan
-  ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan
-  ⏳ [rs] loose
-
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies"
-`;
-
-exports[`status sections snapshot, per notes mode and kind > implement 1`] = `
+exports[`status sections snapshot, per kind > implement 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
@@ -192,16 +146,10 @@ Waiting on you
 
 Running
   ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan
-
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies"
+  ⏳ [im] sso      promoted from plan"
 `;
 
-exports[`status sections snapshot, per notes mode and kind > plan 1`] = `
+exports[`status sections snapshot, per kind > plan 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
@@ -214,16 +162,10 @@ Waiting on agents
   ⏳ [pl] waiter  → billing
 
 Running
-  👀 [pl] login  validate · plan
-
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies"
+  👀 [pl] login  validate · plan"
 `;
 
-exports[`status sections snapshot, per notes mode and kind > review 1`] = `
+exports[`status sections snapshot, per kind > review 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
@@ -232,38 +174,5 @@ Waiting on you
   2. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
 
 Running
-  nothing
-
-Notes
-  − #3  dropped   wrong
-  ★ #1  cited     kept it
-  + #2  decision  similar to #1 · auth stays in the session: SSO partners need cookies
-  + #1  decision  auth stays in session: SSO partners need cookies"
-`;
-
-exports[`status sections snapshot, per notes mode and kind > summary 1`] = `
-"Main
-  ⚙️ login plan under review (main working)
-
-Waiting on you
-  1.📌 👀 [rs] auth        inject
-  2. 🧪 [im] tested      test — run the e2e suite
-  3. ❓ [pl] cache       validate · 2 questions
-  4. ❓ [pl] prose       validate · questions
-  5. 👀 [pl] design      validate · plan
-  6. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
-  7. 📥 [im] webhook     apply
-  8. 💬 [rs] chat        discuss
-  9. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
-
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-
-Running
-  👀 [pl] login    validate · plan
-  ⏳ [im] billing — migrating the schema
-  ⏳ [im] sso      promoted from plan
-  ⏳ [rs] loose
-
-Notes  2 added · 1 cited · 1 dropped · 1 possible duplicate"
+  nothing"
 `;

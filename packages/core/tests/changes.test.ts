@@ -153,40 +153,15 @@ test('a purge reports every deleted row under the purged workspace', () => {
   expect(changes.every((change) => change.workspace === 'shop')).toBe(true);
 });
 
-test('a workspace rename files its sessions and notes under the new name', () => {
+test('a workspace rename files its sessions under the new name', () => {
   const db = openDatabase(MEMORY_DB);
   const carnet = shop(db, 'shop');
   carnet.sessions.create({ id: SESSION, kind: 'active', name: 'shop-auth', cwd: '/shop' });
-  carnet.notes.add({ kind: 'learning', text: 'Carts expire', session: SESSION });
   const seq = carnet.changes.lastSeq();
   renameWorkspaceRows(db, { from: 'shop', to: 'store' }, { from: '/nowhere', to: '/elsewhere' });
   const changes = shop(db, 'store').changes.since(seq);
-  expect(changes.map((change) => change.entity).sort()).toEqual(['note', 'session']);
+  expect(changes.map((change) => change.entity).sort()).toEqual(['session']);
   expect(changes.every((change) => change.workspace === 'store')).toBe(true);
-});
-
-test('note repos and citations are updates of their note; a deleted note reports once', () => {
-  const db = openDatabase(MEMORY_DB);
-  const carnet = shop(db, 'shop');
-  carnet.sessions.create({ id: SESSION, kind: 'active', name: 'shop-auth', cwd: '/shop' });
-  const seq = carnet.changes.lastSeq();
-  const { note } = carnet.notes.add({
-    kind: 'learning',
-    text: 'Carts expire',
-    session: SESSION,
-    repos: ['api'],
-  });
-  carnet.notes.cite(note.id, { why: 'Used it', session: SESSION });
-  const id = String(note.id);
-  expect(carnet.changes.since(seq).map(brief)).toEqual(
-    expect.arrayContaining([
-      ['note', 'insert', id],
-      ['note', 'update', id],
-    ]),
-  );
-  const added = carnet.changes.lastSeq();
-  db.prepare('DELETE FROM notes WHERE id = ?').run(note.id);
-  expect(carnet.changes.since(added).map(brief)).toEqual([['note', 'delete', id]]);
 });
 
 test('the purge drops rows older than the retention and keeps young ones', () => {

@@ -14,7 +14,7 @@ Report sections, in this order:
 
 - `## Understanding`: the task restated, with its scope.
 - `## Plan`: always present. The steps, the files touched, the choices made by default. The plan assumes every recommendation below is accepted.
-- `## Learnings`: candidate notes, or `none`.
+- `## Learnings`: candidate learnings, or `none`.
 
 When the task asks for no change, say so in Understanding and answer it there, write Plan as `none: no change asked`, and ask no implementation question.
 

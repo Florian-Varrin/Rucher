@@ -41,18 +41,6 @@ const ROW_SOURCES: readonly RowSource[] = [
     columns: ['name', 'task', 'mission'],
   },
   {
-    source: 'note',
-    table: 'notes',
-    key: '{r}.id',
-    session: '{r}.session',
-    agentId: 'NULL',
-    title: '{r}.kind',
-    body: '{r}.text',
-    at: '{r}.created_at',
-    when: '{r}.dropped_at IS NULL',
-    columns: ['kind', 'text', 'session', 'dropped_at'],
-  },
-  {
     source: 'question',
     table: 'agent_questions',
     key: "{r}.agent_id || ':' || {r}.n",

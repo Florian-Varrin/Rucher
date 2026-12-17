@@ -25,7 +25,6 @@ import { MAX_ALTERNATIVES } from '@rucher/carnet';
 import { referenceLine } from '@rucher/render';
 import { renderBrief } from './brief.ts';
 import { interfaceById } from '../harnesses/registry.ts';
-import { memoryHalfLife, type Note, NOTE_KINDS } from '@rucher/carnet';
 import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
 import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@rucher/carnet';
 import { EMOJI } from '@rucher/render';
@@ -130,7 +129,7 @@ const agentStart = defineTool({
       .array(attachmentInput)
       .optional()
       .describe(
-        'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}, notes {ids|query}; after triage, findings {review, n: [..]} spawned for this name',
+        'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
       ),
     deliver,
   }),
@@ -655,113 +654,6 @@ const logRead = defineTool({
   },
 });
 
-const noteId = z.number().int().positive().describe('Note id (#14 is 14)');
-
-export function noteLine(note: Note): string {
-  const repos = note.repos.length ? ` [${note.repos.join(', ')}]` : '';
-  return `#${note.id} ${note.kind}${repos} ${note.text}`;
-}
-
-const noteAdd = defineTool({
-  name: 'note_add',
-  access: 'write',
-  caller: 'main',
-  description:
-    "Main only, end of a step: what no repo's instructions hold. Similar notes in the result: drop or replace rather than pile up.",
-  schema: z.object({
-    kind: z.enum(NOTE_KINDS),
-    text: z
-      .string()
-      .min(1)
-      .describe('One claim with its reason, under 200 characters, no markdown'),
-    repos: z.array(z.string().min(1)).optional().describe('Omit for a general note'),
-    agent: z.string().optional().describe('Fork the note comes from'),
-  }),
-  run: (carnet, sessionId, args) => {
-    const { note, similar } = carnet.notes.add({
-      kind: args.kind,
-      text: args.text,
-      repos: args.repos,
-      agent: args.agent,
-      session: sessionId,
-    });
-    const warning = similar.length
-      ? `\nSimilar active notes, possible duplicate:\n${similar.map(noteLine).join('\n')}`
-      : '';
-    return { text: `added ${noteLine(note)}${warning}` };
-  },
-});
-
-const noteList = defineTool({
-  name: 'note_list',
-  access: 'read',
-  caller: 'any',
-  description: "Active notes, dead ends first. Check before an approach; repo for a repo's notes.",
-  schema: z.object({
-    kind: z.enum(NOTE_KINDS).optional(),
-    repo: z.string().optional().describe('Notes of this repo'),
-    general: z.boolean().optional().describe('Only notes without repo'),
-    query: z.string().optional().describe('Substring of the text'),
-    include_dropped: z.boolean().optional(),
-  }),
-  run: (carnet, _sessionId, args) => {
-    const notes = carnet.notes.list({
-      kind: args.kind,
-      repo: args.repo,
-      general: args.general,
-      query: args.query,
-      includeDropped: args.include_dropped,
-      halfLifeDays: memoryHalfLife(process.env['RUCHER_MEMORY_HALF_LIFE_DAYS']),
-    });
-    const lines = notes.map(
-      (note) => `${noteLine(note)}${note.droppedAt ? ` (dropped: ${note.droppedReason})` : ''}`,
-    );
-    return { text: lines.length ? lines.join('\n') : 'no notes' };
-  },
-});
-
-const noteDrop = defineTool({
-  name: 'note_drop',
-  access: 'write',
-  caller: 'main',
-  description: 'Main only. Close a wrong or outdated note.',
-  schema: z.object({
-    id: noteId,
-    reason: z.string().min(1).describe('Why the note is no longer true'),
-    replaced_by: z.number().int().positive().optional().describe('Id of the note replacing it'),
-  }),
-  run: (carnet, sessionId, args) => {
-    const note = carnet.notes.drop(args.id, {
-      reason: args.reason,
-      replacedBy: args.replaced_by,
-      session: sessionId,
-    });
-    const replaced = note.replacedBy ? `, replaced by #${note.replacedBy}` : '';
-    return { text: `dropped #${note.id}${replaced}` };
-  },
-});
-
-const noteCite = defineTool({
-  name: 'note_cite',
-  access: 'write',
-  caller: 'any',
-  description:
-    'Cite a note that changed what you did, not one you only read: citations rank notes.',
-  schema: z.object({
-    id: noteId,
-    why: z.string().min(1).describe('What the note changed, short'),
-    agent: z.string().optional().describe('Fork citing it, when not the main agent'),
-  }),
-  run: (carnet, sessionId, args) => {
-    const citation = carnet.notes.cite(args.id, {
-      why: args.why,
-      agent: args.agent,
-      session: sessionId,
-    });
-    return { text: `cited #${citation.note}: ${citation.why}` };
-  },
-});
-
 export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
   agentUpdate,
@@ -787,8 +679,4 @@ export const TOOLS: readonly ToolDefinition[] = [
   sessionList,
   sessionDrop,
   sessionResumeInfo,
-  noteAdd,
-  noteList,
-  noteDrop,
-  noteCite,
 ] as readonly ToolDefinition[];

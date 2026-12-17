@@ -30,7 +30,7 @@ function hooks(store: CarnetStore, env: NodeJS.ProcessEnv): ClaudeCodeHooks {
     },
     sessionStart: (id, source) => {
       const carnet = store.forSession(id);
-      const parts = sessionContext(carnet, carnet.sessions.require(id), source, env);
+      const parts = sessionContext(carnet, carnet.sessions.require(id), source);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },
   };

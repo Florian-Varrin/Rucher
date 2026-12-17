@@ -2,8 +2,6 @@ import { buildBrief, type Brief } from '../brief.ts';
 import type { Carnet } from '../carnet.ts';
 import type { Ctx } from '@rucher/carnet';
 import { hasAgentEvent } from '@rucher/carnet';
-import { memoryMaxCharacters } from '../memory.ts';
-import { memoryHalfLife } from '@rucher/carnet';
 
 export interface BriefResult extends Brief {
   // The first read: the brief was received and logged.
@@ -12,10 +10,7 @@ export interface BriefResult extends Brief {
 
 export function receiveBrief(carnet: Carnet, ctx: Ctx, session: string, name: string): BriefResult {
   const agent = carnet.agents.require(session, name);
-  const brief = buildBrief(ctx, agent.id, {
-    maxCharacters: memoryMaxCharacters(carnet.env.RUCHER_MEMORY_MAX_CHARACTERS),
-    halfLifeDays: memoryHalfLife(carnet.env.RUCHER_MEMORY_HALF_LIFE_DAYS),
-  });
+  const brief = buildBrief(ctx, agent.id);
   const received = !hasAgentEvent(ctx, agent.id, 'briefed');
   if (received) {
     carnet.events.log(session, {

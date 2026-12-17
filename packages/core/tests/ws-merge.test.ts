@@ -103,16 +103,6 @@ function setup(linked = false) {
   from.harnesses = { 'claude-code': { settings: { model: 'sonnet', env: { A: '1' } } } };
   writeFileSync(fromFile, JSON.stringify(from));
   const carnet = openWorkspaceCarnet(loadWorkspace('shop', env), { env });
-  carnet.notes.add({
-    kind: 'learning',
-    text: 'shop one',
-    repos: ['shop-api'],
-    session: FROM_SESSION,
-  });
-  carnet.notes.add({ kind: 'decision', text: 'shop two', session: FROM_SESSION });
-  const intoCarnet = openWorkspaceCarnet(loadWorkspace('store', env), { env });
-  intoCarnet.notes.add({ kind: 'learning', text: 'store one', session: INTO_SESSION });
-  intoCarnet.close();
   writeFileSync(
     claudeConfigFile(env),
     JSON.stringify({ projects: { [shop.runDirectory]: { t: 1 }, [store.runDirectory]: { t: 2 } } }),
@@ -124,20 +114,12 @@ function rows(carnet: ReturnType<typeof setup>['carnet'], sql: string): Record<s
   return carnet.db.prepare(sql).all() as Record<string, unknown>[];
 }
 
-test('ws merge moves sessions, renumbered notes, files and conversations into the kept workspace', () => {
+test('ws merge moves sessions, files and conversations into the kept workspace', () => {
   const { env, carnet, shop, store } = setup();
   const result = mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
   expect(workspaceExists('shop', env)).toBe(false);
   expect(existsSync(shop.runDirectory)).toBe(false);
   expect(rows(carnet, 'SELECT DISTINCT workspace FROM sessions')).toEqual([{ workspace: 'store' }]);
-  expect(
-    rows(carnet, "SELECT text, number FROM notes WHERE workspace = 'store' ORDER BY number"),
-  ).toEqual([
-    { text: 'store one', number: 1 },
-    { text: 'shop one', number: 2 },
-    { text: 'shop two', number: 3 },
-  ]);
-  expect(rows(carnet, 'SELECT repo FROM note_repos')).toEqual([{ repo: 'api' }]);
   const reports = join(store.runDirectory, 'reports');
   expect(readFileSync(join(reports, 'shop-cache.md'), 'utf8')).toBe('# shop cache\n');
   expect(readFileSync(join(reports, 'shop-cache.plan.md'), 'utf8')).toBe('# shop plan\n');
@@ -201,10 +183,9 @@ test('a merge follows a renamed report stored under its real path when the data 
   );
 });
 
-test('the plan names the renumbering and every renamed file, and writes nothing', () => {
+test('the plan names every renamed file, and writes nothing', () => {
   const { env, carnet, shop } = setup();
   const plan = planWorkspaceMerge(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
-  expect([plan.firstNumber, plan.lastNumber]).toEqual([2, 3]);
   expect(plan.reposAdded).toHaveLength(1);
   expect(plan.reposRenamed).toEqual([['shop-api', 'api']]);
   expect(plan.instructions).toBe('CLAUDE.md');

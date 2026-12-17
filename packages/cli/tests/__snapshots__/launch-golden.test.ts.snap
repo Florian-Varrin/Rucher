@@ -48,7 +48,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -91,7 +91,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -121,7 +121,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "420f1e52a048",
+    "RUCHER_PROMPT_VERSION": "f901366e439b",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_WS": "shop"
@@ -133,7 +133,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -159,7 +159,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > ne
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "420f1e52a048",
+    "RUCHER_PROMPT_VERSION": "f901366e439b",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_WS": "shop"
@@ -171,7 +171,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -208,7 +208,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "420f1e52a048",
+    "RUCHER_PROMPT_VERSION": "f901366e439b",
     "RUCHER_SESSION_ID": "<id-0>",
     "RUCHER_SESSION_NAME": "shop-auth",
     "RUCHER_WS": "shop"
@@ -220,7 +220,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -246,7 +246,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "420f1e52a048",
+    "RUCHER_PROMPT_VERSION": "f901366e439b",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_WS": "shop"
@@ -258,7 +258,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
@@ -284,7 +284,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > re
   "cwd": "<root>",
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "420f1e52a048",
+    "RUCHER_PROMPT_VERSION": "f901366e439b",
     "RUCHER_SESSION_ID": "<id-1>",
     "RUCHER_SESSION_NAME": "",
     "RUCHER_WS": "shop"
@@ -296,7 +296,7 @@ Rucher rules:
 - The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 

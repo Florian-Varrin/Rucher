@@ -29,8 +29,6 @@ Waiting on agents
 Running
   ⏳ [im] billing — migrating the schema
 
-Notes  1 added
-
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
@@ -58,8 +56,6 @@ Waiting on you
 Running
   nothing
 
-Notes  1 added
-
 [rs] research
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
@@ -84,8 +80,8 @@ Waiting on agents
 Running
   ⏳ [im] billing — migrating the schema
 
-Notes
-  + #1  decision  auth stays in session
+
+
 
 
 
@@ -129,9 +125,6 @@ exports[`rucher status snapshot, once > color 1`] = `
 [1mRunning[22m
   ⏳ [2m[im][22m billing — migrating the schema
 
-[1mNotes[22m
-  + #1  decision  auth stays in session
-
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
 [2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running[22m"
 `;
@@ -154,9 +147,6 @@ Waiting on agents
 Running
   ⏳ [im] billing — migrating the schema
 
-Notes
-  + #1  decision  auth stays in session
-
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
@@ -175,9 +165,6 @@ Waiting on agents
 
 Running
   nothing
-
-Notes
-  + #1  decision  auth stays in session
 
 [pl] plan
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
@@ -201,36 +188,7 @@ Waiting on agents
 Running
   ⏳ [im] billing — migrating …
 
-Notes
-  + #1  decision  auth stays …
-
 [im] implement · [pl] plan · …
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
-`;
-
-exports[`rucher status snapshot, once > notes open 1`] = `
-"HH:MM - shop · test-workspace
-
-Main
-  ⏸ Step 1 — applying (waiting on you)
-
-Waiting on you
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
-
-Waiting on agents
-  ⏳ [pl] waiter  → billing
-
-Running
-  ⏳ [im] billing — migrating the schema
-
-Notes
-› + #1  decision  auth stays in session
-
-n fold · ↑↓ select · enter detail · d drop · q quit
-[im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"
 `;
 
@@ -261,7 +219,7 @@ Waiting on you
 
 Waiting on agents
   ⏳ [pl] waiter  → billing
-  … 6 more
+  … 3 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · ⏳ running"

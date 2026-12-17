@@ -4,14 +4,7 @@ import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { Complete } from '@bomb.sh/tab';
 import tab from '@bomb.sh/tab/citty';
-import {
-  workspaceRepoNames,
-  listWorkspaces,
-  NOTE_KINDS,
-  openCarnet,
-  resolveWorkspace,
-  shortId,
-} from '@rucher/core';
+import { listWorkspaces, openCarnet, resolveWorkspace, shortId } from '@rucher/core';
 import type { CommandDef } from 'citty';
 
 type Handler = (complete: Complete) => void;
@@ -100,12 +93,8 @@ export function suggestRepos(context: CompletionContext, complete: Complete): vo
 export function suggestRepoNames(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const repo of workspace ? workspaceRepoNames(workspace) : []) complete(repo, '');
+    for (const repo of workspace?.repos ?? []) complete(repo.name, '');
   });
-}
-
-export function suggestNoteKinds(complete: Complete): void {
-  for (const kind of NOTE_KINDS) complete(kind, '');
 }
 
 export function suggestProfiles(context: CompletionContext, complete: Complete): void {
@@ -148,17 +137,6 @@ export function suggestAgentKinds(context: CompletionContext, complete: Complete
     const { workspace } = resolveWorkspace(inWorkspace(context));
     for (const kind of loadKinds(rucherPaths(context.env).config, workspace).resolved.values()) {
       complete(kind.name, kind.layer);
-    }
-  });
-}
-
-export function suggestNotes(context: CompletionContext, complete: Complete): void {
-  quietly(() => {
-    const carnet = openCarnet(inWorkspace(context));
-    try {
-      for (const note of carnet.notes.list()) complete(String(note.id), note.text.slice(0, 60));
-    } finally {
-      carnet.close();
     }
   });
 }
@@ -208,9 +186,7 @@ const workspaces: Handler = (complete) => suggestWorkspaces(processContext(), co
 const repos: Handler = (complete) => suggestRepos(processContext(), complete);
 const directories: Handler = (complete) => suggestDirectories(processContext(), complete);
 const repoNames: Handler = (complete) => suggestRepoNames(processContext(), complete);
-const noteKinds: Handler = (complete) => suggestNoteKinds(complete);
 const agentKinds: Handler = (complete) => suggestAgentKinds(processContext(), complete);
-const notes: Handler = (complete) => suggestNotes(processContext(), complete);
 const agents: Handler = (complete) => suggestAgents(processContext(), complete);
 const profiles: Handler = (complete) => suggestProfiles(processContext(), complete);
 const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
@@ -243,15 +219,6 @@ export const completionConfig = {
         demote: { args: { session: sessions }, options: workspace },
         drop: { args: { session: sessions }, options: workspace },
         clean: { options: workspace },
-      },
-    },
-    notes: {
-      options: { kind: noteKinds, repo: repoNames, ...workspace },
-      subCommands: {
-        list: { options: { kind: noteKinds, repo: repoNames, ...workspace } },
-        show: { args: { id: notes }, options: workspace },
-        add: { args: { kind: noteKinds }, options: { repo: repoNames, ...workspace } },
-        drop: { args: { id: notes }, options: { 'replaced-by': notes, ...workspace } },
       },
     },
     ref: {
@@ -315,8 +282,6 @@ export const uncompletedArguments = [
   'new name',
   'tmp name',
   'fork name',
-  'notes add text',
-  'notes drop --reason',
   'ref add paths',
   'ref remove ref',
   'sessions rename name',

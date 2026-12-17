@@ -32,15 +32,6 @@ import {
   runHookCommand,
 } from './hook-debug.ts';
 import {
-  notesAdd,
-  notesDrop,
-  notesList,
-  notesShow,
-  parseNoteId,
-  parseNoteIds,
-  repoList,
-} from './commands/notes.ts';
-import {
   abandonLaunch,
   finishLaunch,
   type AttachLaunch,
@@ -521,123 +512,6 @@ function withCarnet(io: Io, workspace: string | undefined, run: (carnet: Carnet)
   }
 }
 
-const noteFilterArguments = {
-  kind: { type: 'string', description: 'learning, decision or dead_end' },
-  repo: { type: 'string', description: 'Only the notes of this repo' },
-} as const;
-
-const notesListCommand = defineCommand({
-  meta: { name: 'list', description: 'Active notes of the workspace, by kind' },
-  args: {
-    all: { type: 'boolean', default: false, description: 'Include dropped notes and their reason' },
-    ...noteFilterArguments,
-    general: { type: 'boolean', default: false, description: 'Only the notes without repo' },
-    stale: {
-      type: 'boolean',
-      default: false,
-      description: 'Notes to review: old and never (or no longer) cited',
-    },
-    md: { type: 'boolean', default: false, description: 'Markdown output, a view only' },
-    ...workspaceArgument,
-    ...colorArgument,
-  },
-  setup: askWorkspace,
-  run({ args }) {
-    const io = processIo({ color: args.color });
-    withCarnet(io, args.ws, (carnet) =>
-      notesList(carnet, io, {
-        all: args.all,
-        kind: args.kind,
-        repo: args.repo,
-        general: args.general,
-        stale: args.stale,
-        markdown: args.md,
-      }),
-    );
-  },
-});
-
-const notesShowCommand = defineCommand({
-  meta: { name: 'show', description: 'A note with its repos, weight and citations' },
-  args: {
-    id: { type: 'positional', description: 'Note number', required: true },
-    ...workspaceArgument,
-    ...colorArgument,
-  },
-  setup: askWorkspace,
-  run({ args }) {
-    const io = processIo({ color: args.color });
-    withCarnet(io, args.ws, (carnet) => notesShow(carnet, io, parseNoteId(args.id)));
-  },
-});
-
-const notesAddCommand = defineCommand({
-  meta: { name: 'add', description: 'Add a note by hand' },
-  args: {
-    kind: { type: 'positional', description: 'learning, decision or dead_end', required: true },
-    text: { type: 'positional', description: 'One claim with its reason', required: true },
-    repo: { type: 'string', description: 'Repo the note applies to (repeat for several)' },
-    ...workspaceArgument,
-    ...colorArgument,
-  },
-  setup: askWorkspace,
-  run({ args, rawArgs }) {
-    const io = processIo({ color: args.color });
-    withCarnet(io, args.ws, (carnet) =>
-      notesAdd(carnet, io, { kind: args.kind, text: args.text, repos: repoList(rawArgs) }),
-    );
-  },
-});
-
-const notesDropCommand = defineCommand({
-  meta: {
-    name: 'drop',
-    description: 'Close notes that proved wrong or moved elsewhere, keeping them in the history',
-  },
-  args: {
-    id: {
-      type: 'positional',
-      description: 'Note numbers or ranges, e.g. 14 or 1-60 101',
-      required: true,
-    },
-    reason: { type: 'string', description: 'Why they no longer hold here', required: true },
-    'replaced-by': { type: 'string', description: 'Number of the note that replaces it' },
-    'dry-run': { type: 'boolean', default: false, description: 'List the notes, drop nothing' },
-    ...workspaceArgument,
-  },
-  setup: askWorkspace,
-  run({ args }) {
-    const io = processIo();
-    const replacement = args['replaced-by'];
-    // citty keeps only the first positional.
-    const ids = parseNoteIds(args._.length ? args._ : [args.id]);
-    withCarnet(io, args.ws, (carnet) =>
-      notesDrop(carnet, io, ids, {
-        reason: args.reason,
-        replacedBy: replacement === undefined ? undefined : parseNoteId(replacement),
-        dryRun: args['dry-run'],
-      }),
-    );
-  },
-});
-
-const notesCommand = defineCommand({
-  meta: {
-    name: 'notes',
-    description: "The workspace's memory: learnings, decisions and dead ends",
-  },
-  // Declared here too so `rucher notes --kind dead_end` reaches the default list command.
-  args: { ...noteFilterArguments, ...workspaceArgument },
-  setup: forwardWorkspace,
-  default: 'list',
-  subCommands: {
-    list: notesListCommand,
-    show: notesShowCommand,
-    add: notesAddCommand,
-    drop: notesDropCommand,
-  },
-});
-
 const refAddCommand = defineCommand({
   meta: { name: 'add', description: 'Attach markdown documents to the session, or to one agent' },
   args: {
@@ -986,7 +860,7 @@ const wsCommand = defineCommand({
       meta: {
         name: 'merge',
         description:
-          'Merge a workspace into another: sessions, notes, reports, Claude Code conversations, instructions',
+          'Merge a workspace into another: sessions, reports, Claude Code conversations, instructions',
       },
       args: {
         from: { type: 'positional', description: 'Workspace merged, then removed', required: true },
@@ -1019,14 +893,14 @@ const wsCommand = defineCommand({
       meta: {
         name: 'drop',
         description:
-          'Archive the sessions of a workspace and remove its definition, keeping its notes',
+          'Archive the sessions of a workspace and remove its definition, keeping its run directory',
       },
       args: {
         name: { type: 'positional', description: 'Workspace name', required: true },
         purge: {
           type: 'boolean',
           default: false,
-          description: 'Also delete its notes and its run directory',
+          description: 'Also delete its run directory',
         },
       },
       run({ args }) {
@@ -1405,8 +1279,7 @@ const hookCommand = defineCommand({
     'post-tool-use': defineCommand({
       meta: {
         name: 'post-tool-use',
-        description:
-          "PostToolUse hook: marks the main turn working, adds a repo's notes the first time a tool touches it",
+        description: 'PostToolUse hook: marks the main turn working',
       },
       async run() {
         process.exitCode = runHookCommand(
@@ -1580,7 +1453,6 @@ export const main = defineCommand({
     resume: resumeCommand,
     fork: forkCommand,
     sessions: sessionsCommand,
-    notes: notesCommand,
     ref: refCommand,
     ws: wsCommand,
     config: configCommand,

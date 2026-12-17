@@ -134,7 +134,6 @@ export const METHODS = {
   'ref.add': draft('brief-refs'),
   'ref.list': draft('brief-refs'),
   'ref.remove': draft('brief-refs'),
-  'notes.list': draft(A2),
   'context.files': draft('context-files'),
 
   find: draft('search'),

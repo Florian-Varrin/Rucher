@@ -23,7 +23,6 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
-import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
 import { endRunsOf } from './workflow-runs.ts';
@@ -512,13 +511,6 @@ export function resolveAttachments(
         const reference = getReference(ctx, input.id);
         if (reference?.session !== session || reference.removedAt) {
           throw new RucherError('INVALID_ATTACHMENT', `No reference ${input.id} in this session`);
-        }
-        return input;
-      }
-      case 'notes': {
-        const unknown = (input.ids ?? []).filter((id) => !getNote(ctx, id));
-        if (unknown.length) {
-          throw new RucherError('INVALID_ATTACHMENT', `No note ${unknown.join(', ')}`);
         }
         return input;
       }

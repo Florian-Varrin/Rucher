@@ -40,7 +40,6 @@ function shop() {
     cwd: workspace.runDirectory,
     source: 'startup',
   });
-  carnet.notes.add({ kind: 'learning', text: 'the api needs redis', session: SESSION });
   carnet.agents.start(SESSION, {
     name: 'spike',
     task: 't',
@@ -89,7 +88,6 @@ test('ws rename moves the definition, run directory, Claude Code project folder,
   );
   expect(existsSync(claudeProjectFolder(workspace.runDirectory, env))).toBe(false);
   expect(column(carnet, 'SELECT workspace FROM sessions')).toEqual(['store']);
-  expect(column(carnet, 'SELECT workspace FROM notes')).toEqual(['store']);
   expect(column(carnet, 'SELECT cwd FROM sessions')).toEqual([store.runDirectory]);
   expect(column(carnet, 'SELECT report_path FROM agents')).toEqual([
     join(store.runDirectory, 'reports', 'spike.md'),
@@ -156,7 +154,7 @@ test('a dry run writes nothing and still runs while a session runs', () => {
     isAlive: () => true,
   });
   expect(plan.running.map((row) => row.harnessPid)).toEqual([4242]);
-  expect(plan.rows).toEqual({ sessions: 1, notes: 1, activeDays: expect.any(Number) });
+  expect(plan.rows).toEqual({ sessions: 1 });
   expect(workspaceExists('shop', env)).toBe(true);
   expect(existsSync(workspace.runDirectory)).toBe(true);
   expect(existsSync(backupsDirectory(env))).toBe(false);
@@ -180,7 +178,10 @@ test('a running session, a bad name or a taken name stop the rename before any c
     'WORKSPACE_NAME_INVALID',
   );
   carnet.db
-    .prepare("INSERT INTO active_days (workspace, day) VALUES ('store', '2026-11-30')")
+    .prepare(
+      `INSERT INTO sessions (id, workspace, kind, status, created_at, last_active_at)
+       VALUES ('kept', 'store', 'temp', 'archived', '2026-11-30', '2026-11-30')`,
+    )
     .run();
   expect(code(() => renameWorkspace(carnet.db, 'shop', 'store', { env, isAlive: notAlive }))).toBe(
     'WORKSPACE_EXISTS',

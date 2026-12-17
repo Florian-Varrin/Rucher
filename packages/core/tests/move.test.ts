@@ -23,11 +23,6 @@ function strayShopSession(): { source: Carnet; target: Carnet } {
   });
   source.events.log(SESSION, { type: 'answered', agent: 'login-form' });
   source.table.set(SESSION, { text: 'Review login-form' });
-  source.notes.add({
-    kind: 'learning',
-    text: 'The cart api caches for a minute',
-    session: SESSION,
-  });
   return { source, target };
 }
 
@@ -40,7 +35,7 @@ function codeOf(run: () => unknown): string | undefined {
   }
 }
 
-test('moves a session to another workspace with its agents, journal and table line, notes stay', () => {
+test('moves a session to another workspace with its agents, journal and table line', () => {
   const { source, target } = strayShopSession();
   const result = moveSession(source, SESSION, 'shop');
   expect(result).toMatchObject({
@@ -48,7 +43,6 @@ test('moves a session to another workspace with its agents, journal and table li
     movedAgents: ['login-form', 'cart-badge'],
     skippedAgents: [],
     movedTable: true,
-    keptNotes: 1,
   });
   expect(result.movedEvents).toBeGreaterThanOrEqual(1);
   expect(target.sessions.byName('shop-auth')?.id).toBe(SESSION);
@@ -56,10 +50,6 @@ test('moves a session to another workspace with its agents, journal and table li
   expect(target.events.read(SESSION).length).toBe(result.movedEvents);
   expect(target.table.get(SESSION)?.text).toBe('Review login-form');
   expect(source.sessions.list()).toEqual([]);
-  expect(source.notes.list().map((note) => note.text)).toEqual([
-    'The cart api caches for a minute',
-  ]);
-  expect(target.notes.list()).toEqual([]);
 });
 
 test('a dry run changes nothing', () => {

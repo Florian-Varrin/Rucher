@@ -113,40 +113,25 @@ test('Carnet rows are searchable as soon as they are written, and leave with the
     { text: 'Which TTL for sessions?', recommendation: 'Fifteen minutes' },
   ]);
   carnet.events.log(SESSION, { type: 'tested', note: 'redis warmup ok' });
-  const { note } = carnet.notes.add({
-    kind: 'learning',
-    text: 'Memcached was dropped for latency',
-    session: SESSION,
-  });
   const find = (question: string) =>
     carnet.search.find(question).sessions.map((match) => match.session.id);
   expect(find('reseau')).toEqual([SESSION]);
   expect(find('eviction')).toEqual([SESSION]);
   expect(find('fifteen')).toEqual([SESSION]);
   expect(find('redis')).toEqual([SESSION]);
-  expect(find('memcached')).toEqual([SESSION]);
-  carnet.notes.drop(note.id, { reason: 'wrong' });
-  expect(find('memcached')).toEqual([]);
   carnet.sessions.name(SESSION, 'shop-cache', 'Other purpose');
   expect(find('reseau')).toEqual([]);
 });
 
-test('notes without a session come apart, and the workspace bounds the search', () => {
+test('the workspace bounds the search', () => {
   const root = tempDirectory();
   const db = openDatabase(MEMORY_DB);
   const shop = new Carnet(db, testWorkspace(root, 'shop'), { now: makeClock() });
   const blog = new Carnet(db, testWorkspace(root, 'blog'), { now: makeClock() });
   shop.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
   shop.sessions.name(SESSION, 'shop-cache', 'the cache');
-  blog.notes.add({ kind: 'decision', text: 'No cache on the blog' });
-  expect(shop.search.find('cache')).toMatchObject({
-    sessions: [{ session: { id: SESSION } }],
-    notes: [],
-  });
-  expect(blog.search.find('cache')).toMatchObject({
-    sessions: [],
-    notes: [{ number: 1, workspace: 'blog' }],
-  });
+  expect(shop.search.find('cache')).toMatchObject({ sessions: [{ session: { id: SESSION } }] });
+  expect(blog.search.find('cache')).toEqual({ sessions: [] });
   expect(blog.search.find('cache', { all: true }).sessions).toHaveLength(1);
 });
 
@@ -191,7 +176,7 @@ test('a session merge moves the agent documents, a purge deletes them', () => {
   carnet.agents.start(SESSION, { name: 'cache-ring', task: 'Plan the cache', kind: 'plan' });
   carnet.sessions.merge(SESSION, into);
   expect(carnet.search.find('cache').sessions.map((match) => match.session.id)).toEqual([into]);
-  for (const table of ['agents', 'events', 'table_items', 'session_repos']) {
+  for (const table of ['agents', 'events', 'table_items']) {
     carnet.db.prepare(`DELETE FROM ${table} WHERE session = ?`).run(into);
   }
   carnet.db.prepare('DELETE FROM sessions WHERE id = ?').run(into);

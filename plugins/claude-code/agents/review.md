@@ -14,7 +14,7 @@ Report sections, in this order:
 
 - `## Verdict`: one line, `OK`, `OK with remarks` or `Needs rework`.
 - `## Not verified`: what you could not judge (tests not run, external services).
-- `## Learnings`: candidate notes, or `none`.
+- `## Learnings`: candidate learnings, or `none`.
 
 Findings go through `agent_done`, not the report: Carnet adds them to it, blocking first. Each finding has a `severity` (`blocking`, `to_fix` or `suggestion`), a `location` (`file:line`), a `text` explaining the problem, a proposed `fix` and a `route`, how you recommend it be fixed: `send back` (to the agent you review, only before it is applied), `in main`, or the kind of a new agent (`implement`, `plan` or `research`).
 

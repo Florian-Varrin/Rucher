@@ -49,7 +49,6 @@ function seeded() {
     hasQuestions: false,
   });
   carnet.table.set(SESSION, { text: 'Reviewing' });
-  carnet.notes.add({ kind: 'decision', text: 'Keep reads pure', session: SESSION });
   carnet.references.add(SESSION, report('spec', '# spec\n'));
   return made;
 }
@@ -72,7 +71,6 @@ const READ_CALLS: Record<string, Record<string, unknown>[]> = {
   log_read: [{}, { limit: 5 }],
   session_list: [{}, { include_temp: true, include_archived: true }],
   session_resume_info: [{}],
-  note_list: [{}, { query: 'pure' }],
 };
 
 test('every read tool is exercised', () => {

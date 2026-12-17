@@ -803,6 +803,26 @@ UPDATE sessions SET profile_def = replace(profile_def, '"harness":"cursor"', '"h
 WHERE profile_def IS NOT NULL;
 UPDATE workflow_runs SET snapshot = replace(snapshot, '"harness":"cursor"', '"harness":"grok-build"');
 `,
+  // Notes leave Carnet without export, with the active days that aged them and the record of the
+  // repos whose notes a session got: what is worth keeping lives in instruction files. Dropping a
+  // table drops its triggers; its index rows, feed rows and attachments go here.
+  `
+DELETE FROM search_docs WHERE source = 'note';
+DELETE FROM changes WHERE entity = 'note';
+UPDATE agents SET attachments = (
+  SELECT json_group_array(json(value)) FROM json_each(agents.attachments)
+  WHERE json_extract(value, '$.type') <> 'notes'
+)
+WHERE attachments IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM json_each(agents.attachments) WHERE json_extract(value, '$.type') = 'notes'
+  );
+DROP TABLE note_citations;
+DROP TABLE note_repos;
+DROP TABLE notes;
+DROP TABLE active_days;
+DROP TABLE session_repos;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

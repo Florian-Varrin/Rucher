@@ -305,15 +305,8 @@ test('a helper subagent started next to a launch leaves the agent for its fork',
   after.close();
 });
 
-test('post-tool-use stays silent, even on a repo with notes', () => {
+test('post-tool-use stays silent', () => {
   const { root, api, env } = workspace();
-  const carnet = openCarnet({ cwd: root, env });
-  carnet.notes.add({
-    kind: 'dead_end',
-    text: 'retrying the payment webhook twice double charges the customer',
-    repos: [api.split('/').pop() ?? ''],
-  });
-  carnet.close();
   const io = makeIo({ env });
   const payload = { session_id: SESSION, cwd: root, tool_name: 'Read' };
   const read = { ...payload, tool_input: { file_path: join(api, 'src', 'pay.ts') } };

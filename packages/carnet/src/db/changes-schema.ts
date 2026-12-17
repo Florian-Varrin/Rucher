@@ -17,7 +17,6 @@ export const CHANGE_ENTITIES = [
   'event',
   'reference',
   'workflow_run',
-  'note',
   'question',
   'finding',
   'discussion',
@@ -27,7 +26,8 @@ export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
 
 export interface ChangeSource {
   table: string;
-  entity: ChangeEntity;
+  // A string: the frozen v22 sources still name the note entity of removed tables.
+  entity: string;
   id: string;
   session: string;
   workspace: string;
@@ -50,7 +50,10 @@ export const DISCUSSION_CHANGE_SOURCE: ChangeSource = {
   parent: AGENT_PARENT,
 };
 
-const CHANGE_SOURCES: readonly ChangeSource[] = [...V22_CHANGE_SOURCES, DISCUSSION_CHANGE_SOURCE];
+const CHANGE_SOURCES: readonly ChangeSource[] = [
+  ...V22_CHANGE_SOURCES.filter((source) => source.entity !== 'note'),
+  DISCUSSION_CHANGE_SOURCE,
+];
 
 const OPS = [
   { op: 'insert', event: 'INSERT', row: 'new' },

@@ -79,13 +79,11 @@ binaryTest('--ws before a subcommand reaches it', slow, () => {
   started('bb', 'in-bb');
   run(['sessions', 'promote', 'in-aa', 'kept', '--ws', 'aa'], outside);
   run(['sessions', 'promote', 'in-bb', 'mine', '--ws', 'bb'], outside);
-  run(['notes', 'add', 'learning', 'Only in aa', '--ws', 'aa'], outside);
 
   const here = inside('bb');
   expect(run(['sessions', '--ws', 'aa', 'list'], here).stdout).toContain('kept');
   expect(run(['sessions', '--ws=aa', 'list'], here).stdout).not.toContain('mine');
   expect(run(['sessions', '--ws', 'aa', 'list', '--ws', 'bb'], here).stdout).toContain('mine');
-  expect(run(['notes', '--ws', 'aa', 'list'], here).stdout).toContain('Only in aa');
   expect(run(['ws', '--ws', 'aa', 'show'], here).stdout).toContain(inside('aa'));
 
   const renamed = run(['sessions', '--ws', 'aa', 'rename', 'kept', 'moved'], here);
@@ -93,7 +91,7 @@ binaryTest('--ws before a subcommand reaches it', slow, () => {
   expect(run(['sessions', 'list', '--ws', 'aa'], here).stdout).toContain('moved');
   expect(run(['sessions', 'list', '--ws', 'bb'], here).stdout).toContain('mine');
 
-  for (const command of ['sessions', 'notes', 'ws']) {
+  for (const command of ['sessions', 'ws']) {
     const subcommand = command === 'ws' ? 'show' : 'list';
     const unknown = run([command, '--ws', 'nope', subcommand], here);
     expect(unknown.status).toBe(1);

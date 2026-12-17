@@ -312,14 +312,14 @@ export function workspaceDrop(name: string, io: Io, options: WorkspaceDropOption
   });
   try {
     refuseLive(carnet, 'drop', options.isAlive ?? processAlive);
-    const { archived, deletedNotes } = carnet.workspaces.archive({ purge: options.purge });
+    const archived = carnet.workspaces.archive();
     const workspace = dropWorkspace(name, { purge: options.purge, env: io.env });
     const lines = [
       `dropped ${name}: definition ${workspace.definition} removed`,
       `  sessions archived: ${archived}`,
       options.purge
-        ? `  notes deleted: ${deletedNotes}; run directory ${workspace.runDirectory} removed`
-        : `  notes and run directory kept; recreate the workspace under the same name to see them again`,
+        ? `  run directory ${workspace.runDirectory} removed`
+        : `  run directory kept; recreate the workspace under the same name to see it again`,
     ];
     io.stdout(`${lines.join('\n')}\n`);
     return 0;
@@ -339,8 +339,7 @@ function moveLines(plan: RenamePlan): string[] {
 }
 
 function rowLine(plan: RenamePlan): string {
-  const { sessions, notes, activeDays } = plan.rows;
-  return `  Carnet: ${plural(sessions, 'session')}, ${plural(notes, 'note')}, ${plural(activeDays, 'active day')}`;
+  return `  Carnet: ${plural(plan.rows.sessions, 'session')}`;
 }
 
 export function workspaceRename(
@@ -429,9 +428,8 @@ function treeList(trees: readonly TreeMove[]): string[] {
 }
 
 function mergePlanLines(plan: MergePlan): string[] {
-  const { sessions, notes, activeDays } = plan.rows;
   return [
-    `  Carnet: ${plural(sessions, 'session')}, ${plural(activeDays, 'active day')}, ${plural(notes, 'note')}${notes ? ` numbered #${plan.firstNumber} to #${plan.lastNumber} in ${plan.into}` : ''}`,
+    `  Carnet: ${plural(plan.rows.sessions, 'session')}`,
     ...(plan.reposAdded.length ? [`  repos added: ${plan.reposAdded.join(', ')}`] : []),
     ...plan.reposRenamed.map(([from, into]) => `  repo ${from} is ${into} in ${plan.into}`),
     ...(plan.settingsConflicts.length

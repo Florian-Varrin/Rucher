@@ -4,7 +4,6 @@ import { actionWord, deliverOf, gestureWord } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
 import { listQuestions } from '../questions.ts';
 import {
   getSession,
@@ -64,7 +63,6 @@ export interface SessionView {
   waiting: AgentView[];
   blocked: AgentView[];
   running: AgentView[];
-  notes: NoteActivity[];
 }
 
 export interface StatusView {
@@ -194,7 +192,6 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
     .filter((agent) => !kind || agent.kind === kind)
     .map((agent) => ({ agent, view: toView(ctx, agent, open) }));
   const main = getTable(ctx, session.id) ?? null;
-  const notes = sessionNoteActivity(ctx, session.id);
   // An agent named on the Main line is the main agent's business, not waiting on the human.
   const waiting = entries
     .filter(({ view }) => isUserActionStatus(view.status) && !view.blocked)
@@ -218,9 +215,8 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
       blocked: agents.filter((view) => view.blocked),
       // Running also takes any open agent no other section shows, so none drops off the board.
       running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
-      notes,
     },
-    shown: all.length > 0 || main !== null || notes.length > 0,
+    shown: all.length > 0 || main !== null,
   };
 }
 

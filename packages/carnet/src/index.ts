@@ -14,7 +14,6 @@ export * from './end-steps.ts';
 export * from './events.ts';
 export * from './findings.ts';
 export * from './merge.ts';
-export * from './notes.ts';
 export * from './purge.ts';
 export * from './questions.ts';
 export * from './references.ts';

@@ -86,29 +86,12 @@ import {
   requireWorkspace,
   resolveWorkspace,
 } from './workspace/locate.ts';
-import { type MemoryOptions, sessionStartMemory } from './memory.ts';
 import { mergeSessions } from '@rucher/carnet';
 import { type MoveOptions, moveSession } from './move.ts';
-import { archiveWorkspaceSessions, deleteWorkspaceNotes } from '@rucher/carnet';
+import { archiveWorkspaceSessions } from '@rucher/carnet';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
-import {
-  type AddNoteInput,
-  addNote,
-  type CiteNoteInput,
-  citeNote,
-  type DropNoteInput,
-  dropNote,
-  dropNotes,
-  getNote,
-  listNotes,
-  type ListNotesOptions,
-  noteDetail,
-  recordActiveDay,
-  staleNotes,
-  sessionNoteActivity,
-} from '@rucher/carnet';
 import { purgeSessions } from '@rucher/carnet';
 import { changesSince, lastSeq, purgeChanges } from '@rucher/carnet';
 import {
@@ -150,7 +133,7 @@ import {
   upsertFromHook,
 } from '@rucher/carnet';
 import { sessionDigest } from '@rucher/render';
-import { type RenderOptions, renderSections, renderStatus } from '@rucher/render';
+import { renderSections, renderStatus } from '@rucher/render';
 import { agentView, sessionView, statusView, type StatusViewOptions } from '@rucher/carnet';
 import {
   byHarnessAgentId,
@@ -349,14 +332,16 @@ export class Carnet {
   };
 
   readonly workspaces = {
-    // Archives this workspace's sessions and closes their agents; purge deletes its notes too.
-    archive: (options: { purge?: boolean | undefined } = {}) =>
+    // Archives this workspace's sessions and closes their agents.
+    archive: () =>
       this.write(() => {
-        const name = this.requireWorkspace().name;
-        const archived = archiveWorkspaceSessions(this.db, name, nowIso(this.ctx));
+        const archived = archiveWorkspaceSessions(
+          this.db,
+          this.requireWorkspace().name,
+          nowIso(this.ctx),
+        );
         this.releaseClosedSandboxes();
-        const deletedNotes = options.purge ? deleteWorkspaceNotes(this.db, name) : 0;
-        return { archived, deletedNotes };
+        return archived;
       }),
     // Files move first, then the rows in their own transaction: no lock held during the moves.
     rename: (from: string, to: string, options: RenameWorkspaceOptions) =>
@@ -601,25 +586,6 @@ export class Carnet {
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
   };
 
-  readonly notes = {
-    add: (input: AddNoteInput) => this.write(() => addNote(this.ctx, this.workspace, input)),
-    get: (id: number) => getNote(this.ctx, id),
-    show: (id: number, halfLifeDays?: number) => noteDetail(this.ctx, id, halfLifeDays),
-    list: (options?: ListNotesOptions) => listNotes(this.ctx, options),
-    stale: (halfLifeDays?: number) => staleNotes(this.ctx, halfLifeDays),
-    drop: (id: number, input: DropNoteInput) => this.write(() => dropNote(this.ctx, id, input)),
-    dropMany: (ids: number[], input: Parameters<typeof dropNotes>[2]) =>
-      this.write(() => dropNotes(this.ctx, ids, input)),
-    cite: (id: number, input: CiteNoteInput) => this.write(() => citeNote(this.ctx, id, input)),
-    recordActiveDay: () => this.write(() => recordActiveDay(this.ctx)),
-    activity: (session: string) => sessionNoteActivity(this.ctx, session),
-  };
-
-  readonly memory = {
-    atStart: (session: Session, options?: MemoryOptions) =>
-      sessionStartMemory(this.ctx, this.workspace, session, options),
-  };
-
   readonly references = {
     // With an agent, the document goes into that open agent's brief only.
     add: (
@@ -680,8 +646,7 @@ export class Carnet {
     view: (options: StatusViewOptions) => statusView(this.ctx, options),
     session: (session: Session, kind?: string) => sessionView(this.ctx, session, kind),
     agent: (agent: Agent) => agentView(this.ctx, agent),
-    render: (session: Session, options?: RenderOptions) =>
-      renderStatus(statusView(this.ctx, { session: session.id }), options),
+    render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
     digest: (session: Session) =>
       sessionDigest(sessionView(this.ctx, session), openDiscussionsInSession(this.ctx, session.id)),

@@ -24,7 +24,6 @@ export const EVENTS = {
   'session.changed': finalEvent(SessionChangedEventSchema),
   'table.changed': draft(A2),
   'turn.changed': finalEvent(TurnChangedEventSchema),
-  'note.changed': draft(A2),
   'journal.appended': finalEvent(JournalAppendedEventSchema),
   'question.added': draft(`v16, ${A2}`),
   'discussion.changed': draft(`v16, ${A2}`),
