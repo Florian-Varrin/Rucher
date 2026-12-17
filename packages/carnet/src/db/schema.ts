@@ -795,6 +795,14 @@ CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at)
 ${SEARCH_TRIGGERS}
 ${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
 `,
+  // The cursor harness is named after its product, grok-build.
+  `
+UPDATE agents SET harness = 'grok-build' WHERE harness = 'cursor';
+UPDATE sessions SET harness = 'grok-build' WHERE harness = 'cursor';
+UPDATE sessions SET profile_def = replace(profile_def, '"harness":"cursor"', '"harness":"grok-build"')
+WHERE profile_def IS NOT NULL;
+UPDATE workflow_runs SET snapshot = replace(snapshot, '"harness":"cursor"', '"harness":"grok-build"');
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

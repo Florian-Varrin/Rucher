@@ -342,7 +342,7 @@ test('a step run is the launch level: a fork keeps the main harness, cold resolv
   userWorkflow(
     carnet.env,
     'mixed.md',
-    ['---', 'name: mixed', 'steps:', '  - kind: research', '    run: cursor/grok', '---'].join(
+    ['---', 'name: mixed', 'steps:', '  - kind: research', '    run: grok-build/grok', '---'].join(
       '\n',
     ),
   );

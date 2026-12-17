@@ -80,7 +80,10 @@ interface OlderKeys {
   backends?: Workspace['harnesses'];
 }
 
-const OLDER_HARNESS_IDS: Readonly<Record<string, string>> = { claude: 'claude-code' };
+const OLDER_HARNESS_IDS: Readonly<Record<string, string>> = {
+  claude: 'claude-code',
+  cursor: 'grok-build',
+};
 
 /** Rucher 0.5 and older wrote the harness settings under hosts or backends: moved once, then gone. */
 export function migrateWorkspaceFile(file: WorkspaceFile & OlderKeys): WorkspaceFile {

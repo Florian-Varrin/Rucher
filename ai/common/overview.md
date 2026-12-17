@@ -33,7 +33,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 - **Agent:** a sub-agent with a kind, a fork (sees the conversation) or cold (sees only its prompt).
 - **Main line:** what the main agent is handling, shown in the status pane.
 - **Waiting on you:** the agents whose next action is the human's, in Carnet's order.
-- **Harness:** the agent runtime a session or agent runs on (`claude-code`, `cursor` declared). Claude-specific code sits in `packages/harness-claude-code`.
+- **Harness:** the agent runtime a session or agent runs on (`claude-code`, `grok-build` declared). Claude-specific code sits in `packages/harness-claude-code`.
 - **Interface:** what the session is worked from, `claude-code` or `rucher`; it fixes the session's **mode**, `interactive` (the harness runs the agents) or `server` (the Rucher server does). Old names: backend for harness, host for interface, orchestration for mode; none is read any more.
 - **Workflow run:** a chain of kinds (`docs/workflows.md`) whose steps the human still takes one gesture at a time.
 - **Report:** an agent's Markdown result, copied by `agent_done` into the run directory's `reports/`.

@@ -1,7 +1,7 @@
 import * as z from 'zod/v4';
 import type { HarnessId } from './harness.ts';
 
-export const HARNESS_IDS = ['claude-code', 'cursor'] as const satisfies readonly HarnessId[];
+export const HARNESS_IDS = ['claude-code', 'grok-build'] as const satisfies readonly HarnessId[];
 
 /** Where an agent runs: `harness/model`, a harness alone, or `{ harness, model }`. */
 export interface RunPair {

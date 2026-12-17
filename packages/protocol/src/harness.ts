@@ -2,7 +2,7 @@
 import type { Ref } from './model/reserved.ts';
 import type { EFFORTS } from './server.ts';
 
-export type HarnessId = 'claude-code' | 'cursor';
+export type HarnessId = 'claude-code' | 'grok-build';
 
 export type Effort = (typeof EFFORTS)[number];
 

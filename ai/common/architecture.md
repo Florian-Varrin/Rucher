@@ -54,7 +54,7 @@ The `changes` table (`packages/carnet/src/changes.ts`, `db/changes-schema.ts`, s
 
 ## Harnesses and interfaces
 
-Claude Code specifics (payload parsing, session ids, transcript paths, settings rendering) live in `packages/harness-claude-code`; core holds the interface contract and its registry (`packages/core/src/harnesses/registry.ts`, with the `rucher` interface stub), filled by the CLI's `registerHarnesses()` and the tests' setup files. `sessions.interface` holds the interface id (`claude-code`, `rucher`), `sessions.mode` the mode it fixes, `sessions.harness` and `agents.harness` the harness id (`claude-code`), and workspace `harnesses` is keyed by harness id. Schema v27 renamed the columns (backend, host, host_pid, host_agent_id), turned `claude` into `claude-code`, dropped `plugin_version` and added `mode` and `attached_to`.
+Claude Code specifics (payload parsing, session ids, transcript paths, settings rendering) live in `packages/harness-claude-code`; core holds the interface contract and its registry (`packages/core/src/harnesses/registry.ts`, with the `rucher` interface stub), filled by the CLI's `registerHarnesses()` and the tests' setup files. `sessions.interface` holds the interface id (`claude-code`, `rucher`), `sessions.mode` the mode it fixes, `sessions.harness` and `agents.harness` the harness id (`claude-code`), and workspace `harnesses` is keyed by harness id. Schema v27 renamed the columns (backend, host, host_pid, host_agent_id), turned `claude` into `claude-code`, dropped `plugin_version` and added `mode` and `attached_to`; v28 renamed the `cursor` harness `grok-build`, with no alias.
 
 ## Attach
 

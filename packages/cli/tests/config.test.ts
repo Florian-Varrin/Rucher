@@ -50,10 +50,10 @@ test('config show --sources tells which level and source set each key and each r
 
 test('config show flags a pair the claude-code interface cannot run', () => {
   const { env, writeWorkspace } = setup();
-  writeWorkspace({ run: { review: 'cursor/grok-4.7' } });
+  writeWorkspace({ run: { review: 'grok-build/grok-4.7' } });
   const io = makeIo({ env });
   expect(configShow(io, { workspace: 'shop', kind: 'review' })).toBe(0);
-  expect(io.output.join('')).toContain('cursor/grok-4.7');
+  expect(io.output.join('')).toContain('grok-build/grok-4.7');
   expect(io.output.join('')).toContain('not in claude-code');
 });
 

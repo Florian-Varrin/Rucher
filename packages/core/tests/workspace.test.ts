@@ -332,12 +332,12 @@ test('hosts and backends both merge into harnesses, hosts then harnesses winning
       ...rest,
       backends: { claude: model('haiku'), cursor: model('sonnet') },
       hosts: { claude: model('opus') },
-      harnesses: { cursor: model('fable') },
+      harnesses: { 'grok-build': model('fable') },
     }),
   );
   expect(loadWorkspace('both', env).harnesses).toEqual({
     'claude-code': model('opus'),
-    cursor: model('fable'),
+    'grok-build': model('fable'),
   });
 });
 

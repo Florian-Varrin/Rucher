@@ -24,7 +24,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - `run.default` applies to every kind.
   - `run.<kind>` sets one kind; it is short for `run.kinds.<kind>`.
   - The long form `{ "harness": "claude-code", "model": "opus" }` is accepted too.
-  - Harnesses: `claude-code` and `cursor`.
+  - Harnesses: `claude-code` and `grok-build`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
 - **`deliver`:** how far a worktree agent's code goes, as a level (`worktree`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.

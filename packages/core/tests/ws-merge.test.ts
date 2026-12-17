@@ -276,10 +276,10 @@ test('a workspace merge replaces a run leaf whole and keeps a leaf the destinati
   write(
     shop.definition,
     {
-      default: { harness: 'cursor', model: 'grok' },
+      default: { harness: 'grok-build', model: 'grok' },
       kinds: {
-        review: { harness: 'cursor', model: 'grok' },
-        implement: { harness: 'cursor', model: 'grok' },
+        review: { harness: 'grok-build', model: 'grok' },
+        implement: { harness: 'grok-build', model: 'grok' },
       },
     },
     { model: 'cloudflare/clef-flash', fallback: 'none' },
@@ -296,7 +296,7 @@ test('a workspace merge replaces a run leaf whole and keeps a leaf the destinati
     default: { harness: 'claude-code' },
     kinds: {
       review: 'claude-code/opus',
-      implement: { harness: 'cursor', model: 'grok' },
+      implement: { harness: 'grok-build', model: 'grok' },
     },
   });
   expect(definition.decide).toEqual({ model: 'none', fallback: 'none' });
@@ -314,7 +314,7 @@ test('a workspace merge replaces a run shorthand leaf whole', () => {
     file.run = run;
     writeFileSync(path, JSON.stringify(file));
   };
-  write(shop.definition, { review: { harness: 'cursor', model: 'grok' } });
+  write(shop.definition, { review: { harness: 'grok-build', model: 'grok' } });
   write(store.definition, { review: { harness: 'claude-code' } });
   const carnet = openWorkspaceCarnet(null, { env });
   mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });
@@ -334,7 +334,7 @@ test('a workspace merge keeps only the destination when shorthand and kinds name
     file.run = run;
     writeFileSync(path, JSON.stringify(file));
   };
-  write(shop.definition, { kinds: { review: { harness: 'cursor', model: 'grok' } } });
+  write(shop.definition, { kinds: { review: { harness: 'grok-build', model: 'grok' } } });
   write(store.definition, { review: { harness: 'claude-code' } });
   const carnet = openWorkspaceCarnet(null, { env });
   mergeWorkspaces(carnet.db, 'shop', 'store', { env, isAlive: notAlive });

@@ -146,7 +146,7 @@ export interface Agent {
   statusSince: string;
   harness: string | null;
   model: string | null;
-  // The harness's own id for the agent: an SDK session, a Cursor agent.
+  // The harness's own id for the agent: an SDK session, a Grok Build agent.
   harnessRef: string | null;
   // The resolved kind as launched or last promoted, so a kind edited later never changes it.
   kindDef: Snapshot | null;
