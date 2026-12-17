@@ -10,3 +10,5 @@ export function copyPlugin(): void {
   rmSync(SHIPPED_PLUGIN, { recursive: true, force: true });
   cpSync(PLUGIN_SOURCE, SHIPPED_PLUGIN, { recursive: true });
 }
+
+if (import.meta.main) copyPlugin();
