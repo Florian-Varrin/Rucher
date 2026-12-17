@@ -37,7 +37,7 @@ test('config show --sources tells which level and source set each key and each r
   expect(output).toContain('autonomy.profile = assist  workspace · key');
   expect(output).toContain('waves.launch = confirm  workspace · profile assist');
   expect(output).toContain('decide.decisions.permission.mode = shadow  workspace · profile assist');
-  expect(output).toContain('context.coldAbove = 80000  default');
+  expect(output).toContain('context.coldAbove = 180000  default');
   expect(output).toMatch(/review\s+claude-code\/opus\s+run\.kinds\.review · global · key/);
   expect(output).toMatch(/research\s+claude-code \(its default model\)\s+run\.default · default/);
   expect(output).toMatch(/plan\s+claude-code \(its default model\)\s+run\.default · default/);

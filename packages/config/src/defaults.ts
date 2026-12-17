@@ -8,7 +8,7 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   interface: 'claude-code',
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
-  context: { coldAbove: 80_000 },
+  context: { coldAbove: 180_000 },
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },
 };

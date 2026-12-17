@@ -84,7 +84,7 @@ test('no config resolves to profile off: confirm, everything human, every kind o
   expect(values.get('decide.decisions.permission.mode')).toBe('off');
   expect(values.has('deliver')).toBe(false);
   expect(values.get('decide.model')).toBe('none');
-  expect(values.get('context.coldAbove')).toBe(80000);
+  expect(values.get('context.coldAbove')).toBe(180000);
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
   expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
   expect(problems).toEqual([]);
