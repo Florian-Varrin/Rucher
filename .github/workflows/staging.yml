@@ -332,6 +332,10 @@ jobs:
       - name: Build CLI
         run: pnpm --filter @rucher/cli... build
 
+      - name: Packed CLI carries its plugin
+        working-directory: packages/cli
+        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
+
       - name: Publish
         working-directory: packages/cli
         run: pnpm publish --tag beta --no-git-checks --access public

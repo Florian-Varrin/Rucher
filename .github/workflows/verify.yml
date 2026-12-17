@@ -35,6 +35,9 @@ jobs:
       - name: Back-merge tests
         run: bash .github/scripts/back-merge.test.sh
 
+      - name: Pack guard tests
+        run: bash .github/scripts/pack-guard.test.sh
+
       - name: Branch contains the last stable release
         run: bash .github/scripts/release-guard.sh synced
 
@@ -63,6 +66,10 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+      - name: Packed CLI carries its plugin
+        working-directory: packages/cli
+        run: pnpm pack --dry-run --json | bash ../../.github/scripts/pack-guard.sh .
 
       - name: Check
         run: pnpm run check

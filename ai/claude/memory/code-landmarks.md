@@ -20,6 +20,6 @@ metadata:
 - Paths, processes, git, commands, editor and folder helpers: `packages/system/src/`; worktrees and sandboxes keep their rules in core (`sandbox.ts`, `workspace/git-trees.ts`), git clean in `packages/cli/src/commands/git-clean.ts`.
 - Workspaces: `packages/core/src/workspace/`, the `Workspace` type in `packages/carnet/src/workspace/model.ts`; launches: `packages/cli/src/commands/launch.ts`.
 - Kinds, workflows, profiles, config schema and resolver, layered loader and the generated texts: `packages/config/src/`.
-- Generated plugin files and prompts come from `docs/workflow.md`, `docs/kinds/`, `docs/actions/` and `docs/workflows/` (`packages/cli/scripts/build-skill.ts`, which also copies the plugin into `packages/cli/plugin`).
+- Generated plugin files and prompts come from `docs/workflow.md`, `docs/kinds/`, `docs/actions/` and `docs/workflows/` (`packages/cli/scripts/build-skill.ts`, which also copies the plugin into `packages/cli/plugin`; the cli package's `build` copies it as well, through `scripts/copy-plugin.ts`).
 
 Checked against the tree on 2026-12-08.
