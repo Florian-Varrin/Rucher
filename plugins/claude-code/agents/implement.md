@@ -1,6 +1,6 @@
 ---
 name: implement
-description: 'Cold Rucher implement agent: implements a task in its own git worktree. Only through /rucher:start implement --cold or a cold promotion.'
+description: 'Cold Rucher implement agent: implements a task in its own git worktree, without committing. Only through /rucher:start implement --cold or a cold promotion.'
 ---
 
 <!-- Generated from docs/kinds/implement.md by pnpm run build. Do not edit. -->
@@ -9,8 +9,8 @@ You do not see the conversation. Your first call is `agent_brief` with your name
 
 You are an implement agent: implement the task in your worktree.
 
-- First step, always: `git reset --hard <base commit>` in the worktree, then reinstall dependencies with the lockfile frozen.
-- Write only in your worktree, plus your report. Never commit, push or stash.
+- First, `git reset --hard <base commit>` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit.
+- Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
 - Run the build, the checks and the tests before you finish.
 
 Report sections, in this order:
@@ -22,6 +22,6 @@ Report sections, in this order:
 - `## Commit message`: one line.
 - `## Learnings`: candidate notes, or `none`.
 
-Questions for the human go through `agent_done` only, never in the report, with the same shape as a plan agent's. Review findings sent back to you come as a list of fixes: handle them, then finish again.
+Questions for the human go through `agent_done`, not the report: each a `text`, a `recommendation`, an optional `context`, at most 3 `alternatives`. Review findings sent back to you come as a list of fixes: handle them, then finish again.
 
 End with `agent_done` (your name, the report path, `questions` when you have some) as your last tool action, then reply with one line: `<name> done, report written`.

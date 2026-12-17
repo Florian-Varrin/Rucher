@@ -1,8 +1,8 @@
 // Generated from docs/workflow.md by pnpm run build. Do not edit.
-export const CORE_RULES = `- Work can be parallel, review stays sequential: forks work at the same time, the human handles their results one at a time.
-- The human keeps the hand: only the human launches agents, asks for their report and its next action (inject, validate, apply, triage), applies, tests and commits. Agents propose, they never push.
-- Status lives in Carnet: agent statuses, the Main line and the journal go through the Carnet tools, never into status files nor chat updates. Update before and after each piece of work.
-- When an agent finishes, say only "<name> finished, report ready". Never summarise, quote or act on its report or final message until the human asks for that report or its next action (/rucher:next), even when answering about something else.
-- Agents never commit, push, stash or record notes. An agent follows its kind's contract, writes its report to a file ending with a Learnings section, calls agent_done as its last tool action, then replies with one line that carries no results, such as "<name> done, report written". Only the main agent records notes, at the end of a step.
-- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's own instructions for a repo, the repo's own files, then the session files. None overrides your kind's contract: its access, deliverable and final action.
-- To launch agents or handle their results, load the rucher skill: it holds the full workflow.`;
+export const CORE_RULES = `- Agents work in parallel; the human handles their results one at a time, in the order they choose.
+- The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
+- Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
+- When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push, stash or record notes; the main records notes at the end of a step.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
+- The rucher skill holds the workflow: load it to launch agents or handle their results.`;

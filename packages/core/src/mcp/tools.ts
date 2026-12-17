@@ -103,7 +103,7 @@ const agentStart = defineTool({
       .string()
       .optional()
       .describe(
-        'A few lines: goal, what was settled, what to return. Required when cold; attach, never paste',
+        'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
       ),
     attachments: z
       .array(attachmentInput)
@@ -205,7 +205,7 @@ const agentDone = defineTool({
   access: 'write',
   caller: 'agent',
   description:
-    'Forks: LAST tool action, then reply one line without results. Copies the report; questions and findings go here only, never in the report.',
+    'Forks: your last tool action, then a one-line reply without results. Copies the report and adds the questions or findings to it.',
   schema: z.object({
     name: agentName,
     report_path: z.string().min(1).describe('Absolute path of the markdown report'),
@@ -298,7 +298,7 @@ const agentInject = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    "Main only, when asked. A report section for your context ('For the main', a plan's outline); never closes it.",
+    "Main only, when asked. A report section for your context ('For the main', a plan's outline); the agent stays open.",
   schema: z.object({
     name: agentName,
     section: z.string().optional().describe('Heading to extract instead of the default'),
@@ -716,7 +716,7 @@ const noteCite = defineTool({
   access: 'write',
   caller: 'any',
   description:
-    'Cite a note that changed what you did, never for a plain read; citations rank notes.',
+    'Cite a note that changed what you did, not one you only read: citations rank notes.',
   schema: z.object({
     id: noteId,
     why: z.string().min(1).describe('What the note changed, short'),

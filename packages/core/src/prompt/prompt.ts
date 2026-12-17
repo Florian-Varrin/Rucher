@@ -44,7 +44,7 @@ export function rulesText(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules, always follow them:\n${baseRules(env)}`;
+  const base = `Rucher rules:\n${baseRules(env)}`;
   return extra && workspace
     ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}`
     : base;
@@ -105,4 +105,4 @@ export const RULES_UPDATED_NOTICE =
   'rucher: rules updated, will apply after the next compaction or in a new session';
 
 export const SUBAGENT_RULES =
-  'Rucher rules for sub-agents: never commit, push or stash. When your task asks for a report, write it to the file it names. If your prompt names you as a Carnet agent, follow the contract of its kind, call agent_update at meaningful progress and agent_done as your last tool action, then reply with one line.';
+  "Rucher rules for sub-agents: don't commit, push or stash; the human does. A report your task asks for goes to the file it names. If your prompt names you as a Carnet agent, follow its kind's contract: agent_update at meaningful progress, agent_done as your last tool action, then a one-line reply.";

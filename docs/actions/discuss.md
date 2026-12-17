@@ -4,4 +4,4 @@ An item of the agent, a finding or a question, is under discussion: the human pi
 
 <!-- next:discuss -->
 
-**Under discussion: {{items}}.** Sum up in one line where it stood, then talk it over in plain chat, with no `AskUserQuestion`, over as many turns as the human needs. Once the human settles it, record the outcome (`review_decide` or `agent_answer`; `later` puts it off), then fetch the list again (`review_findings` or `agent_questions`) and go on at its `next:` line, in the same turn.
+**Under discussion: {{items}}.** Sum up in one line where it stood, then talk it over in plain chat, without `AskUserQuestion`, over as many turns as the human needs. Once settled, record the outcome (`review_decide` or `agent_answer`; `later` puts it off), fetch the list again (`review_findings` or `agent_questions`) and go on at its `next:` line.
