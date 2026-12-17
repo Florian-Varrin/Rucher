@@ -3,16 +3,14 @@ import {
   type Agent,
   type AgentContext,
   type AgentRow,
-  moveAgentStatus,
   publishPending,
   toAgent,
 } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
-import { logEvent } from '@rucher/carnet';
 import type { TranscriptUsage } from './harnesses/registry.ts';
 
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
-export const STOPPED_NOTE = 'stopped without agent_done';
+export const STOPPED_NOTE = 'turn ended without agent_done, waiting';
 
 export function byHarnessAgentId(
   ctx: Ctx,
@@ -123,7 +121,7 @@ export function pairSubagent(
   agentType?: string,
 ): Agent | undefined {
   const paired = byHarnessAgentId(ctx, session, harnessAgentId);
-  if (paired) return paired;
+  if (paired) return resumed(ctx, paired);
   const named = openByName(ctx, session, names);
   if (named) return pairWith(ctx, session, Number(named.id), harnessAgentId, agentType);
   if (!pairsByFallback(agentType)) return undefined;
@@ -176,7 +174,8 @@ export function confirmSubagent(
   names: string[],
 ): Agent | undefined {
   repairByName(ctx, session, harnessAgentId, names);
-  return byHarnessAgentId(ctx, session, harnessAgentId);
+  const agent = byHarnessAgentId(ctx, session, harnessAgentId);
+  return agent && resumed(ctx, agent);
 }
 
 // Agents the start-order fallback could still pick: more than none means a pairing just made by it
@@ -210,15 +209,21 @@ export function stopSubagent(
     publishPending(ctx, agent.id, payload);
     return byHarnessAgentId(ctx, session, harnessAgentId);
   }
-  moveAgentStatus(ctx, agent.id, 'review', STOPPED_NOTE);
-  logEvent(ctx, session, {
-    type: 'finished',
-    agent: agent.name,
-    agentId: agent.id,
-    note: STOPPED_NOTE,
-    payload,
-  });
+  // Only agent_done finishes an agent: one that ended its turn may be waiting on background tasks.
+  setNote(ctx, agent.id, STOPPED_NOTE);
   return byHarnessAgentId(ctx, session, harnessAgentId);
+}
+
+function setNote(ctx: Ctx, id: number, note: string | null): void {
+  ctx.db
+    .prepare('UPDATE agents SET note = ?, updated_at = ? WHERE id = ?')
+    .run(note, nowIso(ctx), id);
+}
+
+function resumed(ctx: Ctx, agent: Agent): Agent {
+  if (agent.status !== 'running' || agent.note !== STOPPED_NOTE) return agent;
+  setNote(ctx, agent.id, null);
+  return { ...agent, note: null };
 }
 
 // The stop can arrive after the fallback published the agent: its finished event still gets the usage.

@@ -153,6 +153,22 @@ test('an agent named on the Main line leaves Waiting on you until the line moves
   expect(waiting()).toEqual(['cart']);
 });
 
+test('every open agent shows in a section, Running taking those no other one shows', () => {
+  const { carnet } = withSession();
+  for (const name of ['cart', 'cart-badge', 'worker']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'implement' });
+  }
+  for (const name of ['cart', 'cart-badge']) {
+    carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
+  }
+  carnet.table.set(SESSION, { text: 'cart review' });
+  const view = carnet.status.session(carnet.sessions.require(SESSION));
+  expect(view.waiting.map((line) => line.name)).toEqual(['cart-badge']);
+  expect(view.running.map((line) => line.name)).toEqual(['cart', 'worker']);
+  const shown = [...view.waiting, ...view.blocked, ...view.running].map((line) => line.name);
+  expect(shown.toSorted()).toEqual(view.agents.map((line) => line.name).toSorted());
+});
+
 test('an applied agent clears the Main line and waits first, under test', () => {
   const { carnet } = withSession();
   for (const name of ['cart', 'cart-badge']) {

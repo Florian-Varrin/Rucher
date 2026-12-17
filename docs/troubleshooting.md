@@ -12,6 +12,10 @@ Otherwise, the turn ends on Claude Code's `Stop` hook. A session that crashed wi
 
 The agent called `agent_done`, and Carnet waits for Claude Code's `SubagentStop` to publish its status. If it never comes (the conversation moved to another session, or the fork was killed), move the agent on by hand: ask the main agent for an `agent_update` to the status `agent_done` would have set (📥 apply for an implement agent, 👀 review for the others, ❓ answer with questions).
 
+## An agent stays on `turn ended without agent_done`
+
+The fork ended a turn without calling `agent_done`. It may be waiting on its background tasks: it resumes on its own when they finish, and the note clears. If it was killed or its conversation is gone, resume it with a message, or ask the main agent to drop it.
+
 ## A session split in two
 
 Claude Code can carry a conversation on under a new session id (Remote Control, its background daemon); Rucher detects it and merges the old session into the new one, keeping the name, the agents, the Main line and the journal. Older versions could instead leave two sessions: your agents and journal under one id, new tool calls under another, so tools say `AGENT_NOT_FOUND` or "No open agents". Merge them back:

@@ -196,6 +196,7 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
     .sort(compareWaiting)
     .map(({ view }) => view);
   const agents = entries.map(({ view }) => view);
+  const waitingIds = new Set(waiting.map((view) => view.id));
   return {
     view: {
       id: session.id,
@@ -208,7 +209,8 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
       waiting,
       // Whatever its status, even one registered as running before its launch.
       blocked: agents.filter((view) => view.blocked),
-      running: agents.filter((view) => view.status === 'running' && !view.blocked),
+      // Running also takes any open agent no other section shows, so none drops off the board.
+      running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
       notes,
     },
     shown: all.length > 0 || main !== null || notes.length > 0,

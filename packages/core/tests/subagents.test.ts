@@ -45,21 +45,42 @@ test('ignores agents started outside the pairing window or not running', () => {
   expect(carnet.agents.pairSubagent(SESSION, 'id-x')?.name).toBe('fresh');
 });
 
-test('a stop moves a paired agent still running to review and logs it', () => {
+test('a stop without agent_done leaves the agent running, marked as waiting', () => {
   const { carnet } = setup();
-  carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
-  carnet.agents.update(SESSION, 'lost', { status: 'running', note: 'halfway' });
-  carnet.agents.pairSubagent(SESSION, 'id-l');
-  expect(carnet.agents.stopSubagent(SESSION, 'id-l')).toMatchObject({
-    status: 'review',
+  carnet.agents.start(SESSION, { name: 'waiting', task: 't', kind: 'plan' });
+  carnet.agents.update(SESSION, 'waiting', { status: 'running', note: 'halfway' });
+  carnet.agents.pairSubagent(SESSION, 'id-w');
+  expect(carnet.agents.stopSubagent(SESSION, 'id-w')).toMatchObject({
+    status: 'running',
     note: STOPPED_NOTE,
   });
-  expect(carnet.events.read(SESSION).at(-1)).toMatchObject({
-    type: 'finished',
-    agent: 'lost',
-    note: STOPPED_NOTE,
+  expect(carnet.events.read(SESSION).some((event) => event.type === 'finished')).toBe(false);
+  const view = carnet.status.view({ session: SESSION }).sessions[0];
+  expect(view?.running.map((agent) => agent.name)).toEqual(['waiting']);
+});
+
+test('an agent resuming after its background tasks takes its pairing back, with no duplicate', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'waiting', task: 't', kind: 'plan' });
+  carnet.agents.pairSubagent(SESSION, 'id-w');
+  carnet.agents.stopSubagent(SESSION, 'id-w');
+  expect(carnet.agents.pairSubagent(SESSION, 'id-w', ['waiting'])).toMatchObject({
+    name: 'waiting',
+    status: 'running',
+    note: null,
   });
-  expect(carnet.agents.stopSubagent(SESSION, 'id-l')).toBeUndefined();
+  expect(carnet.agents.list(SESSION).map((agent) => agent.name)).toEqual(['waiting']);
+  carnet.agents.finish(SESSION, 'waiting', { reportPath: '/r.md', hasQuestions: false });
+  expect(carnet.agents.stopSubagent(SESSION, 'id-w')?.status).toBe('review');
+});
+
+test('a guarded tool call of a resumed agent clears its waiting mark', () => {
+  const { carnet } = setup();
+  carnet.agents.start(SESSION, { name: 'waiting', task: 't', kind: 'plan' });
+  carnet.agents.pairSubagent(SESSION, 'id-w');
+  carnet.agents.stopSubagent(SESSION, 'id-w');
+  expect(carnet.agents.confirmSubagent(SESSION, 'id-w', [])?.note).toBeNull();
+  expect(carnet.agents.get(SESSION, 'waiting')?.note).toBeNull();
 });
 
 test('a stop publishes a finished agent once and leaves unknown agents alone', () => {
@@ -153,7 +174,7 @@ test('a stop repairs a crosswise start-order pairing by name before acting', () 
   expect(carnet.agents.get(SESSION, 'memory')?.harnessAgentId).toBe('id-launch');
   expect(carnet.agents.stopSubagent(SESSION, 'id-memory', ['memory'])).toMatchObject({
     name: 'memory',
-    status: 'review',
+    status: 'running',
     note: STOPPED_NOTE,
   });
   expect(carnet.agents.get(SESSION, 'launch')).toMatchObject({
@@ -220,15 +241,15 @@ test('the named fork takes its agent back from a fallback holder, whose stop the
   });
 });
 
-test('a stop without agent_done restarts the waiting age and ends a pin', () => {
+test('a stop without agent_done keeps the status age and the pin', () => {
   const { carnet, clock } = setup();
   carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
   carnet.agents.pairSubagent(SESSION, 'id-l');
   carnet.agents.reorderQueue(SESSION, ['lost']);
   clock.advance(60_000);
   const stopped = carnet.agents.stopSubagent(SESSION, 'id-l');
-  expect(stopped).toMatchObject({ status: 'review', queueOrder: null });
-  expect(stopped?.statusSince).toBe('2026-11-01T10:01:00.000Z');
+  expect(stopped).toMatchObject({ status: 'running', queueOrder: 1 });
+  expect(stopped?.statusSince).toBe('2026-11-01T10:00:00.000Z');
 });
 
 test('a closed agent with a pending outcome is never reopened on read', () => {

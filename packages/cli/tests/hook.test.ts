@@ -10,6 +10,7 @@ import {
   migrations,
   openCarnet,
   rulesVersion,
+  STOPPED_NOTE,
   SUBAGENT_RULES,
 } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
@@ -114,7 +115,7 @@ test('on resume it prints the session state as additional context', () => {
   expect(output.hookSpecificOutput.additionalContext).toContain('Full state: session_resume_info');
 });
 
-test('subagent hooks flag a fork that stopped without agent_done', () => {
+test('subagent hooks keep a fork that stopped without agent_done running', () => {
   const { root, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
@@ -134,7 +135,8 @@ test('subagent hooks flag a fork that stopped without agent_done', () => {
   expect(io.errors).toEqual([]);
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'lost')).toMatchObject({
-    status: 'review',
+    status: 'running',
+    note: STOPPED_NOTE,
     harnessAgentId: 'a1',
   });
   after.close();
@@ -225,11 +227,11 @@ test('a stop names its fork even when the starts arrived in the wrong order', ()
   expect(io.errors).toEqual([]);
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'memory')).toMatchObject({
-    status: 'review',
+    note: STOPPED_NOTE,
     harnessAgentId: 'id-memory',
   });
   expect(after.agents.get(SESSION, 'launch')).toMatchObject({
-    status: 'running',
+    note: null,
     harnessAgentId: 'id-launch',
   });
   after.close();
