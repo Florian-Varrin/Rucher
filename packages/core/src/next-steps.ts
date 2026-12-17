@@ -1,7 +1,15 @@
 import { type Agent, mainTargetRange } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
-import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
-import { nextStepsText, runAfterCloseText, runThen } from '@rucher/render';
+import {
+  applicableThen,
+  deliverablesOf,
+  deliverOf,
+  routeOf,
+  type ThenContext,
+} from '@rucher/carnet';
+import { type Delivery, nextStepsText, runAfterCloseText, runThen } from '@rucher/render';
+import { currentBranch, mainBranch } from './git-branches.ts';
+import { branchPrefix } from './worktree-name.ts';
 import { interfaceById } from './harnesses/registry.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
 import { loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
@@ -49,6 +57,30 @@ function worktreeKinds(carnet: Carnet): string[] {
     .map(([name]) => name);
 }
 
+/** Where the agent's deliver stands; on its own branch, read from git. */
+export function delivery(carnet: Carnet, agent: Agent): Delivery | undefined {
+  const deliver = deliverOf(agent);
+  if (!deliver || !agent.worktree) return undefined;
+  const result: Delivery = {
+    deliver,
+    committed: carnet.events.hasAgentEvent(agent.id, 'committed'),
+    pushed: carnet.events.hasAgentEvent(agent.id, 'pushed'),
+    worktree: agent.worktree,
+  };
+  if (deliver.target !== 'own') return result;
+  const branch = currentBranch(agent.worktree);
+  // The branch the worktree was cut from, recorded at launch, else the main checkout's today.
+  const base = deliver.base ?? mainBranch(agent.worktree);
+  const prefix = branchPrefix(carnet.env, carnet.workspace);
+  let problem: string | undefined;
+  if (!branch) problem = `no branch could be read in ${agent.worktree}`;
+  else if (!branch.startsWith(prefix)) {
+    problem = `its branch ${branch} is outside ${prefix}, where Rucher keeps its branches`;
+  } else if (!base) problem = 'the main checkout is on no branch, so the PR has no base';
+  else if (branch === base) problem = `its branch ${branch} is the main checkout's`;
+  return { ...result, branch, base, problem };
+}
+
 export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
   if (agent.status === 'closed' || agent.status === 'running') return undefined;
   const step = runStepOf(carnet, agent);
@@ -75,6 +107,7 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     worktreeKinds: worktreeKinds(carnet),
+    delivery: delivery(carnet, agent),
   });
 }
 

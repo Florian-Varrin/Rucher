@@ -41,12 +41,13 @@ function profile(options: {
         notify: mode(options.otherModes),
       },
     },
-    apply: { target: options.bot ? 'branch' : 'main' },
+    ...(options.bot ? { deliver: { level: 'pr', target: 'task' } } : {}),
     waves: { launch: options.supervisorGestures === 'auto' ? 'auto' : 'confirm' },
   };
 }
 
-// Every built-in profile fixes the same keys, so choosing one overwrites all of them.
+// Choosing a profile replaces the one below it whole; deliver is bot's alone, the others leave
+// each kind its own default.
 export const BUILT_IN_PROFILES: Record<string, ConfigFile> = {
   off: profile({
     permissionMode: 'off',

@@ -1,4 +1,4 @@
-import { parseThen } from '@rucher/protocol';
+import { type Deliver, parseThen } from '@rucher/protocol';
 import {
   type Agent,
   type Discussion,
@@ -24,6 +24,8 @@ export interface FillValues {
   round?: number | undefined;
   rounds?: number | undefined;
   worktree?: string | undefined;
+  branch?: string | undefined;
+  base?: string | undefined;
 }
 
 export function fill(text: string, values: FillValues): string {
@@ -36,7 +38,9 @@ export function fill(text: string, values: FillValues): string {
     .replaceAll('{{agent}}', values.agent ?? '')
     .replaceAll('{{round}}', String(values.round ?? ''))
     .replaceAll('{{rounds}}', String(values.rounds ?? ''))
-    .replaceAll('{{worktree}}', values.worktree ?? '');
+    .replaceAll('{{worktree}}', values.worktree ?? '')
+    .replaceAll('{{branch}}', values.branch ?? '<its branch>')
+    .replaceAll('{{base}}', values.base ?? '<the base branch>');
 }
 
 // A kind that works in a worktree by default gets one before it starts.
@@ -91,6 +95,8 @@ function optionsBlock(
   input: NextStepsInput,
   applicable: readonly string[],
   step: RunStep | undefined,
+  // An option of the agent's own gesture, recommended ahead of its then steps.
+  own?: { option: string; steps: string },
 ): string[] {
   const { agent } = input;
   const back = step?.backTo;
@@ -101,14 +107,14 @@ function optionsBlock(
   const workflowStep =
     back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
   const recommended =
-    back !== undefined ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
+    back !== undefined || own ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
   const leading = recommended ?? workflowStep;
   const ordered = leading
     ? [leading, ...applicable.filter((text) => text !== leading)]
     : [...applicable];
-  const lead: string[] = [];
+  const lead: string[] = own ? [recommend(own.option)] : [];
   const options: string[] = [];
-  const steps: string[] = [];
+  const steps: string[] = own ? [own.steps] : [];
   if (back && step) {
     const loopStep = step.run.workflow.steps[step.index + 1];
     const rounds = step.loop?.rounds ?? (loopStep ? input.nextLoopRounds : undefined);
@@ -189,6 +195,43 @@ export interface NextStepsInput {
   // The rounds of the loop step after this one.
   nextLoopRounds?: number | undefined;
   worktreeKinds: readonly string[];
+  delivery?: Delivery | undefined;
+}
+
+/** Where a worktree agent's deliver stands, for its apply gesture. */
+export interface Delivery {
+  deliver: Deliver;
+  committed: boolean;
+  pushed: boolean;
+  worktree?: string | undefined;
+  branch?: string | undefined;
+  base?: string | undefined;
+  // Why its branch must not be pushed.
+  problem?: string | undefined;
+}
+
+function shellWord(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+// The parts are shell commands: every value goes in as one quoted word.
+function deliveryPart(name: string, agent: Agent, delivery: Delivery): string {
+  return fill(part('deliver', name) ?? '', {
+    agent: shellWord(agent.name),
+    worktree: shellWord(delivery.worktree),
+    branch: shellWord(delivery.branch),
+    base: shellWord(delivery.base),
+  });
+}
+
+function refusal(delivery: Delivery, what: string): string | undefined {
+  return delivery.problem && `Do not ${what}: ${delivery.problem}. Tell the human.`;
+}
+
+function pullRequestPart(agent: Agent, delivery: Delivery): string {
+  return (
+    refusal(delivery, 'push') ?? deliveryPart(delivery.pushed ? 'pr' : 'push', agent, delivery)
+  );
 }
 
 function triageParts(input: NextStepsInput): string[] {
@@ -198,6 +241,23 @@ function triageParts(input: NextStepsInput): string[] {
   const parts =
     input.toDecide > 0 ? ['triage', 'decide', 'route', 'after'] : ['triage', 'route', 'after'];
   return parts.map((name) => (part('triage', name) ?? '').replace('{{routes}}', routes.join('\n')));
+}
+
+function commitsOnOwnBranch(delivery: Delivery): boolean {
+  return delivery.deliver.target === 'own' && delivery.deliver.level !== 'worktree';
+}
+
+function askText(gesture: string, agent: Agent, delivery: Delivery | undefined): string {
+  if (gesture === 'apply' && delivery && commitsOnOwnBranch(delivery)) {
+    const refused = refusal(delivery, 'commit or push');
+    return refused
+      ? `${refused} Then ask with \`AskUserQuestion\`:`
+      : deliveryPart('commit', agent, delivery);
+  }
+  if (gesture === 'apply' && delivery?.deliver.level === 'worktree') {
+    return deliveryPart('keep', agent, delivery);
+  }
+  return part(gesture, 'ask') ?? '';
 }
 
 // Only what fits the agent's state, so the main never loads every procedure to handle one agent.
@@ -226,6 +286,19 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
   }
   if (input.openQuestions > 0) parts.push(part('question', 'questions') ?? '');
   const gestures = gesturesOf(agent).filter((gesture) => gesture !== 'question');
+  const delivery = gestures.includes('apply') ? input.delivery : undefined;
+  const deliver = delivery?.deliver;
+  if (delivery && deliver?.target === 'own' && delivery.committed) {
+    parts.push(pullRequestPart(agent, delivery));
+    return parts.filter(Boolean).join('\n\n');
+  }
+  const own =
+    delivery && commitsOnOwnBranch(delivery) && !delivery.problem
+      ? {
+          option: part('deliver', 'option') ?? '',
+          steps: deliveryPart('steps', agent, delivery),
+        }
+      : undefined;
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {
     if (gesture === 'triage') {
@@ -235,8 +308,11 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
     } else if (!asked) {
       // One question covers every other gesture: its options hold their then steps.
       asked = true;
-      parts.push(part(gesture, 'ask') ?? '');
-      parts.push(...optionsBlock(input, input.applicable, step));
+      parts.push(askText(gesture, agent, delivery));
+      parts.push(...optionsBlock(input, input.applicable, step, own));
+      if (gesture === 'apply' && deliver?.level === 'commit' && deliver.target === 'main') {
+        parts.push(part('apply', 'now') ?? '');
+      }
     }
   }
   const text = parts.filter(Boolean).join('\n\n');

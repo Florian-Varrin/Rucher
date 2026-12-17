@@ -106,7 +106,7 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export const START_ARGUMENTS =
-  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]';
+  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree] [--deliver <how>]';
 
 const START_MARKER = '<!-- skill:start -->';
 

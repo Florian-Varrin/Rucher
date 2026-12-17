@@ -35,7 +35,7 @@ Update statuses before and after each piece of work, not at the end of the turn,
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
 - A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
-- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. Remove the worktree and its branch once the work is committed; `rucher sessions clean` removes those left behind.
+- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. Remove the worktree and its branch once the work is committed on the main checkout; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 
@@ -55,7 +55,7 @@ An agent can continue under another kind (research into plan or implement, a val
 
 ## Applying or dropping
 
-An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md). Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`.
+An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`.
 
 ## Keeping the main lean
 

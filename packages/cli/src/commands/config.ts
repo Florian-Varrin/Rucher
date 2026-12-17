@@ -11,7 +11,7 @@ import {
   type Source,
   sourceLabel,
 } from '@rucher/config';
-import { RucherError } from '@rucher/protocol';
+import { type Deliver, deliverText, RucherError } from '@rucher/protocol';
 import { rucherPaths, workspacesDirectory } from '@rucher/system';
 import { existsSync, readdirSync } from 'node:fs';
 import { loadWorkspace, resolveWorkspace, type Workspace, workspaceExists } from '@rucher/core';
@@ -46,6 +46,7 @@ function pairText(pair: RunPair): string {
 
 function valueText(key: string, value: unknown): string {
   if (key === 'run.default' || key.startsWith('run.kinds.')) return pairText(value as RunPair);
+  if (key === 'deliver' || key.startsWith('deliver.kinds.')) return deliverText(value as Deliver);
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
@@ -112,7 +113,7 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
     }
     lines.push(
       colors.dim(
-        'Only run acts in the claude-code interface; the other keys are stored for the Rucher server.',
+        'Only run and deliver act in the claude-code interface; the other keys are stored for the Rucher server.',
       ),
     );
     io.stdout(`${lines.join('\n')}\n`);
@@ -149,10 +150,12 @@ function unknownKinds(
   kinds: readonly string[],
 ): string[] {
   return [...(source?.keys() ?? [])]
-    .filter((key) => key.startsWith('run.kinds.'))
-    .map((key) => key.slice('run.kinds.'.length))
-    .filter((kind) => !kinds.includes(kind))
-    .map((kind) => `${origin}: run.${kind} names no known kind (${kinds.join(', ')})`);
+    .map((key) => /^(run|deliver)\.kinds\.(.+)$/.exec(key))
+    .filter((match) => match !== null && !kinds.includes(match[2]!))
+    .map(
+      (match) =>
+        `${origin}: ${match![1] === 'run' ? 'run' : 'deliver.kinds'}.${match![2]} names no known kind (${kinds.join(', ')})`,
+    );
 }
 
 const kindNames = (env: NodeJS.ProcessEnv, workspace?: Workspace) => [

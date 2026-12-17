@@ -22,6 +22,13 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 
 **A conflict you can't resolve:** revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then `SendMessage` the fork the new base: it rebases and finishes again.
 
+<!-- next:now -->
+
+**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with `AskUserQuestion`:
+
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Test first:** `agent_step applied`: it moves to 🧪 test, and Commit comes once tested.
+
 <!-- next:commit -->
 
 **Tested:** the human has tested the applied work. Ask with `AskUserQuestion`:

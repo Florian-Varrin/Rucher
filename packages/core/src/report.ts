@@ -118,3 +118,23 @@ export function planOutline(plan: string): string {
   if (files.length > 0) lines.push(`Files: ${files.join(', ')}`);
   return lines.join('\n');
 }
+
+const PULL_REQUEST_SECTIONS = [
+  ['Done', 'done'],
+  ['To test', 'to test'],
+  ['Risks', 'risks'],
+] as const;
+
+/** A PR's title and body from an implement report: its commit message, then what it did. */
+export function pullRequestText(markdown: string): { title: string | undefined; body: string } {
+  const message = extractSection(markdown, ['commit message']);
+  const title = message
+    ?.split('\n')
+    .map((line) => line.trim().replace(/^`+|`+$/g, ''))
+    .find(Boolean);
+  const body = PULL_REQUEST_SECTIONS.flatMap(([heading, name]) => {
+    const text = extractSection(markdown, [name]);
+    return text ? [`## ${heading}\n\n${text}`] : [];
+  }).join('\n\n');
+  return { title, body };
+}

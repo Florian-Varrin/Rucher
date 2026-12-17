@@ -8,6 +8,8 @@ export const EVENT_TYPES = [
   'applied',
   'tested',
   'committed',
+  'pushed',
+  'pr',
   'dropped',
   'injected',
   'promoted',

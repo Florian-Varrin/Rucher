@@ -85,10 +85,30 @@ test('config check reports invalid files, unsafe autonomy and unknown kinds', ()
   expect(errors).toContain('warning: ');
   expect(errors).toContain('run.reveiw names no known kind');
   expect(errors).toContain(
-    'error: workspace shop: autonomy.gestures.commit: auto needs apply.target: branch',
+    'error: workspace shop: autonomy.gestures.commit: auto needs deliver target task or own',
   );
   writeWorkspace({ waves: { launch: 'soon' } });
   const invalid = makeIo({ env });
   expect(configCheck(invalid, { workspace: 'shop' })).toBe(1);
   expect(invalid.errors.join('')).toContain('waves.launch');
+});
+
+test('config check refuses apply.target and a pr on main, and names deliver per kind', () => {
+  const { env, writeWorkspace, writeGlobal } = setup();
+  writeGlobal({ apply: { target: 'branch' } });
+  const replaced = makeIo({ env });
+  expect(configCheck(replaced)).toBe(1);
+  expect(replaced.errors.join('')).toContain(
+    'apply.target was replaced by deliver: { level, target }',
+  );
+  writeGlobal({ deliver: { kinds: { implment: 'worktree' } } });
+  writeWorkspace({ deliver: 'pr' });
+  const io = makeIo({ env });
+  expect(configCheck(io)).toBe(1);
+  const errors = io.errors.join('');
+  expect(errors).toContain('deliver.kinds.implment names no known kind');
+  expect(errors).toContain('workspace shop: deliver: level pr needs target task or own');
+  const shown = makeIo({ env });
+  configShow(shown, { workspace: 'shop' });
+  expect(shown.output.join('')).toContain('deliver = pr on main');
 });

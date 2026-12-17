@@ -1,9 +1,10 @@
-import { kindDefOf } from '@rucher/protocol';
+import { DEFAULT_DELIVER, deliverText, kindDefOf } from '@rucher/protocol';
 import { sourceLabel, type ResolvedRun } from '@rucher/config';
 import {
   type Agent,
   type AgentStatus,
   type AgentView,
+  deliverOf,
   type Discussion,
   type Finding,
   isOpen,
@@ -63,6 +64,14 @@ function mainContextLine(context: CreateTextInput['mainContext']): string {
   return `\nMain context: ${formatTokens(tokens)}${above ? `, above context.coldAbove (${formatTokens(coldAbove)}): suggest --cold to the human` : ''}`;
 }
 
+function deliverLine(agent: Agent): string {
+  const deliver = deliverOf(agent);
+  const usual =
+    !deliver ||
+    (deliver.level === DEFAULT_DELIVER.level && deliver.target === DEFAULT_DELIVER.target);
+  return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
+}
+
 export function createText(input: CreateTextInput): string {
   const { agent, cold, run, step } = input;
   const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
@@ -71,7 +80,7 @@ export function createText(input: CreateTextInput): string {
     agent.mission || agent.attachments?.length
       ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
       : '';
-  const extra = `${workflowLine}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${workflowLine}${deliverLine(agent)}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`;
   }
@@ -147,6 +156,7 @@ export interface StepTextInput {
   status: AgentStatus;
   sandboxRemoved: boolean;
   commit?: string | undefined;
+  link?: string | undefined;
   untriaged: readonly string[];
 }
 
@@ -165,7 +175,11 @@ export function stepText(result: StepTextInput): string {
       return `⚙️ ${agent.name} applying${warning}`;
     }
     case 'committed':
-      return `✅ ${agent.name} committed ${result.commit}, closed${removed}`;
+      return result.status === 'closed'
+        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}`
+        : `✅ ${agent.name} committed ${result.commit} · ${EMOJI[result.status]} next: push and open its PR`;
+    case 'pr':
+      return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
     case 'dropped':
       return `${agent.name} dropped, closed${removed}`;
     default: {
@@ -279,6 +293,8 @@ export function promoteResultText(result: PromoteTextInput): string {
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  const deliver = deliverLine(agent).trim();
+  if (deliver) lines.push(deliver);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');

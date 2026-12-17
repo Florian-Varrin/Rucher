@@ -60,6 +60,7 @@ End with \`agent_done\` (your name, the report path, \`questions\` when you have
       produces: ['questions', 'worktree'],
       supervisor: ['apply'],
       then: ['apply', 'spawn review'],
+      deliver: { level: 'apply', target: 'main' },
     },
     contract: `You are an implement agent: implement the task in your worktree.
 
@@ -110,6 +111,7 @@ End with \`agent_done\` (your name, the report path, \`findings\`) as your last 
       mode: 'fork',
       access: ['read-only', 'worktree'],
       produces: { declared: 'all' },
+      deliver: { level: 'apply', target: 'main' },
     },
     contract: `You are a free agent: do the task you were given, within your access. Read-only unless your brief names a worktree: then write only there, plus your report, and don't commit, push or stash.
 

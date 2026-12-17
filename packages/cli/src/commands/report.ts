@@ -1,5 +1,5 @@
 import { openInEditor } from '@rucher/system';
-import { type Carnet, locateAgent, reportDocument } from '@rucher/core';
+import { type Carnet, locateAgent, pullRequestText, reportDocument } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, resolveSession } from '../session.ts';
@@ -8,6 +8,8 @@ export interface ReportOptions {
   session?: string | undefined;
   path?: boolean | undefined;
   edit?: boolean | undefined;
+  commitMessage?: boolean | undefined;
+  prBody?: boolean | undefined;
   openEditor?: ((editor: string, file: string) => number) | undefined;
 }
 
@@ -27,6 +29,18 @@ export function reportOnce(carnet: Carnet, io: Io, name: string, options: Report
   const document = reportDocument(carnet, session.id, name);
   if (options.path) {
     io.stdout(`${document.path}\n`);
+    return 0;
+  }
+  if (options.commitMessage || options.prBody) {
+    const pullRequest = pullRequestText(document.text);
+    if (options.commitMessage && !pullRequest.title) {
+      throw new CliError(`${name}'s report has no commit message`, 'write the title yourself');
+    }
+    const parts = [
+      options.commitMessage ? pullRequest.title : undefined,
+      options.prBody ? pullRequest.body : undefined,
+    ].filter((part) => part !== undefined);
+    io.stdout(`${parts.join('\n\n')}\n`);
     return 0;
   }
   if (options.edit) {

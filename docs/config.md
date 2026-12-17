@@ -27,6 +27,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - Harnesses: `claude-code` and `cursor`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "gestures", "budget", "stopAfterEscalations" }`.
 - **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
+- **`deliver`:** how far a worktree agent's code goes, as a level (`worktree`, `apply`, `commit`, `pr`) or `{ "level", "target" }` (`main`, `task`, `own`), with `deliver.kinds.<kind>` per kind; see [deliver](agents.md#how-far-the-code-goes-deliver). Each value is replaced whole: a level alone means target `main`.
 - **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`.
 
 ## Detailed keys
@@ -40,12 +41,13 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `server.idleMinutes`                          | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                   |
 | `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
 | `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |
-| `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                             |
+| `apply.check`                                 | the test command run after an apply                                                                                                                                                 |
 | `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
 
-**Besides `interface` and `server.idleMinutes`, only `run`, `context.coldAbove` and `branches.prefix` act in the claude-code interface:**
+**Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove` and `branches.prefix` act in the claude-code interface:**
 
 - a cold research or review gets its model from `run`;
+- a worktree agent's next steps follow its `deliver`, and target `task` is refused at launch, `bot`'s included;
 - a fork keeps the main's model;
 - `agent_start` suggests `--cold` above `context.coldAbove`;
 - `WORKTREE_REQUIRED` names the agent's branch under `branches.prefix`.
@@ -59,11 +61,11 @@ Levels stack from the most general to the most precise:
 1. Rucher's defaults;
 2. global: its profile, then its keys;
 3. workspace: its profile, then its keys;
-4. launch: `--model`.
+4. launch: `--model`, `--deliver`.
 
 For each key, the last value written wins:
 
-- **A profile chosen at a level** overwrites what lower levels set, for every key the profile fixes. A workspace in `bot` doesn't keep a global `gestures.commit: human`.
+- **A profile chosen at a level** overwrites what lower levels set, for every key the profile fixes, and replaces the profile chosen below it whole: a key only that lower profile set goes back to Rucher's default. A workspace in `bot` doesn't keep a global `gestures.commit: human`, and a workspace in `auto` doesn't keep a global `bot`'s `deliver`.
 - **A level's own keys** correct the profile chosen at the same level: `"autonomy": { "profile": "bot", "gestures": { "commit": "human" } }`.
 - **A level that chooses no profile** keeps the one below it.
 
@@ -74,6 +76,8 @@ For each key, the last value written wins:
 - a `run.<kind>` that names only a model keeps the harness below it.
 
 Rucher's defaults give every kind `claude-code` with the harness's own model.
+
+`deliver` resolves the same way, after the kind's own `deliver`: `deliver.kinds.<kind>`, else that of the nearest kind it extends, else `deliver`, else the kind's.
 
 `rucher config show --sources` prints each key with the level and the source that set it: `default`, `profile <name>` or `key`. It also prints the pair each kind runs on.
 
@@ -93,7 +97,9 @@ The claude-code interface runs the `claude-code` harness only. A cold agent reso
 
 `rucher config check` checks the global file and every workspace with the global one. It refuses:
 
-- `gestures.commit` or `gestures.push` set to `auto` without `apply.target: branch`, since nothing commits or pushes the main branch;
+- `gestures.commit` or `gestures.push` set to `auto` while `deliver` targets `main`, since nothing commits or pushes the main branch;
+- a `deliver` whose level and target don't go together: `pr` on `main`, `apply` on `own`;
+- `apply.target`, replaced by `deliver`;
 - a decider whose provider is neither built in nor declared under `providers`;
 - an unknown or invalid profile, with the [profile checks](profiles.md#checks).
 - an invalid kind or workflow, with the [kind checks](agents.md#kind-definitions) and the [workflow checks](workflows.md#format).

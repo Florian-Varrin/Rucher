@@ -1,5 +1,6 @@
 import {
   type Deliverable,
+  deliverProblem,
   GESTURE_DELIVERABLE,
   type KindAccess,
   type KindDefinition,
@@ -127,6 +128,11 @@ function kindProblemsOf(
       problems.push(`then ${text}: a kind never promotes to itself`);
     }
   }
+  if (fields.deliver) {
+    if (!mayProduce(fields.produces, 'worktree')) problems.push('deliver needs produces worktree');
+    const problem = deliverProblem(fields.deliver);
+    if (problem) problems.push(`deliver: ${problem}`);
+  }
   const root = kindRoot(resolved);
   if (fields.mode === 'cold' && !root) {
     problems.push('mode cold needs a built-in kind in its extends chain, whose cold agent runs it');
@@ -234,6 +240,7 @@ export function kindSnapshot(resolved: Resolved<KindFields>): KindDefinition {
     produces: fields.produces,
     ...(fields.supervisor ? { supervisor: fields.supervisor } : {}),
     ...(fields.then ? { then: fields.then } : {}),
+    ...(fields.deliver ? { deliver: fields.deliver } : {}),
     contract: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
 }

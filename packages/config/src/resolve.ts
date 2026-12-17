@@ -1,4 +1,10 @@
-import { RucherError } from '@rucher/protocol';
+import {
+  DEFAULT_DELIVER,
+  type Deliver,
+  deliverProblem,
+  deliverText,
+  RucherError,
+} from '@rucher/protocol';
 import { builtInProfileSource, RUCHER_DEFAULTS } from './defaults.ts';
 import {
   type Harness,
@@ -54,30 +60,65 @@ function write(resolved: ResolvedConfig, source: Source, level: ConfigLevel, ori
   }
 }
 
+type Written = Pick<ResolvedConfig, 'values' | 'sources'>;
+
+// A profile chosen at a level replaces the one below it whole: a key only the lower profile set
+// goes back to the defaults, so bot's deliver never outlives a switch to auto.
+function dropLowerProfile(resolved: ResolvedConfig, defaults: Written): void {
+  for (const [key, source] of resolved.sources) {
+    if (source.level === 'default' || !source.origin.startsWith('profile ')) continue;
+    if (defaults.values.has(key)) {
+      resolved.values.set(key, defaults.values.get(key));
+      resolved.sources.set(key, defaults.sources.get(key)!);
+    } else {
+      resolved.values.delete(key);
+      resolved.sources.delete(key);
+    }
+  }
+}
+
 function writeLevel(
   resolved: ResolvedConfig,
   source: Source,
   level: ConfigLevel,
   profiles: ProfileLookup,
+  defaults?: Written,
 ): void {
   const profile = source.get('autonomy.profile');
-  if (typeof profile === 'string') write(resolved, profiles(profile), level, `profile ${profile}`);
+  if (typeof profile === 'string') {
+    const chosen = profiles(profile);
+    if (defaults) dropLowerProfile(resolved, defaults);
+    write(resolved, chosen, level, `profile ${profile}`);
+  }
   write(resolved, source, level, level === 'default' ? 'default' : 'key');
 }
 
-/** Nothing commits or pushes the main branch: checked on resolved configs and on profiles. */
-export function branchProblems(values: Map<string, unknown>): string[] {
-  const onBranch = values.get('apply.target') === 'branch';
-  return ['commit', 'push']
-    .filter((gesture) => values.get(`autonomy.gestures.${gesture}`) === 'auto' && !onBranch)
-    .map(
-      (gesture) =>
-        `autonomy.gestures.${gesture}: auto needs apply.target: branch, nothing commits or pushes the main branch`,
-    );
+/**
+ * Every deliver value goes with its target, and nothing commits or pushes the main branch: checked
+ * on resolved configs and on profiles.
+ */
+export function deliverProblems(values: Map<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const [key, value] of values) {
+    if (key !== 'deliver' && !key.startsWith('deliver.kinds.')) continue;
+    const problem = deliverProblem(value as Deliver);
+    if (problem) problems.push(`${key}: ${problem}`);
+  }
+  const target = (values.get('deliver') as Deliver | undefined)?.target ?? DEFAULT_DELIVER.target;
+  if (target === 'main') {
+    for (const gesture of ['commit', 'push']) {
+      if (values.get(`autonomy.gestures.${gesture}`) === 'auto') {
+        problems.push(
+          `autonomy.gestures.${gesture}: auto needs deliver target task or own, nothing commits or pushes the main branch`,
+        );
+      }
+    }
+  }
+  return problems;
 }
 
 function crossChecks(values: Map<string, unknown>): string[] {
-  const problems = branchProblems(values);
+  const problems = deliverProblems(values);
   const decider = values.get('decide.model');
   if (typeof decider === 'string' && decider !== 'none') {
     const provider = decider.slice(0, decider.indexOf('/'));
@@ -96,9 +137,10 @@ export function resolveConfig(levels: ConfigLevels = {}): ResolvedConfig {
   const resolved: ResolvedConfig = { values: new Map(), sources: new Map(), problems: [] };
   const profiles = levels.profiles ?? builtInProfileSource;
   writeLevel(resolved, DEFAULTS, 'default', profiles);
+  const defaults = { values: new Map(resolved.values), sources: new Map(resolved.sources) };
   for (const level of ['global', 'workspace', 'session'] as const) {
     const source = levels[level];
-    if (source) writeLevel(resolved, source, level, profiles);
+    if (source) writeLevel(resolved, source, level, profiles, defaults);
   }
   resolved.problems = crossChecks(resolved.values);
   return resolved;
@@ -176,6 +218,55 @@ export function resolveRun(input: ResolveRunInput): ResolvedRun {
     );
   }
   return { ...pair, source, key };
+}
+
+export interface ResolveDeliverInput {
+  kind: string;
+  /** The kinds it extends, nearest first: their deliver.kinds keys come before deliver. */
+  bases?: readonly string[] | undefined;
+  kindDefault?: Deliver | undefined;
+  launch?: Deliver | undefined;
+  config?: Omit<ConfigLevels, 'session'> | undefined;
+}
+
+export interface ResolvedDeliver {
+  value: Deliver;
+  /** `kind`, `launch`, or the config key and its source. */
+  source: 'kind' | 'launch' | { key: string; source: KeySource };
+}
+
+/** The kind's default, then the config (per kind first), then the launch: the last one set wins. */
+export function resolveDeliver(input: ResolveDeliverInput): ResolvedDeliver {
+  const resolved = input.config ? resolveConfig(input.config) : undefined;
+  const key = resolved
+    ? [input.kind, ...(input.bases ?? [])]
+        .map((name) => `deliver.kinds.${name}`)
+        .concat('deliver')
+        .find((name) => resolved.values.has(name))
+    : undefined;
+  let result: ResolvedDeliver = {
+    value: input.kindDefault ?? DEFAULT_DELIVER,
+    source: 'kind',
+  };
+  if (resolved && key) {
+    result = {
+      value: resolved.values.get(key) as Deliver,
+      source: { key, source: resolved.sources.get(key)! },
+    };
+  }
+  if (input.launch) result = { value: input.launch, source: 'launch' };
+  const problem = deliverProblem(result.value);
+  if (problem) {
+    const from =
+      typeof result.source === 'string'
+        ? result.source
+        : `${sourceLabel(result.source.source)} ${result.source.key}`;
+    throw new RucherError(
+      'DELIVER_INVALID',
+      `deliver ${deliverText(result.value)} (${from}) for ${input.kind}: ${problem}`,
+    );
+  }
+  return result;
 }
 
 export function sourceLabel(source: KeySource | 'parent'): string {

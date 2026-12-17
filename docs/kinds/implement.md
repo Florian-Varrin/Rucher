@@ -6,6 +6,7 @@ access: worktree
 produces: [questions, worktree]
 supervisor: [apply]
 then: [apply, spawn review]
+deliver: { level: apply, target: main }
 ---
 
 # implement

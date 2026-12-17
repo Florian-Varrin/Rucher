@@ -65,3 +65,22 @@ test('an unknown agent is an error', () => {
   const { carnet } = planAgent();
   expect(() => reportOnce(carnet, makeIo(), 'nope', {})).toThrow('No agent "nope"');
 });
+
+test('--commit-message and --pr-body give a PR from an implement report', () => {
+  const made = makeCarnet();
+  const path = join(made.root, 'fix.md');
+  writeFileSync(
+    path,
+    '# fix\n\n## Done\n\n- a.ts\n\n## To test\n\nrun it\n\n## Risks\n\nnone\n\n## Commit message\n\nFix the cache\n',
+  );
+  made.carnet.agents.start(SESSION, { name: 'fix', task: 't', kind: 'implement' });
+  made.carnet.agents.finish(SESSION, 'fix', { reportPath: path, hasQuestions: false });
+  const title = makeIo();
+  reportOnce(made.carnet, title, 'fix', { commitMessage: true });
+  expect(title.output.join('')).toBe('Fix the cache\n');
+  const body = makeIo();
+  reportOnce(made.carnet, body, 'fix', { prBody: true });
+  expect(body.output.join('')).toBe(
+    '## Done\n\n- a.ts\n\n## To test\n\nrun it\n\n## Risks\n\nnone\n',
+  );
+});

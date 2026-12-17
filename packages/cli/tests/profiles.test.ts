@@ -71,7 +71,7 @@ test('profiles check and config check report invalid profiles', () => {
   const io = makeIo({ env });
   expect(profilesCheck(io)).toBe(1);
   expect(io.errors.join('')).toContain(
-    'risky.md: autonomy.gestures.commit: auto needs apply.target: branch',
+    'risky.md: autonomy.gestures.commit: auto needs deliver target task or own',
   );
   const config = makeIo({ env });
   expect(configCheck(config)).toBe(1);

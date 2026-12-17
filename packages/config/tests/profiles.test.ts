@@ -60,7 +60,7 @@ test('the spec example extends bot and keeps only what changes', () => {
   expect(source.get('autonomy.gestures.commit')).toBe('human');
   expect(source.get('autonomy.gestures.triage')).toBe('human');
   expect(source.get('autonomy.gestures.push')).toBe('auto');
-  expect(source.get('apply.target')).toBe('branch');
+  expect(source.get('deliver')).toEqual({ level: 'pr', target: 'task' });
   expect(source.get('autonomy.budget.tokens')).toBe(500_000);
   expect(source.get('run.kinds.review')).toEqual({ harness: 'cursor', model: 'grok-4.7' });
   expect(loadProfiles(env).resolved.get('bot-prudent')!.body).toContain('client repos');
@@ -106,7 +106,9 @@ test('profile checks: known keys, no profile in a profile, no commit on the main
     nested: expect.stringContaining('cannot choose another profile'),
     chooser: expect.stringContaining('cannot choose another profile'),
     twice: 'gestures is set both at the top and under autonomy',
-    risky: expect.stringContaining('autonomy.gestures.commit: auto needs apply.target: branch'),
+    risky: expect.stringContaining(
+      'autonomy.gestures.commit: auto needs deliver target task or own',
+    ),
     'loop-a': 'extends cycle through loop-a',
     'loop-b': 'extends cycle through loop-a',
     orphan: 'extends nobody, which is not defined',

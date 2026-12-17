@@ -874,13 +874,18 @@ export interface AgentWorktree {
   open: boolean;
   worktree: string;
   committed: boolean;
+  // Delivered on its own branch: the branch is the only copy of its commit until a PR holds it.
+  own: boolean;
+  pr: boolean;
 }
 
 export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
   const rows = ctx.db
     .prepare(
       `SELECT session, name, status != 'closed' AS open, worktree,
-         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed,
+         COALESCE(json_extract(kind_def, '$.deliver.target') = 'own', 0) AS own,
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'pr') AS pr
        FROM agents WHERE worktree IS NOT NULL ORDER BY id`,
     )
     .all() as unknown as {
@@ -889,8 +894,16 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
     open: number;
     worktree: string;
     committed: number;
+    own: number;
+    pr: number;
   }[];
-  return rows.map((row) => ({ ...row, open: row.open === 1, committed: row.committed === 1 }));
+  return rows.map((row) => ({
+    ...row,
+    open: row.open === 1,
+    committed: row.committed === 1,
+    own: row.own === 1,
+    pr: row.pr === 1,
+  }));
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

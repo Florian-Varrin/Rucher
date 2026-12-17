@@ -1,4 +1,6 @@
 import {
+  DEFAULT_DELIVER,
+  type Deliver,
   type Deliverable,
   DELIVERABLES,
   GESTURE_DELIVERABLE,
@@ -27,6 +29,26 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 };
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'>;
+type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
+
+/** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
+export function deliverOf(agent: DeliverAgent): Deliver | undefined {
+  if (agent.worktree === null) return undefined;
+  return kindDefOf(agent).deliver ?? DEFAULT_DELIVER;
+}
+
+/** Its worktree is never applied: kept as is, or delivered on its own branch. */
+export function skipsApply(agent: DeliverAgent): boolean {
+  const deliver = deliverOf(agent);
+  return deliver !== undefined && (deliver.level === 'worktree' || deliver.target === 'own');
+}
+
+function deliverWord(agent: DeliverAgent, committed: boolean): string | undefined {
+  const deliver = deliverOf(agent);
+  if (deliver?.level === 'worktree') return 'keep';
+  if (deliver?.target !== 'own') return undefined;
+  return committed && deliver.level === 'pr' ? 'pr' : 'commit';
+}
 
 function isFixed(kindDef: KindDefinition): kindDef is KindDefinition & { produces: Deliverable[] } {
   return Array.isArray(kindDef.produces);
@@ -51,25 +73,39 @@ export function mainGesture(agent: EndAgent): SupervisorGesture | undefined {
   return gesturesOf(agent).find((gesture) => gesture !== 'question');
 }
 
-export function statusAfterAnswers(agent: EndAgent): 'apply' | 'review' {
-  return mainGesture(agent) === 'apply' ? 'apply' : 'review';
+/** A worktree kept as is is read, not applied: the agent waits under review. */
+export function statusAfterAnswers(agent: EndAgent & Pick<Agent, 'worktree'>): 'apply' | 'review' {
+  if (mainGesture(agent) !== 'apply') return 'review';
+  return deliverOf(agent)?.level === 'worktree' ? 'review' : 'apply';
 }
 
-export function statusWhenDone(agent: EndAgent, hasQuestions: boolean): AgentStatus {
+export function statusWhenDone(
+  agent: EndAgent & Pick<Agent, 'worktree'>,
+  hasQuestions: boolean,
+): AgentStatus {
   return hasQuestions ? 'answer' : statusAfterAnswers(agent);
 }
 
-export function actionWord(agent: EndAgent & Pick<Agent, 'status'>): string {
+/** `committed`: a committed event exists, so an agent delivering a PR waits for its push. */
+export function actionWord(
+  agent: EndAgent & Pick<Agent, 'status' | 'worktree'>,
+  committed = false,
+): string {
   const { status } = agent;
   if (status === 'answer') return gesturesOf(agent).includes('question') ? 'validate' : 'answer';
   const gesture = mainGesture(agent);
+  if (gesture === 'apply' && (status === 'apply' || status === 'review')) {
+    const word = deliverWord(agent, committed);
+    if (word) return word;
+  }
   if (status === 'review' && gesture && gesture !== 'apply') return GESTURE_WORDS[gesture];
   return status === 'discussing' ? 'discuss' : status;
 }
 
 /** The word of the gesture the agent ends on, whatever its status. */
-export function gestureWord(agent: EndAgent): string {
+export function gestureWord(agent: EndAgent & Pick<Agent, 'worktree'>): string {
   const gesture = mainGesture(agent) ?? gesturesOf(agent)[0];
+  if (gesture === 'apply') return deliverWord(agent, false) ?? GESTURE_WORDS.apply;
   return gesture ? GESTURE_WORDS[gesture] : 'read';
 }
 
@@ -192,7 +228,12 @@ export function applicableThen(
     if (!step || !context.primitives.includes(step.primitive)) return false;
     switch (step.primitive) {
       case 'apply':
-        return agent.worktree !== null && agent.status !== 'test' && agent.status !== 'closed';
+        return (
+          agent.worktree !== null &&
+          !skipsApply(agent) &&
+          agent.status !== 'test' &&
+          agent.status !== 'closed'
+        );
       case 'resume source':
         return context.canResumeSource;
       case 'waves':

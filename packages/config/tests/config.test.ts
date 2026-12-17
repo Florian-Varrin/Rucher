@@ -3,6 +3,7 @@ import {
   loadGlobalConfig,
   parseConfig,
   resolveConfig,
+  resolveDeliver,
   resolveRun,
   sourceLabel,
 } from '../src/index.ts';
@@ -80,7 +81,7 @@ test('no config resolves to profile off: confirm, everything human, every kind o
   expect(values.get('waves.launch')).toBe('confirm');
   expect(values.get('autonomy.gestures.apply')).toBe('human');
   expect(values.get('decide.decisions.permission.mode')).toBe('off');
-  expect(values.get('apply.target')).toBe('main');
+  expect(values.has('deliver')).toBe(false);
   expect(values.get('decide.model')).toBe('none');
   expect(values.get('context.coldAbove')).toBe(80000);
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
@@ -99,7 +100,7 @@ test('a profile overwrites lower levels for its keys, the same level corrects it
   const bot = resolveConfig({ global, workspace: parse({ autonomy: 'bot' }) });
   expect(bot.values.get('autonomy.gestures.commit')).toBe('auto');
   expect(bot.values.get('autonomy.gestures.read')).toBe('auto');
-  expect(bot.values.get('apply.target')).toBe('branch');
+  expect(bot.values.get('deliver')).toEqual({ level: 'pr', target: 'task' });
   expect(bot.values.get('waves.launch')).toBe('auto');
   expect(bot.sources.get('autonomy.gestures.commit')).toEqual({
     level: 'workspace',
@@ -135,6 +136,78 @@ test('the resolved tree is checked: commit or push auto only on a task branch, d
       global: parse({ decider: 'mine/d1', providers: { mine: { url: 'http://x' } } }),
     }).problems,
   ).toEqual([]);
+});
+
+test('deliver: a level alone or with a target, per kind like run, each value replaced whole', () => {
+  const source = parse({
+    deliver: { level: 'commit', kinds: { implement: { level: 'pr', target: 'own' } } },
+  });
+  expect(source.get('deliver')).toEqual({ level: 'commit', target: 'main' });
+  expect(source.get('deliver.kinds.implement')).toEqual({ level: 'pr', target: 'own' });
+  expect(parse({ deliver: 'worktree' }).get('deliver')).toEqual({
+    level: 'worktree',
+    target: 'main',
+  });
+  const over = resolveConfig({
+    global: parse({ deliver: { level: 'pr', target: 'own' } }),
+    workspace: parse({ deliver: 'worktree' }),
+  });
+  expect(over.values.get('deliver')).toEqual({ level: 'worktree', target: 'main' });
+  expect(() => parse({ deliver: { target: 'own' } })).toThrow(/target needs a level/);
+  expect(() => parse({ apply: { target: 'branch' } })).toThrow(
+    /apply.target was replaced by deliver/,
+  );
+  expect(resolveConfig({ global: parse({ deliver: 'pr' }) }).problems).toEqual([
+    'deliver: level pr needs target task or own: nothing pushes the main branch',
+  ]);
+  expect(
+    resolveConfig({
+      global: parse({ deliver: { kinds: { free: { level: 'apply', target: 'own' } } } }),
+    }).problems[0],
+  ).toContain('deliver.kinds.free: level apply');
+});
+
+test('a profile replaces the lower one whole: bot deliver goes, keys stay', () => {
+  const switched = resolveConfig({
+    global: parse({ autonomy: 'bot', waves: { launch: 'confirm' } }),
+    workspace: parse({ autonomy: 'auto' }),
+  });
+  expect(switched.values.has('deliver')).toBe(false);
+  expect(switched.values.get('autonomy.gestures.commit')).toBe('human');
+  expect(switched.values.get('waves.launch')).toBe('auto');
+  const kept = resolveConfig({
+    global: parse({ autonomy: 'bot', deliver: { level: 'commit', target: 'own' } }),
+    workspace: parse({ autonomy: 'off' }),
+  });
+  expect(kept.values.get('deliver')).toEqual({ level: 'commit', target: 'own' });
+  expect(kept.problems).toEqual([]);
+});
+
+test('deliver resolves kind default, then config per kind or nearest base, then launch', () => {
+  const config = {
+    global: parse({ deliver: { level: 'commit', kinds: { implement: 'worktree' } } }),
+  };
+  const kindDefault = { level: 'apply', target: 'main' } as const;
+  expect(resolveDeliver({ kind: 'implement', kindDefault }).value).toEqual(kindDefault);
+  expect(resolveDeliver({ kind: 'implement', kindDefault, config })).toEqual({
+    value: { level: 'worktree', target: 'main' },
+    source: { key: 'deliver.kinds.implement', source: { level: 'global', origin: 'key' } },
+  });
+  expect(
+    resolveDeliver({ kind: 'secure-implement', bases: ['implement'], kindDefault, config }).value,
+  ).toEqual({ level: 'worktree', target: 'main' });
+  expect(resolveDeliver({ kind: 'free', kindDefault, config }).value).toEqual({
+    level: 'commit',
+    target: 'main',
+  });
+  const launch = { level: 'pr', target: 'own' } as const;
+  expect(resolveDeliver({ kind: 'implement', kindDefault, config, launch })).toEqual({
+    value: launch,
+    source: 'launch',
+  });
+  expect(
+    codeOf(() => resolveDeliver({ kind: 'implement', launch: { level: 'pr', target: 'main' } })),
+  ).toBe('DELIVER_INVALID');
 });
 
 test('run pairs: per kind beats default at any level, a model alone keeps the harness below', () => {

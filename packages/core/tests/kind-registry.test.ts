@@ -118,6 +118,25 @@ test('single-kind constraints are problems', () => {
   );
 });
 
+test('deliver needs a worktree deliverable and a target that takes its level', () => {
+  const { write, load } = setup();
+  write('user', 'reader', kind(`${FULL}\ndeliver: commit`));
+  write('user', 'pusher', kind('extends: implement\nabbr: pu\ndeliver: pr'));
+  write(
+    'user',
+    'shipper',
+    kind('extends: implement\nabbr: sh\ndeliver: { level: pr, target: own }'),
+  );
+  const kinds = load();
+  const problems = problemsOf(kinds);
+  expect(problems.reader).toBe('deliver needs produces worktree');
+  expect(problems.pusher).toBe(
+    'deliver: level pr needs target task or own: nothing pushes the main branch',
+  );
+  expect(requireKind(kinds, 'shipper').deliver).toEqual({ level: 'pr', target: 'own' });
+  expect(requireKind(kinds, 'implement').deliver).toEqual({ level: 'apply', target: 'main' });
+});
+
 test('a kind never extends one with an open deliverable', () => {
   const { write, load } = setup();
   write(

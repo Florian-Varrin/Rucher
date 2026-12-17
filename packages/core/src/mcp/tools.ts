@@ -1,4 +1,4 @@
-import type { Mode } from '@rucher/protocol';
+import type { Deliver, DeliverLevel, DeliverTarget, Mode } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
@@ -77,6 +77,18 @@ const session = z
 
 const agentName = z.string().min(1).describe('Short agent name, no paths');
 
+// Only when the human names how far the code goes, else the kind and the config decide. A level
+// alone lands on main; own keeps the agent's branch.
+const DELIVER_CHOICES = ['worktree', 'apply', 'commit', 'commit own', 'pr own'] as const;
+
+const deliver = z.enum(DELIVER_CHOICES).optional();
+
+function deliverInput(choice: (typeof DELIVER_CHOICES)[number] | undefined): Deliver | undefined {
+  if (!choice) return undefined;
+  const [level, target = 'main'] = choice.split(' ') as [DeliverLevel, DeliverTarget?];
+  return { level, target };
+}
+
 const agentStart = defineTool({
   name: 'agent_start',
   access: 'write',
@@ -91,9 +103,7 @@ const agentStart = defineTool({
       .string()
       .min(1)
       .optional()
-      .describe(
-        'A kind (research, plan, implement, review, free…) or a workflow (feature, bugfix…)',
-      ),
+      .describe('A kind (research, plan, implement, review, free…) or a workflow'),
     from: z.string().min(1).optional().describe('--from: workflow step to start at'),
     workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
     target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
@@ -122,6 +132,7 @@ const agentStart = defineTool({
       .describe(
         'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}, notes {ids|query}; after triage, findings {review, n: [..]} spawned for this name',
       ),
+    deliver,
   }),
   run: (carnet, sessionId, args) => ({
     text: createAgentText(
@@ -143,6 +154,7 @@ const agentStart = defineTool({
         harness: args.harness,
         mission: args.mission,
         attachments: args.attachments,
+        deliver: deliverInput(args.deliver),
       }),
     ),
   }),
@@ -153,7 +165,7 @@ const agentUpdate = defineTool({
   access: 'write',
   caller: 'any',
   description:
-    "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on when an agent waits on another.",
+    "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on.",
   schema: z.object({
     name: agentName,
     status: z.enum(OPEN_AGENT_STATUSES).describe('Next action; running while the fork works'),
@@ -163,7 +175,7 @@ const agentUpdate = defineTool({
       .string()
       .nullable()
       .optional()
-      .describe('Open agent it waits on, out of Waiting on you until that one closes; null clears'),
+      .describe('Open agent it waits on until that one closes; null clears'),
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.update(sessionId, args.name, {
@@ -216,7 +228,7 @@ const agentDone = defineTool({
   access: 'write',
   caller: 'agent',
   description:
-    'Forks: your last tool action, then a one-line reply without results. Copies the report and adds the questions or findings to it.',
+    'Forks: your last tool action, then a one-line reply without results. Copies the report, adds questions or findings to it.',
   schema: z.object({
     name: agentName,
     report_path: z.string().min(1).describe('Absolute path of the markdown report'),
@@ -363,6 +375,7 @@ const agentPromote = defineTool({
     fork: z.boolean().optional().describe('--fork'),
     mission: z.string().optional().describe('Required when it continues cold'),
     target: z.string().optional(),
+    deliver,
   }),
   run: (carnet, sessionId, args) => ({
     text: promoteResultText(
@@ -374,6 +387,7 @@ const agentPromote = defineTool({
         fork: args.fork,
         mission: args.mission,
         target: args.target,
+        deliver: deliverInput(args.deliver),
       }),
     ),
   }),
@@ -384,7 +398,7 @@ const reviewFindings = defineTool({
   access: 'read',
   caller: 'main',
   description:
-    "Main only. A review's open findings with recommended routes (the reviewer's when given): to decide (deferred ones last), then to route; the last line names the next pass.",
+    "Main only. A review's open findings with routes (the reviewer's when given): to decide (deferred last), then to route; the last line names the next pass.",
   schema: z.object({
     name: agentName,
     all: z.boolean().optional().describe('Also the findings already decided'),
@@ -400,7 +414,7 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (planned agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open. An override that leaves a finding open reopens a closed review.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
   schema: z.object({
     name: agentName,
     decisions: z
@@ -443,7 +457,7 @@ const refList = defineTool({
   access: 'read',
   caller: 'any',
   description:
-    'Reference documents of the session, or also of one agent: title, path, size. Read them by path.',
+    'Reference documents of the session or one agent: title, path, size; read them by path.',
   schema: z.object({
     name: agentName.optional().describe('An agent: also its own documents'),
   }),
@@ -496,13 +510,14 @@ const agentStep = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    "Main only. One call per step of a fork's work. answered → apply or review, applying (implement), applied → test, tested, committed (commit required) → closed, dropped (note = reason) → closed.",
+    "Main only. One call per step of a fork's work: answered → apply or review, applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
-    commit: z.string().optional().describe('Commit sha, for committed'),
+    commit: z.string().optional().describe('Commit sha'),
+    link: z.string().optional(),
     note: z.string().optional().describe('Journal note; the reason for dropped'),
-    next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Override the next status, e.g. running'),
+    next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Next status override, e.g. running'),
   }),
   run: (carnet, sessionId, args) => ({ text: stepAgent(carnet, sessionId, args) }),
 });

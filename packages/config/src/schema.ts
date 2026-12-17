@@ -1,4 +1,8 @@
 import {
+  DELIVER_LEVELS,
+  DELIVER_TARGETS,
+  type Deliver,
+  DeliverSchema,
   GESTURES,
   HARNESS_IDS,
   type HarnessId,
@@ -132,6 +136,21 @@ const branchPrefix = z.string().refine(
   { error: 'a ref path ending with /, like rucher/' },
 );
 
+// A level alone stands for { level } on main; kinds holds per-kind values, like run.kinds.
+const deliverSchema = z.union([
+  z.enum(DELIVER_LEVELS),
+  z
+    .strictObject({
+      level: z.enum(DELIVER_LEVELS).optional(),
+      target: z.enum(DELIVER_TARGETS).optional(),
+      kinds: z.record(z.string(), DeliverSchema).optional(),
+    })
+    .refine((value) => value.target === undefined || value.level !== undefined, {
+      message: 'target needs a level',
+      path: ['target'],
+    }),
+]);
+
 export const configSchema = z.strictObject({
   run: z
     .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
@@ -155,9 +174,8 @@ export const configSchema = z.strictObject({
   context: z.strictObject({ coldAbove: count.optional() }).optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
-  apply: z
-    .strictObject({ target: z.enum(['main', 'branch']).optional(), check: z.string().optional() })
-    .optional(),
+  deliver: deliverSchema.optional(),
+  apply: z.strictObject({ check: z.string().optional() }).optional(),
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
   // 0 keeps the server up.
   server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),
@@ -175,9 +193,19 @@ export type ConfigFile = Omit<z.input<typeof configSchema>, 'run'> & {
 /** One validated source, flattened to canonical dotted keys. */
 export type Source = Map<string, unknown>;
 
+const REPLACED_KEYS: Record<string, string> = {
+  'apply.target': 'apply.target was replaced by deliver: { level, target }',
+  'apply.commit': 'apply.commit was replaced by deliver: { level: commit }',
+};
+
 function issueText(issue: z.core.$ZodIssue): string {
   if (issue.code === 'unrecognized_keys') {
-    return issue.keys.map((key) => `unknown key ${[...issue.path, key].join('.')}`).join(', ');
+    return issue.keys
+      .map((key) => {
+        const path = [...issue.path, key].join('.');
+        return REPLACED_KEYS[path] ?? `unknown key ${path}`;
+      })
+      .join(', ');
   }
   const path = issue.path.join('.');
   return path ? `${path}: ${issue.message}` : issue.message;
@@ -202,7 +230,8 @@ export function isLeaf(path: readonly string[]): boolean {
     key === 'run.default' ||
     (path.length === 3 && key.startsWith('run.kinds.')) ||
     (path.length === 2 && path[0] === 'run' && path[1] !== 'default' && path[1] !== 'kinds') ||
-    key === 'autonomy.gestures.permission'
+    key === 'autonomy.gestures.permission' ||
+    (path.length === 3 && key.startsWith('deliver.kinds.'))
   );
 }
 
@@ -215,9 +244,26 @@ function walk(value: unknown, path: string[], into: Source): void {
   for (const [key, child] of Object.entries(value)) walk(child, [...path, key], into);
 }
 
+function flattenDeliver(deliver: z.output<typeof deliverSchema>, into: Source): void {
+  if (typeof deliver === 'string') {
+    into.set('deliver', { level: deliver, target: 'main' } satisfies Deliver);
+    return;
+  }
+  if (deliver.level) {
+    into.set('deliver', {
+      level: deliver.level,
+      target: deliver.target ?? 'main',
+    } satisfies Deliver);
+  }
+  for (const [kind, value] of Object.entries(deliver.kinds ?? {})) {
+    into.set(`deliver.kinds.${kind}`, value);
+  }
+}
+
 function flatten(file: z.output<typeof configSchema>): Source {
-  const { run, autonomy, decider, decide, ...rest } = file;
+  const { run, autonomy, decider, decide, deliver, ...rest } = file;
   const source: Source = new Map();
+  if (deliver !== undefined) flattenDeliver(deliver, source);
   if (run) {
     const { default: fallbackPair, kinds, ...shorthand } = run;
     walk(fallbackPair, ['run', 'default'], source);

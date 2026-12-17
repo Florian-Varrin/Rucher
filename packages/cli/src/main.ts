@@ -289,6 +289,16 @@ const reportCommand = defineCommand({
     ...sessionArgument,
     edit: { type: 'boolean', default: false, description: 'Open the report in $EDITOR' },
     path: { type: 'boolean', default: false, description: 'Print the report path alone' },
+    'commit-message': {
+      type: 'boolean',
+      default: false,
+      description: "The report's commit message, also a PR's title",
+    },
+    'pr-body': {
+      type: 'boolean',
+      default: false,
+      description: 'A PR body: its Done, To test and Risks sections',
+    },
     ...workspaceArgument,
     ...colorArgument,
   },
@@ -301,6 +311,8 @@ const reportCommand = defineCommand({
         session: args.session,
         edit: args.edit,
         path: args.path,
+        commitMessage: args['commit-message'],
+        prBody: args['pr-body'],
       });
     });
     if (code !== 0) process.exit(code);

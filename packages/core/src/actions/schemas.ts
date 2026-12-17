@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { DeliverInputSchema, RucherError } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
@@ -24,6 +24,7 @@ export const ACTION_SCHEMAS = {
     harness: z.enum(HARNESSES).optional(),
     mission: z.string().optional(),
     attachments: z.array(attachmentInput).optional(),
+    deliver: DeliverInputSchema.optional(),
   }),
   'agent.promote': z.object({
     kind: z.string().optional(),
@@ -33,6 +34,7 @@ export const ACTION_SCHEMAS = {
     fork: z.boolean().optional(),
     mission: z.string().optional(),
     target: z.string().optional(),
+    deliver: DeliverInputSchema.optional(),
   }),
   'agent.inject': z.object({ full: z.boolean().optional(), section: z.string().optional() }),
   'agent.done': z.object({
@@ -67,6 +69,7 @@ export const ACTION_SCHEMAS = {
     name: z.string().min(1),
     step: z.enum(AGENT_STEPS),
     commit: z.string().optional(),
+    link: z.string().optional(),
     note: z.string().optional(),
     next: z.enum(OPEN_AGENT_STATUSES).optional(),
   }),

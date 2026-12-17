@@ -7,7 +7,7 @@ import {
 } from './layers.ts';
 import { loadGlobalConfig } from './load.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
-import { branchProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
+import { deliverProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
 import { parseConfig, type Source } from './schema.ts';
 
 export const PROFILES_DIRECTORY = 'profiles';
@@ -66,7 +66,7 @@ export function loadProfiles(
     directories: profileDirectories(userFolder, workspace),
     parse: (meta) => profileValues(meta),
     merge: mergeSources,
-    check: branchProblems,
+    check: deliverProblems,
   });
 }
 

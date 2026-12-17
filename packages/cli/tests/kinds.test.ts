@@ -72,8 +72,9 @@ test('Carnet holds every next step and contract, generated from docs/actions and
     actions.map((action) => [action.name, Object.keys(action.parts)]),
   );
   expect(parts).toEqual({
-    apply: ['ask', 'option', 'steps', 'commit'],
+    apply: ['ask', 'option', 'steps', 'now', 'commit'],
     close: ['option'],
+    deliver: ['keep', 'option', 'commit', 'steps', 'push', 'pr'],
     discuss: ['discuss'],
     inject: ['option', 'steps', 'route'],
     later: ['option'],

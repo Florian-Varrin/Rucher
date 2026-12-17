@@ -5,6 +5,7 @@ mode: fork
 access: [read-only, worktree]
 produces:
   declared: all
+deliver: { level: apply, target: main }
 ---
 
 # free

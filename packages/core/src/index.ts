@@ -32,6 +32,7 @@ export {
 export { type GitTreeHolder, type TreeMove } from './workspace/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
 export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
   addWorkspaceRepo,

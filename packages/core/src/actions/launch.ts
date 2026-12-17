@@ -1,4 +1,10 @@
-import { RucherError } from '@rucher/protocol';
+import {
+  type Deliver,
+  type DeliverInput,
+  DeliverSchema,
+  deliverText,
+  RucherError,
+} from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { AttachmentInput } from '@rucher/carnet';
@@ -6,7 +12,7 @@ import { type Agent, agentMode, KIND_REQUIRED, type PromoteAgentInput } from '@r
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { loadGlobalConfig, usableWorkspaceConfig } from '@rucher/config';
 import { loadProfiles, profileLookup } from '@rucher/config';
-import { type ResolvedRun, resolveRun } from '@rucher/config';
+import { type ConfigLevels, resolveDeliver, type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory, rucherPaths } from '@rucher/system';
@@ -15,6 +21,7 @@ import { type WorkflowRun } from '@rucher/carnet';
 import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
 import { worktreeCommandFor, worktreeRequired } from '../worktree-name.ts';
 import { requireOpenAgent } from './agents.ts';
+import { mainBranch } from '../git-branches.ts';
 
 export interface CreateAgentInput {
   name: string;
@@ -34,6 +41,7 @@ export interface CreateAgentInput {
   harness?: Harness | undefined;
   mission?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;
+  deliver?: DeliverInput | undefined;
 }
 
 export interface CreateResult {
@@ -45,19 +53,79 @@ export interface CreateResult {
   reportPath?: string | undefined;
 }
 
+function configLevels(carnet: Carnet): Omit<ConfigLevels, 'session'> {
+  const paths = rucherPaths(carnet.env);
+  return {
+    global: loadGlobalConfig(paths.config),
+    workspace: usableWorkspaceConfig(carnet.workspace),
+    profiles: profileLookup(loadProfiles(paths.config, carnet.workspace)),
+  };
+}
+
+/** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
+function withDeliver(
+  carnet: Carnet,
+  name: string,
+  kindDef: KindDefinition,
+  worktree: string | undefined,
+  launch: DeliverInput | undefined,
+): KindDefinition {
+  const { deliver: kindDefault, ...rest } = kindDef;
+  if (!worktree) {
+    if (launch) {
+      throw new RucherError(
+        'DELIVER_UNAVAILABLE',
+        `${name} works without a worktree: deliver only says how far a worktree goes`,
+      );
+    }
+    return rest;
+  }
+  const resolve = (config?: Omit<ConfigLevels, 'session'>) =>
+    resolveDeliver({
+      kind: kindDef.name,
+      bases: kindBases(carnet.kinds(), kindDef.name),
+      kindDefault,
+      launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
+      config,
+    }).value;
+  let value: Deliver;
+  try {
+    value = resolve(configLevels(carnet));
+  } catch (error) {
+    // A broken config file never stops a fork from starting: the kind's deliver holds.
+    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
+    value = resolve();
+  }
+  if (value.target === 'task') {
+    throw new RucherError(
+      'DELIVER_UNAVAILABLE',
+      `deliver ${deliverText(value)} for ${name}: target task needs the Rucher server's integration worktree; pass deliver with target main or own`,
+    );
+  }
+  const base = value.target === 'own' ? mainBranch(worktree) : undefined;
+  return { ...rest, deliver: base ? { ...value, base } : value };
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
   const workspace = carnet.workspace;
   const runStart = planRunStart(carnet, session, input);
   const step = runStart?.workflow.steps[runStart.index];
   const kind = step?.kind ?? input.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
-  const kindDef = carnet.kindDefinition(kind);
-  if (input.worktree === undefined && kindDef.access[0] === 'worktree') {
+  const definition = carnet.kindDefinition(kind);
+  if (input.worktree === undefined && definition.access[0] === 'worktree') {
     throw new RucherError(
       'WORKTREE_REQUIRED',
       worktreeRequired(kind, worktreeCommandFor(carnet, session, input.name, input.baseCommit)),
     );
   }
+  const kindDef = withDeliver(
+    carnet,
+    input.name,
+    definition,
+    input.worktree || undefined,
+    input.deliver,
+  );
   const target =
     input.target ??
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
@@ -69,13 +137,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     context: cold ? 'cold' : 'fork',
     override: given ? { harness: input.harness, model: input.model } : step?.run,
     interface: 'claude-code',
-    config: cold
-      ? {
-          global: loadGlobalConfig(rucherPaths(carnet.env).config),
-          workspace: usableWorkspaceConfig(workspace),
-          profiles: profileLookup(loadProfiles(rucherPaths(carnet.env).config, workspace)),
-        }
-      : undefined,
+    config: cold ? configLevels(carnet) : undefined,
   });
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
@@ -118,6 +180,7 @@ export type PromoteInput = Omit<
 > & {
   // False: a worktree kind the human allows to run without one.
   worktree?: string | false | undefined;
+  deliver?: DeliverInput | undefined;
 };
 
 export interface PromoteResult {
@@ -156,7 +219,18 @@ export function promote(
   input: PromoteInput,
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
-  const kindDef = input.kind ? carnet.kindDefinition(input.kind) : undefined;
+  const definition = input.kind ? carnet.kindDefinition(input.kind) : undefined;
+  // A promotion keeps the worktree it had: false only spares asking for a new one.
+  const worktree = input.worktree || current.worktree || undefined;
+  const kindDef =
+    definition &&
+    withDeliver(
+      carnet,
+      name,
+      definition,
+      definition.access.includes('worktree') ? worktree : undefined,
+      input.deliver,
+    );
   const cold = promotionIsCold(current, input, kindDef);
   if (cold && !input.mission?.trim() && !current.mission) {
     throw new RucherError(

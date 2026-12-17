@@ -1,6 +1,7 @@
 import { kindDefOf } from '@rucher/protocol';
 import { type Agent, listAgents } from '../agents.ts';
-import { actionWord, gestureWord } from '../end-steps.ts';
+import { actionWord, deliverOf, gestureWord } from '../end-steps.ts';
+import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
@@ -89,6 +90,9 @@ const ACTION_RANK: Record<string, number> = {
   validate: 2,
   triage: 3,
   apply: 4,
+  commit: 4,
+  pr: 4,
+  keep: 4,
   inject: 5,
 };
 const REST_RANK = Object.keys(ACTION_RANK).length;
@@ -113,7 +117,8 @@ function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
 }
 
 function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
-  const action = actionWord(agent);
+  const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
+  const action = actionWord(agent, committed);
   return {
     id: agent.id,
     name: agent.name,

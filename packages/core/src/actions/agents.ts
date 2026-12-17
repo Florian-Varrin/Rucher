@@ -1,11 +1,18 @@
-import { RucherError } from '@rucher/protocol';
+import { deliverText, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
 import type { Deliverable, RecommendedThen } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
-import { applicableThen, checkProduced, routesOf, statusAfterAnswers } from '@rucher/carnet';
+import {
+  applicableThen,
+  checkProduced,
+  deliverOf,
+  routesOf,
+  skipsApply,
+  statusAfterAnswers,
+} from '@rucher/carnet';
 import { type FindingInput } from '@rucher/carnet';
 import { renderFindings } from '@rucher/render';
 import { thenContext } from '../next-steps.ts';
@@ -201,6 +208,8 @@ export const AGENT_STEPS = [
   'applied',
   'tested',
   'committed',
+  'pushed',
+  'pr',
   'dropped',
 ] as const;
 export type AgentStep = (typeof AGENT_STEPS)[number];
@@ -209,6 +218,7 @@ export interface StepAgentInput {
   name: string;
   step: AgentStep;
   commit?: string | undefined;
+  link?: string | undefined;
   note?: string | undefined;
   next?: OpenAgentStatus | undefined;
 }
@@ -219,6 +229,7 @@ export interface StepResult {
   status: AgentStatus;
   sandboxRemoved: boolean;
   commit?: string | undefined;
+  link?: string | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
 }
@@ -232,8 +243,27 @@ function clearTableOf(carnet: Carnet, session: string, name: string): void {
   if (tableIsAbout(carnet.table.get(session), name)) carnet.table.clear(session);
 }
 
+const PULL_REQUEST_BEFORE = { pushed: 'committed', pr: 'pushed' } as const;
+
+function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr'): void {
+  const deliver = deliverOf(agent);
+  if (deliver?.level !== 'pr' || deliver.target !== 'own') {
+    throw new RucherError(
+      'DELIVER_INVALID',
+      `${agent.name} delivers ${deliver ? deliverText(deliver) : 'no worktree'}: ${step} is a step of a pr on its own branch`,
+    );
+  }
+  const before = PULL_REQUEST_BEFORE[step];
+  if (!carnet.events.hasAgentEvent(agent.id, before)) {
+    throw new RucherError(
+      'DELIVER_INVALID',
+      `${agent.name} is not ${before} yet: ${step} comes after`,
+    );
+  }
+}
+
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
-  const { name, commit, note } = input;
+  const { name, commit, link, note } = input;
   const agent = requireOpenAgent(carnet, session, name);
   const result = (current: Agent | ClosedAgent, extra: Partial<StepResult> = {}): StepResult => ({
     agent: current,
@@ -251,6 +281,13 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
           `${name} is ${agent.kind}: only an agent working in a worktree is applied`,
         );
       }
+      if (skipsApply(agent)) {
+        const deliver = deliverOf(agent)!;
+        throw new RucherError(
+          'DELIVER_INVALID',
+          `${name} delivers ${deliverText(deliver)}: its worktree is never applied in the main repo`,
+        );
+      }
       carnet.table.set(session, { text: `${name} applying` });
       const updated = carnet.agents.update(session, name, {
         status: agent.status,
@@ -266,9 +303,38 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     case 'committed': {
       if (!commit) throw new RucherError('COMMIT_REQUIRED', 'The committed step needs the commit');
       carnet.events.log(session, { type: 'committed', agent: name, commit, note });
+      const deliver = deliverOf(agent);
+      if (deliver?.level === 'pr' && deliver.target === 'own') {
+        const updated = carnet.agents.update(session, name, {
+          status: 'apply',
+          note: `committed ${commit}`,
+          blockedOn: null,
+        });
+        clearTableOf(carnet, session, name);
+        return result(updated, { commit });
+      }
       const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
       return result(closed, { commit });
+    }
+    case 'pushed': {
+      requirePullRequest(carnet, agent, 'pushed');
+      carnet.events.log(session, { type: 'pushed', agent: name, note });
+      const updated = carnet.agents.update(session, name, {
+        status: 'apply',
+        note: note ?? 'pushed',
+        blockedOn: null,
+      });
+      clearTableOf(carnet, session, name);
+      return result(updated);
+    }
+    case 'pr': {
+      requirePullRequest(carnet, agent, 'pr');
+      if (!link) throw new RucherError('LINK_REQUIRED', 'The pr step needs the PR link');
+      carnet.events.log(session, { type: 'pr', agent: name, link, note });
+      const closed = carnet.agents.drop(session, name, `pr ${link}`);
+      clearTableOf(carnet, session, name);
+      return result(closed, { link });
     }
     case 'dropped': {
       const closed = carnet.agents.drop(session, name, note);

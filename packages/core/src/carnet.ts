@@ -44,7 +44,13 @@ import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
 import { MEMORY_DB, openDatabase } from '@rucher/carnet';
 import { databasePath, rucherPaths } from '@rucher/system';
-import { logEvent, type LogEventInput, readEvents } from '@rucher/carnet';
+import {
+  type EventType,
+  hasAgentEvent,
+  logEvent,
+  type LogEventInput,
+  readEvents,
+} from '@rucher/carnet';
 import {
   type DecisionInput,
   decideFindings,
@@ -592,6 +598,7 @@ export class Carnet {
       this.write(() => logEvent(this.ctx, session, input)),
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
+    hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
   };
 
   readonly notes = {
