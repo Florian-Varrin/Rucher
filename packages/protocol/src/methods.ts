@@ -1,6 +1,27 @@
 import * as z from 'zod/v4';
 import { ClientInfoSchema } from './actor.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
+import {
+  ChatHistoryParamsSchema,
+  ChatHistoryResultSchema,
+  ChatInterruptParamsSchema,
+  ChatInterruptResultSchema,
+  ChatSendParamsSchema,
+  ChatSendResultSchema,
+  ConfigShowParamsSchema,
+  PermissionResolveParamsSchema,
+  PermissionResolveResultSchema,
+  SessionCreateParamsSchema,
+  SessionListParamsSchema,
+  SessionListResultSchema,
+  SessionRefParamsSchema,
+  StateSnapshotParamsSchema,
+  StateSnapshotResultSchema,
+  StateSubscribeParamsSchema,
+  StateSubscribeResultSchema,
+  WorkspaceListResultSchema,
+} from './server.ts';
+import { ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -27,28 +48,25 @@ export const ServerStatusResultSchema = z.object({
   socketPath: z.string().min(1),
   clients: count,
   runners: count,
+  // The sessions the server holds.
+  sessions: z.array(z.string()),
+  logPath: z.string().min(1),
+  // Never the tokens: each agent gets its own.
+  mcp: z.object({ url: z.string().min(1) }).nullable(),
 });
 
 export const ServerStopParamsSchema = z.object({
   force: z.boolean().optional(),
 });
 
-// Without `force`, the server keeps running while runners are open.
+// Without `force`, the server keeps running while it holds sessions.
 export const ServerStopResultSchema = z.object({
   stopping: z.boolean(),
   runners: count,
 });
 
-export const ServerReleaseParamsSchema = z.object({
-  session: z.string().min(1),
-});
-
-export const ServerReleaseResultSchema = z.object({
-  session: z.string().min(1),
-  released: z.boolean(),
-});
-
 const empty = z.object({});
+const sessionResult = z.object({ session: SessionSummarySchema });
 
 const A2 = 'core-api (A2)';
 const V16 = 'v16';
@@ -57,16 +75,15 @@ export const METHODS = {
   initialize: finalMethod(InitializeParamsSchema, InitializeResultSchema),
   'server.status': finalMethod(empty, ServerStatusResultSchema),
   'server.stop': finalMethod(ServerStopParamsSchema, ServerStopResultSchema),
-  'server.release': finalMethod(ServerReleaseParamsSchema, ServerReleaseResultSchema),
 
-  'state.snapshot': draft('changes-feed (A3)'),
-  'state.subscribe': draft('changes-feed (A3)'),
+  'state.snapshot': finalMethod(StateSnapshotParamsSchema, StateSnapshotResultSchema),
+  'state.subscribe': finalMethod(StateSubscribeParamsSchema, StateSubscribeResultSchema),
 
-  'workspace.list': draft(A2),
-  'session.list': draft(A2),
-  'session.create': draft(`${A2}, ${V16}`, ['profile', 'shadow', 'origin']),
-  'session.resume': draft(A2),
-  'session.close': draft(A2),
+  'workspace.list': finalMethod(empty, WorkspaceListResultSchema),
+  'session.list': finalMethod(SessionListParamsSchema, SessionListResultSchema),
+  'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
+  'session.resume': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
 
   'launch.suggest': draft('config (P2), kinds-registry (A4)'),
   'agent.create': draft(`${A2}, kinds-registry (A4), config (P2), brief-refs`, [
@@ -79,15 +96,16 @@ export const METHODS = {
     'refs',
   ]),
   'agent.list': draft(A2),
-  'agent.send': draft(A2),
-  'agent.interrupt': draft('server step 2'),
   'agent.report': draft(A2),
   'agent.next': draft(A2),
   'agent.later': draft(A2),
   'agent.modify': draft(A2),
   'agent.close': draft(A2),
 
-  'chat.history': draft('server step 2'),
+  // One method for every target, so @agent needs nothing new.
+  'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
+  'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
+  'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),
   'chat.commands': draft('server step 3'),
 
   'questions.list': draft(`${V16}, ${A2}`),
@@ -99,7 +117,7 @@ export const METHODS = {
   'discussion.list': draft(`${V16}, ${A2}`),
   'discussion.propose': draft(`${V16}, ${A2}`, ['outcome']),
 
-  'permission.resolve': draft('server step 4'),
+  'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
 
   'kinds.list': draft('kinds-registry (A4)'),
   'kinds.show': draft('kinds-registry (A4)'),
@@ -111,7 +129,7 @@ export const METHODS = {
   'profiles.show': draft('config (P2)'),
   'profiles.check': draft('config (P2)'),
 
-  'config.show': draft('config (P2)', ['sources']),
+  'config.show': finalMethod(ConfigShowParamsSchema, ResolvedConfigSchema),
 
   'ref.add': draft('brief-refs'),
   'ref.list': draft('brief-refs'),

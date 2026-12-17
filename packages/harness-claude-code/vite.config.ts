@@ -2,7 +2,7 @@ import { defineConfig } from 'vite-plus';
 
 export default defineConfig({
   pack: {
-    entry: { index: 'src/index.ts' },
+    entry: { index: 'src/index.ts', sdk: 'src/sdk/index.ts' },
     tsconfig: 'tsconfig.build.json',
     dts: {
       generator: 'tsgo',

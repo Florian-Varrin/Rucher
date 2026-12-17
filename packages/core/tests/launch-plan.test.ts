@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { buildLaunchPlan, rucherServer } from '../src/index.ts';
+import { buildLaunchPlan } from '../src/index.ts';
 import { claudeCode, claudeCodeLaunch } from '../../harness-claude-code/src/index.ts';
 import type { Workspace } from '../src/workspace/workspace.ts';
 
@@ -50,42 +50,30 @@ test('a claude-code launch injects the plugin and the rucher MCP server of this 
   });
 });
 
-test('a fork runs on its parent with the new name and the parent prompt version', () => {
-  const fork = plan({ mode: 'fork', name: 'shop-alt', kind: 'temp', knownChildren: ['old'] });
+test('a fork runs on its parent under its own id, with the parent prompt version', () => {
+  const fork = plan({
+    mode: 'fork',
+    session: { id: 'fork-1', name: 'shop-alt', promptVersion: 'abcdef012345' },
+    parentId: 'abc-123',
+  });
   expect(fork).toMatchObject({
+    sessionId: 'fork-1',
     parentId: 'abc-123',
     name: 'shop-alt',
-    knownChildren: ['old'],
     env: {
-      RUCHER_SESSION_ID: 'abc-123',
+      RUCHER_SESSION_ID: 'fork-1',
       RUCHER_PROMPT_VERSION: 'abcdef012345',
       RUCHER_SESSION_NAME: 'shop-alt',
-      RUCHER_SESSION_KIND: 'temp',
     },
   });
-  expect(fork.sessionId).toBeUndefined();
-  expect(claudeCodeLaunch.command(fork).args.slice(0, 3)).toEqual([
+  expect(claudeCodeLaunch.command(fork).args.slice(0, 5)).toEqual([
     '--resume',
     'abc-123',
     '--fork-session',
+    '--session-id',
+    'fork-1',
   ]);
-});
-
-test('a server-run agent gets the MCP server bound to its ids and never the plugin', () => {
-  const agent = plan({ mode: 'agent', iface: rucherServer, agentId: 'agent-7' });
-  expect(agent).toMatchObject({
-    sessionMode: 'server',
-    agentId: 'agent-7',
-    mcp: {
-      rucher: {
-        command: '/bin/node',
-        args: ['/cli/dist/cli.mjs', 'mcp'],
-        env: { RUCHER_SESSION_ID: 'abc-123', RUCHER_AGENT_ID: 'agent-7', RUCHER_WS: 'shop' },
-      },
-    },
-  });
-  expect(agent.pluginDirectory).toBeUndefined();
-  expect(() => plan({ mode: 'agent', iface: rucherServer })).toThrowError(/agent id/);
+  expect(() => plan({ mode: 'fork' })).toThrowError(/parent/);
 });
 
 test('the claude command adds the model before the passthrough, only when one is set', () => {

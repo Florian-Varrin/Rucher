@@ -1,3 +1,4 @@
+import { DEFAULT_INTERFACE } from '@rucher/protocol';
 import type { NoteActivity } from '@rucher/carnet';
 import type { TableItem } from '@rucher/carnet';
 import type { Turn } from '@rucher/carnet';
@@ -12,6 +13,12 @@ import {
   MAIN_WORKING_EMOJI,
 } from './symbols.ts';
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
+
+// The interface shows only when it is not the default one.
+export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
+  const name = session.name ?? session.id.slice(0, 8);
+  return session.interface === DEFAULT_INTERFACE ? name : `${name} [${session.interface}]`;
+}
 
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';

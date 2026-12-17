@@ -89,6 +89,7 @@ export { handleSessionEnd, handleStop } from './hook/session-end.ts';
 export {
   handleSessionStart,
   invalidConfigNotice,
+  sessionContext,
   type SessionStartResult,
 } from './hook/session-start.ts';
 export {
@@ -170,6 +171,7 @@ export { rucherServer } from './harnesses/rucher.ts';
 export {
   buildLaunchPlan,
   checkForkOptions,
+  launchAbandoned,
   launchEnded,
   type LaunchMode,
   type LaunchPlan,
@@ -182,6 +184,10 @@ export {
   prepareNew,
   type PrepareNewOptions,
   prepareResume,
+  prepareServerNew,
+  type PrepareServerNewOptions,
+  prepareServerResume,
+  type ServerStart,
   type PreparedResume,
   type SystemAppend,
   withWorkspace,
@@ -266,3 +272,5 @@ export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
 export * from './attach.ts';
+export { withoutSessionEnv } from './session-env.ts';
+export { AsyncQueue } from './async-queue.ts';

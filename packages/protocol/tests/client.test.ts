@@ -21,14 +21,14 @@ test('a final method validates its params and its result', async () => {
   const [left, right] = memoryTransportPair();
   const server = fakeServer(right, {
     'server.status': () => STATUS,
-    'server.release': () => ({ session: 'cache', released: 'yes' }),
+    'session.close': () => ({ session: { id: 'cache' } }),
   });
   const client = createClient(left);
   expect(await client.request('server.status', {})).toEqual(STATUS);
-  const invalidParams = await rejection(client.request('server.release', { session: '' }));
+  const invalidParams = await rejection(client.request('session.close', { session: '' }));
   expect(invalidParams.code).toBe(ERROR_CODES.INVALID_PARAMS);
   expect(server.received.map((request) => request.method)).toEqual(['server.status']);
-  const invalidResult = await rejection(client.request('server.release', { session: 'cache' }));
+  const invalidResult = await rejection(client.request('session.close', { session: 'cache' }));
   expect(invalidResult.code).toBe(ERROR_CODES.INTERNAL_ERROR);
 });
 

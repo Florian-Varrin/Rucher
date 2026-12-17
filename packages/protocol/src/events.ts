@@ -1,28 +1,42 @@
 import type * as z from 'zod/v4';
-import { type Draft, draft, type FinalEvent } from './registry.ts';
+import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
+import {
+  ChangesEventSchema,
+  ChatDeltaEventSchema,
+  ChatMessageEventSchema,
+  ChatReasoningEventSchema,
+  ChatToolEventSchema,
+  JournalAppendedEventSchema,
+  PermissionRequestedEventSchema,
+  PermissionResolvedEventSchema,
+  SessionChangedEventSchema,
+  TurnChangedEventSchema,
+  UsageEventSchema,
+} from './server.ts';
 
 const A2 = 'core-api (A2)';
 
 // Payloads of events caused by a command carry the command's `actor`.
 export const EVENTS = {
-  changes: draft('changes-feed (A3)', ['cursor', 'entities']),
+  changes: finalEvent(ChangesEventSchema),
   'agent.status': draft(`v16, ${A2}`),
   'agent.done': draft('kinds-registry (A4)', ['produced', 'recommendedThen']),
-  'session.changed': draft(A2),
+  'session.changed': finalEvent(SessionChangedEventSchema),
   'table.changed': draft(A2),
-  'turn.changed': draft(A2),
+  'turn.changed': finalEvent(TurnChangedEventSchema),
   'note.changed': draft(A2),
-  'journal.appended': draft(A2),
+  'journal.appended': finalEvent(JournalAppendedEventSchema),
   'question.added': draft(`v16, ${A2}`),
   'discussion.changed': draft(`v16, ${A2}`),
 
-  'chat.delta': draft('server step 2'),
-  'chat.message': draft('server step 2'),
-  'chat.tool': draft('server step 2'),
-  usage: draft('server step 2'),
+  'chat.delta': finalEvent(ChatDeltaEventSchema),
+  'chat.message': finalEvent(ChatMessageEventSchema),
+  'chat.reasoning': finalEvent(ChatReasoningEventSchema),
+  'chat.tool': finalEvent(ChatToolEventSchema),
+  usage: finalEvent(UsageEventSchema),
 
-  'permission.requested': draft('server step 4'),
-  'permission.resolved': draft('server step 4'),
+  'permission.requested': finalEvent(PermissionRequestedEventSchema),
+  'permission.resolved': finalEvent(PermissionResolvedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

@@ -104,6 +104,13 @@ function subagentPromptName(transcriptPath: string): string | undefined {
 }
 
 export const claudeCodeHooks: HarnessHooks = {
+  sessionEnv: [
+    'CLAUDECODE',
+    'CLAUDE_PID',
+    'CLAUDE_CODE_SESSION_ID',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CLAUDE_CODE_SSE_PORT',
+  ],
   processId(env) {
     const processId = Number(env.CLAUDE_PID);
     return Number.isInteger(processId) && processId > 0 ? processId : null;

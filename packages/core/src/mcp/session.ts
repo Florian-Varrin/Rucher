@@ -5,8 +5,15 @@ import { DEFAULT_INTERFACE, type Interface, interfaceById } from '../harnesses/r
 
 const FULL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Who calls, as the server knows it from the caller's token: a main has no agent.
+export interface CallerIdentity {
+  session: string;
+  agent: number | null;
+}
+
 export interface SessionResolverOptions {
   carnet: Carnet;
+  identity?: CallerIdentity | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   ppid?: number | undefined;
   cwd?: string | undefined;
@@ -20,7 +27,7 @@ export interface ResolveOptions {
 
 export interface SessionResolver {
   resolve(override?: string, options?: ResolveOptions): string;
-  // The agent a server-launched process is bound to, from RUCHER_AGENT_ID.
+  // The agent the caller's identity binds it to.
   boundAgent(): Agent | undefined;
 }
 
@@ -30,18 +37,15 @@ export function createSessionResolver({
   ppid = process.ppid,
   cwd = process.cwd(),
   iface = interfaceById(DEFAULT_INTERFACE),
+  identity,
 }: SessionResolverOptions): SessionResolver {
-  // Only RUCHER_AGENT_ID marks an injected identity: in interactive mode RUCHER_SESSION_ID is the
-  // launcher's session (a fork's parent, a stale id after a resume).
   function boundAgent(): Agent | undefined {
-    const agentId = env.RUCHER_AGENT_ID;
-    if (!agentId) return undefined;
-    const sessionId = env.RUCHER_SESSION_ID;
-    const agent = carnet.agents.byId(Number(agentId));
-    if (!sessionId || !agent || agent.session !== sessionId || agent.status === 'closed') {
+    if (identity?.agent == null) return undefined;
+    const agent = carnet.agents.byId(identity.agent);
+    if (!agent || agent.session !== identity.session || agent.status === 'closed') {
       throw new RucherError(
         'AGENT_BOUND',
-        `RUCHER_AGENT_ID ${agentId} names no open agent of session ${sessionId ?? '(unset)'}`,
+        `Agent ${identity.agent} is no open agent of session ${identity.session}`,
       );
     }
     return agent;
@@ -50,8 +54,7 @@ export function createSessionResolver({
   // Not cached: after --continue or the resume picker, the server env keeps a provisional
   // startup id, and the hook that records the real one can arrive after the server starts.
   function resolveOwn(write: boolean): string {
-    const bound = boundAgent();
-    if (bound) return bound.session;
+    if (identity) return boundAgent()?.session ?? identity.session;
     const hooked = carnet.sessions.byHarnessProcess(iface.id, ppid);
     if (hooked) return hooked.id;
     const fromEnvironment = iface.hooks?.sessionIdFromEnvironment(env);

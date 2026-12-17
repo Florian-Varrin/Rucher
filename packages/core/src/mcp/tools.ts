@@ -1,3 +1,4 @@
+import type { Mode } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
@@ -36,6 +37,12 @@ export interface ToolOutput {
 }
 
 export type ToolAccess = 'read' | 'write';
+
+export const INTERACTIVE_ONLY: readonly Mode[] = ['interactive'];
+
+export function toolsFor(mode: Mode): ToolDefinition[] {
+  return TOOLS.filter((tool) => !tool.modes || tool.modes.includes(mode));
+}
 export type ToolCaller = 'main' | 'agent' | 'any';
 
 export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
@@ -44,6 +51,9 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   access: ToolAccess;
   // Who may call it when the process is bound to an agent; main tools are refused there.
   caller: ToolCaller;
+  // The modes that expose it; both when omitted. A tool that drives the harness's own subagents
+  // is interactive only: the server does not run them.
+  modes?: readonly Mode[];
   description: string;
   schema: Schema;
   run: (
@@ -71,6 +81,7 @@ const agentStart = defineTool({
   name: 'agent_start',
   access: 'write',
   caller: 'main',
+  modes: INTERACTIVE_ONLY,
   description:
     'Main only. Register an agent before launching it in a later message; returns its report destination and the exact launch.',
   schema: z.object({
@@ -297,6 +308,7 @@ const agentInject = defineTool({
   name: 'agent_inject',
   access: 'write',
   caller: 'main',
+  modes: INTERACTIVE_ONLY,
   description:
     "Main only, when asked. A report section for your context ('For the main', a plan's outline); the agent stays open.",
   schema: z.object({
@@ -318,6 +330,7 @@ const agentReport = defineTool({
   name: 'agent_report',
   access: 'read',
   caller: 'main',
+  modes: INTERACTIVE_ONLY,
   description:
     "Main only, on /rucher:next: summary of an agent's report (named, else first waiting), then the steps of its next action. Show the summary as is, follow the steps.",
   schema: z.object({
@@ -335,6 +348,7 @@ const agentPromote = defineTool({
   name: 'agent_promote',
   access: 'write',
   caller: 'main',
+  modes: INTERACTIVE_ONLY,
   description:
     'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold.',
   schema: z.object({
@@ -480,6 +494,7 @@ const agentStep = defineTool({
   name: 'agent_step',
   access: 'write',
   caller: 'main',
+  modes: INTERACTIVE_ONLY,
   description:
     "Main only. One call per step of a fork's work. answered → apply or review, applying (implement), applied → test, tested, committed (commit required) → closed, dropped (note = reason) → closed.",
   schema: z.object({

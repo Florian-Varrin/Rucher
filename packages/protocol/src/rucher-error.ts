@@ -12,6 +12,7 @@ export type RucherErrorCode =
   | 'UNKNOWN_INTERFACE'
   | 'INTERFACE_WITHOUT_HOOKS'
   | 'INTERFACE_CANNOT_LAUNCH'
+  | 'INTERFACE_MISMATCH'
   | 'NO_CONVERSATION'
   | 'NO_SESSION'
   | 'SESSION_NOT_FOUND'
@@ -62,7 +63,9 @@ export type RucherErrorCode =
   | 'RUN_FIXED'
   | 'HARNESS_UNAVAILABLE'
   | 'COMMAND_FAILED'
-  | 'ATTACHED';
+  | 'ATTACHED'
+  | 'CLAUDE_CODE_MISSING'
+  | 'CLAUDE_CODE_TOO_OLD';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;

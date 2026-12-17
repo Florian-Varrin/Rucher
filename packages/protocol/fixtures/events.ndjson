@@ -1,0 +1,11 @@
+{"jsonrpc": "2.0", "method": "chat.reasoning", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "text": "The cache needs a client first.", "durationMs": 1200}}
+{"jsonrpc": "2.0", "method": "chat.delta", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "text": "Done"}}
+{"jsonrpc": "2.0", "method": "chat.message", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "messageId": "m2", "role": "assistant", "text": "Done: client in src/cache.ts."}}
+{"jsonrpc": "2.0", "method": "chat.tool", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "id": "t1", "name": "Write", "input": {"file_path": "src/cache.ts"}, "status": "done"}}
+{"jsonrpc": "2.0", "method": "permission.requested", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "id": "perm-3", "tool": "Bash", "input": {"command": "pnpm add ioredis"}}}
+{"jsonrpc": "2.0", "method": "permission.resolved", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "id": "perm-3", "decision": "allow"}}
+{"jsonrpc": "2.0", "method": "turn.changed", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "turn": "waiting"}}
+{"jsonrpc": "2.0", "method": "changes", "params": {"changes": [{"seq": 413, "at": "2026-12-06T10:00:01.000Z", "workspace": "shop", "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "entity": "session", "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "op": "update", "payload": null}]}}
+{"jsonrpc": "2.0", "method": "usage", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "inputTokens": 1200, "outputTokens": 300, "cacheReadTokens": 900}}
+{"jsonrpc": "2.0", "method": "session.changed", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "change": {"seq": 413, "at": "2026-12-06T10:00:01.000Z", "workspace": "shop", "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "entity": "session", "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "op": "update", "payload": null}}}
+{"jsonrpc": "2.0", "method": "journal.appended", "params": {"session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "change": {"seq": 414, "at": "2026-12-06T10:00:02.000Z", "workspace": "shop", "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11", "entity": "event", "id": "88", "op": "insert", "payload": {"type": "note"}}}}

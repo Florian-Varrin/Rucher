@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Agent } from '@rucher/carnet';
 import { builtInKind } from '@rucher/config';
 import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
-import { type GitCall, gitCalls } from './shell.ts';
+import { type GitCall, gitCalls, shellWrites } from './shell.ts';
 
 export const GUARDED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
 const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
@@ -32,12 +32,15 @@ export interface CallContext {
   // A cold implement has no Carnet row. A paired implement with no worktree works in the main repo.
   unpaired?: boolean | undefined;
   launch?: { named?: Agent | undefined; pendingPlan?: Agent | undefined } | undefined;
+  // The folders a server-run session may write in, whatever its access.
+  roots?: string[] | undefined;
 }
 
 export type DenyRule =
   | 'write-read-only'
   | 'write-outside-sandbox'
   | 'write-outside-worktree'
+  | 'write-outside-roots'
   | 'git-publish'
   | 'git-push'
   | 'git-outside-sandbox'
@@ -149,7 +152,34 @@ function bashVerdict(access: Access, call: ToolCall, ctx: CallContext): Verdict 
   );
 }
 
+function insideRoots(path: string, ctx: CallContext, roots: string[]): boolean {
+  return roots.some((root) => inside(path, root)) || writable(path, ctx) || inside(path, '/dev');
+}
+
+function rootsVerdict(call: ToolCall, ctx: CallContext): Verdict {
+  const roots = ctx.roots;
+  if (!roots) return ALLOW;
+  const fence = `${ctx.label} limits writes to the workspace: ${roots.join(', ')}`;
+  if (FILE_TOOLS.has(call.tool) && call.filePath) {
+    const path = absolute(call.filePath, call.cwd);
+    return insideRoots(path, ctx, roots) ? ALLOW : deny('write-outside-roots', fence);
+  }
+  if (call.tool !== 'Bash' || !call.command) return ALLOW;
+  for (const write of shellWrites(call.command, call.cwd)) {
+    if (write.path === undefined) {
+      return deny(
+        'write-outside-roots',
+        `${fence}; a redirect or tee target that can't be known before the shell runs is refused, so write to a literal path`,
+      );
+    }
+    if (!insideRoots(write.path, ctx, roots)) return deny('write-outside-roots', fence);
+  }
+  return ALLOW;
+}
+
 export function checkToolCall(access: Access, call: ToolCall, ctx: CallContext): Verdict {
+  const roots = rootsVerdict(call, ctx);
+  if (!roots.allow) return roots;
   if (access === 'main') {
     if (!LAUNCH_TOOLS.has(call.tool) || !ctx.launch) return ALLOW;
     return launchVerdict({ toolName: call.tool, subagentType: call.subagentType, ...ctx.launch });

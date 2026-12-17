@@ -5,10 +5,20 @@ import { WORKFLOW_PATH } from './skill.ts';
 const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const CORE_RULES_PATH = `${repositoryRoot}packages/config/src/generated/core-rules.ts`;
 
-export function extractCoreRules(workflow: string): string {
-  const match = /<!-- prompt:core start -->([\s\S]*?)<!-- prompt:core end -->/.exec(workflow);
-  if (!match?.[1]) throw new Error('docs/workflow.md has no prompt:core section');
+function extractSection(workflow: string, name: string): string {
+  const match = new RegExp(
+    `<!-- prompt:${name} start -->([\\s\\S]*?)<!-- prompt:${name} end -->`,
+  ).exec(workflow);
+  if (!match?.[1]) throw new Error(`docs/workflow.md has no prompt:${name} section`);
   return match[1].trim();
+}
+
+export function extractCoreRules(workflow: string): string {
+  return extractSection(workflow, 'core');
+}
+
+export function extractServerRules(workflow: string): string {
+  return extractSection(workflow, 'server');
 }
 
 export function templateLiteral(text: string): string {
@@ -16,7 +26,13 @@ export function templateLiteral(text: string): string {
 }
 
 export function renderCoreRules(workflow: string): string {
-  return `// Generated from docs/workflow.md by pnpm run build. Do not edit.\nexport const CORE_RULES = ${templateLiteral(extractCoreRules(workflow))};\n`;
+  return [
+    '// Generated from docs/workflow.md by pnpm run build. Do not edit.',
+    `export const CORE_RULES = ${templateLiteral(extractCoreRules(workflow))};`,
+    '',
+    `export const SERVER_RULES = ${templateLiteral(extractServerRules(workflow))};`,
+    '',
+  ].join('\n');
 }
 
 export function writeCoreRules(): void {

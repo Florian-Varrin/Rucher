@@ -55,4 +55,7 @@ export const STATUS = {
   socketPath: '/run/user/1000/rucher/server.sock',
   clients: 1,
   runners: 0,
+  sessions: [],
+  logPath: '/home/me/.local/state/rucher/server.log',
+  mcp: null,
 };

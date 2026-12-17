@@ -1,0 +1,32 @@
+{
+  "method": "chat.history",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "method": "chat.history",
+    "params": {
+      "session": "cache",
+      "limit": 2
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "result": {
+      "messages": [
+        {
+          "id": "m1",
+          "role": "user",
+          "text": "Add a Redis client to shop-api",
+          "at": "2026-12-06T09:59:00.000Z"
+        },
+        {
+          "id": "m2",
+          "role": "assistant",
+          "text": "Done: client in src/cache.ts.",
+          "at": "2026-12-06T09:59:30.000Z"
+        }
+      ]
+    }
+  }
+}

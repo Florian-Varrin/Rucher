@@ -28,10 +28,7 @@ import { refreshStatusLine } from '../status-line.ts';
 // These payloads follow Claude Code's hook format, the only harness with hooks today.
 const hooks: HarnessHooks = claudeCodeHooks;
 
-// A server-launched agent's hooks would act on the launcher's session: the server tracks it. The
-// write guard still runs, so its protection never rests on an env var.
-function runHook(io: Io, run: () => void, { guard = false }: { guard?: boolean } = {}): number {
-  if (io.env.RUCHER_AGENT_ID && !guard) return 0;
+function runHook(io: Io, run: () => void): number {
   try {
     run();
   } catch (error) {
@@ -78,8 +75,6 @@ export function sessionStart(stdinText: string, io: Io): number {
         RUCHER_PURGE_DAYS: io.env.RUCHER_PURGE_DAYS,
         RUCHER_HOME: io.env.RUCHER_HOME,
         RUCHER_SESSION_ID: io.env.RUCHER_SESSION_ID,
-        RUCHER_SESSION_KIND: io.env.RUCHER_SESSION_KIND,
-        RUCHER_SESSION_NAME: io.env.RUCHER_SESSION_NAME,
         RUCHER_PROMPT_VERSION: io.env.RUCHER_PROMPT_VERSION,
         RUCHER_MEMORY_MAX_CHARACTERS: io.env.RUCHER_MEMORY_MAX_CHARACTERS,
         RUCHER_MEMORY_HALF_LIFE_DAYS: io.env.RUCHER_MEMORY_HALF_LIFE_DAYS,
@@ -217,42 +212,37 @@ function denyToolCall(io: Io, reason: string): void {
 }
 
 export function preToolUse(stdinText: string, io: Io): number {
-  return runHook(
-    io,
-    () => {
-      const payload = hooks.parseToolPayload(stdinText);
-      const tool = payload.tool_name ?? '';
-      const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(tool);
-      const launch = !payload.agent_id && LAUNCH_TOOLS.has(tool);
-      if (io.env.RUCHER_AGENT_ID && !guarded) return;
-      // The main agent's writes are never guarded, so only its questions and launches open the database.
-      if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
-      withCarnet(
-        payload,
-        io,
-        (carnet, resolution) => {
-          if (!guarded && !launch) {
-            handleToolStart(carnet, payload);
-            return;
-          }
-          const namedUnreadable =
-            !carnet.workspace && (resolution.origin === 'option' || resolution.origin === 'env');
-          const verdict = guarded
-            ? subagentVerdict(
-                carnet,
-                payload,
-                scratchRoots(io.env),
-                subagentToolNames(payload),
-                namedUnreadable,
-              )
-            : mainLaunchVerdict(carnet, payload, namedUnreadable);
-          if (!verdict.allow) denyToolCall(io, verdict.reason);
-        },
-        { guard: guarded || launch },
-      );
-    },
-    { guard: true },
-  );
+  return runHook(io, () => {
+    const payload = hooks.parseToolPayload(stdinText);
+    const tool = payload.tool_name ?? '';
+    const guarded = Boolean(payload.agent_id) && GUARDED_TOOLS.has(tool);
+    const launch = !payload.agent_id && LAUNCH_TOOLS.has(tool);
+    // The main agent's writes are never guarded, so only its questions and launches open the database.
+    if (!guarded && !launch && (payload.agent_id || tool !== WAITING_TOOL)) return;
+    withCarnet(
+      payload,
+      io,
+      (carnet, resolution) => {
+        if (!guarded && !launch) {
+          handleToolStart(carnet, payload);
+          return;
+        }
+        const namedUnreadable =
+          !carnet.workspace && (resolution.origin === 'option' || resolution.origin === 'env');
+        const verdict = guarded
+          ? subagentVerdict(
+              carnet,
+              payload,
+              scratchRoots(io.env),
+              subagentToolNames(payload),
+              namedUnreadable,
+            )
+          : mainLaunchVerdict(carnet, payload, namedUnreadable);
+        if (!verdict.allow) denyToolCall(io, verdict.reason);
+      },
+      { guard: guarded || launch },
+    );
+  });
 }
 
 export function stopHook(stdinText: string, io: Io): number {

@@ -117,3 +117,27 @@ test('scratchRoots includes the configured temporary folder', () => {
   expect(roots[0]).toMatch(/^\/custom\/claude-\d+$/);
   expect(new Set(roots).size).toBe(roots.length);
 });
+
+test('roots, when given, fence file and shell writes for every access, main included', () => {
+  const ctx = { roots: ['/work/run', '/work/shop-api'] };
+  expect(ruleOf('main', write('/work/shop-api/a.ts'), ctx)).toBe('allow');
+  expect(ruleOf('main', write('/etc/passwd'), ctx)).toBe('write-outside-roots');
+  expect(ruleOf('main', write(report), ctx)).toBe('allow');
+  expect(ruleOf('main', { tool: 'Read', filePath: '/etc/passwd' }, ctx)).toBe('allow');
+  expect(ruleOf('main', bash('echo x > /etc/x'), ctx)).toBe('write-outside-roots');
+  expect(ruleOf('main', bash('echo x >> /work/run/notes.txt'), ctx)).toBe('allow');
+  expect(ruleOf('main', bash('cd /work/shop-api && echo x > out.txt'), ctx)).toBe('allow');
+  expect(ruleOf('main', bash('cd /tmp/elsewhere && echo x > out.txt'), ctx)).toBe(
+    'write-outside-roots',
+  );
+  expect(ruleOf('main', bash('pnpm test 2>&1 > /dev/null'), ctx)).toBe('allow');
+  expect(ruleOf('main', bash('ls | tee -a /etc/list'), ctx)).toBe('write-outside-roots');
+  expect(ruleOf('main', bash('echo x > "$OUT"'), ctx)).toBe('write-outside-roots');
+  expect(ruleOf('main', bash('cat < /etc/passwd'), ctx)).toBe('allow');
+  expect(ruleOf('main', bash("echo '> /etc/x'"), ctx)).toBe('allow');
+  expect(ruleOf('main', bash('bash -c "echo x > /etc/x"'), ctx)).toBe('write-outside-roots');
+  expect(ruleOf('worktree', write('/elsewhere/a.ts'), { ...ctx, worktree: '/elsewhere' })).toBe(
+    'write-outside-roots',
+  );
+  expect(ruleOf('main', write('/etc/passwd'))).toBe('allow');
+});

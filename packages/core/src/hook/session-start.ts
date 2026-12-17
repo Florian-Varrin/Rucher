@@ -23,16 +23,12 @@ const SOURCE_EVENTS: Readonly<Record<string, SessionEventType>> = {
   fork: 'session.forked',
 };
 
-// A fork gets a new id from the harness; the launcher's env still carries the parent's.
+// A fork made inside the harness gets a new id; the launcher's env still carries the parent's.
+// A fork launched by rucher already has its row, with its parent.
 function adoptFork(carnet: Carnet, session: Session, env: HookEnv): Session {
   const parentId = env.RUCHER_SESSION_ID;
-  if (!parentId || parentId === session.id || !carnet.sessions.get(parentId)) return session;
-  let fork = carnet.sessions.setParent(session.id, parentId);
-  const kind = env.RUCHER_SESSION_KIND;
-  if (kind === 'active' || kind === 'temp') {
-    fork = carnet.sessions.setKind(session.id, kind, env.RUCHER_SESSION_NAME || null);
-  }
-  return fork;
+  if (session.parentId || !parentId || parentId === session.id) return session;
+  return carnet.sessions.get(parentId) ? carnet.sessions.setParent(session.id, parentId) : session;
 }
 
 // Claude Code carrying the conversation on under a new id is the same session, not a fork:
@@ -91,6 +87,26 @@ function referencesContext(carnet: Carnet, session: string): string | undefined 
   ].join('\n');
 }
 
+// The session state a conversation lacks after a start, a resume, a compaction or a clear.
+export function sessionContext(
+  carnet: Carnet,
+  session: Session,
+  source: string,
+  env: HookEnv,
+): string[] {
+  const parts: string[] = [];
+  if (source === 'resume') parts.push(resumeSummary(carnet, session));
+  if (source === 'compact' || source === 'clear') {
+    const digest = carnet.status.digest(session);
+    if (digest) parts.push(digest);
+  }
+  const memory = startMemory(carnet, session, source, env);
+  if (memory) parts.push(memory);
+  const references = referencesContext(carnet, session.id);
+  if (references) parts.push(references);
+  return parts;
+}
+
 export function handleSessionStart(
   carnet: Carnet,
   payload: HookSessionPayload,
@@ -122,15 +138,7 @@ export function handleSessionStart(
   if (interfaceById(session.interface).hooks?.rendersSystemPrompt(source)) {
     session = carnet.sessions.recordPromptVersion(session.id, launchedVersion);
   }
-  if (source === 'resume') contextParts.push(resumeSummary(carnet, session));
-  if (source === 'compact' || source === 'clear') {
-    const digest = carnet.status.digest(session);
-    if (digest) contextParts.push(digest);
-  }
-  const memory = startMemory(carnet, session, source, env);
-  if (memory) contextParts.push(memory);
-  const references = referencesContext(carnet, session.id);
-  if (references) contextParts.push(references);
+  contextParts.push(...sessionContext(carnet, session, source, env));
   if (
     session.promptVersion &&
     session.promptVersion !== rulesVersion(carnet.workspace, promptEnv)

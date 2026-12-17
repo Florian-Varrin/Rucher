@@ -1,0 +1,157 @@
+import * as z from 'zod/v4';
+import { HARNESS_IDS } from './run.ts';
+import {
+  ChangeSchema,
+  RunnerInfoSchema,
+  SessionKindSchema,
+  SessionSummarySchema,
+  StatusViewSchema,
+} from './state.ts';
+
+// The schemas of the server's methods and events: sessions of interface `rucher`, their
+// main, and the state pushed to clients.
+
+// An adapter translates these, and lists the ones a model takes in `capabilities.effort`.
+export const EFFORTS = ['low', 'medium', 'high', 'max'] as const;
+export const EffortSchema = z.enum(EFFORTS);
+
+const session = z.string().min(1);
+
+export const StateSnapshotParamsSchema = z.object({ workspace: z.string().min(1).optional() });
+export const StateSnapshotResultSchema = z.object({
+  at: z.string(),
+  // The changes feed position the snapshot was read at: subscribe from it.
+  seq: z.number().int().nonnegative(),
+  workspaces: z.array(StatusViewSchema),
+  runners: z.array(RunnerInfoSchema),
+});
+
+export const StateSubscribeParamsSchema = z.object({
+  since: z.number().int().nonnegative().optional(),
+});
+// resync: changes after `since` were purged, so the client rebuilds from a new state.snapshot.
+// Otherwise the changes after `since` follow this result in one `changes` batch, then live ones.
+export const StateSubscribeResultSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  resync: z.boolean(),
+});
+
+export const WorkspaceListResultSchema = z.object({
+  workspaces: z.array(
+    z.object({ name: z.string(), runDirectory: z.string(), repos: z.array(z.string()) }),
+  ),
+});
+
+export const SessionListParamsSchema = z.object({
+  workspace: z.string().min(1).optional(),
+  all: z.boolean().optional(),
+});
+export const SessionListResultSchema = z.object({ sessions: z.array(SessionSummarySchema) });
+
+export const SessionCreateParamsSchema = z.object({
+  workspace: z.string().min(1),
+  name: z.string().min(1).optional(),
+  kind: SessionKindSchema,
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+});
+
+export const SessionRefParamsSchema = z.object({ session });
+
+export const ChatTargetSchema = z.discriminatedUnion('to', [
+  z.object({ to: z.literal('main') }),
+  z.object({ to: z.literal('all') }),
+  z.object({ to: z.literal('agent'), name: z.string().min(1) }),
+  z.object({ to: z.literal('thread'), id: z.number().int().positive() }),
+]);
+
+export const ChatSendParamsSchema = z.object({
+  session,
+  target: ChatTargetSchema,
+  text: z.string().min(1),
+});
+export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
+
+export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });
+export const ChatInterruptResultSchema = z.object({ interrupted: z.boolean() });
+
+export const ChatMessageSchema = z.object({
+  id: z.string(),
+  role: z.enum(['user', 'assistant']),
+  text: z.string(),
+  at: z.string().nullable(),
+});
+
+export const ChatHistoryParamsSchema = z.object({
+  session,
+  limit: z.number().int().positive().optional(),
+});
+export const ChatHistoryResultSchema = z.object({ messages: z.array(ChatMessageSchema) });
+
+export const PermissionResolveParamsSchema = z.object({
+  id: z.string().min(1),
+  decision: z.enum(['allow', 'deny']),
+  reason: z.string().optional(),
+});
+// False when another client answered first.
+export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
+
+export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });
+
+// Events carry the session they belong to; chat events also the runner's message ids.
+const fromSession = { session };
+
+export const ChangesEventSchema = z.object({ changes: z.array(ChangeSchema) });
+export const SessionChangedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
+export const TurnChangedEventSchema = z.object({
+  ...fromSession,
+  turn: z.enum(['working', 'waiting', 'failed']).nullable(),
+});
+export const JournalAppendedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
+
+export const ChatDeltaEventSchema = z.object({
+  ...fromSession,
+  messageId: z.string(),
+  text: z.string(),
+});
+export const ChatMessageEventSchema = z.object({
+  ...fromSession,
+  messageId: z.string(),
+  role: z.enum(['assistant', 'user']),
+  text: z.string(),
+});
+export const ChatReasoningEventSchema = z.object({
+  ...fromSession,
+  messageId: z.string(),
+  text: z.string(),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+export const ChatToolEventSchema = z.object({
+  ...fromSession,
+  id: z.string(),
+  name: z.string(),
+  input: z.unknown(),
+  status: z.enum(['started', 'done', 'failed']),
+  output: z.unknown().optional(),
+});
+export const UsageEventSchema = z.object({
+  ...fromSession,
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  cacheReadTokens: z.number().int().nonnegative().optional(),
+  costUsd: z.number().nonnegative().optional(),
+});
+export const PermissionRequestedEventSchema = z.object({
+  ...fromSession,
+  id: z.string(),
+  tool: z.string(),
+  input: z.unknown(),
+  reason: z.string().optional(),
+});
+export const PermissionResolvedEventSchema = z.object({
+  ...fromSession,
+  id: z.string(),
+  decision: z.enum(['allow', 'deny']),
+});
+
+export const HarnessIdSchema = z.enum(HARNESS_IDS);

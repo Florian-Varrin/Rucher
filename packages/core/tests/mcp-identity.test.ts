@@ -3,14 +3,19 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { expect, test } from 'vite-plus/test';
-import type { Carnet } from '../src/index.ts';
+import type { CallerIdentity, Carnet } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
 const CHILD = '7d1e0f42-5b6a-4c3d-9e8f-0a1b2c3d4e5f';
 
-async function connect(carnet: Carnet, env: NodeJS.ProcessEnv, cwd: string) {
-  const server = createCarnetServer({ carnet, env, cwd, ppid: 1 });
+async function connect(
+  carnet: Carnet,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  identity?: CallerIdentity,
+) {
+  const server = createCarnetServer({ carnet, env, cwd, ppid: 1, identity });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'test', version: '0.0.0' });
@@ -26,13 +31,13 @@ function boundAgent() {
   const { carnet, root } = makeCarnet();
   carnet.sessions.ensure(SESSION, root);
   const agent = carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'research' });
-  const env = { RUCHER_SESSION_ID: SESSION, RUCHER_AGENT_ID: String(agent.id) };
-  return { carnet, root, env };
+  const identity = { session: SESSION, agent: agent.id };
+  return { carnet, root, identity, env: {} };
 }
 
 test('a bound agent acts as itself with no hook row', async () => {
-  const { carnet, root, env } = boundAgent();
-  const call = await connect(carnet, env, root);
+  const { carnet, root, env, identity } = boundAgent();
+  const call = await connect(carnet, env, root, identity);
   expect((await call('agent_brief', { name: 'banner' })).isError).toBe(false);
   expect((await call('agent_update', { name: 'banner', status: 'running' })).isError).toBe(false);
   expect((await call('note_list')).isError).toBe(false);
@@ -45,9 +50,9 @@ test('a bound agent acts as itself with no hook row', async () => {
 });
 
 test('a bound agent cannot act for another agent nor call main tools', async () => {
-  const { carnet, root, env } = boundAgent();
+  const { carnet, root, env, identity } = boundAgent();
   carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
-  const call = await connect(carnet, env, root);
+  const call = await connect(carnet, env, root, identity);
   const other = await call('agent_done', { name: 'other', report_path: '/tmp/o.md' });
   expect(other.isError).toBe(true);
   expect(other.text).toMatch(/^AGENT_BOUND:/);
@@ -58,19 +63,19 @@ test('a bound agent cannot act for another agent nor call main tools', async () 
 });
 
 test('an agent id that is not an open agent of the session is refused', async () => {
-  const { carnet, root, env } = boundAgent();
-  const wrongSession = await connect(carnet, { ...env, RUCHER_SESSION_ID: CHILD }, root);
+  const { carnet, root, env, identity } = boundAgent();
+  const wrongSession = await connect(carnet, env, root, { ...identity, session: CHILD });
   expect((await wrongSession('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
   carnet.agents.drop(SESSION, 'banner');
-  const closed = await connect(carnet, env, root);
+  const closed = await connect(carnet, env, root, identity);
   expect((await closed('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
 });
 
 test('a bound agent cannot journal or cite as someone else', async () => {
-  const { carnet, root, env } = boundAgent();
+  const { carnet, root, env, identity } = boundAgent();
   carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
   const note = carnet.notes.add({ kind: 'learning', text: 'Carts expire after a day' }).note;
-  const call = await connect(carnet, env, root);
+  const call = await connect(carnet, env, root, identity);
 
   const logged = await call('log_event', { type: 'committed', agent: 'other', commit: 'abc123' });
   expect(logged.isError).toBe(true);
@@ -145,7 +150,18 @@ test('without a bound agent, journal and cite keep the named agent', async () =>
   ).toMatchObject({ agent: null });
 });
 
-test('without RUCHER_AGENT_ID, an inherited RUCHER_SESSION_ID is ignored', async () => {
+test('a main identity resolves its session and keeps the main tools', async () => {
+  const { carnet, root } = makeCarnet();
+  carnet.sessions.ensure(SESSION, root);
+  const call = await connect(carnet, { CLAUDE_CODE_SESSION_ID: CHILD }, root, {
+    session: SESSION,
+    agent: null,
+  });
+  expect((await call('table_set', { text: 'From the server' })).isError).toBe(false);
+  expect(carnet.table.get(SESSION)?.text).toBe('From the server');
+});
+
+test('without an identity, an inherited RUCHER_SESSION_ID is ignored', async () => {
   const { carnet, root } = makeCarnet();
   carnet.sessions.ensure(SESSION, root);
   const call = await connect(

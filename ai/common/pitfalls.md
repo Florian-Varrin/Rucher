@@ -72,6 +72,12 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A PID is recycled**: compare its start stamp (`processStart`) too, as `holderAlive` does; a bare `processAlive` takes a new process for the old holder.
 - **A private package's build must not see its tests**: core's and mcp's tests import the harness sources by relative path, and a pack whose tsconfig includes `tests/` emits `.d.ts` files next to those sources. Their packs use `tsconfig.build.json` (`src` only).
 - **The harness registry starts empty but for `rucher`**: a process or test that never calls `registerInterface(claudeCode)` gets `UNKNOWN_INTERFACE`. The CLI does it in `cli.ts`, the tests in their `setup.ts`. A side-effect import does not do it in the bundle: the CLI package is `sideEffects: false`.
+- **The server main's MCP identity is its token, not its env**: a main started without the server's token answers `401`; a token outlives nothing, since the server keeps them in memory and revokes each at close.
+- **`canUseTool` is only an ask channel**: Claude Code calls it only when its own rules would prompt, never for reads in the working directories, and never under `dontAsk` or `bypassPermissions`. The server's fence lives in the in-process `PreToolUse` hook, which fires in every mode.
+- **The Agent SDK spawns the path it is given**: a bare `claude` is resolved on the `PATH` first (`packages/harness-claude-code/src/sdk/claude-binary.ts`), and the SDK's own platform binaries are kept out by `ignoredOptionalDependencies` in `pnpm-workspace.yaml`.
+- **A turn read from the feed is the state at poll time**: the relay derives `turn.changed` from the session row when it polls. The server polls right after its own writes; a turn written by another process that starts and ends between two polls shows no change.
+- **A process that starts sessions must drop its launcher's session variables** (`withoutSessionEnv`, `packages/core/src/session-env.ts`): a server started from a Claude Code session inherits `RUCHER_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` and the like, which would leak into its mains.
+- **The CLI imports `@rucher/server` only dynamically**: a static import would load the Agent SDK in every hook and MCP process (`packages/cli/tests/server-command.test.ts` checks it).
 
 ## Git and releases
 

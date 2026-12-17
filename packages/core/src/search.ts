@@ -2,7 +2,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Ctx } from '@rucher/carnet';
 import { SEARCH_BACKFILL } from '@rucher/carnet';
 import { transaction } from '@rucher/carnet';
-import { interfaceById } from './harnesses/registry.ts';
+import { sessionFiles } from './harnesses/registry.ts';
 import { getSession, type Session } from '@rucher/carnet';
 
 export const SEARCH_LIMITS = {
@@ -100,7 +100,7 @@ function saveDoc(ctx: Ctx, doc: Doc): void {
 
 function transcriptFile(session: Session, options: IndexOptions): string | undefined {
   if (options.transcriptPath) return options.transcriptPath;
-  const launch = interfaceById(session.interface).launch;
+  const launch = sessionFiles(session);
   return launch
     ?.transcriptFiles(session, options.env)
     .find((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
@@ -121,7 +121,7 @@ function indexTranscript(
   maxBytes: number,
 ): { read: number; pending: boolean } {
   const idle = { read: 0, pending: false };
-  const launch = interfaceById(session.interface).launch;
+  const launch = sessionFiles(session);
   const path = launch?.readTranscript && transcriptFile(session, options);
   if (!launch?.readTranscript || !path) return idle;
   const size = statSync(path, { throwIfNoEntry: false })?.size;

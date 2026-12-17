@@ -12,9 +12,11 @@ import { readClaudeTranscript } from './claude-code-transcript.ts';
 import { claudeLastContext, claudeTranscriptUsage } from './claude-code-usage.ts';
 
 function modeArguments(plan: LaunchPlan): string[] {
-  if (plan.mode === 'fork') return ['--resume', plan.parentId ?? '', '--fork-session'];
-  if (plan.mode === 'resume') return ['--resume', plan.sessionId ?? ''];
-  return ['--session-id', plan.sessionId ?? ''];
+  if (plan.mode === 'fork') {
+    return ['--resume', plan.parentId ?? '', '--fork-session', '--session-id', plan.sessionId];
+  }
+  if (plan.mode === 'resume') return ['--resume', plan.sessionId];
+  return ['--session-id', plan.sessionId];
 }
 
 const AGENTS_TIMEOUT_MILLISECONDS = 3000;

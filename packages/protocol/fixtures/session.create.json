@@ -1,0 +1,31 @@
+{
+  "method": "session.create",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "method": "session.create",
+    "params": {
+      "workspace": "shop",
+      "name": "cache",
+      "kind": "active"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 14,
+    "result": {
+      "session": {
+        "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+        "name": "cache",
+        "workspace": "shop",
+        "kind": "active",
+        "status": "running",
+        "interface": "rucher",
+        "mode": "server",
+        "harness": "claude-code",
+        "model": "opus",
+        "attachedTo": { "kind": "server" }
+      }
+    }
+  }
+}

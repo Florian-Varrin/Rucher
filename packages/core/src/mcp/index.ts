@@ -1,6 +1,13 @@
 export {
+  type CallerIdentity,
   createSessionResolver,
   type SessionResolver,
   type SessionResolverOptions,
 } from './session.ts';
-export { type ToolDefinition, type ToolOutput, TOOLS } from './tools.ts';
+export {
+  INTERACTIVE_ONLY,
+  type ToolDefinition,
+  type ToolOutput,
+  TOOLS,
+  toolsFor,
+} from './tools.ts';

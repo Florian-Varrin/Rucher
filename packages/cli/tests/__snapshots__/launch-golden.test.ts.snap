@@ -20,6 +20,8 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "--resume",
     "<id-0>",
     "--fork-session",
+    "--session-id",
+    "<id-2>",
     "--name",
     "shop-alt",
     "--append-system-prompt-file",
@@ -35,8 +37,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
     "RUCHER_PROMPT_VERSION": "abcdef012345",
-    "RUCHER_SESSION_ID": "<id-0>",
-    "RUCHER_SESSION_KIND": "temp",
+    "RUCHER_SESSION_ID": "<id-2>",
     "RUCHER_SESSION_NAME": "shop-alt",
     "RUCHER_WS": "shop"
   }
@@ -62,6 +63,8 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
     "--resume",
     "<id-0>",
     "--fork-session",
+    "--session-id",
+    "<id-3>",
     "--name",
     "shop-keep",
     "--append-system-prompt-file",
@@ -77,8 +80,7 @@ exports[`launch commands, env, notices and prompt files stay byte-identical > fo
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
     "RUCHER_PROMPT_VERSION": "abcdef012345",
-    "RUCHER_SESSION_ID": "<id-0>",
-    "RUCHER_SESSION_KIND": "active",
+    "RUCHER_SESSION_ID": "<id-3>",
     "RUCHER_SESSION_NAME": "shop-keep",
     "RUCHER_WS": "shop"
   }

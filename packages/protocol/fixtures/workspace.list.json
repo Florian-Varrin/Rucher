@@ -1,0 +1,22 @@
+{
+  "method": "workspace.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "method": "workspace.list",
+    "params": {}
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 12,
+    "result": {
+      "workspaces": [
+        {
+          "name": "shop",
+          "runDirectory": "/home/dev/.local/share/rucher/workspaces/shop",
+          "repos": ["shop-api", "shop-web"]
+        }
+      ]
+    }
+  }
+}

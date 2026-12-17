@@ -4,6 +4,8 @@ import {
   checkDetached,
   checkForkOptions,
   interactiveHolder,
+  localProcesses,
+  launchAbandoned,
   launchEnded,
   harnessLaunch,
   type LaunchPlan,
@@ -14,6 +16,9 @@ import {
   prepareResume,
   type SessionKind,
 } from '@rucher/core';
+import { loadGlobalConfig, resolveConfig } from '@rucher/config';
+import { INTERFACES, type InterfaceId } from '@rucher/protocol';
+import { rucherPaths } from '@rucher/system';
 import { rucherInjection } from '../injection.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
@@ -68,6 +73,21 @@ export interface NewSessionOptions {
   model?: string | undefined;
 }
 
+// The flag wins over the `interface` key of the workspace, then the global config.
+export function newSessionInterface(carnet: Carnet, io: Io, flag?: string): InterfaceId {
+  if (flag !== undefined) {
+    if (!(INTERFACES as readonly string[]).includes(flag)) {
+      throw new CliError(`Unknown interface ${flag}`, `--interface ${INTERFACES.join(' or ')}`);
+    }
+    return flag as InterfaceId;
+  }
+  const resolved = resolveConfig({
+    global: loadGlobalConfig(rucherPaths(io.env).config),
+    workspace: carnet.workspace?.config,
+  });
+  return (resolved.values.get('interface') as InterfaceId | undefined) ?? 'claude-code';
+}
+
 export function planNew(carnet: Carnet, io: Io, options: NewSessionOptions): CliLaunch {
   const plan = prepareNew(carnet, {
     kind: options.kind,
@@ -107,7 +127,7 @@ export function liveAttach(
   live?: LiveCheck,
 ): AttachLaunch | undefined {
   const session = findSession(carnet, reference);
-  checkDetached(session);
+  checkDetached(session, localProcesses(io.env));
   const launch = harnessLaunch(session.interface);
   const found = (live ?? ((id) => launch.liveSession?.(id, io.env)))(session.id);
   if (!found) return undefined;
@@ -149,17 +169,20 @@ export function planFork(
 }
 
 export function startLaunch(carnet: Carnet, launch: CliLaunch, pid?: number): void {
-  const id = launch.plan.sessionId;
-  if (id && pid !== undefined) {
-    carnet.sessions.attach(id, interactiveHolder(pid, new Date().toISOString()));
+  if (pid !== undefined) {
+    carnet.sessions.attach(launch.plan.sessionId, interactiveHolder(pid, new Date().toISOString()));
   }
   launchStarted(carnet, launch.plan);
 }
 
 export function finishLaunch(carnet: Carnet, launch: CliLaunch, pid?: number): void {
   const id = launch.plan.sessionId;
-  if (id && pid !== undefined && carnet.sessions.get(id)) carnet.sessions.detach(id, pid);
+  if (pid !== undefined && carnet.sessions.get(id)) carnet.sessions.detach(id, pid);
   launchEnded(carnet, launch.plan);
+}
+
+export function abandonLaunch(carnet: Carnet, launch: CliLaunch): void {
+  launchAbandoned(carnet, launch.plan);
 }
 
 // Spawned asynchronously so the child's pid is known while it runs. Ctrl-C reaches the child

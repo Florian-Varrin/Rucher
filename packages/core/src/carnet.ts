@@ -37,7 +37,7 @@ import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } fr
 import { handedOn, type RunStart } from './workflow-steps.ts';
 import { addReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
-import { checkDetached, type ProcessProbe } from './attach.ts';
+import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
@@ -109,6 +109,7 @@ import {
   createSession,
   type CreateSessionInput,
   defaultSession,
+  discardSession,
   dropSession,
   endSession,
   ensureSession,
@@ -131,6 +132,7 @@ import {
   setSessionStatus,
   attachSession,
   detachSession,
+  setHarnessRef,
   demoteSession,
   promoteSession,
   renameSession,
@@ -165,7 +167,7 @@ import {
   type SearchOptions,
 } from './search.ts';
 import { endTurn, failTurn, getTurn, startTurn, waitTurn } from '@rucher/carnet';
-import { interfaceById, type TranscriptUsage } from './harnesses/registry.ts';
+import { sessionFiles, type TranscriptUsage } from './harnesses/registry.ts';
 import { CarnetStore } from './store.ts';
 import { transaction } from '@rucher/carnet';
 import {
@@ -286,11 +288,12 @@ export class Carnet {
         this.releaseClosedSandboxes(id);
         if (!options.purge) return { ...session, transcripts: [] };
         forgetTranscript(this.ctx, id);
-        const transcripts =
-          interfaceById(session.interface).launch?.transcriptFiles(session, this.env) ?? [];
+        const transcripts = sessionFiles(session)?.transcriptFiles(session, this.env) ?? [];
         for (const file of transcripts) rmSync(file, { recursive: true, force: true });
         return { ...session, transcripts };
       }),
+    // Deletes the row, so its name is free again.
+    discard: (id: string) => this.write(() => discardSession(this.ctx, id)),
     default: () => defaultSession(this.ctx),
     byName: (name: string) => sessionByName(this.ctx, name),
     byHarnessProcess: (id: string, processId: number) =>
@@ -308,8 +311,17 @@ export class Carnet {
     // Refused while a live process holds the session; a dead holder is replaced.
     attach: (id: string, holder: AttachedTo, probe?: ProcessProbe) =>
       this.write(() => {
-        checkDetached(requireSession(this.ctx, id), probe);
+        checkDetached(requireSession(this.ctx, id), probe ?? localProcesses(this.env));
         return attachSession(this.ctx, id, holder);
+      }),
+    setHarnessRef: (id: string, harnessRef: string) =>
+      this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
+    // The server lets go of a session it held: its turn and its run end with it.
+    detachServer: (id: string) =>
+      this.write(() => {
+        const session = detachSession(this.ctx, id, (holder) => holder.kind === 'server');
+        endTurn(this.ctx, id);
+        return session.status === 'running' ? endSession(this.ctx, id) : session;
       }),
     detach: (id: string, pid: number) =>
       this.write(() =>

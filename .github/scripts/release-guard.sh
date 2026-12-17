@@ -11,7 +11,7 @@ set -euo pipefail
 
 PACKAGES="protocol carnet cli"
 BUNDLED_PATHS=(packages/system packages/config packages/core packages/render packages/harness-claude-code
-  packages/mcp plugins)
+  packages/mcp packages/server plugins)
 
 last_stable() {
   git for-each-ref --format='%(refname:short)' "refs/tags/$1-v*" |

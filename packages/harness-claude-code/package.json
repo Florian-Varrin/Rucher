@@ -11,11 +11,16 @@
       "development": "./src/index.ts",
       "default": "./dist/index.mjs"
     },
+    "./sdk": {
+      "development": "./src/sdk/index.ts",
+      "default": "./dist/sdk.mjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "exports": {
       ".": "./dist/index.mjs",
+      "./sdk": "./dist/sdk.mjs",
       "./package.json": "./package.json"
     }
   },
@@ -26,6 +31,7 @@
     "check": "vp check"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@rucher/carnet": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/protocol": "workspace:*",

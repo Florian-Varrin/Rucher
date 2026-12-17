@@ -89,14 +89,17 @@ test('launch commands, env, notices and prompt files stay byte-identical', () =>
   mkdirSync(gone);
   carnet.sessions.create({ id: 'shop-gone-id', kind: 'active', name: 'shop-gone', cwd: gone });
   rmSync(gone, { recursive: true });
-  const normalise = normaliser([activeId, tempId], {
-    root,
-    api,
-    gone,
-    ...env,
-    node: process.execPath,
-    repository: fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, ''),
-  });
+  const normalise = normaliser(
+    [activeId, tempId, forked.plan.sessionId, activeFork.plan.sessionId],
+    {
+      root,
+      api,
+      gone,
+      ...env,
+      node: process.execPath,
+      repository: fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, ''),
+    },
+  );
   const errors = [
     failure(() => planNew(carnet, io(), { kind: 'active' })),
     failure(() => planNew(carnet, io(), { kind: 'active', name: 'shop-auth' })),

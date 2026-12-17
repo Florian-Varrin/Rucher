@@ -122,6 +122,9 @@ expect pass 'bundled: a plugin skill with a cli changeset' env CLI_BUMPED=true b
 git tag cli-v0.1.1
 echo b > packages/core/a.ts && git commit -qam code
 expect fail 'bundled: core code since the last cli tag' bash "$guard" bundled
+git tag cli-v0.1.2
+mkdir -p packages/server && echo a > packages/server/a.ts && git add -A && git commit -qm server
+expect fail 'bundled: server code since the last cli tag' bash "$guard" bundled
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures release-guard test(s) failed"

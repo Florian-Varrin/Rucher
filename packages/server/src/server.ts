@@ -1,0 +1,446 @@
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { createServer, type Server as NetServer, type Socket } from 'node:net';
+import { dirname } from 'node:path';
+import * as z from 'zod/v4';
+import { loadGlobalConfig, loadProfiles, profileLookup, resolveConfig } from '@rucher/config';
+import {
+  type CarnetStore,
+  listWorkspaces,
+  loadWorkspace,
+  openCarnetStore,
+  withoutSessionEnv,
+} from '@rucher/core';
+import {
+  type ClientInfo,
+  encodeLine,
+  ERROR_CODES,
+  type EventName,
+  type EventPayload,
+  failure,
+  type Harness,
+  type Id,
+  isMethodName,
+  METHODS,
+  type MethodName,
+  notification,
+  parseLine,
+  PROTOCOL_VERSION,
+  ProtocolError,
+  type Request,
+  RucherError,
+  success,
+  type Transport,
+} from '@rucher/protocol';
+import { socketTransport } from '@rucher/protocol/node';
+import { rucherPaths, serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import { createLog, type Log } from './log.ts';
+import { type McpListener, startMcpListener } from './mcp-listener.ts';
+import { Relay } from './relay.ts';
+import { Runners, sessionSummary } from './runners.ts';
+import { Tokens } from './tokens.ts';
+
+export interface HistoryReader {
+  (
+    session: string,
+    cwd: string,
+    limit: number,
+  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string }[]>;
+}
+
+export interface ServerOptions {
+  env: NodeJS.ProcessEnv;
+  version: string;
+  // Built once the server holds Carnet, which the harness hooks read.
+  harness: (store: CarnetStore) => Harness;
+  history: HistoryReader;
+  socketPath?: string;
+  pollMs?: number;
+  idleMinutes?: number;
+  // How long session.close waits for a runner to stop before releasing it anyway.
+  closeTimeoutMs?: number;
+  log?: Log;
+}
+
+export interface RunningServer {
+  socketPath: string;
+  mcpUrl: string;
+  stop(): Promise<void>;
+  // Resolves once the server has stopped, by a client or when idle.
+  readonly stopped: Promise<void>;
+}
+
+interface Connection {
+  transport: Transport;
+  client: ClientInfo | undefined;
+  subscribed: boolean;
+}
+
+function errorObject(error: unknown) {
+  if (error instanceof ProtocolError) return error.toErrorObject();
+  if (error instanceof RucherError) {
+    return {
+      code: ERROR_CODES.CARNET_ERROR,
+      message: error.message,
+      data: { code: error.code, ...(error.hint ? { hint: error.hint } : {}) },
+    };
+  }
+  return { code: ERROR_CODES.INTERNAL_ERROR, message: (error as Error).message ?? String(error) };
+}
+
+function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
+  const resolved = resolveConfig({ global: loadGlobalConfig(rucherPaths(env).config) });
+  const value = resolved.values.get('server.idleMinutes');
+  return typeof value === 'number' ? value : 15;
+}
+
+function mainOnly(target: { to: string }): void {
+  if (target.to !== 'main') {
+    throw new ProtocolError(
+      ERROR_CODES.NOT_SUPPORTED,
+      `Messages to ${target.to} come with the server's agents; only main for now`,
+    );
+  }
+}
+
+type Handler = (params: never, connection: Connection) => unknown;
+
+// A result with what the connection gets right after it.
+class Reply {
+  constructor(
+    readonly result: unknown,
+    readonly after: () => void,
+  ) {}
+}
+
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  // The launcher's session variables would bind the server's agents to the launcher's session.
+  const env = withoutSessionEnv(options.env);
+  const socketPath = options.socketPath ?? serverSocketPath(env);
+  const attempt = takeServerLock(env);
+  if ('heldBy' in attempt) {
+    throw new ProtocolError(
+      ERROR_CODES.SERVER_UNAVAILABLE,
+      `A Rucher server already runs (pid ${attempt.heldBy.pid})`,
+      { pid: attempt.heldBy.pid },
+    );
+  }
+  const lock = attempt;
+  const log = options.log ?? createLog(serverLogPath(env));
+  const startedAt = new Date().toISOString();
+  const connections = new Set<Connection>();
+  const tokens = new Tokens();
+  let store: CarnetStore | undefined;
+  let mcp: McpListener | undefined;
+  let net: NetServer | undefined;
+  let runners: Runners;
+  let relay: Relay;
+
+  function broadcast<E extends EventName>(event: E, payload: EventPayload<E>, all: boolean): void {
+    const line = encodeLine(notification(event, payload as Record<string, unknown>));
+    for (const connection of connections) {
+      if (connection.client && (all || connection.subscribed)) connection.transport.send(line);
+    }
+  }
+
+  const handlers: { [M in MethodName]?: Handler } = {
+    initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
+      connection.client = params.client;
+      log.write(`client ${params.client.name} connected`);
+      return {
+        protocolVersion: PROTOCOL_VERSION,
+        server: { name: 'rucher', version: options.version },
+      };
+    },
+    'server.status': () => ({
+      version: options.version,
+      protocolVersion: PROTOCOL_VERSION,
+      pid: process.pid,
+      startedAt,
+      socketPath,
+      clients: [...connections].filter((connection) => connection.client).length,
+      runners: runners.size,
+      sessions: runners.ids(),
+      logPath: log.path,
+      mcp: mcp ? { url: mcp.url } : null,
+    }),
+    'server.stop': (params: { force?: boolean }) => {
+      if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
+      const count = runners.size;
+      setImmediate(() => void stop());
+      return { stopping: true, runners: count };
+    },
+    'state.snapshot': (params: { workspace?: string }) => {
+      const names = params.workspace
+        ? [params.workspace]
+        : listWorkspaces(env).map((workspace) => workspace.name);
+      // The feed is caught up inside the same read, so subscribing from seq replays nothing.
+      return store!.read(() => {
+        const workspaces = names.map((name) => store!.workspace(name).status.view({ all: true }));
+        relay.poll((event, payload) => broadcast(event, payload, false));
+        return {
+          at: new Date().toISOString(),
+          seq: relay.position,
+          workspaces,
+          runners: runners.info(),
+        };
+      });
+    },
+    'state.subscribe': (params: { since?: number }, connection) => {
+      const since = params.since;
+      if (since !== undefined && relay.missed(since)) {
+        return new Reply({ seq: relay.position, resync: true }, () => {
+          connection.subscribed = true;
+        });
+      }
+      // The backlog follows the result, up to where the feed is then, and live batches after it.
+      return new Reply({ seq: relay.position, resync: false }, () => {
+        if (since !== undefined && since < relay.position) {
+          const changes = relay.backlog(since);
+          if (changes.length > 0) {
+            connection.transport.send(encodeLine(notification('changes', { changes })));
+          }
+        }
+        connection.subscribed = true;
+      });
+    },
+    'workspace.list': () => ({
+      workspaces: listWorkspaces(env).map((workspace) => ({
+        name: workspace.name,
+        runDirectory: workspace.runDirectory,
+        repos: workspace.repos.map((repo) => repo.name),
+      })),
+    }),
+    'session.list': (params: { workspace?: string; all?: boolean }) => {
+      const names = params.workspace
+        ? [params.workspace]
+        : listWorkspaces(env).map((workspace) => workspace.name);
+      return {
+        sessions: names.flatMap((name) =>
+          store!
+            .workspace(name)
+            .sessions.list({ includeTemp: params.all, includeArchived: params.all })
+            .map(sessionSummary),
+        ),
+      };
+    },
+    'session.create': (params: Parameters<Runners['create']>[0]) => ({
+      session: runners.create(params),
+    }),
+    'session.resume': (params: { session: string }) => ({
+      session: runners.resume(params.session),
+    }),
+    'session.close': async (params: { session: string }) => ({
+      session: await runners.close(params.session),
+    }),
+    'chat.send': async (params: { session: string; target: { to: string }; text: string }) => {
+      mainOnly(params.target);
+      return { accepted: await runners.send(params.session, params.text) };
+    },
+    'chat.interrupt': async (params: { session: string; target: { to: string } }) => {
+      mainOnly(params.target);
+      return { interrupted: await runners.interrupt(params.session) };
+    },
+    'chat.history': async (params: { session: string; limit?: number }) => {
+      const { session } = runners.resolve(params.session);
+      if (!session.cwd || session.mode !== 'server') return { messages: [] };
+      const messages = await options.history(
+        session.harnessRef ?? session.id,
+        session.cwd,
+        params.limit ?? 50,
+      );
+      return { messages: messages.map((message) => ({ ...message, at: null })) };
+    },
+    'permission.resolve': (params: {
+      id: string;
+      decision: 'allow' | 'deny';
+      reason?: string;
+    }) => ({
+      resolved: runners.resolvePermission(params.id, params.decision === 'allow', params.reason),
+    }),
+    'config.show': (params: { workspace?: string }) => {
+      const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;
+      const config = rucherPaths(env).config;
+      const resolved = resolveConfig({
+        global: loadGlobalConfig(config),
+        workspace: workspace?.config,
+        profiles: profileLookup(loadProfiles(config, workspace)),
+      });
+      return {
+        workspace: workspace?.name ?? null,
+        values: Object.fromEntries(resolved.values),
+        sources: Object.fromEntries(resolved.sources),
+        problems: workspace?.configProblem
+          ? [workspace.configProblem, ...resolved.problems]
+          : resolved.problems,
+      };
+    },
+  };
+
+  async function dispatch(request: Request, connection: Connection): Promise<unknown> {
+    const name = request.method;
+    if (!isMethodName(name)) {
+      throw new ProtocolError(ERROR_CODES.METHOD_NOT_FOUND, `Unknown method ${name}`);
+    }
+    if (!connection.client && name !== 'initialize') {
+      throw new ProtocolError(ERROR_CODES.INVALID_REQUEST, 'initialize first');
+    }
+    const spec = METHODS[name];
+    const handler = handlers[name];
+    if (spec.status === 'draft' || !handler) {
+      throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, `${name} is not available yet`);
+    }
+    const parsed = spec.params.safeParse(request.params ?? {});
+    if (!parsed.success) {
+      throw new ProtocolError(
+        ERROR_CODES.INVALID_PARAMS,
+        `Invalid ${name} params: ${z.prettifyError(parsed.error)}`,
+      );
+    }
+    if (name === 'initialize') {
+      const version = (parsed.data as { protocolVersion: number }).protocolVersion;
+      if (version !== PROTOCOL_VERSION) {
+        throw new ProtocolError(
+          ERROR_CODES.PROTOCOL_MISMATCH,
+          `Server speaks protocol ${PROTOCOL_VERSION}, this client ${version}`,
+          { server: PROTOCOL_VERSION, client: version },
+        );
+      }
+    }
+    return await handler(parsed.data as never, connection);
+  }
+
+  function answer(connection: Connection, id: Id | null, run: () => Promise<unknown>): void {
+    run().then(
+      (result) => {
+        const reply = result instanceof Reply ? result : undefined;
+        if (id !== null)
+          connection.transport.send(encodeLine(success(id, reply ? reply.result : result)));
+        reply?.after();
+      },
+      (error: unknown) => {
+        if (!(error instanceof ProtocolError) && !(error instanceof RucherError)) {
+          log.write(`internal error: ${(error as Error).stack ?? String(error)}`);
+        }
+        connection.transport.send(encodeLine(failure(id, errorObject(error))));
+      },
+    );
+  }
+
+  let lastActivity = Date.now();
+
+  function accept(socket: Socket): void {
+    const connection: Connection = {
+      transport: socketTransport(socket),
+      client: undefined,
+      subscribed: false,
+    };
+    connections.add(connection);
+    connection.transport.onLine((line) => {
+      let message;
+      try {
+        message = parseLine(line);
+      } catch (error) {
+        connection.transport.send(encodeLine(failure(null, errorObject(error))));
+        return;
+      }
+      if (message.kind !== 'request') return;
+      const request = message.message;
+      answer(connection, request.id, () => dispatch(request, connection));
+    });
+    connection.transport.onClose(() => {
+      connections.delete(connection);
+      if (connection.client) log.write(`client ${connection.client.name} disconnected`);
+      lastActivity = Date.now();
+    });
+  }
+
+  async function teardown(): Promise<void> {
+    if (net) await new Promise<void>((resolve) => net!.close(() => resolve()));
+    if (process.platform !== 'win32') rmSync(socketPath, { force: true });
+    await mcp?.close();
+    store?.close();
+    lock.release();
+  }
+
+  try {
+    store = openCarnetStore({ env });
+    // The lock is held, so a session still held by a server was left by a dead one.
+    for (const id of store.releaseServerSessions()) log.write(`session ${id} released`);
+    const purged = store.workspace(null).changes.purge();
+    if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
+    relay = new Relay(store);
+    mcp = await startMcpListener(store, tokens, (line) => log.write(line));
+    runners = new Runners({
+      store,
+      env,
+      harness: options.harness(store),
+      tokens,
+      mcpUrl: () => mcp!.url,
+      emit: (event, payload) => broadcast(event, payload, true),
+      changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
+      log: (line) => log.write(line),
+      closeTimeoutMs: options.closeTimeoutMs,
+    });
+    net = createServer(accept);
+    mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
+    // The socket only gets 0600 once bound: a private folder covers the moment before.
+    if (process.platform !== 'win32') chmodSync(dirname(socketPath), 0o700);
+    // The lock is held, so a socket file left here belongs to a dead server.
+    if (process.platform !== 'win32') rmSync(socketPath, { force: true });
+    await new Promise<void>((resolve, reject) => {
+      net!.once('error', reject);
+      net!.listen(socketPath, () => {
+        net!.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    await teardown();
+    throw error;
+  }
+  if (process.platform !== 'win32') chmodSync(socketPath, 0o600);
+  log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
+
+  const poll = setInterval(() => {
+    try {
+      relay.poll((event, payload) => broadcast(event, payload, false));
+    } catch (error) {
+      log.write(`relay error: ${(error as Error).message}`);
+    }
+  }, options.pollMs ?? 250);
+
+  const idleLimit = (options.idleMinutes ?? configuredIdleMinutes(env)) * 60_000;
+  const idle = setInterval(
+    () => {
+      const busy = runners.size > 0 || [...connections].some((connection) => connection.client);
+      if (busy) lastActivity = Date.now();
+      else if (idleLimit > 0 && Date.now() - lastActivity >= idleLimit) {
+        log.write('idle: stopping');
+        void stop();
+      }
+    },
+    Math.min(Math.max(idleLimit / 4, 250), 60_000),
+  );
+  idle.unref();
+
+  let stopping: Promise<void> | undefined;
+  let resolveStopped!: () => void;
+  const stopped = new Promise<void>((resolve) => {
+    resolveStopped = resolve;
+  });
+
+  function stop(): Promise<void> {
+    stopping ??= (async () => {
+      clearInterval(poll);
+      clearInterval(idle);
+      await runners.closeAll();
+      for (const connection of connections) connection.transport.close();
+      await teardown();
+      log.write('server stopped');
+      resolveStopped();
+    })();
+    return stopping;
+  }
+
+  return { socketPath, mcpUrl: mcp.url, stop, stopped };
+}

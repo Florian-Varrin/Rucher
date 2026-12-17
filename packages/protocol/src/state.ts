@@ -1,0 +1,144 @@
+import * as z from 'zod/v4';
+import { InterfaceSchema, ModeSchema } from './interface.ts';
+import { HARNESS_IDS } from './run.ts';
+
+// The structured status view Carnet computes, as plain data: every string a client shows is built
+// from it by the client.
+const count = z.number().int().nonnegative();
+
+export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
+
+export const TableItemSchema = z.object({
+  session: z.string(),
+  text: z.string(),
+  status: z.string().nullable(),
+  updatedAt: z.string(),
+});
+
+export const AgentViewSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  kind: z.string(),
+  abbr: z.string(),
+  status: z.string(),
+  gesture: z.string(),
+  action: z.string(),
+  detail: z.object({
+    questions: count.optional(),
+    findings: z.object({ pending: count, blocking: count, deferred: count }).optional(),
+  }),
+  blockedOn: z.string().nullable(),
+  blocked: z.boolean(),
+  note: z.string().nullable(),
+  pinned: z.boolean(),
+  promotedFrom: z.string().nullable(),
+  reportPath: z.string().nullable(),
+  sandbox: z.string().nullable(),
+  target: z.string().nullable(),
+});
+
+export const NoteActivitySchema = z.object({
+  activity: z.string(),
+  note: z.number().int(),
+  kind: z.string(),
+  text: z.string(),
+  similarNotes: z.array(z.number().int()),
+  replacedBy: z.number().int().nullable(),
+  at: z.string(),
+});
+
+export const SessionKindSchema = z.enum(['active', 'temp']);
+export const SessionStatusSchema = z.enum(['running', 'idle', 'archived']);
+
+export const SessionViewSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  kind: SessionKindSchema,
+  status: SessionStatusSchema,
+  interface: z.string(),
+  turn: TurnSchema.nullable(),
+  main: TableItemSchema.nullable(),
+  agents: z.array(AgentViewSchema),
+  waiting: z.array(AgentViewSchema),
+  blocked: z.array(AgentViewSchema),
+  running: z.array(AgentViewSchema),
+  notes: z.array(NoteActivitySchema),
+});
+
+export const StatusViewSchema = z.object({
+  at: z.string(),
+  workspace: z.string().nullable(),
+  sessions: z.array(SessionViewSchema),
+  kinds: z.array(z.object({ name: z.string(), abbr: z.string() })),
+});
+export type StatusViewData = z.infer<typeof StatusViewSchema>;
+
+// The process a session is attached to; an interactive holder is the harness process.
+export const AttachedToSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('server') }),
+    z.object({
+      kind: z.literal('interactive'),
+      pid: z.number().int().positive(),
+      pidStart: z.string(),
+      at: z.string(),
+    }),
+  ])
+  .nullable();
+
+export const SessionSummarySchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  workspace: z.string().nullable(),
+  kind: SessionKindSchema,
+  status: SessionStatusSchema,
+  interface: InterfaceSchema,
+  mode: ModeSchema,
+  harness: z.enum(HARNESS_IDS).nullable(),
+  model: z.string().nullable(),
+  attachedTo: AttachedToSchema,
+});
+export type SessionSummary = z.infer<typeof SessionSummarySchema>;
+
+// A question the main still waits on, so a client that connects later can answer it.
+export const PendingPermissionSchema = z.object({
+  id: z.string(),
+  tool: z.string(),
+  input: z.unknown(),
+  reason: z.string().optional(),
+});
+export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
+
+export const RunnerInfoSchema = z.object({
+  session: z.string(),
+  harness: z.enum(HARNESS_IDS),
+  activity: z.enum(['working', 'waiting', 'idle']),
+  permissions: z.array(PendingPermissionSchema),
+});
+export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
+
+export const ChangeSchema = z.object({
+  seq: z.number().int().positive(),
+  at: z.string(),
+  workspace: z.string().nullable(),
+  session: z.string().nullable(),
+  entity: z.string(),
+  id: z.string(),
+  op: z.enum(['insert', 'update', 'delete']),
+  payload: z.record(z.string(), z.unknown()).nullable(),
+});
+export type ChangeData = z.infer<typeof ChangeSchema>;
+
+// origin: `default`, `profile <name>` or `key`, as `rucher config show --sources` prints it.
+export const ConfigSourceSchema = z.object({
+  level: z.enum(['default', 'global', 'workspace', 'session']),
+  origin: z.string(),
+});
+
+export const ResolvedConfigSchema = z.object({
+  workspace: z.string().nullable(),
+  values: z.record(z.string(), z.unknown()),
+  sources: z.record(z.string(), ConfigSourceSchema),
+  problems: z.array(z.string()),
+});
+export type ResolvedConfigData = z.infer<typeof ResolvedConfigSchema>;

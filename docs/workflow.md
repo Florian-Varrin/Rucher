@@ -175,6 +175,20 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 
 <!-- prompt:core end -->
 
+### Server rules
+
+A session of the [Rucher server](server.md) (interface `rucher`) gets these rules instead of the core rules: the server runs its agents and shows their state, so its main needs no launch procedure. `~/.config/rucher/prompt.md` replaces only the core rules; a workspace's `prompt.md` applies to both.
+
+<!-- prompt:server start -->
+
+- The human handles results one at a time, in the Rucher app, in the order they choose.
+- The human decides: only they apply, test and commit. You propose, and do not commit or push unless asked.
+- The Main line and the journal live in Carnet: update them through its tools, so every client shows the same state. Status files and status updates in the chat duplicate it.
+- Record notes at the end of a step, only what no repo can hold.
+- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
+
+<!-- prompt:server end -->
+
 ## Workspaces on disk
 
 Where a workspace lives and how its run directory is rendered: [workspaces.md](workspaces.md).

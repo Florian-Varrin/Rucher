@@ -5,7 +5,8 @@ export default defineConfig({
     entry: { cli: 'src/cli.ts' },
     dts: false,
     // The private packages ship inside the CLI; protocol and carnet are published on their own.
-    noExternal: [/^@rucher\/(?!protocol$|carnet$)/],
+    // Subpaths too: a bundled copy of @rucher/protocol/node would bring its own error classes.
+    noExternal: [/^@rucher\/(?!(?:protocol|carnet)(?:\/|$))/],
   },
   test: {
     setupFiles: ['tests/setup.ts'],

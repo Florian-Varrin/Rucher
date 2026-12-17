@@ -217,6 +217,10 @@ const kinds: Handler = (complete) => suggestKinds(processContext(), complete);
 const workflows: Handler = (complete) => suggestWorkflows(processContext(), complete);
 
 const workspace = { ws: workspaces } as const;
+const interfaces: Handler = (complete) => {
+  complete('claude-code', 'Claude Code in this terminal');
+  complete('rucher', 'the Rucher server (preview)');
+};
 
 export const completionConfig = {
   subCommands: {
@@ -224,8 +228,8 @@ export const completionConfig = {
     log: { options: { session: sessions, kind: agentKinds, ...workspace } },
     find: { options: workspace },
     report: { args: { name: agents }, options: { session: sessions, ...workspace } },
-    new: { options: workspace },
-    tmp: { options: workspace },
+    new: { options: { interface: interfaces, ...workspace } },
+    tmp: { options: { interface: interfaces, ...workspace } },
     resume: { args: { session: sessions }, options: workspace },
     fork: { args: { session: sessions }, options: workspace },
     sessions: {
@@ -278,6 +282,7 @@ export const completionConfig = {
         check: { options: workspace },
       },
     },
+    server: { subCommands: { chat: { args: { session: sessions } } } },
     profiles: {
       subCommands: {
         list: { options: workspace },

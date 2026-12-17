@@ -10,7 +10,27 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   core: ['protocol', 'config', 'carnet', 'system', 'render'],
   'harness-claude-code': ['protocol', 'config', 'carnet', 'system', 'render', 'core'],
   mcp: ['protocol', 'config', 'carnet', 'system', 'render', 'core'],
-  cli: ['protocol', 'config', 'carnet', 'system', 'render', 'core', 'harness-claude-code', 'mcp'],
+  server: [
+    'protocol',
+    'config',
+    'carnet',
+    'system',
+    'render',
+    'core',
+    'harness-claude-code',
+    'mcp',
+  ],
+  cli: [
+    'protocol',
+    'config',
+    'carnet',
+    'system',
+    'render',
+    'core',
+    'harness-claude-code',
+    'mcp',
+    'server',
+  ],
 };
 
 const PACKAGES = Object.keys(ALLOWED_IMPORTS);

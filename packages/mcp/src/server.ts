@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import type { Agent } from '@rucher/carnet';
@@ -11,13 +11,15 @@ import {
   type SessionResolver,
   type SessionResolverOptions,
 } from '@rucher/core';
-import { type ToolDefinition, TOOLS } from '@rucher/core';
+import { type ToolDefinition, toolsFor } from '@rucher/core';
 
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
 
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
+  // Which tools it exposes; interactive by default.
+  mode?: Mode | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
 }
 
@@ -99,7 +101,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: INSTRUCTIONS },
   );
-  for (const tool of TOOLS) {
+  for (const tool of toolsFor(options.mode ?? 'interactive')) {
     const validating = takesSession(tool.schema)
       ? tool.schema
       : tool.schema.extend({ session: z.unknown().optional() });

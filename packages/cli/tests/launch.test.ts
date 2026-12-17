@@ -5,6 +5,7 @@ import { createWorkspace, openCarnet } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { sessionEnd, sessionStart } from '../src/commands/hook.ts';
 import {
+  abandonLaunch,
   finishLaunch,
   liveAttach,
   planFork,
@@ -78,7 +79,7 @@ test("rucher new starts a named active session from the workspace's run director
     RUCHER_SESSION_NAME: 'shop-auth',
     RUCHER_WS: 'shop',
   });
-  expect(carnet.sessions.require(plan.plan.sessionId ?? '')).toMatchObject({
+  expect(carnet.sessions.require(plan.plan.sessionId)).toMatchObject({
     name: 'shop-auth',
     kind: 'active',
     status: 'running',
@@ -103,19 +104,19 @@ test('rucher tmp starts a temp session, named or not', () => {
     '--add-dir',
     api,
   ]);
-  expect(carnet.sessions.require(unnamed.plan.sessionId ?? '')).toMatchObject({
+  expect(carnet.sessions.require(unnamed.plan.sessionId)).toMatchObject({
     kind: 'temp',
     name: null,
   });
   const named = planNew(carnet, makeIo(), { kind: 'temp', name: 'shop-try' });
-  expect(carnet.sessions.require(named.plan.sessionId ?? '').kind).toBe('temp');
+  expect(carnet.sessions.require(named.plan.sessionId).kind).toBe('temp');
 });
 
 test('a launch runs the session, and its exit ends it once', () => {
   const { root, api, env, carnet } = shopWorkspace();
   const plan = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
   finishLaunch(carnet, plan);
-  const id = plan.plan.sessionId ?? '';
+  const id = plan.plan.sessionId;
   writeConversation(env, root, id);
   expect(carnet.sessions.require(id).status).toBe('idle');
   expect(carnet.sessions.require(id).endedAt).not.toBeNull();
@@ -138,16 +139,20 @@ test('a launch runs the session, and its exit ends it once', () => {
   expect(carnet.sessions.require(id).status).toBe('running');
 });
 
-test('rucher fork branches a session; the hook records the child with its parent', () => {
+test('rucher fork creates the branch under its own id; the hook keeps the row as it is', () => {
   const { root, api, env, carnet } = shopWorkspace();
   const parent = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
-  carnet.sessions.recordPromptVersion(parent.plan.sessionId ?? '', 'abcdef012345');
-  writeConversation(env, root, parent.plan.sessionId ?? '');
+  carnet.sessions.recordPromptVersion(parent.plan.sessionId, 'abcdef012345');
+  writeConversation(env, root, parent.plan.sessionId);
   const fork = planFork(carnet, makeIo({ env }), 'shop-auth', { name: 'shop-auth-alt' });
+  const id = fork.plan.sessionId;
+  expect(id).not.toBe(parent.plan.sessionId);
   expect(withoutInjection(fork.args)).toEqual([
     '--resume',
     parent.plan.sessionId,
     '--fork-session',
+    '--session-id',
+    id,
     '--name',
     'shop-auth-alt',
     '--append-system-prompt-file',
@@ -156,31 +161,56 @@ test('rucher fork branches a session; the hook records the child with its parent
     api,
   ]);
   expect(fork.env).toMatchObject({
-    RUCHER_SESSION_ID: parent.plan.sessionId,
-    RUCHER_SESSION_KIND: 'temp',
+    RUCHER_SESSION_ID: id,
     RUCHER_SESSION_NAME: 'shop-auth-alt',
     RUCHER_PROMPT_VERSION: 'abcdef012345',
   });
+  expect(carnet.sessions.require(id)).toMatchObject({
+    parentId: parent.plan.sessionId,
+    kind: 'temp',
+    name: 'shop-auth-alt',
+    interface: 'claude-code',
+    promptVersion: 'abcdef012345',
+  });
+  startLaunch(carnet, fork, process.pid);
+  expect(carnet.sessions.require(id).attachedTo).toMatchObject({
+    kind: 'interactive',
+    pid: process.pid,
+  });
+  expect(() => liveAttach(carnet, makeIo({ env }), id, () => undefined)).toThrowError(
+    /attached to process/,
+  );
   carnet.close();
   const payload = JSON.stringify({
-    session_id: 'child-session',
+    session_id: id,
     cwd: root,
     source: 'fork',
     session_title: 'shop-auth-alt',
   });
   expect(sessionStart(payload, makeIo({ env: { ...env, ...fork.env } }))).toBe(0);
   const after = openCarnet({ cwd: root, env });
-  expect(after.sessions.require('child-session')).toMatchObject({
+  expect(after.sessions.require(id)).toMatchObject({
     parentId: parent.plan.sessionId,
     kind: 'temp',
     name: 'shop-auth-alt',
     status: 'running',
   });
-  finishLaunch(after, fork);
-  expect(after.sessions.require('child-session').status).toBe('idle');
+  finishLaunch(after, fork, process.pid);
+  expect(after.sessions.require(id)).toMatchObject({ status: 'idle', attachedTo: null });
   expect(() => planFork(after, makeIo({ env }), 'shop-auth', { active: true })).toThrowError(
     /needs a name/,
   );
+  after.close();
+});
+
+test('a fork made inside the harness is recorded under the parent from the launch env', () => {
+  const { root, env, carnet } = shopWorkspace();
+  const parent = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  carnet.close();
+  const payload = JSON.stringify({ session_id: 'branch', cwd: root, source: 'fork' });
+  expect(sessionStart(payload, makeIo({ env: { ...env, ...parent.env } }))).toBe(0);
+  const after = openCarnet({ cwd: root, env });
+  expect(after.sessions.require('branch').parentId).toBe(parent.plan.sessionId);
   after.close();
 });
 
@@ -230,7 +260,7 @@ test('rucher new renders the run directory before launching, and needs a workspa
 test('resume and fork re-render the workspace of the session and keep its directory', () => {
   const { root, carnet, env } = shopWorkspace();
   const plan = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
-  writeConversation(env, root, plan.plan.sessionId ?? '');
+  writeConversation(env, root, plan.plan.sessionId);
   rmSync(join(root, '.claude'), { recursive: true });
   const resumed = planResume(carnet, makeIo({ env }), 'shop-auth');
   expect(resumed.cwd).toBe(root);
@@ -253,7 +283,7 @@ test('resume starts a session closed before its first message under the same id 
   const { root, api, env, carnet } = shopWorkspace();
   const plan = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
   finishLaunch(carnet, plan);
-  const id = plan.plan.sessionId ?? '';
+  const id = plan.plan.sessionId;
   const io = makeIo({ env });
   const fresh = planResume(carnet, io, 'shop-auth');
   expect(withoutInjection(fresh.args)).toEqual([
@@ -274,7 +304,7 @@ test('resume starts a session closed before its first message under the same id 
 test('resume keeps --resume when the conversation is filed under another directory', () => {
   const { env, carnet } = shopWorkspace();
   const plan = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
-  writeConversation(env, tempDirectory('elsewhere-'), plan.plan.sessionId ?? '');
+  writeConversation(env, tempDirectory('elsewhere-'), plan.plan.sessionId);
   const io = makeIo({ env });
   expect(planResume(carnet, io, 'shop-auth').args.slice(0, 2)).toEqual([
     '--resume',
@@ -302,7 +332,7 @@ test('fork refuses a session with no conversation yet and points to resume', () 
 test('resume attaches to a session the harness runs in the background, without marking a launch', () => {
   const { carnet, env } = shopWorkspace();
   const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
-  const id = created.plan.sessionId ?? '';
+  const id = created.plan.sessionId;
   startLaunch(carnet, created);
   const io = makeIo({ env });
   const attach = liveAttach(carnet, io, 'shop-auth', (sessionId) =>
@@ -334,7 +364,7 @@ test('resume refuses a session a live launcher child holds, and takes it once th
   }
   expect(error?.code).toBe('ATTACHED');
   finishLaunch(carnet, created, process.pid);
-  expect(carnet.sessions.require(created.plan.sessionId ?? '').attachedTo).toBeNull();
+  expect(carnet.sessions.require(created.plan.sessionId).attachedTo).toBeNull();
   expect(liveAttach(carnet, makeIo({ env }), 'shop-auth', () => undefined)).toBeUndefined();
 });
 
@@ -354,4 +384,18 @@ test('a launch whose attach fails stops the child and fails once it is gone', as
     }),
   ).rejects.toThrow('held');
   expect(() => process.kill(child!, 0)).toThrow();
+});
+
+test('an abandoned launch removes a new or forked row, and keeps a resumed one', () => {
+  const { carnet, env, root } = shopWorkspace();
+  const parent = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-auth' });
+  writeConversation(env, root, parent.plan.sessionId);
+  const fork = planFork(carnet, makeIo({ env }), 'shop-auth', { name: 'shop-auth-alt' });
+  const created = planNew(carnet, makeIo({ env }), { kind: 'active', name: 'shop-cache' });
+  const resumed = planResume(carnet, makeIo({ env }), 'shop-auth');
+  for (const launch of [fork, created, resumed]) abandonLaunch(carnet, launch);
+  expect(carnet.sessions.get(fork.plan.sessionId)).toBeUndefined();
+  expect(carnet.sessions.get(created.plan.sessionId)).toBeUndefined();
+  expect(carnet.sessions.require(parent.plan.sessionId).name).toBe('shop-auth');
+  carnet.close();
 });

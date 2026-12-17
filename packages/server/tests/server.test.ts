@@ -1,0 +1,510 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { connect as connectSocket } from 'node:net';
+import { join } from 'node:path';
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
+import { type Client, type EventName, type EventPayload, ProtocolError } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { serverLockPath } from '@rucher/system';
+import { type RunningServer, startServer } from '../src/index.ts';
+import { fakeHarness } from './fake-harness.ts';
+
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+function home(): NodeJS.ProcessEnv {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-server-'));
+  return {
+    RUCHER_HOME: root,
+    HOME: root,
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    // A server started from inside a Claude Code session inherits that session's variables.
+    RUCHER_SESSION_ID: 'launcher-session',
+    CLAUDE_CODE_SESSION_ID: 'launcher-conversation',
+    CLAUDE_PID: '1',
+    CLAUDECODE: '1',
+  };
+}
+
+function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
+  return {
+    env,
+    version: '0.0.0-test',
+    harness: () => harness,
+    history: (session: string) =>
+      Promise.resolve([{ id: 'm1', role: 'user' as const, text: `history of ${session}` }]),
+    socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
+    pollMs: 20,
+    idleMinutes: 0,
+  };
+}
+
+async function boot(idleMinutes = 0, pollMs = 20, closeTimeoutMs?: number) {
+  const env = home();
+  const repo = join(env.RUCHER_HOME!, 'repos', 'shop-api');
+  mkdirSync(repo, { recursive: true });
+  createWorkspace('shop', { repos: [repo], env });
+  const harness = fakeHarness();
+  const server = await startServer({
+    ...options(env, harness),
+    idleMinutes,
+    pollMs,
+    ...(closeTimeoutMs === undefined ? {} : { closeTimeoutMs }),
+  });
+  stops.push(() => server.stop());
+  return { env, server, harness, repo };
+}
+
+async function connect(server: RunningServer): Promise<Client> {
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  stops.unshift(() => Promise.resolve(client.close()));
+  return client;
+}
+
+function next<E extends EventName>(
+  client: Client,
+  event: E,
+  match: (payload: EventPayload<E>) => boolean = () => true,
+): Promise<EventPayload<E>> {
+  return new Promise((resolve) => {
+    const off = client.on(event, (payload) => {
+      if (!match(payload)) return;
+      off();
+      resolve(payload);
+    });
+  });
+}
+
+test('status, workspace list and config show answer through the socket', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  const status = await client.request('server.status', {});
+  expect(status).toMatchObject({
+    version: '0.0.0-test',
+    clients: 1,
+    runners: 0,
+    sessions: [],
+    mcp: { url: server.mcpUrl },
+  });
+  expect(server.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  const { workspaces } = await client.request('workspace.list', {});
+  expect(workspaces).toEqual([expect.objectContaining({ name: 'shop', repos: ['shop-api'] })]);
+  const config = await client.request('config.show', { workspace: 'shop' });
+  expect(config.values['server.idleMinutes']).toBe(15);
+});
+
+test('a second server on the same home is refused; a dead holder lock is taken over', async () => {
+  const { env } = await boot();
+  await expect(
+    startServer({ ...options(env), socketPath: join(env.RUCHER_HOME!, 'run', 'other.sock') }),
+  ).rejects.toThrow(/already runs/);
+
+  const other = home();
+  mkdirSync(join(other.RUCHER_HOME!, 'run'), { recursive: true });
+  writeFileSync(serverLockPath(other), JSON.stringify({ pid: 2 ** 22 + 1, pidStart: 'gone' }));
+  const taken = await startServer(options(other));
+  stops.push(() => taken.stop());
+  expect(JSON.parse(readFileSync(serverLockPath(other), 'utf8')).pid).toBe(process.pid);
+});
+
+test('a created session runs its main: chat, turn, history, close', async () => {
+  const { server, harness, env, repo } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cache',
+    kind: 'active',
+    effort: 'high',
+  });
+  expect(session).toMatchObject({
+    name: 'cache',
+    interface: 'rucher',
+    mode: 'server',
+    harness: 'claude-code',
+    attachedTo: { kind: 'server' },
+    status: 'running',
+  });
+  const runner = harness.runners[0]!;
+  expect(runner.opts).toMatchObject({ sessionId: session.id, effort: 'high', access: 'main' });
+  expect(runner.opts.roots).toEqual([runner.opts.cwd, repo]);
+  expect(runner.opts.mcp.url).toBe(server.mcpUrl);
+  expect(runner.opts.env?.RUCHER_SESSION_ID).toBe(session.id);
+  expect(runner.opts.systemAppend).toContain('cache');
+
+  const reasoning = next(client, 'chat.reasoning');
+  const reply = next(client, 'chat.message');
+  expect(
+    await client.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' }),
+  ).toEqual({ accepted: true });
+  expect(await reply).toMatchObject({ session: session.id, role: 'assistant', text: 'echo: hi' });
+  expect((await reasoning).text).toBe('thinking');
+
+  const history = await client.request('chat.history', { session: 'cache' });
+  expect(history.messages).toEqual([
+    { id: 'm1', role: 'user', text: `history of ${session.id}`, at: null },
+  ]);
+
+  await expect(
+    client.request('chat.send', { session: 'cache', target: { to: 'all' }, text: 'x' }),
+  ).rejects.toBeInstanceOf(ProtocolError);
+
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  expect(sessions.map((item) => [item.name, item.attachedTo?.kind])).toEqual([['cache', 'server']]);
+
+  const closed = await client.request('session.close', { session: 'cache' });
+  expect(closed.session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect(runner.closed).toBe(true);
+  const store = openCarnetStore({ env });
+  expect(store.turn(session.id)).toBeNull();
+  store.close();
+});
+
+test('the main reaches Carnet over HTTP with its own token, revoked at close', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'mcp',
+    kind: 'active',
+  });
+  const { url, token } = harness.runners[0]!.opts.mcp;
+  const connectMcp = async () => {
+    const mcp = new McpClient({ name: 'test', version: '0.0.0' });
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+      }),
+    );
+    return mcp;
+  };
+  const mcp = await connectMcp();
+  await mcp.callTool({ name: 'table_set', arguments: { text: 'Through the server' } });
+  await mcp.close();
+  const store = openCarnetStore({ env });
+  expect(store.forSession(session.id).table.get(session.id)?.text).toBe('Through the server');
+  store.close();
+  await client.request('session.close', { session: 'mcp' });
+  await expect(connectMcp()).rejects.toThrow();
+});
+
+test('a permission goes to every client and the first answer wins', async () => {
+  const { server } = await boot();
+  const first = await connect(server);
+  const second = await connect(server);
+  await first.request('session.create', { workspace: 'shop', name: 'perm', kind: 'active' });
+  const asked = next(second, 'permission.requested');
+  const seenByFirst = next(first, 'permission.requested');
+  await first.request('chat.send', {
+    session: 'perm',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  const request = await asked;
+  const late = await connect(server);
+  const { runners } = await late.request('state.snapshot', {});
+  expect(runners[0]?.permissions).toEqual([
+    { id: request.id, tool: 'Bash', input: { command: 'ask pnpm add ioredis' } },
+  ]);
+  expect((await seenByFirst).id).toBe(request.id);
+  const resolved = next(first, 'permission.resolved');
+  const reply = next(first, 'chat.message');
+  expect(await second.request('permission.resolve', { id: request.id, decision: 'allow' })).toEqual(
+    { resolved: true },
+  );
+  expect(await first.request('permission.resolve', { id: request.id, decision: 'deny' })).toEqual({
+    resolved: false,
+  });
+  expect(await resolved).toMatchObject({ id: request.id, decision: 'allow' });
+  expect((await reply).text).toBe('allowed');
+});
+
+test('an interrupt settles a pending permission for every client', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'stop', kind: 'active' });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', { session: 'stop', target: { to: 'main' }, text: 'ask go' });
+  const request = await asked;
+  const settled = next(client, 'permission.resolved');
+  expect(
+    await client.request('chat.interrupt', { session: 'stop', target: { to: 'main' } }),
+  ).toEqual({ interrupted: true });
+  expect(await settled).toMatchObject({ id: request.id, decision: 'deny' });
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners[0]?.permissions).toEqual([]);
+});
+
+test('subscribers get the changes feed and the events derived from it', async () => {
+  const { server } = await boot();
+  const watcher = await connect(server);
+  const snapshot = await watcher.request('state.snapshot', {});
+  expect(snapshot.workspaces.map((view) => view.workspace)).toEqual(['shop']);
+  await watcher.request('state.subscribe', { since: snapshot.seq });
+  const changed = next(watcher, 'session.changed');
+  // A permission holds the turn, so the poll sees it whatever its timing.
+  const turn = next(watcher, 'turn.changed', (payload) => payload.turn === 'waiting');
+  const driver = await connect(server);
+  const { session } = await driver.request('session.create', {
+    workspace: 'shop',
+    name: 'feed',
+    kind: 'active',
+  });
+  expect((await changed).session).toBe(session.id);
+  await driver.request('chat.send', { session: 'feed', target: { to: 'main' }, text: 'ask go' });
+  expect((await turn).session).toBe(session.id);
+  const after = await watcher.request('state.snapshot', {});
+  expect(after.runners).toEqual([
+    {
+      session: session.id,
+      harness: 'claude-code',
+      activity: expect.any(String),
+      permissions: [expect.objectContaining({ tool: 'Bash' })],
+    },
+  ]);
+  const late = await connect(server);
+  const backlog = next(late, 'changes');
+  await late.request('state.subscribe', { since: snapshot.seq });
+  expect((await backlog).changes.length).toBeGreaterThan(0);
+});
+
+test('held sessions refuse other holders; resume refuses another interface; restart releases', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'held',
+    kind: 'active',
+  });
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  // The server's liveness comes from its lock, held by this very process.
+  expect(() =>
+    carnet.sessions.attach(session.id, interactiveHolder(process.pid, new Date().toISOString())),
+  ).toThrow(expect.objectContaining({ code: 'ATTACHED' }));
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-000000000001',
+    kind: 'active',
+    name: 'cli',
+    cwd: env.RUCHER_HOME!,
+  });
+  await expect(client.request('session.resume', { session: 'cli' })).rejects.toMatchObject({
+    data: { code: 'INTERFACE_MISMATCH' },
+  });
+  client.close();
+  await server.stop();
+  // A crash leaves the session held in Carnet; the next server releases it.
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const again = await startServer(options(env));
+  stops.push(() => again.stop());
+  expect(carnet.sessions.require(session.id)).toMatchObject({ status: 'idle', attachedTo: null });
+  store.close();
+});
+
+test('a restarted server resumes a session under its harness id', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'again',
+    kind: 'active',
+  });
+  client.close();
+  await server.stop();
+  const harness = fakeHarness();
+  const restarted = await startServer(options(env, harness));
+  stops.push(() => restarted.stop());
+  const other = await connect(restarted);
+  const reply = next(other, 'chat.message');
+  await other.request('chat.send', { session: 'again', target: { to: 'main' }, text: 'back' });
+  expect((await reply).session).toBe(session.id);
+  expect(harness.runners[0]!.opts.sessionId).toBe(session.id);
+});
+
+test('stop without force keeps a server with open sessions; the log records the work', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'busy', kind: 'active' });
+  expect(await client.request('server.stop', {})).toEqual({ stopping: false, runners: 1 });
+  const stopped = server.stopped;
+  expect(await client.request('server.stop', { force: true })).toEqual({
+    stopping: true,
+    runners: 1,
+  });
+  await stopped;
+  const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
+  expect(log).toMatch(/server 0\.0\.0-test started/);
+  expect(log).toMatch(/session .* closed/);
+  expect(log).toMatch(/server stopped/);
+});
+
+test('an idle server stops by itself', async () => {
+  const { server } = await boot(0.001);
+  await server.stopped;
+});
+
+test('a subscriber behind purged changes is told to resync', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'old', kind: 'active' });
+  const { seq } = await client.request('state.snapshot', {});
+  expect(await client.request('state.subscribe', { since: seq })).toEqual({ seq, resync: false });
+  const store = openCarnetStore({ env });
+  store.workspace(null).changes.purge(-1000);
+  store.close();
+  expect(await client.request('state.subscribe', { since: 0 })).toEqual({ seq, resync: true });
+});
+
+test('a snapshot reports the feed position of what it read: subscribing from it replays nothing', async () => {
+  // No poll runs during the test: only the snapshot moves the feed.
+  const { server, env } = await boot(0, 60_000);
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  store.workspace('shop').sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-000000000002',
+    kind: 'active',
+    name: 'outside',
+    cwd: env.RUCHER_HOME!,
+  });
+  const written = store.lastSeq();
+  store.close();
+  const snapshot = await client.request('state.snapshot', {});
+  expect(snapshot.seq).toBe(written);
+  const batches: unknown[] = [];
+  client.on('changes', (payload) => batches.push(payload));
+  expect(await client.request('state.subscribe', { since: snapshot.seq })).toEqual({
+    seq: written,
+    resync: false,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(batches).toEqual([]);
+});
+
+test('a catch-up subscribe answers first, then sends the changes it missed', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  const { seq } = await client.request('state.snapshot', {});
+  await client.request('session.create', { workspace: 'shop', name: 'later', kind: 'active' });
+  const socket = connectSocket(server.socketPath);
+  const lines: { id?: number; method?: string }[] = [];
+  let buffer = '';
+  socket.on('data', (chunk) => {
+    buffer += chunk.toString('utf8');
+    let end;
+    while ((end = buffer.indexOf('\n')) !== -1) {
+      lines.push(JSON.parse(buffer.slice(0, end)) as { id?: number; method?: string });
+      buffer = buffer.slice(end + 1);
+    }
+  });
+  stops.unshift(() => Promise.resolve(void socket.destroy()));
+  const send = (id: number, method: string, params: unknown) =>
+    socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  send(1, 'initialize', { protocolVersion: 1, client: { name: 'raw' } });
+  send(2, 'state.subscribe', { since: seq });
+  await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
+  const result = lines.findIndex((line) => line.id === 2);
+  const changes = lines.findIndex((line) => line.method === 'changes');
+  expect(result).toBeGreaterThan(-1);
+  expect(result).toBeLessThan(changes);
+});
+
+test("a closing session refuses another client and ignores its runner's late events", async () => {
+  const { server, env, harness } = await boot();
+  const closer = await connect(server);
+  const sender = await connect(server);
+  const { session } = await closer.request('session.create', {
+    workspace: 'shop',
+    name: 'shut',
+    kind: 'active',
+  });
+  let open!: () => void;
+  harness.runners[0]!.closeGate = new Promise((resolve) => (open = resolve));
+  const closing = closer.request('session.close', { session: 'shut' });
+  await vi.waitFor(() => expect(harness.runners[0]!.closed).toBe(true));
+  await expect(
+    sender.request('chat.send', { session: 'shut', target: { to: 'main' }, text: 'hi' }),
+  ).rejects.toThrow(/is closing/);
+  await expect(sender.request('session.resume', { session: 'shut' })).rejects.toThrow(/is closing/);
+  open();
+  expect((await closing).session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect(harness.runners).toHaveLength(1);
+  const store = openCarnetStore({ env });
+  expect(store.turn(session.id)).toBeNull();
+  store.close();
+  expect((await closer.request('server.status', {})).runners).toBe(0);
+});
+
+test('a session whose harness fails to start leaves its name free', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  harness.startError = new Error('claude exited');
+  await expect(
+    client.request('session.create', { workspace: 'shop', name: 'retry', kind: 'active' }),
+  ).rejects.toMatchObject({
+    message: 'Session retry did not start: claude exited',
+    data: { code: 'HARNESS_UNAVAILABLE', hint: expect.stringContaining('create it again') },
+  });
+  expect((await client.request('server.status', {})).runners).toBe(0);
+  delete harness.startError;
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'retry',
+    kind: 'active',
+  });
+  expect(session).toMatchObject({ name: 'retry', status: 'running' });
+  harness.streamError = new Error('claude died');
+  await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
+  await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
+  delete harness.streamError;
+  expect(
+    (await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' }))
+      .session.name,
+  ).toBe('died');
+});
+
+test('a failed reopen keeps an existing session that has no conversation yet', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'keep',
+    kind: 'active',
+  });
+  await client.request('session.close', { session: 'keep' });
+  harness.startError = new Error('claude exited');
+  await expect(client.request('session.resume', { session: 'keep' })).rejects.toMatchObject({
+    data: { code: 'HARNESS_UNAVAILABLE', hint: expect.stringContaining('rucher server chat keep') },
+  });
+  delete harness.startError;
+  harness.streamError = new Error('claude died');
+  await client.request('session.resume', { session: 'keep' });
+  await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(0));
+  const store = openCarnetStore({ env });
+  expect(store.workspace('shop').sessions.get(session.id)).toMatchObject({
+    name: 'keep',
+    status: 'idle',
+  });
+  store.close();
+});
+
+test('a runner that never stops is released once the close times out', async () => {
+  const { server, harness } = await boot(0, 20, 50);
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'stuck', kind: 'active' });
+  harness.runners[0]!.closeGate = new Promise(() => {});
+  expect((await client.request('session.close', { session: 'stuck' })).session).toMatchObject({
+    status: 'idle',
+    attachedTo: null,
+  });
+  expect((await client.request('server.status', {})).runners).toBe(0);
+  const reply = next(client, 'chat.message');
+  await client.request('chat.send', { session: 'stuck', target: { to: 'main' }, text: 'back' });
+  expect((await reply).text).toBe('echo: back');
+});

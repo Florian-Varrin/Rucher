@@ -1,0 +1,22 @@
+{
+  "method": "chat.send",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 17,
+    "method": "chat.send",
+    "params": {
+      "session": "cache",
+      "target": {
+        "to": "main"
+      },
+      "text": "Add a Redis client to shop-api"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 17,
+    "result": {
+      "accepted": true
+    }
+  }
+}

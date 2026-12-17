@@ -8,7 +8,11 @@ import { SESSION, withSession } from './helpers.ts';
 const AT = '2026-12-08T10:00:00.000Z';
 
 function probe(alive: Record<number, string>): ProcessProbe {
-  return { alive: (pid) => pid in alive, start: (pid) => alive[pid] ?? null };
+  return {
+    alive: (pid) => pid in alive,
+    start: (pid) => alive[pid] ?? null,
+    serverAlive: () => false,
+  };
 }
 
 test('a session held by a live process refuses another attach', () => {
@@ -61,4 +65,16 @@ test('a killed child frees its session for the next attach', async () => {
   await once(child, 'exit');
   const next = interactiveHolder(process.pid, AT);
   expect(carnet.sessions.attach(SESSION, next).attachedTo).toEqual(next);
+});
+
+test('a server holder lives as long as the server holding the lock', () => {
+  const { carnet } = withSession();
+  carnet.sessions.attach(SESSION, { kind: 'server' });
+  const session = carnet.sessions.require(SESSION);
+  const running = { ...probe({}), serverAlive: () => true };
+  expect(liveHolder(session, running)).toEqual({ kind: 'server' });
+  expect(liveHolder(session, probe({}))).toBeNull();
+  expect(() => carnet.sessions.attach(SESSION, { kind: 'server' }, running)).toThrow(
+    /the Rucher server/,
+  );
 });

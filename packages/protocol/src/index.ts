@@ -19,6 +19,7 @@ export type {
   HarnessId,
   Brief,
   Capabilities,
+  Effort,
   ModelInfo,
   Runner,
   RunnerEvent,
@@ -112,8 +113,6 @@ export {
   type MethodResult,
   type Methods,
   ServerInfoSchema,
-  ServerReleaseParamsSchema,
-  ServerReleaseResultSchema,
   ServerStatusResultSchema,
   ServerStopParamsSchema,
   ServerStopResultSchema,
@@ -145,3 +144,5 @@ export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
+export * from './server.ts';
+export * from './state.ts';

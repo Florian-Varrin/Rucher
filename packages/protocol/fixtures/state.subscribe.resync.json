@@ -1,0 +1,19 @@
+{
+  "method": "state.subscribe",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "method": "state.subscribe",
+    "params": {
+      "since": 12
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 30,
+    "result": {
+      "seq": 412,
+      "resync": true
+    }
+  }
+}

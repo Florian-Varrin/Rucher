@@ -1,6 +1,11 @@
 import { RucherError } from '@rucher/protocol';
 import { rmSync } from 'node:fs';
-import { type Carnet, openResolvedCarnet, openWorkspaceCarnet } from '@rucher/core';
+import {
+  type Carnet,
+  openResolvedCarnet,
+  openWorkspaceCarnet,
+  type SessionKind,
+} from '@rucher/core';
 import { defineCommand } from 'citty';
 import packageJson from '../package.json' with { type: 'json' };
 import {
@@ -36,12 +41,14 @@ import {
   repoList,
 } from './commands/notes.ts';
 import {
+  abandonLaunch,
   finishLaunch,
   type AttachLaunch,
   type CliLaunch,
   planFork,
   planNew,
   liveAttach,
+  newSessionInterface,
   planResume,
   positionals,
   runLaunch,
@@ -53,6 +60,7 @@ import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
 import { runMcp } from './commands/mcp.ts';
+import { serverChat, serverRun, serverStart, serverStatus, serverStop } from './commands/server.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -90,7 +98,7 @@ import {
   workspaceArgument,
   workspaceNameArgument,
 } from './workspace-option.ts';
-import { CliError } from './session.ts';
+import { CliError, findSession } from './session.ts';
 
 function fail(io: Io, error: unknown): never {
   if (error instanceof CliError) {
@@ -698,14 +706,20 @@ async function launch(
       return;
     }
     let pid: number | undefined;
-    const exitCode = await runLaunch(launchPlan, io.env, (started) => {
-      pid = started;
-      try {
-        startLaunch(carnet!, launchPlan, started);
-      } finally {
-        close();
-      }
-    });
+    let exitCode: number;
+    try {
+      exitCode = await runLaunch(launchPlan, io.env, (started) => {
+        pid = started;
+        try {
+          startLaunch(carnet!, launchPlan, started);
+        } finally {
+          close();
+        }
+      });
+    } catch (error) {
+      if (pid === undefined && carnet) abandonLaunch(carnet, launchPlan);
+      throw error;
+    }
     // The same workspace as at launch, whatever the session's process did to the cwd.
     const after = openWorkspaceCarnet(opened, { env: io.env });
     finishLaunch(after, launchPlan, pid);
@@ -731,22 +745,62 @@ export function withoutWorkspaceOption(own: readonly string[]): string[] {
   return kept;
 }
 
+const interfaceArgument = {
+  interface: {
+    type: 'string',
+    description: 'claude-code, or rucher to run the session in the Rucher server (preview)',
+  },
+} as const;
+
+function withoutInterfaceOption(own: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (let index = 0; index < own.length; index += 1) {
+    const argument = own[index] ?? '';
+    if (argument === '--interface') index += 1;
+    else if (!argument.startsWith('--interface=')) kept.push(argument);
+  }
+  return kept;
+}
+
+async function newSession(
+  io: Io,
+  args: { ws?: string | undefined; interface?: string | undefined },
+  rawArgs: readonly string[],
+  kind: SessionKind,
+): Promise<void> {
+  const { own, passthrough } = splitPassthrough(rawArgs);
+  const name = positionals(withoutInterfaceOption(withoutWorkspaceOption(own)))[0];
+  let workspace: string;
+  try {
+    const carnet = openCliCarnet(io, args.ws);
+    const iface = newSessionInterface(carnet, io, args.interface);
+    workspace = carnet.requireWorkspace().name;
+    carnet.close();
+    if (iface === 'rucher') {
+      if (passthrough.length > 0) {
+        throw new CliError('Arguments after -- go to Claude Code, not to the Rucher server');
+      }
+      process.exitCode = await serverChat(io, {
+        create: { workspace, name, temp: kind === 'temp' },
+      });
+      return;
+    }
+  } catch (error) {
+    fail(io, error);
+  }
+  await launch(io, args.ws, (carnet) => planNew(carnet, io, { kind, name, passthrough }));
+}
+
 const newCommand = defineCommand({
   meta: { name: 'new', description: `Start a named, durable session. ${passthroughHelp}` },
   args: {
     name: { type: 'positional', description: 'Session name', required: true },
+    ...interfaceArgument,
     ...workspaceArgument,
   },
   setup: askWorkspace,
   async run({ args, rawArgs }) {
-    const { own, passthrough } = splitPassthrough(rawArgs);
-    await launch(processIo(), args.ws, (carnet) =>
-      planNew(carnet, processIo(), {
-        kind: 'active',
-        name: positionals(withoutWorkspaceOption(own))[0],
-        passthrough,
-      }),
-    );
+    await newSession(processIo(), args, rawArgs, 'active');
   },
 });
 
@@ -754,18 +808,12 @@ const tmpCommand = defineCommand({
   meta: { name: 'tmp', description: `Start a temporary session. ${passthroughHelp}` },
   args: {
     name: { type: 'positional', description: 'Optional session name', required: false },
+    ...interfaceArgument,
     ...workspaceArgument,
   },
   setup: askWorkspace,
   async run({ args, rawArgs }) {
-    const { own, passthrough } = splitPassthrough(rawArgs);
-    await launch(processIo(), args.ws, (carnet) =>
-      planNew(carnet, processIo(), {
-        kind: 'temp',
-        name: positionals(withoutWorkspaceOption(own))[0],
-        passthrough,
-      }),
-    );
+    await newSession(processIo(), args, rawArgs, 'temp');
   },
 });
 
@@ -786,11 +834,29 @@ const resumeCommand = defineCommand({
   async run({ args, rawArgs }) {
     const { own, passthrough } = splitPassthrough(rawArgs);
     const io = processIo();
-    await launch(io, args.ws, async (carnet) => {
-      const reference =
-        positionals(withoutWorkspaceOption(own))[0] ?? (await pickSession(carnet)).id;
-      return liveAttach(carnet, io, reference) ?? planResume(carnet, io, reference, passthrough);
-    });
+    let reference: string;
+    try {
+      const carnet = openCliCarnet(io, args.ws);
+      const session = findSession(
+        carnet,
+        positionals(withoutWorkspaceOption(own))[0] ?? (await pickSession(carnet)).id,
+      );
+      carnet.close();
+      reference = session.id;
+      // A server session reopens in the server, never in a terminal harness.
+      if (session.interface === 'rucher') {
+        process.exitCode = await serverChat(io, { session: session.id });
+        return;
+      }
+    } catch (error) {
+      fail(io, error);
+    }
+    await launch(
+      io,
+      args.ws,
+      (carnet) =>
+        liveAttach(carnet, io, reference) ?? planResume(carnet, io, reference, passthrough),
+    );
   },
 });
 
@@ -1426,6 +1492,59 @@ const statusLineCommand = defineCommand({
   },
 });
 
+function serverAction(run: (io: Io) => Promise<number>): () => Promise<void> {
+  return async () => {
+    const io = processIo();
+    try {
+      process.exitCode = await run(io);
+    } catch (error) {
+      fail(io, error);
+    }
+  };
+}
+
+const serverCommand = defineCommand({
+  meta: {
+    name: 'server',
+    description: 'The Rucher server (preview): runs server sessions, serves their clients',
+  },
+  subCommands: {
+    start: defineCommand({
+      meta: { name: 'start', description: 'Start the server in the background, unless it runs' },
+      run: serverAction((io) => serverStart(io)),
+    }),
+    stop: defineCommand({
+      meta: { name: 'stop', description: 'Stop the server; --force also closes its sessions' },
+      args: { force: { type: 'boolean', description: 'Close open sessions' } },
+      run: ({ args }) => serverAction((io) => serverStop(io, args.force === true))(),
+    }),
+    status: defineCommand({
+      meta: {
+        name: 'status',
+        description: 'Whether the server runs, its pid, socket, MCP address and sessions',
+      },
+      args: { json: { type: 'boolean', description: 'Print JSON' } },
+      run: ({ args }) => serverAction((io) => serverStatus(io, args.json === true))(),
+    }),
+    chat: defineCommand({
+      meta: {
+        name: 'chat',
+        description: 'Talk to the main of a server session in the terminal (preview)',
+      },
+      args: { session: { type: 'positional', description: 'Session name or id', required: true } },
+      run: ({ args }) => serverAction((io) => serverChat(io, { session: args.session }))(),
+    }),
+    run: defineCommand({
+      meta: {
+        name: 'run',
+        description: 'Run the server in the foreground (what start spawns)',
+        hidden: true,
+      },
+      run: serverAction((io) => serverRun(io)),
+    }),
+  },
+});
+
 const mcpCommand = defineCommand({
   meta: { name: 'mcp', description: 'Run the Rucher MCP server over stdio' },
   run() {
@@ -1458,6 +1577,7 @@ export const main = defineCommand({
     workflows: workflowsCommand,
     hook: hookCommand,
     statusline: statusLineCommand,
+    server: serverCommand,
     mcp: mcpCommand,
   },
 });

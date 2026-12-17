@@ -19,7 +19,7 @@ import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
-import { interfaceById } from './harnesses/registry.ts';
+import { sessionFiles } from './harnesses/registry.ts';
 import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
@@ -30,7 +30,7 @@ function mainContext(
 ): { tokens: number; coldAbove?: number | undefined } | undefined {
   const session = carnet.sessions.get(sessionId);
   if (!session) return undefined;
-  const launch = interfaceById(session.interface).launch;
+  const launch = sessionFiles(session);
   const transcript = launch
     ?.transcriptFiles(session, carnet.env)
     .find((path) => path.endsWith('.jsonl'));

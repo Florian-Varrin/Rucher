@@ -1,0 +1,21 @@
+{
+  "method": "chat.interrupt",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 18,
+    "method": "chat.interrupt",
+    "params": {
+      "session": "cache",
+      "target": {
+        "to": "main"
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 18,
+    "result": {
+      "interrupted": true
+    }
+  }
+}

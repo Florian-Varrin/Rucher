@@ -1,4 +1,4 @@
-import { CORE_RULES } from '@rucher/config';
+import { CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { corePromptPath } from '@rucher/system';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +31,21 @@ test('the base rules are the core rules unless the config prompt.md replaces the
   mkdirSync(join(env.RUCHER_HOME, 'config'), { recursive: true });
   writeFileSync(corePromptPath(env), '- my own rules\n');
   expect(baseRules(env)).toBe('- my own rules');
+});
+
+test('a server session gets the server rules, never the config prompt.md', () => {
+  const { root, env, workspace } = setup();
+  mkdirSync(join(env.RUCHER_HOME, 'config'), { recursive: true });
+  writeFileSync(corePromptPath(env), '- my own rules\n');
+  writeWorkspacePrompt(root, '- shop-api tests need REDIS_URL\n');
+  const session = { id: SESSION, name: 'cache', kind: 'active' as const };
+  const server = assemblePrompt(workspace, { ...session, interface: 'rucher' }, env);
+  expect(server.text).toContain(SERVER_RULES);
+  expect(server.text).not.toContain('my own rules');
+  expect(server.text).toContain('shop-api tests need REDIS_URL');
+  const interactive = assemblePrompt(workspace, { ...session, interface: 'claude-code' }, env);
+  expect(interactive.text).toContain('my own rules');
+  expect(interactive.version).not.toBe(server.version);
 });
 
 test('the prompt puts base rules, workspace rules then the session identity', () => {

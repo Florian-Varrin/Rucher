@@ -1,7 +1,10 @@
-// Types only: the adapters live in the server.
+// Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
 import type { Ref } from './model/reserved.ts';
+import type { EFFORTS } from './server.ts';
 
 export type HarnessId = 'claude-code' | 'cursor';
+
+export type Effort = (typeof EFFORTS)[number];
 
 export interface ModelInfo {
   id: string;
@@ -20,6 +23,11 @@ export interface Capabilities {
   subagents: boolean;
   images: boolean;
   cost: boolean;
+  // Compaction on demand, with an optional focus.
+  compact: boolean;
+  // The model's thinking reaches the stream.
+  reasoning: boolean;
+  effort(model: string): Effort[];
 }
 
 export type Access = 'read-only' | 'worktree' | 'main';
@@ -33,11 +41,19 @@ export interface Brief {
 export interface StartOpts {
   cwd: string;
   dirs: string[];
-  model: string;
+  model?: string;
+  effort?: Effort;
+  // The harness's own conversation id, when it accepts one: a main's is its Carnet session id.
+  sessionId?: string;
   systemAppend: string;
+  // Added to the agent's environment.
+  env?: Record<string, string>;
   brief?: Brief;
-  mcp: { carnet: { sessionId: string; agentId: string } };
+  // The Rucher MCP over HTTP; the token is the agent's identity.
+  mcp: { url: string; token: string };
   access: Access;
+  // Where the agent may write, whatever its access: the guard denies the rest.
+  roots: string[];
 }
 
 export interface Harness {
@@ -57,15 +73,22 @@ export interface RunnerInput {
 
 export interface Runner {
   readonly id: string;
+  // The conversation id on the harness side, recorded as the session's harness_ref.
+  readonly harnessRef: Promise<string>;
   send(input: RunnerInput): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
+  // Answers a `permission` event; false when that request is no longer pending.
+  resolvePermission(id: string, allow: boolean, reason?: string): boolean;
+  compact?(focus?: string): Promise<void>;
+  setEffort?(effort: Effort): Promise<void>;
 }
 
 export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
   | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
+  | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
   | {
       type: 'tool';
       id: string;
@@ -74,7 +97,9 @@ export type RunnerEvent =
       status: 'started' | 'done' | 'failed';
       output?: unknown;
     }
-  | { type: 'permission'; id: string; tool: string; input: unknown }
+  | { type: 'permission'; id: string; tool: string; input: unknown; reason?: string }
+  // The runner settled a pending permission itself, on an interrupt or an abort.
+  | { type: 'permission-cancelled'; id: string }
   | {
       type: 'usage';
       inputTokens: number;
@@ -84,4 +109,6 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
-  | { type: 'end'; reason: 'done' | 'interrupted' | 'failed' };
+  | { type: 'compacted'; trigger: 'manual' | 'auto' }
+  // The end of a turn; the runner stays open for the next message until closed.
+  | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

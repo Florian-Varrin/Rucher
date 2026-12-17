@@ -1,8 +1,18 @@
 import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
 import { Carnet, type CarnetOptions } from './carnet.ts';
-import { type Change, readChanges } from '@rucher/carnet';
+import {
+  type Change,
+  type Ctx,
+  getTurn,
+  lastSeq,
+  oldestSeq,
+  readChanges,
+  serverSessionIds,
+  type Turn,
+} from '@rucher/carnet';
 import { sessionWorkspaceName } from '@rucher/carnet';
+import { DISK_DOCUMENTS } from './documents.ts';
 import { loadWorkspace, type Workspace } from './workspace/workspace.ts';
 
 /** One connection for every workspace: each gets its own Carnet, rebuilt when its workspace.json changes. */
@@ -10,6 +20,8 @@ export class CarnetStore {
   readonly env: NodeJS.ProcessEnv;
   private readonly now: () => Date;
   private readonly carnets = new Map<string | null, Carnet>();
+  // Reads across every workspace.
+  private readonly ctx: Ctx;
 
   constructor(
     readonly db: DatabaseSync,
@@ -17,6 +29,7 @@ export class CarnetStore {
   ) {
     this.env = options.env ?? process.env;
     this.now = options.now ?? (() => new Date());
+    this.ctx = { db, now: this.now, workspace: null, documents: DISK_DOCUMENTS };
   }
 
   /** A loaded workspace is taken as is; a name is loaded, and refused when it has no workspace. */
@@ -39,6 +52,52 @@ export class CarnetStore {
   /** Every workspace's changes, in seq order. */
   changesSince(seq: number, limit?: number): Change[] {
     return readChanges(this.db, null, seq, limit);
+  }
+
+  /** Detaches every session held by a server: at start, the previous one is gone. */
+  releaseServerSessions(): string[] {
+    const ids = serverSessionIds(this.db);
+    for (const id of ids) this.carnetOf(id).sessions.detachServer(id);
+    return ids;
+  }
+
+  // A session whose workspace was removed is still released.
+  private carnetOf(id: string): Carnet {
+    try {
+      return this.forSession(id);
+    } catch (error) {
+      if (error instanceof RucherError && error.code === 'WORKSPACE_NOT_FOUND') {
+        return this.workspace(null);
+      }
+      throw error;
+    }
+  }
+
+  /** Runs `read` as one consistent read, so what it reads and the feed position agree. */
+  read<T>(read: () => T): T {
+    if (this.db.isTransaction) return read();
+    // Deferred: in WAL it reads one snapshot without taking the write lock.
+    this.db.exec('BEGIN');
+    try {
+      const result = read();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  lastSeq(): number {
+    return lastSeq(this.ctx);
+  }
+
+  oldestSeq(): number | null {
+    return oldestSeq(this.ctx);
+  }
+
+  turn(session: string): Turn | null {
+    return getTurn(this.ctx, session);
   }
 
   close(): void {

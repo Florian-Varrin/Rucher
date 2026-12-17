@@ -11,6 +11,8 @@ rucher status --kind plan         # only the agents of one kind
 
 ## What it shows
 
+A session that runs in another interface than Claude Code shows it after its name, like `cache [rucher]` for a session of the [Rucher server](server.md).
+
 ```
 16:41 - shop-auth · shop
 

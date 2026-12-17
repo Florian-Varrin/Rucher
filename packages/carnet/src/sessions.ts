@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { CLAUDE_CODE_HARNESS, closeAgentsWhere } from './agents.ts';
@@ -86,8 +87,6 @@ export interface HookEnv {
   RUCHER_PURGE_DAYS?: string | undefined;
   RUCHER_HOME?: string | undefined;
   RUCHER_SESSION_ID?: string | undefined;
-  RUCHER_SESSION_KIND?: string | undefined;
-  RUCHER_SESSION_NAME?: string | undefined;
   RUCHER_PROMPT_VERSION?: string | undefined;
   RUCHER_MEMORY_MAX_CHARACTERS?: string | undefined;
   RUCHER_MEMORY_HALF_LIFE_DAYS?: string | undefined;
@@ -101,6 +100,11 @@ export interface CreateSessionInput {
   cwd: string;
   repo?: string | null | undefined;
   interface?: string | undefined;
+  parentId?: string | null | undefined;
+  promptVersion?: string | null | undefined;
+  // For an interface that is not its own harness.
+  harness?: string | null | undefined;
+  model?: string | null | undefined;
 }
 
 export interface ListSessionsOptions {
@@ -206,8 +210,8 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
     ctx.db
       .prepare(
         `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, interface, mode, harness,
-           last_title, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           model, last_title, parent_id, prompt_version, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -218,8 +222,11 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
         input.repo ?? null,
         input.interface ?? DEFAULT_INTERFACE,
         modeOf((input.interface ?? DEFAULT_INTERFACE) as InterfaceId),
-        interfaceHarness(input.interface ?? DEFAULT_INTERFACE),
+        input.harness ?? interfaceHarness(input.interface ?? DEFAULT_INTERFACE),
+        input.model ?? null,
         input.name ?? null,
+        input.parentId ?? null,
+        input.promptVersion ?? null,
         at,
         at,
       );
@@ -378,6 +385,12 @@ export function dropSession(ctx: Ctx, id: string): Session {
     .prepare("UPDATE sessions SET status = 'archived', last_active_at = ? WHERE id = ?")
     .run(at, id);
   return requireSession(ctx, id);
+}
+
+// For a session whose process never started: only its lifecycle events point at it.
+export function discardSession(ctx: Ctx, id: string): void {
+  ctx.db.prepare("DELETE FROM events WHERE session = ? AND type LIKE 'session.%'").run(id);
+  ctx.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
 }
 
 export function defaultSession(ctx: Ctx): Session | undefined {
@@ -560,6 +573,20 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
     )
     .run(JSON.stringify(holder), nowIso(ctx), id);
   return requireSession(ctx, id);
+}
+
+export function setHarnessRef(ctx: Ctx, id: string, harnessRef: string): Session {
+  requireSession(ctx, id);
+  ctx.db.prepare('UPDATE sessions SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
+  return requireSession(ctx, id);
+}
+
+/** Every session the server holds, in every workspace. */
+export function serverSessionIds(db: DatabaseSync): string[] {
+  const rows = db
+    .prepare(`SELECT id FROM sessions WHERE json_extract(attached_to, '$.kind') = 'server'`)
+    .all() as { id: string }[];
+  return rows.map((row) => row.id);
 }
 
 // Only the holder that attached lets go: a later attach has already replaced it.

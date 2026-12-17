@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { Workspace } from '../workspace/workspace.ts';
 import { corePromptPath, promptsDirectory } from '@rucher/system';
 import { shortId, type SessionKind } from '@rucher/carnet';
-import { CORE_RULES } from '@rucher/config';
+import { CORE_RULES, SERVER_RULES } from '@rucher/config';
+import { type InterfaceId, type Mode, modeOf } from '@rucher/protocol';
 import { CLAUDE_NATIVE_FILES, contextAppend, workspaceContext } from '../context-files.ts';
 
 export const PROMPT_FILE = 'prompt.md';
@@ -13,6 +14,7 @@ export interface PromptSession {
   id: string;
   name: string | null;
   kind: SessionKind;
+  interface?: string | undefined;
 }
 
 export interface AssembledPrompt {
@@ -31,7 +33,12 @@ function readIfPresent(path: string): string | undefined {
   return content || undefined;
 }
 
-export function baseRules(env: NodeJS.ProcessEnv = process.env): string {
+// The user's prompt.md replaces rules written for an interactive main, not the server's.
+export function baseRules(
+  env: NodeJS.ProcessEnv = process.env,
+  mode: Mode = 'interactive',
+): string {
+  if (mode === 'server') return SERVER_RULES;
   return readIfPresent(corePromptPath(env)) ?? CORE_RULES;
 }
 
@@ -42,15 +49,16 @@ export function workspaceRules(workspace: Workspace | null): string | undefined 
 export function rulesText(
   workspace: Workspace | null,
   env: NodeJS.ProcessEnv = process.env,
+  mode: Mode = 'interactive',
 ): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${baseRules(env)}`;
+  const base = `Rucher rules:\n${baseRules(env, mode)}`;
   return extra && workspace
     ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}`
     : base;
 }
 
-// The workspace instructions themselves reach Claude Code through the run directory's CLAUDE.md.
+// The workspace instructions reach the main through the run directory's CLAUDE.md, in both modes.
 export function contextText(workspace: Workspace | null): string {
   if (!workspace) return '';
   const context = workspaceContext(workspace, {
@@ -60,17 +68,30 @@ export function contextText(workspace: Workspace | null): string {
   return contextAppend(context, { workspace: false, repoFiles: false });
 }
 
-function instructionsText(workspace: Workspace | null, env: NodeJS.ProcessEnv): string {
+function instructionsText(
+  workspace: Workspace | null,
+  env: NodeJS.ProcessEnv,
+  mode: Mode = 'interactive',
+): string {
+  const rules = rulesText(workspace, env, mode);
   const context = contextText(workspace);
-  return context ? `${rulesText(workspace, env)}\n\n${context}` : rulesText(workspace, env);
+  return context ? `${rules}\n\n${context}` : rules;
 }
 
 // The identity block is left out so that renaming a session doesn't read as a rules change.
 export function rulesVersion(
   workspace: Workspace | null,
   env: NodeJS.ProcessEnv = process.env,
+  mode: Mode = 'interactive',
 ): string {
-  return createHash('sha256').update(instructionsText(workspace, env)).digest('hex').slice(0, 12);
+  return createHash('sha256')
+    .update(instructionsText(workspace, env, mode))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+function modeOfSession(session: PromptSession): Mode {
+  return session.interface ? modeOf(session.interface as InterfaceId) : 'interactive';
 }
 
 export function assemblePrompt(
@@ -82,9 +103,10 @@ export function assemblePrompt(
   const identity = workspace
     ? `This is the Rucher session ${label} (${session.kind}) of the ${workspace.name} workspace.`
     : `This is the Rucher session ${label} (${session.kind}), outside any workspace.`;
+  const mode = modeOfSession(session);
   return {
-    text: `${instructionsText(workspace, env)}\n\n${identity}\n`,
-    version: rulesVersion(workspace, env),
+    text: `${instructionsText(workspace, env, mode)}\n\n${identity}\n`,
+    version: rulesVersion(workspace, env, mode),
   };
 }
 

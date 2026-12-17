@@ -26,6 +26,7 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
   - The long form `{ "harness": "claude-code", "model": "opus" }` is accepted too.
   - Harnesses: `claude-code` and `cursor`.
 - **`autonomy`:** a profile, `off` (default), `assist`, `auto` or `bot`, or the detailed object `{ "profile", "shadow", "supervisor", "gestures", "budget", "stopAfterEscalations" }`.
+- **`interface`:** where `rucher new` and `rucher tmp` start a session, `claude-code` (default) or `rucher` for the [Rucher server](server.md); their `--interface` flag wins.
 - **`decider`:** the model for automatic decisions, as `provider/model`, or `none` (default). It is short for `decide.model`.
 
 ## Detailed keys
@@ -36,12 +37,13 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 | `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none) |
 | `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                    |
 | `context.coldAbove`                           | context size above which a cold agent is suggested (`80k` by default)                                                                                                               |
+| `server.idleMinutes`                          | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                   |
 | `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
 | `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |
 | `apply.target`, `apply.check`                 | `main` or `branch`; the test command run after an apply                                                                                                                             |
 | `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
 
-**In the claude-code interface, only `run`, `context.coldAbove` and `branches.prefix` act:**
+**Besides `interface` and `server.idleMinutes`, only `run`, `context.coldAbove` and `branches.prefix` act in the claude-code interface:**
 
 - a cold research or review gets its model from `run`;
 - a fork keeps the main's model;

@@ -1,20 +1,26 @@
 import { RucherError } from '@rucher/protocol';
 import type { AttachedTo, RunningSessionRow, Session } from '@rucher/carnet';
-import { processAlive, processStart } from '@rucher/system';
+import { processAlive, processStart, runningServer } from '@rucher/system';
 
 export interface ProcessProbe {
   alive(pid: number): boolean;
   start(pid: number): string | null;
+  // Whether the Rucher server holding the lock still runs.
+  serverAlive(): boolean;
 }
 
-export const LOCAL_PROCESSES: ProcessProbe = {
-  alive: processAlive,
-  start: (pid) => processStart(pid),
-};
+/** The processes of this machine; the server is the one of the Rucher home `env` names. */
+export function localProcesses(env: NodeJS.ProcessEnv = process.env): ProcessProbe {
+  return {
+    alive: processAlive,
+    start: (pid) => processStart(pid),
+    serverAlive: () => runningServer(env) !== undefined,
+  };
+}
 
 // A pid is recycled: only the same pid with the same start time is still the holder.
-export function holderAlive(holder: AttachedTo, probe: ProcessProbe = LOCAL_PROCESSES): boolean {
-  if (holder.kind === 'server') return true;
+export function holderAlive(holder: AttachedTo, probe: ProcessProbe = localProcesses()): boolean {
+  if (holder.kind === 'server') return probe.serverAlive();
   return probe.alive(holder.pid) && probe.start(holder.pid) === holder.pidStart;
 }
 
@@ -38,7 +44,7 @@ export function checkDetached(session: Session, probe?: ProcessProbe): void {
 export function interactiveHolder(
   pid: number,
   at: string,
-  probe: ProcessProbe = LOCAL_PROCESSES,
+  probe: ProcessProbe = localProcesses(),
 ): AttachedTo {
   const pidStart = probe.start(pid);
   if (pidStart === null) {
@@ -51,7 +57,8 @@ export function interactiveHolder(
 export function sessionLive(
   row: Pick<RunningSessionRow, 'attachedTo' | 'harnessPid'>,
   isAlive: (pid: number) => boolean,
+  probe?: ProcessProbe,
 ): boolean {
-  if (row.attachedTo) return holderAlive(row.attachedTo);
+  if (row.attachedTo) return holderAlive(row.attachedTo, probe);
   return row.harnessPid !== null && isAlive(row.harnessPid);
 }

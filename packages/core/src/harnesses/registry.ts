@@ -92,6 +92,8 @@ export interface ProjectRelocation {
 }
 
 export interface HarnessHooks {
+  // The variables the harness sets that tie a process to one of its sessions.
+  sessionEnv: readonly string[];
   processId(env: NodeJS.ProcessEnv): number | null;
   sessionIdFromEnvironment(env: NodeJS.ProcessEnv): string | undefined;
   projectDirectory(env: NodeJS.ProcessEnv): string | undefined;
@@ -174,6 +176,19 @@ export function interfaceById(id: string): Interface {
 /** The interfaces that work with a harness's files, as workspace.json `harnesses` keys name it. */
 export function interfacesOfHarness(harness: string): Interface[] {
   return Object.values(INTERFACES).filter((iface) => iface.harness === harness);
+}
+
+/**
+ * What reads a session's transcripts: its interface's launch, else, for an interface that runs a
+ * harness through its SDK, the launch of that harness's own interface, whose files it shares.
+ */
+export function sessionFiles(
+  session: Pick<Session, 'interface' | 'harness'>,
+): HarnessLaunch | undefined {
+  const own = INTERFACES[session.interface];
+  if (own?.launch) return own.launch;
+  if (!session.harness) return undefined;
+  return interfacesOfHarness(session.harness).find((iface) => iface.launch)?.launch;
 }
 
 export function harnessHooks(id: string): HarnessHooks {

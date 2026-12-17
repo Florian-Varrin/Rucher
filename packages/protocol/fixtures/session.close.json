@@ -1,0 +1,29 @@
+{
+  "method": "session.close",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "method": "session.close",
+    "params": {
+      "session": "cache"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 16,
+    "result": {
+      "session": {
+        "id": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+        "name": "cache",
+        "workspace": "shop",
+        "kind": "active",
+        "status": "idle",
+        "interface": "rucher",
+        "mode": "server",
+        "harness": "claude-code",
+        "model": "opus",
+        "attachedTo": null
+      }
+    }
+  }
+}

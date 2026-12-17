@@ -2,6 +2,7 @@ import {
   GESTURES,
   HARNESS_IDS,
   type HarnessId,
+  INTERFACES,
   RucherError,
   type RunPair,
   RunPairSchema,
@@ -136,6 +137,8 @@ export const configSchema = z.strictObject({
     .object({ default: pairSchema.optional(), kinds: z.record(z.string(), pairSchema).optional() })
     .catchall(pairSchema)
     .optional(),
+  // The interface rucher new and tmp start a session in.
+  interface: z.enum(INTERFACES).optional(),
   autonomy: autonomySchema.optional(),
   decider: deciderValue.optional(),
   decide: z
@@ -156,6 +159,8 @@ export const configSchema = z.strictObject({
     .strictObject({ target: z.enum(['main', 'branch']).optional(), check: z.string().optional() })
     .optional(),
   providers: z.record(z.string().regex(/^[a-z0-9-]+$/), providerSchema).optional(),
+  // 0 keeps the server up.
+  server: z.strictObject({ idleMinutes: z.number().int().nonnegative().optional() }).optional(),
 });
 
 type PairInput = z.input<typeof pairSchema>;

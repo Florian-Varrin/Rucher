@@ -13,7 +13,8 @@ In reading order:
 9. [Configuration](config.md): harness and model per kind, autonomy profiles, how levels resolve.
 10. [Autonomy profiles](profiles.md): the built-in profiles, writing your own, their checks.
 11. [Workflow](workflow.md): the rules the main agent follows; the plugin's `rucher` skill is generated from it.
-12. [Troubleshooting](troubleshooting.md): ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
+12. [The Rucher server](server.md): the preview of sessions run by Rucher itself, their main driven from any client.
+13. [Troubleshooting](troubleshooting.md): ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
 
 Reference:
 

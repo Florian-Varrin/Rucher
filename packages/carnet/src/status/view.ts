@@ -56,6 +56,7 @@ export interface SessionView {
   name: string | null;
   kind: SessionKind;
   status: SessionStatus;
+  interface: string;
   turn: Turn | null;
   main: TableItem | null;
   agents: AgentView[];
@@ -203,6 +204,7 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
       name: session.name,
       kind: session.kind,
       status: session.status,
+      interface: session.interface,
       turn: getTurn(ctx, session.id),
       main,
       agents,

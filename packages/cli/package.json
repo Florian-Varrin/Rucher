@@ -42,6 +42,7 @@
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@bomb.sh/tab": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
     "@rucher/carnet": "workspace:*",
@@ -56,6 +57,7 @@
     "@rucher/harness-claude-code": "workspace:*",
     "@rucher/mcp": "workspace:*",
     "@rucher/render": "workspace:*",
+    "@rucher/server": "workspace:*",
     "@rucher/system": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",

@@ -24,6 +24,17 @@ export interface GitCall {
   dirs: (string | undefined)[];
 }
 
+// A file the command writes to: an output redirect or a tee argument. path is undefined when it
+// can't be known, like $FILE or a relative path after cd $DIR.
+export interface ShellWrite {
+  path: string | undefined;
+}
+
+interface Output {
+  commands: ShellCommand[];
+  writes: ShellWrite[];
+}
+
 interface State {
   cwd: string | undefined;
   env: Map<string, string | undefined>;
@@ -66,7 +77,7 @@ class Reader {
   constructor(
     private readonly src: string,
     private readonly depth: number,
-    private readonly out: ShellCommand[],
+    private readonly out: Output,
   ) {}
 
   walk(state: State, closer: ')' | '`' | null): void {
@@ -74,11 +85,12 @@ class Reader {
     let text = '';
     let dynamic = false;
     let started = false;
-    let skipTarget = false;
+    let skipTarget: 'read' | 'write' | false = false;
     let previous: string | null = null;
 
     const endWord = () => {
       if (started) {
+        if (skipTarget === 'write') this.written({ text, dynamic }, state.cwd);
         if (skipTarget) skipTarget = false;
         else words.push({ text, dynamic });
       }
@@ -184,7 +196,7 @@ class Reader {
       } else if (c === '&' && next === '>') {
         endWord();
         this.pos += this.src[this.pos + 2] === '>' ? 3 : 2;
-        skipTarget = true;
+        skipTarget = 'write';
       } else if (c === '&') {
         this.pos++;
         endCommand('&');
@@ -218,11 +230,11 @@ class Reader {
     endCommand(null);
   }
 
-  // Whether a target word follows; a heredoc's delimiter is read here.
-  private redirect(): boolean {
+  // The target word that follows, if any; a heredoc's delimiter is read here.
+  private redirect(): 'read' | 'write' | false {
     if (this.src.startsWith('<<<', this.pos)) {
       this.pos += 3;
-      return true;
+      return 'read';
     }
     if (this.src.startsWith('<<', this.pos)) {
       this.pos += 2;
@@ -236,9 +248,19 @@ class Reader {
       }
       return false;
     }
+    const output = this.src[this.pos] === '>' || this.src[this.pos + 1] === '>';
     this.pos++;
     if ('>&|'.includes(this.src[this.pos] ?? '')) this.pos++;
-    return true;
+    return output ? 'write' : 'read';
+  }
+
+  // 2>&1 and >&- name a descriptor, not a file.
+  private written(word: Word, cwd: string | undefined): void {
+    if (/^(\d+|-)$/.test(word.text)) return;
+    const known = !word.dynamic && (isAbsolute(word.text) || word.text.startsWith('~') || cwd);
+    this.out.writes.push({
+      path: known ? absolute(word.text, cwd ?? '/') : undefined,
+    });
   }
 
   private skipHeredocs(): void {
@@ -297,7 +319,10 @@ class Reader {
       this.nested(args.map((word) => word.text).join(' '), { cwd: state.cwd, env });
       return;
     }
-    if (words.length > 0) this.out.push({ words, cwd: state.cwd, env });
+    if (basename(name) === 'tee') {
+      for (const word of args) if (!word.text.startsWith('-')) this.written(word, state.cwd);
+    }
+    if (words.length > 0) this.out.commands.push({ words, cwd: state.cwd, env });
   }
 
   private unwrap(start: Word[], assign: (word: Word) => void): Word[] {
@@ -338,10 +363,18 @@ class Reader {
   }
 }
 
-function commandsOf(command: string, cwd: string | undefined, depth: number): ShellCommand[] {
-  const out: ShellCommand[] = [];
+function read(command: string, cwd: string | undefined, depth: number): Output {
+  const out: Output = { commands: [], writes: [] };
   new Reader(command, depth, out).walk({ cwd, env: new Map() }, null);
   return out;
+}
+
+function commandsOf(command: string, cwd: string | undefined, depth: number): ShellCommand[] {
+  return read(command, cwd, depth).commands;
+}
+
+export function shellWrites(command: string, cwd: string | undefined): ShellWrite[] {
+  return read(command, cwd, 0).writes;
 }
 
 export function shellCommands(command: string, cwd: string | undefined): ShellCommand[] {
