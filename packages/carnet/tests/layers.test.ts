@@ -123,3 +123,64 @@ test('a missing directory is an empty layer', () => {
   expect(problems).toEqual([]);
   expect([...resolved.keys()]).toEqual(['base']);
 });
+
+function loadWithFallback(user: Record<string, string>, workspace: Record<string, string> = {}) {
+  return loadLayered<Values>({
+    builtIns: [
+      { name: 'base', value: { a: 1 } },
+      { name: 'link', value: { to: 'base' } },
+    ],
+    directories: [
+      { layer: 'user', path: layer(user) },
+      { layer: 'workspace', path: layer(workspace) },
+    ],
+    parse: (meta) => {
+      if ('bad' in meta) throw new Error('bad is not a key');
+      return meta;
+    },
+    merge: (base, child) => ({ ...base, ...child }),
+    checkAll: (resolved) =>
+      [...resolved.values()]
+        .filter((definition) => {
+          const to = definition.value.to;
+          return typeof to === 'string' && !resolved.has(to);
+        })
+        .map((definition) => ({
+          name: definition.name,
+          message: `no ${String(definition.value.to)}`,
+        })),
+    fallback: true,
+  });
+}
+
+test('with fallback, an invalid definition gives way to the valid one below it', () => {
+  const { top, resolved, problems } = loadWithFallback(
+    { 'base.md': '---\nextends: base\na: 2\n---\n' },
+    { 'base.md': '---\nbad: true\n---\n', 'child.md': '---\nextends: base\nc: 3\n---\n' },
+  );
+  expect(top.get('base')!.layer).toBe('workspace');
+  expect(resolved.get('base')!.layer).toBe('user');
+  expect(resolved.get('base')!.value).toEqual({ a: 2 });
+  expect(resolved.get('child')!.value).toEqual({ a: 2, c: 3 });
+  expect(problems.map((problem) => `${problem.layer}: ${problem.message}`)).toEqual([
+    'workspace: bad is not a key',
+  ]);
+});
+
+test('without fallback, an invalid definition hides the name', () => {
+  const { resolved } = load({}, { 'base.md': '---\nbad: true\n---\n' });
+  expect(resolved.has('base')).toBe(false);
+});
+
+test('problems between definitions fall back too, until every one left holds', () => {
+  const { resolved, problems } = loadWithFallback({
+    'link.md': '---\nto: gone\n---\n',
+    'chain.md': '---\nto: lost\n---\n',
+  });
+  expect(resolved.get('link')!.layer).toBe('built-in');
+  expect(resolved.has('chain')).toBe(false);
+  expect(problems.map((problem) => `${problem.name}: ${problem.message}`).sort()).toEqual([
+    'chain: no lost',
+    'link: no gone',
+  ]);
+});

@@ -1,0 +1,174 @@
+import {
+  parseThen,
+  type WorkflowDefinition,
+  WorkflowDefinitionSchema,
+  type WorkflowFields,
+  WorkflowFieldsSchema,
+  type WorkflowStep,
+} from '@rucher/protocol';
+import { CarnetError } from './errors.ts';
+import { parseFrontmatter } from './frontmatter.ts';
+import { kindDirectories, type KindRegistry } from './kind-registry.ts';
+import { definitionDirectories, type Layered, loadLayered, type Resolved } from './layers.ts';
+import { BUILT_IN_WORKFLOWS } from './prompt/workflows.ts';
+import type { Workspace } from './workspace/workspace.ts';
+
+export const WORKFLOWS_DIRECTORY = 'workflows';
+
+export interface BuiltInWorkflow {
+  name: string;
+  /** The whole file, frontmatter included. */
+  source: string;
+}
+
+export type WorkflowRegistry = Layered<WorkflowFields>;
+
+function workflowFields(meta: Record<string, unknown>): WorkflowFields {
+  const parsed = WorkflowFieldsSchema.safeParse(meta);
+  if (parsed.success) return parsed.data;
+  throw new Error(
+    parsed.error.issues
+      .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ` : '') + issue.message)
+      .join('; '),
+  );
+}
+
+function builtIns(): { name: string; value: WorkflowFields; body: string }[] {
+  return BUILT_IN_WORKFLOWS.map((workflow) => {
+    const { meta, body } = parseFrontmatter(workflow.source);
+    const { name: _name, ...rest } = meta;
+    return { name: workflow.name, value: workflowFields(rest), body: body.trim() };
+  });
+}
+
+/** The then step that moves a run on from step `index`: its own, else the next step's via and kind. */
+export function stepTransition(steps: readonly WorkflowStep[], index: number): string | undefined {
+  const step = steps[index];
+  const next = steps[index + 1];
+  if (step?.then) return step.then;
+  return next ? `${next.via ?? 'spawn'} ${next.kind}` : undefined;
+}
+
+function samePair(left: WorkflowStep['run'], right: WorkflowStep['run']): boolean {
+  return (
+    (left?.backend ?? null) === (right?.backend ?? null) &&
+    (left?.model ?? null) === (right?.model ?? null)
+  );
+}
+
+function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): string[] {
+  const problems: string[] = [];
+  // The step whose agent a promotion continues: its run is the agent's.
+  let origin = 0;
+  steps.forEach((step, index) => {
+    const label = `step ${index + 1} (${step.kind})`;
+    const kind = kinds.resolved.get(step.kind);
+    if (!kind) {
+      problems.push(`${label}: no valid kind named ${step.kind}`);
+      return;
+    }
+    const kindThen = kind.value.then;
+    const previous = index > 0 ? steps[index - 1] : undefined;
+    if (!previous) {
+      if (step.via) problems.push(`${label}: the first step starts the run, it takes no via`);
+      if (step.loop) problems.push(`${label}: the first step has no step before it to loop with`);
+    } else if (!step.via) {
+      problems.push(`${label}: via promote or via spawn`);
+    } else if (step.via === 'promote') {
+      const before = kinds.resolved.get(previous.kind)?.value.then;
+      if (before && !before.includes(`promote ${step.kind}`)) {
+        problems.push(
+          `${label}: via promote needs promote ${step.kind} in ${previous.kind}'s then`,
+        );
+      }
+      if (step.run && !samePair(step.run, steps[origin]?.run)) {
+        problems.push(`${label}: via promote keeps the agent's backend and model, so no other run`);
+      }
+    } else {
+      origin = index;
+    }
+    if (step.then) {
+      if (kindThen && !kindThen.includes(step.then)) {
+        problems.push(`${label}: then ${step.then} is not in ${step.kind}'s then`);
+      }
+      const next = steps[index + 1];
+      const parsed = parseThen(step.then);
+      if (next && (parsed?.primitive !== next.via || parsed?.kind !== next.kind)) {
+        problems.push(`${label}: then ${step.then} leads elsewhere than the next step`);
+      }
+    }
+    if (step.loop) {
+      if (kindThen && !kindThen.includes(step.loop.back)) {
+        problems.push(`${label}: loop back ${step.loop.back} is not in ${step.kind}'s then`);
+      }
+      if (step.via !== 'spawn') {
+        problems.push(`${label}: loop needs via spawn, a new agent looping with the one before`);
+      }
+      const produces = kind.value.produces;
+      if (
+        parseThen(step.loop.back)?.primitive !== 'resume source' ||
+        !Array.isArray(produces) ||
+        !produces.includes('findings')
+      ) {
+        problems.push(
+          `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
+        );
+      }
+    }
+  });
+  return problems;
+}
+
+/** Built-in, user then workspace workflows, checked against the kinds they chain. */
+export function loadWorkflows(
+  kinds: KindRegistry,
+  env: NodeJS.ProcessEnv = process.env,
+  workspace?: Pick<Workspace, 'definition'> | null,
+): WorkflowRegistry {
+  return loadLayered<WorkflowFields>({
+    builtIns: builtIns(),
+    directories: definitionDirectories(WORKFLOWS_DIRECTORY, env, workspace),
+    parse: (meta) => workflowFields(meta),
+    merge: (base, child) => ({ ...base, ...child }),
+    reads: kindDirectories(env, workspace).map(({ path }) => path),
+    check: (fields, name) => {
+      if (!fields.steps) return ['steps is required'];
+      const clash = kinds.top.has(name) ? [`a kind is named ${name} too`] : [];
+      return [...clash, ...stepProblems(fields.steps, kinds)];
+    },
+  });
+}
+
+export function workflowSnapshot(resolved: Resolved<WorkflowFields>): WorkflowDefinition {
+  return WorkflowDefinitionSchema.parse({
+    name: resolved.name,
+    layer: resolved.layer,
+    steps: resolved.value.steps,
+    notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
+  });
+}
+
+export function findWorkflow(
+  workflows: WorkflowRegistry,
+  name: string,
+): WorkflowDefinition | undefined {
+  const resolved = workflows.resolved.get(name);
+  if (resolved) return workflowSnapshot(resolved);
+  const problem = workflows.problems.find((candidate) => candidate.name === name);
+  if (problem) {
+    throw new CarnetError(
+      'INVALID_WORKFLOW',
+      `workflow ${name} (${problem.path ?? problem.layer}): ${problem.message}`,
+    );
+  }
+  return undefined;
+}
+
+export function requireWorkflow(workflows: WorkflowRegistry, name: string): WorkflowDefinition {
+  const found = findWorkflow(workflows, name);
+  if (found) return found;
+  throw new CarnetError(
+    'INVALID_WORKFLOW',
+    `No workflow named ${name}: ${[...workflows.resolved.keys()].join(', ')}`,
+  );
+}

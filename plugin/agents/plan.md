@@ -1,6 +1,6 @@
 ---
 name: plan
-description: 'Cold Rucher plan agent: plans a change from its brief, changes nothing. Only through /rucher:start:plan --cold or a cold promotion.'
+description: 'Cold Rucher plan agent: understands a wanted change, finds the choices and risks, and writes an implementation plan. Only through /rucher:start plan --cold or a cold promotion.'
 disallowedTools: Edit, NotebookEdit
 ---
 

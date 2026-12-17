@@ -25,6 +25,7 @@ import {
   removeStaleCopies,
   writeGenerated,
 } from '../run-directory-files.ts';
+import { THEN_PRIMITIVES } from '@rucher/protocol';
 import type { Host, HostRender, ProjectRelocation } from './host.ts';
 import { CarnetError } from '../errors.ts';
 import { shellQuote, type UndoStep } from '../workspace/undo.ts';
@@ -235,6 +236,8 @@ export const claudeCode: Host = {
   id: 'claude-code',
   displayName: 'Claude Code',
   orchestration: 'main',
+  // Waves need the server's scheduler.
+  thenPrimitives: THEN_PRIMITIVES.filter((primitive) => primitive !== 'waves'),
   renderRunDirectory: renderClaudeRunDirectory,
   relocateProject,
   moveTrust,

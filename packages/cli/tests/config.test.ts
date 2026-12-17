@@ -37,7 +37,7 @@ test('config show --sources tells which level and source set each key and each r
   expect(output).toContain('decide.decisions.permission.mode = shadow  workspace · profile assist');
   expect(output).toContain('context.coldAbove = 80000  default');
   expect(output).toMatch(/review\s+claude\/opus\s+run\.kinds\.review · global · key/);
-  expect(output).toMatch(/research\s+claude\/sonnet\s+run\.kinds\.research · default/);
+  expect(output).toMatch(/research\s+claude \(its default model\)\s+run\.default · default/);
   expect(output).toMatch(/plan\s+claude \(its default model\)\s+run\.default · default/);
   const json = makeIo({ env });
   expect(configShow(json, { workspace: 'shop', kind: 'review', json: true })).toBe(0);

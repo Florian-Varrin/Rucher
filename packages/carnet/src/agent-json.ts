@@ -1,9 +1,9 @@
+import { type Deliverable, DeliverableSchema, DELIVERABLES, ThenSchema } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import { CarnetError } from './errors.ts';
 
-export const DELIVERABLES = ['report', 'questions', 'plan', 'findings', 'worktree'] as const;
-export const deliverable = z.enum(DELIVERABLES);
-export type Deliverable = z.infer<typeof deliverable>;
+export { type Deliverable, DELIVERABLES };
+export const deliverable = DeliverableSchema;
 
 const agentId = z.number().int().positive();
 
@@ -49,7 +49,7 @@ export const attachmentsInput = z.array(attachmentInput);
 export const produced = z.array(deliverable).min(1);
 export type Produced = z.infer<typeof produced>;
 
-export const recommendedThen = z.object({ option: z.string().min(1), reason: z.string().min(1) });
+export const recommendedThen = z.object({ then: ThenSchema, reason: z.string().min(1) });
 export type RecommendedThen = z.infer<typeof recommendedThen>;
 
 // Snapshots are shaped by their owners (kinds, profiles); Carnet only keeps them as JSON objects.

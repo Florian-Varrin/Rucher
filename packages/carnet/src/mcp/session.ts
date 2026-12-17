@@ -1,3 +1,4 @@
+import type { Agent } from '../agents.ts';
 import type { Carnet } from '../carnet.ts';
 import { CarnetError } from '../errors.ts';
 import { DEFAULT_HOST, type Host, hostById } from '../hosts/host.ts';
@@ -12,8 +13,15 @@ export interface SessionResolverOptions {
   host?: Host | undefined;
 }
 
+export interface ResolveOptions {
+  // A read never creates nor touches a session row: an unknown id reads as empty.
+  write?: boolean | undefined;
+}
+
 export interface SessionResolver {
-  resolve(override?: string): string;
+  resolve(override?: string, options?: ResolveOptions): string;
+  // The agent a server-launched process is bound to, from RUCHER_AGENT_ID.
+  boundAgent(): Agent | undefined;
 }
 
 export function createSessionResolver({
@@ -23,35 +31,58 @@ export function createSessionResolver({
   cwd = process.cwd(),
   host = hostById(DEFAULT_HOST),
 }: SessionResolverOptions): SessionResolver {
+  // Only RUCHER_AGENT_ID marks an injected identity: in host mode RUCHER_SESSION_ID is the
+  // launcher's session (a fork's parent, a stale id after a resume).
+  function boundAgent(): Agent | undefined {
+    const agentId = env.RUCHER_AGENT_ID;
+    if (!agentId) return undefined;
+    const sessionId = env.RUCHER_SESSION_ID;
+    const agent = carnet.agents.byId(Number(agentId));
+    if (!sessionId || !agent || agent.session !== sessionId || agent.status === 'closed') {
+      throw new CarnetError(
+        'AGENT_BOUND',
+        `RUCHER_AGENT_ID ${agentId} names no open agent of session ${sessionId ?? '(unset)'}`,
+      );
+    }
+    return agent;
+  }
+
   // Not cached: after --continue or the resume picker, the server env keeps a provisional
   // startup id, and the hook that records the real one can arrive after the server starts.
-  function resolveOwn(): string {
+  function resolveOwn(write: boolean): string {
+    const bound = boundAgent();
+    if (bound) return bound.session;
     const hooked = carnet.sessions.byHostProcess(host.id, ppid);
     if (hooked) return hooked.id;
     const fromEnvironment = host.hooks?.sessionIdFromEnvironment(env);
-    if (fromEnvironment) return carnet.sessions.ensure(fromEnvironment, cwd).id;
+    if (fromEnvironment) {
+      return write ? carnet.sessions.ensure(fromEnvironment, cwd).id : fromEnvironment;
+    }
     throw new CarnetError(
       'NO_SESSION',
       `Cannot tell which ${host.displayName} session this is: start it with rucher, or install the rucher SessionStart hook`,
     );
   }
 
-  function resolveOverride(override: string): string {
+  function resolveOverride(override: string, write: boolean): string {
     try {
       return carnet.sessions.find(override).id;
     } catch (error) {
       if (!(error instanceof CarnetError) || error.code !== 'SESSION_NOT_FOUND') throw error;
       // A full session id the hook never recorded still gets its row.
-      if (FULL_ID.test(override)) return carnet.sessions.ensure(override, cwd).id;
+      if (FULL_ID.test(override)) {
+        return write ? carnet.sessions.ensure(override, cwd).id : override;
+      }
       throw error;
     }
   }
 
   return {
-    resolve(override) {
-      const id = override ? resolveOverride(override) : resolveOwn();
-      carnet.sessions.touch(id);
+    resolve(override, { write = false } = {}) {
+      const id = override ? resolveOverride(override, write) : resolveOwn(write);
+      if (write) carnet.sessions.touch(id);
       return id;
     },
+    boundAgent,
   };
 }

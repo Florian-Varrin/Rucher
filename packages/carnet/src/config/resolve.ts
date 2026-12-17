@@ -108,6 +108,8 @@ export type RunContext = 'fork' | 'cold' | 'promote';
 
 export interface ResolveRunInput {
   kind: string;
+  /** The kinds it extends, nearest first: their run.kinds keys come before run.default. */
+  bases?: readonly string[] | undefined;
   context: RunContext;
   override?: RunPair | undefined;
   /** The main's pair for a fork, the agent's for a promotion; unknown fields stay undefined. */
@@ -135,9 +137,11 @@ function pairText(pair: RunPair): string {
 export function effectiveRun(
   resolved: ResolvedConfig,
   kind: string,
+  bases: readonly string[] = [],
 ): { pair: RunPair; key: string; source: KeySource } {
-  const kindKey = `run.kinds.${kind}`;
-  const key = resolved.values.has(kindKey) ? kindKey : 'run.default';
+  const key =
+    [kind, ...bases].map((name) => `run.kinds.${name}`).find((name) => resolved.values.has(name)) ??
+    'run.default';
   const pair = { ...(resolved.values.get(key) as RunPair) };
   if (!pair.backend) pair.backend = (resolved.values.get('run.default') as RunPair).backend;
   return { pair, key, source: resolved.sources.get(key) as KeySource };
@@ -164,7 +168,7 @@ export function resolveRun(input: ResolveRunInput): ResolvedRun {
     ? parseConfig({ run: { kinds: { [input.kind]: override } } }, 'launch')
     : undefined;
   const resolved = resolveConfig({ ...input.config, session });
-  const { pair, key, source } = effectiveRun(resolved, input.kind);
+  const { pair, key, source } = effectiveRun(resolved, input.kind, input.bases);
   if (input.host === 'claude-code' && pair.backend !== 'claude') {
     throw new CarnetError(
       'BACKEND_UNAVAILABLE',

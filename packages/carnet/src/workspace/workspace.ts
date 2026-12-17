@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -92,7 +93,9 @@ export function serializeWorkspaceFile(file: WorkspaceFile): string {
 }
 
 function writeWorkspaceFile(name: string, file: WorkspaceFile, env?: NodeJS.ProcessEnv): void {
-  writeFileSync(workspaceFilePath(name, env), serializeWorkspaceFile(file));
+  const path = workspaceFilePath(name, env);
+  writeFileSync(path, serializeWorkspaceFile(file));
+  for (const key of loaded.keys()) if (key.startsWith(`${path}\n`)) loaded.delete(key);
 }
 
 // Hooks of every session load workspaces, so a bad config key must not take the workspace down.
@@ -108,7 +111,28 @@ function tolerantConfig(
   }
 }
 
+const LOADED_SIZE = 64;
+const loaded = new Map<string, { stamp: string; workspace: Workspace }>();
+
+/** Kept until workspace.json changes. */
 export function loadWorkspace(name: string, env: NodeJS.ProcessEnv = process.env): Workspace {
+  const path = workspaceFilePath(name, env);
+  const stat = isWorkspaceName(name) ? statSync(path, { throwIfNoEntry: false }) : undefined;
+  const key = [path, defaultRunDirectory(name, env), env.HOME ?? ''].join('\n');
+  const stamp = stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : '';
+  const cached = loaded.get(key);
+  loaded.delete(key);
+  if (stat && cached?.stamp === stamp) {
+    loaded.set(key, cached);
+    return cached.workspace;
+  }
+  const workspace = readWorkspace(name, env);
+  loaded.set(key, { stamp, workspace });
+  if (loaded.size > LOADED_SIZE) loaded.delete(loaded.keys().next().value!);
+  return workspace;
+}
+
+function readWorkspace(name: string, env: NodeJS.ProcessEnv): Workspace {
   const file = readWorkspaceFile(name, env);
   return {
     name,

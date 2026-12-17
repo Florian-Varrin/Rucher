@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { renderSections, stepAgent } from '../src/index.ts';
+import { agentAction, renderSections, stepAgent } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function fixture() {
@@ -7,7 +7,7 @@ function fixture() {
   carnet.agents.start(SESSION, { name: 'theme-vue', task: 't', kind: 'implement' });
   carnet.agents.start(SESSION, { name: 'theme-pass', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'theme-pass', { reportPath: 'p.md', hasQuestions: false });
-  const view = () => carnet.status.view(carnet.sessions.require(SESSION));
+  const view = () => carnet.status.session(carnet.sessions.require(SESSION));
   return { carnet, view };
 }
 
@@ -39,7 +39,7 @@ test('it stays blocked while the blocker waits on the human, and comes back once
   expect(view().blocked.map((line) => line.name)).toEqual(['theme-pass']);
   stepAgent(carnet, SESSION, { name: 'theme-vue', step: 'committed', commit: 'abc' });
   expect(view().blocked).toEqual([]);
-  expect(view().waiting.map((line) => [line.name, line.action])).toEqual([
+  expect(view().waiting.map((line) => [line.name, agentAction(line)])).toEqual([
     ['theme-pass', 'validate · plan'],
   ]);
 });

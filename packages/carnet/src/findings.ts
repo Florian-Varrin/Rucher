@@ -1,4 +1,5 @@
 import { agentIdOf, checkAgentName, requireAgentId } from './agents.ts';
+import type { KindRegistry } from './kind-registry.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -16,23 +17,15 @@ export const FINDING_DECISIONS = [
 ] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
-export const FINDING_ROUTES = ['send back', 'in main', 'implement', 'plan', 'research'] as const;
-export type FindingRoute = (typeof FINDING_ROUTES)[number];
+// send back, in main, or the kind of a new agent: the per-finding form of the review's then.
+export type FindingRoute = string;
 
-export const SPAWN_KINDS = ['implement', 'plan', 'research'] as const;
-export type SpawnKind = (typeof SPAWN_KINDS)[number];
-
-// Unapplied work goes back to its author; once applied, a suggestion is small enough for the
-// main agent and anything heavier gets its own implement agent. The reviewer's own route wins
-// while it is still possible.
+// The reviewer's route while it still applies, else the first that applies.
 export function recommendedRoute(
-  severity: FindingSeverity,
-  canSendBack: boolean,
+  applicable: readonly FindingRoute[],
   proposed?: FindingRoute | null,
-): FindingRoute {
-  if (proposed && (proposed !== 'send back' || canSendBack)) return proposed;
-  if (canSendBack) return 'send back';
-  return severity === 'suggestion' ? 'in main' : 'implement';
+): FindingRoute | undefined {
+  return proposed && applicable.includes(proposed) ? proposed : applicable[0];
 }
 
 export interface FindingInput {
@@ -55,9 +48,11 @@ export interface Finding {
   // The reviewer's proposed route.
   route: FindingRoute | null;
   spawnName: string | null;
-  spawnKind: SpawnKind | null;
+  spawnKind: string | null;
   spawnedAgent: number | null;
   deliveredAt: string | null;
+  // Deferred since the last round ended: not asked again before the next one.
+  deferredThisRound: boolean;
 }
 
 export interface DecisionInput {
@@ -66,7 +61,7 @@ export interface DecisionInput {
   reason?: string | undefined;
   // Spawned only: the planned agent and its kind.
   agent?: string | undefined;
-  kind?: SpawnKind | undefined;
+  kind?: string | undefined;
 }
 
 // open: undecided, chosen to fix or deferred; undecided: no decision yet.
@@ -82,17 +77,14 @@ interface FindingRow {
   reason: string | null;
   route: FindingRoute | null;
   spawn_name: string | null;
-  spawn_kind: SpawnKind | null;
+  spawn_kind: string | null;
   spawned_agent: number | null;
   delivered_at: string | null;
+  deferred_this_round: number;
 }
 
 export function isFindingDecision(value: unknown): value is FindingDecision {
   return typeof value === 'string' && (FINDING_DECISIONS as readonly string[]).includes(value);
-}
-
-export function isFindingRoute(value: unknown): value is FindingRoute {
-  return typeof value === 'string' && (FINDING_ROUTES as readonly string[]).includes(value);
 }
 
 // A deferred finding is put off, not settled: its review stays open.
@@ -101,7 +93,7 @@ export function isOpen(finding: { decision: FindingDecision | null }): boolean {
 }
 
 const FINDING_COLUMNS =
-  'n, severity, location, text, fix, decision, reason, route, spawn_name, spawn_kind, spawned_agent, delivered_at';
+  'n, severity, location, text, fix, decision, reason, route, spawn_name, spawn_kind, spawned_agent, delivered_at, deferred_this_round';
 
 // Deferred findings come after the others, so the ones never asked are asked first.
 const OPEN_ORDER = (finding: Finding) => (finding.decision === 'deferred' ? 1 : 0);
@@ -121,6 +113,7 @@ function toFinding(row: FindingRow, total: number): Finding {
     spawnKind: row.spawn_kind,
     spawnedAgent: row.spawned_agent === null ? null : Number(row.spawned_agent),
     deliveredAt: row.delivered_at,
+    deferredThisRound: row.deferred_this_round === 1,
   };
 }
 
@@ -153,14 +146,15 @@ export function replaceFindings(
   session: string,
   agent: string,
   inputs: readonly FindingInput[],
+  routes: readonly FindingRoute[],
 ): Finding[] {
   const badRoutes = inputs.filter(
-    (input) => input.route !== undefined && !isFindingRoute(input.route),
+    (input) => input.route !== undefined && !routes.includes(input.route),
   );
   if (badRoutes.length) {
     throw new CarnetError(
       'INVALID_ROUTE',
-      `Unknown route ${badRoutes.map((input) => `"${String(input.route)}"`).join(', ')}: use ${FINDING_ROUTES.join(', ')}`,
+      `Unknown route ${badRoutes.map((input) => `"${String(input.route)}"`).join(', ')}: use ${routes.join(', ')}`,
     );
   }
   const sorted = [...inputs].sort(
@@ -191,7 +185,9 @@ export function decideFindings(
   session: string,
   agent: string,
   decisions: readonly DecisionInput[],
+  spawnKinds: readonly string[],
   override = false,
+  kinds?: KindRegistry,
 ): Finding[] {
   const current = new Map(listFindings(ctx, session, agent).map((finding) => [finding.n, finding]));
   const missing = decisions.filter((item) => !current.has(item.n)).map((item) => item.n);
@@ -219,13 +215,12 @@ export function decideFindings(
   }
   const unplanned = decisions.filter(
     (item) =>
-      item.decision === 'spawned' &&
-      (!item.agent?.trim() || !(SPAWN_KINDS as readonly string[]).includes(item.kind ?? '')),
+      item.decision === 'spawned' && (!item.agent?.trim() || !spawnKinds.includes(item.kind ?? '')),
   );
   if (unplanned.length) {
     throw new CarnetError(
       'INVALID_DECISION',
-      `Spawning finding ${unplanned.map((item) => item.n).join(', ')} needs the planned agent name and its kind (${SPAWN_KINDS.join(', ')})`,
+      `Spawning finding ${unplanned.map((item) => item.n).join(', ')} needs the planned agent name and its kind (${spawnKinds.join(', ')})`,
     );
   }
   const stray = decisions.filter(
@@ -248,14 +243,14 @@ export function decideFindings(
     );
   }
   for (const item of decisions) {
-    if (item.decision === 'spawned') checkAgentName(sanitizeNote(item.agent ?? ''));
+    if (item.decision === 'spawned') checkAgentName(sanitizeNote(item.agent ?? ''), kinds);
   }
   const id = requireAgentId(ctx, session, agent);
   const at = nowIso(ctx);
   // The same spawn name and kind keep the agent already linked; a reason-only correction too.
   const update = ctx.db.prepare(
     `UPDATE review_findings SET decision = ?, reason = ?, decided_at = ?, spawn_name = ?,
-       spawn_kind = ?,
+       spawn_kind = ?, deferred_this_round = ?,
        spawned_agent = CASE WHEN ? = 1 AND spawn_name = ? AND spawn_kind = ? THEN spawned_agent
          ELSE NULL END
      WHERE agent_id = ? AND n = ?`,
@@ -270,6 +265,7 @@ export function decideFindings(
       at,
       spawnName,
       spawnKind,
+      item.decision === 'deferred' ? 1 : 0,
       spawned ? 1 : 0,
       spawnName,
       spawnKind,
@@ -278,6 +274,12 @@ export function decideFindings(
     );
   }
   return listFindings(ctx, session, agent);
+}
+
+export function endTriageRound(ctx: Ctx, session: string, agent: string): void {
+  ctx.db
+    .prepare('UPDATE review_findings SET deferred_this_round = 0 WHERE agent_id = ?')
+    .run(requireAgentId(ctx, session, agent));
 }
 
 // Sent findings not yet handed to their target: one message per target per round.

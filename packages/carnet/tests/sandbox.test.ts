@@ -150,15 +150,13 @@ test('closing a sandboxed agent removes its sandbox and frees the path', () => {
   expect(existsSync(path)).toBe(true);
 });
 
-test('injecting a sandboxed research removes its sandbox', () => {
+test('injecting a sandboxed research keeps its sandbox until it is closed', () => {
   const { carnet, path, root } = startSandboxed('spike');
   const report = join(root, 'spike.md');
   writeFileSync(report, '## For the main\n\nanswer\n');
   carnet.agents.finish(SESSION, 'spike', { reportPath: report, hasQuestions: false });
-  expect(injectReport(carnet, SESSION, 'spike', {})).toMatch(
-    /^spike injected \(\d+ lines\), sandbox removed\n/,
-  );
-  expect(existsSync(path)).toBe(false);
+  expect(injectReport(carnet, SESSION, 'spike', {})).toBe('spike injected (1 lines)\nanswer');
+  expect(existsSync(path)).toBe(true);
 });
 
 test('a research promoted to plan keeps its sandbox, and loses it once promoted to implement', () => {

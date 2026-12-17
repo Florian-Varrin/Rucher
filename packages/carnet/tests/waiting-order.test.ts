@@ -1,11 +1,11 @@
 import { expect, test } from 'vite-plus/test';
-import { renderSections } from '../src/index.ts';
+import { agentAction, renderSections } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 function setup() {
   const { carnet } = withSession();
   const names = () =>
-    carnet.status.view(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
+    carnet.status.session(carnet.sessions.require(SESSION)).waiting.map((line) => line.name);
   const finish = (name: string) =>
     carnet.agents.finish(SESSION, name, { reportPath: 'r.md', hasQuestions: false });
   return { carnet, names, finish };
@@ -43,7 +43,7 @@ test('a pin outranks a test, shows in the pane, and ends when its agent changes 
   expect(names()).toEqual(['tested', 'scout']);
   carnet.agents.reorderQueue(SESSION, ['scout']);
   expect(names()).toEqual(['scout', 'tested']);
-  expect(renderSections(carnet.status.view(carnet.sessions.require(SESSION)))).toContain(
+  expect(renderSections(carnet.status.session(carnet.sessions.require(SESSION)))).toContain(
     '1.📌 👀 [rs] scout',
   );
   carnet.agents.update(SESSION, 'scout', { status: 'discussing' });
@@ -68,11 +68,16 @@ test('a review with only deferred findings waits after the rest, unless pinned',
     { n: 2, decision: 'deferred' },
   ]);
   expect(names()).toEqual(['scout', 'main-check']);
-  const action = () =>
+  const checked = () =>
     carnet.status
-      .view(carnet.sessions.require(SESSION))
-      .waiting.find((line) => line.name === 'main-check')?.action;
-  expect(action()).toBe('triage · 2 deferred (1 blocking) → main');
+      .session(carnet.sessions.require(SESSION))
+      .waiting.find((agent) => agent.name === 'main-check');
+  expect(checked()).toMatchObject({
+    action: 'triage',
+    target: 'main',
+    detail: { findings: { pending: 2, blocking: 1, deferred: 2 } },
+  });
+  expect(agentAction(checked()!)).toBe('triage · 2 deferred (1 blocking) → main');
   carnet.agents.reorderQueue(SESSION, ['main-check']);
   expect(names()).toEqual(['main-check', 'scout']);
 });

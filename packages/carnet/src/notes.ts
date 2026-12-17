@@ -1,4 +1,5 @@
 import { type Ctx, nowIso } from './context.ts';
+import { transaction } from './db/transaction.ts';
 import { CarnetError } from './errors.ts';
 import type { Workspace } from './workspace/locate.ts';
 
@@ -304,8 +305,7 @@ export function addNote(ctx: Ctx, workspace: Workspace | null, input: AddNoteInp
     .sort((first, second) => second.score - first.score)
     .slice(0, SIMILAR_SHOWN)
     .map((candidate) => candidate.note);
-  ctx.db.exec('BEGIN');
-  try {
+  return transaction(ctx, () => {
     const next = ctx.db
       .prepare('SELECT COALESCE(MAX(number), 0) + 1 AS number FROM notes WHERE workspace = ?')
       .get(ctx.workspace) as { number: number };
@@ -327,12 +327,8 @@ export function addNote(ctx: Ctx, workspace: Workspace | null, input: AddNoteInp
     const id = Number(result.lastInsertRowid);
     const addRepo = ctx.db.prepare('INSERT INTO note_repos (note, repo) VALUES (?, ?)');
     for (const repo of repos) addRepo.run(id, repo);
-    ctx.db.exec('COMMIT');
     return { note: requireNote(ctx, next.number), similar };
-  } catch (error) {
-    ctx.db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
 export function listNotes(ctx: Ctx, options: ListNotesOptions = {}): WeightedNote[] {
@@ -418,19 +414,14 @@ export function dropNotes(
 ): DropNotesResult {
   const result: DropNotesResult = { dropped: [], skipped: [] };
   const reason = cleanText(input.reason, 'Drop reason');
-  ctx.db.exec('BEGIN IMMEDIATE');
-  try {
+  transaction(ctx, () => {
     for (const id of new Set(ids)) {
       const note = getNote(ctx, id);
       if (!note) result.skipped.push({ id, reason: 'unknown' });
       else if (note.droppedAt) result.skipped.push({ id, reason: 'already dropped' });
       else result.dropped.push(input.dryRun ? note : dropNote(ctx, id, { ...input, reason }));
     }
-    ctx.db.exec(input.dryRun ? 'ROLLBACK' : 'COMMIT');
-  } catch (error) {
-    ctx.db.exec('ROLLBACK');
-    throw error;
-  }
+  });
   return result;
 }
 

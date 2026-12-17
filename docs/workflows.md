@@ -1,0 +1,73 @@
+# Workflows
+
+A workflow chains agent kinds and says what happens between two steps: it narrows each kind's `then` list to the one transition it chose, so the next step needs no question. An agent launched outside a workflow keeps its whole list. The built-in workflows are in [workflows/](workflows/); kinds are in [agents](agents.md).
+
+| Workflow         | Steps                                |
+| ---------------- | ------------------------------------ |
+| `feature`        | research → plan → implement → review |
+| `bugfix`         | plan → implement → review            |
+| `plan-implement` | plan → implement                     |
+| `spike`          | research                             |
+
+## Starting one
+
+```text
+/rucher:start <workflow> <task> [--from <kind>] [--fork|--cold] …
+```
+
+`agent_start` takes a workflow name where it takes a kind (a workflow never shares a kind's name) and starts the first step, or the step `from` names: `--from plan` skips research. The result names the run and its step: `Workflow feature (run 3): step 1/4 research, next plan (promote)`.
+
+## Format
+
+A markdown file whose YAML frontmatter holds the steps, and whose body is free notes:
+
+```markdown
+---
+name: feature-mix
+extends: feature # optional: steps not set here come from it, replaced whole
+steps:
+  - kind: research
+    run: claude/opus
+  - kind: plan
+    via: promote # the same agent goes on: it keeps its context, backend and model
+  - kind: implement
+    via: spawn # a new agent, briefed with the deliverable before it
+  - kind: review
+    via: spawn
+    loop: { back: resume source, rounds: 3 }
+    then: inject
+---
+```
+
+- `kind`: a registered kind.
+- `via`: `promote` (the same agent, `agent_promote`) or `spawn` (a new agent, `agent_start` with `workflow_run`). Every step but the first has one.
+- `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
+- `run`: the step's backend and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's (`RUN_FIXED`), and the Claude Code host runs `claude` only (`BACKEND_UNAVAILABLE`).
+- `loop`: `{ back, rounds }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3).
+
+Workflows load in the same layers as kinds: the built-in ones, yours in `~/.config/rucher/workflows/*.md`, then the workspace's in `workflows/*.md` of its definition. An invalid one is ignored and reported; it never stops a kind from starting. The checks (`rucher workflows check`, also part of `rucher config check`):
+
+- every step's kind exists and is valid; a workflow never has a kind's name;
+- the first step has no `via` and no `loop`, every other one has a `via`;
+- `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its backend and model;
+- a step's `then` is one of its kind's, and leads to the next step when there is one;
+- `loop` goes on a `via: spawn` step whose kind hands in findings, with `back: resume source` among its kind's `then`;
+- `extends` never loops.
+
+## How a run moves
+
+Carnet keeps each run in `workflow_runs`, with the workflow as launched, its current step and agent, and the rounds its loop sent back; each agent of a run knows its run and step.
+
+- **Between two steps, you always make the step's gesture**: read, validate, triage or apply. `/rucher:next` then leads with the run's transition, marked Recommended: `agent_promote` to the next kind, or `agent_start` with `workflow_run` for a spawned one. Close and Later stay beside it, Modify is free text, and the kind's other `then` steps wait behind **More options (e)** under "Alternatives, off the workflow". An agent's own recommendation shows in the summary without changing the transition.
+- **A spawned step** gets the open deliverable of the step before in its brief (its "For the main", its plan, its findings still open) and, when its kind needs a target, that agent as target. The agent before keeps waiting for its own gesture: an implementer reviewed in a run is still applied afterwards.
+- **A promotion off the path** (an alternative behind More options, or `e`) takes the agent out of the run, which stops there.
+- **A run ends** when the agent of its last step closes. Before that, closing the current agent stops a run whose next step is a promotion; a spawn can still start from the closed agent's deliverable.
+
+## Loops
+
+A loop step goes back and forth with the step before, the same agent on each side: the implementer keeps its context, the reviewer knows what it asked.
+
+1. The reviewer's findings come to triage with `send back` first while rounds are left. A round that sends findings back keeps the reviewer open, waiting on the implementer (`→ <implementer>` in "Waiting on agents").
+2. The implementer fixes them and finishes; its next step is **Back to the reviewer**, resumed with `SendMessage`. If the implementer is closed instead (committed or dropped), the reviewer stops waiting and offers **Back** itself, the run's own step right after it.
+3. The reviewer reviews again. Once `rounds` are spent, `send back` no longer shows.
+4. The loop ends when a triage sends nothing back. The run then goes on with its next step, whose brief gets the findings still open, or ends when there is none.

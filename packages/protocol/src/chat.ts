@@ -1,4 +1,9 @@
-export type ChatTarget = { to: 'main' } | { to: 'all' } | { to: 'agent'; name: string };
+// A thread: the discussion of one item, by its id.
+export type ChatTarget =
+  | { to: 'main' }
+  | { to: 'all' }
+  | { to: 'agent'; name: string }
+  | { to: 'thread'; id: number };
 
 export type ChatInput =
   | { type: 'message'; target: ChatTarget; text: string }

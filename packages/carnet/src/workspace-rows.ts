@@ -1,18 +1,7 @@
 import { realpathSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
-
-function inTransaction<T>(db: DatabaseSync, run: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = run();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-}
+import { transaction } from './db/transaction.ts';
 
 export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): string | undefined {
   const row = db.prepare('SELECT workspace FROM sessions WHERE id = ?').get(sessionId) as
@@ -22,7 +11,7 @@ export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): strin
 }
 
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
-  return inTransaction(db, () => {
+  return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     return Number(
       db
@@ -148,7 +137,7 @@ export function renameWorkspaceRows(
   runDirectories: { from: string; to: string },
   realFrom?: string,
 ): WorkspaceRowCounts & { paths: number } {
-  return inTransaction(db, () => {
+  return transaction(db, () => {
     const counts = workspaceRowCounts(db, names.from);
     for (const table of ['sessions', 'notes', 'active_days']) {
       db.prepare(`UPDATE ${table} SET workspace = ? WHERE workspace = ?`).run(names.to, names.from);
@@ -183,7 +172,7 @@ export function nextNoteNumber(db: DatabaseSync, name: string): number {
 
 export function mergeWorkspaceRows(db: DatabaseSync, input: MergeRowsInput): MergeRowsResult {
   const { from, into } = input.names;
-  return inTransaction(db, () => {
+  return transaction(db, () => {
     const counts = workspaceRowCounts(db, from);
     for (const [fromName, intoName] of input.repos) {
       db.prepare(

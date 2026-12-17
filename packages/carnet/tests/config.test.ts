@@ -72,7 +72,7 @@ test('unknown keys, bad values and literal secrets are refused', () => {
   ).toBe(true);
 });
 
-test('no config resolves to profile off: confirm, everything human, research on sonnet', () => {
+test('no config resolves to profile off: confirm, everything human, every kind on claude', () => {
   const { values, sources, problems } = resolveConfig();
   expect(values.get('autonomy.profile')).toBe('off');
   expect(values.get('waves.launch')).toBe('confirm');
@@ -84,10 +84,9 @@ test('no config resolves to profile off: confirm, everything human, research on 
   expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
   expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
   expect(problems).toEqual([]);
-  expect(resolveRun({ kind: 'research', context: 'cold', host: 'claude-code' })).toMatchObject({
-    backend: 'claude',
-    model: 'sonnet',
-  });
+  const research = resolveRun({ kind: 'research', context: 'cold', host: 'claude-code' });
+  expect(research.backend).toBe('claude');
+  expect(research.model).toBeUndefined();
   const review = resolveRun({ kind: 'review', context: 'cold', host: 'claude-code' });
   expect(review.backend).toBe('claude');
   expect(review.model).toBeUndefined();
@@ -167,6 +166,28 @@ test('run pairs: per kind beats default at any level, a model alone keeps the ba
   expect(
     resolveRun({ kind: 'review', context: 'cold', host: 'rucher', override: { model: 'x' } }),
   ).toMatchObject({ backend: 'claude', model: 'x' });
+});
+
+test('a kind without its own run pair takes the nearest one it extends, then run.default', () => {
+  const global = parse({ run: { default: 'claude/haiku', review: 'claude/opus' } });
+  const workspace = parse({ run: { 'security-review': 'claude/sonnet' } });
+  const run = (
+    kind: string,
+    bases: string[],
+    config: { global: typeof global; workspace?: typeof workspace },
+  ) => resolveRun({ kind, bases, context: 'cold', host: 'claude-code', config });
+  expect(run('deep-review', ['security-review', 'review'], { global })).toMatchObject({
+    model: 'opus',
+    key: 'run.kinds.review',
+  });
+  expect(run('deep-review', ['security-review', 'review'], { global, workspace })).toMatchObject({
+    model: 'sonnet',
+    key: 'run.kinds.security-review',
+  });
+  expect(run('notes', ['research'], { global })).toMatchObject({
+    model: 'haiku',
+    key: 'run.default',
+  });
 });
 
 test('the claude-code host refuses another backend', () => {

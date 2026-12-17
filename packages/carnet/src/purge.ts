@@ -1,3 +1,4 @@
+import { transaction } from './db/transaction.ts';
 import type { Ctx } from './context.ts';
 
 export const DEFAULT_PURGE_DAYS = 3;
@@ -21,8 +22,7 @@ const PURGEABLE = `
 
 export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] {
   const cutoff = new Date(ctx.now().getTime() - days * DAY_MILLISECONDS).toISOString();
-  ctx.db.exec('BEGIN');
-  try {
+  return transaction(ctx, () => {
     const rows = ctx.db
       .prepare(`SELECT id FROM sessions WHERE ${PURGEABLE}`)
       .all(ctx.workspace, keepId, cutoff) as unknown as { id: string }[];
@@ -33,10 +33,6 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
     }
     const deleteSession = ctx.db.prepare('DELETE FROM sessions WHERE id = ?');
     for (const id of ids) deleteSession.run(id);
-    ctx.db.exec('COMMIT');
     return ids;
-  } catch (error) {
-    ctx.db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }

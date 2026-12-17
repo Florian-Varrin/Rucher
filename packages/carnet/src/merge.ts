@@ -2,6 +2,7 @@ import { mergeReferences } from './references.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
+import { transaction } from './db/transaction.ts';
 import { CarnetError } from './errors.ts';
 import { requireSession, type Session } from './sessions.ts';
 
@@ -46,12 +47,12 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
   const into = requireSession(ctx, intoId);
   const at = nowIso(ctx);
   const plan = agentMergePlan(ctx.db, fromId, intoId);
-  ctx.db.exec('BEGIN');
-  try {
+  return transaction(ctx, () => {
     for (const agent of plan.closed) closeAgentsWhere(ctx.db, 'id = ?', [agent.id], at);
     ctx.db
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
+    ctx.db.prepare('UPDATE workflow_runs SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,
@@ -79,7 +80,6 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
          WHERE id = ?`,
       )
       .run(keepName ? from.name : null, from.purpose, at, keepName ? 1 : 0, from.kind, intoId);
-    ctx.db.exec('COMMIT');
     return {
       session: requireSession(ctx, intoId),
       movedAgents: plan.moved,
@@ -87,8 +87,5 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       movedEvents,
       movedTable,
     };
-  } catch (error) {
-    ctx.db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }

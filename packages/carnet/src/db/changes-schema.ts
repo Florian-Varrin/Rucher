@@ -1,0 +1,102 @@
+import {
+  AGENT_PARENT,
+  AGENT_SESSION,
+  AGENT_WORKSPACE,
+  V22_CHANGE_SOURCES,
+} from './v22-change-sources.ts';
+
+// Every state change reaches the feed through triggers, so no write site has to remember it.
+// No trigger names a column list: an ADD COLUMN leaves them as they are. A migration that rebuilds
+// one of these tables drops its triggers: it runs changeTriggers again, on a frozen copy of the
+// sources it rebuilt.
+
+export const CHANGE_ENTITIES = [
+  'session',
+  'agent',
+  'table',
+  'event',
+  'reference',
+  'workflow_run',
+  'note',
+  'question',
+  'finding',
+  'discussion',
+] as const;
+
+export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
+
+export interface ChangeSource {
+  table: string;
+  entity: ChangeEntity;
+  id: string;
+  session: string;
+  workspace: string;
+  payload: string;
+  // A child row: any write is an update of its parent entity.
+  asUpdate?: boolean;
+  // A row deleted with its parent: the parent's own delete is the change.
+  parent?: string;
+}
+
+// An open or settled discussion moves the feed even when its agent's status does not.
+export const DISCUSSION_CHANGE_SOURCE: ChangeSource = {
+  table: 'discussions',
+  entity: 'discussion',
+  id: '{r}.id',
+  session: AGENT_SESSION,
+  workspace: AGENT_WORKSPACE,
+  payload:
+    "json_object('agent', {r}.agent_id, 'item', {r}.item, 'n', {r}.n, 'settled', {r}.settled_at IS NOT NULL)",
+  parent: AGENT_PARENT,
+};
+
+const CHANGE_SOURCES: readonly ChangeSource[] = [...V22_CHANGE_SOURCES, DISCUSSION_CHANGE_SOURCE];
+
+const OPS = [
+  { op: 'insert', event: 'INSERT', row: 'new' },
+  { op: 'update', event: 'UPDATE', row: 'new' },
+  { op: 'delete', event: 'DELETE', row: 'old' },
+] as const;
+
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+function sourceTriggers(source: ChangeSource): string {
+  return OPS.map(({ op, event, row }) => {
+    const name = `${source.table}_changes_${op}`;
+    const fill = (expression: string) => expression.replaceAll('{r}', row);
+    const payload = op === 'delete' ? 'NULL' : fill(source.payload);
+    return `
+DROP TRIGGER IF EXISTS ${name};
+CREATE TRIGGER ${name} AFTER ${event} ON ${source.table} BEGIN
+  INSERT INTO changes (at, workspace, session, entity, id, op, payload)
+  SELECT ${NOW}, ${fill(source.workspace)}, ${fill(source.session)}, '${source.entity}',
+    CAST(${fill(source.id)} AS TEXT), '${source.asUpdate ? 'update' : op}', ${payload}
+  WHERE ${fill(source.parent ?? '1')};
+END;`;
+  }).join('\n');
+}
+
+export function changeTriggers(sources: readonly ChangeSource[]): string {
+  return sources.map(sourceTriggers).join('\n');
+}
+
+export const CHANGE_TRIGGERS = changeTriggers(CHANGE_SOURCES);
+
+export const CHANGE_TRIGGER_NAMES: readonly string[] = CHANGE_SOURCES.flatMap((source) =>
+  OPS.map(({ op }) => `${source.table}_changes_${op}`),
+);
+
+export const CHANGES_TABLE = `
+CREATE TABLE changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  workspace TEXT,
+  session TEXT,
+  entity TEXT NOT NULL,
+  id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('insert', 'update', 'delete')),
+  payload TEXT
+);
+CREATE INDEX changes_at ON changes(at);
+CREATE INDEX changes_workspace_seq ON changes(workspace, seq);
+`;

@@ -6,9 +6,11 @@ import {
   createWorkspace,
   databasePath,
   forkStartContext,
+  loadKinds,
   migrations,
   openCarnet,
   OUTSIDE_RUCHER_NOTICE,
+  requireKind,
   rulesVersion,
   SUBAGENT_RULES,
 } from '@rucher/carnet';
@@ -21,6 +23,9 @@ import {
   userPromptSubmit,
 } from '../src/commands/hook.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
+
+const builtIn = (kind: string) =>
+  requireKind(loadKinds({ RUCHER_HOME: tempDirectory('home-') }, null), kind);
 
 function workspace() {
   const api = tempDirectory('repo-api-');
@@ -169,6 +174,33 @@ test('the prompt hook names the session after a /rename and never fails', () => 
   expect(userPromptSubmit('{}', makeIo())).toBe(0);
 });
 
+test('the prompt hook reminds the main of an open discussion, and only then', () => {
+  const { root, env } = workspace();
+  const io = makeIo({ env });
+  sessionStart(JSON.stringify({ session_id: SESSION, cwd: root, source: 'startup' }), io);
+  const prompt = JSON.stringify({ session_id: SESSION, cwd: root, prompt: 'go' });
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  const report = join(root, 'cache.md');
+  writeFileSync(report, '# c\n');
+  carnet.agents.finishWith(SESSION, 'cache', {
+    reportPath: report,
+    questions: [{ text: 'Where?', recommendation: 'Redis' }],
+  });
+  userPromptSubmit(prompt, io);
+  expect(io.output).toEqual([]);
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'discuss' }]);
+  userPromptSubmit(prompt, io);
+  expect(JSON.parse(io.output.join(''))).toEqual({
+    hookSpecificOutput: {
+      hookEventName: 'UserPromptSubmit',
+      additionalContext:
+        '💬 Q 1/1 of cache under discussion: once settled, agent_answer then agent_questions to resume.',
+    },
+  });
+  carnet.close();
+});
+
 test('a stop names its fork even when the starts arrived in the wrong order', () => {
   const { root, env } = workspace();
   const carnet = openCarnet({ cwd: root, env });
@@ -252,7 +284,7 @@ test('a fork paired with its agent gets its contract at start, outside the main 
   });
   expect(subagentStart(event, io)).toBe(0);
   const context = JSON.parse(io.output.join('')).hookSpecificOutput.additionalContext as string;
-  expect(context).toBe(forkStartContext({ name: 'cache', kind: 'plan' }));
+  expect(context).toBe(forkStartContext({ name: 'cache', kind: 'plan', kindDef: builtIn('plan') }));
   expect(context).toContain('You are a plan agent');
 });
 
@@ -376,7 +408,9 @@ test('parallel forks pair by the metadata beside the main transcript, not by sta
     transcript_path: subagentMetadata('id-b', 'bravo'),
   });
   expect(subagentStart(event, io)).toBe(0);
-  expect(startContext(io)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
+  expect(startContext(io)).toBe(
+    forkStartContext({ name: 'bravo', kind: 'implement', kindDef: builtIn('implement') }),
+  );
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'bravo')?.hostAgentId).toBe('id-b');
   expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
@@ -397,5 +431,7 @@ test('a fork paired by a guess between siblings gets the agent_brief hint, not a
   expect(startContext(first)).toBe(AGENT_BRIEF_HINT);
   const last = makeIo({ env });
   expect(subagentStart(event('id-2'), last)).toBe(0);
-  expect(startContext(last)).toBe(forkStartContext({ name: 'bravo', kind: 'implement' }));
+  expect(startContext(last)).toBe(
+    forkStartContext({ name: 'bravo', kind: 'implement', kindDef: builtIn('implement') }),
+  );
 });

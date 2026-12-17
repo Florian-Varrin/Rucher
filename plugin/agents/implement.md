@@ -1,6 +1,6 @@
 ---
 name: implement
-description: 'Cold Rucher implement agent: implements its brief in its worktree. Only through /rucher:start:implement --cold or a cold promotion.'
+description: 'Cold Rucher implement agent: implements a task in its own git worktree. Only through /rucher:start implement --cold or a cold promotion.'
 ---
 
 <!-- Generated from docs/kinds/implement.md by pnpm run build. Do not edit. -->

@@ -1,0 +1,6 @@
+---
+'@rucher/carnet': minor
+'@rucher/cli': minor
+---
+
+Agent kinds are markdown definitions loaded in layers: the built-in ones, yours in `~/.config/rucher/kinds/*.md`, then the workspace's `kinds/*.md`, each replacing a same name below it. A definition sets `extends`, `abbr`, `mode`, `access`, `target`, `produces`, `supervisor` and `then`, and its body is the contract; `extends` inherits field by field. A definition that fails its checks is ignored and reported, falling back to the valid one below it. `rucher kinds list`, `show` and `check` list, resolve and check them, and `rucher config check` checks them too. Each agent keeps its kind's resolved definition at start and at each promotion (schema v20), so editing a kind never changes an agent already launched; its access, mode, target, sandbox, promotions, guard rules, tag (`abbr`) and contract come from it. `agent_start` and `agent_promote` take any registered kind, a custom kind runs cold as its built-in root's cold agent (`rucher:review` for a `security-review`), and `rucher log --kind`, `rucher status --kind` and the pane legend take the registry's kinds. An agent name may not hold the name or `abbr` of any registered kind (`INVALID_NAME`). A workspace merge groups a custom kind's kept reports with the agent's.

@@ -1,11 +1,12 @@
 import { expect, test } from 'vite-plus/test';
 import type { Agent } from '../src/agents.ts';
+import { builtInDef } from './helpers.ts';
 import {
   type Access,
   type CallContext,
   checkToolCall,
   type DenyRule,
-  KIND_ACCESS,
+  builtInAccess,
   scratchRoots,
   type ToolCall,
   toolCallOf,
@@ -27,13 +28,14 @@ function ruleOf(
 const write = (filePath: string): ToolCall => ({ tool: 'Write', filePath });
 const bash = (command: string, cwd = '/repo'): ToolCall => ({ tool: 'Bash', command, cwd });
 
-test('kinds map onto access', () => {
-  expect(KIND_ACCESS).toEqual({
-    research: 'read-only',
-    plan: 'read-only',
-    review: 'read-only',
-    implement: 'worktree',
-  });
+test('built-in kinds map onto access', () => {
+  expect(['research', 'plan', 'review', 'implement', 'nope'].map(builtInAccess)).toEqual([
+    'read-only',
+    'read-only',
+    'read-only',
+    'worktree',
+    undefined,
+  ]);
 });
 
 test('read-only access writes only the scratchpad, git publishing denied', () => {
@@ -66,7 +68,12 @@ test('worktree access writes its worktree and never commits, even with a sandbox
 });
 
 test('main access leaves writes alone and checks launches', () => {
-  const named = { name: 'cache', kind: 'plan' } as Agent;
+  const named = {
+    name: 'cache',
+    kind: 'plan',
+    context: null,
+    kindDef: builtInDef('plan') as Agent['kindDef'],
+  } as Agent;
   expect(ruleOf('main', write('/repo/a.ts'))).toBe('allow');
   expect(ruleOf('main', bash('git push'))).toBe('allow');
   expect(ruleOf('main', { tool: 'Agent', subagentType: 'Plan' }, { launch: {} })).toBe(

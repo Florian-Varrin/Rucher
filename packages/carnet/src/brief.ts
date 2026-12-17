@@ -3,6 +3,7 @@ import type { Attachment } from './agent-json.ts';
 import {
   type Agent,
   type AgentContext,
+  agentAccess,
   getAgent,
   getAgentById,
   mainTargetRange,
@@ -14,10 +15,10 @@ import { memoryPart, startNotes } from './memory.ts';
 import { compareNotes, DEFAULT_HALF_LIFE_DAYS, listNotes, type WeightedNote } from './notes.ts';
 import { type Question, questionsOf } from './questions.ts';
 import { getReference, listReferences } from './references.ts';
-import { extractSection, keptReportPath, readReport } from './report.ts';
-import { KIND_CONTRACTS } from './prompt/kind-contracts.ts';
+import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
+import { agentTag, builtInKind, kindDefOf } from './kind-registry.ts';
+import { deliverablesOf } from './end-steps.ts';
 import { getSession } from './sessions.ts';
-import { kindTag } from './status/model.ts';
 
 export const FOR_MAIN_SECTIONS = ['for the main', 'pour le main'];
 export const PLAN_SECTIONS = ['plan'];
@@ -49,6 +50,8 @@ export interface Brief {
   task: string | null;
   mission: string | null;
   contract?: string | undefined;
+  // A cold agent's own contract, when its definition holds another one.
+  replacesDefinition?: boolean | undefined;
   parts: BriefPart[];
 }
 
@@ -97,16 +100,15 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
       : 'target main, the uncommitted changes of the main repo';
   }
   const agent = getAgent(ctx, session, target);
-  if (agent?.kind !== 'implement') return undefined;
+  if (!agent || agentAccess(agent) !== 'worktree') return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
-  const lines = [`target ${target} (implement${from}, ${agent.status})`];
+  const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
   if (agent.reportPath) lines.push(`report: ${agent.reportPath}`);
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
-  for (const kind of ['research', 'plan'] as const) {
-    const kept = agent.reportPath ? keptReportPath(agent.reportPath, kind) : null;
-    if (kept && existsSync(kept)) lines.push(`${kind}: ${kept}`);
+  for (const kept of agent.reportPath ? keptReports(agent.reportPath) : []) {
+    lines.push(`${kept.kind}: ${kept.path}`);
   }
   const answered = questionsOf(ctx, agent.id).filter((question) => question.answer);
   if (answered.length) {
@@ -120,13 +122,16 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
 
 function planPart(ctx: Ctx, source: Agent): BriefPart {
   const title = `Plan of ${source.name}`;
-  // A plan promoted to implement keeps its plan beside the report the implement overwrites.
-  const kept = source.reportPath ? keptReportPath(source.reportPath, 'plan') : null;
+  // Promoted from its plan, an agent keeps it beside the report its new kind overwrites.
+  const kept =
+    source.reportPath && source.promotedFrom && !deliverablesOf(source).includes('plan')
+      ? keptReportPath(source.reportPath, source.promotedFrom)
+      : null;
   const path = kept && existsSync(kept) ? kept : source.reportPath;
   const report = readReport(path);
   const text =
     report &&
-    planAsAnswered(`${source.name} ${kindTag(source.kind)}`, report, questionsOf(ctx, source.id));
+    planAsAnswered(`${source.name} ${agentTag(source)}`, report, questionsOf(ctx, source.id));
   return text && path
     ? { type: 'deliverable', title, path, text }
     : missingPart('deliverable', title);
@@ -251,7 +256,7 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
   if (workplace.length) {
     parts.push({ type: 'workplace', title: 'Where you work', text: workplace.join('\n') });
   }
-  if (agent.kind === 'review' && agent.target) {
+  if (agent.target) {
     const text = targetText(ctx, agent.session, agent.target);
     parts.push(
       text
@@ -273,8 +278,16 @@ export function buildBrief(ctx: Ctx, agentId: number, options: BriefOptions = {}
     context: agent.context,
     task: agent.task,
     mission: agent.mission,
-    // A cold agent's definition already holds its contract; a fork gets it here, for its current kind.
-    contract: agent.context === 'cold' ? undefined : KIND_CONTRACTS[agent.kind],
+    ...contractOf(agent),
     parts,
   };
+}
+
+// A cold agent runs as its root's cold agent, whose definition holds the root's contract.
+function contractOf(agent: Agent): Pick<Brief, 'contract' | 'replacesDefinition'> {
+  const kindDef = kindDefOf(agent);
+  if (agent.context !== 'cold') return { contract: kindDef.contract || undefined };
+  const own = kindDef.root ? builtInKind(kindDef.root)?.contract : undefined;
+  if (!kindDef.contract || kindDef.contract === own) return {};
+  return { contract: kindDef.contract, replacesDefinition: true };
 }

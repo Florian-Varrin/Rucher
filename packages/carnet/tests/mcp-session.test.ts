@@ -3,7 +3,7 @@ import type { CarnetError } from '../src/index.ts';
 import { createSessionResolver } from '../src/mcp/index.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
-test('without a hook row, resolves from CLAUDE_CODE_SESSION_ID and creates a temporary row', () => {
+test('without a hook row, resolves from CLAUDE_CODE_SESSION_ID: a read creates nothing, a write creates a temporary row', () => {
   const { carnet, root } = makeCarnet();
   const resolver = createSessionResolver({
     carnet,
@@ -12,9 +12,13 @@ test('without a hook row, resolves from CLAUDE_CODE_SESSION_ID and creates a tem
     ppid: 1,
   });
   expect(resolver.resolve()).toBe(SESSION);
+  expect(carnet.sessions.get(SESSION)).toBeUndefined();
+  expect(resolver.resolve(undefined, { write: true })).toBe(SESSION);
   expect(carnet.sessions.get(SESSION)).toMatchObject({ kind: 'temp', cwd: root });
   const before = carnet.sessions.require(SESSION).lastActiveAt;
   expect(resolver.resolve()).toBe(SESSION);
+  expect(carnet.sessions.require(SESSION).lastActiveAt).toBe(before);
+  expect(resolver.resolve(undefined, { write: true })).toBe(SESSION);
   expect(carnet.sessions.require(SESSION).lastActiveAt > before).toBe(true);
 });
 
@@ -35,7 +39,9 @@ test('an explicit session wins and is not cached', () => {
   });
   const unrecorded = '7d1e0f42-5b6a-4c3d-9e8f-0a1b2c3d4e5f';
   expect(resolver.resolve(unrecorded)).toBe(unrecorded);
-  expect(resolver.resolve()).toBe(SESSION);
+  expect(carnet.sessions.list({ includeTemp: true })).toHaveLength(0);
+  expect(resolver.resolve(unrecorded, { write: true })).toBe(unrecorded);
+  expect(resolver.resolve(undefined, { write: true })).toBe(SESSION);
   expect(carnet.sessions.list({ includeTemp: true })).toHaveLength(2);
 });
 

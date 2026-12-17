@@ -1,0 +1,169 @@
+import { type Agent, mainTargetRange } from '../agents.ts';
+import type { Carnet } from '../carnet.ts';
+import { CarnetError } from '../errors.ts';
+import { mayProduce, statusWhenDone } from '../end-steps.ts';
+import { DISCUSS, type Discussion } from '../discussions.ts';
+import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '../findings.ts';
+import { type RunStep, runStepOf } from '../workflow-steps.ts';
+import { requireOpenAgent } from './agents.ts';
+import { syncDiscussionStatus } from './discussions.ts';
+
+export type TriageInput = Omit<DecisionInput, 'decision'> & {
+  decision: FindingDecision | typeof DISCUSS;
+};
+
+export type DecideOutcome =
+  // Findings are still to decide or route.
+  | 'pending'
+  // A loop round went back to the target; the reviewer stays open, blocked on it.
+  | 'looping'
+  | 'deferred'
+  // The reviewer was already closed: a correction.
+  | 'corrected'
+  | 'closed';
+
+export interface DecideResult {
+  agent: Agent;
+  decided: number;
+  // Opened by this call.
+  discussing: Discussion[];
+  findings: Finding[];
+  toDecide: number;
+  toRoute: number;
+  deferred: number;
+  // Delivered to the target by this call.
+  sent: Finding[];
+  outcome: DecideOutcome;
+  round?: { used: number; rounds: number } | undefined;
+  // The closing note, when the reviewer closed.
+  note?: string | undefined;
+  step?: RunStep | undefined;
+}
+
+export function decideAndClose(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  input: readonly TriageInput[],
+  override = false,
+): DecideResult {
+  const agent = requireOpenAgent(carnet, session, name);
+  if (!mayProduce(agent, 'findings')) {
+    throw new CarnetError('INVALID_KIND', `${name} is ${agent.kind}, which hands in no findings`);
+  }
+  const decisions = input.filter((item): item is DecisionInput => item.decision !== DISCUSS);
+  const discussed = input.filter((item) => item.decision === DISCUSS).map((item) => item.n);
+  if (
+    decisions.some((item) => item.decision === 'sent') &&
+    agent.target &&
+    mainTargetRange(agent.target) !== undefined
+  ) {
+    throw new CarnetError(
+      'INVALID_TARGET',
+      `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
+    );
+  }
+  const findings = decisions.length
+    ? carnet.findings.decide(session, name, decisions, override)
+    : carnet.findings.list(session, name);
+  checkDiscussable(findings, discussed, name);
+  carnet.discussions.settle(
+    agent.id,
+    'finding',
+    decisions.map((item) => ({
+      n: item.n,
+      outcome: [item.decision, item.agent, item.reason].filter(Boolean).join(' '),
+    })),
+  );
+  syncDiscussionStatus(carnet, agent.id);
+  if (agent.status === 'closed' && findings.some((finding) => isOpen(finding))) {
+    carnet.agents.moveStatus(agent.id, statusWhenDone(agent, false), null);
+    carnet.events.log(session, { type: 'reopened', agent: name, agentId: agent.id });
+  }
+  const count = (decision: Finding['decision']) =>
+    findings.filter((finding) => finding.decision === decision).length;
+  const discuss = (): Discussion[] => {
+    if (!discussed.length) return [];
+    carnet.discussions.open(agent.id, 'finding', discussed);
+    syncDiscussionStatus(carnet, agent.id);
+    return carnet.discussions
+      .openOf(agent.id)
+      .filter((discussion) => discussion.item === 'finding' && discussed.includes(discussion.n));
+  };
+  const base = {
+    decided: decisions.length,
+    findings,
+    toDecide: count(null),
+    toRoute: count('fix'),
+    deferred: count('deferred'),
+  };
+  if (base.toDecide + base.toRoute > 0) {
+    const discussing = discuss();
+    return {
+      ...base,
+      discussing,
+      agent: carnet.agents.byId(agent.id) ?? agent,
+      sent: [],
+      outcome: 'pending',
+    };
+  }
+  // The end of a round: what was sent goes to the target now, even while deferred findings keep
+  // the review open.
+  const sent = carnet.findings.deliverSent(session, name);
+  carnet.findings.endRound(session, name);
+  const step = runStepOf(carnet, agent);
+  // A loop round keeps the reviewer to resume once the target has fixed what it was sent.
+  const sendsBack =
+    step?.current && step.loop && step.loop.used < step.loop.rounds && sent.length > 0;
+  let outcome: DecideOutcome;
+  let note: string | undefined;
+  let round: DecideResult['round'];
+  if (sendsBack && step?.loop && agent.status !== 'closed') {
+    round = { used: step.loop.used + 1, rounds: step.loop.rounds };
+    carnet.runs.setStatus(step.run.id, 'looping', round.used);
+    const status = (carnet.agents.byId(agent.id) ?? agent).status;
+    carnet.agents.update(session, name, { status, blockedOn: agent.target });
+    outcome = 'looping';
+  } else if (base.deferred > 0) {
+    outcome = 'deferred';
+  } else if (agent.status === 'closed') {
+    outcome = 'corrected';
+  } else {
+    const spawned = count('spawned');
+    note = `${count('sent')} sent, ${count('fixed')} fixed, ${spawned > 0 ? `${spawned} spawned, ` : ''}${count('ignored')} ignored`;
+    carnet.agents.close(session, name, {
+      type: 'triaged',
+      note,
+      link: agent.reportPath ?? undefined,
+    });
+    outcome = 'closed';
+  }
+  const discussing = discuss();
+  return {
+    ...base,
+    discussing,
+    agent: carnet.agents.byId(agent.id) ?? agent,
+    sent,
+    outcome,
+    round,
+    note,
+    step: step?.current && !sendsBack ? step : undefined,
+  };
+}
+
+function checkDiscussable(findings: readonly Finding[], numbers: readonly number[], name: string) {
+  const missing = numbers.filter((n) => !findings.some((finding) => finding.n === n));
+  if (missing.length) {
+    throw new CarnetError(
+      'FINDING_NOT_FOUND',
+      `No finding ${missing.join(', ')} for ${name}; review_findings lists them`,
+    );
+  }
+  const settled = numbers.filter((n) => !isOpen(findings.find((finding) => finding.n === n)!));
+  if (settled.length) {
+    throw new CarnetError(
+      'FINDING_DECIDED',
+      `Finding ${settled.join(', ')} of ${name} is already decided: nothing to discuss`,
+    );
+  }
+}

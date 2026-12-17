@@ -83,7 +83,7 @@ export interface MergeResult extends MergePlan {
 }
 
 const BACKENDS_NOTES = join('backends', 'claude.md');
-const REPORT_FAMILY = /(\.plan\.md|\.research\.md|\.md)$/;
+const REPORT_FAMILY = /(\.[a-z][a-z0-9-]*)?\.md$/;
 
 function readFile(workspace: Workspace): WorkspaceFile {
   return JSON.parse(

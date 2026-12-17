@@ -1,9 +1,10 @@
+import { agentAccess } from '../agents.ts';
 import type { Carnet } from '../carnet.ts';
 import {
   ALLOW,
   checkToolCall,
   deny,
-  KIND_ACCESS,
+  builtInAccess,
   kindOfAgentType,
   type Verdict,
 } from '../guard.ts';
@@ -39,9 +40,19 @@ export function subagentVerdict(
   if (!payload.agent_id || !payload.tool_name) return ALLOW;
   const agent = carnet.agents.confirmSubagent(payload.session_id, payload.agent_id, names);
   const kind = agent?.kind ?? kindOfAgentType(payload.agent_type);
+  // A hook error opens the guard, so an unreadable snapshot closes writes instead of throwing.
+  let access;
+  try {
+    access = agent ? agentAccess(agent) : kind && builtInAccess(kind);
+  } catch {
+    return deny(
+      'write-read-only',
+      `${agent?.name} has no readable kind definition, so writes stay closed.`,
+    );
+  }
   // No row and no cold kind. Only a fork, and only when the workspace named by RUCHER_WS or
   // --ws cannot be opened: a helper, or a recorded session whose own file broke, stays untouched.
-  if (!kind) {
+  if (!kind || !access) {
     if (namedUnreadable && payload.agent_type === 'fork') {
       return deny(
         'write-read-only',
@@ -51,7 +62,7 @@ export function subagentVerdict(
     return ALLOW;
   }
   return checkToolCall(
-    KIND_ACCESS[kind],
+    access,
     {
       tool: payload.tool_name,
       filePath: payload.file_path,

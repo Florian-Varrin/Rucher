@@ -14,11 +14,12 @@
 - Code and comments describe the present; history lives in Git.
 - Rucher's code, docs and prompts never assume this repo's `ai/` folder: it is this repo's own agent setup, not a Rucher feature. A repo Rucher works on may have its own committed agent instructions, or none.
 - Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
+- A new write is a facade action (`Carnet` method run under `transaction`) returning a typed result; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
 
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md` and `docs/kinds/*.md` are sources: edit them, never the generated plugin files nor `packages/carnet/src/prompt/` (core rules, next steps, kind contracts), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/carnet/src/prompt/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests

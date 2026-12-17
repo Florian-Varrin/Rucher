@@ -1,4 +1,3 @@
-import type { AgentKind } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { CarnetError } from './errors.ts';
 
@@ -58,7 +57,7 @@ export interface ReadEventsOptions {
   session: string;
   limit?: number | undefined;
   agentOnly?: boolean | undefined;
-  kind?: AgentKind | undefined;
+  kind?: string | undefined;
 }
 
 interface EventRow {
@@ -148,4 +147,10 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {
+  return !!ctx.db
+    .prepare('SELECT 1 FROM events WHERE agent_id = ? AND type = ?')
+    .get(agentId, type);
 }
