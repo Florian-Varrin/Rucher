@@ -93,6 +93,10 @@ export class Runners {
     return [...this.live.keys()];
   }
 
+  sessions(): { id: string; name: string | null }[] {
+    return this.ids().map((id) => ({ id, name: this.resolve(id).session.name }));
+  }
+
   info(): RunnerInfo[] {
     return [...this.live.values()].map((live) => ({
       session: live.session,

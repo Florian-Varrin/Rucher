@@ -168,6 +168,7 @@ export function sessionOptions(
     systemPrompt: { type: 'preset', preset: 'claude_code', append: opts.systemAppend },
     settingSources: ['user', 'project', 'local'],
     settings: { enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]) },
+    settingsDelivery: 'initialize',
     // Omitted, the SDK may pick auto, which skips the asks clients answer.
     permissionMode: PERMISSION_MODES[opts.access],
     canUseTool: runner.canUseTool,

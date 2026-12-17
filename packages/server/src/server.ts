@@ -159,7 +159,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       socketPath,
       clients: [...connections].filter((connection) => connection.client).length,
       runners: runners.size,
-      sessions: runners.ids(),
+      sessions: runners.sessions(),
       logPath: log.path,
       mcp: mcp ? { url: mcp.url } : null,
     }),

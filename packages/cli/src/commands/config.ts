@@ -41,6 +41,7 @@ function carnetErrors(io: Io, run: () => number): number {
 }
 
 function pairText(pair: RunPair): string {
+  if (!pair.harness) return `${pair.model} (harness from the level below)`;
   return pair.model ? `${pair.harness}/${pair.model}` : `${pair.harness} (its default model)`;
 }
 
