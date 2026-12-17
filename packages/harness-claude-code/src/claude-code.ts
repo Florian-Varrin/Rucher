@@ -26,7 +26,6 @@ import {
   writeGenerated,
 } from '@rucher/core';
 import { RucherError, THEN_PRIMITIVES } from '@rucher/protocol';
-import { CLAUDE_CODE_HARNESS } from '@rucher/carnet';
 import type { Interface, RunDirectoryRender, ProjectRelocation } from '@rucher/core';
 import { shellQuote, type UndoStep } from '@rucher/core';
 import { claudeConfigFile, claudeProjectFolder } from './claude-code-store.ts';
@@ -238,7 +237,7 @@ export const claudeCode: Interface = {
   id: 'claude-code',
   displayName: 'Claude Code',
   mode: 'interactive',
-  harness: CLAUDE_CODE_HARNESS,
+  harness: 'claude-code',
   // Waves need the server's scheduler.
   thenPrimitives: THEN_PRIMITIVES.filter((primitive) => primitive !== 'waves'),
   renderRunDirectory: renderClaudeRunDirectory,

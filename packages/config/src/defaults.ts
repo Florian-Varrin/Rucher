@@ -1,11 +1,11 @@
-import { RucherError } from '@rucher/protocol';
+import { DEFAULT_HARNESS, DEFAULT_INTERFACE, RucherError } from '@rucher/protocol';
 import { GESTURES, parseConfig, type ConfigFile, type Source } from './schema.ts';
 
 export const DEFAULT_PROFILE = 'off';
 
 export const RUCHER_DEFAULTS: ConfigFile = {
-  run: { default: { harness: 'claude-code' } },
-  interface: 'claude-code',
+  run: { default: { harness: DEFAULT_HARNESS } },
+  interface: DEFAULT_INTERFACE,
   autonomy: { profile: DEFAULT_PROFILE, shadow: false, budget: { reviewRounds: 3 } },
   decide: { model: 'none', fallback: 'none' },
   context: { coldAbove: 180_000 },

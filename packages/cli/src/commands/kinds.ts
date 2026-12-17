@@ -1,6 +1,4 @@
-import { type KindRegistry, kindSnapshot, loadKinds } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
-import { type Workspace } from '@rucher/core';
+import { definitions, type KindRegistry, kindSnapshot, type Workspace } from '@rucher/core';
 import type { KindFields } from '@rucher/protocol';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
@@ -20,7 +18,7 @@ function valueText(value: unknown): string {
 export function kindsList(io: Io, options: KindsOptions = {}): number {
   return carnetErrors(io, () => {
     const colors = paint(io);
-    const kinds = loadKinds(rucherPaths(io.env).config, currentWorkspace(io, options.workspace));
+    const kinds = definitions(io.env, currentWorkspace(io, options.workspace)).kinds();
     const rows = [...kinds.top.values()].map((definition) => {
       const resolved = kinds.resolved.get(definition.name);
       return {
@@ -67,7 +65,7 @@ const FIELDS: readonly (keyof KindFields)[] = [
 export function kindsShow(io: Io, name: string, options: KindsOptions = {}): number {
   return carnetErrors(io, () => {
     const colors = paint(io);
-    const kinds = loadKinds(rucherPaths(io.env).config, currentWorkspace(io, options.workspace));
+    const kinds = definitions(io.env, currentWorkspace(io, options.workspace)).kinds();
     const resolved = kinds.resolved.get(name);
     if (!resolved) {
       const problem = kinds.problems.find((candidate) => candidate.name === name);
@@ -133,8 +131,8 @@ export function kindProblems(env: NodeJS.ProcessEnv, workspaces: Workspace[]): s
       .map((problem) => `${problem.path ?? `built-in ${problem.name}`}: ${problem.message}`)
       .filter((text) => !seen.has(text) && seen.add(text));
   return [
-    ...collect(loadKinds(rucherPaths(env).config)),
-    ...workspaces.flatMap((workspace) => collect(loadKinds(rucherPaths(env).config, workspace))),
+    ...collect(definitions(env).kinds()),
+    ...workspaces.flatMap((workspace) => collect(definitions(env, workspace).kinds())),
   ];
 }
 

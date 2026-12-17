@@ -13,7 +13,7 @@ import {
 } from '@rucher/core';
 import { claudeCodeLaunch, claudeLiveSession } from '../src/index.ts';
 import { tempDirectory } from './helpers.ts';
-import type { Session } from '@rucher/carnet';
+import type { Session } from '@rucher/core';
 
 test('a workspace works with its harnesses, claude-code when workspace.json names none', () => {
   const env = { RUCHER_HOME: tempDirectory('home-') };

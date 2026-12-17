@@ -1,17 +1,14 @@
 import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
-import type { Agent } from '@rucher/carnet';
-import { type Carnet, openCarnet, type OpenCarnetOptions } from '@rucher/core';
-import { sanitizeNote } from '@rucher/carnet';
+import { type Carnet, INSTRUCTIONS, openCarnet, type OpenCarnetOptions } from '@rucher/core';
 import * as z from 'zod/v4';
-import { INSTRUCTIONS } from '@rucher/render';
 import {
   createSessionResolver,
   type SessionResolver,
   type SessionResolverOptions,
 } from '@rucher/core';
-import { type ToolDefinition, toolsFor } from '@rucher/core';
+import { toolsFor } from '@rucher/core';
 
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
@@ -67,24 +64,6 @@ function leanInputSchema(advertised: z.ZodObject, validating: z.ZodObject): z.Zo
   } as unknown as z.ZodObject;
 }
 
-// A server-launched agent acts only as itself: a name or agent argument must be its own, and an
-// omitted agent on a write is this agent, not the main.
-function bindArgs(tool: ToolDefinition, args: Record<string, unknown>, bound?: Agent): void {
-  if (!bound) return;
-  if (tool.caller === 'main') {
-    throw new RucherError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
-  }
-  for (const key of ['name', 'agent']) {
-    const value = args[key];
-    if (typeof value === 'string' && sanitizeNote(value) !== bound.name) {
-      throw new RucherError('AGENT_BOUND', `${bound.name} can only act as itself, not ${value}`);
-    }
-  }
-  if (tool.access === 'write' && 'agent' in tool.schema.shape && args.agent === undefined) {
-    args.agent = bound.name;
-  }
-}
-
 function errorResult(error: RucherError): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: `${error.code}: ${error.message}` }] };
 }
@@ -114,7 +93,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             throw sessionRefused(tool.name);
           }
           const { carnet, resolver } = open();
-          bindArgs(tool, args, resolver.boundAgent());
+          resolver.bind(tool, args);
           const write = tool.access === 'write';
           const sessionId =
             takesSession(tool.schema) && args.session !== undefined

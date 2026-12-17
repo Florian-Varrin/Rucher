@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { DEFAULT_HARNESS, RucherError } from '@rucher/protocol';
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +14,6 @@ import { CLAUDE_CODE_HARNESS_NOTES } from '../context-files.ts';
 import { workspaceConfig } from '@rucher/config';
 import type { ConfigFile } from '@rucher/config';
 import type { Workspace, WorkspaceRepo } from '@rucher/carnet';
-import { CLAUDE_CODE_HARNESS } from '@rucher/carnet';
 import { type Interface, interfacesOfHarness } from '../harnesses/registry.ts';
 import {
   defaultRunDirectory,
@@ -198,7 +197,7 @@ export function listWorkspaces(env: NodeJS.ProcessEnv = process.env): Workspace[
 /** The harness ids of workspace.json `harnesses`, Claude Code's when it names none. */
 export function workspaceHarnesses(workspace: Workspace): string[] {
   const ids = Object.keys(workspace.harnesses);
-  return ids.length ? ids : [CLAUDE_CODE_HARNESS];
+  return ids.length ? ids : [DEFAULT_HARNESS];
 }
 
 export function workspaceInterfaces(workspace: Workspace): Interface[] {

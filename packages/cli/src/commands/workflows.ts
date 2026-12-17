@@ -1,7 +1,5 @@
 import { stepTransition } from '@rucher/protocol';
-import { loadKinds, loadWorkflows, type WorkflowRegistry, workflowSnapshot } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
-import { type Workspace } from '@rucher/core';
+import { definitions, type WorkflowRegistry, workflowSnapshot, type Workspace } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { carnetErrors, checkDefinitions, currentWorkspace } from './profiles.ts';
@@ -12,11 +10,7 @@ export interface WorkflowsOptions {
 }
 
 function registry(env: NodeJS.ProcessEnv, workspace?: Workspace | null): WorkflowRegistry {
-  return loadWorkflows(
-    loadKinds(rucherPaths(env).config, workspace),
-    rucherPaths(env).config,
-    workspace,
-  );
+  return definitions(env, workspace).workflows();
 }
 
 export function workflowsList(io: Io, options: WorkflowsOptions = {}): number {

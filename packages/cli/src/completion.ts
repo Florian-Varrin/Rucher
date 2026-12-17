@@ -1,10 +1,8 @@
-import { loadKinds, loadProfiles, loadWorkflows } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
 import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { Complete } from '@bomb.sh/tab';
 import tab from '@bomb.sh/tab/citty';
-import { listWorkspaces, openCarnet, resolveWorkspace, shortId } from '@rucher/core';
+import { definitions, listWorkspaces, openCarnet, resolveWorkspace, shortId } from '@rucher/core';
 import type { CommandDef } from 'citty';
 
 type Handler = (complete: Complete) => void;
@@ -100,10 +98,7 @@ export function suggestRepoNames(context: CompletionContext, complete: Complete)
 export function suggestProfiles(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const definition of loadProfiles(
-      rucherPaths(context.env).config,
-      workspace,
-    ).top.values()) {
+    for (const definition of definitions(context.env, workspace).profiles().top.values()) {
       complete(definition.name, definition.layer);
     }
   });
@@ -112,7 +107,7 @@ export function suggestProfiles(context: CompletionContext, complete: Complete):
 export function suggestKinds(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const definition of loadKinds(rucherPaths(context.env).config, workspace).top.values()) {
+    for (const definition of definitions(context.env, workspace).kinds().top.values()) {
       complete(definition.name, definition.layer);
     }
   });
@@ -121,12 +116,7 @@ export function suggestKinds(context: CompletionContext, complete: Complete): vo
 export function suggestWorkflows(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    const kinds = loadKinds(rucherPaths(context.env).config, workspace);
-    for (const definition of loadWorkflows(
-      kinds,
-      rucherPaths(context.env).config,
-      workspace,
-    ).top.values()) {
+    for (const definition of definitions(context.env, workspace).workflows().top.values()) {
       complete(definition.name, definition.layer);
     }
   });
@@ -135,7 +125,7 @@ export function suggestWorkflows(context: CompletionContext, complete: Complete)
 export function suggestAgentKinds(context: CompletionContext, complete: Complete): void {
   quietly(() => {
     const { workspace } = resolveWorkspace(inWorkspace(context));
-    for (const kind of loadKinds(rucherPaths(context.env).config, workspace).resolved.values()) {
+    for (const kind of definitions(context.env, workspace).kinds().resolved.values()) {
       complete(kind.name, kind.layer);
     }
   });

@@ -1,7 +1,8 @@
 import { RucherError } from '@rucher/protocol';
-import type { Agent } from '@rucher/carnet';
+import { type Agent, sanitizeNote } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
 import { DEFAULT_INTERFACE, type Interface, interfaceById } from '../harnesses/registry.ts';
+import type { ToolDefinition } from './tools.ts';
 
 const FULL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -29,6 +30,8 @@ export interface SessionResolver {
   resolve(override?: string, options?: ResolveOptions): string;
   // The agent the caller's identity binds it to.
   boundAgent(): Agent | undefined;
+  // Checks a tool call against the bound agent and fills its omitted agent argument.
+  bind(tool: ToolDefinition, args: Record<string, unknown>): void;
 }
 
 export function createSessionResolver({
@@ -49,6 +52,25 @@ export function createSessionResolver({
       );
     }
     return agent;
+  }
+
+  // A server-launched agent acts only as itself: a name or agent argument must be its own, and an
+  // omitted agent on a write is this agent, not the main.
+  function bind(tool: ToolDefinition, args: Record<string, unknown>): void {
+    const bound = boundAgent();
+    if (!bound) return;
+    if (tool.caller === 'main') {
+      throw new RucherError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
+    }
+    for (const key of ['name', 'agent']) {
+      const value = args[key];
+      if (typeof value === 'string' && sanitizeNote(value) !== bound.name) {
+        throw new RucherError('AGENT_BOUND', `${bound.name} can only act as itself, not ${value}`);
+      }
+    }
+    if (tool.access === 'write' && 'agent' in tool.schema.shape && args.agent === undefined) {
+      args.agent = bound.name;
+    }
   }
 
   // Not cached: after --continue or the resume picker, the server env keeps a provisional
@@ -87,5 +109,6 @@ export function createSessionResolver({
       return id;
     },
     boundAgent,
+    bind,
   };
 }

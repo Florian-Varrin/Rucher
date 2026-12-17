@@ -259,3 +259,25 @@ export * from './mcp/index.ts';
 export * from './attach.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export {
+  configLevels,
+  type ConfigLevelsOptions,
+  definitions,
+  type Definitions,
+  globalConfig,
+  resolvedConfig,
+} from './config.ts';
+export {
+  effectiveRun,
+  globalConfigPath,
+  kindBases,
+  type KindRegistry,
+  kindSnapshot,
+  type Layered,
+  type ResolvedConfig,
+  type Source,
+  sourceLabel,
+  type WorkflowRegistry,
+  workflowSnapshot,
+} from '@rucher/config';
+export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';

@@ -9,12 +9,12 @@ import {
   type MoveOptions,
   repoPathFor,
   type Session,
+  gitCleanup,
   shortId,
 } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
-import { gitCleanup } from './git-clean.ts';
 import { refreshStatusLine } from '../status-line.ts';
 
 export interface SessionsOptions {
@@ -221,5 +221,8 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
     const dropped = carnet.sessions.drop(session.id, { purge: options.purge });
     io.stdout(`archived ${label(session)}\n${droppedLines(dropped, options.purge)}`);
   }
-  gitCleanup(carnet, io, { force: options.force, dryRun: options.dryRun });
+  gitCleanup(carnet, (line) => io.stdout(`${line}\n`), {
+    force: options.force,
+    dryRun: options.dryRun,
+  });
 }

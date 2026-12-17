@@ -14,6 +14,7 @@ import {
 } from './agent-json.ts';
 import {
   type AgentMode,
+  DEFAULT_HARNESS,
   type KindAccess,
   type KindCatalog,
   type KindDefinition,
@@ -115,8 +116,6 @@ export function mainTargetRange(target: string): string | null | undefined {
 }
 
 export type AgentContext = 'fork' | 'cold';
-
-export const CLAUDE_CODE_HARNESS = 'claude-code';
 
 export interface Agent {
   id: number;
@@ -482,7 +481,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       at,
       at,
-      input.harness ?? CLAUDE_CODE_HARNESS,
+      input.harness ?? DEFAULT_HARNESS,
       input.model ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,

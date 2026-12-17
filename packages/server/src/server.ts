@@ -2,12 +2,12 @@ import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import * as z from 'zod/v4';
-import { loadGlobalConfig, loadProfiles, profileLookup, resolveConfig } from '@rucher/config';
 import {
   type CarnetStore,
   listWorkspaces,
   loadWorkspace,
   openCarnetStore,
+  resolvedConfig,
   withoutSessionEnv,
 } from '@rucher/core';
 import {
@@ -32,7 +32,7 @@ import {
   type Transport,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
-import { rucherPaths, serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { Relay } from './relay.ts';
@@ -88,7 +88,7 @@ function errorObject(error: unknown) {
 }
 
 function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
-  const resolved = resolveConfig({ global: loadGlobalConfig(rucherPaths(env).config) });
+  const resolved = resolvedConfig(env, undefined, { profiles: false });
   const value = resolved.values.get('server.idleMinutes');
   return typeof value === 'number' ? value : 15;
 }
@@ -259,12 +259,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'config.show': (params: { workspace?: string }) => {
       const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;
-      const config = rucherPaths(env).config;
-      const resolved = resolveConfig({
-        global: loadGlobalConfig(config),
-        workspace: workspace?.config,
-        profiles: profileLookup(loadProfiles(config, workspace)),
-      });
+      const resolved = resolvedConfig(env, workspace, { strict: false });
       return {
         workspace: workspace?.name ?? null,
         values: Object.fromEntries(resolved.values),

@@ -68,6 +68,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`packages/cli/scripts/` run while the packages build** (`pnpm run build`), before any `dist/` exists: they import other packages' sources by relative path, never `@rucher/carnet` or `@rucher/protocol`.
 - **Lint flags a `then` key** (`unicorn/no-thenable`): the rule is off, since `then` is a field of kind definitions.
 - **The dependency rule only sees imports it can resolve**: `eslint-plugin-import` needs the TypeScript resolver with the `development` condition, since the packages have no `main`; an unresolved package import passes the lint, and only the missing `dependencies` entry (a type error) catches it. Oxlint reserves the plugin names `import` and `import-x`, hence the `import-js` alias.
+- **Both lint rules also flag a dynamic `import()`**: `no-restricted-paths` and oxlint's `no-restricted-imports` cannot allow `import()` while banning a static import. The CLI's "`@rucher/server` only through `import()`" is a test instead (`cli/tests/server-import.test.ts`), and `server` stays in the CLI's `ALLOWED_IMPORTS`.
 
 - **A PID is recycled**: compare its start stamp (`processStart`) too, as `holderAlive` does; a bare `processAlive` takes a new process for the old holder.
 - **A private package's build must not see its tests**: core's and mcp's tests import the harness sources by relative path, and a pack whose tsconfig includes `tests/` emits `.d.ts` files next to those sources. Their packs use `tsconfig.build.json` (`src` only).

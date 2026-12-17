@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import {
   type Carnet,
   createWorkspace,
+  gitCleanup,
   loadWorkspace,
   openWorkspaceCarnet,
   type Workspace,
 } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
-import { gitCleanup } from '../src/commands/git-clean.ts';
 import { sessionsClean, sessionsMerge, sessionsRename } from '../src/commands/sessions.ts';
 import { workspaceMerge, workspaceRename } from '../src/commands/ws.ts';
 import { makeIo, SESSION, tempDirectory } from './helpers.ts';
@@ -62,9 +62,9 @@ function branches(api: string): string[] {
 }
 
 function clean(carnet: Carnet, env: NodeJS.ProcessEnv, options = {}): string {
-  const io = makeIo({ env });
-  gitCleanup(carnet, io, options);
-  return io.output.join('');
+  const lines: string[] = [];
+  gitCleanup(carnet, (line) => lines.push(`${line}\n`), options);
+  return lines.join('');
 }
 
 test('a committed agent loses its worktree and branch; an open one keeps them, silently', () => {

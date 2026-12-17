@@ -27,10 +27,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
-    "@rucher/carnet": "workspace:*",
     "@rucher/core": "workspace:*",
     "@rucher/protocol": "workspace:*",
-    "@rucher/render": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

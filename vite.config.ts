@@ -8,10 +8,10 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   carnet: ['protocol'],
   render: ['protocol', 'config', 'carnet'],
   core: ['protocol', 'config', 'carnet', 'system', 'render'],
-  'harness-claude-code': ['protocol', 'carnet', 'system', 'core'],
-  mcp: ['protocol', 'carnet', 'render', 'core'],
-  server: ['protocol', 'config', 'system', 'core', 'harness-claude-code', 'mcp'],
-  cli: ['protocol', 'config', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
+  'harness-claude-code': ['protocol', 'system', 'core'],
+  mcp: ['protocol', 'core'],
+  server: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp'],
+  cli: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
 };
 
 const PACKAGES = Object.keys(ALLOWED_IMPORTS);
@@ -119,6 +119,18 @@ const overrides = [
   {
     files: CORE_OS_DEBT.map((file) => `packages/core/src/${file}`),
     rules: restricted([], TOOLS.core!),
+  },
+  {
+    files: ['packages/cli/scripts/**'],
+    rules: restricted(
+      [],
+      [
+        {
+          regex: '^@rucher/carnet(/|$)|/carnet/src/',
+          message: 'Build scripts write to config, never to Carnet (rule 7).',
+        },
+      ],
+    ),
   },
 ];
 

@@ -153,7 +153,7 @@ export {
   modeOf,
 } from './interface.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
-export { HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
+export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './server.ts';

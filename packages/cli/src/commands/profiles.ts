@@ -1,8 +1,15 @@
-import { type Layered, loadProfiles, type Source } from '@rucher/config';
 import { RucherError } from '@rucher/protocol';
-import { rucherPaths, workspacesDirectory } from '@rucher/system';
+import { workspacesDirectory } from '@rucher/system';
 import { existsSync, readdirSync } from 'node:fs';
-import { loadWorkspace, resolveWorkspace, type Workspace, workspaceExists } from '@rucher/core';
+import {
+  definitions,
+  type Layered,
+  loadWorkspace,
+  resolveWorkspace,
+  type Source,
+  type Workspace,
+  workspaceExists,
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 
@@ -48,7 +55,7 @@ export function profilesList(io: Io, options: ProfilesOptions = {}): number {
   return carnetErrors(io, () => {
     const colors = paint(io);
     const workspace = currentWorkspace(io, options.workspace);
-    const profiles = loadProfiles(rucherPaths(io.env).config, workspace);
+    const profiles = definitions(io.env, workspace).profiles();
     const rows = [...profiles.top.values()].map((definition) => ({
       name: definition.name,
       layer: definition.layer,
@@ -78,7 +85,7 @@ export function profilesShow(io: Io, name: string, options: ProfilesOptions = {}
   return carnetErrors(io, () => {
     const colors = paint(io);
     const workspace = currentWorkspace(io, options.workspace);
-    const profiles = loadProfiles(rucherPaths(io.env).config, workspace);
+    const profiles = definitions(io.env, workspace).profiles();
     const resolved = profiles.resolved.get(name);
     if (!resolved) {
       const problem = profiles.problems.find((candidate) => candidate.name === name);
@@ -147,8 +154,8 @@ export function profileProblems(env: NodeJS.ProcessEnv, workspaces: Workspace[])
       .map((problem) => `${problem.path ?? `built-in ${problem.name}`}: ${problem.message}`)
       .filter((text) => !seen.has(text) && seen.add(text));
   return [
-    ...collect(loadProfiles(rucherPaths(env).config)),
-    ...workspaces.flatMap((workspace) => collect(loadProfiles(rucherPaths(env).config, workspace))),
+    ...collect(definitions(env).profiles()),
+    ...workspaces.flatMap((workspace) => collect(definitions(env, workspace).profiles())),
   ];
 }
 

@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
-import { CLAUDE_CODE_HARNESS, closeAgentsWhere } from './agents.ts';
+import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
-import { DEFAULT_INTERFACE } from '@rucher/protocol';
+import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
 
 export type SessionKind = 'active' | 'temp';
 export type SessionStatus = 'running' | 'idle' | 'archived';
@@ -116,7 +116,7 @@ const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interfac
 
 // The claude-code interface is its own harness; the others set their harness themselves.
 function interfaceHarness(id: string): string | null {
-  return id === DEFAULT_INTERFACE ? CLAUDE_CODE_HARNESS : null;
+  return id === DEFAULT_INTERFACE ? DEFAULT_HARNESS : null;
 }
 
 function toSession(row: SessionRow): Session {

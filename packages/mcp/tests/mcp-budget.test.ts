@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { expect, test } from 'vite-plus/test';
-import { INSTRUCTIONS } from '@rucher/render';
+import { INSTRUCTIONS } from '@rucher/core';
 import { createCarnetServer } from '../src/index.ts';
 import { makeCarnet, SESSION } from '../../core/tests/helpers.ts';
 

@@ -1,20 +1,20 @@
-import {
-  effectiveRun,
-  globalConfigPath,
-  kindBases,
-  loadGlobalConfig,
-  loadKinds,
-  loadProfiles,
-  profileLookup,
-  resolveConfig,
-  type RunPair,
-  type Source,
-  sourceLabel,
-} from '@rucher/config';
-import { type Deliver, deliverText, RucherError } from '@rucher/protocol';
+import { type Deliver, deliverText, RucherError, type RunPair } from '@rucher/protocol';
 import { rucherPaths, workspacesDirectory } from '@rucher/system';
 import { existsSync, readdirSync } from 'node:fs';
-import { loadWorkspace, resolveWorkspace, type Workspace, workspaceExists } from '@rucher/core';
+import {
+  definitions,
+  effectiveRun,
+  globalConfig,
+  globalConfigPath,
+  kindBases,
+  loadWorkspace,
+  resolvedConfig,
+  resolveWorkspace,
+  type Source,
+  sourceLabel,
+  type Workspace,
+  workspaceExists,
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { kindProblems } from './kinds.ts';
@@ -63,15 +63,11 @@ export function configShow(io: Io, options: ConfigShowOptions = {}): number {
       env: io.env,
       workspace: options.workspace,
     }).workspace;
-    const resolved = resolveConfig({
-      global: loadGlobalConfig(rucherPaths(io.env).config),
-      workspace: workspace?.config,
-      profiles: profileLookup(loadProfiles(rucherPaths(io.env).config, workspace)),
-    });
+    const resolved = resolvedConfig(io.env, workspace, { strict: false });
     const problems = workspace?.configProblem
       ? [workspace.configProblem, ...resolved.problems]
       : resolved.problems;
-    const registry = loadKinds(rucherPaths(io.env).config, workspace);
+    const registry = definitions(io.env, workspace).kinds();
     const kinds = options.kind ? [options.kind] : [...registry.resolved.keys()];
     const runs = kinds.map((kind) => ({
       kind,
@@ -159,25 +155,21 @@ function unknownKinds(
 }
 
 const kindNames = (env: NodeJS.ProcessEnv, workspace?: Workspace) => [
-  ...loadKinds(rucherPaths(env).config, workspace).resolved.keys(),
+  ...definitions(env, workspace).kinds().resolved.keys(),
 ];
 
 export function configCheck(io: Io, options: { workspace?: string | undefined } = {}): number {
   const errors: string[] = [];
   const warnings: string[] = [];
   const globalPath = globalConfigPath(rucherPaths(io.env).config);
-  const global = attempt(errors, () => loadGlobalConfig(rucherPaths(io.env).config));
+  const global = attempt(errors, () => globalConfig(io.env));
   warnings.push(...unknownKinds(global, globalPath, kindNames(io.env)));
   const checked = [globalPath];
   const workspaces: Workspace[] = [];
   const reported = new Set<string>();
   const resolveFor = (label: string, workspace?: Workspace) => {
     const resolved = attempt(errors, () =>
-      resolveConfig({
-        global: global ?? new Map(),
-        workspace: workspace?.config,
-        profiles: profileLookup(loadProfiles(rucherPaths(io.env).config, workspace)),
-      }),
+      resolvedConfig(io.env, workspace, { strict: false, global: global ?? new Map() }),
     );
     for (const problem of resolved?.problems ?? []) {
       if (reported.has(problem)) continue;

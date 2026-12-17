@@ -10,12 +10,11 @@ import type { KindDefinition } from '@rucher/protocol';
 import type { AttachmentInput } from '@rucher/carnet';
 import { type Agent, agentMode, KIND_REQUIRED, type PromoteAgentInput } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
-import { loadGlobalConfig, usableWorkspaceConfig } from '@rucher/config';
-import { loadProfiles, profileLookup } from '@rucher/config';
+import { configLevels } from '../config.ts';
 import { type ConfigLevels, resolveDeliver, type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
-import { reportPath, reportsDirectory, rucherPaths } from '@rucher/system';
+import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
 import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
@@ -53,15 +52,6 @@ export interface CreateResult {
   reportPath?: string | undefined;
 }
 
-function configLevels(carnet: Carnet): Omit<ConfigLevels, 'session'> {
-  const paths = rucherPaths(carnet.env);
-  return {
-    global: loadGlobalConfig(paths.config),
-    workspace: usableWorkspaceConfig(carnet.workspace),
-    profiles: profileLookup(loadProfiles(paths.config, carnet.workspace)),
-  };
-}
-
 /** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
 function withDeliver(
   carnet: Carnet,
@@ -90,7 +80,7 @@ function withDeliver(
     }).value;
   let value: Deliver;
   try {
-    value = resolve(configLevels(carnet));
+    value = resolve(configLevels(carnet.env, carnet.workspace));
   } catch (error) {
     // A broken config file never stops a fork from starting: the kind's deliver holds.
     if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
@@ -158,7 +148,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     context: cold ? 'cold' : 'fork',
     override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
     interface: 'claude-code',
-    config: cold ? configLevels(carnet) : undefined,
+    config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
   });
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
