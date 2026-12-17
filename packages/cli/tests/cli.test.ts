@@ -123,3 +123,19 @@ binaryTest('ws show, path and sync take the workspace as their argument', slow, 
   expect(both.status).toBe(1);
   expect(both.stderr).toContain('Two workspaces given: bb and --ws aa');
 });
+
+binaryTest('a launch whose harness never starts leaves no session behind', slow, () => {
+  const home = tempDirectory('home-');
+  const api = tempDirectory('repo-api-');
+  // No claude on the PATH: the spawn fails before any process exists.
+  const env = { RUCHER_HOME: home, HOME: home, PATH: tempDirectory('bin-'), NO_COLOR: '1' };
+  const run = (args: string[]) =>
+    spawnSync(process.execPath, [bin, ...args], { cwd: api, env, encoding: 'utf8' });
+  run(['ws', 'create', 'demo', '--repos', api]);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = run(['new', 'cache', '--ws', 'demo']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('ENOENT');
+  }
+  expect(run(['sessions', 'list', '--ws', 'demo', '--all']).stdout).not.toContain('cache');
+});

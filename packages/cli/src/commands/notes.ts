@@ -8,7 +8,7 @@ import {
   type NoteKind,
   shortId,
   type WeightedNote,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError } from '../session.ts';

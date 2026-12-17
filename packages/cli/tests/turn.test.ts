@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
+import { createWorkspace, openCarnet, rulesVersion } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
@@ -118,16 +118,6 @@ test('a subagent call its kind forbids is denied, the main agent is never guarde
   const cold = decision(send(preToolUse, { ...edit, agent_id: 'c1', agent_type: 'rucher:review' }));
   expect(cold?.permissionDecision).toBe('deny');
   expect(cold?.permissionDecisionReason).toContain('the review contract is read-only');
-  const served = makeIo({ env: { ...env, RUCHER_AGENT_ID: '1' } });
-  const coldEdit = {
-    session_id: SESSION,
-    cwd: root,
-    ...edit,
-    agent_id: 'c1',
-    agent_type: 'rucher:review',
-  };
-  expect(preToolUse(JSON.stringify(coldEdit), served)).toBe(0);
-  expect(decision(served)?.permissionDecision).toBe('deny');
   const coldBash = (command: string) =>
     decision(
       send(preToolUse, {
@@ -383,6 +373,6 @@ test('a fork paired with a sibling by start order is judged as itself from its f
   expect(write('/wt/b/report.md')).toBe('');
   expect(write('/wt/a/src.ts')).toContain('its worktree /wt/b');
   const after = openCarnet({ cwd: root, env });
-  expect(after.agents.get(SESSION, 'alpha')?.hostAgentId).toBeNull();
+  expect(after.agents.get(SESSION, 'alpha')?.harnessAgentId).toBeNull();
   after.close();
 });

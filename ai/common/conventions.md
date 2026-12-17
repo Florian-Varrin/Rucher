@@ -14,12 +14,13 @@
 - Code and comments describe the present; history lives in Git.
 - Rucher's code, docs and prompts never assume this repo's `ai/` folder: it is this repo's own agent setup, not a Rucher feature. A repo Rucher works on may have its own committed agent instructions, or none.
 - Command logic in the CLI is a plain function taking an `Io` object; citty only parses arguments.
-- A new write is a facade action (`Carnet` method run under `transaction`) returning a typed result; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
+- A new write is a facade action (`Carnet` method in core, run under `transaction`) returning a typed result; its SQL is a function in Carnet, its file side is in core through system; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
+- Package dependencies follow one direction: entry points (`cli`), then `mcp` and `harness-*`, then `core`, then `render`, then `carnet`, `config` and `system`, then `protocol`. The allowed imports per package are the `ALLOWED_IMPORTS` map in `vite.config.ts`; `vp check` fails on any other internal import (`import-js/no-restricted-paths`, the ESLint import plugin run by oxlint). A new package gets its entry there in the same change.
 
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.
-- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/carnet/src/prompt/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
+- `docs/workflow.md`, `docs/kinds/*.md`, `docs/actions/*.md` and `docs/workflows/*.md` are sources: edit them, never the generated plugin files nor `packages/config/src/generated/` (core rules, next steps, kind contracts, built-in workflows), then `pnpm run build` (`CONTRIBUTING.md`, "Generated files").
 - A behaviour change updates `docs/` and `ai/common/` in the same change.
 
 ## Checks and tests
@@ -42,7 +43,7 @@
 - Check `git branch --show-current` before applying or committing, and branch worktrees from `develop`.
 - Only the human commits. Agents never commit, push or stash.
 - Commit messages: one subject line, a plain sentence saying what changed and why, no conventional prefix, no body.
-- A change that ships (`packages/`, `plugin/`, root manifests, lockfile) needs a changeset before it reaches `staging` or `master` (`CONTRIBUTING.md`, "Releasing"). The human decides when to add one.
+- A change that ships (`packages/`, `plugins/`, root manifests, lockfile) needs a changeset before it reaches `staging` or `master` (`CONTRIBUTING.md`, "Releasing"). The human decides when to add one.
 
 ## Releasing
 

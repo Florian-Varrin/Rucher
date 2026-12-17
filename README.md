@@ -1,6 +1,6 @@
 # Rucher
 
-Components and workflows for multi-agent development with coding agents. Claude Code is the supported host today.
+Components and workflows for multi-agent development with coding agents. Claude Code is the supported harness today.
 
 > _Rucher_ is French for apiary: a set of hives, each with its queen and its workers.
 > Rucher is a set of sessions, each with its main agent and its sub-agents.
@@ -23,8 +23,6 @@ Requires Node.js 24 or later and Claude Code.
 
 ```bash
 npm install -g @rucher/cli
-claude plugin marketplace add Florian-Varrin/Rucher
-claude plugin install rucher@rucher
 
 rucher ws create shop --repos ~/code/shop-api,~/code/shop-web
 rucher status --watch --ws shop   # in a side pane
@@ -36,10 +34,13 @@ Then read [getting started](docs/getting-started.md), or the whole [documentatio
 ## Repository layout
 
 ```
-packages/carnet   library, SQLite schema, MCP server
-packages/cli      the rucher binary
-plugin/           Claude Code plugin: hooks, MCP wiring, skills, launch commands, cold agents, status line mod
-docs/             the documentation; docs/workflow.md and docs/kinds/ are the sources of the plugin's skills
+packages/protocol             shared types and schemas (published)
+packages/carnet               SQLite schema and data access (published)
+packages/core                 the logic: actions, hooks, guard, launch, MCP tools
+packages/cli                  the rucher binary, bundling the private packages (published)
+packages/system, config, render, harness-claude-code, mcp   private packages
+plugins/claude-code           Claude Code plugin, shipped in the CLI: hooks, skills, cold agents, status line mod
+docs/                         the documentation; docs/workflow.md and docs/kinds/ are the sources of the Claude Code plugin's skills
 ```
 
 Development and releases: [CONTRIBUTING.md](CONTRIBUTING.md).

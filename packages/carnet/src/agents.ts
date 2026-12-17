@@ -12,12 +12,17 @@ import {
   snapshot,
   toJsonColumn,
 } from './agent-json.ts';
-import { type AgentMode, type KindAccess, type KindDefinition, parseThen } from '@rucher/protocol';
+import {
+  type AgentMode,
+  type KindAccess,
+  type KindCatalog,
+  type KindDefinition,
+  kindDefOf,
+  parseThen,
+  RucherError,
+} from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
-import { kindDefOf, type KindRegistry } from './kind-registry.ts';
-import { BUILT_IN_KINDS } from './prompt/kinds.ts';
 import { getNote } from './notes.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput } from './events.ts';
@@ -34,11 +39,11 @@ export function agentMode(
   choice: { cold?: boolean | undefined; fork?: boolean | undefined } = {},
 ): AgentMode {
   if (choice.cold && choice.fork) {
-    throw new CarnetError('INVALID_KIND', 'Pass cold or fork, not both');
+    throw new RucherError('INVALID_KIND', 'Pass cold or fork, not both');
   }
   const mode = choice.cold ? 'cold' : choice.fork ? 'fork' : kindDef.mode;
   if (mode === 'cold' && !kindDef.root) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_KIND',
       `${kindDef.name} extends no built-in kind, whose cold agent would run it: launch it as a fork`,
     );
@@ -66,10 +71,8 @@ function segmentsOf(text: string): string[] {
   return text.toLowerCase().split(NAME_SEPARATOR).filter(Boolean);
 }
 
-function kindWords(kinds?: KindRegistry): string[] {
-  const named = kinds
-    ? [...kinds.resolved.values()].map((kind) => [kind.name, kind.value.abbr])
-    : BUILT_IN_KINDS.map((kind) => [kind.name, kind.fields.abbr]);
+function kindWords(kinds: KindCatalog): string[] {
+  const named = [...kinds.resolved.values()].map((kind) => [kind.name, kind.value.abbr]);
   // Longest first, so a kind of several words wins over one of its own words.
   return [...named.flat(), ...KIND_ALIASES]
     .filter((word): word is string => Boolean(word))
@@ -84,17 +87,19 @@ function wordAt(segments: string[], word: string): number {
 }
 
 // An agent keeps its name when promoted, so a kind in its name would turn false.
-export function kindWordIn(name: string, kinds?: KindRegistry): string | undefined {
+export function kindWordIn(name: string, kinds: KindCatalog): string | undefined {
   const segments = segmentsOf(name);
   return kindWords(kinds).find((word) => wordAt(segments, word) !== -1);
 }
 
-export function checkAgentName(name: string, kinds?: KindRegistry): void {
+// No catalog, no kind words to check.
+export function checkAgentName(name: string, kinds?: KindCatalog): void {
+  if (!kinds) return;
   const word = kindWordIn(name, kinds);
-  if (word) throw new CarnetError('INVALID_NAME', kindInNameText(name, word, kinds));
+  if (word) throw new RucherError('INVALID_NAME', kindInNameText(name, word, kinds));
 }
 
-function kindInNameText(name: string, word: string, kinds?: KindRegistry): string {
+function kindInNameText(name: string, word: string, kinds: KindCatalog): string {
   const segments = segmentsOf(name);
   const at = wordAt(segments, word);
   segments.splice(at, segmentsOf(word).length);
@@ -112,7 +117,7 @@ export function mainTargetRange(target: string): string | null | undefined {
 
 export type AgentContext = 'fork' | 'cold';
 
-export const CLAUDE_BACKEND = 'claude';
+export const CLAUDE_CODE_HARNESS = 'claude-code';
 
 export interface Agent {
   id: number;
@@ -132,17 +137,17 @@ export interface Agent {
   worktree: string | null;
   sandbox: string | null;
   queueOrder: number | null;
-  hostAgentId: string | null;
+  harnessAgentId: string | null;
   pendingStatus: AgentStatus | null;
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
   // When the status last changed, so Waiting on you can put the longest waiting first.
   statusSince: string;
-  backend: string | null;
+  harness: string | null;
   model: string | null;
-  // The backend's own id for the agent: an SDK session, a Cursor agent.
-  backendRef: string | null;
+  // The harness's own id for the agent: an SDK session, a Cursor agent.
+  harnessRef: string | null;
   // The resolved kind as launched or last promoted, so a kind edited later never changes it.
   kindDef: Snapshot | null;
   context: AgentContext | null;
@@ -169,8 +174,8 @@ export interface StartAgentInput {
   attachments?: Attachment[] | undefined;
   kindDef?: Snapshot | undefined;
   // The kinds whose names and abbrs the name may not hold; the built-ins when absent.
-  kinds?: KindRegistry | undefined;
-  backend?: string | undefined;
+  kinds?: KindCatalog | undefined;
+  harness?: string | undefined;
   model?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
@@ -212,15 +217,15 @@ export interface AgentRow {
   worktree: string | null;
   sandbox: string | null;
   queue_order: number | null;
-  host_agent_id: string | null;
+  harness_agent_id: string | null;
   pending_status: AgentStatus | null;
   done_at: string | null;
   started_at: string;
   updated_at: string;
   status_since: string | null;
-  backend: string | null;
+  harness: string | null;
   model: string | null;
-  backend_ref: string | null;
+  harness_ref: string | null;
   kind_def: string | null;
   context: AgentContext | null;
   mission: string | null;
@@ -248,15 +253,15 @@ export function toAgent(row: AgentRow): Agent {
     worktree: row.worktree,
     sandbox: row.sandbox,
     queueOrder: row.queue_order,
-    hostAgentId: row.host_agent_id,
+    harnessAgentId: row.harness_agent_id,
     pendingStatus: row.pending_status,
     doneAt: row.done_at,
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     statusSince: row.status_since ?? row.updated_at,
-    backend: row.backend,
+    harness: row.harness,
     model: row.model,
-    backendRef: row.backend_ref,
+    harnessRef: row.harness_ref,
     kindDef: fromJsonColumn(snapshot, row.kind_def),
     context: row.context,
     mission: row.mission,
@@ -368,7 +373,7 @@ export function agentIdOf(ctx: Ctx, session: string, name: string): number | und
 export function requireAgentId(ctx: Ctx, session: string, name: string): number {
   const id = agentIdOf(ctx, session, name);
   if (id === undefined)
-    throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+    throw new RucherError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
   return id;
 }
 
@@ -379,13 +384,13 @@ export function getAgentById(ctx: Ctx, id: number): Agent | undefined {
 
 function agentById(ctx: Ctx, id: number): Agent {
   const agent = getAgentById(ctx, id);
-  if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent with id ${id}`);
+  if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${id}`);
   return agent;
 }
 
 export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
   const agent = getAgent(ctx, session, name);
-  if (!agent) throw new CarnetError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
+  if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent "${name}" in this session`);
   return agent;
 }
 
@@ -394,16 +399,16 @@ function checkTarget(ctx: Ctx, session: string, target: string): void {
   if (mainTargetRange(target) !== undefined) return;
   const agent = getAgent(ctx, session, target);
   if (!agent || agentAccess(agent) !== 'worktree') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_TARGET',
       `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
     );
   }
   if (agent.status === 'running') {
-    throw new CarnetError('INVALID_TARGET', `Target "${target}" is still running`);
+    throw new RucherError('INVALID_TARGET', `Target "${target}" is still running`);
   }
   if (agent.status === 'closed') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_TARGET',
       `Target "${target}" is closed; target main[:<range>] instead`,
     );
@@ -420,13 +425,13 @@ function targetFor(
 ): string | null {
   const target = raw?.trim() || null;
   if (kindDef.target === 'required' && !target) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_TARGET',
       `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
     );
   }
   if (kindDef.target === 'none' && target) {
-    throw new CarnetError('INVALID_TARGET', `A ${kind} agent takes no target`);
+    throw new RucherError('INVALID_TARGET', `A ${kind} agent takes no target`);
   }
   if (target) checkTarget(ctx, session, target);
   return target;
@@ -436,11 +441,11 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const name = sanitizeNote(input.name);
   checkAgentName(name, input.kinds);
   const kind = input.kind;
-  if (!kind) throw new CarnetError('INVALID_KIND', KIND_REQUIRED);
-  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
+  if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
+  if (!input.kindDef) throw new RucherError('INVALID_KIND', `${name} has no kind definition`);
   const kindDef = kindDefOf({ name, kindDef: input.kindDef });
   if (input.worktree && !kindDef.access.includes('worktree')) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_KIND',
       `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
@@ -450,13 +455,13 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
     checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
   if (existing && existing.status !== 'closed') {
-    throw new CarnetError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
+    throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at, status_since, backend, model, context, mission,
+         sandbox, started_at, updated_at, status_since, harness, model, context, mission,
          attachments, kind_def, workflow_run, step_index)
        VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
@@ -472,7 +477,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       at,
       at,
-      input.backend ?? CLAUDE_BACKEND,
+      input.harness ?? CLAUDE_CODE_HARNESS,
       input.model ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
@@ -506,14 +511,14 @@ export function resolveAttachments(
       case 'ref': {
         const reference = getReference(ctx, input.id);
         if (reference?.session !== session || reference.removedAt) {
-          throw new CarnetError('INVALID_ATTACHMENT', `No reference ${input.id} in this session`);
+          throw new RucherError('INVALID_ATTACHMENT', `No reference ${input.id} in this session`);
         }
         return input;
       }
       case 'notes': {
         const unknown = (input.ids ?? []).filter((id) => !getNote(ctx, id));
         if (unknown.length) {
-          throw new CarnetError('INVALID_ATTACHMENT', `No note ${unknown.join(', ')}`);
+          throw new RucherError('INVALID_ATTACHMENT', `No note ${unknown.join(', ')}`);
         }
         return input;
       }
@@ -523,7 +528,7 @@ export function resolveAttachments(
       case 'findings': {
         const review = getAgentById(ctx, idOf(input.review));
         if (!review || review.session !== session || !producesFindings(review)) {
-          throw new CarnetError(
+          throw new RucherError(
             'INVALID_ATTACHMENT',
             `Findings come from an agent of this session that reports them, not ${String(input.review)}`,
           );
@@ -564,7 +569,7 @@ function checkSandbox(
   sandbox: string,
 ): void {
   if (access !== 'read-only') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_KIND',
       `Only a read-only agent gets a sandbox; ${name} works in a worktree`,
     );
@@ -577,7 +582,7 @@ function checkSandbox(
     )
     .get(sandbox, session, session, name) as { name: string } | undefined;
   if (holder) {
-    throw new CarnetError('INVALID_SANDBOX', `${sandbox} is already the sandbox of ${holder.name}`);
+    throw new RucherError('INVALID_SANDBOX', `${sandbox} is already the sandbox of ${holder.name}`);
   }
 }
 
@@ -609,16 +614,16 @@ export function closedSandboxes(
 
 function checkBlocker(ctx: Ctx, session: string, name: string, blocker: string): void {
   if (blocker === name) {
-    throw new CarnetError('INVALID_BLOCKER', `Agent "${name}" can't wait on itself`);
+    throw new RucherError('INVALID_BLOCKER', `Agent "${name}" can't wait on itself`);
   }
   const seen = new Set([name]);
   let current = getAgent(ctx, session, blocker);
   if (!current || current.status === 'closed') {
-    throw new CarnetError('INVALID_BLOCKER', `"${blocker}" is not an open agent of this session`);
+    throw new RucherError('INVALID_BLOCKER', `"${blocker}" is not an open agent of this session`);
   }
   while (current?.blockedOn && current.status !== 'closed') {
     if (seen.has(current.blockedOn)) {
-      throw new CarnetError(
+      throw new RucherError(
         'INVALID_BLOCKER',
         `"${blocker}" already waits on "${name}", directly or through another agent`,
       );
@@ -636,7 +641,7 @@ export function updateAgent(
 ): Agent {
   const current = requireAgent(ctx, session, name);
   if (!isAgentStatus(input.status) || input.status === 'closed') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_STATUS',
       `Invalid agent status "${input.status}"; use agent_drop to close`,
     );
@@ -696,7 +701,7 @@ export function finishAgent(
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
       agent.id,
     );
-  if (!agent.hostAgentId) publishPending(ctx, agent.id);
+  if (!agent.harnessAgentId) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
 
@@ -722,7 +727,7 @@ export function dropAgent(ctx: Ctx, session: string, name: string, reason?: stri
 export const PROMOTE_KIND_REQUIRED = 'kind is required: a kind its then lists as promote <kind>';
 
 /** The kinds an agent may be promoted to: the promote steps of its then. */
-export function promotionsOf(agent: Agent, kinds: KindRegistry): string[] {
+export function promotionsOf(agent: Agent, kinds: KindCatalog): string[] {
   return thenOf(agent, kinds)
     .map(parseThen)
     .filter((step) => step?.primitive === 'promote')
@@ -740,7 +745,7 @@ export interface PromoteAgentInput {
   fork?: boolean | undefined;
   mission?: string | undefined;
   target?: string | undefined;
-  kinds?: KindRegistry | undefined;
+  kinds?: KindCatalog | undefined;
   // The workflow step the promotion moves it to; undefined takes it out of its run.
   stepIndex?: number | undefined;
   // Thrown as WORKTREE_REQUIRED when the agent would work in a worktree it doesn't have.
@@ -755,12 +760,12 @@ export function promoteAgent(
 ): Agent {
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
-  if (!target) throw new CarnetError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
-  if (!input.kindDef) throw new CarnetError('INVALID_KIND', `${name} has no kind definition`);
-  if (!input.kinds) throw new CarnetError('INVALID_KIND', `${name} has no kind registry`);
+  if (!target) throw new RucherError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
+  if (!input.kindDef) throw new RucherError('INVALID_KIND', `${name} has no kind definition`);
+  if (!input.kinds) throw new RucherError('INVALID_KIND', `${name} has no kind registry`);
   const allowed = promotionsOf(agent, input.kinds);
   if (!allowed.includes(target)) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_KIND',
       allowed.length === 0
         ? `A ${agent.kind} agent is never promoted: its then has no promote`
@@ -769,14 +774,14 @@ export function promoteAgent(
   }
   const targetDef = kindDefOf({ name, kindDef: input.kindDef });
   if (input.worktree && !targetDef.access.includes('worktree')) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_KIND',
       `A ${target} agent is read-only and takes no worktree: promote ${name} without one`,
     );
   }
   const supplied = input.target?.trim() || null;
   if (supplied === name) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_TARGET',
       `Target "${name}" is the agent being promoted; name another, or main[:<range>]`,
     );
@@ -808,7 +813,7 @@ export function promoteAgent(
   if (input.cold) {
     ctx.db
       .prepare(
-        `UPDATE agents SET context = 'cold', host_agent_id = NULL, launch_requested_at = NULL,
+        `UPDATE agents SET context = 'cold', harness_agent_id = NULL, launch_requested_at = NULL,
            mission = COALESCE(?, mission)
          WHERE id = ?`,
       )
@@ -869,13 +874,18 @@ export interface AgentWorktree {
   open: boolean;
   worktree: string;
   committed: boolean;
+  // Delivered on its own branch: the branch is the only copy of its commit until a PR holds it.
+  own: boolean;
+  pr: boolean;
 }
 
 export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
   const rows = ctx.db
     .prepare(
       `SELECT session, name, status != 'closed' AS open, worktree,
-         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'committed') AS committed,
+         COALESCE(json_extract(kind_def, '$.deliver.target') = 'own', 0) AS own,
+         EXISTS (SELECT 1 FROM events WHERE agent_id = agents.id AND type = 'pr') AS pr
        FROM agents WHERE worktree IS NOT NULL ORDER BY id`,
     )
     .all() as unknown as {
@@ -884,8 +894,16 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
     open: number;
     worktree: string;
     committed: number;
+    own: number;
+    pr: number;
   }[];
-  return rows.map((row) => ({ ...row, open: row.open === 1, committed: row.committed === 1 }));
+  return rows.map((row) => ({
+    ...row,
+    open: row.open === 1,
+    committed: row.committed === 1,
+    own: row.own === 1,
+    pr: row.pr === 1,
+  }));
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

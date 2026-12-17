@@ -39,7 +39,7 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 6. **Everything is rebuildable.** A session can restart from scratch from its journal, without the full history.
 7. **Few sessions, well named.** One session per feature or per durable thread; the rest is temporary and disappears.
 8. **Each component stands on its own.** It is useful from day one, without waiting for the next ones.
-9. **Open to models.** Designed for Claude first, but not locked in: one backend can replace another.
+9. **Open to models.** Designed for Claude first, but not locked in: one harness can replace another.
 10. **By the rules.** Rucher uses the user's installation and subscription through the official tools, never a diverted token nor a hosted service.
 
 ## Components
@@ -55,7 +55,7 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 | **Core**                 | The engine: SDK wrapper, agents, forks, permissions, normalized events; reads and writes Carnet                           | TypeScript library, later                                 |
 | **TUI**                  | One window: chat, `@agent` routing, agent list, permission queue                                                          | Ink on top of Core, later                                 |
 | **GUI**                  | The same thing in graphical form, if the need ever arises                                                                 | on top of Core, maybe                                     |
-| **Backends**             | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
+| **Harnesses**            | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
 
 _Carnet_ is French for notebook.
 
@@ -84,7 +84,7 @@ _Carnet_ is French for notebook.
 4. **Sessions** — registry, resume by name, temporary sessions. _Done._
 5. **`rucher` skill + plugin** — the workflow packaged, installable in one command. _Done._
 6. **Core + TUI** — the engine, then the terminal interface launched by `rucher`, once the previous bricks have shown what is really missing. _Next._
-7. **Multiple backends** — when the need for other models is real. _Prepared: Carnet and the CLI isolate Claude Code as a host._
+7. **Multiple harnesses** — when the need for other models is real. _Prepared: Claude Code is one harness behind the harness interface._
 8. **GUI** — a graphical interface plugged into the same Core as the TUI, if the need arises.
 
 Each step stops where it is useful. The next one starts only if the lack is felt.

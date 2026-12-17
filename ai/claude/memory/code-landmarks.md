@@ -1,21 +1,25 @@
 ---
 name: code-landmarks
-description: Where to start reading for common changes in Carnet, the CLI and the plugin
+description: Where to start reading for common changes in each package, the CLI and the plugin
 metadata:
   type: reference
 ---
 
-- Schema and migrations: `packages/carnet/src/db/schema.ts`; `schema-v<N>.test.ts` for migrations from v11 on (v19 has none), in `packages/carnet/tests`.
-- MCP tools and their zod schemas: `packages/carnet/src/mcp/tools.ts`; server instructions: `mcp/instructions.ts`; session resolution: `mcp/session.ts`.
-- Write actions: the `Carnet` facade (`carnet.ts`), each method under `transaction` (`db/transaction.ts`); composite ones in `actions/` (`agents.ts`, `findings.ts`, `launch.ts` for start and promote, `report.ts` for inject, `brief.ts`, `discussions.ts` for the 💬 sync, input shapes in `schemas.ts`); text renderers stay in `kinds.ts` and `steps.ts`.
-- Agent lifecycle and statuses: `packages/carnet/src/agents.ts`; per-kind behaviour and report summaries: `kinds.ts`; findings and triage routes: `findings.ts`; kind registry, checks and snapshots: `kind-registry.ts` (schemas in `packages/protocol/src/kinds.ts`).
-- Workflows: `workflow-registry.ts` (load, checks), `workflow-runs.ts` (the `workflow_runs` rows), `workflow-steps.ts` (an agent's place in its run, start of a run step, what a spawned step inherits); the run's effect on next steps is in `next-steps.ts` and `decideText` in `kinds.ts`.
-- Hooks: `packages/carnet/src/hook/` (logic), `packages/cli/src/commands/hook.ts` (entry), `plugin/hooks/hooks.json` (wiring).
-- Guard: `packages/carnet/src/guard.ts`, `launch.ts`, `shell.ts`; pairing: `subagents.ts`.
-- Claude Code specifics: `packages/carnet/src/hosts/claude-code.ts`.
-- Status pane and line: `packages/carnet/src/status/`; CLI side `packages/cli/src/commands/status.ts`, `statusline.ts`.
-- Discuss: `discussions.ts`, `actions/discussions.ts`; changes feed: `changes.ts`, `db/changes-schema.ts`; status model: `status/view.ts`, `status/model.ts`; server launch plan and `RUCHER_AGENT_ID`: `launch-plan.ts`, `mcp/session.ts`, `mcp/server.ts` (`bindArgs`); run config: `config/resolve.ts`.
-- Workspaces: `packages/carnet/src/workspace/`; launches: `packages/cli/src/commands/launch.ts`.
-- Generated plugin files and prompts come from `docs/workflow.md`, `docs/kinds/`, `docs/actions/` and `docs/workflows/` (`packages/cli/scripts/build-skill.ts`).
+- Package map and import rules: `ai/common/architecture.md` "Packages", `ALLOWED_IMPORTS` in `vite.config.ts`.
+- Schema and migrations: `packages/carnet/src/db/schema.ts`; `schema-v<N>.test.ts` for migrations from v11 on (v19 has none), in `packages/carnet/tests` (v22, v24 to v26 in `packages/core/tests`, since they use the facade).
+- Data access (one function per read or write, all SQL): `packages/carnet/src/` (`sessions.ts`, `agents.ts`, `findings.ts`, `notes.ts`, `references.ts`, `workflow-runs.ts`, `workspace-rows.ts`, `status/view.ts`); the file port is `DocumentFiles` in `context.ts`.
+- Write actions: the `Carnet` facade `packages/core/src/carnet.ts`, each method under `transaction`; composite ones in `packages/core/src/actions/`; text of their results in `packages/render/src/agents/texts.ts`, fed by core's gathering in `packages/core/src/kinds.ts` and `steps.ts`.
+- MCP tools and their zod schemas: `packages/core/src/mcp/tools.ts`, session resolution `mcp/session.ts`; the server `packages/mcp/src/server.ts`; instructions `packages/render/src/mcp/instructions.ts`.
+- Agent lifecycle and statuses: `packages/carnet/src/agents.ts`; report summaries gathered in `packages/core/src/kinds.ts`, worded in `packages/render/src/agents/texts.ts`; kind registry: `packages/config/src/kind-registry.ts` (schemas, `kindDefOf`, `stepTransition` in `packages/protocol/src/kinds.ts`).
+- Workflows: `packages/config/src/workflow-registry.ts`, `packages/carnet/src/workflow-runs.ts`, `packages/core/src/workflow-steps.ts`, `next-steps.ts` (gathers), `packages/render/src/agents/next-steps.ts` and `run-step.ts` (wording).
+- Hooks: `packages/core/src/hook/` (logic), `packages/cli/src/commands/hook.ts` (entry), `plugins/claude-code/hooks/hooks.json` (wiring); launcher injection: `packages/core/src/launch-plan.ts` (`RucherInjection`), `packages/cli/src/injection.ts`.
+- Guard: `packages/core/src/guard.ts`, `launch.ts`, `shell.ts`; pairing: `subagents.ts`.
+- Attach: `packages/core/src/attach.ts`, `attachSession`/`detachSession` in `packages/carnet/src/sessions.ts`, `runLaunch` in `packages/cli/src/commands/launch.ts`.
+- Claude Code specifics: `packages/harness-claude-code/src/`; the contract and registry: `packages/core/src/harnesses/registry.ts`; registration: `packages/cli/src/harnesses.ts`.
+- Status pane and line: `packages/render/src/status/` (line text in `line.ts`), the line file written by `packages/core/src/status/line.ts`; CLI side `packages/cli/src/commands/status.ts`, `statusline.ts`.
+- Paths, processes, git, commands, editor and folder helpers: `packages/system/src/`; worktrees and sandboxes keep their rules in core (`sandbox.ts`, `workspace/git-trees.ts`), git clean in `packages/cli/src/commands/git-clean.ts`.
+- Workspaces: `packages/core/src/workspace/`, the `Workspace` type in `packages/carnet/src/workspace/model.ts`; launches: `packages/cli/src/commands/launch.ts`.
+- Kinds, workflows, profiles, config schema and resolver, layered loader and the generated texts: `packages/config/src/`.
+- Generated plugin files and prompts come from `docs/workflow.md`, `docs/kinds/`, `docs/actions/` and `docs/workflows/` (`packages/cli/scripts/build-skill.ts`, which also copies the plugin into `packages/cli/plugin`).
 
-Checked against the tree on 2026-12-06.
+Checked against the tree on 2026-12-08.

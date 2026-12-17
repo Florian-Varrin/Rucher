@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { type Carnet, locateAgent, reportDocument } from '@rucher/carnet';
+import { openInEditor } from '@rucher/system';
+import { type Carnet, locateAgent, pullRequestText, reportDocument } from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError, resolveSession } from '../session.ts';
@@ -8,16 +8,9 @@ export interface ReportOptions {
   session?: string | undefined;
   path?: boolean | undefined;
   edit?: boolean | undefined;
+  commitMessage?: boolean | undefined;
+  prBody?: boolean | undefined;
   openEditor?: ((editor: string, file: string) => number) | undefined;
-}
-
-function runEditor(editor: string, file: string): number {
-  const result = spawnSync(`${editor} "$RUCHER_EDIT_FILE"`, {
-    shell: true,
-    stdio: 'inherit',
-    env: { ...process.env, RUCHER_EDIT_FILE: file },
-  });
-  return result.status ?? 1;
 }
 
 function colorHeadings(text: string, io: Io): string {
@@ -38,12 +31,27 @@ export function reportOnce(carnet: Carnet, io: Io, name: string, options: Report
     io.stdout(`${document.path}\n`);
     return 0;
   }
+  if (options.commitMessage || options.prBody) {
+    const pullRequest = pullRequestText(document.text);
+    if (options.commitMessage && !pullRequest.title) {
+      throw new CliError(`${name}'s report has no commit message`, 'write the title yourself');
+    }
+    const parts = [
+      options.commitMessage ? pullRequest.title : undefined,
+      options.prBody ? pullRequest.body : undefined,
+    ].filter((part) => part !== undefined);
+    io.stdout(`${parts.join('\n\n')}\n`);
+    return 0;
+  }
   if (options.edit) {
     const editor = io.env.EDITOR || io.env.VISUAL;
     if (!editor) {
       throw new CliError('No editor set', 'set $EDITOR or $VISUAL, or print it without --edit');
     }
-    return (options.openEditor ?? runEditor)(editor, document.path);
+    return (options.openEditor ?? ((command, file) => openInEditor(file, io.env, command)))(
+      editor,
+      document.path,
+    );
   }
   io.stdout(`${colorHeadings(document.text, io)}\n`);
   return 0;

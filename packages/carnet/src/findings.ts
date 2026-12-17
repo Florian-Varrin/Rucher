@@ -1,7 +1,6 @@
+import { type KindCatalog, RucherError } from '@rucher/protocol';
 import { agentIdOf, checkAgentName, requireAgentId } from './agents.ts';
-import type { KindRegistry } from './kind-registry.ts';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 import { sanitizeNote } from './status/note.ts';
 
 export const FINDING_SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
@@ -152,7 +151,7 @@ export function replaceFindings(
     (input) => input.route !== undefined && !routes.includes(input.route),
   );
   if (badRoutes.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_ROUTE',
       `Unknown route ${badRoutes.map((input) => `"${String(input.route)}"`).join(', ')}: use ${routes.join(', ')}`,
     );
@@ -187,19 +186,19 @@ export function decideFindings(
   decisions: readonly DecisionInput[],
   spawnKinds: readonly string[],
   override = false,
-  kinds?: KindRegistry,
+  kinds?: KindCatalog,
 ): Finding[] {
   const current = new Map(listFindings(ctx, session, agent).map((finding) => [finding.n, finding]));
   const missing = decisions.filter((item) => !current.has(item.n)).map((item) => item.n);
   if (missing.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'FINDING_NOT_FOUND',
       `No finding ${missing.join(', ')} for ${agent}; review_findings lists them`,
     );
   }
   const unknown = decisions.filter((item) => !isFindingDecision(item.decision));
   if (unknown.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DECISION',
       `Unknown decision ${unknown.map((item) => `"${String(item.decision)}"`).join(', ')}: use ${FINDING_DECISIONS.join(', ')}`,
     );
@@ -208,7 +207,7 @@ export function decideFindings(
     (item) => item.decision === 'ignored' && !item.reason?.trim(),
   );
   if (unexplained.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'REASON_REQUIRED',
       `Ignoring finding ${unexplained.map((item) => item.n).join(', ')} needs a short reason`,
     );
@@ -218,7 +217,7 @@ export function decideFindings(
       item.decision === 'spawned' && (!item.agent?.trim() || !spawnKinds.includes(item.kind ?? '')),
   );
   if (unplanned.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DECISION',
       `Spawning finding ${unplanned.map((item) => item.n).join(', ')} needs the planned agent name and its kind (${spawnKinds.join(', ')})`,
     );
@@ -227,7 +226,7 @@ export function decideFindings(
     (item) => item.decision !== 'spawned' && (item.agent !== undefined || item.kind !== undefined),
   );
   if (stray.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DECISION',
       `An agent and a kind go with spawned only (finding ${stray.map((item) => item.n).join(', ')})`,
     );
@@ -236,7 +235,7 @@ export function decideFindings(
     ? []
     : decisions.filter((item) => !isOpen(current.get(item.n) as Finding)).map((item) => item.n);
   if (settled.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'FINDING_DECIDED',
       `Finding ${settled.join(', ')} of ${agent} is already decided`,
       'pass override to correct a mistake',
@@ -308,7 +307,7 @@ export function checkSpawnLink(
   const findings = findingsOf(ctx, reviewId);
   const missing = numbers.filter((n) => !findings.some((finding) => finding.n === n));
   if (missing.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'FINDING_NOT_FOUND',
       `No finding ${missing.join(', ')} in that review; review_findings lists them`,
     );
@@ -321,7 +320,7 @@ export function checkSpawnLink(
         finding.spawnKind !== spawnKind),
   );
   if (unspawned.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_ATTACHMENT',
       `Finding ${unspawned.map((finding) => finding.n).join(', ')} is not spawned for ${spawnName} as ${spawnKind}`,
       `record it with review_decide spawned for ${spawnName} as ${spawnKind} first`,
@@ -341,19 +340,4 @@ export function linkSpawned(
      WHERE agent_id = ? AND n = ? AND spawned_agent IS NULL AND spawn_kind = ?`,
   );
   for (const n of numbers) link.run(agentId, reviewId, n, spawnKind);
-}
-
-export function formatFinding(finding: Finding): string {
-  const location = finding.location ? ` ${finding.location}` : '';
-  const fix = finding.fix ? ` (fix: ${finding.fix})` : '';
-  return `${finding.n}/${finding.total} [${finding.severity}]${location} — ${finding.text}${fix}`;
-}
-
-export function renderFindings(findings: readonly Finding[]): string {
-  const lines = findings.map((finding) => {
-    const location = finding.location ? ` \`${finding.location}\`` : '';
-    const fix = finding.fix ? `\n   Fix: ${finding.fix}` : '';
-    return `${finding.n}. **${finding.severity}**${location}: ${finding.text}${fix}`;
-  });
-  return `## Findings\n\n${lines.join('\n')}`;
 }

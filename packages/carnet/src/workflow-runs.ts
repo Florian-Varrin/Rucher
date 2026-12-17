@@ -1,7 +1,10 @@
-import { type WorkflowDefinition, WorkflowDefinitionSchema } from '@rucher/protocol';
+import {
+  RucherError,
+  stepTransition,
+  type WorkflowDefinition,
+  WorkflowDefinitionSchema,
+} from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
-import { stepTransition } from './workflow-registry.ts';
 
 // running: its current agent works or waits for its gesture; looping: a loop step sent work back
 // and waits for the source to finish; done: its last step closed; left: it stopped before.
@@ -79,7 +82,7 @@ export function getRun(ctx: Ctx, id: number): WorkflowRun | undefined {
 
 export function requireRun(ctx: Ctx, id: number): WorkflowRun {
   const run = getRun(ctx, id);
-  if (!run) throw new CarnetError('INVALID_WORKFLOW', `No workflow run ${id}`);
+  if (!run) throw new RucherError('INVALID_WORKFLOW', `No workflow run ${id}`);
   return run;
 }
 

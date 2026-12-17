@@ -2,7 +2,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
-import { EVENTS, isMethodName, METHODS, parseLine, RequestSchema } from '../src/index.ts';
+import {
+  EVENTS,
+  isEventName,
+  isMethodName,
+  METHODS,
+  parseLine,
+  RequestSchema,
+} from '../src/index.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,7 +23,23 @@ test('final entries carry schemas, drafts name who fills them', () => {
   }
   expect(
     Object.keys(METHODS).filter((name) => METHODS[name as keyof typeof METHODS].status === 'final'),
-  ).toEqual(['initialize', 'server.status', 'server.stop', 'server.release']);
+  ).toEqual([
+    'initialize',
+    'server.status',
+    'server.stop',
+    'state.snapshot',
+    'state.subscribe',
+    'workspace.list',
+    'session.list',
+    'session.create',
+    'session.resume',
+    'session.close',
+    'chat.send',
+    'chat.interrupt',
+    'chat.history',
+    'permission.resolve',
+    'config.show',
+  ]);
   expect(EVENTS['agent.done'].reserved).toEqual(['produced', 'recommendedThen']);
 });
 
@@ -50,6 +73,35 @@ test('the NDJSON fixture parses line by line, final results match their schema',
       expect(entry.result.safeParse(message.message.result).success).toBe(true);
   }
   expect(methods.size).toBe(3);
+});
+
+test('every final method has a fixture, and the event fixtures match their payloads', () => {
+  const finals = Object.keys(METHODS).filter(
+    (name) => METHODS[name as keyof typeof METHODS].status === 'final',
+  );
+  const fixtures = readdirSync(join(root, 'fixtures')).filter((file) => file.endsWith('.json'));
+  for (const name of finals) expect(fixtures, name).toContain(`${name}.json`);
+  const lines = readFileSync(join(root, 'fixtures', 'events.ndjson'), 'utf8')
+    .trim()
+    .split('\n');
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const message = parseLine(line);
+    expect(message.kind).toBe('notification');
+    if (message.kind !== 'notification') continue;
+    const name = message.message.method;
+    seen.add(name);
+    expect(isEventName(name), name).toBe(true);
+    const entry = EVENTS[name as keyof typeof EVENTS];
+    expect(entry.status, name).toBe('final');
+    if (entry.status === 'final') {
+      expect(entry.payload.safeParse(message.message.params).success, name).toBe(true);
+    }
+  }
+  const finalEvents = Object.keys(EVENTS).filter(
+    (name) => EVENTS[name as keyof typeof EVENTS].status === 'final',
+  );
+  expect([...seen].sort()).toEqual(finalEvents.sort());
 });
 
 function imports(file: string): string[] {

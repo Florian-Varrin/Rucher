@@ -1,0 +1,198 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { type RunningServer, startServer } from '@rucher/server';
+import {
+  type ChatInput,
+  serverChat,
+  serverStart,
+  serverStatus,
+  serverStop,
+} from '../src/commands/server.ts';
+import { newSessionInterface } from '../src/commands/launch.ts';
+import { fakeHarness } from '../../server/tests/fake-harness.ts';
+import { makeIo, tempDirectory } from './helpers.ts';
+
+const running: RunningServer[] = [];
+
+afterEach(async () => {
+  for (const server of running.splice(0)) await server.stop();
+});
+
+async function boot() {
+  const io = makeIo();
+  const repo = join(tempDirectory('repo-'), 'shop-api');
+  mkdirSync(repo, { recursive: true });
+  createWorkspace('shop', { repos: [repo], env: io.env });
+  const harness = fakeHarness();
+  const server = await startServer({
+    env: io.env,
+    version: '0.0.0-test',
+    harness: () => harness,
+    history: () => Promise.resolve([]),
+    pollMs: 20,
+    idleMinutes: 0,
+  });
+  running.push(server);
+  return { io, server, harness };
+}
+
+function until(check: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (!check()) return;
+      clearInterval(timer);
+      resolve();
+    }, 10);
+  });
+}
+
+// Lines typed one by one, each after the output the previous one waits for.
+function typed(io: { output: string[] }, steps: [line: string, waitFor?: string][]): ChatInput {
+  return {
+    lines: (async function* () {
+      for (const [line, waitFor] of steps) {
+        yield line;
+        if (waitFor) await until(() => io.output.join('').includes(waitFor));
+      }
+    })(),
+    prompt: () => {},
+    close: () => {},
+  };
+}
+
+test('status, start and stop talk to a running server', async () => {
+  const { io, server } = await boot();
+  expect(await serverStatus(io, false)).toBe(0);
+  const text = io.output.join('');
+  expect(text).toMatch(/running: pid \d+, version 0\.0\.0-test/);
+  expect(text).toContain(server.socketPath);
+  expect(text).toContain(`mcp: ${server.mcpUrl}`);
+  io.output.length = 0;
+  expect(await serverStatus(io, true)).toBe(0);
+  expect(JSON.parse(io.output.join(''))).toMatchObject({ running: true, runners: 0 });
+  io.output.length = 0;
+  expect(await serverStart(io)).toBe(0);
+  expect(io.output.join('')).toMatch(/^already running: pid/);
+  io.output.length = 0;
+  const stopped = server.stopped;
+  expect(await serverStop(io, false)).toBe(0);
+  await stopped;
+  running.length = 0;
+  io.output.length = 0;
+  expect(await serverStatus(io, false)).toBe(1);
+  expect(io.output.join('')).toBe('not running\n');
+  expect(await serverStop(io, false)).toBe(0);
+});
+
+test('chat creates a server session, talks to its main, answers a permission', async () => {
+  const { io, harness } = await boot();
+  const input = typed(io, [
+    ['hello', 'echo: hello'],
+    ['ask rm -rf build', '? (y/n)'],
+    ['y', 'allowed'],
+    ['/quit'],
+  ]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'cache', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('session cache (shop)');
+  expect(output).toContain('echo: hello');
+  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/n)');
+  expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
+
+  io.output.length = 0;
+  expect(await serverStop(io, false)).toBe(1);
+  expect(io.errors.join('')).toContain('1 session(s) still open');
+
+  const closing = typed(io, [['/close']]);
+  expect(await serverChat(io, { session: 'cache' }, closing)).toBe(0);
+  expect(harness.runners[0]?.closed).toBe(true);
+
+  io.output.length = 0;
+  const again = typed(io, [['/quit']]);
+  expect(await serverChat(io, { session: 'cache' }, again)).toBe(0);
+  expect(io.output.join('')).toContain('session cache (shop)');
+  expect(harness.runners[1]?.opts.sessionId).toBe(harness.runners[0]?.id);
+});
+
+test('chat drops a permission answered by another client, and keeps slash commands', async () => {
+  const { io, server, harness } = await boot();
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  other.on('permission.requested', (event) => {
+    void other.request('permission.resolve', { id: event.id, decision: 'allow' });
+  });
+  const input = typed(io, [
+    ['ask go', '[permission allowed]'],
+    ['hello', 'echo: hello'],
+    ['/quit'],
+  ]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'two', temp: false } }, input),
+  ).toBe(0);
+  expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['ask go', 'hello']);
+  other.close();
+});
+
+test('chat says a turn failed and prompts again', async () => {
+  const { io } = await boot();
+  let prompts = 0;
+  const steps = typed(io, [['fail now', '[turn failed]'], ['/quit']]);
+  const input: ChatInput = {
+    ...steps,
+    prompt: () => {
+      prompts += 1;
+    },
+  };
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'broken', temp: false } }, input),
+  ).toBe(0);
+  expect(io.output.join('')).toContain('[turn failed]\n');
+  // The first prompt, then the one after the failed turn.
+  expect(prompts).toBe(2);
+});
+
+test('the interface of a new session: flag, then config, then claude-code', () => {
+  const io = makeIo();
+  createWorkspace('shop', { env: io.env });
+  const carnet = openWorkspaceCarnet(loadWorkspace('shop', io.env), { env: io.env });
+  expect(newSessionInterface(carnet, io)).toBe('claude-code');
+  expect(newSessionInterface(carnet, io, 'rucher')).toBe('rucher');
+  expect(() => newSessionInterface(carnet, io, 'cursor')).toThrow(/Unknown interface cursor/);
+  const path = globalConfigPath(rucherPaths(io.env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ interface: 'rucher' }));
+  expect(newSessionInterface(carnet, io)).toBe('rucher');
+  expect(newSessionInterface(carnet, io, 'claude-code')).toBe('claude-code');
+  carnet.close();
+});
+
+test('no CLI module imports the server or the Agent SDK statically', () => {
+  const root = join(import.meta.dirname, '..', 'src');
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((file) =>
+    file.endsWith('.ts'),
+  );
+  for (const file of files) {
+    const source = readFileSync(join(root, file), 'utf8');
+    expect(source, file).not.toMatch(/from '@rucher\/server'/);
+    expect(source, file).not.toMatch(/from '@rucher\/harness-claude-code\/sdk'/);
+    expect(source, file).not.toMatch(/claude-agent-sdk/);
+  }
+});
+
+const built = join(import.meta.dirname, '..', 'dist', 'cli.mjs');
+
+test.skipIf(!existsSync(built))(
+  'the built entry loads the Agent SDK only through a lazy chunk',
+  () => {
+    expect(readFileSync(built, 'utf8')).not.toContain('claude-agent-sdk');
+  },
+);

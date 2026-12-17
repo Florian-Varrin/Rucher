@@ -1,9 +1,13 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   type Carnet,
+  checkDetached,
   checkForkOptions,
+  interactiveHolder,
+  localProcesses,
+  launchAbandoned,
   launchEnded,
-  launchHost,
+  harnessLaunch,
   type LaunchPlan,
   launchStarted,
   type LiveSession,
@@ -11,7 +15,11 @@ import {
   prepareNew,
   prepareResume,
   type SessionKind,
-} from '@rucher/carnet';
+} from '@rucher/core';
+import { loadGlobalConfig, resolveConfig } from '@rucher/config';
+import { INTERFACES, type InterfaceId } from '@rucher/protocol';
+import { rucherPaths } from '@rucher/system';
+import { rucherInjection } from '../injection.ts';
 import type { Io } from '../io.ts';
 import { CliError, findSession } from '../session.ts';
 
@@ -23,7 +31,7 @@ export interface CliLaunch {
   plan: LaunchPlan;
 }
 
-// A session the host still runs elsewhere: opened as it is, never tracked as a new launch.
+// A session the harness still runs elsewhere: opened as it is, never tracked as a new launch.
 export interface AttachLaunch {
   attach: true;
   command: string;
@@ -47,8 +55,8 @@ export function positionals(own: readonly string[]): string[] {
   return own.filter((argument) => !argument.startsWith('-'));
 }
 
-function hostLaunch(plan: LaunchPlan, passthrough: readonly string[] = []): CliLaunch {
-  const command = launchHost(plan.host).command(plan, passthrough);
+function harnessCommand(plan: LaunchPlan, passthrough: readonly string[] = []): CliLaunch {
+  const command = harnessLaunch(plan.interface).command(plan, passthrough);
   return {
     command: command.command,
     args: command.args,
@@ -65,6 +73,21 @@ export interface NewSessionOptions {
   model?: string | undefined;
 }
 
+// The flag wins over the `interface` key of the workspace, then the global config.
+export function newSessionInterface(carnet: Carnet, io: Io, flag?: string): InterfaceId {
+  if (flag !== undefined) {
+    if (!(INTERFACES as readonly string[]).includes(flag)) {
+      throw new CliError(`Unknown interface ${flag}`, `--interface ${INTERFACES.join(' or ')}`);
+    }
+    return flag as InterfaceId;
+  }
+  const resolved = resolveConfig({
+    global: loadGlobalConfig(rucherPaths(io.env).config),
+    workspace: carnet.workspace?.config,
+  });
+  return (resolved.values.get('interface') as InterfaceId | undefined) ?? 'claude-code';
+}
+
 export function planNew(carnet: Carnet, io: Io, options: NewSessionOptions): CliLaunch {
   const plan = prepareNew(carnet, {
     kind: options.kind,
@@ -72,8 +95,9 @@ export function planNew(carnet: Carnet, io: Io, options: NewSessionOptions): Cli
     repoCwd: io.cwd,
     env: io.env,
     model: options.model,
+    injection: rucherInjection(),
   });
-  return hostLaunch(plan, options.passthrough);
+  return harnessCommand(plan, options.passthrough);
 }
 
 export function planResume(
@@ -85,14 +109,17 @@ export function planResume(
 ): CliLaunch {
   const session = findSession(carnet, reference);
   if (session.status === 'archived') io.stderr(`warning: session ${reference} is archived\n`);
-  const { plan, notices } = prepareResume(carnet, session, io.env, { model });
+  const { plan, notices } = prepareResume(carnet, session, io.env, {
+    model,
+    injection: rucherInjection(),
+  });
   for (const notice of notices) io.stderr(notice);
-  return hostLaunch(plan, passthrough);
+  return harnessCommand(plan, passthrough);
 }
 
 export type LiveCheck = (sessionId: string) => LiveSession | undefined;
 
-// Resuming a session the host still runs would fail, or open it twice.
+// Resuming a session the harness still runs would fail, or open it twice.
 export function liveAttach(
   carnet: Carnet,
   io: Io,
@@ -100,17 +127,18 @@ export function liveAttach(
   live?: LiveCheck,
 ): AttachLaunch | undefined {
   const session = findSession(carnet, reference);
-  const host = launchHost(session.host);
-  const found = (live ?? ((id) => host.liveSession?.(id, io.env)))(session.id);
+  checkDetached(session, localProcesses(io.env));
+  const launch = harnessLaunch(session.interface);
+  const found = (live ?? ((id) => launch.liveSession?.(id, io.env)))(session.id);
   if (!found) return undefined;
   const label = session.name ?? session.id.slice(0, 8);
-  if (found.kind === 'interactive' || !host.attachCommand) {
+  if (found.kind === 'interactive' || !launch.attachCommand) {
     throw new CliError(
       `Session ${label} is already open in another terminal`,
       `switch to that terminal, or branch a copy: rucher fork ${label}`,
     );
   }
-  const command = host.attachCommand(found.id);
+  const command = launch.attachCommand(found.id);
   io.stderr(`${label} is running in the background: attaching\n`);
   return { attach: true, ...command, cwd: io.cwd };
 }
@@ -135,16 +163,63 @@ export function planFork(
     active: options.active,
     env: io.env,
     model: options.model,
+    injection: rucherInjection(),
   });
-  return hostLaunch(plan, options.passthrough);
+  return harnessCommand(plan, options.passthrough);
 }
 
-export function startLaunch(carnet: Carnet, launch: CliLaunch): void {
+export function startLaunch(carnet: Carnet, launch: CliLaunch, pid?: number): void {
+  if (pid !== undefined) {
+    carnet.sessions.attach(launch.plan.sessionId, interactiveHolder(pid, new Date().toISOString()));
+  }
   launchStarted(carnet, launch.plan);
 }
 
-export function finishLaunch(carnet: Carnet, launch: CliLaunch): void {
+export function finishLaunch(carnet: Carnet, launch: CliLaunch, pid?: number): void {
+  const id = launch.plan.sessionId;
+  if (pid !== undefined && carnet.sessions.get(id)) carnet.sessions.detach(id, pid);
   launchEnded(carnet, launch.plan);
+}
+
+export function abandonLaunch(carnet: Carnet, launch: CliLaunch): void {
+  launchAbandoned(carnet, launch.plan);
+}
+
+// Spawned asynchronously so the child's pid is known while it runs. Ctrl-C reaches the child
+// through the terminal; the launcher stays to detach it.
+export async function runLaunch(
+  launch: CliLaunch,
+  env: NodeJS.ProcessEnv,
+  started: (pid: number) => void,
+): Promise<number> {
+  const child = spawn(launch.command, launch.args, {
+    cwd: launch.cwd,
+    stdio: 'inherit',
+    env: { ...env, ...launch.env },
+  });
+  const ignore = (): void => {};
+  for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, ignore);
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      // Rejected only once the child is gone, so the error never prints over its terminal.
+      let failure: { error: unknown } | undefined;
+      child.once('error', reject);
+      child.once('spawn', () => {
+        try {
+          started(child.pid!);
+        } catch (error) {
+          failure = { error };
+          child.kill();
+        }
+      });
+      child.once('exit', (code, signal) => {
+        if (failure) reject(failure.error);
+        else resolve(code ?? (signal ? 1 : 0));
+      });
+    });
+  } finally {
+    for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.off(signal, ignore);
+  }
 }
 
 export function spawnLaunch(launch: CliLaunch | AttachLaunch, env: NodeJS.ProcessEnv): number {

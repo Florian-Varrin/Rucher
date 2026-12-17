@@ -1,16 +1,19 @@
 import {
+  DEFAULT_DELIVER,
+  type Deliver,
   type Deliverable,
   DELIVERABLES,
   GESTURE_DELIVERABLE,
+  type KindCatalog,
   type KindDefinition,
+  kindDefOf,
   type KindFields,
   parseThen,
+  RucherError,
   type SupervisorGesture,
   type ThenPrimitive,
 } from '@rucher/protocol';
 import { type Agent, agentAccess } from './agents.ts';
-import { CarnetError } from './errors.ts';
-import { kindDefOf, type KindRegistry } from './kind-registry.ts';
 import type { AgentStatus } from './status/model.ts';
 
 // Several deliverables are handled in this order: questions → plan → report → findings → worktree.
@@ -26,6 +29,26 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 };
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'>;
+type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
+
+/** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
+export function deliverOf(agent: DeliverAgent): Deliver | undefined {
+  if (agent.worktree === null) return undefined;
+  return kindDefOf(agent).deliver ?? DEFAULT_DELIVER;
+}
+
+/** Its worktree is never applied: kept as is, or delivered on its own branch. */
+export function skipsApply(agent: DeliverAgent): boolean {
+  const deliver = deliverOf(agent);
+  return deliver !== undefined && (deliver.level === 'worktree' || deliver.target === 'own');
+}
+
+function deliverWord(agent: DeliverAgent, committed: boolean): string | undefined {
+  const deliver = deliverOf(agent);
+  if (deliver?.level === 'worktree') return 'keep';
+  if (deliver?.target !== 'own') return undefined;
+  return committed && deliver.level === 'pr' ? 'pr' : 'commit';
+}
 
 function isFixed(kindDef: KindDefinition): kindDef is KindDefinition & { produces: Deliverable[] } {
   return Array.isArray(kindDef.produces);
@@ -50,25 +73,39 @@ export function mainGesture(agent: EndAgent): SupervisorGesture | undefined {
   return gesturesOf(agent).find((gesture) => gesture !== 'question');
 }
 
-export function statusAfterAnswers(agent: EndAgent): 'apply' | 'review' {
-  return mainGesture(agent) === 'apply' ? 'apply' : 'review';
+/** A worktree kept as is is read, not applied: the agent waits under review. */
+export function statusAfterAnswers(agent: EndAgent & Pick<Agent, 'worktree'>): 'apply' | 'review' {
+  if (mainGesture(agent) !== 'apply') return 'review';
+  return deliverOf(agent)?.level === 'worktree' ? 'review' : 'apply';
 }
 
-export function statusWhenDone(agent: EndAgent, hasQuestions: boolean): AgentStatus {
+export function statusWhenDone(
+  agent: EndAgent & Pick<Agent, 'worktree'>,
+  hasQuestions: boolean,
+): AgentStatus {
   return hasQuestions ? 'answer' : statusAfterAnswers(agent);
 }
 
-export function actionWord(agent: EndAgent & Pick<Agent, 'status'>): string {
+/** `committed`: a committed event exists, so an agent delivering a PR waits for its push. */
+export function actionWord(
+  agent: EndAgent & Pick<Agent, 'status' | 'worktree'>,
+  committed = false,
+): string {
   const { status } = agent;
   if (status === 'answer') return gesturesOf(agent).includes('question') ? 'validate' : 'answer';
   const gesture = mainGesture(agent);
+  if (gesture === 'apply' && (status === 'apply' || status === 'review')) {
+    const word = deliverWord(agent, committed);
+    if (word) return word;
+  }
   if (status === 'review' && gesture && gesture !== 'apply') return GESTURE_WORDS[gesture];
   return status === 'discussing' ? 'discuss' : status;
 }
 
 /** The word of the gesture the agent ends on, whatever its status. */
-export function gestureWord(agent: EndAgent): string {
+export function gestureWord(agent: EndAgent & Pick<Agent, 'worktree'>): string {
   const gesture = mainGesture(agent) ?? gesturesOf(agent)[0];
+  if (gesture === 'apply') return deliverWord(agent, false) ?? GESTURE_WORDS.apply;
   return gesture ? GESTURE_WORDS[gesture] : 'read';
 }
 
@@ -102,14 +139,14 @@ export function checkProduced(
   const refused = wanted.filter((deliverable) => !mayProduce(agent, deliverable));
   if (refused.length) {
     const allowed = isFixed(kindDef) ? kindDef.produces.join(', ') : 'its declared list';
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DELIVERABLE',
       `${agent.name} (${kindDef.name}) hands in ${allowed}, not ${refused.join(', ')}`,
     );
   }
   if (fixed) return undefined;
   if (wanted.includes('worktree') && agentAccess(agent) !== 'worktree') {
-    throw new CarnetError(
+    throw new RucherError(
       'INVALID_DELIVERABLE',
       `${agent.name} has no worktree to hand in: it runs read-only`,
     );
@@ -133,7 +170,7 @@ function fixedProduces(fields: KindFields): readonly Deliverable[] | undefined {
 function compatibleThen(
   self: string,
   produced: readonly Deliverable[],
-  kinds: KindRegistry,
+  kinds: KindCatalog,
 ): string[] {
   if (produced.length === 0) return ['none'];
   const others = [...kinds.resolved.values()].filter(
@@ -160,15 +197,15 @@ function compatibleThen(
 }
 
 /** The kind's then, or what fits the declared deliverable. */
-export function thenOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function thenOf(agent: EndAgent, kinds: KindCatalog): string[] {
   const kindDef = kindDefOf(agent);
   return kindDef.then ?? compatibleThen(kindDef.name, deliverablesOf(agent), kinds);
 }
 
 export interface ThenContext {
-  kinds: KindRegistry;
-  // The primitives the session's host can run.
-  host: readonly ThenPrimitive[];
+  kinds: KindCatalog;
+  // The primitives the session's interface can run.
+  primitives: readonly ThenPrimitive[];
   // A target that can still take sent work back.
   canResumeSource: boolean;
   planSteps: number;
@@ -188,10 +225,15 @@ export function applicableThen(
   );
   return [...first, ...own].filter((text) => {
     const step = parseThen(text);
-    if (!step || !context.host.includes(step.primitive)) return false;
+    if (!step || !context.primitives.includes(step.primitive)) return false;
     switch (step.primitive) {
       case 'apply':
-        return agent.worktree !== null && agent.status !== 'test' && agent.status !== 'closed';
+        return (
+          agent.worktree !== null &&
+          !skipsApply(agent) &&
+          agent.status !== 'test' &&
+          agent.status !== 'closed'
+        );
       case 'resume source':
         return context.canResumeSource;
       case 'waves':
@@ -227,11 +269,11 @@ export function routeOf(text: string): string | undefined {
 }
 
 /** Every route the kind allows, before applicability. */
-export function routesOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function routesOf(agent: EndAgent, kinds: KindCatalog): string[] {
   return thenOf(agent, kinds).flatMap((text) => routeOf(text) ?? []);
 }
 
-export function spawnKindsOf(agent: EndAgent, kinds: KindRegistry): string[] {
+export function spawnKindsOf(agent: EndAgent, kinds: KindCatalog): string[] {
   return thenOf(agent, kinds).flatMap((text) => {
     const step = parseThen(text);
     return step?.primitive === 'spawn' ? [step.kind!] : [];

@@ -1,0 +1,341 @@
+import {
+  globalConfigPath,
+  loadGlobalConfig,
+  parseConfig,
+  resolveConfig,
+  resolveDeliver,
+  resolveRun,
+  sourceLabel,
+} from '../src/index.ts';
+import { type RucherError } from '@rucher/protocol';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import { userFolder } from './helpers.ts';
+
+function codeOf(fn: () => unknown): string | undefined {
+  try {
+    fn();
+    return undefined;
+  } catch (error) {
+    return (error as RucherError).code;
+  }
+}
+
+const parse = (value: unknown) => parseConfig(value, 'test');
+
+test('short forms flatten to the long ones', () => {
+  const short = parse({
+    run: { default: 'claude-code/opus', review: 'cursor/grok-4.7' },
+    autonomy: 'assist',
+    decider: 'cloudflare/clef-flash',
+    context: { coldAbove: '80k' },
+  });
+  const long = parse({
+    run: {
+      default: { harness: 'claude-code', model: 'opus' },
+      kinds: { review: { harness: 'cursor', model: 'grok-4.7' } },
+    },
+    autonomy: { profile: 'assist' },
+    decide: { model: 'cloudflare/clef-flash' },
+    context: { coldAbove: 80000 },
+  });
+  expect(short).toEqual(long);
+  expect(parse({ run: { default: 'claude-code' } }).get('run.default')).toEqual({
+    harness: 'claude-code',
+  });
+  expect(
+    parse({ autonomy: { budget: { tokens: '2M', timeout: '4h' } } }).get('autonomy.budget.timeout'),
+  ).toBe(14400);
+  expect(parse({ autonomy: { budget: { timeout: '30m' } } }).get('autonomy.budget.timeout')).toBe(
+    1800,
+  );
+  expect(parse({ autonomy: { budget: { tokens: '2M' } } }).get('autonomy.budget.tokens')).toBe(
+    2_000_000,
+  );
+});
+
+test('unknown keys, bad values and literal secrets are refused', () => {
+  expect(() => parse({ atonomy: 'auto' })).toThrow('test: unknown key atonomy');
+  expect(() => parse({ autonomy: { gestures: { merge: 'auto' } } })).toThrow(
+    'unknown key autonomy.gestures.merge',
+  );
+  expect(() => parse({ run: { default: 'gpt/4' } })).toThrow('run uses a harness');
+  expect(() => parse({ decider: 'clef' })).toThrow('provider/model');
+  expect(() => parse({ providers: { cloudflare: { token: 'abc' } } })).toThrow('use env:NAME');
+  expect(() => parse({ decide: { decisions: { permission: { above: 2 } } } })).toThrow(
+    'decide.decisions.permission.above',
+  );
+  expect(codeOf(() => parse({ context: { coldAbove: 'lots' } }))).toBe('CONFIG_INVALID');
+  expect(parse({ waves: { launch: 'auto' } }).get('waves.launch')).toBe('auto');
+  expect(
+    parse({ providers: { ollama: { url: 'http://spark:11434', local: true } } }).get(
+      'providers.ollama.local',
+    ),
+  ).toBe(true);
+});
+
+test('no config resolves to profile off: confirm, everything human, every kind on claude', () => {
+  const { values, sources, problems } = resolveConfig();
+  expect(values.get('autonomy.profile')).toBe('off');
+  expect(values.get('waves.launch')).toBe('confirm');
+  expect(values.get('autonomy.gestures.apply')).toBe('human');
+  expect(values.get('decide.decisions.permission.mode')).toBe('off');
+  expect(values.has('deliver')).toBe(false);
+  expect(values.get('decide.model')).toBe('none');
+  expect(values.get('context.coldAbove')).toBe(80000);
+  expect(sourceLabel(sources.get('waves.launch')!)).toBe('profile off');
+  expect(sourceLabel(sources.get('context.coldAbove')!)).toBe('default');
+  expect(problems).toEqual([]);
+  const research = resolveRun({ kind: 'research', context: 'cold', interface: 'claude-code' });
+  expect(research.harness).toBe('claude-code');
+  expect(research.model).toBeUndefined();
+  const review = resolveRun({ kind: 'review', context: 'cold', interface: 'claude-code' });
+  expect(review.harness).toBe('claude-code');
+  expect(review.model).toBeUndefined();
+});
+
+test('a profile overwrites lower levels for its keys, the same level corrects it', () => {
+  const global = parse({ autonomy: { gestures: { commit: 'human', read: 'auto' } } });
+  const bot = resolveConfig({ global, workspace: parse({ autonomy: 'bot' }) });
+  expect(bot.values.get('autonomy.gestures.commit')).toBe('auto');
+  expect(bot.values.get('autonomy.gestures.read')).toBe('auto');
+  expect(bot.values.get('deliver')).toEqual({ level: 'pr', target: 'task' });
+  expect(bot.values.get('waves.launch')).toBe('auto');
+  expect(bot.sources.get('autonomy.gestures.commit')).toEqual({
+    level: 'workspace',
+    origin: 'profile bot',
+  });
+  expect(bot.problems).toEqual([]);
+  const corrected = resolveConfig({
+    workspace: parse({ autonomy: { profile: 'bot', gestures: { commit: 'human' } } }),
+  });
+  expect(corrected.values.get('autonomy.gestures.commit')).toBe('human');
+  expect(sourceLabel(corrected.sources.get('autonomy.gestures.commit')!)).toBe('workspace · key');
+  const kept = resolveConfig({
+    global: parse({ autonomy: 'auto' }),
+    workspace: parse({ autonomy: { gestures: { apply: 'human' } } }),
+  });
+  expect(kept.values.get('autonomy.profile')).toBe('auto');
+  expect(kept.values.get('autonomy.gestures.plan')).toBe('auto');
+  expect(kept.values.get('autonomy.gestures.apply')).toBe('human');
+  expect(codeOf(() => resolveConfig({ global: parse({ autonomy: 'nope' }) }))).toBe(
+    'CONFIG_INVALID',
+  );
+});
+
+test('the resolved tree is checked: commit or push auto only on a task branch, decider provider known', () => {
+  const { problems } = resolveConfig({
+    global: parse({ autonomy: { gestures: { commit: 'auto' } }, decider: 'mine/d1' }),
+  });
+  expect(problems).toHaveLength(2);
+  expect(problems[0]).toContain('autonomy.gestures.commit');
+  expect(problems[1]).toContain('unknown provider mine');
+  expect(
+    resolveConfig({
+      global: parse({ decider: 'mine/d1', providers: { mine: { url: 'http://x' } } }),
+    }).problems,
+  ).toEqual([]);
+});
+
+test('deliver: a level alone or with a target, per kind like run, each value replaced whole', () => {
+  const source = parse({
+    deliver: { level: 'commit', kinds: { implement: { level: 'pr', target: 'own' } } },
+  });
+  expect(source.get('deliver')).toEqual({ level: 'commit', target: 'main' });
+  expect(source.get('deliver.kinds.implement')).toEqual({ level: 'pr', target: 'own' });
+  expect(parse({ deliver: 'worktree' }).get('deliver')).toEqual({
+    level: 'worktree',
+    target: 'main',
+  });
+  const over = resolveConfig({
+    global: parse({ deliver: { level: 'pr', target: 'own' } }),
+    workspace: parse({ deliver: 'worktree' }),
+  });
+  expect(over.values.get('deliver')).toEqual({ level: 'worktree', target: 'main' });
+  expect(() => parse({ deliver: { target: 'own' } })).toThrow(/target needs a level/);
+  expect(() => parse({ apply: { target: 'branch' } })).toThrow(
+    /apply.target was replaced by deliver/,
+  );
+  expect(resolveConfig({ global: parse({ deliver: 'pr' }) }).problems).toEqual([
+    'deliver: level pr needs target task or own: nothing pushes the main branch',
+  ]);
+  expect(
+    resolveConfig({
+      global: parse({ deliver: { kinds: { free: { level: 'apply', target: 'own' } } } }),
+    }).problems[0],
+  ).toContain('deliver.kinds.free: level apply');
+});
+
+test('a profile replaces the lower one whole: bot deliver goes, keys stay', () => {
+  const switched = resolveConfig({
+    global: parse({ autonomy: 'bot', waves: { launch: 'confirm' } }),
+    workspace: parse({ autonomy: 'auto' }),
+  });
+  expect(switched.values.has('deliver')).toBe(false);
+  expect(switched.values.get('autonomy.gestures.commit')).toBe('human');
+  expect(switched.values.get('waves.launch')).toBe('auto');
+  const kept = resolveConfig({
+    global: parse({ autonomy: 'bot', deliver: { level: 'commit', target: 'own' } }),
+    workspace: parse({ autonomy: 'off' }),
+  });
+  expect(kept.values.get('deliver')).toEqual({ level: 'commit', target: 'own' });
+  expect(kept.problems).toEqual([]);
+});
+
+test('deliver resolves kind default, then config per kind or nearest base, then launch', () => {
+  const config = {
+    global: parse({ deliver: { level: 'commit', kinds: { implement: 'worktree' } } }),
+  };
+  const kindDefault = { level: 'apply', target: 'main' } as const;
+  expect(resolveDeliver({ kind: 'implement', kindDefault }).value).toEqual(kindDefault);
+  expect(resolveDeliver({ kind: 'implement', kindDefault, config })).toEqual({
+    value: { level: 'worktree', target: 'main' },
+    source: { key: 'deliver.kinds.implement', source: { level: 'global', origin: 'key' } },
+  });
+  expect(
+    resolveDeliver({ kind: 'secure-implement', bases: ['implement'], kindDefault, config }).value,
+  ).toEqual({ level: 'worktree', target: 'main' });
+  expect(resolveDeliver({ kind: 'free', kindDefault, config }).value).toEqual({
+    level: 'commit',
+    target: 'main',
+  });
+  const launch = { level: 'pr', target: 'own' } as const;
+  expect(resolveDeliver({ kind: 'implement', kindDefault, config, launch })).toEqual({
+    value: launch,
+    source: 'launch',
+  });
+  expect(
+    codeOf(() => resolveDeliver({ kind: 'implement', launch: { level: 'pr', target: 'main' } })),
+  ).toBe('DELIVER_INVALID');
+});
+
+test('run pairs: per kind beats default at any level, a model alone keeps the harness below', () => {
+  const global = parse({ run: { review: 'claude-code/opus' } });
+  const workspace = parse({ run: { default: 'claude-code/haiku' } });
+  expect(
+    resolveRun({
+      kind: 'review',
+      context: 'cold',
+      interface: 'claude-code',
+      config: { global, workspace },
+    }),
+  ).toMatchObject({ model: 'opus', source: { level: 'global', origin: 'key' } });
+  expect(
+    resolveRun({
+      kind: 'plan',
+      context: 'cold',
+      interface: 'claude-code',
+      config: { global, workspace },
+    }),
+  ).toMatchObject({ model: 'haiku', key: 'run.default' });
+  expect(
+    resolveRun({
+      kind: 'review',
+      context: 'cold',
+      interface: 'claude-code',
+      override: { model: 'sonnet' },
+      config: { global },
+    }),
+  ).toMatchObject({ harness: 'claude-code', model: 'sonnet', source: { level: 'session' } });
+  expect(
+    resolveRun({ kind: 'review', context: 'cold', interface: 'rucher', override: { model: 'x' } }),
+  ).toMatchObject({ harness: 'claude-code', model: 'x' });
+});
+
+test('a kind without its own run pair takes the nearest one it extends, then run.default', () => {
+  const global = parse({ run: { default: 'claude-code/haiku', review: 'claude-code/opus' } });
+  const workspace = parse({ run: { 'security-review': 'claude-code/sonnet' } });
+  const run = (
+    kind: string,
+    bases: string[],
+    config: { global: typeof global; workspace?: typeof workspace },
+  ) => resolveRun({ kind, bases, context: 'cold', interface: 'claude-code', config });
+  expect(run('deep-review', ['security-review', 'review'], { global })).toMatchObject({
+    model: 'opus',
+    key: 'run.kinds.review',
+  });
+  expect(run('deep-review', ['security-review', 'review'], { global, workspace })).toMatchObject({
+    model: 'sonnet',
+    key: 'run.kinds.security-review',
+  });
+  expect(run('notes', ['research'], { global })).toMatchObject({
+    model: 'haiku',
+    key: 'run.default',
+  });
+});
+
+test('the claude-code interface refuses another harness', () => {
+  const workspace = parse({ run: { review: 'cursor/grok-4.7' } });
+  expect(() =>
+    resolveRun({
+      kind: 'review',
+      context: 'cold',
+      interface: 'claude-code',
+      config: { workspace },
+    }),
+  ).toThrow('workspace run.kinds.review asks cursor/grok-4.7 for review');
+  expect(
+    resolveRun({ kind: 'review', context: 'cold', interface: 'rucher', config: { workspace } }),
+  ).toMatchObject({ harness: 'cursor', model: 'grok-4.7' });
+  expect(
+    codeOf(() =>
+      resolveRun({
+        kind: 'research',
+        context: 'cold',
+        interface: 'claude-code',
+        override: { harness: 'cursor' },
+      }),
+    ),
+  ).toBe('HARNESS_UNAVAILABLE');
+});
+
+test('a fork and a promotion keep their pair and refuse an override', () => {
+  const parent = { harness: 'claude-code' as const, model: 'opus' };
+  expect(resolveRun({ kind: 'plan', context: 'fork', interface: 'claude-code', parent })).toEqual({
+    ...parent,
+    source: 'parent',
+  });
+  expect(
+    resolveRun({
+      kind: 'plan',
+      context: 'fork',
+      interface: 'claude-code',
+      parent,
+      override: parent,
+    }),
+  ).toMatchObject(parent);
+  expect(() =>
+    resolveRun({
+      kind: 'plan',
+      context: 'fork',
+      interface: 'claude-code',
+      override: { model: 'haiku' },
+    }),
+  ).toThrow("A fork keeps the main's harness and model");
+  expect(
+    codeOf(() =>
+      resolveRun({
+        kind: 'implement',
+        context: 'promote',
+        interface: 'claude-code',
+        parent,
+        override: { model: 'haiku' },
+      }),
+    ),
+  ).toBe('RUN_FIXED');
+});
+
+test('the global file lives in the user config folder and may be missing', () => {
+  const env = userFolder();
+  expect(globalConfigPath(env)).toBe(`${env}/config.json`);
+  expect(loadGlobalConfig(env).size).toBe(0);
+  mkdirSync(dirname(globalConfigPath(env)), { recursive: true });
+  writeFileSync(globalConfigPath(env), JSON.stringify({ run: { default: 'claude-code/opus' } }));
+  expect(loadGlobalConfig(env).get('run.default')).toEqual({
+    harness: 'claude-code',
+    model: 'opus',
+  });
+  writeFileSync(globalConfigPath(env), '{');
+  expect(() => loadGlobalConfig(env)).toThrow(`${globalConfigPath(env)}: invalid JSON`);
+});

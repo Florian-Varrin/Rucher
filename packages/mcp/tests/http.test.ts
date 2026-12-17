@@ -1,0 +1,82 @@
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { expect, test } from 'vite-plus/test';
+import type { CallerIdentity } from '@rucher/core';
+import { createHttpHandler } from '../src/index.ts';
+import { makeCarnet, SESSION } from '../../core/tests/helpers.ts';
+
+function served() {
+  const { carnet, root } = makeCarnet();
+  carnet.sessions.ensure(SESSION, root);
+  const banner = carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'research' });
+  carnet.agents.start(SESSION, { name: 'other', task: 't', kind: 'research' });
+  const tokens = new Map<string, CallerIdentity>([
+    ['main-token', { session: SESSION, agent: null }],
+    ['banner-token', { session: SESSION, agent: banner.id }],
+  ]);
+  const handler = createHttpHandler({
+    carnetOf: () => carnet,
+    identify: (token) => tokens.get(token),
+  });
+  const fetch = (input: string | URL | Request, init?: RequestInit) =>
+    handler.fetch(new Request(input, init));
+  return { carnet, fetch };
+}
+
+async function connect(fetch: typeof globalThis.fetch, token: string) {
+  const transport = new StreamableHTTPClientTransport(new URL('http://127.0.0.1/mcp'), {
+    fetch,
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(transport);
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    return (result.content as { text?: string }[]).map((part) => part.text ?? '').join('');
+  };
+  return { client, call };
+}
+
+test('each token acts as its own caller; another agent and main tools are refused', async () => {
+  const { carnet, fetch } = served();
+  const main = await connect(fetch, 'main-token');
+  expect(await main.call('table_set', { text: 'From the server' })).not.toMatch(/^[A-Z_]+:/);
+  expect(carnet.table.get(SESSION)?.text).toBe('From the server');
+  const agent = await connect(fetch, 'banner-token');
+  expect(await agent.call('agent_update', { name: 'other', status: 'running' })).toMatch(
+    /^AGENT_BOUND:/,
+  );
+  expect(await agent.call('table_set', { text: 'x' })).toMatch(/^AGENT_BOUND:/);
+  expect(await agent.call('agent_update', { name: 'banner', status: 'running' })).not.toMatch(
+    /^AGENT_BOUND:/,
+  );
+  await main.client.close();
+  await agent.client.close();
+});
+
+test('the server mode hides the tools that drive the harness subagents', async () => {
+  const { fetch } = served();
+  const { client } = await connect(fetch, 'main-token');
+  const names = (await client.listTools()).tools.map((tool) => tool.name);
+  expect(names).toContain('table_set');
+  for (const name of [
+    'agent_start',
+    'agent_promote',
+    'agent_inject',
+    'agent_report',
+    'agent_step',
+  ]) {
+    expect(names).not.toContain(name);
+  }
+  await client.close();
+});
+
+test('a request without a known token gets 401', async () => {
+  const { fetch } = served();
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  const headers = { 'content-type': 'application/json', accept: 'application/json' };
+  expect((await fetch('http://127.0.0.1/mcp', { method: 'POST', body, headers })).status).toBe(401);
+  const wrong = { ...headers, Authorization: 'Bearer nope' };
+  expect(
+    (await fetch('http://127.0.0.1/mcp', { method: 'POST', body, headers: wrong })).status,
+  ).toBe(401);
+});

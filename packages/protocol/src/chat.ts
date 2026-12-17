@@ -19,7 +19,7 @@ export interface ChatContext {
 const MENTION = /^@([\w.-]+)(?:\s+([\s\S]*))?$/;
 const SLASH = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/;
 
-// Slash commands other than /agent pass through for the backend to run.
+// Slash commands other than /agent pass through for the harness to run.
 export function parseChatInput(input: string, context: ChatContext): ChatInput {
   const text = input.trim();
   const slash = SLASH.exec(text);

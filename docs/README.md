@@ -3,17 +3,18 @@
 In reading order:
 
 1. [Manifesto](manifesto.md): why Rucher exists, its principles and where it is going.
-2. [Getting started](getting-started.md): install the CLI and the plugin, first workspace and session, updates, the beta channel, shell completion.
+2. [Getting started](getting-started.md): install the CLI, first workspace and session, updates, the beta channel, shell completion.
 3. [Workspaces](workspaces.md): definition and run directory, which workspace a command uses, rendering, trust.
 4. [Sessions](sessions.md): start, name, watch, resume, drop, move and clean sessions.
 5. [Agents and kinds](agents.md): research, plan, implement and review agents, launching them, reports and next actions, the guard; [workflows](workflows.md) chain them.
 6. [The status pane](status-pane.md): `rucher status --watch`, the Main line, its keys, and the status line in Claude Code.
 7. [Memory](memory.md): the notes a workspace keeps, and how they reach a session.
 8. [Briefs and references](references.md): what a cold agent starts from, and the documents agents read by path.
-9. [Configuration](config.md): backend and model per kind, autonomy profiles, how levels resolve.
+9. [Configuration](config.md): harness and model per kind, autonomy profiles, how levels resolve.
 10. [Autonomy profiles](profiles.md): the built-in profiles, writing your own, their checks.
 11. [Workflow](workflow.md): the rules the main agent follows; the plugin's `rucher` skill is generated from it.
-12. [Troubleshooting](troubleshooting.md): plugin behind the CLI, ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
+12. [The Rucher server](server.md): the preview of sessions run by Rucher itself, their main driven from any client.
+13. [Troubleshooting](troubleshooting.md): ⚙️ stuck, an agent stuck on reporting, a split session, trust prompts.
 
 Reference:
 

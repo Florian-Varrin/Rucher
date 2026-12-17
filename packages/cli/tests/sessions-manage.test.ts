@@ -1,6 +1,7 @@
+import { RucherError } from '@rucher/protocol';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Carnet, CarnetError, MEMORY_DB, openDatabase } from '@rucher/carnet';
+import { Carnet, MEMORY_DB, openDatabase } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { logOnce } from '../src/commands/log.ts';
 import {
@@ -31,12 +32,12 @@ function codeOf(run: () => void): string | undefined {
   try {
     run();
   } catch (error) {
-    return error instanceof CarnetError ? error.code : String(error);
+    return error instanceof RucherError ? error.code : String(error);
   }
   return undefined;
 }
 
-test('rename refuses a running session and a taken name, and survives the old host title', () => {
+test('rename refuses a running session and a taken name, and survives the old harness title', () => {
   const { carnet, session } = shop();
   session('a1', 'active', 'shop-auth');
   session('b1', 'active', 'shop-cart');
@@ -119,7 +120,7 @@ test('clean archives idle temp sessions past the delay, dry run first', () => {
   expect(carnet.sessions.require('new').status).toBe('archived');
 });
 
-test('clean resets running sessions whose host process is gone', () => {
+test('clean resets running sessions whose harness process is gone', () => {
   const { carnet, session } = shop();
   session('alive', 'active', 'shop-auth');
   session('gone', 'active', 'shop-cart');

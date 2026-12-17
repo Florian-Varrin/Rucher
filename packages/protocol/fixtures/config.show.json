@@ -1,0 +1,28 @@
+{
+  "method": "config.show",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 21,
+    "method": "config.show",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 21,
+    "result": {
+      "workspace": "shop",
+      "values": {
+        "run.default": "claude/opus"
+      },
+      "sources": {
+        "run.default": {
+          "level": "global",
+          "origin": "key"
+        }
+      },
+      "problems": []
+    }
+  }
+}

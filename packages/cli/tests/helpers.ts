@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { Carnet, type Workspace, MEMORY_DB, openDatabase } from '@rucher/carnet';
+import { Carnet, type Workspace, MEMORY_DB, openDatabase } from '@rucher/core';
 import type { Io } from '../src/io.ts';
 
 export const SESSION = '0360889d-99c7-4c8f-8447-50ce30696e5a';
@@ -28,7 +28,7 @@ export function workspaceAt(root: string, name: string, repos: readonly string[]
     definition: join(root, 'definition'),
     runDirectory: root,
     repos: repos.map((path) => ({ path, name: basename(path) })),
-    hosts: {},
+    harnesses: {},
     config: new Map(),
   };
 }
@@ -74,4 +74,14 @@ export function makeIo(overrides: Partial<Io> = {}): FakeIo {
     ...overrides,
   };
   return io;
+}
+
+// Machine paths aside, a launch's arguments are what the tests compare.
+export function withoutInjection(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--plugin-dir' || args[index] === '--mcp-config') index += 1;
+    else out.push(args[index]!);
+  }
+  return out;
 }

@@ -1,0 +1,229 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
+import {
+  CLAUDE_CODE_FLOOR,
+  compareVersions,
+  createTranslator,
+  findClaudeCode,
+  minimumClaudeCode,
+  sessionOptions,
+} from '../src/sdk/index.ts';
+
+function temp(): string {
+  return mkdtempSync(join(tmpdir(), 'rucher-server-'));
+}
+
+test('the Claude Code check refuses a missing or older binary', () => {
+  expect(compareVersions('2.1.337', '2.1.326')).toBe(1);
+  expect(compareVersions('2.1.3', '2.1.3')).toBe(0);
+  expect(compareVersions('2.0.99', '2.1.0')).toBe(-1);
+  expect(compareVersions(minimumClaudeCode(), CLAUDE_CODE_FLOOR)).toBeGreaterThanOrEqual(0);
+  const env = { RUCHER_CLAUDE_PATH: '/opt/claude' };
+  expect(findClaudeCode(env, '2.1.326', () => '2.1.400 (Claude Code)\n')).toEqual({
+    path: '/opt/claude',
+    version: '2.1.400',
+  });
+  expect(() => findClaudeCode(env, '2.1.326', () => '2.1.100 (Claude Code)')).toThrow(
+    expect.objectContaining({ code: 'CLAUDE_CODE_TOO_OLD' }),
+  );
+  expect(() => findClaudeCode(env, '2.1.326', () => undefined)).toThrow(
+    expect.objectContaining({ code: 'CLAUDE_CODE_MISSING' }),
+  );
+});
+
+test('a main runs in default mode with the guard, the compact hook, no subagents and no rucher plugin', async () => {
+  const config = temp();
+  const repo = temp();
+  mkdirSync(join(repo, '.claude'), { recursive: true });
+  writeFileSync(
+    join(repo, '.claude', 'settings.local.json'),
+    JSON.stringify({ enabledPlugins: { 'rucher@project': true } }),
+  );
+  writeFileSync(
+    join(config, 'settings.json'),
+    JSON.stringify({ enabledPlugins: { 'rucher@mkt': true, 'other@mkt': true } }),
+  );
+  const calls: unknown[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {
+        CLAUDE_CONFIG_DIR: config,
+        CLAUDECODE: '1',
+        CLAUDE_PID: '42',
+        RUCHER_SESSION_ID: 'launcher',
+        CLAUDE_CODE_SESSION_ID: 'launcher',
+        PATH: '/bin',
+      },
+      hooks: {
+        preToolUse: (call) => {
+          calls.push(call);
+          return call.tool === 'Write' ? 'outside the workspace' : undefined;
+        },
+        sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
+      },
+    },
+    {
+      cwd: '/run',
+      dirs: [repo],
+      systemAppend: 'rules',
+      env: { RUCHER_SESSION_ID: 's1' },
+      mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'secret' },
+      access: 'main',
+      roots: ['/run', repo],
+    },
+    { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
+  );
+  expect(options).toMatchObject({
+    pathToClaudeCodeExecutable: '/opt/claude',
+    permissionMode: 'default',
+    settings: { enabledPlugins: { 'rucher@mkt': false, 'rucher@project': false } },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: 'rules' },
+    mcpServers: {
+      rucher: {
+        type: 'http',
+        url: 'http://127.0.0.1:4100/mcp',
+        headers: { Authorization: 'Bearer secret' },
+      },
+    },
+    disallowedTools: ['Agent', 'Task'],
+    env: {
+      RUCHER_SESSION_ID: 's1',
+      PATH: '/bin',
+      CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+    },
+  });
+  for (const name of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_SESSION_ID']) {
+    expect(options.env).not.toHaveProperty(name);
+  }
+  const signal = new AbortController().signal;
+  const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
+  const write = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {}, cwd: '/run' };
+  expect(await pre(write as unknown as HookInput, 't1', { signal })).toMatchObject({
+    hookSpecificOutput: {
+      permissionDecision: 'deny',
+      permissionDecisionReason: 'outside the workspace',
+    },
+  });
+  expect(calls[0]).toMatchObject({ session: 's1', roots: ['/run', repo], access: 'main' });
+  const agent = { ...write, tool_name: 'Agent' };
+  expect(await pre(agent as unknown as HookInput, 't2', { signal })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  });
+  expect(calls).toHaveLength(1);
+  const start = options.hooks!.SessionStart![0]!.hooks[0]!;
+  const compact = { hook_event_name: 'SessionStart', source: 'compact' };
+  expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
+    hookSpecificOutput: { additionalContext: 'digest' },
+  });
+});
+
+// Shapes recorded from the SDK's partial-message stream, trimmed to the fields read.
+const recorded = [
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u1',
+    event: { type: 'message_start', message: { id: 'msg_1' } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u2',
+    event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Po' } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u3',
+    event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ng' } },
+  },
+  {
+    type: 'assistant',
+    parent_tool_use_id: null,
+    uuid: 'u4',
+    message: {
+      id: 'msg_1',
+      content: [
+        { type: 'thinking', thinking: 'A short answer.' },
+        { type: 'text', text: 'Pong' },
+      ],
+    },
+  },
+  {
+    type: 'assistant',
+    parent_tool_use_id: null,
+    uuid: 'u5',
+    message: {
+      id: 'msg_1',
+      content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }],
+    },
+  },
+  {
+    type: 'assistant',
+    parent_tool_use_id: 't9',
+    uuid: 'u6',
+    message: { id: 'msg_sub', content: [{ type: 'text', text: 'subagent' }] },
+  },
+  {
+    type: 'user',
+    parent_tool_use_id: null,
+    uuid: 'u7',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.ts', is_error: false }],
+    },
+  },
+  {
+    type: 'system',
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 1 },
+  },
+  {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    total_cost_usd: 0.01,
+    usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 5 },
+  },
+];
+
+test('the translator keys streamed text and its message by the API message id', () => {
+  const translate = createTranslator();
+  const events = recorded.flatMap((message) => translate(message as never));
+  expect(events).toEqual([
+    { type: 'delta', messageId: 'msg_1', text: 'Po' },
+    { type: 'delta', messageId: 'msg_1', text: 'ng' },
+    { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.' },
+    { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
+    { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
+    { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },
+    { type: 'compacted', trigger: 'auto' },
+    { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
+    { type: 'turn-end', reason: 'done' },
+  ]);
+});
+
+function imports(file: string): string[] {
+  return [...readFileSync(file, 'utf8').matchAll(/from '([^']+)'/g)].map((match) => match[1] ?? '');
+}
+
+test('the main entry never reaches the Agent SDK, so hooks and rucher mcp never load it', () => {
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const seen = new Set<string>();
+  const queue = [join(root, 'index.ts')];
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of imports(file)) {
+      expect(specifier, file).not.toContain('claude-agent-sdk');
+      if (specifier.startsWith('.')) queue.push(join(file, '..', specifier));
+    }
+  }
+  expect([...seen].some((file) => file.includes('/sdk/'))).toBe(false);
+});

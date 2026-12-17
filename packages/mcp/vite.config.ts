@@ -1,0 +1,15 @@
+import { defineConfig } from 'vite-plus';
+
+export default defineConfig({
+  pack: {
+    entry: { index: 'src/index.ts' },
+    tsconfig: 'tsconfig.build.json',
+    dts: {
+      generator: 'tsgo',
+    },
+    exports: { devExports: 'development' },
+  },
+  test: {
+    setupFiles: ['tests/setup.ts'],
+  },
+});

@@ -1,5 +1,5 @@
+import { RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 import { type UserActionStatus, isUserActionStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 
@@ -40,7 +40,7 @@ export function getTable(ctx: Ctx, session: string): TableItem | undefined {
 
 export function setTable(ctx: Ctx, session: string, input: SetTableInput): TableItem {
   if (input.status !== undefined && !isUserActionStatus(input.status)) {
-    throw new CarnetError('INVALID_STATUS', `Invalid table status "${String(input.status)}"`);
+    throw new RucherError('INVALID_STATUS', `Invalid table status "${String(input.status)}"`);
   }
   ctx.db
     .prepare(

@@ -7,7 +7,7 @@ import {
   formatUsage,
   workspaceLabel,
   type Session,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { resolveSession } from '../session.ts';
@@ -73,7 +73,7 @@ function markdownEvent(event: CarnetEvent, kinds: AgentKinds): string {
   if (event.agent) parts.push(`\`${event.agent}\``);
   const detail = [
     event.note,
-    event.link ? `[report](${event.link})` : null,
+    event.link ? `[${event.type === 'pr' ? 'PR' : 'report'}](${event.link})` : null,
     event.commit ? `\`${event.commit.slice(0, 7)}\`` : null,
     usageText(event) || null,
   ]

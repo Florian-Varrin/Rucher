@@ -12,19 +12,26 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 
 <!-- next:steps -->
 
-**Apply:**
+**Apply:** the work lands uncommitted in the main repo, where the human tests it.
 
-1. `agent_step applying`. The Main line names the agent and leaves it out of "Waiting on you". It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
-2. Diff the worktree (`git add -N` for new files), `git apply -3` into the main repo, uncommitted. Resolve conflicts.
-3. Run typecheck and tests in the main repo. Audit the comments.
-4. Present only the check results, how to test, the open questions with recommendations, and a one-line commit message: the summary already showed what was done.
+1. `agent_step applying`. It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
+3. Run typecheck and tests in the main repo, and audit the comments.
+4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
 5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on you". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
-**Conflict** the main agent can't resolve: revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then send the fork the new base with `SendMessage`. It rebases its worktree and finishes again.
+**A conflict you can't resolve:** revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then `SendMessage` the fork the new base: it rebases and finishes again.
+
+<!-- next:now -->
+
+**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with `AskUserQuestion`:
+
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Test first:** `agent_step applied`: it moves to 🧪 test, and Commit comes once tested.
 
 <!-- next:commit -->
 
-**Tested:** when the agent is on 🧪 test, the human has tested the applied work. Ask with `AskUserQuestion`:
+**Tested:** the human has tested the applied work. Ask with `AskUserQuestion`:
 
-- **Commit (Recommended):** with the report's commit message, after checking the branch, then `agent_step committed` with the sha (it closes the agent and clears its Main line), sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch. Free text can change the message.
-- **Not yet:** nothing, it stays on test.
+- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Not yet:** it stays on test.

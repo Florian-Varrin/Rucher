@@ -25,6 +25,7 @@
   },
   "files": [
     "dist",
+    "plugin",
     "README.md",
     "LICENSE"
   ],
@@ -41,12 +42,23 @@
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@bomb.sh/tab": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "@rucher/carnet": "workspace:*",
     "@rucher/protocol": "workspace:*",
-    "citty": "catalog:"
+    "citty": "catalog:",
+    "yaml": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
+    "@rucher/config": "workspace:*",
+    "@rucher/core": "workspace:*",
+    "@rucher/harness-claude-code": "workspace:*",
+    "@rucher/mcp": "workspace:*",
+    "@rucher/render": "workspace:*",
+    "@rucher/server": "workspace:*",
+    "@rucher/system": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"

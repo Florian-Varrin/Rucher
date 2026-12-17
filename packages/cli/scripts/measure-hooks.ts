@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createWorkspace, openCarnet, rulesVersion } from '@rucher/carnet';
+import { createWorkspace, openCarnet, rulesVersion } from '@rucher/core';
 
 const CLI = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
 const SESSION = '0360889d-99c7-4c8f-8447-50ce30696e5a';

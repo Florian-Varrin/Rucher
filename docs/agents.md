@@ -29,6 +29,7 @@ target: required # required | none (default): works on another agent or main[:<r
 produces: [findings] # a fixed list, { declared: [report, plan] } or { declared: all }
 supervisor: [triage] # gestures awaited, in order: read, question, plan, apply, triage
 then: [resume source, inject, none] # next steps, the first is the default
+deliver: { level: apply, target: main } # worktree kinds: how far the code goes
 ---
 
 You review the worktree for security: injections, secrets, authorization…
@@ -43,6 +44,7 @@ Kinds load in layers, each replacing a same name below it: the built-in ones, yo
 - `then: apply` needs a worktree among the deliverables, `waves` a plan, `resume source` needs `target: required`;
 - each `supervisor` gesture needs its deliverable: `read` a report, `question` questions, `plan` a plan, `apply` a worktree, `triage` findings;
 - `promote` and `spawn` name a kind that exists, a kind never promotes to itself, and spawns never loop through kinds that wait for no gesture;
+- `deliver` needs a worktree among the deliverables, and `pr` needs target `task` or `own`; target `own` takes no `apply` level;
 - a kind never extends one whose deliverable is `{ declared: all }`;
 - a kind whose `extends` chain ends at a built-in runs as that built-in's cold agent, so its `access` never goes beyond that built-in's, and a kind with `mode: cold` needs such a built-in.
 
@@ -54,7 +56,7 @@ An agent ends by handing in a **deliverable**: a report, questions, a plan, find
 
 Each deliverable waits for one **gesture** from you, in this order when there are several: questions → `question`, plan → `plan`, report → `read`, findings → `triage`, worktree → `apply`. A kind may list them in `supervisor`; with a declared deliverable they follow what the agent declared. The status follows: ❓ answer while questions are open, then 📥 apply for a worktree, 👀 review otherwise; "Waiting on you" shows the gesture as validate, inject, triage or apply.
 
-After the gesture comes one of the kind's **`then`** steps, alternatives in order. A step that does not apply is left out: `apply` without a worktree or once applied, `resume source` once the target is applied or closed, `waves` without a plan of two steps or more, `promote` or `spawn` of a kind that no longer exists, and any step the session's host cannot run (Claude Code never runs `waves`). The first step left is the default, unless the agent recommends another at `agent_done` with `recommended_then` (`{ then, reason }`): it is shown as Recommended, with its reason in the summary, and ignored with one line in the `agent_done` result when it does not apply. A kind with a declared deliverable and no `then` gets the steps that fit it: inject for a report or findings, apply for a worktree, a promotion to each kind whose deliverable goes further and that takes no target, a spawn of each kind that works on a target when it hands in a worktree. Nothing declared leaves only `none`.
+After the gesture comes one of the kind's **`then`** steps, alternatives in order. A step that does not apply is left out: `apply` without a worktree or once applied, `resume source` once the target is applied or closed, `waves` without a plan of two steps or more, `promote` or `spawn` of a kind that no longer exists, and any step the session's interface cannot run (Claude Code never runs `waves`). The first step left is the default, unless the agent recommends another at `agent_done` with `recommended_then` (`{ then, reason }`): it is shown as Recommended, with its reason in the summary, and ignored with one line in the `agent_done` result when it does not apply. A kind with a declared deliverable and no `then` gets the steps that fit it: inject for a report or findings, apply for a worktree, a promotion to each kind whose deliverable goes further and that takes no target, a spawn of each kind that works on a target when it hands in a worktree. Nothing declared leaves only `none`.
 
 - `inject` feeds the deliverable to the main, as is or summarized. It never closes the agent: Close is its own step.
 - `promote <kind>` continues the same agent as another kind, and takes a target when that kind requires one, the same as a start, never the agent itself; a kind that takes none drops the previous target; `spawn <kind>` starts a new one on it (the target, when that kind needs one), and the spawning agent keeps waiting for its own gesture: an implement agent can be reviewed before it is applied.
@@ -65,21 +67,43 @@ Every agent also offers **Modify** (send it changes, as the question's free text
 
 `free` is the general case: read-only by default, in a worktree when started with one, its deliverable declared at the end and its next steps from it. No kind extends it.
 
+## How far the code goes (`deliver`)
+
+An agent that works in a worktree has a `deliver`: a level and a target, resolved at launch and kept on the agent with its kind.
+
+| Level      | What happens                                                                          |
+| ---------- | ------------------------------------------------------------------------------------- |
+| `worktree` | nothing is applied: the agent waits under 👀 keep, and Close keeps its branch         |
+| `apply`    | the worktree lands in the main repo uncommitted, then test, then Commit (the default) |
+| `commit`   | applied and checked, then Commit right away, Test first as the alternative            |
+| `pr`       | committed on the agent's own branch, pushed, then opened as a PR                      |
+
+| Target | Where the code lands                                                                                           |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| `main` | your checkout (the default)                                                                                    |
+| `own`  | the agent's own branch, never applied: the main commits there after your gesture, then pushes and opens the PR |
+| `task` | a task branch in an integration worktree, run by the Rucher server: an interactive session refuses it          |
+
+Written `deliver: worktree` (a level on `main`) or `deliver: { level: pr, target: own }`. It resolves like `run`: the kind's `deliver` (`{ level: apply, target: main }` for `implement` and for a `free` agent with a worktree), then the [configuration](config.md) (`deliver.kinds.<kind>`, the nearest kind of its `extends` chain first, else `deliver`), then `deliver` at `agent_start` or `agent_promote`, which the main passes only when you name it. An agent without a worktree has none. `pr` on `main` and `apply` on `own` are refused.
+
+Each step is one of your gestures, carried out by the main: `deliver` says how far, the gestures say who. On `own` the agent never commits: after your Commit the main commits in its worktree with the report's commit message and calls `agent_step committed`. At level `commit` the agent closes and its branch stays for you. At level `pr` it waits for one question, showing the branch and the base: **Push and open the PR**, **Push only** or **Not yet**. The main runs `git push -u origin <branch>` and `agent_step pushed`, then `gh pr create`, fed by `rucher report <agent> --commit-message` and `--pr-body` (its Done, To test and Risks sections), and `agent_step pr` with the PR's URL, which closes the agent and keeps the link in the journal. Only a branch under `branches.prefix` is ever committed or pushed, never the main checkout's, and never without a base: otherwise the steps say not to and tell you why. `rucher sessions clean` keeps an `own` branch committed without a PR, even with `--force`. The base of the PR is the main checkout's branch when the agent started, kept with its `deliver`. Every value the steps put in a shell command (agent, worktree, branch, base) comes single-quoted, and the commit message goes on stdin (`rucher report <agent> --commit-message | git commit -F -`).
+
 ## Launch
 
 You launch agents; the main agent never does on its own. In Claude Code, one command launches every kind, custom ones included:
 
 ```text
-/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]
+/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree] [--deliver <how>]
 ```
 
-| Option             | Effect                                                                                                                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--fork`, `--cold` | the mode, when it differs from the kind's `mode` (review is cold by default, the other built-ins fork)                                  |
-| `--model`          | a cold agent's model, over the [configuration](config.md)                                                                               |
-| `--sandbox <name>` | a throwaway folder a read-only agent may build and run things in, removed when it closes                                                |
-| `--worktree`       | a git worktree for a kind whose `access` allows one besides read-only (`free`); implement gets one by default, when you allow worktrees |
-| `--from <kind>`    | a [workflow](workflows.md) started at that step instead of its first                                                                    |
+| Option             | Effect                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `--fork`, `--cold` | the mode, when it differs from the kind's `mode` (review is cold by default, the other built-ins fork)                                    |
+| `--model`          | a cold agent's model, over the [configuration](config.md)                                                                                 |
+| `--sandbox <name>` | a throwaway folder a read-only agent may build and run things in, removed when it closes                                                  |
+| `--worktree`       | a git worktree for a kind whose `access` allows one besides read-only (`free`); implement gets one by default, when you allow worktrees   |
+| `--from <kind>`    | a [workflow](workflows.md) started at that step instead of its first                                                                      |
+| `--deliver <how>`  | how far a worktree agent's code goes: `worktree`, `apply`, `commit`, `commit own` or `pr own` ([deliver](#how-far-the-code-goes-deliver)) |
 
 A kind that works on a target takes it first: `/rucher:start review <agent | main[:<range>]>`, on an implement agent waiting to be applied, on the uncommitted changes of the main repo, or on a commit range. Asking in words ("start a research on …") works the same way.
 
@@ -99,7 +123,7 @@ or in words: "auth report", "inject auth", "validate cache", "ask me the questio
 
 - **Inject** (a research) asks whether the research ends there or continues as the same agent: inject it into the main context, as is or summarized, then close it or keep it; plan next, implement next, modify, close, or later.
 - **Validate** ends with the plan: implement it (the same agent is promoted to implement, gets a worktree, and goes on with your answers), modify it, close it (the plan stays in the report), or later. To read the whole plan first, run `rucher report <name>` in a terminal: it prints Understanding and Plan, then each question with its recommendation and your answer; `--edit` opens the report in `$EDITOR`.
-- **Apply** first asks whether to apply now or to spawn a review of the agent first, which leaves it waiting on apply. Applying puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test. Once you have tested, `/rucher:next` on it asks to commit with the report's message; it closes with the commit. It warns first when a review of the agent is not triaged yet.
+- **Apply** first asks whether to apply now or to spawn a review of the agent first, which leaves it waiting on apply. Applying puts the diff in the main repo uncommitted, runs the checks, and moves the agent to 🧪 test. Once you have tested, `/rucher:next` on it asks to commit with the report's message; it closes with the commit. It warns first when a review of the agent is not triaged yet. An agent whose [`deliver`](#how-far-the-code-goes-deliver) is not today's apply on main gets its own steps instead: keep, commit right after the checks, or commit on its branch and open a PR.
 - **Triage** asks about each finding: fix, ignore (with a reason), or later, which defers it: the review stays open and asks it again the next time you handle it, and a review with only deferred findings waits last. A fix goes back to the implement agent while it is not applied, to the main agent, or to a new implement, plan or research agent (the review's `then`), which starts from a brief Carnet builds from the findings; findings can share one new agent. Findings sent back resume the implement agent, which fixes them and finishes again.
 
 To talk a finding or a question over instead, pick "Chat about this" in the question dialog, or say so in your own words: the main agent marks it under discussion (💬), gives its view, and stops asking until you settle it, over as many messages as you need. Carnet keeps the item open, and each of your messages reminds the main agent of it, so once you settle it the triage or the questions resume where they stopped.
@@ -122,6 +146,8 @@ A `PreToolUse` hook enforces each agent's `access`, read from the definition kep
 | read-only with a sandbox           | also in its sandbox                                                                              | `git commit` and `git stash` pass in the sandbox only; `git push` is refused |
 | worktree (implement)               | only in its worktree and the temporary folder; a cold one with no row, only the temporary folder | refused on `git commit`, `git push` and `git stash`                          |
 | the main agent, an unknown agent   | untouched                                                                                        | untouched                                                                    |
+
+A session of the [Rucher server](server.md) runs its main in process, with no hook: the server checks each tool call itself, and adds one fence for every access, main included. Edit, Write and NotebookEdit outside the workspace (its run directory and its repos) and outside the temporary folder are refused (`write-outside-roots`), and so is a Bash command whose output redirect (`>`, `>>`, `&>`) or `tee` writes there, or whose target can't be known before the shell runs, like `> "$OUT"`. Other shell writes are not read: Claude Code asks first, unless a permission rule allows the command, and the server passes the question to its clients.
 
 A worktree agent that has a row and no worktree writes in the main repo. A cold implement with no Carnet row may write only in the temporary folder. An agent whose kept definition cannot be read gets no write. When the workspace named by `RUCHER_WS` or `--ws` cannot be opened, a fork with no row is denied Edit, Write, NotebookEdit and Bash. Another agent type is untouched. If that also left the session unrecorded, the main agent's `EnterPlanMode` and built-in `Plan` launch are denied. A cold type (`rucher:<kind>`) with no row is judged by that built-in kind's access.
 

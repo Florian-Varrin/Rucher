@@ -1,6 +1,8 @@
+import { profileDirectories } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, profileDirectories } from '@rucher/carnet';
+import { createWorkspace } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { configCheck, configShow } from '../src/commands/config.ts';
 import { profilesCheck, profilesList, profilesShow } from '../src/commands/profiles.ts';
@@ -9,7 +11,7 @@ import { makeIo, tempDirectory } from './helpers.ts';
 function setup() {
   const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
   const workspace = createWorkspace('shop', { env });
-  const [user, own] = profileDirectories(env, workspace);
+  const [user, own] = profileDirectories(rucherPaths(env).config, workspace);
   const write = (where: 'user' | 'workspace', name: string, text: string) => {
     const directory = (where === 'user' ? user : own)!.path;
     mkdirSync(directory, { recursive: true });
@@ -69,7 +71,7 @@ test('profiles check and config check report invalid profiles', () => {
   const io = makeIo({ env });
   expect(profilesCheck(io)).toBe(1);
   expect(io.errors.join('')).toContain(
-    'risky.md: autonomy.gestures.commit: auto needs apply.target: branch',
+    'risky.md: autonomy.gestures.commit: auto needs deliver target task or own',
   );
   const config = makeIo({ env });
   expect(configCheck(config)).toBe(1);

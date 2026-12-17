@@ -53,7 +53,7 @@ test('/agent takes an optional kind, a name and the instructions', () => {
   });
 });
 
-test('other slash commands pass through for the backend to run', () => {
+test('other slash commands pass through for the harness to run', () => {
   expect(parseChatInput('/review the diff', context)).toEqual({
     type: 'command',
     name: 'review',

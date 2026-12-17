@@ -1,0 +1,71 @@
+---
+name: rucher
+description: Rucher multi-agent workflow. Use when the human asks to start, run, review or apply forks, work in parallel, see what is waiting, or invokes /rucher.
+---
+
+<!-- Generated from docs/workflow.md by pnpm run build. Do not edit. -->
+
+# Multi-agent workflow
+
+## Agent kinds
+
+Every agent has a kind: it sets what the agent may do, what it hands in and its next action.
+
+| Kind        | Role                                    | Writes code                  | Runs as                     | Next action           |
+| ----------- | --------------------------------------- | ---------------------------- | --------------------------- | --------------------- |
+| `research`  | answers one question                    | no                           | fork, or cold with `--cold` | inject                |
+| `plan`      | plans a task, asks its open questions   | no                           | fork                        | validate              |
+| `implement` | implements a task in its own worktree   | yes                          | fork with a worktree        | apply                 |
+| `review`    | reviews an implement agent or main      | no                           | cold, fork with `--fork`    | triage                |
+| `free`      | does its task, declares its deliverable | in a worktree given at start | fork                        | from what it declares |
+
+Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
+
+- **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
+- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on you". When the agent meant is unclear, ask back.
+
+- **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
+
+## Status
+
+Update statuses before and after each piece of work, not at the end of the turn, so the human's pane matches what is happening. When you start work of your own that the Main line doesn't name, `table_set` its text; the hooks already mark it ⚙️ while you work and ⏸ while you wait on an answer. Notes and Main line text stay under 60 characters, without paths or backticks: the pane is narrow.
+
+## Launching an agent
+
+- The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
+- `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
+- A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
+- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. Remove the worktree and its branch once the work is committed on the main checkout; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
+
+### Promoting an agent
+
+An agent can continue under another kind (research into plan or implement, a validated plan into implement), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
+
+1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`.
+2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true` and a `mission` to continue cold. Its result says how to continue.
+3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
+4. Cold: launch `rucher:<root>` with ``You are agent `<name>`.`` and the report path; the brief gives the rest.
+
+## When an agent finishes
+
+- `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
+- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓, review 👀 triage, free from what it declares.
+- `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
+- Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.
+
+## Applying or dropping
+
+An implement agent's work is applied through `/rucher:next`, whose steps come from [actions/apply.md](actions/apply.md), or from [actions/deliver.md](actions/deliver.md) when its [`deliver`](agents.md#how-far-the-code-goes-deliver) keeps the worktree or sends it to its own branch and a PR. Dropped work: revert it in the main repo, keep its patch in the scratchpad, sort its Learnings (a dropped agent is the best source of `dead_end` notes), then `agent_step dropped` with the reason as `note`.
+
+## Keeping the main lean
+
+Every fork inherits the main's context on every turn, so what the main holds, each fork pays again. Brief agents by reference (paths, attachments); after `agent_report`, ask the decision without restating the summary; after a commit, one line with the sha.
+
+## Memory
+
+Notes hold what no repo's instructions can: cross-repo facts, decisions in flight, dead ends, this machine's setup. A session gets a few at start; `note_list` finds the rest.
+
+- **Learnings:** a report ends with candidate notes, one per line, `<kind> [<repo>, ...] <text>`, kind `learning`, `dead_end` or `decision`, repos only when the note holds for some repos; `none` when there is nothing. Only the main agent records notes.
+- **Sorting:** the main sorts Learnings once, at the end of a step (an agent applied, injected, closed or dropped, or its own work), when the outcome is known. A learning about one repo goes to that repo's instructions, or to the workspace's `repos/<repo>.md` when it can't be committed there: propose the line, the human decides. A note takes the rest: one claim with its reason, under 200 characters, no markdown.
+- **Before an approach,** check the notes in context, and `note_list` with `repo` or `query` when unsure: a `dead_end` saves the next session the same wall.
+- **`note_drop`** a wrong or outdated note with its reason, adding the corrected one first as `replaced_by`. **`note_cite`** only when a note changed what you did, with what it changed: citations rank notes.

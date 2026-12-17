@@ -3,19 +3,16 @@ import { join } from 'node:path';
 import {
   type Carnet,
   createWorkspace,
-  databasePath,
   openCarnet,
   rulesVersion,
   statusLinePath,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   postToolUse,
-  preToolUse,
   sessionEnd,
   sessionStart,
   stopHook,
-  subagentStart,
   subagentStop,
   userPromptSubmit,
 } from '../src/commands/hook.ts';
@@ -65,36 +62,6 @@ test('a status --watch tick publishes an overdue fork and refreshes its status l
   await done;
   expect(carnet.agents.require(SESSION, 'late').status).toBe('review');
   expect(existsSync(statusLinePath(SESSION, io.env))).toBe(true);
-});
-
-test('every hook but the write guard is a no-op for a server-launched agent and opens no database', () => {
-  const env = { RUCHER_HOME: tempDirectory('home-'), RUCHER_AGENT_ID: '1' };
-  const payload = JSON.stringify({
-    session_id: SESSION,
-    cwd: tempDirectory('cwd-'),
-    agent_id: 'a1',
-    tool_name: 'Edit',
-    source: 'startup',
-    prompt: 'hi',
-  });
-  for (const hook of [
-    sessionStart,
-    subagentStart,
-    subagentStop,
-    userPromptSubmit,
-    postToolUse,
-    sessionEnd,
-    stopHook,
-  ]) {
-    const io = makeIo({ env });
-    expect(hook(payload, io)).toBe(0);
-    expect(io.output).toEqual([]);
-    expect(io.errors).toEqual([]);
-  }
-  const io = makeIo({ env });
-  expect(preToolUse(payload.replace('"Edit"', '"Read"'), io)).toBe(0);
-  expect(io.output).toEqual([]);
-  expect(existsSync(databasePath(env))).toBe(false);
 });
 
 type Hook = (stdin: string, io: ReturnType<typeof makeIo>) => number;

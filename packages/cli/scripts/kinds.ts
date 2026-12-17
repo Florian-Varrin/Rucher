@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // Sources, not the packages: this script runs while the workspace packages build.
-import { parseFrontmatter } from '../../carnet/src/frontmatter.ts';
+import { parseFrontmatter } from '../../config/src/frontmatter.ts';
 import {
   type KindFields,
   KindFieldsSchema,
@@ -14,8 +14,8 @@ const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
 export const KINDS_DIRECTORY = `${repositoryRoot}docs/kinds`;
 export const ACTIONS_DIRECTORY = `${repositoryRoot}docs/actions`;
 export const WORKFLOWS_DIRECTORY = `${repositoryRoot}docs/workflows`;
-export const PLUGIN_DIRECTORY = `${repositoryRoot}plugin`;
-export const CARNET_PROMPT_DIRECTORY = `${repositoryRoot}packages/carnet/src/prompt`;
+export const PLUGIN_DIRECTORY = `${repositoryRoot}plugins/claude-code`;
+export const GENERATED_DIRECTORY = `${repositoryRoot}packages/config/src/generated`;
 
 export const KIND_NAMES = ['research', 'plan', 'implement', 'review', 'free'] as const;
 export type KindName = (typeof KIND_NAMES)[number];
@@ -106,7 +106,7 @@ function frontmatter(fields: Record<string, string | boolean>): string {
 }
 
 export const START_ARGUMENTS =
-  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree]';
+  '<kind|workflow> <task> [--from <kind>] [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree] [--deliver <how>]';
 
 const START_MARKER = '<!-- skill:start -->';
 
@@ -147,7 +147,7 @@ ${GENERATED('docs/actions/*.md')}
 
 Arguments: $ARGUMENTS
 
-Only when the human asked. Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on you". Show its summary as is, then follow its \`Next:\` steps right after it; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
+Call \`agent_report\` with the agent named in the arguments, or without a name for the first agent of "Waiting on you". Show its summary as is, then follow its \`Next:\` steps; \`--text\` asks for the text mode they describe. Several matches: ask which one. Nothing waiting: say so in one line.
 `;
 }
 
@@ -236,7 +236,7 @@ export function renderBuiltInWorkflows(docs: WorkflowDoc[]): string {
   return `${GENERATED_TS('docs/workflows/*.md')}\nimport type { BuiltInWorkflow } from '../workflow-registry.ts';\n\nexport const BUILT_IN_WORKFLOWS: readonly BuiltInWorkflow[] = [\n${workflows.join('\n')}\n];\n`;
 }
 
-export function carnetPromptFiles(
+export function generatedFiles(
   docs: KindDoc[],
   actions: ActionDoc[],
   workflows: WorkflowDoc[] = readWorkflows(),
@@ -248,12 +248,8 @@ export function carnetPromptFiles(
   ]);
 }
 
-// Files no longer generated, removed so a stale copy never compiles beside its replacement.
-const RETIRED_PROMPTS = ['kind-contracts.ts'];
-
-export function writeCarnetPrompts(directory = CARNET_PROMPT_DIRECTORY): void {
-  for (const file of RETIRED_PROMPTS) rmSync(`${directory}/${file}`, { force: true });
-  for (const [file, content] of carnetPromptFiles(readKinds(), readActions())) {
+export function writeGeneratedDefinitions(directory = GENERATED_DIRECTORY): void {
+  for (const [file, content] of generatedFiles(readKinds(), readActions())) {
     writeFileSync(`${directory}/${file}`, content);
   }
 }

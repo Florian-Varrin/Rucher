@@ -1,6 +1,8 @@
+import { definitionDirectories, WORKFLOWS_DIRECTORY } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, definitionDirectories, WORKFLOWS_DIRECTORY } from '@rucher/carnet';
+import { createWorkspace } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { configCheck } from '../src/commands/config.ts';
 import { workflowsCheck, workflowsList, workflowsShow } from '../src/commands/workflows.ts';
@@ -9,7 +11,11 @@ import { makeIo, tempDirectory } from './helpers.ts';
 function setup() {
   const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
   const workspace = createWorkspace('shop', { env });
-  const [user, own] = definitionDirectories(WORKFLOWS_DIRECTORY, env, workspace);
+  const [user, own] = definitionDirectories(
+    WORKFLOWS_DIRECTORY,
+    rucherPaths(env).config,
+    workspace,
+  );
   const write = (where: 'user' | 'workspace', name: string, text: string) => {
     const directory = (where === 'user' ? user : own)!.path;
     mkdirSync(directory, { recursive: true });
@@ -20,7 +26,7 @@ function setup() {
 
 const QUICK =
   '---\nname: quick\nextends: feature\nsteps:\n  - kind: plan\n  - kind: implement\n    via: promote\n---\n';
-const OPUS = QUICK.replace('via: promote', 'via: promote\n    run: claude/opus');
+const OPUS = QUICK.replace('via: promote', 'via: promote\n    run: claude-code/opus');
 
 test('workflows list shows the built-ins and the layers, show gives each step its transition', () => {
   const { env, write } = setup();
@@ -46,7 +52,7 @@ test('workflows check and config check report an invalid workflow', () => {
   write('user', 'quick', OPUS);
   const io = makeIo({ env });
   expect(workflowsCheck(io)).toBe(1);
-  expect(io.errors.join('')).toContain("via promote keeps the agent's backend and model");
+  expect(io.errors.join('')).toContain("via promote keeps the agent's harness and model");
   const config = makeIo({ env });
   expect(configCheck(config)).toBe(1);
   expect(config.errors.join('')).toContain('quick.md');

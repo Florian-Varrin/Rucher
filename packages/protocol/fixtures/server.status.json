@@ -1,6 +1,11 @@
 {
   "method": "server.status",
-  "request": { "jsonrpc": "2.0", "id": 2, "method": "server.status", "params": {} },
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "server.status",
+    "params": {}
+  },
   "response": {
     "jsonrpc": "2.0",
     "id": 2,
@@ -11,7 +16,12 @@
       "startedAt": "2026-12-05T09:12:44.000Z",
       "socketPath": "/run/user/1000/rucher/server.sock",
       "clients": 2,
-      "runners": 3
+      "runners": 3,
+      "sessions": ["0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11"],
+      "logPath": "/home/me/.local/state/rucher/server.log",
+      "mcp": {
+        "url": "http://127.0.0.1:41877/mcp"
+      }
     }
   }
 }

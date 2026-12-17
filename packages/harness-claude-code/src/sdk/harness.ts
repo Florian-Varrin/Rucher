@@ -1,0 +1,457 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type CanUseTool,
+  getSessionMessages,
+  type HookCallback,
+  type Options,
+  type PermissionMode,
+  type PermissionResult,
+  query,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import type {
+  Access,
+  Capabilities,
+  Effort,
+  Harness,
+  ModelInfo,
+  Runner,
+  RunnerEvent,
+  RunnerInput,
+  StartOpts,
+} from '@rucher/protocol';
+import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+
+// Claude Code's native subagents: a server-launched agent's work is the server's to split.
+export const SUBAGENT_TOOLS = ['Agent', 'Task'];
+
+export interface ClaudeCodeHooks {
+  // A deny reason, or undefined to let the call through to Claude Code's own rules.
+  preToolUse(call: {
+    session: string;
+    tool: string;
+    input: unknown;
+    cwd: string;
+    roots: string[];
+    access: Access;
+  }): string | undefined;
+  // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
+  sessionStart(session: string, source: string): string | undefined;
+}
+
+export interface ClaudeCodeHarnessOptions {
+  // The user's own claude binary.
+  path: string;
+  env: NodeJS.ProcessEnv;
+  hooks: ClaudeCodeHooks;
+}
+
+export interface HistoryMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'max'];
+
+const CAPABILITIES: Capabilities = {
+  fork: true,
+  resume: true,
+  steer: true,
+  permission: 'hook',
+  multiRoot: true,
+  writeFence: true,
+  subagents: false,
+  images: true,
+  cost: true,
+  compact: true,
+  reasoning: true,
+  effort: () => EFFORTS,
+};
+
+const PERMISSION_MODES: Record<Access, PermissionMode> = {
+  'read-only': 'default',
+  worktree: 'acceptEdits',
+  main: 'default',
+};
+
+function settingsPlugins(path: string): string[] {
+  try {
+    const settings = JSON.parse(readFileSync(path, 'utf8')) as {
+      enabledPlugins?: Record<string, unknown>;
+    };
+    return Object.keys(settings.enabledPlugins ?? {});
+  } catch {
+    return [];
+  }
+}
+
+// Only the launcher injects the rucher plugin; this turns off an old marketplace install of it,
+// in the user's settings or a project's, of the cwd or of a repo.
+export function rucherPluginsOff(
+  env: NodeJS.ProcessEnv,
+  directories: readonly string[],
+): Record<string, false> {
+  const user = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude');
+  const files = [
+    join(user, 'settings.json'),
+    ...directories.flatMap((directory) => [
+      join(directory, '.claude', 'settings.json'),
+      join(directory, '.claude', 'settings.local.json'),
+    ]),
+  ];
+  return Object.fromEntries(
+    files
+      .flatMap(settingsPlugins)
+      .filter((key) => key.startsWith('rucher@'))
+      .map((key) => [key, false]),
+  );
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block): block is { type: 'text'; text: string } => block?.type === 'text')
+    .map((block) => block.text)
+    .join('');
+}
+
+function deny(reason: string) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse' as const,
+      permissionDecision: 'deny' as const,
+      permissionDecisionReason: reason,
+    },
+  };
+}
+
+export function sessionOptions(
+  harness: ClaudeCodeHarnessOptions,
+  opts: StartOpts,
+  runner: { canUseTool: CanUseTool; session: string },
+): Options {
+  const preToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    if (SUBAGENT_TOOLS.includes(input.tool_name)) {
+      return deny('Subagents are not available here: the Rucher server runs the agents');
+    }
+    const reason = harness.hooks.preToolUse({
+      session: runner.session,
+      tool: input.tool_name,
+      input: input.tool_input,
+      cwd: input.cwd,
+      roots: opts.roots,
+      access: opts.access,
+    });
+    return reason === undefined ? {} : deny(reason);
+  };
+  const sessionStart: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'SessionStart') return {};
+    const context = harness.hooks.sessionStart(runner.session, input.source);
+    return context
+      ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }
+      : {};
+  };
+  return {
+    pathToClaudeCodeExecutable: harness.path,
+    cwd: opts.cwd,
+    additionalDirectories: opts.dirs,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.effort ? { effort: opts.effort } : {}),
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: opts.systemAppend },
+    settingSources: ['user', 'project', 'local'],
+    settings: { enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]) },
+    // Omitted, the SDK may pick auto, which skips the asks clients answer.
+    permissionMode: PERMISSION_MODES[opts.access],
+    canUseTool: runner.canUseTool,
+    disallowedTools: SUBAGENT_TOOLS,
+    hooks: {
+      PreToolUse: [{ hooks: [preToolUse] }],
+      SessionStart: [{ hooks: [sessionStart] }],
+    },
+    mcpServers: {
+      rucher: {
+        type: 'http',
+        url: opts.mcp.url,
+        headers: { Authorization: `Bearer ${opts.mcp.token}` },
+      },
+    },
+    includePartialMessages: true,
+    env: {
+      ...withoutSessionEnv(harness.env),
+      ...opts.env,
+      // Repos are added directories: without it Claude Code skips their CLAUDE.md.
+      CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+    },
+  };
+}
+
+// SDK messages to runner events. Deltas and messages carry the API message id from message_start,
+// so a client joins the streamed text to the message it becomes.
+export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
+  const tools = new Map<string, string>();
+  let streaming: string | undefined;
+  return (message) => {
+    switch (message.type) {
+      case 'stream_event': {
+        if (message.parent_tool_use_id) return [];
+        const event = message.event;
+        if (event.type === 'message_start') streaming = event.message.id;
+        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
+        }
+        return [];
+      }
+      case 'assistant': {
+        if (message.parent_tool_use_id) return [];
+        const messageId = message.message.id ?? message.uuid;
+        const events: RunnerEvent[] = [];
+        for (const block of message.message.content) {
+          if (block.type === 'thinking' && block.thinking) {
+            events.push({ type: 'reasoning', messageId, text: block.thinking });
+          }
+          if (block.type !== 'tool_use') continue;
+          tools.set(block.id, block.name);
+          events.push({
+            type: 'tool',
+            id: block.id,
+            name: block.name,
+            input: block.input,
+            status: 'started',
+          });
+        }
+        const text = textOf(message.message.content);
+        if (text) events.push({ type: 'message', messageId, role: 'assistant', text });
+        return events;
+      }
+      case 'user': {
+        if (message.parent_tool_use_id) return [];
+        const content = message.message.content;
+        if (!Array.isArray(content)) return [];
+        const events: RunnerEvent[] = [];
+        for (const block of content) {
+          if (block.type !== 'tool_result') continue;
+          events.push({
+            type: 'tool',
+            id: block.tool_use_id,
+            name: tools.get(block.tool_use_id) ?? '',
+            input: null,
+            status: block.is_error ? 'failed' : 'done',
+            output: block.content,
+          });
+          tools.delete(block.tool_use_id);
+        }
+        return events;
+      }
+      case 'system':
+        return message.subtype === 'compact_boundary'
+          ? [{ type: 'compacted', trigger: message.compact_metadata.trigger }]
+          : [];
+      case 'result':
+        streaming = undefined;
+        return [
+          {
+            type: 'usage',
+            inputTokens: message.usage.input_tokens,
+            outputTokens: message.usage.output_tokens,
+            cacheReadTokens: message.usage.cache_read_input_tokens,
+            costUsd: message.total_cost_usd,
+          },
+          {
+            type: 'turn-end',
+            reason: message.subtype === 'success' && !message.is_error ? 'done' : 'failed',
+          },
+        ];
+      default:
+        return [];
+    }
+  };
+}
+
+type Start = { kind: 'start' } | { kind: 'resume'; id: string } | { kind: 'fork'; parent: string };
+
+function conversationOptions(start: Start, opts: StartOpts): Partial<Options> {
+  if (start.kind === 'resume') return { resume: start.id };
+  if (start.kind === 'fork') {
+    return {
+      resume: start.parent,
+      forkSession: true,
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+    };
+  }
+  return opts.sessionId ? { sessionId: opts.sessionId } : {};
+}
+
+export class ClaudeCodeRunner implements Runner {
+  readonly id: string;
+  readonly harnessRef: Promise<string>;
+  private readonly input = new AsyncQueue<SDKUserMessage>();
+  private readonly output = new AsyncQueue<RunnerEvent>();
+  private readonly pending = new Map<string, (result: PermissionResult) => void>();
+  private readonly translate = createTranslator();
+  private readonly query: Query;
+  private resolveRef: ((id: string) => void) | undefined;
+  // The SDK reports an interrupted turn as an error result.
+  private interrupted = false;
+
+  constructor(harness: ClaudeCodeHarnessOptions, opts: StartOpts, start: Start) {
+    // A fork without a chosen id learns it from the harness.
+    const known = start.kind === 'resume' ? start.id : opts.sessionId;
+    this.id = known ?? randomUUID();
+    this.harnessRef = known
+      ? Promise.resolve(known)
+      : new Promise((resolve) => {
+          this.resolveRef = resolve;
+        });
+    const options = sessionOptions(harness, opts, {
+      session: this.id,
+      canUseTool: (tool, input, { signal, decisionReason }) =>
+        this.ask(tool, input, signal, decisionReason),
+    });
+    this.query = query({
+      prompt: this.input,
+      options: { ...options, ...conversationOptions(start, opts) },
+    });
+    void this.pump();
+  }
+
+  private ask(
+    tool: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+    reason: string | undefined,
+  ): Promise<PermissionResult> {
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      this.pending.set(id, resolve);
+      signal.addEventListener('abort', () => {
+        if (!this.pending.delete(id)) return;
+        resolve({ behavior: 'deny', message: 'Interrupted' });
+        this.output.push({ type: 'permission-cancelled', id });
+      });
+      this.output.push({ type: 'activity', activity: 'waiting' });
+      this.output.push({ type: 'permission', id, tool, input, ...(reason ? { reason } : {}) });
+    });
+  }
+
+  resolvePermission(id: string, allow: boolean, reason?: string): boolean {
+    const resolve = this.pending.get(id);
+    if (!resolve) return false;
+    this.pending.delete(id);
+    this.output.push({ type: 'activity', activity: 'working' });
+    resolve(
+      allow
+        ? { behavior: 'allow' }
+        : { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' },
+    );
+    return true;
+  }
+
+  private async pump(): Promise<void> {
+    try {
+      for await (const message of this.query) {
+        if (this.resolveRef && 'session_id' in message && message.session_id) {
+          this.resolveRef(message.session_id);
+          this.resolveRef = undefined;
+        }
+        for (const event of this.translate(message)) {
+          if (event.type === 'turn-end' && this.interrupted) {
+            this.interrupted = false;
+            this.output.push({ type: 'turn-end', reason: 'interrupted' });
+          } else this.output.push(event);
+        }
+      }
+    } catch (error) {
+      this.output.push({ type: 'error', message: (error as Error).message });
+      this.output.push({ type: 'turn-end', reason: 'failed' });
+    } finally {
+      this.output.close();
+    }
+  }
+
+  send(input: RunnerInput): Promise<void> {
+    const content = input.images?.length
+      ? [
+          ...input.images.map((image) => ({
+            type: 'image' as const,
+            source: {
+              type: 'base64' as const,
+              media_type: image.mediaType as 'image/png',
+              data: image.data,
+            },
+          })),
+          { type: 'text' as const, text: input.text },
+        ]
+      : input.text;
+    this.output.push({ type: 'activity', activity: 'working' });
+    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    return Promise.resolve();
+  }
+
+  async interrupt(): Promise<void> {
+    this.interrupted = true;
+    for (const [id, resolve] of this.pending) {
+      this.pending.delete(id);
+      resolve({ behavior: 'deny', message: 'Interrupted', interrupt: true });
+      this.output.push({ type: 'permission-cancelled', id });
+    }
+    await this.query.interrupt();
+  }
+
+  async setEffort(effort: Effort): Promise<void> {
+    await this.query.applyFlagSettings({ effortLevel: effort });
+  }
+
+  async compact(focus?: string): Promise<void> {
+    await this.send({ text: focus ? `/compact ${focus}` : '/compact' });
+  }
+
+  close(): Promise<void> {
+    this.input.close();
+    this.query.close();
+    return Promise.resolve();
+  }
+
+  events(): AsyncIterable<RunnerEvent> {
+    return this.output;
+  }
+}
+
+export function claudeCodeHarness(options: ClaudeCodeHarnessOptions): Harness {
+  return {
+    id: 'claude-code',
+    capabilities: CAPABILITIES,
+    models: (): Promise<ModelInfo[]> =>
+      Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
+    start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),
+    resume: (id, opts) => new ClaudeCodeRunner(options, opts, { kind: 'resume', id }),
+    fork: (parent, opts) => new ClaudeCodeRunner(options, opts, { kind: 'fork', parent }),
+  };
+}
+
+export async function claudeHistory(
+  session: string,
+  cwd: string,
+  limit: number,
+): Promise<HistoryMessage[]> {
+  const messages = await getSessionMessages(session, { dir: cwd });
+  return messages
+    .filter((message) => message.parent_tool_use_id === null)
+    .map((message) => {
+      const body = message.message as { content?: unknown } | undefined;
+      return {
+        id: message.uuid,
+        role: message.type === 'assistant' ? ('assistant' as const) : ('user' as const),
+        text: message.type === 'system' ? '' : textOf(body?.content),
+      };
+    })
+    .filter((message) => message.text !== '')
+    .slice(-limit);
+}

@@ -1,6 +1,6 @@
 # Getting started
 
-Install the `rucher` CLI and its Claude Code plugin, create a workspace, and start a session.
+Install the `rucher` CLI, create a workspace, and start a session.
 
 ## Requirements
 
@@ -11,21 +11,15 @@ Install the `rucher` CLI and its Claude Code plugin, create a workspace, and sta
 
 ```bash
 npm install -g @rucher/cli
-claude plugin marketplace add Florian-Varrin/Rucher   # the repo is its own marketplace
-claude plugin install rucher@rucher
 ```
 
-The plugin calls `rucher` by name and bundles nothing, so keep the two on the same version. To update both:
+The CLI carries its Claude Code plugin and MCP server: every session `rucher` starts gets them, at the CLI's version, with nothing to install in Claude Code. To update, install the new version and restart your Claude Code sessions:
 
 ```bash
 npm install -g @rucher/cli@<version>
-claude plugin marketplace update rucher
-claude plugin update rucher@rucher
 ```
 
-then restart your Claude Code sessions. A plugin left behind the CLI is flagged in the status pane (see [troubleshooting](troubleshooting.md#the-plugin-is-behind-the-cli)).
-
-Uninstall: `claude plugin uninstall rucher`, then `claude plugin marketplace remove rucher` and `npm uninstall -g @rucher/cli`.
+A plugin installed from the old `rucher` marketplace can stay: the run directory's settings turn it off. Uninstall it when you like (`claude plugin uninstall rucher@rucher`, then `claude plugin marketplace remove rucher`). Uninstall Rucher: `npm uninstall -g @rucher/cli`.
 
 ## First workspace and session
 
@@ -58,20 +52,10 @@ Commands and flags complete as you type; `--session`, `resume` and `sessions mer
 
 ## The beta channel
 
-The marketplace also lists `rucher-beta`: the plugin from the `staging` branch, whose version is the current beta. Keep it in step with `@rucher/cli@beta`, and never enable both entries, or Claude Code runs every hook and the MCP server twice.
+Betas are published under the `beta` tag; the plugin comes with them:
 
 ```bash
-npm install -g @rucher/cli@beta
-claude plugin disable rucher@rucher
-claude plugin install rucher-beta@rucher            # restart Claude
+npm install -g @rucher/cli@beta     # back to stable: npm install -g @rucher/cli@latest
 ```
 
-Next beta: `npm install -g @rucher/cli@beta`, `claude plugin marketplace update rucher`, `claude plugin update rucher-beta@rucher`, then restart. Back to stable:
-
-```bash
-npm install -g @rucher/cli@latest
-claude plugin uninstall rucher-beta@rucher
-claude plugin enable rucher@rucher                 # restart Claude
-```
-
-Under the beta entry the MCP tools are named after it (`mcp__plugin_rucher-beta_carnet__<tool>`, not verified): a headless allowlist needs `--allowedTools mcp__plugin_rucher-beta_carnet`.
+Restart your Claude Code sessions after each switch.

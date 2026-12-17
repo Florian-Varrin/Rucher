@@ -1,6 +1,6 @@
+import { rucherPaths } from '@rucher/system';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { rucherPaths } from '@rucher/carnet';
 import type { Io } from './io.ts';
 
 export const HOOK_DEBUG_FILE = 'hook-debug.jsonl';

@@ -1,11 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { RucherError } from '@rucher/protocol';
+import { editorCommand, openInEditor, processAlive } from '@rucher/system';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   addWorkspaceRepo,
-  CLAUDE_BACKEND_NOTES,
+  CLAUDE_CODE_HARNESS_NOTES,
   CLAUDE_NATIVE_FILES,
-  CarnetError,
   createWorkspace,
   definitionInstructions,
   dropWorkspace,
@@ -23,18 +23,15 @@ import {
   renderRunDirectory,
   type Session,
   type TreeMove,
-  serializeWorkspaceFile,
   type Workspace,
   WORKSPACE_FILE,
-  type WorkspaceFile,
   workspaceContext,
   workspaceSessionCounts,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError } from '../session.ts';
 import { currentWorkspace } from '../workspace-option.ts';
-import { processIsAlive } from './sessions.ts';
 
 export interface WorkspaceOptions {
   workspace?: string | undefined;
@@ -44,7 +41,7 @@ function carnetErrors(io: Io, run: () => number): number {
   try {
     return run();
   } catch (error) {
-    if (error instanceof CarnetError) {
+    if (error instanceof RucherError) {
       io.stderr(`error: ${error.message}\n`);
       return 1;
     }
@@ -77,8 +74,8 @@ function instructionLines(workspace: Workspace, colors: ReturnType<typeof paint>
   const lines = [
     `  workspace: ${existsSync(join(workspace.definition, file)) ? file : dim('none')}`,
   ];
-  if (existsSync(join(workspace.definition, CLAUDE_BACKEND_NOTES))) {
-    lines.push(`  Claude Code only: ${CLAUDE_BACKEND_NOTES}`);
+  if (existsSync(join(workspace.definition, CLAUDE_CODE_HARNESS_NOTES))) {
+    lines.push(`  Claude Code only: ${CLAUDE_CODE_HARNESS_NOTES}`);
   }
   for (const repo of context.repos) {
     const own = repo.own.map((file) => `${file.file} ${dim(`(${LOADING_LABELS[file.loading]})`)}`);
@@ -160,19 +157,8 @@ export interface WorkspaceEditOptions extends WorkspaceOptions {
   confirm?: ((question: string) => Promise<boolean>) | undefined;
 }
 
-export function editorCommand(env: NodeJS.ProcessEnv): string {
-  return env.VISUAL || env.EDITOR || 'vi';
-}
-
 function openEditorFor(io: Io): (file: string) => number {
-  return (file) => {
-    const result = spawnSync(`${editorCommand(io.env)} "$RUCHER_EDIT_FILE"`, {
-      shell: true,
-      stdio: 'inherit',
-      env: { ...io.env, RUCHER_EDIT_FILE: file },
-    });
-    return result.status ?? 1;
-  };
+  return (file) => openInEditor(file, io.env);
 }
 
 function invalidWorkspaceFile(name: string, io: Io): string | null {
@@ -188,7 +174,7 @@ function editedFile(workspace: Workspace, options: WorkspaceEditOptions, io: Io)
   if (options.json) return join(workspace.definition, WORKSPACE_FILE);
   if (options.repo !== undefined) {
     if (!workspace.repos.some((repo) => repo.name === options.repo)) {
-      throw new CarnetError(
+      throw new RucherError(
         'REPO_NOT_FOUND',
         `${options.repo} is not a repo of ${workspace.name}: see "rucher ws show --ws ${workspace.name}"`,
       );
@@ -211,7 +197,7 @@ export async function workspaceEdit(io: Io, options: WorkspaceEditOptions = {}):
     workspace = currentWorkspace(io, options.workspace);
     file = editedFile(workspace, options, io);
   } catch (error) {
-    if (error instanceof CarnetError) {
+    if (error instanceof RucherError) {
       io.stderr(`error: ${error.message}\n`);
       return 1;
     }
@@ -233,13 +219,7 @@ export async function workspaceEdit(io: Io, options: WorkspaceEditOptions = {}):
       return 1;
     }
   }
-  if (options.json) moveBackendsKey(file);
   return workspaceSync(io, { workspace: workspace.name });
-}
-
-function moveBackendsKey(file: string): void {
-  const content = JSON.parse(readFileSync(file, 'utf8')) as WorkspaceFile;
-  if ('backends' in content) writeFileSync(file, serializeWorkspaceFile(content));
 }
 
 type IsAlive = (processId: number) => boolean;
@@ -301,7 +281,7 @@ function liveSessions(carnet: ReturnType<typeof openWorkspaceCarnet>, isAlive: I
     .list({ includeTemp: true })
     .filter(
       (session) =>
-        session.status === 'running' && session.hostPid !== null && isAlive(session.hostPid),
+        session.status === 'running' && session.harnessPid !== null && isAlive(session.harnessPid),
     );
 }
 
@@ -331,7 +311,7 @@ export function workspaceDrop(name: string, io: Io, options: WorkspaceDropOption
     now: options.now,
   });
   try {
-    refuseLive(carnet, 'drop', options.isAlive ?? processIsAlive);
+    refuseLive(carnet, 'drop', options.isAlive ?? processAlive);
     const { archived, deletedNotes } = carnet.workspaces.archive({ purge: options.purge });
     const workspace = dropWorkspace(name, { purge: options.purge, env: io.env });
     const lines = [
@@ -373,7 +353,7 @@ export function workspaceRename(
   try {
     const result = carnet.workspaces.rename(from, to, {
       dryRun: options.dryRun,
-      isAlive: options.isAlive ?? processIsAlive,
+      isAlive: options.isAlive ?? processAlive,
       now: options.now,
     });
     if (options.dryRun) {
@@ -479,7 +459,7 @@ export async function workspaceMerge(
 ): Promise<number> {
   const carnet = openWorkspaceCarnet(null, { env: io.env });
   try {
-    const isAlive = options.isAlive ?? processIsAlive;
+    const isAlive = options.isAlive ?? processAlive;
     const plan = planWorkspaceMerge(carnet.db, from, into, { env: io.env, isAlive });
     const running = plan.running.length
       ? [
@@ -531,7 +511,7 @@ export function workspaceErrors(io: Io, run: () => number): number {
       io.stderr(`error: ${error.message}${error.hint ? `\n  ${error.hint}` : ''}\n`);
       return 1;
     }
-    if (error instanceof CarnetError) {
+    if (error instanceof RucherError) {
       io.stderr(`error: ${error.message}\n`);
       return 1;
     }

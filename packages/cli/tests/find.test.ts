@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, openCarnet } from '@rucher/carnet';
+import { createWorkspace, openCarnet } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { findOnce } from '../src/commands/find.ts';
 import { sessionStart, stopHook } from '../src/commands/hook.ts';

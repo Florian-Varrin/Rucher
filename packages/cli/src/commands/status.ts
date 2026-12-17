@@ -12,13 +12,13 @@ import {
   type NotesMode,
   SIMILAR_PREFIX,
   renderSections,
+  sessionTitle,
   formatClock,
   type Session,
   type SessionView,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
-import { pluginLagNotice } from '../plugin.ts';
 import { refreshStatusLine } from '../status-line.ts';
 import { fitToRows, wrapLegend } from './fit.ts';
 import { resolveSession } from '../session.ts';
@@ -74,21 +74,17 @@ export function colorizeStatus(text: string, io: Io): string {
   return [paint(io).dim(time), ...rest.map((line) => colorizeLine(line, io))].join('\n');
 }
 
-type Named = Pick<Session, 'id' | 'name'>;
-
-function sessionName(session: Named): string {
-  return session.name ?? session.id.slice(0, 8);
-}
+type Named = Pick<Session, 'id' | 'name' | 'interface'>;
 
 function sessionLabel(carnet: Carnet, session: Session, columns: number): string {
-  const name = sessionName(session);
+  const name = sessionTitle(session);
   // The name identifies the pane: only the workspace gives way to a narrow terminal.
   const room = columns - Array.from(name).length - 3;
   return room > 1 ? `${name} · ${truncate(workspaceLabel(carnet.workspace), room)}` : name;
 }
 
 function sessionHeader(session: Named, io: Io): string {
-  return paint(io).cyan(truncate(sessionName(session), io.columns));
+  return paint(io).cyan(truncate(sessionTitle(session), io.columns));
 }
 
 function sessionLines(view: SessionView, io: Io, notes: NotesMode = 'full'): string[] {
@@ -208,9 +204,8 @@ function singleView(
   const title = `${colors.dim(time)}${separator}${colors.cyan(label)}`;
   const body = state ? interactiveLines(carnet, view, io, state) : sessionLines(view, io);
   const footer = footerLine(view, io, state);
-  const lag = pluginLagNotice(session.pluginVersion);
   return layout(io, rows, {
-    head: [title, ...(lag ? [colors.yellow(truncate(lag, io.columns))] : []), ''],
+    head: [title, ''],
     body,
     footer: footer ? [footer] : [],
     cutOrder: state?.notesOpen ? NOTES_OPEN_CUT_ORDER : CUT_ORDER,

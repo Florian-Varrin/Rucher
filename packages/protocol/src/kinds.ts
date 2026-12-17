@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import { type Gesture, GestureSchema } from './autonomy.ts';
 import { RunPairSchema } from './run.ts';
+import { RucherError } from './rucher-error.ts';
 
 export const DEFINITION_LAYERS = ['built-in', 'user', 'workspace'] as const;
 export const DefinitionLayerSchema = z.enum(DEFINITION_LAYERS);
@@ -43,6 +44,56 @@ export const GESTURE_DELIVERABLE: Readonly<Record<SupervisorGesture, Deliverable
   apply: 'worktree',
   triage: 'findings',
 };
+
+export const DELIVER_LEVELS = ['worktree', 'apply', 'commit', 'pr'] as const;
+export type DeliverLevel = (typeof DELIVER_LEVELS)[number];
+export const DELIVER_TARGETS = ['main', 'task', 'own'] as const;
+export type DeliverTarget = (typeof DELIVER_TARGETS)[number];
+
+/** How far an agent's worktree goes, and where it lands. */
+export interface Deliver {
+  level: DeliverLevel;
+  target: DeliverTarget;
+  // On target own: the branch its worktree was cut from, the base of its PR.
+  base?: string | undefined;
+}
+
+export const ResolvedDeliverSchema = z.strictObject({
+  level: z.enum(DELIVER_LEVELS),
+  target: z.enum(DELIVER_TARGETS),
+  base: z.string().optional(),
+});
+
+/** A level alone, or `{ level, target }`, as written. */
+export const DeliverInputSchema = z.union([
+  z.enum(DELIVER_LEVELS),
+  z.strictObject({ level: z.enum(DELIVER_LEVELS), target: z.enum(DELIVER_TARGETS).optional() }),
+]);
+
+/** The written form normalized; the target defaults to main. */
+export const DeliverSchema = DeliverInputSchema.transform((value): Deliver =>
+  typeof value === 'string'
+    ? { level: value, target: 'main' }
+    : { level: value.level, target: value.target ?? 'main' },
+);
+export type DeliverInput = z.input<typeof DeliverInputSchema>;
+
+export const DEFAULT_DELIVER: Deliver = { level: 'apply', target: 'main' };
+
+/** Why a level and a target do not go together; undefined when they do. */
+export function deliverProblem(deliver: Deliver): string | undefined {
+  if (deliver.level === 'pr' && deliver.target === 'main') {
+    return 'level pr needs target task or own: nothing pushes the main branch';
+  }
+  if (deliver.level === 'apply' && deliver.target === 'own') {
+    return 'level apply has no meaning on target own: its branch is never applied';
+  }
+  return undefined;
+}
+
+export function deliverText(deliver: Deliver): string {
+  return `${deliver.level} on ${deliver.target}`;
+}
 
 export const THEN_PRIMITIVES = [
   'inject',
@@ -118,6 +169,7 @@ export const KindFieldsSchema = z
     produces: ProducesSchema.optional(),
     supervisor: z.array(SupervisorGestureSchema).refine(unique, noRepeat).optional(),
     then: z.array(ThenSchema).min(1).refine(unique, noRepeat).optional(),
+    deliver: DeliverSchema.optional(),
   })
   .strict();
 export type KindFields = z.infer<typeof KindFieldsSchema>;
@@ -134,6 +186,8 @@ export const KindDefinitionSchema = z.object({
   produces: ProducesSchema,
   supervisor: z.array(SupervisorGestureSchema).optional(),
   then: z.array(ThenSchema).optional(),
+  // Resolved at launch for an agent working in a worktree; absent otherwise.
+  deliver: ResolvedDeliverSchema.optional(),
   contract: z.string(),
 });
 export type KindDefinition = z.infer<typeof KindDefinitionSchema>;
@@ -167,3 +221,23 @@ export const WorkflowDefinitionSchema = z.object({
   notes: z.string(),
 });
 export type WorkflowDefinition = z.infer<typeof WorkflowDefinitionSchema>;
+
+/** An agent's kind as snapshotted when it started or was last promoted. */
+export function kindDefOf(agent: { name: string; kindDef: unknown }): KindDefinition {
+  const parsed = KindDefinitionSchema.safeParse(agent.kindDef);
+  if (parsed.success) return parsed.data;
+  throw new RucherError('INVALID_KIND', `${agent.name} has no readable kind definition`);
+}
+
+/** The kinds known at a moment, as a resolved registry gives them. */
+export interface KindCatalog {
+  resolved: ReadonlyMap<string, { name: string; value: KindFields }>;
+}
+
+/** The then of a workflow step: its own, else the next step's arrival. */
+export function stepTransition(steps: readonly WorkflowStep[], index: number): string | undefined {
+  const step = steps[index];
+  const next = steps[index + 1];
+  if (step?.then) return step.then;
+  return next ? `${next.via ?? 'spawn'} ${next.kind}` : undefined;
+}

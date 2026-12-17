@@ -7,7 +7,7 @@ import {
   loadWorkspace,
   openWorkspaceCarnet,
   type Workspace,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { gitCleanup } from '../src/commands/git-clean.ts';
 import { sessionsClean, sessionsMerge, sessionsRename } from '../src/commands/sessions.ts';
@@ -103,6 +103,42 @@ test('closed without committed or dirty is kept unless --force', () => {
   expect(forced).toContain('removed rucher/main/feat-cd34');
   expect(existsSync(dirty)).toBe(false);
   expect(branches(api)).toEqual(['main']);
+});
+
+test('a branch committed by its own agent stays until a PR holds it', () => {
+  const { env, api, workspace, carnet } = setup();
+  const own = worktree(api, workspace, 'fix-ab12');
+  const shipped = worktree(api, workspace, 'feat-cd34');
+  carnet.agents.create(SESSION, {
+    name: 'fix',
+    task: 't',
+    kind: 'implement',
+    worktree: own,
+    deliver: { level: 'commit', target: 'own' },
+  });
+  carnet.agents.create(SESSION, {
+    name: 'feat',
+    task: 't',
+    kind: 'implement',
+    worktree: shipped,
+    deliver: { level: 'pr', target: 'own' },
+  });
+  committed(carnet, 'fix');
+  committed(carnet, 'feat');
+  carnet.agents.step(SESSION, { name: 'feat', step: 'pushed' });
+  carnet.agents.step(SESSION, { name: 'feat', step: 'pr', link: 'https://example.test/pr/1' });
+  const output = clean(carnet, env);
+  expect(output).toContain(
+    `kept rucher/main/fix-ab12 and its worktree ${own}: fix committed on its own branch, no PR (push it and open its PR first)`,
+  );
+  expect(output).toContain('removed rucher/main/feat-cd34');
+  expect(clean(carnet, env, { force: true })).toContain('kept rucher/main/fix-ab12');
+  git(api, 'worktree', 'remove', '--force', own);
+  git(api, 'branch', '-m', 'rucher/main/fix-ab12', 'rucher/elsewhere/fix-ef56');
+  expect(clean(carnet, env, { force: true })).toContain(
+    'kept rucher/elsewhere/fix-ef56: fix committed on its own branch, no PR',
+  );
+  expect(branches(api)).toEqual(['main', 'rucher/elsewhere/fix-ef56']);
 });
 
 test('a branch or worktree with no agent row goes, even when its folder or worktree is gone', () => {

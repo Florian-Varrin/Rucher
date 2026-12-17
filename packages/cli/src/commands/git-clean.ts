@@ -1,7 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
-import { type AgentWorktree, branchPrefix, type Carnet, worktreesDirectory } from '@rucher/carnet';
+import { basename, join } from 'node:path';
+import { type AgentWorktree, branchPrefix, type Carnet } from '@rucher/core';
+import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Io } from '../io.ts';
 
 export interface GitCleanOptions {
@@ -14,28 +13,6 @@ interface Worktree {
   branch?: string | undefined;
   locked: boolean;
   prunable: boolean;
-}
-
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8',
-    stdio: 'pipe',
-    timeout: 30_000,
-  });
-}
-
-function gitError(error: unknown): string {
-  const stderr = (error as { stderr?: string | Buffer }).stderr?.toString().trim();
-  return stderr || (error as Error).message;
-}
-
-function realPath(path: string): string {
-  return existsSync(path) ? realpathSync(path) : resolve(path);
-}
-
-function strictlyInside(path: string, folder: string): boolean {
-  const rest = relative(folder, path);
-  return rest !== '' && !rest.startsWith('..') && !isAbsolute(rest);
 }
 
 function listWorktrees(repo: string): Worktree[] {
@@ -88,6 +65,20 @@ function keepReasons(agents: readonly AgentWorktree[], worktree: Worktree | unde
   return reasons;
 }
 
+// Its own branch holds the only copy of its commit until a PR has it, so even --force keeps it.
+function unshipped(agents: readonly AgentWorktree[]): string | undefined {
+  const names = agents.filter((agent) => agent.own && agent.committed && !agent.pr);
+  return names.length
+    ? `${names.map((agent) => agent.name).join(', ')} committed on its own branch, no PR (push it and open its PR first)`
+    : undefined;
+}
+
+// A branch is <prefix><session>/<agent>-<suffix>: its agent, when no worktree path leads to it.
+function ownersByName(agents: readonly AgentWorktree[], leaf: string): AgentWorktree[] {
+  const name = leaf.replace(/-[a-z0-9]+$/, '');
+  return agents.filter((agent) => agent.own && agent.name === name);
+}
+
 function removeWorktree(repo: string, worktree: Worktree, force: boolean): void {
   const forced = !force ? [] : worktree.locked ? ['--force', '--force'] : ['--force'];
   git(repo, ['worktree', 'remove', ...forced, worktree.path]);
@@ -112,10 +103,16 @@ export function gitCleanup(carnet: Carnet, io: Io, options: GitCleanOptions = {}
       const worktree = worktrees.find((tree) => tree.branch === branch);
       const path = worktree ? realPath(worktree.path) : join(root, branch.slice(prefix.length));
       if (!strictlyInside(path, root)) continue;
-      const owners = agentsOf(agents, path, basename(branch));
+      const found = agentsOf(agents, path, basename(branch));
+      const owners = found.length ? found : ownersByName(agents, basename(branch));
       if (owners.some((agent) => agent.open)) continue;
       const what = worktree ? `${branch} and its worktree ${worktree.path}` : branch;
       try {
+        const own = unshipped(owners);
+        if (own) {
+          io.stdout(`kept ${what}: ${own}\n`);
+          continue;
+        }
         const reasons = keepReasons(owners, worktree);
         if (reasons.length && !options.force) {
           io.stdout(`kept ${what}: ${reasons.join(', ')} (--force removes it)\n`);
@@ -129,7 +126,7 @@ export function gitCleanup(carnet: Carnet, io: Io, options: GitCleanOptions = {}
         git(repo.path, ['branch', '-D', branch]);
         io.stdout(`removed ${what}\n`);
       } catch (error) {
-        io.stdout(`could not remove ${what}: ${gitError(error)}\n`);
+        io.stdout(`could not remove ${what}: ${(error as Error).message}\n`);
       }
     }
   }

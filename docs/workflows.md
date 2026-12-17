@@ -27,9 +27,9 @@ name: feature-mix
 extends: feature # optional: steps not set here come from it, replaced whole
 steps:
   - kind: research
-    run: claude/opus
+    run: claude-code/opus
   - kind: plan
-    via: promote # the same agent goes on: it keeps its context, backend and model
+    via: promote # the same agent goes on: it keeps its context, harness and model
   - kind: implement
     via: spawn # a new agent, briefed with the deliverable before it
   - kind: review
@@ -42,14 +42,14 @@ steps:
 - `kind`: a registered kind.
 - `via`: `promote` (the same agent, `agent_promote`) or `spawn` (a new agent, `agent_start` with `workflow_run`). Every step but the first has one.
 - `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
-- `run`: the step's backend and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's (`RUN_FIXED`), and the Claude Code host runs `claude` only (`BACKEND_UNAVAILABLE`).
+- `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
 - `loop`: `{ back, rounds }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3).
 
 Workflows load in the same layers as kinds: the built-in ones, yours in `~/.config/rucher/workflows/*.md`, then the workspace's in `workflows/*.md` of its definition. An invalid one is ignored and reported; it never stops a kind from starting. The checks (`rucher workflows check`, also part of `rucher config check`):
 
 - every step's kind exists and is valid; a workflow never has a kind's name;
 - the first step has no `via` and no `loop`, every other one has a `via`;
-- `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its backend and model;
+- `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its harness and model;
 - a step's `then` is one of its kind's, and leads to the next step when there is one;
 - `loop` goes on a `via: spawn` step whose kind hands in findings, with `back: resume source` among its kind's `then`;
 - `extends` never loops.

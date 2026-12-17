@@ -1,11 +1,10 @@
 {
   "name": "@rucher/carnet",
   "version": "0.5.0",
-  "description": "Shared state for Rucher: sessions, agents, status and journal in SQLite",
+  "description": "Rucher's data: sessions, agents, status and journal in SQLite",
   "keywords": [
     "agents",
     "claude-code",
-    "mcp",
     "multi-agent",
     "sqlite"
   ],
@@ -32,16 +31,11 @@
       "development": "./src/index.ts",
       "default": "./dist/index.mjs"
     },
-    "./mcp": {
-      "development": "./src/mcp/index.ts",
-      "default": "./dist/mcp.mjs"
-    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "exports": {
       ".": "./dist/index.mjs",
-      "./mcp": "./dist/mcp.mjs",
       "./package.json": "./package.json"
     },
     "access": "public"
@@ -54,13 +48,10 @@
     "prepublishOnly": "vp run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "catalog:",
     "@rucher/protocol": "workspace:*",
-    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"

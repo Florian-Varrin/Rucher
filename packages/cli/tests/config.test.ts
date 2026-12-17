@@ -1,6 +1,8 @@
+import { globalConfigPath } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { createWorkspace, globalConfigPath } from '@rucher/carnet';
+import { createWorkspace } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { configCheck, configPath, configShow } from '../src/commands/config.ts';
 import { makeIo, tempDirectory } from './helpers.ts';
@@ -12,8 +14,8 @@ function setup() {
   const writeWorkspace = (extra: Record<string, unknown>) =>
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...extra }));
   const writeGlobal = (config: unknown) => {
-    mkdirSync(dirname(globalConfigPath(env)), { recursive: true });
-    writeFileSync(globalConfigPath(env), JSON.stringify(config));
+    mkdirSync(dirname(globalConfigPath(rucherPaths(env).config)), { recursive: true });
+    writeFileSync(globalConfigPath(rucherPaths(env).config), JSON.stringify(config));
   };
   return { env, writeWorkspace, writeGlobal };
 }
@@ -26,7 +28,7 @@ test('config path prints the global file in the config folder', () => {
 
 test('config show --sources tells which level and source set each key and each run pair', () => {
   const { env, writeWorkspace, writeGlobal } = setup();
-  writeGlobal({ run: { review: 'claude/opus' } });
+  writeGlobal({ run: { review: 'claude-code/opus' } });
   writeWorkspace({ autonomy: 'assist' });
   const io = makeIo({ env });
   expect(configShow(io, { workspace: 'shop', sources: true })).toBe(0);
@@ -36,17 +38,17 @@ test('config show --sources tells which level and source set each key and each r
   expect(output).toContain('waves.launch = confirm  workspace · profile assist');
   expect(output).toContain('decide.decisions.permission.mode = shadow  workspace · profile assist');
   expect(output).toContain('context.coldAbove = 80000  default');
-  expect(output).toMatch(/review\s+claude\/opus\s+run\.kinds\.review · global · key/);
-  expect(output).toMatch(/research\s+claude \(its default model\)\s+run\.default · default/);
-  expect(output).toMatch(/plan\s+claude \(its default model\)\s+run\.default · default/);
+  expect(output).toMatch(/review\s+claude-code\/opus\s+run\.kinds\.review · global · key/);
+  expect(output).toMatch(/research\s+claude-code \(its default model\)\s+run\.default · default/);
+  expect(output).toMatch(/plan\s+claude-code \(its default model\)\s+run\.default · default/);
   const json = makeIo({ env });
   expect(configShow(json, { workspace: 'shop', kind: 'review', json: true })).toBe(0);
   expect(JSON.parse(json.output.join('')).run).toEqual({
-    review: { backend: 'claude', model: 'opus', key: 'run.kinds.review' },
+    review: { harness: 'claude-code', model: 'opus', key: 'run.kinds.review' },
   });
 });
 
-test('config show flags a pair the claude-code host cannot run', () => {
+test('config show flags a pair the claude-code interface cannot run', () => {
   const { env, writeWorkspace } = setup();
   writeWorkspace({ run: { review: 'cursor/grok-4.7' } });
   const io = makeIo({ env });
@@ -75,7 +77,7 @@ test('config check reports invalid files, unsafe autonomy and unknown kinds', ()
   const ok = makeIo({ env });
   expect(configCheck(ok)).toBe(0);
   expect(ok.output.join('')).toContain('config ok');
-  writeGlobal({ run: { reveiw: 'claude/opus' } });
+  writeGlobal({ run: { reveiw: 'claude-code/opus' } });
   writeWorkspace({ autonomy: { gestures: { commit: 'auto' } } });
   const io = makeIo({ env });
   expect(configCheck(io)).toBe(1);
@@ -83,10 +85,30 @@ test('config check reports invalid files, unsafe autonomy and unknown kinds', ()
   expect(errors).toContain('warning: ');
   expect(errors).toContain('run.reveiw names no known kind');
   expect(errors).toContain(
-    'error: workspace shop: autonomy.gestures.commit: auto needs apply.target: branch',
+    'error: workspace shop: autonomy.gestures.commit: auto needs deliver target task or own',
   );
   writeWorkspace({ waves: { launch: 'soon' } });
   const invalid = makeIo({ env });
   expect(configCheck(invalid, { workspace: 'shop' })).toBe(1);
   expect(invalid.errors.join('')).toContain('waves.launch');
+});
+
+test('config check refuses apply.target and a pr on main, and names deliver per kind', () => {
+  const { env, writeWorkspace, writeGlobal } = setup();
+  writeGlobal({ apply: { target: 'branch' } });
+  const replaced = makeIo({ env });
+  expect(configCheck(replaced)).toBe(1);
+  expect(replaced.errors.join('')).toContain(
+    'apply.target was replaced by deliver: { level, target }',
+  );
+  writeGlobal({ deliver: { kinds: { implment: 'worktree' } } });
+  writeWorkspace({ deliver: 'pr' });
+  const io = makeIo({ env });
+  expect(configCheck(io)).toBe(1);
+  const errors = io.errors.join('');
+  expect(errors).toContain('deliver.kinds.implment names no known kind');
+  expect(errors).toContain('workspace shop: deliver: level pr needs target task or own');
+  const shown = makeIo({ env });
+  configShow(shown, { workspace: 'shop' });
+  expect(shown.output.join('')).toContain('deliver = pr on main');
 });

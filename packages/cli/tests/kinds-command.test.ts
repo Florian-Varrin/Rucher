@@ -1,6 +1,8 @@
+import { kindDirectories } from '@rucher/config';
+import { rucherPaths } from '@rucher/system';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, kindDirectories } from '@rucher/carnet';
+import { createWorkspace } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { configCheck } from '../src/commands/config.ts';
 import { kindsCheck, kindsList, kindsShow } from '../src/commands/kinds.ts';
@@ -9,7 +11,7 @@ import { makeIo, tempDirectory } from './helpers.ts';
 function setup() {
   const env = { RUCHER_HOME: tempDirectory('home-'), CLAUDE_CONFIG_DIR: tempDirectory('claude-') };
   const workspace = createWorkspace('shop', { env });
-  const [user, own] = kindDirectories(env, workspace);
+  const [user, own] = kindDirectories(rucherPaths(env).config, workspace);
   const write = (where: 'user' | 'workspace', name: string, text: string) => {
     const directory = (where === 'user' ? user : own)!.path;
     mkdirSync(directory, { recursive: true });

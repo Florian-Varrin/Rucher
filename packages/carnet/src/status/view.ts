@@ -1,8 +1,9 @@
+import { kindDefOf } from '@rucher/protocol';
 import { type Agent, listAgents } from '../agents.ts';
-import { actionWord, gestureWord } from '../end-steps.ts';
+import { actionWord, deliverOf, gestureWord } from '../end-steps.ts';
+import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { kindDefOf } from '../kind-registry.ts';
 import { type NoteActivity, sessionNoteActivity } from '../notes.ts';
 import { listQuestions } from '../questions.ts';
 import {
@@ -56,6 +57,7 @@ export interface SessionView {
   name: string | null;
   kind: SessionKind;
   status: SessionStatus;
+  interface: string;
   turn: Turn | null;
   main: TableItem | null;
   agents: AgentView[];
@@ -88,6 +90,9 @@ const ACTION_RANK: Record<string, number> = {
   validate: 2,
   triage: 3,
   apply: 4,
+  commit: 4,
+  pr: 4,
+  keep: 4,
   inject: 5,
 };
 const REST_RANK = Object.keys(ACTION_RANK).length;
@@ -112,7 +117,8 @@ function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
 }
 
 function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
-  const action = actionWord(agent);
+  const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
+  const action = actionWord(agent, committed);
   return {
     id: agent.id,
     name: agent.name,
@@ -196,19 +202,22 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
     .sort(compareWaiting)
     .map(({ view }) => view);
   const agents = entries.map(({ view }) => view);
+  const waitingIds = new Set(waiting.map((view) => view.id));
   return {
     view: {
       id: session.id,
       name: session.name,
       kind: session.kind,
       status: session.status,
+      interface: session.interface,
       turn: getTurn(ctx, session.id),
       main,
       agents,
       waiting,
       // Whatever its status, even one registered as running before its launch.
       blocked: agents.filter((view) => view.blocked),
-      running: agents.filter((view) => view.status === 'running' && !view.blocked),
+      // Running also takes any open agent no other section shows, so none drops off the board.
+      running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
       notes,
     },
     shown: all.length > 0 || main !== null || notes.length > 0,

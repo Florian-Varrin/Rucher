@@ -1,3 +1,4 @@
+import { RucherError } from '@rucher/protocol';
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
-import { CarnetError, migrate, migrations, openDatabase, schemaVersion } from '../src/index.ts';
+import { migrate, migrations, openDatabase, schemaVersion } from '../src/index.ts';
 
 const OPEN = fileURLToPath(new URL('../src/db/open.ts', import.meta.url));
 
@@ -80,9 +81,9 @@ test('a database newer than the code is refused with both versions named', () =>
   } catch (error) {
     caught = error;
   }
-  expect(caught).toBeInstanceOf(CarnetError);
-  expect((caught as CarnetError).code).toBe('SCHEMA_TOO_NEW');
-  expect((caught as CarnetError).message).toContain(
+  expect(caught).toBeInstanceOf(RucherError);
+  expect((caught as RucherError).code).toBe('SCHEMA_TOO_NEW');
+  expect((caught as RucherError).message).toContain(
     `schema v${migrations.length + 1}, newer than this rucher (v${migrations.length})`,
   );
 });

@@ -11,6 +11,8 @@ rucher status --kind plan         # only the agents of one kind
 
 ## What it shows
 
+A session that runs in another interface than Claude Code shows it after its name, like `cache [rucher]` for a session of the [Rucher server](server.md).
+
 ```
 16:41 - shop-auth · shop
 
@@ -43,7 +45,7 @@ Notes
 - **Main** is always there: what the main agent is doing (see below).
 - **Waiting on you** is your queue: applied agents on test first, since their work sits uncommitted in the repo; then questions, then by next action (validate, triage, apply, inject, the rest), then the reviews whose open findings were all put off for later, the agent waiting longest first inside each (since its last status change). The main agent can pin an order with `queue_reorder`, shown as `1.📌`: a pin comes before everything and lasts until that agent's status changes. An agent named on the Main line is left out until the line moves on.
 - **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), whatever their status, with `→ <agent>`; each goes back to its own section once that agent closes.
-- **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one promoted from a research or a plan agent says so.
+- **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one that ended its turn without `agent_done` shows `turn ended without agent_done, waiting`; one promoted from a research or a plan agent says so. Running also takes any open agent no other section shows, such as one named on the Main line, so no open agent ever drops off the pane.
 - **Notes** lists the notes the session added (`+`), cited (`★`) and dropped (`−`), most recent first; it folds to one summary line beyond five lines, and is absent when the session touched no note (see [memory.md](memory.md)).
 - **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: notes first, then running, then waiting, each cut to `… N more`.
 
@@ -61,8 +63,6 @@ The Main line comes from two sources:
 - **The tools give the text.** `table_set` and `agent_step` say what the main agent works on (`webhook applying`); once applied, the agent leaves the Main line and waits first under test.
 
 Without a text, the line reads `⚙️ main working`, `⏸ waiting on you` or `⚠ turn failed`; with neither a text nor a turn, `idle`, dimmed, so the sections below never move.
-
-The hooks also record the plugin's version when a session starts. When the plugin is older than the CLI, the session's context and a yellow line under the clock say to update it, and a plugin whose hooks can't end a turn never starts one, so ⚙️ never sticks (see [troubleshooting](troubleshooting.md#the-plugin-is-behind-the-cli)).
 
 ## Keys in `--watch`
 
@@ -87,9 +87,9 @@ The plugin pins one line under Claude Code's prompt, beside your own status line
 rucher: ⚙️ working · next: ❓ [pl] cache validate · 2 questions · ❓1 👀2 · ⏳3 · ⛓1
 ```
 
-It holds the Main state, the first agent waiting on you with its next action (the one `/rucher:next` takes without a name), counts by status, then the running (`⏳`) and blocked (`⛓`) agents; a plugin behind the CLI replaces it with the update warning. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
+It holds the Main state, the first agent waiting on you with its next action (the one `/rucher:next` takes without a name), counts by status, then the running (`⏳`) and blocked (`⛓`) agents. Carnet rewrites the line in a small file per session (`~/.local/state/rucher/status/<session id>.txt`) on every change, so showing it never opens the database.
 
-- **The plugin's mod** (`plugin/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
+- **The plugin's mod** (`plugins/claude-code/hooks/statusline.js`) shows it with nothing to set up: it reads the session's file every 2 seconds and at each turn.
 - **In your own status line script**, add the line with `rucher statusline`, which reads Claude Code's status line JSON on stdin and prints the line for its `session_id`, prefixed with `rucher · `, or nothing:
 
   ```bash

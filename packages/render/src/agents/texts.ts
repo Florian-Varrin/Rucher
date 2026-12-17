@@ -1,0 +1,423 @@
+import { DEFAULT_DELIVER, deliverText, kindDefOf } from '@rucher/protocol';
+import { sourceLabel, type ResolvedRun } from '@rucher/config';
+import {
+  type Agent,
+  type AgentStatus,
+  type AgentView,
+  deliverOf,
+  type Discussion,
+  type Finding,
+  isOpen,
+  type Question,
+  type RecommendedThen,
+  recommendedRoute,
+  type WorkflowRun,
+} from '@rucher/carnet';
+import { EMOJI } from '../status/symbols.ts';
+import { formatFinding, underDiscussionText } from './items.ts';
+import { formatTokens } from '../usage.ts';
+import { renderReportHeader } from '../status/render.ts';
+import { type RunStep, runLabel } from './run-step.ts';
+
+const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
+
+// Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
+export function forkStartContext(
+  agent: Pick<Agent, 'name' | 'kind' | 'kindDef'>,
+): string | undefined {
+  const contract = kindDefOf(agent).contract;
+  if (!contract) return undefined;
+  return `You are agent \`${agent.name}\`, ${article(agent.kind)} agent. Your contract:\n\n${contract}\n\n\`agent_brief\` with your name gives it again, with what the main attached.`;
+}
+
+/** The Agent call that launches a started agent, in the mode it started in. */
+export function launchText(agent: Agent): string {
+  const prompt = `prompt starting "You are agent \`${agent.name}\`."`;
+  const report = `the report path <scratchpad>/${agent.name}.md`;
+  if (agent.context === 'cold') {
+    const model = agent.model ? `, model ${agent.model}` : '';
+    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
+  }
+  const given = [
+    agent.baseCommit && `the base commit ${agent.baseCommit}`,
+    agent.worktree && `the worktree ${agent.worktree}`,
+    agent.sandbox && `the sandbox ${agent.sandbox}`,
+  ].filter(Boolean);
+  return `Launch: Agent, subagent_type fork, description ${agent.name}, ${prompt}, then the task, "Your contract and brief: \`agent_brief\` with your name.", ${[...given, report].join(', ')}`;
+}
+
+export interface CreateTextInput {
+  agent: Agent;
+  cold: boolean;
+  run: Pick<ResolvedRun, 'model' | 'source'>;
+  step?: RunStep | undefined;
+  reportPath?: string | undefined;
+  workspace?: string | undefined;
+  // A fork inherits the main's context, so its size is the reason to suggest cold.
+  mainContext?: { tokens: number; coldAbove?: number | undefined } | undefined;
+}
+
+function mainContextLine(context: CreateTextInput['mainContext']): string {
+  if (!context) return '';
+  const { tokens, coldAbove } = context;
+  const above = coldAbove !== undefined && tokens > coldAbove;
+  return `\nMain context: ${formatTokens(tokens)}${above ? `, above context.coldAbove (${formatTokens(coldAbove)}): suggest --cold to the human` : ''}`;
+}
+
+function deliverLine(agent: Agent): string {
+  const deliver = deliverOf(agent);
+  const usual =
+    !deliver ||
+    (deliver.level === DEFAULT_DELIVER.level && deliver.target === DEFAULT_DELIVER.target);
+  return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
+}
+
+export function createText(input: CreateTextInput): string {
+  const { agent, cold, run, step } = input;
+  const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
+  const workflowLine = step ? `\n${runLabel(step)}` : '';
+  const briefLine =
+    agent.mission || agent.attachments?.length
+      ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
+      : '';
+  const extra = `${workflowLine}${deliverLine(agent)}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${cold ? '' : mainContextLine(input.mainContext)}`;
+  if (!input.workspace || !input.reportPath) {
+    return `${EMOJI.running} ${agent.name} started outside any workspace\nNo report destination: the report stays where the fork writes it${extra}`;
+  }
+  return `${EMOJI.running} ${agent.name} started in workspace ${input.workspace}\nReport destination: ${input.reportPath}${extra}`;
+}
+
+// Given instead of a contract when the pairing is only a guess between sibling launches.
+export const AGENT_BRIEF_HINT =
+  'Your contract: call `agent_brief` with the agent name your prompt gives you.';
+
+function formatQuestion(question: Question, discussed: boolean): string {
+  const lines = [
+    `${question.n}/${question.total} ${question.text}${discussed ? ' · 💬 discussing' : ''}`,
+  ];
+  if (question.context) lines.push(`  context: ${question.context}`);
+  lines.push(`  recommended: ${question.recommendation}`);
+  if (question.alternatives.length) {
+    lines.push(`  alternatives: ${question.alternatives.join(' | ')}`);
+  }
+  return lines.join('\n');
+}
+
+export function openQuestionsText(
+  name: string,
+  open: readonly Question[],
+  discussed: readonly number[],
+): string {
+  if (!open.length) return `${name}: no open questions`;
+  const total = open[0]?.total ?? open.length;
+  const lines = [
+    `${name}: ${open.length} of ${total} open`,
+    ...open.map((question) => formatQuestion(question, discussed.includes(question.n))),
+  ];
+  if (discussed.length) lines.push(`next: discuss ${discussed.join(', ')}`);
+  return lines.join('\n');
+}
+
+export interface AnswerTextInput {
+  agent: Agent;
+  answered: number;
+  later: number;
+  open: number;
+  total: number;
+  discussing: readonly Discussion[];
+  status: 'apply' | 'review' | null;
+}
+
+export function answerText(result: AnswerTextInput): string {
+  const { agent, answered, later, open, total, status, discussing } = result;
+  const put = later ? ` · ${later} later` : '';
+  const lines = discussing.map(underDiscussionText);
+  if (answered || later || !discussing.length) {
+    lines.unshift(
+      open || !status
+        ? `answered ${answered}${put} · ${open} of ${total} open`
+        : `all ${total} answered · ${EMOJI[status]} ${agent.name} ${status}`,
+    );
+  }
+  return lines.join('\n');
+}
+
+export function injectText(
+  result: { agent: Agent; text: string; lineCount: number },
+  echo?: boolean,
+): string {
+  const confirmation = `${result.agent.name} injected (${result.lineCount} lines)`;
+  return echo === false ? confirmation : `${confirmation}\n${result.text}`;
+}
+
+export interface StepTextInput {
+  agent: Agent;
+  step: string;
+  status: AgentStatus;
+  sandboxRemoved: boolean;
+  commit?: string | undefined;
+  link?: string | undefined;
+  untriaged: readonly string[];
+}
+
+export function sandboxRemovedSuffix(removed: boolean): string {
+  return removed ? ', sandbox removed' : '';
+}
+
+export function stepText(result: StepTextInput): string {
+  const { agent, step } = result;
+  const removed = sandboxRemovedSuffix(result.sandboxRemoved);
+  switch (step) {
+    case 'applying': {
+      const warning = result.untriaged.length
+        ? `\nwarning: review ${result.untriaged.join(', ')} not triaged yet`
+        : '';
+      return `⚙️ ${agent.name} applying${warning}`;
+    }
+    case 'committed':
+      return result.status === 'closed'
+        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}`
+        : `✅ ${agent.name} committed ${result.commit} · ${EMOJI[result.status]} next: push and open its PR`;
+    case 'pr':
+      return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
+    case 'dropped':
+      return `${agent.name} dropped, closed${removed}`;
+    default: {
+      const { status } = result;
+      if (status === 'closed') return `logged ${step} · ${agent.name} closed`;
+      return `logged ${step} · ${EMOJI[status]} ${agent.name} ${status}`;
+    }
+  }
+}
+
+function block(title: string, lines: string[]): string[] {
+  return lines.length > 0 ? [`${title}:`, ...lines] : [];
+}
+
+const SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
+
+/** The facts of a report preview: excerpts of the sections each contract requires, and state. */
+export interface ReportSummary {
+  agent: AgentView;
+  reportPath: string;
+  step?: RunStep | undefined;
+  report?: { forMain: string[]; gaps: string[] } | undefined;
+  // Steps empty: the agent answered a question in Understanding, kept whole.
+  plan?: { understanding: string[]; steps: string[]; first?: string | undefined } | undefined;
+  questions?: { open: number; total: number } | undefined;
+  findings?:
+    | {
+        verdict: string[];
+        pending: Record<(typeof SEVERITIES)[number], number>;
+        toRoute: number;
+        deferred: number;
+        notVerified: string[];
+      }
+    | undefined;
+  worktree?:
+    | { done: string[]; deviations: string[]; risks: string[]; commitMessage: string[] }
+    | undefined;
+  recommendedThen?: RecommendedThen | undefined;
+  // The report's opening, when it holds none of the contract sections.
+  excerpt?: string[] | undefined;
+  next?: string | undefined;
+}
+
+// A preview before the kind's action, so the main agent never reads a whole report into its context.
+export function renderReportSummary(summary: ReportSummary): string {
+  const lines = [renderReportHeader(summary.agent)];
+  if (summary.step) lines.push(runLabel(summary.step));
+  if (summary.report) {
+    lines.push(
+      ...block('For the main', summary.report.forMain),
+      ...block('Gaps', summary.report.gaps),
+    );
+  }
+  const { plan, findings, worktree } = summary;
+  if (plan) {
+    lines.push(
+      ...block('Understanding', plan.understanding),
+      ...(plan.steps.length > 0
+        ? block(`Plan, ${plan.steps.length} steps`, plan.steps)
+        : [`Plan: ${plan.first ?? 'none'}`]),
+    );
+  }
+  if (summary.questions) lines.push(`Questions: ${summary.questions.open} open`);
+  if (findings) {
+    const bySeverity = SEVERITIES.filter((severity) => findings.pending[severity] > 0).map(
+      (severity) => `${findings.pending[severity]} ${severity.replace('_', ' ')}`,
+    );
+    const routing = `${findings.toRoute > 0 ? ` · ${findings.toRoute} to route` : ''}${findings.deferred > 0 ? ` · ${findings.deferred} deferred` : ''}`;
+    lines.push(
+      ...block('Verdict', findings.verdict),
+      `Findings: ${bySeverity.length > 0 ? bySeverity.join(', ') + routing : 'none pending'}`,
+      ...block('Not verified', findings.notVerified),
+    );
+  }
+  if (worktree) {
+    lines.push(
+      ...block('Done', worktree.done),
+      ...block('Deviations', worktree.deviations),
+      ...block('Risks', worktree.risks),
+      ...block('Commit message', worktree.commitMessage),
+    );
+  }
+  if (summary.recommendedThen) {
+    lines.push(
+      `Recommended next: ${summary.recommendedThen.then} (${summary.recommendedThen.reason})`,
+    );
+  }
+  if (summary.excerpt) lines.push(...block('Report', summary.excerpt));
+  lines.push(`report: ${summary.reportPath}`);
+  if (summary.next) lines.push('', 'Next:', summary.next);
+  return lines.join('\n');
+}
+
+export interface PromoteTextInput {
+  agent: Agent & { sandboxRemoved?: boolean | undefined };
+  from: string;
+  cold: boolean;
+  run?: { run: WorkflowRun; left: boolean } | undefined;
+  kept?: string | undefined;
+}
+
+export function promoteResultText(result: PromoteTextInput): string {
+  const { agent, run } = result;
+  const lines = [`${EMOJI.running} ${agent.name} promoted to ${agent.kind}`];
+  if (run) {
+    lines.push(
+      run.left
+        ? `workflow ${run.run.name} (run ${run.run.id}) left: ${agent.kind} is off its path`
+        : `workflow ${run.run.name} (run ${run.run.id}): step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
+    );
+  }
+  if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
+  if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  const deliver = deliverLine(agent).trim();
+  if (deliver) lines.push(deliver);
+  if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
+  if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
+  if (agent.sandboxRemoved) lines.push('sandbox removed');
+  lines.push(
+    result.cold
+      ? `cold: launch the rucher ${kindDefOf(agent).root ?? agent.kind} agent; it reads its mission and the kept report with agent_brief`
+      : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
+  );
+  return lines.join('\n');
+}
+
+export interface FindingsTextInput {
+  agent: Agent;
+  all: readonly Finding[];
+  open: readonly Finding[];
+  // Numbers of the findings under discussion.
+  discussed: readonly number[];
+  // The routes a finding can take now, in its then's order.
+  routes: readonly string[];
+  // A workflow keeps its own route; the reviewer's other one only shows.
+  inRun: boolean;
+}
+
+export function findingsText(input: FindingsTextInput, openOnly: boolean): string {
+  const { agent, all, open, discussed, routes, inRun } = input;
+  const { name } = agent;
+  if (!(openOnly ? open : all).length) {
+    return `${name}: ${all.length ? 'no pending findings' : 'no findings'}`;
+  }
+  // Deferred in this round: asked again only once the round ends, unless under discussion.
+  const putOff = open.filter(
+    (finding) => finding.deferredThisRound && !discussed.includes(finding.n),
+  );
+  const toDecide = open.filter(
+    (finding) => finding.decision !== 'fix' && !putOff.includes(finding),
+  );
+  const toRoute = open.filter((finding) => finding.decision === 'fix');
+  const deferred = toDecide.filter((finding) => finding.decision === 'deferred').length;
+  const target = agent.target ? ` · target ${agent.target}` : '';
+  const later = [
+    deferred > 0 ? `${deferred} deferred` : '',
+    putOff.length > 0 ? `${putOff.length} deferred this round` : '',
+  ].filter(Boolean);
+  const laterText = later.length ? ` (${later.join(', ')})` : '';
+  const header = `${name}: ${toDecide.length} to decide${laterText}, ${toRoute.length} to route of ${all.length}${target}`;
+  const line = (finding: Finding) => {
+    const route = recommendedRoute(routes, inRun ? undefined : finding.route) ?? 'none';
+    const signal =
+      inRun && finding.route && finding.route !== route ? ` (reviewer: ${finding.route})` : '';
+    const discussing = discussed.includes(finding.n) ? ' · 💬 discussing' : '';
+    const after = isOpen(finding)
+      ? `${finding.decision === 'deferred' ? ' · deferred' : ''}${discussing} · route: ${route}${signal}`
+      : ` → ${decisionLabel(finding)}`;
+    return `${formatFinding(finding)}${after}`;
+  };
+  const group = (title: string, items: readonly Finding[]) =>
+    items.length ? [`${title}:`, ...items.map(line)] : [];
+  const lines = [
+    header,
+    ...group('To decide', toDecide),
+    ...group('To route', toRoute),
+    ...(openOnly
+      ? []
+      : group(
+          'Decided',
+          all.filter((finding) => !isOpen(finding)),
+        )),
+  ];
+  if (discussed.length) lines.push(`next: discuss ${discussed.join(', ')}`);
+  else if (toDecide.length + toRoute.length > 0) {
+    lines.push(`next: ${toDecide.length > 0 ? 'decide' : 'route'}`);
+  }
+  return lines.join('\n');
+}
+
+function decisionLabel(finding: Finding): string {
+  const spawn =
+    finding.decision === 'spawned' && finding.spawnName
+      ? ` ${[finding.spawnKind, 'agent', finding.spawnName].filter(Boolean).join(' ')}`
+      : '';
+  const reason = finding.reason ? ` (${finding.reason})` : '';
+  return `${finding.decision}${spawn}${reason}`;
+}
+
+export interface DecideTextInput {
+  agent: Agent;
+  decided: number;
+  discussing: readonly Discussion[];
+  findings: readonly Finding[];
+  toDecide: number;
+  toRoute: number;
+  deferred: number;
+  sent: readonly Finding[];
+  outcome: string;
+  round?: { used: number; rounds: number } | undefined;
+  note?: string | undefined;
+}
+
+// after: what the run does next, once the triage closed the reviewer.
+export function decideResultText(result: DecideTextInput, after?: string): string {
+  const { agent, findings, toDecide, toRoute, sent } = result;
+  const name = agent.name;
+  const discussing = result.discussing.map(underDiscussionText);
+  if (result.outcome === 'pending') {
+    const decided = `decided ${result.decided} · ${toDecide} to decide, ${toRoute} to route of ${findings.length}`;
+    return [...(result.decided ? [decided] : []), ...discussing].join('\n') || decided;
+  }
+  const lines: string[] = [];
+  if (result.outcome === 'looping' && result.round) {
+    lines.push(
+      `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
+    );
+  } else if (result.outcome === 'deferred') {
+    lines.push(`${name}: ${result.deferred} deferred, stays open`);
+  } else if (result.outcome === 'corrected') {
+    lines.push(`${name}: corrected, already closed`);
+  } else {
+    lines.push(`${name} triaged: ${result.note}, closed`);
+  }
+  if (sent.length && agent.target) {
+    lines.push(`send to ${agent.target}:`, ...sent.map(formatFinding));
+  }
+  if (after) lines.push(after);
+  lines.push(...discussing);
+  return lines.join('\n');
+}

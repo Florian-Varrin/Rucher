@@ -2,7 +2,7 @@
 
 The protocol between the Rucher server and its clients (GUI, CLI, mobile, external tasks): JSON-RPC 2.0, one message per line (NDJSON), over a Unix socket (a named pipe on Windows) locally and a WebSocket remotely.
 
-- **Root entry** (browser-safe): envelopes, framing, error codes, the method and event registry with their zod schemas, the transport-agnostic client, the chat input parser, and the backend types.
+- **Root entry** (browser-safe): envelopes, framing, error codes, the method and event registry with their zod schemas, the transport-agnostic client, the chat input parser, and the harness types.
 - **`@rucher/protocol/node`**: the Unix socket transport and `connectOrSpawn`, which starts the server when none answers.
 - **`@rucher/protocol/fixtures/*`**: example exchanges, valid against the schemas, for clients built before a server runs.
 
@@ -19,7 +19,7 @@ const status = await client.request('server.status', {});
 
 ## Registry
 
-Every method and event name is reserved in `METHODS` and `EVENTS`. An entry is either `final` (its zod schema is fixed) or `draft` (the name is reserved; `filledBy` names the work that writes its schema). The backend types (`Backend`, `Capabilities`, `StartOpts`, `Runner`, `RunnerEvent`) are unstable until the server's first adapter ships.
+Every method and event name is reserved in `METHODS` and `EVENTS`. An entry is either `final` (its zod schema is fixed) or `draft` (the name is reserved; `filledBy` names the work that writes its schema). The harness types (`Harness`, `HarnessId`, `HARNESS_IDS`, `Capabilities`, `StartOpts`, `Runner`, `RunnerEvent`) are unstable until the server's first adapter ships.
 
 Commands carry an `actor` (`human`, `decider` or `supervisor`) set by the server from the connection, never by the client.
 

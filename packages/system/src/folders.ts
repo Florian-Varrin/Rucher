@@ -1,0 +1,25 @@
+import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+
+export function strictlyInside(path: string, folder: string): boolean {
+  const rest = relative(folder, path);
+  return rest !== '' && !rest.startsWith('..') && !isAbsolute(rest);
+}
+
+export function realPath(path: string): string {
+  return existsSync(path) ? realpathSync(path) : resolve(path);
+}
+
+export function expandHome(path: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (path !== '~' && !path.startsWith('~/')) return path;
+  return join(env.HOME || homedir(), path.slice(1));
+}
+
+// Refuses anything outside root, so a bad path can never reach a repo or the human's files.
+export function removeInside(root: string, path: string): boolean {
+  const resolved = resolve(path);
+  if (!strictlyInside(resolved, root) || !existsSync(resolved)) return false;
+  rmSync(resolved, { recursive: true, force: true });
+  return true;
+}

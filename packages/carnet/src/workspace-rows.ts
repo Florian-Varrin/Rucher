@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import type { AttachedTo } from './sessions.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { transaction } from './db/transaction.ts';
 
@@ -72,14 +72,6 @@ const RUN_PATH_COLUMNS = [
   ['reference_docs', 'path'],
 ] as const;
 
-export function realPathOf(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
-  }
-}
-
 // realFrom is realpath(from) taken before the directory moves. After the move, from is gone,
 // and a row stored as that real path would miss the logical prefix.
 export function rewriteRunDirectory(
@@ -118,17 +110,29 @@ export function workspaceRowCounts(db: DatabaseSync, name: string): WorkspaceRow
 export interface RunningSessionRow {
   id: string;
   name: string | null;
-  hostPid: number;
+  harnessPid: number | null;
+  attachedTo: AttachedTo | null;
 }
 
 export function runningWorkspaceSessions(db: DatabaseSync, name: string): RunningSessionRow[] {
   const rows = db
     .prepare(
-      `SELECT id, name, host_pid FROM sessions
-       WHERE workspace = ? AND status = 'running' AND host_pid IS NOT NULL`,
+      `SELECT id, name, harness_pid, attached_to FROM sessions
+       WHERE workspace = ? AND status = 'running'
+         AND (harness_pid IS NOT NULL OR attached_to IS NOT NULL)`,
     )
-    .all(name) as { id: string; name: string | null; host_pid: number }[];
-  return rows.map((row) => ({ id: row.id, name: row.name, hostPid: Number(row.host_pid) }));
+    .all(name) as {
+    id: string;
+    name: string | null;
+    harness_pid: number | null;
+    attached_to: string | null;
+  }[];
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    harnessPid: row.harness_pid === null ? null : Number(row.harness_pid),
+    attachedTo: row.attached_to === null ? null : (JSON.parse(row.attached_to) as AttachedTo),
+  }));
 }
 
 export function renameWorkspaceRows(

@@ -1,4 +1,5 @@
-import { type Carnet, CarnetError, type Session, withWorkspace } from '@rucher/carnet';
+import { RucherError } from '@rucher/protocol';
+import { type Carnet, type Session, withWorkspace } from '@rucher/core';
 
 export class CliError extends Error {
   constructor(
@@ -10,13 +11,13 @@ export class CliError extends Error {
   }
 }
 
-export { withWorkspace } from '@rucher/carnet';
+export { withWorkspace } from '@rucher/core';
 
 export function findSession(carnet: Carnet, reference: string): Session {
   try {
     return carnet.sessions.find(reference);
   } catch (error) {
-    if (!(error instanceof CarnetError) || error.code !== 'SESSION_NOT_FOUND') throw error;
+    if (!(error instanceof RucherError) || error.code !== 'SESSION_NOT_FOUND') throw error;
     const known = carnet.sessions
       .list()
       .map((session) => session.name)

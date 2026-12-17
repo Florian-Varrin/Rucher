@@ -81,6 +81,12 @@ export function lastSeq(ctx: Ctx): number {
   return Number(row.seq ?? 0);
 }
 
+// The first seq still kept: a reader behind it has missed purged changes.
+export function oldestSeq(ctx: Ctx): number | null {
+  const row = ctx.db.prepare('SELECT MIN(seq) AS seq FROM changes').get() as { seq: number | null };
+  return row.seq === null ? null : Number(row.seq);
+}
+
 // Retention is by age only, across every workspace.
 export function purgeChanges(ctx: Ctx, olderThanDays = CHANGES_KEEP_DAYS): number {
   const cutoff = new Date(ctx.now().getTime() - olderThanDays * DAY_MILLISECONDS).toISOString();

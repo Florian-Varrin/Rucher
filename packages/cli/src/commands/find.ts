@@ -10,7 +10,7 @@ import {
   shortId,
   SNIPPET_CLOSE,
   SNIPPET_OPEN,
-} from '@rucher/carnet';
+} from '@rucher/core';
 import { paint, type Paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { CliError } from '../session.ts';

@@ -1,5 +1,5 @@
+import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
-import { CarnetError } from '../errors.ts';
 import { CHANGES_TABLE, changeTriggers, DISCUSSION_CHANGE_SOURCE } from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
@@ -725,6 +725,76 @@ CREATE INDEX discussions_agent ON discussions(agent_id);
 ALTER TABLE review_findings ADD COLUMN deferred_this_round INTEGER NOT NULL DEFAULT 0;
 `,
   changeTriggers([DISCUSSION_CHANGE_SOURCE]),
+  // Harness replaces backend (claude becomes claude-code) and interface replaces host; mode follows
+  // the interface, checked by a rebuild of sessions. attached_to holds the process driving the
+  // session, as JSON, or NULL when detached.
+  `
+ALTER TABLE agents RENAME COLUMN backend TO harness;
+ALTER TABLE agents RENAME COLUMN backend_ref TO harness_ref;
+ALTER TABLE agents RENAME COLUMN host_agent_id TO harness_agent_id;
+DROP INDEX agents_host_agent_id;
+CREATE INDEX agents_harness_agent_id ON agents(session, harness_agent_id);
+UPDATE agents SET harness = 'claude-code' WHERE harness = 'claude';
+ALTER TABLE sessions RENAME COLUMN backend TO harness;
+ALTER TABLE sessions RENAME COLUMN backend_ref TO harness_ref;
+ALTER TABLE sessions RENAME COLUMN host TO interface;
+ALTER TABLE sessions RENAME COLUMN host_pid TO harness_pid;
+DROP INDEX sessions_host_pid;
+ALTER TABLE sessions DROP COLUMN plugin_version;
+UPDATE sessions SET harness = 'claude-code' WHERE harness = 'claude';
+UPDATE sessions SET profile_def = replace(replace(profile_def, '"backend":"claude"', '"harness":"claude-code"'), '"backend":', '"harness":')
+WHERE profile_def IS NOT NULL;
+UPDATE workflow_runs SET snapshot = replace(replace(snapshot, '"backend":"claude"', '"harness":"claude-code"'), '"backend":', '"harness":');
+ALTER TABLE discussions RENAME COLUMN backend_ref TO harness_ref;
+CREATE TABLE sessions_new (
+  id TEXT PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  name TEXT,
+  purpose TEXT,
+  kind TEXT NOT NULL DEFAULT 'temp' CHECK (kind IN ('active', 'temp')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle', 'archived')),
+  cwd TEXT,
+  repo TEXT,
+  interface TEXT NOT NULL DEFAULT 'claude-code',
+  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'server')),
+  attached_to TEXT,
+  harness_pid INTEGER,
+  hooked_at TEXT,
+  last_title TEXT,
+  parent_id TEXT REFERENCES sessions(id),
+  prompt_version TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT NOT NULL,
+  ended_at TEXT,
+  turn TEXT CHECK (turn IN ('working', 'waiting', 'failed')),
+  turn_started_at TEXT,
+  harness TEXT,
+  model TEXT,
+  harness_ref TEXT,
+  profile TEXT,
+  profile_def TEXT,
+  summary TEXT,
+  CHECK (kind = 'temp' OR name IS NOT NULL)
+);
+INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, interface, mode,
+  harness_pid, hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at,
+  turn, turn_started_at, harness, model, harness_ref, profile, profile_def, summary)
+SELECT id, workspace, name, purpose, kind, status, cwd, repo, interface,
+  CASE WHEN interface = 'rucher' THEN 'server' ELSE 'interactive' END,
+  harness_pid, hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at,
+  turn, turn_started_at, harness, model, harness_ref, profile, profile_def, summary
+FROM sessions;
+DROP TABLE sessions;
+-- Other tables' triggers name sessions: the modern rename would refuse them while it is gone.
+PRAGMA legacy_alter_table = ON;
+ALTER TABLE sessions_new RENAME TO sessions;
+PRAGMA legacy_alter_table = OFF;
+CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
+CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at);
+${SEARCH_TRIGGERS}
+${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
@@ -769,10 +839,10 @@ function foreignKeyViolations(db: DatabaseSync): number {
 function knownVersion(db: DatabaseSync): number {
   const version = schemaVersion(db);
   if (version > migrations.length) {
-    throw new CarnetError(
+    throw new RucherError(
       'SCHEMA_TOO_NEW',
       `The Carnet database is at schema v${version}, newer than this rucher (v${migrations.length}). ` +
-        'Update rucher and its plugin; sessions started before the update run the old version until they are restarted.',
+        'Update rucher; sessions started before the update run the old version until they are restarted.',
     );
   }
   return version;

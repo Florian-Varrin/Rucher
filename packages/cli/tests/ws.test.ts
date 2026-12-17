@@ -1,12 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  createWorkspace,
-  loadWorkspace,
-  openWorkspaceCarnet,
-  workspaceExists,
-} from '@rucher/carnet';
+import { createWorkspace, loadWorkspace, openWorkspaceCarnet, workspaceExists } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import {
   workspaceAdd,
@@ -180,18 +175,18 @@ test('ws edit --json restores an invalid workspace.json unless asked to edit aga
   expect(round).toBe(2);
 
   const settings = { 'claude-code': { settings: { model: 'opus' } } };
-  const { hosts: _hosts, ...rest } = JSON.parse(original);
+  const { harnesses: _harnesses, ...rest } = JSON.parse(original);
   expect(
     await workspaceEdit(makeIo({ env }), {
       workspace: 'shop',
       json: true,
       openEditor: (path) => {
-        writeFileSync(path, JSON.stringify({ ...rest, backends: settings }));
+        writeFileSync(path, JSON.stringify({ ...rest, harnesses: settings }));
         return 0;
       },
     }),
   ).toBe(0);
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...rest, hosts: settings });
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...rest, harnesses: settings });
 
   const failing = makeIo({ env });
   expect(await workspaceEdit(failing, { workspace: 'shop', openEditor: () => 1 })).toBe(1);
@@ -202,15 +197,15 @@ function home() {
   return { RUCHER_HOME: tempDirectory('home-') };
 }
 
-function sessionIn(name: string, env: NodeJS.ProcessEnv, hostPid?: number) {
+function sessionIn(name: string, env: NodeJS.ProcessEnv, harnessPid?: number) {
   const workspace = loadWorkspace(name, env);
   const carnet = openWorkspaceCarnet(workspace, { env });
   carnet.sessions.upsertFromHook(
     { session_id: SESSION, cwd: workspace.runDirectory, source: 'startup' },
-    { processId: hostPid ?? null },
+    { processId: harnessPid ?? null },
   );
   carnet.sessions.name(SESSION, 'shop-auth', 'Login flow');
-  if (hostPid)
+  if (harnessPid)
     carnet.db.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(SESSION);
   carnet.notes.add({ kind: 'learning', text: 'The api needs a seed before tests' });
   carnet.close();

@@ -2,28 +2,19 @@
 
 What to do when the pane or a session doesn't behave as expected. For refused commands and their codes see [errors.md](reference/errors.md).
 
-## The plugin is behind the CLI
-
-**Signs:** a yellow line under the clock, or the Claude Code status line, says `rucher plugin X is behind the CLI Y: update the plugin, then restart the session`; new commands such as `/rucher:start` or `/rucher:next` are missing.
-
-The CLI (`npm`) and the plugin (Claude Code's marketplace) update separately, and the marketplace only moves when you update it. Update both, then restart each session so it reloads its hooks:
-
-```bash
-claude plugin marketplace update rucher
-claude plugin update rucher@rucher          # or rucher-beta@rucher on the beta
-```
-
-In a running session, `/reload-plugins` reloads the plugin without a restart; the lag line clears at the next prompt. Until a session runs hooks that can end a turn, it shows no ⚙️ at all rather than a ⚙️ that never goes.
-
 ## ⚙️ stays on after the main agent stopped
 
 Claude Code runs no hook when you interrupt a turn (Esc): `Stop` is skipped on an interrupt, so the Main line and the status line keep `⚙️ main working`, or `⏸ waiting on you` if you dismissed a question, until your next prompt's turn ends. Nothing is wrong: send the next prompt, or ignore it.
 
-Otherwise, the turn ends on Claude Code's `Stop` hook. A session whose hooks were loaded from an older plugin never gets one: update the plugin and restart the session (see above). A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
+Otherwise, the turn ends on Claude Code's `Stop` hook. A session that crashed without `Stop` or `SessionEnd` is reset at its next start; `rucher sessions clean` also sets sessions whose process is gone back to `idle`.
 
 ## An agent stays on `reporting`
 
 The agent called `agent_done`, and Carnet waits for Claude Code's `SubagentStop` to publish its status. If it never comes (the conversation moved to another session, or the fork was killed), move the agent on by hand: ask the main agent for an `agent_update` to the status `agent_done` would have set (📥 apply for an implement agent, 👀 review for the others, ❓ answer with questions).
+
+## An agent stays on `turn ended without agent_done`
+
+The fork ended a turn without calling `agent_done`. It may be waiting on its background tasks: it resumes on its own when they finish, and the note clears. If it was killed or its conversation is gone, resume it with a message, or ask the main agent to drop it.
 
 ## A session split in two
 

@@ -1,5 +1,5 @@
+import { RucherError } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
-import { CarnetError } from './errors.ts';
 
 export const EVENT_TYPES = [
   'started',
@@ -8,6 +8,8 @@ export const EVENT_TYPES = [
   'applied',
   'tested',
   'committed',
+  'pushed',
+  'pr',
   'dropped',
   'injected',
   'promoted',
@@ -104,7 +106,7 @@ function toEvent(row: EventRow): CarnetEvent {
 
 export function logEvent(ctx: Ctx, session: string, input: LogEventInput): CarnetEvent {
   if (!isEventType(input.type)) {
-    throw new CarnetError('INVALID_EVENT_TYPE', `Unknown event type "${String(input.type)}"`);
+    throw new RucherError('INVALID_EVENT_TYPE', `Unknown event type "${String(input.type)}"`);
   }
   const agentId =
     input.agentId ?? (input.agent === undefined ? null : agentIdByName(ctx, session, input.agent));
@@ -153,4 +155,16 @@ export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boole
   return !!ctx.db
     .prepare('SELECT 1 FROM events WHERE agent_id = ? AND type = ?')
     .get(agentId, type);
+}
+
+/** Token usage of a conversation, as a harness reads it from its transcript. */
+export interface TranscriptUsage {
+  turns: number;
+  input: number;
+  cacheRead: number;
+  cacheCreation: number;
+  output: number;
+  // Tokens the model read on its first and last turn: what the agent started from and ended with.
+  firstContext: number;
+  lastContext: number;
 }
