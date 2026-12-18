@@ -1,42 +1,92 @@
 import { reactive } from 'vue';
-import { type Client, createClient, handshake, type MethodResult } from '@rucher/protocol';
+import {
+  type Client,
+  createClient,
+  handshake,
+  type MethodResult,
+  type SessionSummary,
+} from '@rucher/protocol';
 import type { Platform } from '../platform/index.ts';
 
 export type Snapshot = MethodResult<'state.snapshot'>;
+
+export interface Target {
+  session: string;
+  // null: the session's main.
+  agent: string | null;
+}
 
 export interface PupitreState {
   connection: 'connecting' | 'open' | 'closed';
   error: string | null;
   snapshot: Snapshot | null;
+  sessions: SessionSummary[];
+  // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
+  activities: Record<string, string>;
+  selected: Target | null;
+}
+
+export interface PupitreOptions {
+  // Called once connected, before the subscription: the chat listens to the same client.
+  attach?: (client: Client) => void;
 }
 
 export interface Pupitre {
   readonly state: PupitreState;
   start(): Promise<void>;
+  select(target: Target): void;
   resolvePermission(id: string, decision: 'allow' | 'deny'): Promise<void>;
 }
 
-// The server pushes changes, not states: each batch is followed by a fresh snapshot.
-export function createPupitre(platform: Platform): Pupitre {
-  const state = reactive<PupitreState>({ connection: 'connecting', error: null, snapshot: null });
-  let client: Client | undefined;
-  let refreshing: Promise<void> | undefined;
-  let again = false;
+export function activityKey(session: string, agent: string): string {
+  return `${session}/${agent}`;
+}
 
-  async function refresh(): Promise<void> {
-    if (refreshing) {
-      again = true;
-      return refreshing;
-    }
-    refreshing = (async () => {
-      do {
-        again = false;
-        state.snapshot = await client!.request('state.snapshot', {});
-      } while (again);
-    })().finally(() => {
-      refreshing = undefined;
-    });
-    return refreshing;
+// The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
+// session list when a session changed.
+export function createPupitre(platform: Platform, options: PupitreOptions = {}): Pupitre {
+  const state = reactive<PupitreState>({
+    connection: 'connecting',
+    error: null,
+    snapshot: null,
+    sessions: [],
+    activities: {},
+    selected: null,
+  });
+  let client: Client | undefined;
+
+  function coalesced(read: () => Promise<void>): () => Promise<void> {
+    let running: Promise<void> | undefined;
+    let again = false;
+    return () => {
+      if (running) {
+        again = true;
+        return running;
+      }
+      running = (async () => {
+        do {
+          again = false;
+          await read();
+        } while (again);
+      })().finally(() => {
+        running = undefined;
+      });
+      return running;
+    };
+  }
+
+  const refresh = coalesced(async () => {
+    state.snapshot = await client!.request('state.snapshot', {});
+  });
+  const refreshSessions = coalesced(async () => {
+    state.sessions = (await client!.request('session.list', {})).sessions;
+    if (!state.selected) selectFirst();
+  });
+
+  function selectFirst(): void {
+    const sessions = state.sessions.filter((session) => session.status !== 'archived');
+    const first = sessions.find((session) => session.mode === 'server') ?? sessions[0];
+    if (first) state.selected = { session: first.id, agent: null };
   }
 
   function fail(error: unknown): void {
@@ -52,16 +102,32 @@ export function createPupitre(platform: Platform): Pupitre {
           state.connection = 'closed';
         });
         await handshake(client, { name: 'rucher-gui' });
-        await refresh();
-        for (const event of ['changes', 'permission.requested', 'permission.resolved'] as const) {
+        options.attach?.(client);
+        await Promise.all([refresh(), refreshSessions()]);
+        client.on('changes', ({ changes }) => {
+          void refresh().catch(fail);
+          if (changes.some((change) => change.entity === 'session')) {
+            void refreshSessions().catch(fail);
+          }
+        });
+        for (const event of ['permission.requested', 'permission.resolved'] as const) {
           client.on(event, () => void refresh().catch(fail));
         }
-        await client.request('state.subscribe', { since: state.snapshot!.seq });
+        client.on('agent.status', (event) => {
+          const key = activityKey(event.session, event.agent);
+          if (event.activity) state.activities[key] = event.activity;
+          else delete state.activities[key];
+        });
+        const { resync } = await client.request('state.subscribe', { since: state.snapshot!.seq });
+        if (resync) await Promise.all([refresh(), refreshSessions()]);
         state.connection = 'open';
       } catch (error) {
         state.connection = 'closed';
         fail(error);
       }
+    },
+    select(target) {
+      state.selected = target;
     },
     async resolvePermission(id, decision) {
       try {

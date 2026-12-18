@@ -177,6 +177,18 @@ const recorded = [
   {
     type: 'stream_event',
     parent_tool_use_id: null,
+    uuid: 'u1a',
+    event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    uuid: 'u1b',
+    event: { type: 'content_block_stop', index: 0 },
+  },
+  {
+    type: 'stream_event',
+    parent_tool_use_id: null,
     uuid: 'u2',
     event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Po' } },
   },
@@ -237,12 +249,13 @@ const recorded = [
 ];
 
 test('the translator keys streamed text and its message by the API message id', () => {
-  const translate = createTranslator();
+  let clock = 1000;
+  const translate = createTranslator(() => (clock += 700));
   const events = recorded.flatMap((message) => translate(message as never));
   expect(events).toEqual([
     { type: 'delta', messageId: 'msg_1', text: 'Po' },
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
-    { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.' },
+    { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
     { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
     { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
     { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },

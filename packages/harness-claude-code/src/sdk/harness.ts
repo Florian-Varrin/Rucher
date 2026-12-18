@@ -195,9 +195,14 @@ export function sessionOptions(
 }
 
 // SDK messages to runner events. Deltas and messages carry the API message id from message_start,
-// so a client joins the streamed text to the message it becomes.
-export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
+// so a client joins the streamed text to the message it becomes. A thinking block is timed on the
+// stream, since the assistant message that carries it has no duration.
+export function createTranslator(
+  now: () => number = Date.now,
+): (message: SDKMessage) => RunnerEvent[] {
   const tools = new Map<string, string>();
+  const thoughts: number[] = [];
+  let thinkingSince: number | undefined;
   let streaming: string | undefined;
   return (message) => {
     switch (message.type) {
@@ -205,6 +210,13 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         if (message.parent_tool_use_id) return [];
         const event = message.event;
         if (event.type === 'message_start') streaming = event.message.id;
+        if (event.type === 'content_block_start' && event.content_block.type === 'thinking') {
+          thinkingSince = now();
+        }
+        if (event.type === 'content_block_stop' && thinkingSince !== undefined) {
+          thoughts.push(now() - thinkingSince);
+          thinkingSince = undefined;
+        }
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           return [{ type: 'delta', messageId: streaming ?? message.uuid, text: event.delta.text }];
         }
@@ -215,8 +227,16 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
         const messageId = message.message.id ?? message.uuid;
         const events: RunnerEvent[] = [];
         for (const block of message.message.content) {
-          if (block.type === 'thinking' && block.thinking) {
-            events.push({ type: 'reasoning', messageId, text: block.thinking });
+          if (block.type === 'thinking') {
+            const durationMs = thoughts.shift();
+            if (block.thinking) {
+              events.push({
+                type: 'reasoning',
+                messageId,
+                text: block.thinking,
+                ...(durationMs === undefined ? {} : { durationMs }),
+              });
+            }
           }
           if (block.type !== 'tool_use') continue;
           tools.set(block.id, block.name);
@@ -257,6 +277,8 @@ export function createTranslator(): (message: SDKMessage) => RunnerEvent[] {
           : [];
       case 'result':
         streaming = undefined;
+        thinkingSince = undefined;
+        thoughts.length = 0;
         return [
           {
             type: 'usage',

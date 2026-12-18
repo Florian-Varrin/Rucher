@@ -2,35 +2,148 @@ import { randomUUID } from 'node:crypto';
 import { AsyncQueue } from '@rucher/core';
 import type { Harness, Runner, RunnerEvent, RunnerInput, StartOpts } from '@rucher/protocol';
 
-// A scripted main, so the dev server needs no model: it echoes each message, and asks a
-// permission for a text that starts with "ask ".
+export interface TranscriptEntry {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+// By conversation id, for chat.history.
+export type Transcripts = Map<string, TranscriptEntry[]>;
+
+export interface ScriptOptions {
+  transcripts?: Transcripts;
+  // The pause between two events of a turn, so a client sees it stream.
+  stepMs?: number;
+}
+
+type Step = { wait: number; event: RunnerEvent } | { wait: number; run: () => void };
+
+const WORK: { name: string; input: Record<string, string>; output: string; failed?: boolean }[] = [
+  { name: 'Read', input: { file_path: 'src/cache.ts' }, output: 'export const cache = …' },
+  { name: 'Grep', input: { pattern: 'createClient' }, output: 'src/redis.ts' },
+  {
+    name: 'Bash',
+    input: { command: 'pnpm test' },
+    output: '2 tests failed: cache.test.ts',
+    failed: true,
+  },
+  { name: 'Edit', input: { file_path: 'src/cache.ts' }, output: 'ok' },
+  { name: 'Bash', input: { command: 'pnpm test' }, output: '12 tests passed' },
+];
+
+// A scripted main, so the dev server needs no model. Each turn streams: reasoning, then the reply's
+// text in deltas. A text that starts with "work " runs tool calls first, one of them failing; one
+// that starts with "ask " asks a permission for that command.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
+  private readonly timers = new Set<NodeJS.Timeout>();
+  private readonly transcript: TranscriptEntry[];
 
-  constructor(id: string) {
+  private readonly stepMs: number;
+
+  constructor(id: string, stepMs: number, transcripts: Transcripts) {
     this.id = id;
+    this.stepMs = stepMs;
     this.harnessRef = Promise.resolve(id);
+    this.transcript = transcripts.get(id) ?? [];
+    transcripts.set(id, this.transcript);
   }
 
   send(input: RunnerInput): Promise<void> {
+    this.transcript.push({ id: randomUUID(), role: 'user', text: input.text });
     this.output.push({ type: 'activity', activity: 'working' });
+    const messageId = randomUUID();
     const command = /^ask (.+)$/s.exec(input.text)?.[1];
     if (command) {
       const id = randomUUID();
-      this.pending.set(id, (allow) => this.reply(allow ? `ran: ${command}` : 'denied'));
+      const tool = { id: `tool-${id}`, name: 'Bash', input: { command } };
+      this.output.push({ type: 'tool', ...tool, status: 'started' });
+      this.pending.set(id, (allow) => {
+        this.output.push({
+          type: 'tool',
+          ...tool,
+          input: null,
+          status: allow ? 'done' : 'failed',
+          output: allow ? 'added 1 package' : 'denied by the user',
+        });
+        this.play(this.reply(messageId, allow ? `Ran ${command}.` : 'Denied: nothing ran.'));
+      });
       this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({ type: 'permission', id, tool: 'Bash', input: { command } });
-    } else this.reply(`echo: ${input.text}`);
+      this.output.push({ type: 'permission', id, tool: tool.name, input: tool.input });
+      return Promise.resolve();
+    }
+    const working = /^work\b/.test(input.text);
+    const steps: Step[] = [
+      {
+        wait: this.stepMs * 2,
+        event: {
+          type: 'reasoning',
+          messageId,
+          text: `The user wrote "${input.text}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
+          durationMs: this.stepMs * 2,
+        },
+      },
+    ];
+    if (working) {
+      for (const [index, call] of WORK.entries()) {
+        const id = `${messageId}-${index}`;
+        steps.push(
+          {
+            wait: this.stepMs,
+            event: { type: 'tool', id, name: call.name, input: call.input, status: 'started' },
+          },
+          {
+            wait: this.stepMs * 2,
+            event: {
+              type: 'tool',
+              id,
+              name: call.name,
+              input: null,
+              status: call.failed ? 'failed' : 'done',
+              output: call.output,
+            },
+          },
+        );
+      }
+    }
+    const text = working
+      ? 'Done: the cache client is in src/cache.ts, and the tests pass again.'
+      : `echo: ${input.text}`;
+    this.play([...steps, ...this.reply(working ? randomUUID() : messageId, text)]);
     return Promise.resolve();
   }
 
-  private reply(text: string): void {
-    const messageId = randomUUID();
-    this.output.push({ type: 'message', messageId, role: 'assistant', text });
-    this.output.push({ type: 'turn-end', reason: 'done' });
+  private reply(messageId: string, text: string): Step[] {
+    const words = text.split(/(?<= )/);
+    return [
+      ...words.map((word) => ({
+        wait: this.stepMs / 2,
+        event: { type: 'delta', messageId, text: word } as RunnerEvent,
+      })),
+      { wait: 0, event: { type: 'message', messageId, role: 'assistant', text } },
+      { wait: 0, run: () => this.transcript.push({ id: messageId, role: 'assistant', text }) },
+      { wait: 0, event: { type: 'turn-end', reason: 'done' } },
+    ];
+  }
+
+  private play(steps: Step[]): void {
+    const [step, ...rest] = steps;
+    if (!step) return;
+    const next = () => {
+      if ('event' in step) this.output.push(step.event);
+      else step.run();
+      this.play(rest);
+    };
+    if (step.wait === 0) return next();
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      next();
+    }, step.wait);
+    this.timers.add(timer);
   }
 
   resolvePermission(id: string, allow: boolean): boolean {
@@ -43,6 +156,8 @@ class ScriptedRunner implements Runner {
   }
 
   interrupt(): Promise<void> {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
     for (const id of this.pending.keys()) this.output.push({ type: 'permission-cancelled', id });
     this.pending.clear();
     this.output.push({ type: 'turn-end', reason: 'interrupted' });
@@ -50,6 +165,7 @@ class ScriptedRunner implements Runner {
   }
 
   close(): Promise<void> {
+    for (const timer of this.timers) clearTimeout(timer);
     this.output.close();
     return Promise.resolve();
   }
@@ -59,9 +175,11 @@ class ScriptedRunner implements Runner {
   }
 }
 
-export function scriptedHarness(): Harness {
+export function scriptedHarness(options: ScriptOptions = {}): Harness {
+  const transcripts = options.transcripts ?? new Map();
+  const stepMs = options.stepMs ?? 0;
   const make = (opts: StartOpts, resumed?: string) =>
-    new ScriptedRunner(resumed ?? opts.sessionId ?? randomUUID());
+    new ScriptedRunner(resumed ?? opts.sessionId ?? randomUUID(), stepMs, transcripts);
   return {
     id: 'claude-code',
     capabilities: {
@@ -75,11 +193,16 @@ export function scriptedHarness(): Harness {
       images: false,
       cost: false,
       compact: false,
-      reasoning: false,
+      reasoning: true,
       effort: () => [],
     },
     models: () => Promise.resolve([{ id: 'scripted', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
   };
+}
+
+export function scriptedHistory(transcripts: Transcripts) {
+  return (session: string, _cwd: string, limit: number): Promise<TranscriptEntry[]> =>
+    Promise.resolve((transcripts.get(session) ?? []).slice(-limit));
 }

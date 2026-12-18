@@ -102,6 +102,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 ## GUI
 
 - **The GUI also runs in a plain browser, for agents to drive it** (Playwright MCP): host-specific gestures go through `Platform`, whose `web` side does nothing or falls back to the browser. The real server keeps no TCP port for local clients: the browser's WebSocket comes from a relay in the GUI's dev server, outside `@rucher/server`, so nothing ships with it.
+- **A reasoning's duration is timed by the adapter on the stream**: the SDK's assistant message carries the thinking text but no duration, so the Claude Code translator times each thinking block from its `content_block_start` to its `content_block_stop` and passes it as `durationMs`.
 - **MCP servers are the user's setting, not Rucher's**: no MCP in the built-in kinds, no MCP registry in Rucher. The repo's `.mcp.json` declares only Playwright, for developing the GUI.
 - **Playwright runs its own Chromium** (`channel: chromium`, `isolated`), never the user's Chrome, profile or extensions; an isolated profile also keeps parallel MCP servers from locking one shared profile. Only its navigation, reading and input tools are allowed without asking (`.claude/settings.json`); running code in the page, uploads and dialogs still ask.
 

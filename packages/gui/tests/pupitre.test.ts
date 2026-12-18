@@ -36,7 +36,7 @@ test('the mock refuses what its fixtures do not play', async () => {
   serveMock(server);
   const rpc = createClient(client);
   await handshake(rpc, { name: 'test' });
-  await expect(rpc.request('chat.history', { session: 's' })).rejects.toMatchObject({
+  await expect(rpc.request('server.stop', {})).rejects.toMatchObject({
     code: ERROR_CODES.NOT_SUPPORTED,
   });
 });

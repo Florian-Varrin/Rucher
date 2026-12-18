@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { createLineDecoder } from '@rucher/protocol';
 import { type RunningServer, startServer } from '@rucher/server';
-import { scriptedHarness } from './harness.ts';
+import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts';
 import { seed, seedServerSession } from './seed.ts';
 
 // The Rucher server on a throwaway home, seeded, with a WebSocket on 127.0.0.1 that relays each
@@ -39,11 +39,12 @@ try {
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
   };
   seed(env, root);
+  const transcripts: Transcripts = new Map();
   const running = await startServer({
     env,
     version: '0.0.0-dev',
-    harness: () => scriptedHarness(),
-    history: () => Promise.resolve([]),
+    harness: () => scriptedHarness({ transcripts, stepMs: 250 }),
+    history: scriptedHistory(transcripts),
     idleMinutes: 0,
   });
   server = running;
