@@ -11,6 +11,8 @@ const PENDING_TOOLS = [
   'agent_promote',
   'agent_inject',
 ];
+// Main tools a server main does not get yet, though no method stands for them.
+const PENDING_MAIN_TOOLS = ['agent_step'];
 
 test('each method action is a facade function, or a runner method the server tests check', () => {
   const { carnet } = makeCarnet();
@@ -36,5 +38,8 @@ test('every method tool is offered to a server main, and every main tool has a m
   for (const tool of mainTools) {
     expect(named.includes(tool) || tool in TOOLS_WITHOUT_METHOD, tool).toBe(true);
   }
-  for (const tool of Object.keys(TOOLS_WITHOUT_METHOD)) expect(mainTools, tool).toContain(tool);
+  for (const tool of Object.keys(TOOLS_WITHOUT_METHOD)) {
+    if (PENDING_MAIN_TOOLS.includes(tool)) expect(mainTools, tool).not.toContain(tool);
+    else expect(mainTools, tool).toContain(tool);
+  }
 });

@@ -158,5 +158,6 @@ export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
+export * from './catalog.ts';
 export * from './server.ts';
 export * from './state.ts';

@@ -20,10 +20,25 @@ import {
   FindingsDecideParamsSchema,
   FindingsListParamsSchema,
   FindingsListResultSchema,
+  LaunchSuggestParamsSchema,
+  LaunchSuggestResultSchema,
   QuestionsAnswerParamsSchema,
   QuestionsListParamsSchema,
   QuestionsListResultSchema,
+  RefAddParamsSchema,
+  ReferenceResultSchema,
+  RefListParamsSchema,
+  RefListResultSchema,
+  RefRemoveParamsSchema,
 } from './agents.ts';
+import {
+  DefinitionParamsSchema,
+  DefinitionsParamsSchema,
+  KindsListResultSchema,
+  KindsShowResultSchema,
+  WorkflowsListResultSchema,
+  WorkflowsShowResultSchema,
+} from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
   ChatHistoryParamsSchema,
@@ -120,7 +135,7 @@ export const METHODS = {
   'session.resume': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
 
-  'launch.suggest': draft('config (P2), kinds-registry (A4)'),
+  'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'agent.create': finalMethod(AgentCreateParamsSchema, AgentCreateResultSchema),
   'agent.list': finalMethod(AgentListParamsSchema, AgentListResultSchema),
   'agent.report': finalMethod(AgentReportParamsSchema, AgentReportResultSchema),
@@ -146,21 +161,21 @@ export const METHODS = {
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
 
-  'kinds.list': draft('kinds-registry (A4)'),
-  'kinds.show': draft('kinds-registry (A4)'),
-  'kinds.check': draft('kinds-registry (A4)'),
-  'workflows.list': draft('workflows (A5)'),
-  'workflows.show': draft('workflows (A5)'),
-  'workflows.check': draft('workflows (A5)'),
+  'kinds.list': finalMethod(DefinitionsParamsSchema, KindsListResultSchema),
+  'kinds.show': finalMethod(DefinitionParamsSchema, KindsShowResultSchema),
+  'kinds.check': draft('kinds and workflows editors (server step 4)'),
+  'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
+  'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
+  'workflows.check': draft('kinds and workflows editors (server step 4)'),
   'profiles.list': draft('config (P2)'),
   'profiles.show': draft('config (P2)'),
   'profiles.check': draft('config (P2)'),
 
   'config.show': finalMethod(ConfigShowParamsSchema, ResolvedConfigSchema),
 
-  'ref.add': draft('brief-refs'),
-  'ref.list': draft('brief-refs'),
-  'ref.remove': draft('brief-refs'),
+  'ref.add': finalMethod(RefAddParamsSchema, ReferenceResultSchema),
+  'ref.list': finalMethod(RefListParamsSchema, RefListResultSchema),
+  'ref.remove': finalMethod(RefRemoveParamsSchema, ReferenceResultSchema),
   'context.files': draft('context-files'),
 
   find: draft('search'),

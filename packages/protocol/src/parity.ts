@@ -11,6 +11,7 @@ export interface ParityEntry {
 
 const CLIENT = 'Client plumbing: a main has no use for it';
 const HUMAN = "The human's gesture on a session, never a main's";
+const KINDS = 'For the launch card; a main names a kind or a workflow and agent_create resolves it';
 
 export const PARITY: Record<FinalMethodName, ParityEntry> = {
   initialize: { action: null, tool: null, reason: CLIENT },
@@ -27,6 +28,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.create': { action: 'runners.create', tool: null, reason: HUMAN },
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
+  'launch.suggest': {
+    action: null,
+    tool: null,
+    reason: "The launch card's defaults; a main's agent_create resolves them as it launches",
+  },
   'agent.create': { action: 'agents.create', tool: 'agent_create' },
   'agent.list': { action: 'status.session', tool: 'agent_list' },
   'agent.report': { action: 'agents.summary', tool: 'agent_report' },
@@ -46,7 +52,18 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: "A permission is the human's gesture, or a rule's",
   },
+  'kinds.list': { action: 'kinds', tool: null, reason: KINDS },
+  'kinds.show': { action: 'kinds', tool: null, reason: KINDS },
+  'workflows.list': { action: 'workflows', tool: null, reason: KINDS },
+  'workflows.show': { action: 'workflows', tool: null, reason: KINDS },
   'config.show': { action: null, tool: null, reason: CLIENT },
+  'ref.add': {
+    action: 'references.add',
+    tool: null,
+    reason: 'A main attaches a document to the agent it launches (a doc attachment)',
+  },
+  'ref.list': { action: 'references.list', tool: 'ref_list' },
+  'ref.remove': { action: 'references.remove', tool: null, reason: HUMAN },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.
@@ -57,4 +74,5 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   session_new: 'A client names a session at session.create',
   session_drop: 'Archiving a session has no method yet',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
+  agent_step: "Apply steps stay the main's until the server applies; a client asks the main",
 };

@@ -198,6 +198,8 @@ export const AgentCreateParamsSchema = z.object({
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
+  // The workflow run whose next step this agent takes; its kind and mode come from the step.
+  workflowRun: z.number().int().positive().optional(),
   ...launchFields,
 });
 export const AgentCreateResultSchema = z.object({
@@ -346,3 +348,71 @@ export const MainContextEventSchema = z.object({
   via: z.enum(['prompt', 'tool-result', 'compaction']),
   at: z.string(),
 });
+
+// The launch card's defaults, resolved as agent.create would, without starting anything.
+export const LaunchSuggestParamsSchema = z.object({
+  session,
+  // A kind or a workflow; a workflow suggests its first step.
+  kind: z.string().min(1).optional(),
+  workflowRun: z.number().int().positive().optional(),
+  mode: AgentModeSchema.optional(),
+  harness: z.enum(HARNESS_IDS).optional(),
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  // What the cold mission is pre-filled from.
+  task: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+});
+export const LaunchSuggestResultSchema = z.object({
+  kind: z.string(),
+  workflow: z.string().nullable(),
+  // The run's step this launch takes.
+  stepIndex: count.nullable(),
+  mode: AgentModeSchema,
+  // Null when a fork can be taken; else why not (no main conversation, a harness without fork).
+  forkUnavailable: z.string().nullable(),
+  harness: z.enum(HARNESS_IDS),
+  model: z.string().nullable(),
+  effort: EffortSchema.nullable(),
+  // Where harness and model come from: the main's for a fork, else the config key and its level.
+  runSource: z.string(),
+  worktree: z.boolean(),
+  mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),
+  // The main's context is above context.coldAbove: the card suggests cold.
+  suggestCold: z.boolean(),
+  // Cold only: the task, the kind or step, and the attachments joined, for the human to edit.
+  mission: z.string().nullable(),
+  // Why agent.create would refuse these choices as they stand, and unsupported settings.
+  problems: z.array(z.string()),
+});
+
+export const ReferenceSchema = z.object({
+  id: z.number().int().positive(),
+  session,
+  // agent: in one agent's brief only.
+  scope: z.enum(['session', 'agent']),
+  path: z.string(),
+  title: z.string().nullable(),
+  bytes: count.nullable(),
+  missing: z.boolean(),
+  addedAt: z.string(),
+  removedAt: z.string().nullable(),
+});
+export type ReferenceData = z.infer<typeof ReferenceSchema>;
+
+// A markdown file, by absolute path. With an agent, it goes into that open agent's brief only.
+export const RefAddParamsSchema = z.object({
+  session,
+  path: z.string().min(1),
+  agent: agent.optional(),
+});
+// With an agent, also its own documents; with all, the removed ones too.
+export const RefListParamsSchema = z.object({
+  session,
+  agent: agent.optional(),
+  all: z.boolean().optional(),
+});
+export const RefListResultSchema = z.object({ references: z.array(ReferenceSchema) });
+// By id, or by path.
+export const RefRemoveParamsSchema = z.object({ session, ref: z.string().min(1) });
+export const ReferenceResultSchema = z.object({ reference: ReferenceSchema });

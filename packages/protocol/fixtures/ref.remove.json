@@ -1,0 +1,29 @@
+{
+  "method": "ref.remove",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "method": "ref.remove",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "ref": "4"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 57,
+    "result": {
+      "reference": {
+        "id": 4,
+        "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+        "scope": "session",
+        "path": "/home/dev/src/shop-api/docs/cache.md",
+        "title": "Cache design",
+        "bytes": 5120,
+        "missing": false,
+        "addedAt": "2026-12-18T10:02:00.000Z",
+        "removedAt": "2026-12-18T11:00:00.000Z"
+      }
+    }
+  }
+}

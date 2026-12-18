@@ -1,0 +1,49 @@
+{
+  "method": "kinds.show",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 51,
+    "method": "kinds.show",
+    "params": {
+      "workspace": "shop",
+      "name": "plan"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 51,
+    "result": {
+      "kind": {
+        "name": "plan",
+        "layer": "built-in",
+        "root": "plan",
+        "abbr": "pl",
+        "mode": "fork",
+        "access": ["read-only"],
+        "target": "none",
+        "produces": ["questions", "plan"],
+        "supervisor": ["question", "plan"],
+        "then": ["waves", "promote implement"],
+        "contract": "You are a plan agent: understand the task, check it against the real code, and plan its implementation."
+      },
+      "path": null,
+      "chain": [
+        {
+          "name": "plan",
+          "layer": "built-in",
+          "path": null
+        }
+      ],
+      "sources": {
+        "abbr": "plan",
+        "mode": "plan",
+        "access": "plan",
+        "target": "plan",
+        "produces": "plan",
+        "supervisor": "plan",
+        "then": "plan",
+        "contract": "plan"
+      }
+    }
+  }
+}
