@@ -37,7 +37,7 @@ Once per machine, install the browser:
 pnpm --filter @rucher/gui browser:install
 ```
 
-An agent then runs `pnpm run dev:agent` in the background, opens the printed URL with `browser_navigate`, reads the page with `browser_snapshot`, acts by reference (`browser_click`, `browser_type`), and takes `browser_take_screenshot`. The window is visible by default; add `--headless` to the server's arguments to hide it. Snapshots and screenshots land in `packages/gui/.playwright-mcp/` (git-ignored). With Claude Code, `ENABLE_TOOL_SEARCH` (`auto:5` or `true`) keeps the unused browser tools out of the context.
+An agent then runs `pnpm run dev:agent` in the background, opens the printed URL with `browser_navigate`, reads the page with `browser_snapshot`, acts by reference (`browser_click`, `browser_type`), and takes `browser_take_screenshot`. The browser runs headless (`--headless`), so agents never open windows on the user's screen; drop the flag to watch one. Snapshots and screenshots land in `packages/gui/.playwright-mcp/` (git-ignored). With Claude Code, `ENABLE_TOOL_SEARCH` (`auto:5` or `true`) keeps the unused browser tools out of the context.
 
 Elements carry `data-testid` and ARIA roles and labels, each button named after what it acts on: Playwright and the keyboard both rely on them. `pnpm run check` type-checks the `.vue` files with `vue-tsc`.
 

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -10,10 +10,14 @@ import { seed, seedServerSession } from '../dev/seed.ts';
 const byText = (a: string, b: string) => a.localeCompare(b);
 
 let server: RunningServer | undefined;
-afterEach(() => server?.stop());
+let root: string | undefined;
+afterEach(async () => {
+  await server?.stop();
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 test('the seeded dev server serves its agents and a pending permission', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
   const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
   seed(env, root);
   server = await startServer({
@@ -26,7 +30,10 @@ test('the seeded dev server serves its agents and a pending permission', async (
   await seedServerSession(env, server.socketPath);
   const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
   const snapshot = await client.request('state.snapshot', {});
-  client.close();
+  await new Promise<void>((resolve) => {
+    client.onClose(() => resolve());
+    client.close();
+  });
   const agents = snapshot.workspaces[0]!.sessions.flatMap((view) => view.agents);
   expect(snapshot.workspaces[0]!.sessions.map((view) => view.name ?? '').sort(byText)).toEqual([
     'checkout',
