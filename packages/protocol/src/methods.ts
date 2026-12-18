@@ -53,6 +53,17 @@ export const ServerStatusResultSchema = z.object({
   logPath: z.string().min(1),
   // Never the tokens: each agent gets its own.
   mcp: z.object({ url: z.string().min(1) }).nullable(),
+  // The binary the server's harness runs, and why it may not fit.
+  harness: z
+    .object({
+      id: z.string().min(1),
+      path: z.string().min(1),
+      version: z.string().nullable(),
+      minimum: z.string().nullable(),
+      source: z.string().min(1),
+      warning: z.string().nullable(),
+    })
+    .nullable(),
 });
 
 export const ServerStopParamsSchema = z.object({

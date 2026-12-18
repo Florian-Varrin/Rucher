@@ -42,6 +42,7 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
   return startServer({
     env: options.env,
     version: options.version,
+    harnessStatus: { id: 'claude-code', ...claude },
     harness: (store) =>
       claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, options.env) }),
     history: claudeHistory,

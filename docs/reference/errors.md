@@ -40,10 +40,9 @@ A refused command prints `error: <message>`, often with a hint on the next line,
 
 ## Server
 
-| Code                  | When                                                                                                | What to do                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `CLAUDE_CODE_MISSING` | the Rucher server finds no Claude Code: no `claude` on the `PATH`, or `RUCHER_CLAUDE_PATH` is wrong | install Claude Code, or set `RUCHER_CLAUDE_PATH` |
-| `CLAUDE_CODE_TOO_OLD` | the Claude Code found is older than the one the server's Agent SDK bundles                          | `claude update`                                  |
+| Code                  | When                                                                                                                            | What to do                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `CLAUDE_CODE_MISSING` | the Rucher server finds no Claude Code: `RUCHER_CLAUDE_PATH` is wrong, or neither the bundled binary nor `claude` on the `PATH` | fix or unset `RUCHER_CLAUDE_PATH`, or `npm i -g @rucher/cli` |
 
 A client of the server gets a refusal as a JSON-RPC error: a Rucher refusal carries its code above in `data.code`, and `data.hint` when there is one. A second server on the same home is refused with `SERVER_UNAVAILABLE` (`-32002`), and so is a client that finds no server to connect to; a method not served yet answers `NOT_SUPPORTED` (`-32003`).
 

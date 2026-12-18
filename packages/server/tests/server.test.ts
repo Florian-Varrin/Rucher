@@ -93,6 +93,7 @@ test('status, workspace list and config show answer through the socket', async (
     runners: 0,
     sessions: [],
     mcp: { url: server.mcpUrl },
+    harness: null,
   });
   expect(server.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
   const { workspaces } = await client.request('workspace.list', {});
