@@ -1,0 +1,36 @@
+{
+  "name": "@rucher/gui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rucher's graphical client: a Vue app over the server protocol",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "test": "vp test",
+    "check": "vp check && vue-tsc --noEmit",
+    "dev:server": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/server.ts",
+    "dev:agent": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/agent.ts",
+    "browser:install": "playwright-mcp install-browser chromium"
+  },
+  "dependencies": {
+    "@rucher/protocol": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/mcp": "catalog:",
+    "@rucher/core": "workspace:*",
+    "@rucher/server": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "typescript": "6.0.3",
+    "vite-plus": "catalog:",
+    "vue-tsc": "~3.3.0",
+    "ws": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

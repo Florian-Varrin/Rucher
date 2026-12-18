@@ -28,6 +28,7 @@ Each package imports only the ones listed before it; `vp check` fails any other 
 - `harness-claude-code`: what is specific to Claude Code.
 - `mcp`: the MCP server.
 - `cli`: the `rucher` binary. Published, with every private package bundled in.
+- `gui`: the graphical client, a Vue app over the protocol. Private, not bundled. Its dev loop (`pnpm run dev:agent`, the Playwright MCP) is in [packages/gui/README.md](packages/gui/README.md).
 
 A new MCP tool goes in `packages/core/src/mcp/tools.ts` and calls one facade action; a new hook event is parsed in `packages/harness-claude-code`, decided in `packages/core/src/hook/`, wired in `plugins/claude-code/hooks/hooks.json` and entered in `packages/cli/src/commands/hook.ts`. A new write has its SQL in Carnet and its file side in core.
 

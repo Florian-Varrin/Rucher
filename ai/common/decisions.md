@@ -96,6 +96,12 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **State reaches clients as the changes feed, polled**: Carnet is written by other processes, so the server polls `changes` and pushes batches to subscribers with a few derived events; a subscriber behind purged changes gets `resync: true`, and pending permission questions are part of `state.snapshot`.
 - **One chat method for every target** (`chat.send` with a `ChatTarget`): only `main` is served in step 2.
 
+## GUI
+
+- **The GUI also runs in a plain browser, for agents to drive it** (Playwright MCP): host-specific gestures go through `Platform`, whose `web` side does nothing or falls back to the browser. The real server keeps no TCP port for local clients: the browser's WebSocket comes from a relay in the GUI's dev server, outside `@rucher/server`, so nothing ships with it.
+- **MCP servers are the user's setting, not Rucher's**: no MCP in the built-in kinds, no MCP registry in Rucher. The repo's `.mcp.json` declares only Playwright, for developing the GUI.
+- **Playwright runs its own Chromium** (`channel: chromium`, `isolated`), never the user's Chrome, profile or extensions; an isolated profile also keeps parallel MCP servers from locking one shared profile. Only its navigation, reading and input tools are allowed without asking (`.claude/settings.json`); running code in the page, uploads and dialogs still ask.
+
 ## Releases
 
 - **Protocol, carnet and cli published; the other packages bundled; the plugin inside the CLI.** `system`, `config`, `core`, `render`, `harness-claude-code`, `mcp` and `server` are private and bundled into `@rucher/cli` (`noExternal` in its `vite.config.ts`), so they are never versioned; a change to them or to `plugins/` needs a changeset naming `@rucher/cli`: `detect-changes.sh` (through `release-guard.sh bundled`) diffs their paths, package READMEs aside, against the last `cli-v*` tag and fails when files changed and no pending changeset names the cli (it never relies on `changeset status` listing private packages). The release workflow publishes `@rucher/protocol` first, then `@rucher/carnet` and `@rucher/cli`. Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).

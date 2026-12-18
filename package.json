@@ -7,10 +7,11 @@
   "scripts": {
     "build": "vp run -r build && node packages/cli/scripts/build-skill.ts",
     "test": "vp run -r test",
-    "check": "vp check",
-    "ready": "pnpm run build && vp check && vp run -r test",
+    "check": "vp check && pnpm --filter @rucher/gui exec vue-tsc --noEmit",
+    "ready": "pnpm run build && pnpm run check && vp run -r test",
     "prepare": "vp config",
-    "changeset": "changeset"
+    "changeset": "changeset",
+    "dev:agent": "pnpm --filter @rucher/gui dev:agent"
   },
   "devDependencies": {
     "@changesets/changelog-git": "catalog:",

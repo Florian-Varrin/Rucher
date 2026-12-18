@@ -33,6 +33,9 @@ dist-ssr
 # AI agent worktrees
 .claude/worktrees/
 
+# Playwright MCP snapshots and screenshots
+.playwright-mcp/
+
 # Local context and internal specs, never committed
 /dev/
 /CLAUDE.md

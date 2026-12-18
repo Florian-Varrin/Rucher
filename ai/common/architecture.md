@@ -18,6 +18,7 @@ Each package imports only those below it; `vite.config.ts` (`ALLOWED_IMPORTS`) m
 | `mcp` (private)                 | the MCP server over stdio and HTTP                                                                                                                     | isolates `@modelcontextprotocol/server`                                                                    |
 | `server` (private)              | the Rucher server: lock, socket, JSON-RPC dispatch, runners, HTTP MCP listener                                                                         | keeps the Agent SDK out of hooks and `rucher mcp`; loaded by the CLI only dynamically                      |
 | `cli` (published)               | the `rucher` binary, the bundle of every private package and the plugin                                                                                | entry point: parses, calls core, prints                                                                    |
+| `gui` (private)                 | the Vue client over the protocol, its `Platform` interface, the protocol mock, and in `dev/` the seeded dev server                                     | browser code: protocol only; not bundled into the CLI                                                      |
 
 ## One database
 
@@ -78,6 +79,10 @@ A session is driven by at most one process, `sessions.attached_to`: `{kind: 'int
 ## Generated files
 
 `pnpm run build` generates the plugin's `rucher` skill and core rules from `docs/workflow.md`, the `start` skill (`docs/kinds/README.md`), the `next` skill and one cold agent per built-in kind from `docs/kinds/`, and the next-action texts (`packages/config/src/generated/next-actions.ts`, keyed by gesture, `then` step and universal) from `docs/actions/`, and the built-in workflows (`packages/config/src/generated/workflows.ts`, each file's source kept whole and parsed by Carnet) from `docs/workflows/`. Tests fail when they drift. Edit the docs, never the generated files (`CONTRIBUTING.md`).
+
+## GUI
+
+`@rucher/gui` (`packages/gui`, README there) is a Vue app speaking the protocol through `Platform` (`src/platform/`): only the `web` implementation exists. In a browser it reaches a server through a WebSocket that only the dev server opens (`dev/server.ts`: a real `startServer` on a temporary home, seeded, with a scripted harness, and a `ws` relay from `127.0.0.1` to its Unix socket), or `?mock` serves the protocol fixtures in the page. `dev/agent.ts` (`pnpm run dev:agent`) starts both servers on free ports. Agents drive it through the Playwright MCP declared in the repo's `.mcp.json`. `dev/` and `tests/` may import core and server, as tests do; `src/` only protocol.
 
 ## Status line
 

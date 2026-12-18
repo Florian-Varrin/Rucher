@@ -64,6 +64,10 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The pane colours lines after truncation**: dimming a token must check it survived the cut.
 - **Node warns on stderr when `NO_COLOR` and `FORCE_COLOR` are both set**: binary tests cannot assert exact stderr.
 - **Use `pnpm exec vp check --fix`**, not `npx vp`, which does not pick the workspace's Vite+.
+- **`npx` and `npm` refuse to run inside the repo** (`devEngines` pins pnpm): the Playwright MCP is a dev dependency of `@rucher/gui`, started with `pnpm --filter @rucher/gui exec playwright-mcp`.
+- **Node cannot run the packages' TypeScript sources** (parameter properties are not erasable syntax): the GUI's dev server runs on the built `dist`, so `dev:agent` and `dev:server` build the GUI's dependencies first.
+- **`vp check` neither lints nor type-checks `.vue` files**: `pnpm run check` adds `vue-tsc --noEmit` on `@rucher/gui` (templates included). vue-tsc needs TypeScript's JS API, which TypeScript 7 no longer ships, so the GUI keeps `typescript` 6 and `vue-tsc` `~3.3` (the range Vite+ accepts); pnpm then warns that `@volar/*` wants `typescript <7` where Vite+'s optional `vue-tsc` peer resolves in the other packages. The GUI's own `vp` is therefore a Vite+ bound to TypeScript 6, whose `vp pack` finds no tsgo: build other packages through the root's (`pnpm --workspace-root exec vp run …`), as `dev:agent` does.
+- **The status view leaves out a session with no agent and no Main line**: a server session that only waits on a permission shows in `state.snapshot`'s `runners`, not in its workspace's `sessions`.
 - **The formatter rewrites YAML frontmatter quotes in Markdown**: generated skills must quote values in its style or the drift test fails. Generated TypeScript is laid out the formatter's way too (`renderBuiltInKinds`).
 - **`packages/cli/scripts/` run while the packages build** (`pnpm run build`), before any `dist/` exists: they import other packages' sources by relative path, never `@rucher/carnet` or `@rucher/protocol`.
 - **Lint flags a `then` key** (`unicorn/no-thenable`): the rule is off, since `then` is a field of kind definitions.
