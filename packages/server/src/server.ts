@@ -42,6 +42,7 @@ import {
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import { definitionHandlers } from './definitions.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { Relay } from './relay.ts';
@@ -375,6 +376,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : resolved.problems,
       };
     },
+    ...definitionHandlers(env),
   };
 
   async function dispatch(request: Request, connection: Connection): Promise<unknown> {

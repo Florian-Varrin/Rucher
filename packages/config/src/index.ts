@@ -31,7 +31,7 @@ export {
   usableWorkspaceConfig,
   type WorkspaceConfigOwner,
 } from './profiles.ts';
-export { type Frontmatter, parseFrontmatter } from './frontmatter.ts';
+export { formatFrontmatter, type Frontmatter, parseFrontmatter } from './frontmatter.ts';
 export {
   type BuiltInKind,
   builtInKind,
@@ -57,6 +57,7 @@ export {
   type Definition,
   type DefinitionOwner,
   definitionDirectories,
+  type DraftFile,
   type Layer,
   type Layered,
   type LayeredOptions,

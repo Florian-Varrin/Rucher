@@ -1,0 +1,18 @@
+{
+  "method": "workflows.check",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "method": "workflows.check",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "result": {
+      "problems": []
+    }
+  }
+}

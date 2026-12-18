@@ -32,7 +32,7 @@ Each package imports only those below it; `vite.config.ts` (`ALLOWED_IMPORTS`) m
 
 ## System
 
-`@rucher/system` (`packages/system`, private) holds the access to the machine: XDG and run-directory paths (`paths.ts`, typed on `RunDirectoryOwner` so it never needs a workspace), process liveness (`processAlive`, `processStart`: a start stamp from `/proc/<pid>/stat` on Linux, `ps -o lstart=` elsewhere, so a reused PID never passes for the old process), command execution (`runCommand`, `git`), the editor, folder helpers (`strictlyInside`, `removeInside`) and git tree discovery (`findGitTrees`, `repairWorktree`). It imports no other package and throws its own `SystemError` (with the failed `command`); callers that need a coded error map it to `RucherError`.
+`@rucher/system` (`packages/system`, private) holds the access to the machine: XDG and run-directory paths (`paths.ts`, typed on `RunDirectoryOwner` so it never needs a workspace), process liveness (`processAlive`, `processStart`: a start stamp from `/proc/<pid>/stat` on Linux, `ps -o lstart=` elsewhere, so a reused PID never passes for the old process), command execution (`runCommand`, `git`), the editor, folder helpers (`strictlyInside`, `removeInside`), atomic file writes (`writeFileAtomic`) and git tree discovery (`findGitTrees`, `repairWorktree`). It imports no other package and throws its own `SystemError` (with the failed `command`); callers that need a coded error map it to `RucherError`.
 
 ## Writers into Carnet
 
@@ -80,6 +80,7 @@ A session is driven by at most one process, `sessions.attached_to`: `{kind: 'int
 ## Configuration
 
 - `@rucher/config` reads only the definition files under the folders it is given: callers pass the user config folder (`rucherPaths(env).config`, from `@rucher/system`) and the workspace (`DefinitionOwner`), so it never reads the environment.
+- The kinds and workflows editors (`core/src/definition-files.ts`, server handlers in `server/src/definitions.ts`) write definition files through core and system (`writeFileAtomic`), never config. A draft is checked before it is written by loading the layers with it read in place of its file (`DraftFile`, the `draft` option of `loadLayered`; such a load is never cached), and only the problems it would bring count, so an already broken definition elsewhere never blocks a save.
 - `@rucher/config` (`packages/config`, private, depends on protocol only; `schema.ts`, `resolve.ts`, `profiles.ts`, `load.ts`): one zod schema flattened to dotted keys, and one pure resolver stacking defaults, global, workspace and launch, last write winning per key (`docs/config.md`). The resolver gets profiles through a lookup function, so it never reads files.
 - Layered definitions (built-in, then user, then workspace, with `extends`) go through one loader, `packages/config/src/layers.ts`, over markdown files whose YAML frontmatter `frontmatter.ts` parses. Autonomy profiles, kinds and workflows use it (`profiles.ts`, `kind-registry.ts`, `workflow-registry.ts`). Kinds turn on its `fallback` (an invalid definition gives way to the valid one below) and `checkAll` (checks between definitions, rerun until every one left holds).
 

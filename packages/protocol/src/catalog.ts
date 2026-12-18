@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import {
   AccessSchema,
   AgentModeSchema,
+  DEFINITION_NAME,
   DefinitionLayerSchema,
   KindDefinitionSchema,
   WorkflowDefinitionSchema,
@@ -68,4 +69,55 @@ export const WorkflowsShowResultSchema = z.object({
   workflow: WorkflowDefinitionSchema,
   path,
   chain: z.array(ChainLinkSchema).min(1),
+});
+
+// The editors write the user or the workspace layer; built-ins are read-only.
+export const EditableLayerSchema = z.enum(['user', 'workspace']);
+
+// What the editor's form holds: the frontmatter without name and extends, and the markdown below it.
+export const DefinitionDraftSchema = z.object({
+  layer: EditableLayerSchema,
+  name: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes'),
+  extends: name.optional(),
+  fields: z
+    .record(z.string(), z.unknown())
+    .refine(
+      (fields) => !('name' in fields) && !('extends' in fields),
+      'name and extends are params',
+    ),
+  body: z.string(),
+});
+
+// Without a draft, every problem of the layers; with one, those the draft would bring.
+export const DefinitionCheckParamsSchema = z.object({
+  workspace,
+  draft: DefinitionDraftSchema.optional(),
+});
+
+export const DefinitionProblemSchema = z.object({
+  name: z.string().nullable(),
+  layer: DefinitionLayerSchema,
+  path,
+  message: z.string(),
+});
+export const DefinitionCheckResultSchema = z.object({
+  problems: z.array(DefinitionProblemSchema),
+});
+
+// Refused with the problems when the draft does not check.
+export const DefinitionSaveParamsSchema = DefinitionDraftSchema.extend({ workspace });
+
+// By default the version that masks it under the same name, extending it; with `as`, a copy.
+export const DefinitionCustomizeParamsSchema = z.object({
+  workspace,
+  name,
+  layer: EditableLayerSchema,
+  as: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes').optional(),
+});
+
+export const DefinitionSaveResultSchema = z.object({
+  name,
+  layer: EditableLayerSchema,
+  path: z.string(),
+  created: z.boolean(),
 });

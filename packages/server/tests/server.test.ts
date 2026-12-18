@@ -356,6 +356,49 @@ test('agents, reports, questions and findings read through the socket; writes ar
   expect((history as ProtocolError).message).toMatch(/server's agents/);
 });
 
+test('the editors check, save and customize kinds and workflows in their layers', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const draft = {
+    layer: 'workspace' as const,
+    name: 'security-review',
+    extends: 'review',
+    fields: { abbr: 'sr', supervisor: ['plan'] },
+    body: 'Review the worktree for security.',
+  };
+  const { problems } = await client.request('kinds.check', {
+    workspace: 'shop',
+    draft,
+  });
+  expect(problems).toEqual([
+    expect.objectContaining({
+      name: 'security-review',
+      message: 'supervisor plan needs produces plan',
+    }),
+  ]);
+  const refused = await client
+    .request('kinds.save', { workspace: 'shop', ...draft })
+    .catch((error: unknown) => error);
+  expect((refused as ProtocolError).data).toEqual({ code: 'INVALID_KIND' });
+  expect((refused as ProtocolError).message).toMatch(/supervisor plan needs produces plan/);
+
+  const saved = await client.request('kinds.save', {
+    workspace: 'shop',
+    ...draft,
+    fields: { abbr: 'sr' },
+  });
+  expect(saved).toMatchObject({ name: 'security-review', layer: 'workspace', created: true });
+  expect(readFileSync(saved.path, 'utf8')).toContain('extends: review');
+  expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({ problems: [] });
+
+  const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
+  expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));
+  const builtIn = await client
+    .request('kinds.save', { layer: 'built-in', name: 'review', fields: {}, body: '' } as never)
+    .catch((error: unknown) => error);
+  expect((builtIn as ProtocolError).message).toMatch(/Invalid kinds.save params/);
+});
+
 test('held sessions refuse other holders; resume refuses another interface; restart releases', async () => {
   const { server, env } = await boot();
   const client = await connect(server);

@@ -12,6 +12,8 @@ export interface ParityEntry {
 const CLIENT = 'Client plumbing: a main has no use for it';
 const HUMAN = "The human's gesture on a session, never a main's";
 const KINDS = 'For the launch card; a main names a kind or a workflow and agent_create resolves it';
+const EDITORS =
+  "The editors' gesture; a main edits a definition file like any other, rucher kinds check checks it";
 
 export const PARITY: Record<FinalMethodName, ParityEntry> = {
   initialize: { action: null, tool: null, reason: CLIENT },
@@ -54,8 +56,14 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   },
   'kinds.list': { action: 'kinds', tool: null, reason: KINDS },
   'kinds.show': { action: 'kinds', tool: null, reason: KINDS },
+  'kinds.check': { action: null, tool: null, reason: EDITORS },
+  'kinds.save': { action: null, tool: null, reason: EDITORS },
+  'kinds.customize': { action: null, tool: null, reason: EDITORS },
   'workflows.list': { action: 'workflows', tool: null, reason: KINDS },
   'workflows.show': { action: 'workflows', tool: null, reason: KINDS },
+  'workflows.check': { action: null, tool: null, reason: EDITORS },
+  'workflows.save': { action: null, tool: null, reason: EDITORS },
+  'workflows.customize': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
   'ref.add': {
     action: 'references.add',

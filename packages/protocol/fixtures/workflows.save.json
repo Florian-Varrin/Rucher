@@ -1,0 +1,40 @@
+{
+  "method": "workflows.save",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 62,
+    "method": "workflows.save",
+    "params": {
+      "workspace": "shop",
+      "layer": "workspace",
+      "name": "secure-feature",
+      "extends": "feature",
+      "fields": {
+        "steps": [
+          {},
+          {},
+          {},
+          {
+            "kind": "security-review",
+            "via": "spawn",
+            "loop": {
+              "back": "resume source",
+              "rounds": 2
+            }
+          }
+        ]
+      },
+      "body": ""
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 62,
+    "result": {
+      "name": "secure-feature",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/workflows/secure-feature.md",
+      "created": true
+    }
+  }
+}

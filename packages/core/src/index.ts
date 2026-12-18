@@ -302,3 +302,13 @@ export {
   workflowSnapshot,
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';
+export {
+  checkDefinitions,
+  customizeDefinition,
+  type DefinitionCategory,
+  type DefinitionDraft,
+  type DefinitionProblem,
+  type EditableLayer,
+  saveDefinition,
+  type SavedDefinition,
+} from './definition-files.ts';
