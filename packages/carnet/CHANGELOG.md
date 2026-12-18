@@ -1,5 +1,12 @@
 # @rucher/carnet
 
+## 0.6.0-beta.3
+
+### Patch Changes
+
+- Updated dependencies [9c70ee8]
+  - @rucher/protocol@0.3.0-beta.3
+
 ## 0.6.0-beta.2
 
 ### Patch Changes

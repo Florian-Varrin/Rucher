@@ -1,6 +1,6 @@
 {
   "name": "rucher",
-  "version": "0.6.0-beta.3",
+  "version": "0.6.0-beta.4",
   "description": "Rucher hooks, skills and cold agents for Claude Code, injected by the rucher CLI",
   "author": {
     "name": "Florian Varrin"
