@@ -1,17 +1,23 @@
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
   agentReportData,
   type CarnetStore,
+  definitions,
   findingsData,
+  kindsListData,
+  kindsShowData,
+  type LaunchSuggestInput,
   listWorkspaces,
   loadWorkspace,
   openCarnetStore,
   questionsData,
   resolvedConfig,
   withoutSessionEnv,
+  workflowsListData,
+  workflowsShowData,
 } from '@rucher/core';
 import {
   type ClientInfo,
@@ -100,6 +106,10 @@ function errorObject(error: unknown) {
   return { code: ERROR_CODES.INTERNAL_ERROR, message: (error as Error).message ?? String(error) };
 }
 
+function workspaceOf(name: string | undefined, env: NodeJS.ProcessEnv) {
+  return name ? loadWorkspace(name, env) : null;
+}
+
 function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   const resolved = resolvedConfig(env, undefined, { profiles: false });
   const value = resolved.values.get('server.idleMinutes');
@@ -111,6 +121,15 @@ function mainOnly(target: { to: string }): void {
     throw new ProtocolError(
       ERROR_CODES.NOT_SUPPORTED,
       `Messages to ${target.to} come with the server's agents; only main for now`,
+    );
+  }
+}
+
+function absolutePath(path: string): void {
+  if (!isAbsolute(path)) {
+    throw new ProtocolError(
+      ERROR_CODES.INVALID_PARAMS,
+      `A document is given by absolute path, not ${path}`,
     );
   }
 }
@@ -147,6 +166,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let net: NetServer | undefined;
   let runners: Runners;
   let relay: Relay;
+  let harness: Harness;
 
   function broadcast<E extends EventName>(event: E, payload: EventPayload<E>, all: boolean): void {
     const line = encodeLine(notification(event, payload as Record<string, unknown>));
@@ -293,6 +313,49 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return findingsData(carnet, session.id, params.agent, params.all);
     },
+    'launch.suggest': async (params: LaunchSuggestInput & { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { session: _session, ...input } = params;
+      const mainTokens =
+        session.mode === 'server' && harness.contextSize
+          ? await harness.contextSize(session.harnessRef ?? session.id).catch(() => undefined)
+          : undefined;
+      return carnet.suggestLaunch(session.id, input, {
+        forkUnavailable:
+          harness.capabilities.fork && harness.fork
+            ? null
+            : `the ${harness.id} harness cannot fork`,
+        mainTokens,
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+    },
+    'kinds.list': (params: { workspace?: string }) =>
+      kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
+    'kinds.show': (params: { workspace?: string; name: string }) =>
+      kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
+    'workflows.list': (params: { workspace?: string }) =>
+      workflowsListData(definitions(env, workspaceOf(params.workspace, env)).workflows()),
+    'workflows.show': (params: { workspace?: string; name: string }) =>
+      workflowsShowData(
+        definitions(env, workspaceOf(params.workspace, env)).workflows(),
+        params.name,
+      ),
+    'ref.add': (params: { session: string; path: string; agent?: string }) => {
+      absolutePath(params.path);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.add(session.id, params.path, { agent: params.agent }) };
+    },
+    'ref.list': (params: { session: string; agent?: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        references: carnet.references.list(session.id, { agent: params.agent, all: params.all }),
+      };
+    },
+    'ref.remove': (params: { session: string; ref: string }) => {
+      if (!/^\d+$/.test(params.ref)) absolutePath(params.ref);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.remove(session.id, params.ref) };
+    },
     'permission.resolve': (params: {
       id: string;
       decision: 'allow' | 'deny';
@@ -407,11 +470,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     relay = new Relay(store);
+    harness = options.harness(store);
     mcp = await startMcpListener(store, tokens, (line) => log.write(line));
     runners = new Runners({
       store,
       env,
-      harness: options.harness(store),
+      harness,
       tokens,
       mcpUrl: () => mcp!.url,
       emit: (event, payload) => broadcast(event, payload, true),

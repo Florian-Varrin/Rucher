@@ -29,7 +29,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
   'launch.suggest': {
-    action: null,
+    action: 'suggestLaunch',
     tool: null,
     reason: "The launch card's defaults; a main's agent_create resolves them as it launches",
   },

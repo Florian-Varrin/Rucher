@@ -35,7 +35,7 @@ import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
-import { addReference, listReferences, removeReference } from '@rucher/carnet';
+import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
@@ -198,6 +198,12 @@ import {
 import { inject, type InjectInput, type InjectResult } from './actions/report.ts';
 import type { ReportSummary } from '@rucher/render';
 import { summarizeReport } from './kinds.ts';
+import {
+  type LaunchHost,
+  type LaunchSuggestInput,
+  type LaunchSuggestion,
+  suggestLaunch,
+} from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
 
 export interface CarnetOptions {
@@ -248,6 +254,10 @@ export class Carnet {
 
   workflows(kinds: KindRegistry = this.kinds()): WorkflowRegistry {
     return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
+  }
+
+  suggestLaunch(session: string, input: LaunchSuggestInput, host: LaunchHost): LaunchSuggestion {
+    return suggestLaunch(this, session, input, host);
   }
 
   readonly runs = {
@@ -639,6 +649,10 @@ export class Carnet {
     },
     remove: (session: string, idOrPath: string) =>
       this.write(() => removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory)),
+    get: (session: string, id: number) => {
+      const reference = getReference(this.ctx, id);
+      return reference?.session === session ? reference : undefined;
+    },
   };
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.

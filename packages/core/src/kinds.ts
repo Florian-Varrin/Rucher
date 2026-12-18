@@ -25,7 +25,17 @@ import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
 
-function mainContext(
+// A fork must start even when a config file is broken, so the hint reads it leniently.
+export function coldAboveSetting(carnet: Carnet): number | undefined {
+  const coldAbove = lenientSetting(
+    rucherPaths(carnet.env).config,
+    carnet.workspace,
+    'context.coldAbove',
+  );
+  return typeof coldAbove === 'number' ? coldAbove : undefined;
+}
+
+export function mainContext(
   carnet: Carnet,
   sessionId: string,
 ): { tokens: number; coldAbove?: number | undefined } | undefined {
@@ -37,13 +47,7 @@ function mainContext(
     .find((path) => path.endsWith('.jsonl'));
   const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
   if (!tokens) return undefined;
-  // A fork must start even when a config file is broken, so the hint reads it leniently.
-  const coldAbove = lenientSetting(
-    rucherPaths(carnet.env).config,
-    carnet.workspace,
-    'context.coldAbove',
-  );
-  return { tokens, coldAbove: typeof coldAbove === 'number' ? coldAbove : undefined };
+  return { tokens, coldAbove: coldAboveSetting(carnet) };
 }
 
 export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
