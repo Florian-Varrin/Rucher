@@ -241,6 +241,15 @@ export {
   prepareAgentStart,
   runsAgents,
 } from './agent-runtime.ts';
+export {
+  discussionContexts,
+  endedContext,
+  injectedContext,
+  launchedContext,
+  type MainContextDelivery,
+  queueForMain,
+  takeMainContext,
+} from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './agent-worktree.ts';
 export {
   type OwnPlaces,

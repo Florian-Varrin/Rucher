@@ -231,9 +231,15 @@ test('chat routes @agent, @all and /interrupt @agent, and prints agent lines wit
       .sent.map((sent) => sent.text)
       .slice(1),
   ).toEqual(['hello', 'status?', expect.stringContaining('call agent_done')]);
-  expect(main.sent.map((sent) => sent.text)).toEqual(['status?', '@nobody hi']);
+  // The main is told of the launch it did not make, ahead of the human's message.
+  expect(main.sent.map((sent) => sent.text)).toEqual([
+    expect.stringMatching(
+      /^<rucher-context>\nagent look launched [^\n]*\n<\/rucher-context>\n\nstatus\?$/,
+    ),
+    '@nobody hi',
+  ]);
   const output = io.output.join('');
-  expect(output).toContain('\necho: status?\n');
+  expect(output).toContain('</rucher-context>\n\nstatus?\n');
   expect(output).toContain('[look] [agent_done]\n');
   expect(output).toContain('[look] [ended: review]\n');
   other.close();

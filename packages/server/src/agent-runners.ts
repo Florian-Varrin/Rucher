@@ -3,6 +3,7 @@ import {
   type Agent,
   type Carnet,
   type CarnetStore,
+  endedContext,
   prepareAgentStart,
   type Session,
   type TranscriptUsage,
@@ -384,6 +385,7 @@ export class AgentRunners {
     });
   }
 
+  // Once per end: to clients now, to the main with what next reaches it.
   private done(agent: Agent): void {
     this.options.emit('agent.done', {
       session: agent.session,
@@ -395,6 +397,12 @@ export class AgentRunners {
         ? { blocked: { cause: agent.blockedCause } }
         : {}),
     });
+    try {
+      const carnet = this.options.store.forSession(agent.session);
+      carnet.mainContext.enqueue(agent.session, endedContext(carnet, agent));
+    } catch (error) {
+      this.options.log(`agent ${agent.name} end not queued: ${(error as Error).message}`);
+    }
   }
 
   // agent_done left its end pending: the end of the turn publishes it, once.

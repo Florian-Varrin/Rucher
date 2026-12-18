@@ -207,7 +207,8 @@ test('Modify resumes a waiting agent; @agent and @all reach agents; close stops 
     text: 'status?',
   });
   expect((await echoed).text).toBe('echo: status?');
-  expect(harness.runners[0]!.sent.at(-1)?.text).toBe('status?');
+  // Behind what the main was told of look: launched from a client, then waiting.
+  expect(harness.runners[0]!.sent.at(-1)?.text).toMatch(/<\/rucher-context>\n\nstatus\?$/);
 
   const closed = await client.request('agent.close', { session: session.id, agent: 'look' });
   expect(closed.agent.status).toBe('closed');

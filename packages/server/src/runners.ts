@@ -5,6 +5,7 @@ import {
   type EnqueueMainContextInput,
   journalPermission,
   listWorkspaces,
+  type MainContextVia,
   prepareServerNew,
   prepareServerResume,
   serverPermissionRule,
@@ -12,6 +13,7 @@ import {
   type Session,
   type SessionKind,
   sessionFiles,
+  takeMainContext,
 } from '@rucher/core';
 import {
   type Effort,
@@ -134,6 +136,27 @@ export class Runners {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
   };
+
+  /**
+   * The main's queued context, marked delivered, for a route that reaches it anyway: never a
+   * message of its own, which would make it answer.
+   */
+  mainContext(session: string, via: MainContextVia): string | undefined {
+    try {
+      const delivery = takeMainContext(this.options.store.forSession(session), session, via);
+      if (!delivery) return undefined;
+      this.options.emit('main.context', {
+        session,
+        lines: delivery.lines,
+        via: delivery.via,
+        at: delivery.at,
+      });
+      return delivery.text;
+    } catch (error) {
+      this.options.log(`session ${session} context not delivered: ${(error as Error).message}`);
+      return undefined;
+    }
+  }
 
   setEffort(agent: number, effort: Effort | undefined): void {
     this.agents.setEffort(agent, effort);
@@ -378,7 +401,8 @@ export class Runners {
     live.activity = 'working';
     carnet.turn.start(session.id);
     this.options.changed();
-    await live.runner.send({ text });
+    const context = this.mainContext(session.id, 'message');
+    await live.runner.send({ text: context ? `${context}\n\n${text}` : text });
     return true;
   }
 

@@ -5,14 +5,14 @@ import {
   claudeHistory,
   findClaudeCode,
 } from '@rucher/harness-claude-code/sdk';
-import { type RunningServer, startServer } from './server.ts';
+import { type MainChannel, type RunningServer, startServer } from './server.ts';
 
 export interface RunServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
 }
 
-function hooks(store: CarnetStore): ClaudeCodeHooks {
+function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   return {
     preToolUse: ({ session, agent, tool, input, cwd, roots, access }) =>
       guardServerCall(store.forSession(session), {
@@ -24,11 +24,14 @@ function hooks(store: CarnetStore): ClaudeCodeHooks {
         roots,
         access,
       }),
-    postToolUse: () => undefined,
+    postToolUse: (session, agent) =>
+      agent === undefined ? main.context(session, 'tool') : undefined,
     sessionStart: (id, source, agent) => {
       if (agent !== undefined) return undefined;
       const carnet = store.forSession(id);
       const parts = sessionContext(carnet, carnet.sessions.require(id), source);
+      const queued = source === 'compact' ? main.context(id, 'compaction') : undefined;
+      if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },
   };
@@ -41,8 +44,8 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
     env: options.env,
     version: options.version,
     harnessStatus: { id: 'claude-code', ...claude },
-    harness: (store) =>
-      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store) }),
+    harness: (store, main) =>
+      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, main) }),
     history: claudeHistory,
   });
 }
