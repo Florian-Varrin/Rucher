@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -10,14 +10,12 @@ import { seed, seedServerSession, WORKSPACE } from '../dev/seed.ts';
 const byText = (a: string, b: string) => a.localeCompare(b);
 
 let server: RunningServer | undefined;
-let root: string | undefined;
 afterEach(async () => {
   await server?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
 });
 
 test('the seeded dev server serves its agents and a pending permission', async () => {
-  root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
   const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
   seed(env, root);
   server = await startServer({
@@ -53,7 +51,7 @@ test('the seeded dev server serves its agents and a pending permission', async (
 });
 
 test('the scripted main streams reasoning, tools and its reply, and keeps a transcript', async () => {
-  root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
   const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
   seed(env, root);
   const transcripts: Transcripts = new Map();

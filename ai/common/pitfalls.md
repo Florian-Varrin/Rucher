@@ -56,6 +56,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 ## CLI and tests
 
 - **Tests must isolate every real location**: temporary `RUCHER_HOME` and `CLAUDE_CONFIG_DIR`, and strip inherited `RUCHER_*` variables, or they read the real Claude projects folder or pick the running session's workspace.
+- **Tests leak temporary folders unless they land under the run's root**: a day of runs exhausts the inodes of a tmpfs `/tmp`. Each package's `test.globalSetup` (`packages/system/tests/temp-root.ts`) points `TMPDIR`, `TMP` and `TEMP` at one `rt-*` folder and removes it after the last test file. Removing a server's folder earlier races it: a stopped server's sockets emit their close, which it logs, a loop turn after `stop()` resolves. A run killed midway leaves its root. The root's name stays short: macOS caps Unix socket paths at 104 bytes. `vp run` does not pass `TMPDIR` to its tasks, so `TMPDIR=… pnpm run ready` does not move the tests' folders; `pnpm -r test` does.
 - **Definitions and `workspace.json` are cached by file stamp** (`mtimeMs`, size, inode): a test that rewrites one with the same size within one clock tick bumps its mtime (`utimesSync`) or reads the old definition.
 - **Tests spawning the built binary are slower on CI runners**: they carry their own timeout.
 - **citty ignores unknown flags**: a renamed boolean flag silently takes the default path in its old form.
