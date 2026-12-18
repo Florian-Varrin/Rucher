@@ -1,5 +1,80 @@
 # @rucher/carnet
 
+## 0.6.0
+
+### Minor Changes
+
+- b49cbf3: An agent whose environment stops it ends with `agent_done` blocked, giving the cause on one line and what it tried, instead of working around it. It waits in "Waiting on you" as blocked with its cause, not finished, and `agent_step answered` sends it back to work. Schema v30 adds the `blocked` status and the `blocked_cause` column; the protocol's agent view gains `blockedCause`.
+- dfa1998: Breaking change. `CLAUDE_CODE_HARNESS` is removed from `@rucher/carnet` with no alias: import `DEFAULT_HARNESS`, new in `@rucher/protocol`, instead. The value stays `claude-code`.
+- adf7647: Breaking change. A worktree agent's `deliver` (`{ level, target }`, per kind, per config level or at launch) says how its work lands: kept in its worktree, applied, committed on the main checkout, or committed on its own branch and pushed with a PR the main opens with `gh` after asking. It replaces `apply.target` and `apply.commit`, which are refused with no alias. The `bot` profile delivers by PR, and a profile chosen at a level now replaces the one below it whole. `rucher sessions clean` keeps an own branch until its PR is recorded, even with `--force`.
+- 01681cd: Breaking change. The `cursor` harness is renamed `grok-build`, with no alias: `cursor` is refused in config, profiles and launch options. Schema v28 rewrites it in agents, sessions, saved profiles and workflow run snapshots, and a 0.5 `hosts` or `backends` key named `cursor` is read as `grok-build`.
+- 01681cd: Breaking change. Carnet notes are removed: the `note_*` tools, `rucher notes`, their injection at session start, `dream`, the `notes` attachment and the Learnings note kinds are gone, with no alias. Schema v29 deletes every note without export: run `rucher notes --md` on 0.6.0-beta.1 or earlier before upgrading to keep them, and move what is worth keeping into instruction files. A config with `decide.decisions.dream` no longer validates. `rucher ws drop --purge` now deletes only the run directory.
+- adf7647: Breaking changes. Rucher is split into data, logic, text, harness and MCP packages: `@rucher/carnet` is data only, its `./mcp` export and wording helpers are gone, and `RucherError` in `@rucher/protocol` replaces `CarnetError`. The plugin now ships inside the CLI and `rucher` injects it with the MCP server (named `rucher`) into every launch: the marketplace, `.mcp.json` and the `rucher@rucher` and `rucher-beta@rucher` plugins are retired, so uninstall them. Vocabulary: harness `claude-code`, interface `claude-code` or `rucher`, mode `interactive` or `server`; schema v27 renames the session columns, and a workspace's `hosts` or `backends` key is rewritten once under `harnesses`. `rucher serve`, `--backend` and the plugin version lag line are removed with no alias. A second `rucher resume` of a session another launch holds is refused (`ATTACHED`).
+
+### Patch Changes
+
+- adf7647: Lighter prompts: a shorter skill, rules that carry their reasons, and no insistence words. An agent that ends its turn on background tasks without `agent_done` stays running, and every open agent shows on the board.
+- Updated dependencies [b49cbf3]
+- Updated dependencies [9c70ee8]
+- Updated dependencies [dfa1998]
+- Updated dependencies [adf7647]
+- Updated dependencies [01681cd]
+- Updated dependencies [f7dc737]
+- Updated dependencies [01681cd]
+- Updated dependencies [adf7647]
+- Updated dependencies [adf7647]
+- Updated dependencies [b49cbf3]
+- Updated dependencies [b49cbf3]
+  - @rucher/protocol@0.3.0
+
+## 0.6.0-beta.3
+
+### Patch Changes
+
+- Updated dependencies [9c70ee8]
+  - @rucher/protocol@0.3.0-beta.3
+
+## 0.6.0-beta.2
+
+### Patch Changes
+
+- Updated dependencies [f7dc737]
+  - @rucher/protocol@0.3.0-beta.2
+
+## 0.6.0-beta.1
+
+### Minor Changes
+
+- b49cbf3: An agent whose environment stops it ends with `agent_done` blocked, giving the cause on one line and what it tried, instead of working around it. It waits in "Waiting on you" as blocked with its cause, not finished, and `agent_step answered` sends it back to work. Schema v30 adds the `blocked` status and the `blocked_cause` column; the protocol's agent view gains `blockedCause`.
+- dfa1998: Breaking change. `CLAUDE_CODE_HARNESS` is removed from `@rucher/carnet` with no alias: import `DEFAULT_HARNESS`, new in `@rucher/protocol`, instead. The value stays `claude-code`.
+- 01681cd: Breaking change. The `cursor` harness is renamed `grok-build`, with no alias: `cursor` is refused in config, profiles and launch options. Schema v28 rewrites it in agents, sessions, saved profiles and workflow run snapshots, and a 0.5 `hosts` or `backends` key named `cursor` is read as `grok-build`.
+- 01681cd: Breaking change. Carnet notes are removed: the `note_*` tools, `rucher notes`, their injection at session start, `dream`, the `notes` attachment and the Learnings note kinds are gone, with no alias. Schema v29 deletes every note without export: run `rucher notes --md` on 0.6.0-beta.1 or earlier before upgrading to keep them, and move what is worth keeping into instruction files. A config with `decide.decisions.dream` no longer validates. `rucher ws drop --purge` now deletes only the run directory.
+
+### Patch Changes
+
+- Updated dependencies [b49cbf3]
+- Updated dependencies [dfa1998]
+- Updated dependencies [01681cd]
+- Updated dependencies [01681cd]
+- Updated dependencies [b49cbf3]
+- Updated dependencies [b49cbf3]
+  - @rucher/protocol@0.3.0-beta.1
+
+## 0.6.0-beta.0
+
+### Minor Changes
+
+- adf7647: Breaking change. A worktree agent's `deliver` (`{ level, target }`, per kind, per config level or at launch) says how its work lands: kept in its worktree, applied, committed on the main checkout, or committed on its own branch and pushed with a PR the main opens with `gh` after asking. It replaces `apply.target` and `apply.commit`, which are refused with no alias. The `bot` profile delivers by PR, and a profile chosen at a level now replaces the one below it whole. `rucher sessions clean` keeps an own branch until its PR is recorded, even with `--force`.
+- adf7647: Breaking changes. Rucher is split into data, logic, text, harness and MCP packages: `@rucher/carnet` is data only, its `./mcp` export and wording helpers are gone, and `RucherError` in `@rucher/protocol` replaces `CarnetError`. The plugin now ships inside the CLI and `rucher` injects it with the MCP server (named `rucher`) into every launch: the marketplace, `.mcp.json` and the `rucher@rucher` and `rucher-beta@rucher` plugins are retired, so uninstall them. Vocabulary: harness `claude-code`, interface `claude-code` or `rucher`, mode `interactive` or `server`; schema v27 renames the session columns, and a workspace's `hosts` or `backends` key is rewritten once under `harnesses`. `rucher serve`, `--backend` and the plugin version lag line are removed with no alias. A second `rucher resume` of a session another launch holds is refused (`ATTACHED`).
+
+### Patch Changes
+
+- adf7647: Lighter prompts: a shorter skill, rules that carry their reasons, and no insistence words. An agent that ends its turn on background tasks without `agent_done` stays running, and every open agent shows on the board.
+- Updated dependencies [adf7647]
+- Updated dependencies [adf7647]
+- Updated dependencies [adf7647]
+  - @rucher/protocol@0.3.0-beta.0
+
 ## 0.5.0
 
 ### Minor Changes
