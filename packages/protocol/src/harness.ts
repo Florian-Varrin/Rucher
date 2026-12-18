@@ -1,5 +1,4 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { Ref } from './model/reserved.ts';
 import type { EFFORTS } from './server.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
@@ -32,12 +31,6 @@ export interface Capabilities {
 
 export type Access = 'read-only' | 'worktree' | 'main';
 
-// The server joins the attachments itself, so the main never copies them.
-export interface Brief {
-  mission: string;
-  attachments: Ref[];
-}
-
 export interface StartOpts {
   cwd: string;
   dirs: string[];
@@ -48,7 +41,10 @@ export interface StartOpts {
   systemAppend: string;
   // Added to the agent's environment.
   env?: Record<string, string>;
-  brief?: Brief;
+  // The Carnet agent this runner is; absent for a main. The server sends its first message.
+  agent?: { session: string; id: number };
+  // A fork resumes its parent up to this harness message id instead of its whole conversation.
+  forkAt?: string;
   // The Rucher MCP over HTTP; the token is the agent's identity.
   mcp: { url: string; token: string };
   access: Access;

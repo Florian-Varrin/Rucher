@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { AsyncQueue } from '@rucher/core';
 import type {
   Effort,
@@ -10,7 +11,9 @@ import type {
 } from '@rucher/protocol';
 
 // Echoes each message, asks a permission for a text that starts with "ask ", and fails the turn
-// for one that starts with "fail ".
+// for one that starts with "fail ". A scripted agent: each line `call <tool> <json arguments>`
+// calls that Carnet tool over the runner's MCP URL with its token, then the turn replies with the
+// tool results.
 export class FakeRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -24,9 +27,13 @@ export class FakeRunner implements Runner {
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
 
+  private mcp: Promise<McpClient> | undefined;
+  private script: Promise<void> = Promise.resolve();
+
   constructor(
     readonly opts: StartOpts,
     readonly resumed: string | undefined,
+    readonly forkedFrom?: string,
   ) {
     this.id = resumed ?? opts.sessionId ?? randomUUID();
     this.harnessRef = Promise.resolve(this.id);
@@ -44,11 +51,67 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
+    const calls = input.text.split('\n').filter((line) => line.startsWith('call '));
+    if (calls.length > 0) {
+      this.script = this.script.then(() => this.run(calls));
+      return this.script;
+    }
     if (input.text.startsWith('fail ')) {
       this.output.push({ type: 'turn-end', reason: 'failed' });
       return;
     }
     this.reply(`echo: ${input.text}`);
+  }
+
+  private connect(): Promise<McpClient> {
+    this.mcp ??= (async () => {
+      const client = new McpClient({ name: 'fake-agent', version: '0.0.0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(this.opts.mcp.url), {
+          requestInit: { headers: { Authorization: `Bearer ${this.opts.mcp.token}` } },
+        }),
+      );
+      return client;
+    })();
+    return this.mcp;
+  }
+
+  private async run(calls: string[]): Promise<void> {
+    const results: string[] = [];
+    for (const line of calls) {
+      const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
+      const args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
+      const id = randomUUID();
+      this.output.push({ type: 'tool', id, name, input: args, status: 'started' });
+      try {
+        const result = await (await this.connect()).callTool({ name, arguments: args });
+        const text = (result.content as { type: string; text?: string }[])
+          .map((block) => block.text ?? '')
+          .join('');
+        const failed = result.isError === true;
+        this.output.push({
+          type: 'tool',
+          id,
+          name,
+          input: null,
+          status: failed ? 'failed' : 'done',
+          output: text,
+        });
+        results.push(failed ? `${name} failed: ${text}` : text);
+      } catch (error) {
+        const message = (error as Error).message;
+        this.output.push({
+          type: 'tool',
+          id,
+          name,
+          input: null,
+          status: 'failed',
+          output: message,
+        });
+        results.push(`${name} failed: ${message}`);
+      }
+    }
+    this.reply(results.join('\n'));
   }
 
   private reply(text: string): void {
@@ -80,6 +143,9 @@ export class FakeRunner implements Runner {
 
   async close(): Promise<void> {
     this.closed = true;
+    const mcp = this.mcp;
+    this.mcp = undefined;
+    if (mcp) await (await mcp.catch(() => undefined))?.close();
     if (this.closeGate) {
       this.output.push({ type: 'activity', activity: 'working' });
       await this.closeGate;
@@ -101,9 +167,9 @@ type FakeHarness = Harness & { runners: FakeRunner[]; startError?: Error; stream
 
 export function fakeHarness(): FakeHarness {
   const runners: FakeRunner[] = [];
-  const make = (opts: StartOpts, resumed?: string) => {
+  const make = (opts: StartOpts, resumed?: string, forkedFrom?: string) => {
     if (harness.startError) throw harness.startError;
-    const runner = new FakeRunner(opts, resumed);
+    const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
     runners.push(runner);
     return runner;
@@ -112,7 +178,7 @@ export function fakeHarness(): FakeHarness {
     id: 'claude-code',
     runners,
     capabilities: {
-      fork: false,
+      fork: true,
       resume: true,
       steer: true,
       permission: 'callback',
@@ -128,6 +194,7 @@ export function fakeHarness(): FakeHarness {
     models: () => Promise.resolve([{ id: 'fake', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
+    fork: (parent, opts) => make(opts, undefined, parent),
   };
   return harness;
 }

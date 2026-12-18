@@ -108,6 +108,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
           calls.push(call);
           return call.tool === 'Write' ? 'outside the workspace' : undefined;
         },
+        postToolUse: () => undefined,
         sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
       },
     },
@@ -164,6 +165,106 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
     hookSpecificOutput: { additionalContext: 'digest' },
   });
+});
+
+test('an agent runner gives its Carnet session and agent id to every hook', async () => {
+  const seen: unknown[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: { CLAUDE_CONFIG_DIR: temp() },
+      hooks: {
+        preToolUse: (call) => {
+          seen.push(['pre', call.session, call.agent, call.access]);
+          return undefined;
+        },
+        postToolUse: (session, agent) => {
+          seen.push(['post', session, agent]);
+          return 'agent 7 is done';
+        },
+        sessionStart: (session, source, agent) => {
+          seen.push(['start', session, source, agent]);
+          return undefined;
+        },
+      },
+    },
+    {
+      cwd: '/wt/fix',
+      dirs: [],
+      systemAppend: 'contract',
+      mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
+      access: 'worktree',
+      roots: ['/wt/fix'],
+      agent: { session: 's1', id: 7 },
+    },
+    {
+      session: 'conversation-of-the-agent',
+      canUseTool: () => Promise.resolve({ behavior: 'allow' }),
+    },
+  );
+  expect(options).toMatchObject({
+    permissionMode: 'acceptEdits',
+    disallowedTools: ['Agent', 'Task'],
+    mcpServers: { rucher: { headers: { Authorization: 'Bearer agent-token' } } },
+  });
+  const signal = new AbortController().signal;
+  const call = { tool_name: 'Edit', tool_input: {}, cwd: '/wt/fix', tool_use_id: 't1' };
+  const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
+  expect(
+    await pre({ ...call, hook_event_name: 'PreToolUse' } as unknown as HookInput, 't1', { signal }),
+  ).toEqual({});
+  const post = options.hooks!.PostToolUse![0]!.hooks[0]!;
+  expect(
+    await post(
+      { ...call, hook_event_name: 'PostToolUse', tool_response: 'ok' } as unknown as HookInput,
+      't1',
+      { signal },
+    ),
+  ).toEqual({
+    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'agent 7 is done' },
+  });
+  const start = options.hooks!.SessionStart![0]!.hooks[0]!;
+  await start(
+    { hook_event_name: 'SessionStart', source: 'compact' } as unknown as HookInput,
+    undefined,
+    {
+      signal,
+    },
+  );
+  expect(seen).toEqual([
+    ['pre', 's1', 7, 'worktree'],
+    ['post', 's1', 7],
+    ['start', 's1', 'compact', 7],
+  ]);
+});
+
+test('a main with nothing to add gets no PostToolUse output', async () => {
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: { CLAUDE_CONFIG_DIR: temp() },
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: (session, agent) =>
+          agent === undefined && session === 's1' ? undefined : 'x',
+        sessionStart: () => undefined,
+      },
+    },
+    {
+      cwd: '/run',
+      dirs: [],
+      systemAppend: '',
+      mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+      access: 'main',
+      roots: ['/run'],
+    },
+    { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
+  );
+  const post = options.hooks!.PostToolUse![0]!.hooks[0]!;
+  const input = { hook_event_name: 'PostToolUse', tool_name: 'Read', tool_input: {}, cwd: '/run' };
+  expect(
+    await post(input as unknown as HookInput, 't1', { signal: new AbortController().signal }),
+  ).toEqual({});
 });
 
 // Shapes recorded from the SDK's partial-message stream, trimmed to the fields read.

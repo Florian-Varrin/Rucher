@@ -196,6 +196,29 @@ test('the main reaches Carnet over HTTP with its own token, revoked at close', a
   await expect(connectMcp()).rejects.toThrow();
 });
 
+test('a scripted runner calls Carnet tools over its MCP URL with its token', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'scripted',
+    kind: 'active',
+  });
+  const tool = next(client, 'chat.tool');
+  const reply = next(client, 'chat.message');
+  await client.request('chat.send', {
+    session: 'scripted',
+    target: { to: 'main' },
+    text: 'call table_set {"text":"Scripted"}',
+  });
+  expect(await tool).toMatchObject({ name: 'table_set', status: 'started' });
+  expect((await reply).text).not.toContain('failed');
+  const store = openCarnetStore({ env });
+  expect(store.forSession(session.id).table.get(session.id)?.text).toBe('Scripted');
+  store.close();
+  await client.request('session.close', { session: 'scripted' });
+});
+
 test('a permission goes to every client and the first answer wins', async () => {
   const { server } = await boot();
   const first = await connect(server);

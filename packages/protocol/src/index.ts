@@ -17,7 +17,6 @@ export type {
   Access,
   Harness,
   HarnessId,
-  Brief,
   Capabilities,
   Effort,
   ModelInfo,

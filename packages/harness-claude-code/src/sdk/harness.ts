@@ -30,18 +30,22 @@ import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 // Claude Code's native subagents: a server-launched agent's work is the server's to split.
 export const SUBAGENT_TOOLS = ['Agent', 'Task'];
 
+// session is the Carnet session; agent is absent for its main.
 export interface ClaudeCodeHooks {
   // A deny reason, or undefined to let the call through to Claude Code's own rules.
   preToolUse(call: {
     session: string;
+    agent?: number;
     tool: string;
     input: unknown;
     cwd: string;
     roots: string[];
     access: Access;
   }): string | undefined;
+  // Context the model reads with the tool's result, within the same turn.
+  postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
-  sessionStart(session: string, source: string): string | undefined;
+  sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -137,13 +141,16 @@ export function sessionOptions(
   opts: StartOpts,
   runner: { canUseTool: CanUseTool; session: string },
 ): Options {
+  const session = opts.agent?.session ?? runner.session;
+  const agent = opts.agent?.id;
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
     if (SUBAGENT_TOOLS.includes(input.tool_name)) {
       return deny('Subagents are not available here: the Rucher server runs the agents');
     }
     const reason = harness.hooks.preToolUse({
-      session: runner.session,
+      session,
+      ...(agent === undefined ? {} : { agent }),
       tool: input.tool_name,
       input: input.tool_input,
       cwd: input.cwd,
@@ -154,9 +161,16 @@ export function sessionOptions(
   };
   const sessionStart: HookCallback = async (input) => {
     if (input.hook_event_name !== 'SessionStart') return {};
-    const context = harness.hooks.sessionStart(runner.session, input.source);
+    const context = harness.hooks.sessionStart(session, input.source, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } }
+      : {};
+  };
+  const postToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PostToolUse') return {};
+    const context = harness.hooks.postToolUse(session, agent);
+    return context
+      ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
       : {};
   };
   return {
@@ -175,6 +189,7 @@ export function sessionOptions(
     disallowedTools: SUBAGENT_TOOLS,
     hooks: {
       PreToolUse: [{ hooks: [preToolUse] }],
+      PostToolUse: [{ hooks: [postToolUse] }],
       SessionStart: [{ hooks: [sessionStart] }],
     },
     mcpServers: {
@@ -306,6 +321,7 @@ function conversationOptions(start: Start, opts: StartOpts): Partial<Options> {
     return {
       resume: start.parent,
       forkSession: true,
+      ...(opts.forkAt ? { resumeSessionAt: opts.forkAt } : {}),
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
     };
   }

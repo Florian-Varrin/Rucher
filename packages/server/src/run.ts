@@ -28,7 +28,9 @@ function hooks(store: CarnetStore, env: NodeJS.ProcessEnv): ClaudeCodeHooks {
       });
       return verdict.allow ? undefined : verdict.reason;
     },
-    sessionStart: (id, source) => {
+    postToolUse: () => undefined,
+    sessionStart: (id, source, agent) => {
+      if (agent !== undefined) return undefined;
       const carnet = store.forSession(id);
       const parts = sessionContext(carnet, carnet.sessions.require(id), source);
       return parts.length > 0 ? parts.join('\n\n') : undefined;

@@ -14,7 +14,11 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
     const harness = claudeCodeHarness({
       path: findClaudeCode(process.env).path,
       env: process.env,
-      hooks: { preToolUse: () => undefined, sessionStart: () => undefined },
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+      },
     });
     const sessionId = randomUUID();
     const opts = {
@@ -46,6 +50,102 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
     expect(await resumed.harnessRef).toBe(sessionId);
     expect((await reply(resumed, 'Again.')).some((event) => event.type === 'turn-end')).toBe(true);
     await resumed.close();
+  },
+  180_000,
+);
+
+type LiveRunner = ReturnType<ReturnType<typeof claudeCodeHarness>['start']>;
+
+// Allows every permission ask, so a turn that uses a tool runs to its end.
+async function liveTurn(runner: LiveRunner, text: string): Promise<RunnerEvent[]> {
+  await runner.send({ text });
+  const events: RunnerEvent[] = [];
+  for await (const event of runner.events()) {
+    events.push(event);
+    if (event.type === 'permission') runner.resolvePermission(event.id, true);
+    if (event.type === 'turn-end') break;
+  }
+  return events;
+}
+
+function said(events: RunnerEvent[]): string {
+  return events
+    .map((event) => (event.type === 'message' ? event.text : ''))
+    .join('\n')
+    .toLowerCase();
+}
+
+function liveOpts(cwd: string) {
+  return {
+    cwd,
+    dirs: [],
+    model: 'haiku',
+    systemAppend: 'Be brief.',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 'none' },
+    access: 'main' as const,
+    roots: [cwd],
+  };
+}
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: a fork made after the main turn ends sees the whole turn, tool results included',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), sessionId });
+    await liveTurn(
+      main,
+      'Run the Bash command `echo ZEBRA-$((40+2))`, then reply with the single word done.',
+    );
+    await main.close();
+    const fork = harness.fork!(sessionId, {
+      ...liveOpts(cwd),
+      agent: { session: sessionId, id: 1 },
+    });
+    expect(await fork.harnessRef).not.toBe(sessionId);
+    const events = await liveTurn(
+      fork,
+      'Without running anything, what exactly did the Bash command print earlier? Reply with that output only.',
+    );
+    expect(said(events)).toContain('zebra-42');
+    await fork.close();
+  },
+  180_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: PostToolUse additionalContext reaches the model within the same turn',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    let delivered = 0;
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () =>
+          delivered++ === 0 ? 'Rucher context: the passphrase is QUOKKA-7.' : undefined,
+        sessionStart: () => undefined,
+      },
+    });
+    const main = harness.start({ ...liveOpts(cwd), sessionId: randomUUID() });
+    const events = await liveTurn(
+      main,
+      'Run the Bash command `echo hi`. Then, if any context came with the tool result, quote the passphrase it gives; otherwise reply none.',
+    );
+    expect(events.filter((event) => event.type === 'turn-end')).toHaveLength(1);
+    expect(delivered).toBeGreaterThan(0);
+    expect(said(events)).toContain('quokka-7');
+    await main.close();
   },
   180_000,
 );
