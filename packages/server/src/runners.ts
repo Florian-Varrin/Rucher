@@ -100,6 +100,7 @@ export class Runners {
   info(): RunnerInfo[] {
     return [...this.live.values()].map((live) => ({
       session: live.session,
+      agent: null,
       harness: this.options.harness.id,
       activity: live.activity,
       permissions: [...this.permissions.values()]

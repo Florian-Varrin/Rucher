@@ -165,6 +165,7 @@ import {
   finishWith,
   type FinishResult,
   type FinishWithInput,
+  modify,
   step,
   type StepAgentInput,
   type StepResult,
@@ -440,6 +441,8 @@ export class Carnet {
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
       this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
+    modify: (session: string, name: string, text: string): Agent =>
+      this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
     step: (session: string, input: StepAgentInput): StepResult =>
       this.write(() => step(this, session, parseAction('agent.step', input))),
     drop: (session: string, name: string, reason?: string) =>

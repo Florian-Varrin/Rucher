@@ -95,6 +95,9 @@ Choices that hold today, with their reason. A decision that changes is edited he
 - **Server mains get the server rules** (`SERVER_RULES`, generated from `docs/workflow.md`): the user's `prompt.md` replaces rules written for a Claude Code main, so it does not reach them.
 - **State reaches clients as the changes feed, polled**: Carnet is written by other processes, so the server polls `changes` and pushes batches to subscribers with a few derived events; a subscriber behind purged changes gets `resync: true`, and pending permission questions are part of `state.snapshot`.
 - **One chat method for every target** (`chat.send` with a `ChatTarget`): only `main` is served in step 2.
+- **Carnet state reaches clients only through `changes`; named events carry what Carnet does not hold**: the feed already has agents, questions, findings, discussions and the Main line, so a named event for them would duplicate it and could disagree with it. A client refetches the list a change names. Events are kept for the runner stream, its activity line (`agent.status`), permission questions, the end of an agent (`agent.done`) and `main.context`; the drafts `question.added`, `table.changed` and `discussion.changed` were dropped.
+- **One protocol method per gesture, an agent named by its name**: `agent.promote` and `agent.inject` match the tools and `ACTION_SCHEMAS`, a spawn is `agent.create` and none is `agent.close`; no `agent.next` union, and no `agent.later`, since Later changes nothing. Methods return data and tools return text, both from the same core gather or action (`core/src/agent-data.ts`, `kinds.ts`).
+- **A final method may wait for its server handler**: one without a handler answers `NOT_SUPPORTED` like a draft, so the agent schemas went final for the GUI before the server runs agents. The server answers the reads only; a write that touched Carnet without a runner to resume the agent would leave it waiting on nothing.
 
 ## GUI
 

@@ -222,3 +222,19 @@ test('a name holding a workspace kind name or abbr is refused', () => {
     expect(codeOf(start(name)), name).toBeUndefined();
   }
 });
+
+test('modify sends an open agent back to work and journals the text; a closed one is refused', () => {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
+  carnet.agents.finish(SESSION, 'banner', { reportPath: '/tmp/banner.md', hasQuestions: true });
+  const modified = carnet.agents.modify(SESSION, 'banner', 'Use the `/api/banner` route instead');
+  expect(modified).toMatchObject({ status: 'running', note: null });
+  expect(carnet.events.read(SESSION).at(-1)).toMatchObject({
+    type: 'answered',
+    agent: 'banner',
+    note: 'Use the `/api/banner` route instead',
+  });
+  expect(codeOf(() => carnet.agents.modify(SESSION, 'banner', ''))).toBe('INVALID_INPUT');
+  carnet.agents.drop(SESSION, 'banner');
+  expect(codeOf(() => carnet.agents.modify(SESSION, 'banner', 'more'))).toBe('INVALID_STATUS');
+});

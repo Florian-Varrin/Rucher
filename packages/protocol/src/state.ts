@@ -101,6 +101,8 @@ export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 
 export const RunnerInfoSchema = z.object({
   session: z.string(),
+  // The agent it runs; null for the session's main.
+  agent: z.string().nullable(),
   harness: z.enum(HARNESS_IDS),
   activity: z.enum(['working', 'waiting', 'idle']),
   permissions: z.array(PendingPermissionSchema),

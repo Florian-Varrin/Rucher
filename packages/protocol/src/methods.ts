@@ -1,5 +1,29 @@
 import * as z from 'zod/v4';
 import { ClientInfoSchema } from './actor.ts';
+import {
+  AgentCloseParamsSchema,
+  AgentCloseResultSchema,
+  AgentCreateParamsSchema,
+  AgentCreateResultSchema,
+  AgentInjectParamsSchema,
+  AgentInjectResultSchema,
+  AgentListParamsSchema,
+  AgentListResultSchema,
+  AgentModifyParamsSchema,
+  AgentModifyResultSchema,
+  AgentPromoteParamsSchema,
+  AgentPromoteResultSchema,
+  AgentReportParamsSchema,
+  AgentReportResultSchema,
+  AnswerResultSchema,
+  DecideResultSchema,
+  FindingsDecideParamsSchema,
+  FindingsListParamsSchema,
+  FindingsListResultSchema,
+  QuestionsAnswerParamsSchema,
+  QuestionsListParamsSchema,
+  QuestionsListResultSchema,
+} from './agents.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
   ChatHistoryParamsSchema,
@@ -97,21 +121,13 @@ export const METHODS = {
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
 
   'launch.suggest': draft('config (P2), kinds-registry (A4)'),
-  'agent.create': draft(`${A2}, kinds-registry (A4), config (P2), brief-refs`, [
-    'kind | workflow',
-    'name',
-    'instructions',
-    'context',
-    'harness',
-    'model',
-    'refs',
-  ]),
-  'agent.list': draft(A2),
-  'agent.report': draft(A2),
-  'agent.next': draft(A2),
-  'agent.later': draft(A2),
-  'agent.modify': draft(A2),
-  'agent.close': draft(A2),
+  'agent.create': finalMethod(AgentCreateParamsSchema, AgentCreateResultSchema),
+  'agent.list': finalMethod(AgentListParamsSchema, AgentListResultSchema),
+  'agent.report': finalMethod(AgentReportParamsSchema, AgentReportResultSchema),
+  'agent.promote': finalMethod(AgentPromoteParamsSchema, AgentPromoteResultSchema),
+  'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
+  'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
+  'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
 
   // One method for every target, so @agent needs nothing new.
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
@@ -119,10 +135,10 @@ export const METHODS = {
   'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),
   'chat.commands': draft('server step 3'),
 
-  'questions.list': draft(`${V16}, ${A2}`),
-  'questions.answer': draft(`${V16}, ${A2}`),
-  'findings.list': draft(`${V16}, ${A2}`),
-  'findings.decide': draft(`${V16}, ${A2}`),
+  'questions.list': finalMethod(QuestionsListParamsSchema, QuestionsListResultSchema),
+  'questions.answer': finalMethod(QuestionsAnswerParamsSchema, AnswerResultSchema),
+  'findings.list': finalMethod(FindingsListParamsSchema, FindingsListResultSchema),
+  'findings.decide': finalMethod(FindingsDecideParamsSchema, DecideResultSchema),
   // A thread per item under discussion; it proposes, the human confirms through decide or answer.
   'discussion.open': draft(`${V16}, ${A2}`, ['agent', 'item', 'n']),
   'discussion.list': draft(`${V16}, ${A2}`),

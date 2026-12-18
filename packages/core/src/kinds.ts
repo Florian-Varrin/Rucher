@@ -1,6 +1,6 @@
 import { rucherPaths } from '@rucher/system';
 import { RucherError } from '@rucher/protocol';
-import type { AnswerInput, Agent, Discussion, Finding, Session } from '@rucher/carnet';
+import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
 import { deliverablesOf, shortId } from '@rucher/carnet';
 import { agentTag } from '@rucher/render';
 import { lenientSetting } from '@rucher/config';
@@ -9,6 +9,7 @@ import {
   createText,
   decideResultText,
   findingsText as findingsTextOf,
+  type FindingsTextInput,
   injectText,
   openQuestionsText as openQuestionsTextOf,
   type ReportSummary,
@@ -109,13 +110,31 @@ function discussedNumbers(carnet: Carnet, agent: Agent, item: Discussion['item']
     .map((discussion) => discussion.n);
 }
 
-export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+export interface QuestionsView {
+  agent: Agent;
+  questions: Question[];
+  // Numbers of the questions under discussion.
+  discussing: number[];
+}
+
+// Without all, the open questions only.
+export function questionsView(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  all = false,
+): QuestionsView {
   const agent = requireAgent(carnet, session, name);
-  return openQuestionsTextOf(
-    name,
-    carnet.questions.list(session, name, true),
-    discussedNumbers(carnet, agent, 'question'),
-  );
+  return {
+    agent,
+    questions: carnet.questions.list(session, name, !all),
+    discussing: discussedNumbers(carnet, agent, 'question'),
+  };
+}
+
+export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+  const view = questionsView(carnet, session, name);
+  return openQuestionsTextOf(name, view.questions, view.discussing);
 }
 
 export function answerQuestionsText(
@@ -249,24 +268,25 @@ export function reportDocument(carnet: Carnet, session: string, name: string): R
   return { text: plan ?? report.trimEnd(), path: agent.reportPath };
 }
 
+export function findingsView(carnet: Carnet, session: string, name: string): FindingsTextInput {
+  const agent = requireAgent(carnet, session, name);
+  return {
+    agent,
+    all: carnet.findings.list(session, name),
+    open: carnet.findings.list(session, name, 'open'),
+    discussed: discussedNumbers(carnet, agent, 'finding'),
+    routes: applicableRoutes(carnet, session, agent),
+    inRun: runStepOf(carnet, agent)?.current === true,
+  };
+}
+
 export function findingsText(
   carnet: Carnet,
   session: string,
   name: string,
   openOnly: boolean,
 ): string {
-  const agent = requireAgent(carnet, session, name);
-  return findingsTextOf(
-    {
-      agent,
-      all: carnet.findings.list(session, name),
-      open: carnet.findings.list(session, name, 'open'),
-      discussed: discussedNumbers(carnet, agent, 'finding'),
-      routes: applicableRoutes(carnet, session, agent),
-      inRun: runStepOf(carnet, agent)?.current === true,
-    },
-    openOnly,
-  );
+  return findingsTextOf(findingsView(carnet, session, name), openOnly);
 }
 
 function decideResultTextOf(carnet: Carnet, result: DecideResult): string {

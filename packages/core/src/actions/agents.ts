@@ -259,6 +259,16 @@ export function answer(
   };
 }
 
+// The human's new instruction to an open agent: it goes back to work, the journal keeps the text.
+export function modify(carnet: Carnet, session: string, name: string, text: string): Agent {
+  const agent = requireOpenAgent(carnet, session, name);
+  if (agent.status === 'closed') {
+    throw new RucherError('INVALID_STATUS', `${name} is closed: start a new agent instead`);
+  }
+  carnet.events.log(session, { type: 'answered', agent: name, note: text });
+  return carnet.agents.update(session, name, { status: 'running', note: null, blockedOn: null });
+}
+
 export const AGENT_STEPS = [
   'answered',
   'applying',

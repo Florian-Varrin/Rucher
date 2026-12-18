@@ -1,4 +1,5 @@
 import type * as z from 'zod/v4';
+import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
   ChangesEventSchema,
@@ -14,19 +15,17 @@ import {
   UsageEventSchema,
 } from './server.ts';
 
-const A2 = 'core-api (A2)';
-
-// Payloads of events caused by a command carry the command's `actor`.
+// Payloads of events caused by a command carry the command's `actor`. Carnet state (agents, questions,
+// findings, discussions, the Main line) reaches clients only through `changes`: an event names only
+// what Carnet does not hold.
 export const EVENTS = {
   changes: finalEvent(ChangesEventSchema),
-  'agent.status': draft(`v16, ${A2}`),
-  'agent.done': draft('kinds-registry (A4)', ['produced', 'recommendedThen']),
+  'agent.status': finalEvent(AgentStatusEventSchema),
+  'agent.done': finalEvent(AgentDoneEventSchema),
+  'main.context': finalEvent(MainContextEventSchema),
   'session.changed': finalEvent(SessionChangedEventSchema),
-  'table.changed': draft(A2),
   'turn.changed': finalEvent(TurnChangedEventSchema),
   'journal.appended': finalEvent(JournalAppendedEventSchema),
-  'question.added': draft(`v16, ${A2}`),
-  'discussion.changed': draft(`v16, ${A2}`),
 
   'chat.delta': finalEvent(ChatDeltaEventSchema),
   'chat.message': finalEvent(ChatMessageEventSchema),

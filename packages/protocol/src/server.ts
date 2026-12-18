@@ -84,6 +84,7 @@ export const ChatMessageSchema = z.object({
 
 export const ChatHistoryParamsSchema = z.object({
   session,
+  agent: z.string().min(1).optional(),
   limit: z.number().int().positive().optional(),
 });
 export const ChatHistoryResultSchema = z.object({ messages: z.array(ChatMessageSchema) });
@@ -100,34 +101,36 @@ export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).op
 
 // Events carry the session they belong to; chat events also the runner's message ids.
 const fromSession = { session };
+// Events of a runner: an absent agent means the session's main.
+const fromRunner = { session, agent: z.string().min(1).optional() };
 
 export const ChangesEventSchema = z.object({ changes: z.array(ChangeSchema) });
 export const SessionChangedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
 export const TurnChangedEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   turn: z.enum(['working', 'waiting', 'failed']).nullable(),
 });
 export const JournalAppendedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
 
 export const ChatDeltaEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   messageId: z.string(),
   text: z.string(),
 });
 export const ChatMessageEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   messageId: z.string(),
   role: z.enum(['assistant', 'user']),
   text: z.string(),
 });
 export const ChatReasoningEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   messageId: z.string(),
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
 export const ChatToolEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   id: z.string(),
   name: z.string(),
   input: z.unknown(),
@@ -135,23 +138,30 @@ export const ChatToolEventSchema = z.object({
   output: z.unknown().optional(),
 });
 export const UsageEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
 });
 export const PermissionRequestedEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   id: z.string(),
   tool: z.string(),
   input: z.unknown(),
   reason: z.string().optional(),
 });
 export const PermissionResolvedEventSchema = z.object({
-  ...fromSession,
+  ...fromRunner,
   id: z.string(),
   decision: z.enum(['allow', 'deny']),
+  // A rule's decision, so a client marks it as automatic.
+  by: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('client') }),
+      z.object({ kind: z.literal('rule'), rule: z.string().min(1) }),
+    ])
+    .optional(),
 });
 
 export const HarnessIdSchema = z.enum(HARNESS_IDS);

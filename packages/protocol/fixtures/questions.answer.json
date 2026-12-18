@@ -1,0 +1,55 @@
+{
+  "method": "questions.answer",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "method": "questions.answer",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-plan",
+      "answers": [
+        {
+          "n": 1,
+          "answer": "ioredis"
+        },
+        {
+          "n": 2,
+          "answer": "discuss"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "result": {
+      "agent": {
+        "id": 12,
+        "name": "redis-plan",
+        "kind": "plan",
+        "abbr": "pl",
+        "status": "discussing",
+        "gesture": "validate",
+        "action": "discuss",
+        "detail": {
+          "questions": 1
+        },
+        "blockedOn": null,
+        "blocked": false,
+        "blockedCause": null,
+        "note": null,
+        "pinned": false,
+        "promotedFrom": null,
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
+        "sandbox": null,
+        "target": null
+      },
+      "answered": 1,
+      "later": 0,
+      "open": 1,
+      "total": 2,
+      "discussing": [2],
+      "status": null
+    }
+  }
+}

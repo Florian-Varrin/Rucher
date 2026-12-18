@@ -3,10 +3,13 @@ import { createServer, type Server as NetServer, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import * as z from 'zod/v4';
 import {
+  agentReportData,
   type CarnetStore,
+  findingsData,
   listWorkspaces,
   loadWorkspace,
   openCarnetStore,
+  questionsData,
   resolvedConfig,
   withoutSessionEnv,
 } from '@rucher/core';
@@ -251,7 +254,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       mainOnly(params.target);
       return { interrupted: await runners.interrupt(params.session) };
     },
-    'chat.history': async (params: { session: string; limit?: number }) => {
+    'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
+      if (params.agent !== undefined) {
+        throw new ProtocolError(
+          ERROR_CODES.NOT_SUPPORTED,
+          "An agent's history comes with the server's agents",
+        );
+      }
       const { session } = runners.resolve(params.session);
       if (!session.cwd || session.mode !== 'server') return { messages: [] };
       const messages = await options.history(
@@ -260,6 +269,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.limit ?? 50,
       );
       return { messages: messages.map((message) => ({ ...message, at: null })) };
+    },
+    // Reads only: the writes wait for the server to run agents, so they answer NOT_SUPPORTED.
+    'agent.list': (params: { session: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        agents: params.all
+          ? carnet.agents
+              .list(session.id, { includeClosed: true })
+              .map((agent) => carnet.status.agent(agent))
+          : carnet.status.session(session).agents,
+      };
+    },
+    'agent.report': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return { summary: agentReportData(carnet, session.id, params.agent) };
+    },
+    'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return questionsData(carnet, session.id, params.agent, params.all);
+    },
+    'findings.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return findingsData(carnet, session.id, params.agent, params.all);
     },
     'permission.resolve': (params: {
       id: string;

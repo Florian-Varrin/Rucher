@@ -1,0 +1,41 @@
+{
+  "method": "questions.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "method": "questions.list",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-plan"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 37,
+    "result": {
+      "questions": [
+        {
+          "n": 1,
+          "total": 2,
+          "text": "Which Redis client?",
+          "context": "ioredis is already in the lockfile of another service",
+          "recommendation": "ioredis",
+          "alternatives": ["node-redis"],
+          "answer": null,
+          "answeredAt": null
+        },
+        {
+          "n": 2,
+          "total": 2,
+          "text": "Cache TTL default?",
+          "context": null,
+          "recommendation": "300 seconds",
+          "alternatives": ["60 seconds", "none"],
+          "answer": null,
+          "answeredAt": null
+        }
+      ],
+      "discussing": []
+    }
+  }
+}

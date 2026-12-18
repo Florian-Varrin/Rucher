@@ -1,4 +1,4 @@
-import { DEFAULT_DELIVER, deliverText, kindDefOf } from '@rucher/protocol';
+import { DEFAULT_DELIVER, deliverText, kindDefOf, type ReportSummaryData } from '@rucher/protocol';
 import { sourceLabel, type ResolvedRun } from '@rucher/config';
 import {
   type Agent,
@@ -9,7 +9,6 @@ import {
   type Finding,
   isOpen,
   type Question,
-  type RecommendedThen,
   recommendedRoute,
   type WorkflowRun,
 } from '@rucher/carnet';
@@ -200,34 +199,11 @@ function block(title: string, lines: string[]): string[] {
 
 const SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
 
-/** The facts of a report preview: excerpts of the sections each contract requires, and state. */
-export interface ReportSummary {
+// The protocol's report summary, with the agent's status view and run step as Carnet gives them.
+export type ReportSummary = Omit<ReportSummaryData, 'agent' | 'step'> & {
   agent: AgentView;
-  reportPath: string;
   step?: RunStep | undefined;
-  report?: { forMain: string[]; gaps: string[] } | undefined;
-  // Steps empty: the agent answered a question in Understanding, kept whole.
-  plan?: { understanding: string[]; steps: string[]; first?: string | undefined } | undefined;
-  questions?: { open: number; total: number } | undefined;
-  findings?:
-    | {
-        verdict: string[];
-        pending: Record<(typeof SEVERITIES)[number], number>;
-        toRoute: number;
-        deferred: number;
-        notVerified: string[];
-      }
-    | undefined;
-  worktree?:
-    | { done: string[]; deviations: string[]; risks: string[]; commitMessage: string[] }
-    | undefined;
-  recommendedThen?: RecommendedThen | undefined;
-  // The report's opening, when it holds none of the contract sections.
-  excerpt?: string[] | undefined;
-  // Why its environment stopped it, and what it tried.
-  blocked?: string[] | undefined;
-  next?: string | undefined;
-}
+};
 
 // A preview before the kind's action, so the main agent never reads a whole report into its context.
 export function renderReportSummary(summary: ReportSummary): string {

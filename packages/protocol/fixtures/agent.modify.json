@@ -1,0 +1,38 @@
+{
+  "method": "agent.modify",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 35,
+    "method": "agent.modify",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-client",
+      "text": "Use ioredis, not node-redis."
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 35,
+    "result": {
+      "agent": {
+        "id": 13,
+        "name": "redis-client",
+        "kind": "implement",
+        "abbr": "im",
+        "status": "running",
+        "gesture": "apply",
+        "action": "apply",
+        "detail": {},
+        "blockedOn": null,
+        "blocked": false,
+        "blockedCause": null,
+        "note": "writing src/cache.ts",
+        "pinned": false,
+        "promotedFrom": null,
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-client-13.md",
+        "sandbox": null,
+        "target": null
+      }
+    }
+  }
+}

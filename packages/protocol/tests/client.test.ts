@@ -36,9 +36,9 @@ test('a server error is rejected with its code and data', async () => {
   const [left, right] = memoryTransportPair();
   fakeServer(right, {});
   const client = createClient(left);
-  const error = await rejection(client.request('agent.create', { kind: 'plan' }));
+  const error = await rejection(client.request('launch.suggest', { kind: 'plan' }));
   expect(error.code).toBe(ERROR_CODES.METHOD_NOT_FOUND);
-  expect(error.message).toBe('agent.create');
+  expect(error.message).toBe('launch.suggest');
 });
 
 test('a request times out, and closing rejects what is pending', async () => {

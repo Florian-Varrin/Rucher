@@ -152,9 +152,11 @@ export {
   ModeSchema,
   modeOf,
 } from './interface.ts';
+export { PARITY, type ParityEntry, TOOLS_WITHOUT_METHOD } from './parity.ts';
 export type { Draft, FinalEvent, FinalMethod } from './registry.ts';
 export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run.ts';
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
+export * from './agents.ts';
 export * from './server.ts';
 export * from './state.ts';

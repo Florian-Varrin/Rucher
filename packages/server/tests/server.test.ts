@@ -268,6 +268,7 @@ test('subscribers get the changes feed and the events derived from it', async ()
   expect(after.runners).toEqual([
     {
       session: session.id,
+      agent: null,
       harness: 'claude-code',
       activity: expect.any(String),
       permissions: [expect.objectContaining({ tool: 'Bash' })],
@@ -277,6 +278,59 @@ test('subscribers get the changes feed and the events derived from it', async ()
   const backlog = next(late, 'changes');
   await late.request('state.subscribe', { since: snapshot.seq });
   expect((await backlog).changes.length).toBeGreaterThan(0);
+});
+
+test('agents, reports, questions and findings read through the socket; writes are not there yet', async () => {
+  const { server, env } = await boot(0, 60_000);
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const id = 'c1a2b3c4-0000-4000-8000-000000000003';
+  carnet.sessions.create({ id, kind: 'active', name: 'reads', cwd: env.RUCHER_HOME! });
+  const report = (name: string, body: string) => {
+    const path = join(env.RUCHER_HOME!, `${name}.md`);
+    writeFileSync(path, body);
+    return path;
+  };
+  carnet.agents.start(id, { name: 'cache', task: 't', kind: 'plan' });
+  carnet.agents.finishWith(id, 'cache', {
+    reportPath: report('cache', '## Plan\n\n1. x\n'),
+    questions: [{ text: 'Where?', recommendation: 'Redis' }],
+  });
+  carnet.agents.create(id, { name: 'cart', task: 't', kind: 'implement', worktree: '/wt/cart' });
+  carnet.agents.finishWith(id, 'cart', { reportPath: report('cart', '## Done\n\n- cart\n') });
+  carnet.agents.start(id, { name: 'cart-check', task: 't', kind: 'review', target: 'cart' });
+  carnet.agents.finishWith(id, 'cart-check', {
+    reportPath: report('check', '## Verdict\n\nOK\n'),
+    findings: [{ severity: 'to_fix', text: 'no index' }],
+  });
+  store.close();
+
+  const { agents } = await client.request('agent.list', { session: 'reads' });
+  expect(agents.map((agent) => [agent.name, agent.status])).toEqual(
+    expect.arrayContaining([
+      ['cache', 'answer'],
+      ['cart', 'apply'],
+      ['cart-check', 'review'],
+    ]),
+  );
+  const { summary } = await client.request('agent.report', { session: id, agent: 'cache' });
+  expect(summary).toMatchObject({ agent: { name: 'cache' }, questions: { open: 1, total: 1 } });
+  expect(await client.request('questions.list', { session: id, agent: 'cache' })).toMatchObject({
+    questions: [{ n: 1, text: 'Where?', answer: null }],
+    discussing: [],
+  });
+  const findings = await client.request('findings.list', { session: id, agent: 'cart-check' });
+  expect(findings).toMatchObject({ findings: [{ n: 1, severity: 'to_fix' }], inRun: false });
+  const refused = await client
+    .request('questions.answer', { session: id, agent: 'cache', answers: [{ n: 1, answer: 'x' }] })
+    .catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(ProtocolError);
+  expect((refused as ProtocolError).message).toBe('questions.answer is not available yet');
+  const history = await client
+    .request('chat.history', { session: id, agent: 'cache' })
+    .catch((error: unknown) => error);
+  expect((history as ProtocolError).message).toMatch(/server's agents/);
 });
 
 test('held sessions refuse other holders; resume refuses another interface; restart releases', async () => {
