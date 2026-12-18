@@ -154,7 +154,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   ]);
 
   await expect(
-    client.request('chat.send', { session: 'cache', target: { to: 'all' }, text: 'x' }),
+    client.request('chat.send', { session: 'cache', target: { to: 'thread', id: 1 }, text: 'x' }),
   ).rejects.toBeInstanceOf(ProtocolError);
 
   const { sessions } = await client.request('session.list', { workspace: 'shop' });
@@ -303,7 +303,7 @@ test('subscribers get the changes feed and the events derived from it', async ()
   expect((await backlog).changes.length).toBeGreaterThan(0);
 });
 
-test('agents, reports, questions and findings read through the socket; writes are not there yet', async () => {
+test('agents, reports, questions and findings read through the socket, and answers write', async () => {
   const { server, env } = await boot(0, 60_000);
   const client = await connect(server);
   const store = openCarnetStore({ env });
@@ -345,15 +345,15 @@ test('agents, reports, questions and findings read through the socket; writes ar
   });
   const findings = await client.request('findings.list', { session: id, agent: 'cart-check' });
   expect(findings).toMatchObject({ findings: [{ n: 1, severity: 'to_fix' }], inRun: false });
-  const refused = await client
-    .request('questions.answer', { session: id, agent: 'cache', answers: [{ n: 1, answer: 'x' }] })
-    .catch((error: unknown) => error);
-  expect(refused).toBeInstanceOf(ProtocolError);
-  expect((refused as ProtocolError).message).toBe('questions.answer is not available yet');
-  const history = await client
-    .request('chat.history', { session: id, agent: 'cache' })
-    .catch((error: unknown) => error);
-  expect((history as ProtocolError).message).toMatch(/server's agents/);
+  const answered = await client.request('questions.answer', {
+    session: id,
+    agent: 'cache',
+    answers: [{ n: 1, answer: 'Redis' }],
+  });
+  expect(answered).toMatchObject({ answered: 1, open: 0, status: 'review' });
+  expect(await client.request('chat.history', { session: id, agent: 'cache' })).toEqual({
+    messages: [],
+  });
 });
 
 test('the editors check, save and customize kinds and workflows in their layers', async () => {

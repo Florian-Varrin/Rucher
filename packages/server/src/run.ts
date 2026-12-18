@@ -1,4 +1,5 @@
 import {
+  agentCallContext,
   type CarnetStore,
   checkToolCall,
   scratchRoots,
@@ -20,8 +21,15 @@ export interface RunServerOptions {
 
 function hooks(store: CarnetStore, env: NodeJS.ProcessEnv): ClaudeCodeHooks {
   return {
-    preToolUse: ({ tool, input, cwd, roots, access }) => {
-      const verdict = checkToolCall(access, toolCallOf(tool, input, cwd), {
+    preToolUse: ({ session, agent, tool, input, cwd, roots, access }) => {
+      const call = toolCallOf(tool, input, cwd);
+      if (agent !== undefined) {
+        // Read from its row on each call, so a promotion moves the fence at once.
+        const fence = agentCallContext(store.forSession(session), agent);
+        const verdict = checkToolCall(fence.access, call, fence.context);
+        return verdict.allow ? undefined : verdict.reason;
+      }
+      const verdict = checkToolCall(access, call, {
         label: 'the Rucher server',
         scratchRoots: scratchRoots(env),
         roots,

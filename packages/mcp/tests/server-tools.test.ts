@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -35,7 +35,7 @@ function repo(root: string, name: string): string {
 
 // A server session of a workspace with two repos, its main and one agent served over HTTP, and a
 // runtime that records what the tools ask of it.
-function served() {
+function served(options: { failing?: string } = {}) {
   const root = tempDirectory('server-tools-');
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: join(root, 'rucher'),
@@ -56,7 +56,7 @@ function served() {
   const effects: AgentEffect[] = [];
   const record = (effect: AgentEffect) => {
     effects.push(effect);
-    return Promise.resolve();
+    return options.failing ? Promise.reject(new Error(options.failing)) : Promise.resolve();
   };
   const runtime: AgentRuntime = {
     launch: (agent) => record({ type: 'launch', agent }),
@@ -237,4 +237,24 @@ test("an agent token gets AGENT_BOUND on the main's agent tools", async () => {
   ];
   for (const [name, args] of calls) expect(await call(name, args), name).toMatch(/^AGENT_BOUND:/);
   await client.close();
+});
+
+test("a runtime failure after the write is told in the tool's text, not as an error", async () => {
+  const { carnet, root, session, fetch } = served({ failing: 'claude not found' });
+  try {
+    const { client } = await connect(fetch, 'main-token');
+    const result = await client.callTool({
+      name: 'agent_create',
+      arguments: { name: 'expiry', task: 't', kind: 'research', cold: true, mission: 'Look.' },
+    });
+    expect(result.isError).toBeFalsy();
+    expect((result.content as { text: string }[])[0]?.text).toContain(
+      'Saved, but the server could not run the agent: claude not found.',
+    );
+    expect(carnet.agents.get(session, 'expiry')?.status).toBe('running');
+    await client.close();
+  } finally {
+    carnet.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

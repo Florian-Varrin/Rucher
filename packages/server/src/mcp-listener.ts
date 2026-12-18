@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
-import type { CarnetStore } from '@rucher/core';
+import type { AgentRuntime, CarnetStore } from '@rucher/core';
 import { createHttpHandler } from '@rucher/mcp';
 import type { Tokens } from './tokens.ts';
 
@@ -39,10 +39,12 @@ export async function startMcpListener(
   store: CarnetStore,
   tokens: Tokens,
   log: (line: string) => void,
+  runtime?: AgentRuntime,
 ): Promise<McpListener> {
   const handler = createHttpHandler({
     carnetOf: (session) => store.forSession(session),
     identify: (token) => tokens.identify(token),
+    runtime,
     onerror: (error) => log(`mcp: ${error.message}`),
   });
   const server = createServer((request, out) => {

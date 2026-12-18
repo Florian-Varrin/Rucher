@@ -8,6 +8,7 @@ import {
   INSTRUCTIONS,
   openCarnet,
   type OpenCarnetOptions,
+  runtimeFailure,
   SERVER_INSTRUCTIONS,
 } from '@rucher/core';
 import * as z from 'zod/v4';
@@ -120,10 +121,16 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           };
           const out = tool.run(carnet, sessionId, args, currentId);
           if (write) options.afterTool?.(carnet, sessionId);
+          let text = out.text;
           if (out.effects?.length && options.runtime) {
-            await applyEffects(options.runtime, out.effects);
+            // The write is done: an error here would tell the model it was not.
+            try {
+              await applyEffects(options.runtime, out.effects);
+            } catch (error) {
+              text += `\n${runtimeFailure((error as Error).message)}`;
+            }
           }
-          return { content: [{ type: 'text', text: out.text }] };
+          return { content: [{ type: 'text', text }] };
         } catch (error) {
           if (error instanceof RucherError) return errorResult(error);
           throw error;

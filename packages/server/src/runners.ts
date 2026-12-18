@@ -1,32 +1,35 @@
 import {
+  type AgentRuntime,
   type Carnet,
   type CarnetStore,
+  type EnqueueMainContextInput,
   listWorkspaces,
   prepareServerNew,
   prepareServerResume,
   type ServerStart,
   type Session,
   type SessionKind,
+  sessionFiles,
 } from '@rucher/core';
 import {
   type Effort,
   ERROR_CODES,
   HARNESS_IDS,
-  type EventName,
-  type EventPayload,
+  type ChatTarget,
   type Harness,
   type HarnessId,
   type InterfaceId,
-  type PendingPermission,
   ProtocolError,
   RucherError,
   type Runner,
   type RunnerInfo,
   type SessionSummary,
 } from '@rucher/protocol';
+import { AgentRunners, type MainState } from './agent-runners.ts';
+import { type Emit, forwardStream, Permissions } from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
-export type Emit = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
+export type { Emit } from './runner-events.ts';
 
 interface Live {
   session: string;
@@ -37,6 +40,8 @@ interface Live {
   closing?: Promise<Session>;
   // A new session whose runner has sent nothing yet: if it fails now, nothing is kept.
   unstarted: boolean;
+  // Its conversation exists on the harness: an agent can fork it.
+  conversed: boolean;
 }
 
 export interface RunnersOptions {
@@ -78,15 +83,49 @@ function refuseClosing(live: Live, session: Session): void {
   );
 }
 
-// The sessions this server drives: one runner per session, its main.
+// The sessions this server drives: one runner per session for its main, and one per working agent.
 export class Runners {
   private readonly live = new Map<string, Live>();
-  private readonly permissions = new Map<string, PendingPermission & { session: string }>();
+  private readonly permissions: Permissions;
+  private readonly agents: AgentRunners;
 
-  constructor(private readonly options: RunnersOptions) {}
+  constructor(private readonly options: RunnersOptions) {
+    this.permissions = new Permissions(options.emit);
+    this.agents = new AgentRunners({
+      ...options,
+      permissions: this.permissions,
+      main: (session) => this.mainState(session),
+    });
+  }
 
   get size(): number {
-    return this.live.size;
+    return this.live.size + this.agents.size;
+  }
+
+  private mainState(session: Session): MainState {
+    const live = this.live.get(session.id);
+    return {
+      working: live !== undefined && live.activity !== 'idle',
+      conversed:
+        live?.conversed ??
+        sessionFiles(session)?.hasConversation(session, this.options.env) ??
+        false,
+    };
+  }
+
+  // What core gestures ask of the agents; its close is an agent's, Runners' own a session's.
+  readonly runtime: AgentRuntime = {
+    launch: (agent) => this.agents.launch(agent),
+    wake: (agent, message) => this.agents.wake(agent, message),
+    restart: (agent, message) => this.agents.restart(agent, message),
+    close: (agent) => this.agents.close(agent),
+    enqueueMain: (session: string, input: EnqueueMainContextInput) => {
+      this.options.store.forSession(session).mainContext.enqueue(session, input);
+    },
+  };
+
+  setEffort(agent: number, effort: Effort | undefined): void {
+    this.agents.setEffort(agent, effort);
   }
 
   ids(): string[] {
@@ -98,15 +137,16 @@ export class Runners {
   }
 
   info(): RunnerInfo[] {
-    return [...this.live.values()].map((live) => ({
-      session: live.session,
-      agent: null,
-      harness: this.options.harness.id,
-      activity: live.activity,
-      permissions: [...this.permissions.values()]
-        .filter((permission) => permission.session === live.session)
-        .map(({ session: _session, ...permission }) => permission),
-    }));
+    return [
+      ...[...this.live.values()].map((live) => ({
+        session: live.session,
+        agent: null,
+        harness: this.options.harness.id,
+        activity: live.activity,
+        permissions: this.permissions.of(live.session, undefined),
+      })),
+      ...this.agents.info(),
+    ];
   }
 
   resolve(reference: string): { carnet: Carnet; session: Session } {
@@ -212,6 +252,7 @@ export class Runners {
       token,
       activity: 'idle',
       unstarted: created,
+      conversed: start.resume,
     };
     this.live.set(session.id, live);
     void runner.harnessRef.then((ref) => {
@@ -232,38 +273,13 @@ export class Runners {
       for await (const event of live.runner.events()) {
         live.unstarted = false;
         if (live.closing) continue;
+        if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
-          case 'delta':
-            emit('chat.delta', { session, messageId: event.messageId, text: event.text });
+          case 'permission':
+            this.permissions.request(live.runner, session, undefined, event);
             break;
-          case 'message':
-            emit('chat.message', {
-              session,
-              messageId: event.messageId,
-              role: event.role,
-              text: event.text,
-            });
-            break;
-          case 'reasoning': {
-            const { type: _type, ...reasoning } = event;
-            emit('chat.reasoning', { session, ...reasoning });
-            break;
-          }
-          case 'tool': {
-            const { type: _type, ...tool } = event;
-            emit('chat.tool', { session, ...tool });
-            break;
-          }
-          case 'permission': {
-            const { type: _type, ...permission } = event;
-            this.permissions.set(event.id, { session, ...permission });
-            emit('permission.requested', { session, ...permission });
-            break;
-          }
           case 'permission-cancelled':
-            if (this.permissions.delete(event.id)) {
-              emit('permission.resolved', { session, id: event.id, decision: 'deny' });
-            }
+            this.permissions.cancel(event.id);
             break;
           case 'activity':
             live.activity = event.activity;
@@ -271,11 +287,6 @@ export class Runners {
             else carnet.turn.wait(session);
             this.options.changed();
             break;
-          case 'usage': {
-            const { type: _type, ...usage } = event;
-            emit('usage', { session, ...usage });
-            break;
-          }
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
@@ -284,9 +295,11 @@ export class Runners {
             break;
           case 'turn-end':
             live.activity = 'idle';
+            live.conversed = true;
             if (event.reason === 'failed') carnet.turn.fail(session);
             else carnet.turn.end(session);
             this.options.changed();
+            this.agents.mainIdle(session);
             break;
         }
       }
@@ -305,9 +318,8 @@ export class Runners {
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
     this.options.tokens.revoke(live.token);
-    for (const [id, permission] of this.permissions) {
-      if (permission.session === live.session) this.permissions.delete(id);
-    }
+    this.permissions.forget(live.runner);
+    this.agents.mainIdle(live.session);
     const released = carnet.sessions.detachServer(live.session);
     try {
       if (discard) carnet.sessions.discard(live.session);
@@ -318,7 +330,36 @@ export class Runners {
     return released;
   }
 
-  async send(reference: string, text: string): Promise<boolean> {
+  /** A message to the main, an agent of the session, or the main and every agent at work. */
+  async send(
+    reference: string,
+    text: string,
+    target: ChatTarget = { to: 'main' },
+  ): Promise<boolean> {
+    switch (target.to) {
+      case 'main':
+        return this.sendMain(reference, text);
+      case 'agent': {
+        const { carnet, session } = this.resolve(reference);
+        await this.agents.send(carnet.agents.require(session.id, target.name).id, text);
+        return true;
+      }
+      case 'all': {
+        const { session } = this.resolve(reference);
+        const working = this.agents.working(session.id);
+        await this.sendMain(session.id, text);
+        for (const id of working) await this.agents.send(id, text);
+        return true;
+      }
+      case 'thread':
+        throw new ProtocolError(
+          ERROR_CODES.NOT_SUPPORTED,
+          'Messages to a thread come with the discussions in the server',
+        );
+    }
+  }
+
+  private async sendMain(reference: string, text: string): Promise<boolean> {
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
@@ -330,8 +371,26 @@ export class Runners {
     return true;
   }
 
-  async interrupt(reference: string): Promise<boolean> {
-    const { session } = this.resolve(reference);
+  async interrupt(reference: string, target: ChatTarget = { to: 'main' }): Promise<boolean> {
+    const { carnet, session } = this.resolve(reference);
+    switch (target.to) {
+      case 'agent':
+        return this.agents.interrupt(carnet.agents.require(session.id, target.name).id);
+      case 'all': {
+        let interrupted = this.live.has(session.id) && (await this.interruptMain(session));
+        for (const id of this.agents.working(session.id)) {
+          interrupted = (await this.agents.interrupt(id)) || interrupted;
+        }
+        return interrupted;
+      }
+      case 'thread':
+        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to interrupt');
+      case 'main':
+        return this.interruptMain(session);
+    }
+  }
+
+  private async interruptMain(session: Session): Promise<boolean> {
     const live = this.live.get(session.id);
     if (!live) {
       throw new ProtocolError(
@@ -345,20 +404,18 @@ export class Runners {
   }
 
   resolvePermission(id: string, allow: boolean, reason?: string): boolean {
-    const session = this.permissions.get(id)?.session;
-    const live = session === undefined ? undefined : this.live.get(session);
-    if (!session || !live) return false;
-    if (!live.runner.resolvePermission(id, allow, reason)) return false;
-    this.permissions.delete(id);
-    this.options.emit('permission.resolved', { session, id, decision: allow ? 'allow' : 'deny' });
-    return true;
+    return this.permissions.resolve(id, allow, reason);
   }
 
   async close(reference: string): Promise<SessionSummary> {
     const { carnet, session } = this.resolve(reference);
     const live = this.live.get(session.id);
-    if (!live) return sessionSummary(session);
+    if (!live) {
+      await this.agents.closeSession(carnet, session.id);
+      return sessionSummary(carnet.sessions.require(session.id));
+    }
     live.closing ??= (async () => {
+      await this.agents.closeSession(carnet, session.id);
       const limit = this.options.closeTimeoutMs ?? 10_000;
       let timer: NodeJS.Timeout | undefined;
       const stopped = await Promise.race([
@@ -384,5 +441,6 @@ export class Runners {
 
   async closeAll(): Promise<void> {
     for (const id of this.ids()) await this.close(id);
+    await this.agents.closeAll();
   }
 }

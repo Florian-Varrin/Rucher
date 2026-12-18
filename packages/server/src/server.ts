@@ -3,8 +3,13 @@ import { createServer, type Server as NetServer, type Socket } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
+  type AgentEffect,
+  agentFence,
   agentReportData,
+  answerResultData,
+  applyEffects,
   type CarnetStore,
+  decideResultData,
   definitions,
   findingsData,
   kindsListData,
@@ -15,11 +20,14 @@ import {
   openCarnetStore,
   questionsData,
   resolvedConfig,
+  runStepData,
+  runsAgents,
   withoutSessionEnv,
   workflowsListData,
   workflowsShowData,
 } from '@rucher/core';
 import {
+  type ChatTarget,
   type ClientInfo,
   encodeLine,
   ERROR_CODES,
@@ -27,10 +35,12 @@ import {
   type EventPayload,
   failure,
   type Harness,
+  type HarnessId,
   type Id,
   isMethodName,
   METHODS,
   type MethodName,
+  type MethodParams,
   notification,
   parseLine,
   PROTOCOL_VERSION,
@@ -46,6 +56,7 @@ import { definitionHandlers } from './definitions.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { Relay } from './relay.ts';
+import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners, sessionSummary } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
@@ -117,15 +128,6 @@ function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   return typeof value === 'number' ? value : 15;
 }
 
-function mainOnly(target: { to: string }): void {
-  if (target.to !== 'main') {
-    throw new ProtocolError(
-      ERROR_CODES.NOT_SUPPORTED,
-      `Messages to ${target.to} come with the server's agents; only main for now`,
-    );
-  }
-}
-
 function absolutePath(path: string): void {
   if (!isAbsolute(path)) {
     throw new ProtocolError(
@@ -173,6 +175,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const line = encodeLine(notification(event, payload as Record<string, unknown>));
     for (const connection of connections) {
       if (connection.client && (all || connection.subscribed)) connection.transport.send(line);
+    }
+  }
+
+  // After a write: clients see it at once, then the agents move. A runtime failure never undoes
+  // the write: the agent's note says why it does not run.
+  async function carryOut(effects: readonly AgentEffect[]): Promise<void> {
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    try {
+      await applyEffects(runners.runtime, effects);
+    } catch (error) {
+      log.write(`agent effects failed: ${(error as Error).message}`);
     }
   }
 
@@ -267,31 +280,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.close': async (params: { session: string }) => ({
       session: await runners.close(params.session),
     }),
-    'chat.send': async (params: { session: string; target: { to: string }; text: string }) => {
-      mainOnly(params.target);
-      return { accepted: await runners.send(params.session, params.text) };
-    },
-    'chat.interrupt': async (params: { session: string; target: { to: string } }) => {
-      mainOnly(params.target);
-      return { interrupted: await runners.interrupt(params.session) };
-    },
+    'chat.send': async (params: { session: string; target: ChatTarget; text: string }) => ({
+      accepted: await runners.send(params.session, params.text, params.target),
+    }),
+    'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
+      interrupted: await runners.interrupt(params.session, params.target),
+    }),
     'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const limit = params.limit ?? 50;
+      if (session.mode !== 'server') return { messages: [] };
+      let messages: Awaited<ReturnType<HistoryReader>> = [];
       if (params.agent !== undefined) {
-        throw new ProtocolError(
-          ERROR_CODES.NOT_SUPPORTED,
-          "An agent's history comes with the server's agents",
-        );
+        const agent = carnet.agents.require(session.id, params.agent);
+        if (agent.harnessRef) {
+          messages = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, limit);
+        }
+      } else if (session.cwd) {
+        messages = await options.history(session.harnessRef ?? session.id, session.cwd, limit);
       }
-      const { session } = runners.resolve(params.session);
-      if (!session.cwd || session.mode !== 'server') return { messages: [] };
-      const messages = await options.history(
-        session.harnessRef ?? session.id,
-        session.cwd,
-        params.limit ?? 50,
-      );
       return { messages: messages.map((message) => ({ ...message, at: null })) };
     },
-    // Reads only: the writes wait for the server to run agents, so they answer NOT_SUPPORTED.
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
       return {
@@ -305,6 +314,101 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'agent.report': (params: { session: string; agent?: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       return { summary: agentReportData(carnet, session.id, params.agent) };
+    },
+    'agent.create': async (params: MethodParams<'agent.create'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.create(session.id, {
+        name: params.name,
+        task: params.task,
+        kind: params.kind,
+        from: params.from,
+        workflowRun: params.workflowRun,
+        target: params.target,
+        baseCommit: params.baseCommit,
+        worktree: params.worktree,
+        cold: params.mode === 'cold' || undefined,
+        fork: params.mode === 'fork' || undefined,
+        model: params.model,
+        harness: params.harness,
+        mission: params.mission,
+        attachments: params.attachments,
+        deliver: params.deliver,
+        repo: params.repo,
+      });
+      runners.setEffort(result.agent.id, params.effort);
+      await carryOut(result.effects);
+      return {
+        agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
+        mode: result.cold ? 'cold' : 'fork',
+        harness: (result.run.harness ?? harness.id) as HarnessId,
+        model: result.run.model ?? null,
+        effort: params.effort ?? null,
+        reportPath: result.reportPath ?? null,
+        ...(result.step ? { step: runStepData(result.step) } : {}),
+      };
+    },
+    'agent.promote': async (params: MethodParams<'agent.promote'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.promoteWith(session.id, params.agent, {
+        kind: params.kind,
+        worktree: params.worktree,
+        baseCommit: params.baseCommit,
+        cold: params.mode === 'cold' || undefined,
+        fork: params.mode === 'fork' || undefined,
+        mission: params.mission,
+        target: params.target,
+        deliver: params.deliver,
+        repo: params.repo,
+      });
+      await carryOut(result.effects);
+      return { agent: carnet.status.agent(result.agent), mode: result.cold ? 'cold' : 'fork' };
+    },
+    'agent.inject': (params: {
+      session: string;
+      agent: string;
+      section?: string;
+      full?: boolean;
+    }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.inject(session.id, params.agent, {
+        section: params.section,
+        full: params.full,
+      });
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { part: result.part, lineCount: result.lineCount, text: result.text };
+    },
+    'agent.modify': async (params: { session: string; agent: string; text: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.modify(session.id, params.agent, params.text);
+      await carryOut(result.effects);
+      return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
+    },
+    'agent.close': async (params: { session: string; agent: string; reason?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.drop(session.id, params.agent, params.reason);
+      await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
+      return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
+    },
+    'questions.answer': (params: {
+      session: string;
+      agent: string;
+      answers: { n: number; answer: string }[];
+    }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.answer(session.id, params.agent, params.answers);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return answerResultData(carnet, result);
+    },
+    'findings.decide': async (params: MethodParams<'findings.decide'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.findings.decideAndClose(
+        session.id,
+        params.agent,
+        params.decisions,
+        params.override === true,
+      );
+      await carryOut(result.effects);
+      return decideResultData(carnet, result);
     },
     'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -468,12 +572,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     store = openCarnetStore({ env });
     // The lock is held, so a session still held by a server was left by a dead one.
-    for (const id of store.releaseServerSessions()) log.write(`session ${id} released`);
+    for (const id of store.releaseServerSessions()) {
+      log.write(`session ${id} released`);
+      // Their runners died with the previous server.
+      try {
+        stopRunningAgents(store.forSession(id), id, STOPPED_BY_RESTART);
+      } catch (error) {
+        log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
+      }
+    }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     relay = new Relay(store);
     harness = options.harness(store);
-    mcp = await startMcpListener(store, tokens, (line) => log.write(line));
     runners = new Runners({
       store,
       env,
@@ -485,6 +596,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
     });
+    mcp = await startMcpListener(store, tokens, (line) => log.write(line), runners.runtime);
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
     // The socket only gets 0600 once bound: a private folder covers the moment before.

@@ -71,3 +71,8 @@ export function findingsSentMessage(review: string, findings: readonly Finding[]
     'Fix them, then end with `agent_done` again.',
   ].join('\n');
 }
+
+/** A tool's write went through, but the server could not move the agent. */
+export function runtimeFailure(message: string): string {
+  return `Saved, but the server could not run the agent: ${message}. Tell the human; Modify retries.`;
+}
