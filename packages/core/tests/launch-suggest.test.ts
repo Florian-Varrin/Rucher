@@ -45,6 +45,7 @@ test("a fork takes the main's run and needs no mission", () => {
     runSource: "the main's",
     worktree: false,
     mission: null,
+    askMain: null,
     problems: [],
   });
 });
@@ -75,6 +76,9 @@ test('without a fork the card goes cold and pre-fills the mission from the task 
   expect(result.runSource).toMatch(/^run\.default \(/);
   expect(result.mission).toBe(
     'Add a Redis cache to the product reads.\n\nYou are an implement agent. Attached: the plan of redis and api/cache.md.',
+  );
+  expect(result.askMain).toBe(
+    'Launch a cold implement agent for this task: Add a Redis cache to the product reads. Attached: the plan of redis and api/cache.md. Write its mission, then launch it: `agent_create` with `kind: implement`, `cold: true` and the attachments.',
   );
   // A read stores no document.
   expect(carnet.references.list(SESSION, { all: true })).toEqual([]);
@@ -134,6 +138,10 @@ test('a workflow suggests its first step; a run its next spawn with what the ste
   expect(result).toMatchObject({ kind: 'review', workflow: 'feature', stepIndex: 3 });
   expect(result.mission).toMatch(
     /^Review the cart\.\n\nYou are a review agent, step 4 of the feature workflow\./,
+  );
+  // The main is not told what Carnet attaches from the step before.
+  expect(result.askMain).toBe(
+    'Launch a cold review agent as step 4 of the feature workflow for this task: Review the cart. Write its mission, then launch it: `agent_create` with `workflow_run: 1` and `cold: true`.',
   );
 });
 

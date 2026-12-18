@@ -10,7 +10,7 @@ import {
 } from '@rucher/protocol';
 import { type Attachment, type AttachmentInput, agentMode, KIND_REQUIRED } from '@rucher/carnet';
 import { type Harness, kindBases, type ResolvedRun, resolveRun, sourceLabel } from '@rucher/config';
-import { coldMissionText, type MissionAttachment } from '@rucher/render';
+import { askMainText, coldMissionText, type MissionAttachment } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
@@ -159,22 +159,31 @@ export function suggestLaunch(
       : mainContext(carnet, session.id);
   const coldAbove = context?.coldAbove ?? null;
 
-  const attached = missionAttachments(
+  const handed = missionAttachments(
     carnet,
     session,
-    [
-      ...(runStart?.previous ? handedOn(carnet, runStart.previous) : []),
-      ...(input.attachments ?? []),
-    ],
+    runStart?.previous ? handedOn(carnet, runStart.previous) : [],
     problems,
   );
+  const added = missionAttachments(carnet, session, input.attachments ?? [], problems);
+  const workflowStep = runStart && { workflow: runStart.workflow.name, index: runStart.index };
   const mission =
     mode === 'cold'
       ? coldMissionText({
           task: input.task,
           kind,
-          step: runStart && { workflow: runStart.workflow.name, index: runStart.index },
-          attachments: attached,
+          step: workflowStep,
+          attachments: [...handed, ...added],
+        })
+      : null;
+  // Carnet attaches the step before's deliverable itself, so the main is told only the human's.
+  const askMain =
+    mode === 'cold'
+      ? askMainText({
+          task: input.task,
+          kind,
+          step: workflowStep && { ...workflowStep, run: runStart?.run?.id },
+          attachments: added,
         })
       : null;
 
@@ -193,6 +202,7 @@ export function suggestLaunch(
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,
     mission,
+    askMain,
     problems,
   };
 }

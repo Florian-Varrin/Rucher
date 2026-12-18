@@ -278,9 +278,14 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
     note: null,
     blockedOn: null,
   });
+  // A loop's reviewer modified is the loop's Back: the round goes on from its side.
+  const runStep = runStepOf(carnet, agent);
+  const looping = runStep?.current === true && runStep.run.status === 'looping';
+  if (looping) carnet.runs.setStatus(runStep.run.id, 'running');
+  const message = looping ? `${REVIEW_AGAIN_MESSAGE}\n\n${text}` : text;
   return {
     agent: updated,
-    effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message: text }] : [],
+    effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],
   };
 }
 

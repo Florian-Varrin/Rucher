@@ -45,3 +45,28 @@ export function coldMissionText(input: ColdMissionInput): string {
   lines.push(`You are ${article(input.kind)} agent${step}.${attached}`);
   return lines.join('\n');
 }
+
+export interface AskMainInput extends ColdMissionInput {
+  step?: { workflow: string; index: number; run?: number | undefined } | undefined;
+}
+
+/** What the launch card sends the main when the human has it write the cold mission. */
+export function askMainText(input: AskMainInput): string {
+  const task = input.task?.trim().replace(/[.!?]$/, '');
+  const step = input.step
+    ? ` as step ${input.step.index + 1} of the ${input.step.workflow} workflow`
+    : '';
+  const how = !input.step
+    ? `kind: ${input.kind}`
+    : input.step.run === undefined
+      ? `kind: ${input.step.workflow}`
+      : `workflow_run: ${input.step.run}`;
+  const attached = input.attachments.length
+    ? ` Attached: ${joined(input.attachments.map(attachmentLabel))}.`
+    : '';
+  return [
+    `Launch a cold ${input.kind} agent${step}${task ? ` for this task: ${task}.` : '.'}`,
+    attached,
+    ` Write its mission, then launch it: \`agent_create\` with \`${how}\`${input.attachments.length ? ', `cold: true` and the attachments' : ' and `cold: true`'}.`,
+  ].join('');
+}

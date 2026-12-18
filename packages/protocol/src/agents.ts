@@ -387,6 +387,8 @@ export const LaunchSuggestResultSchema = z.object({
   suggestCold: z.boolean(),
   // Cold only: the task, the kind or step, and the attachments joined, for the human to edit.
   mission: z.string().nullable(),
+  // Cold only: the message a client sends the main to have it write the mission and launch.
+  askMain: z.string().nullable(),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),
 });
