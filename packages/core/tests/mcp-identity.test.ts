@@ -8,6 +8,7 @@ import { createCarnetServer } from '../../mcp/src/index.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
 const CHILD = '7d1e0f42-5b6a-4c3d-9e8f-0a1b2c3d4e5f';
+const UNKNOWN = '1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9';
 
 async function connect(
   carnet: Carnet,
@@ -69,6 +70,29 @@ test('an agent id that is not an open agent of the session is refused', async ()
   carnet.agents.drop(SESSION, 'banner');
   const closed = await connect(carnet, env, root, identity);
   expect((await closed('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
+});
+
+test('a bound agent reads only its own session', async () => {
+  const { carnet, root, env, identity } = boundAgent();
+  carnet.sessions.name(SESSION, 'mine');
+  carnet.sessions.ensure(CHILD, root);
+  const call = await connect(carnet, env, root, identity);
+  expect((await call('log_read', { session: SESSION })).isError).toBe(false);
+  expect((await call('agent_list', { session: 'mine' })).isError).toBe(false);
+  expect((await call('log_read', { session: CHILD })).text).toMatch(/^AGENT_BOUND:/);
+  const unknown = await call('log_read', { session: UNKNOWN });
+  expect(unknown.text).toMatch(/^SESSION_NOT_FOUND:/);
+  expect(carnet.sessions.get(UNKNOWN)).toBeUndefined();
+});
+
+test('a main identity reads another session but never an unknown full id', async () => {
+  const { carnet, root } = makeCarnet();
+  carnet.sessions.ensure(SESSION, root);
+  carnet.sessions.ensure(CHILD, root);
+  const call = await connect(carnet, {}, root, { session: SESSION, agent: null });
+  expect((await call('log_read', { session: CHILD })).isError).toBe(false);
+  expect((await call('log_read', { session: UNKNOWN })).text).toMatch(/^SESSION_NOT_FOUND:/);
+  expect(carnet.sessions.get(UNKNOWN)).toBeUndefined();
 });
 
 test('a bound agent cannot journal as someone else', async () => {

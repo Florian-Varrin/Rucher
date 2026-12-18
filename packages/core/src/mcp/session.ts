@@ -91,11 +91,17 @@ export function createSessionResolver({
 
   function resolveOverride(override: string, write: boolean): string {
     try {
-      return carnet.sessions.find(override).id;
+      const id = carnet.sessions.find(override).id;
+      const bound = boundAgent();
+      if (bound && id !== bound.session) {
+        throw new RucherError('AGENT_BOUND', `${bound.name} can only reach its own session`);
+      }
+      return id;
     } catch (error) {
       if (!(error instanceof RucherError) || error.code !== 'SESSION_NOT_FOUND') throw error;
-      // A full session id the hook never recorded still gets its row.
-      if (FULL_ID.test(override)) {
+      // A full session id the hook never recorded still gets its row; a token's caller only
+      // reaches sessions the server knows.
+      if (FULL_ID.test(override) && !identity) {
         return write ? carnet.sessions.ensure(override, cwd).id : override;
       }
       throw error;
