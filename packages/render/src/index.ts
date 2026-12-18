@@ -10,3 +10,4 @@ export * from './agents/items.ts';
 export * from './agents/mission.ts';
 export * from './references.ts';
 export * from './status/symbols.ts';
+export * from './agents/wake.ts';

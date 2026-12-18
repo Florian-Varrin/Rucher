@@ -157,6 +157,7 @@ import {
   pairSubagent,
   pendingPlanAgent,
   requestLaunch,
+  agentTurnEnded,
   stopSubagent,
   unpairedAgent,
 } from './subagents.ts';
@@ -181,6 +182,7 @@ import {
   type FinishResult,
   type FinishWithInput,
   modify,
+  type ModifyResult,
   step,
   type StepAgentInput,
   type StepResult,
@@ -468,7 +470,7 @@ export class Carnet {
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
       this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
-    modify: (session: string, name: string, text: string): Agent =>
+    modify: (session: string, name: string, text: string): ModifyResult =>
       this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
     step: (session: string, input: StepAgentInput): StepResult =>
       this.write(() => step(this, session, parseAction('agent.step', input))),
@@ -522,6 +524,12 @@ export class Carnet {
       names?: string[],
       usage?: TranscriptUsage,
     ) => this.write(() => stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+    // The end of a turn of an agent the server runs, which needs no pairing.
+    turnEnded: (id: number, usage?: TranscriptUsage) =>
+      this.write(() => {
+        const agent = getAgentById(this.ctx, id);
+        return agent && agentTurnEnded(this.ctx, agent, usage);
+      }),
   };
 
   readonly questions = {

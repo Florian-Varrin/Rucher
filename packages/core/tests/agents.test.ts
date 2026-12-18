@@ -228,7 +228,8 @@ test('modify sends an open agent back to work and journals the text; a closed on
   carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'plan' });
   carnet.agents.finish(SESSION, 'banner', { reportPath: '/tmp/banner.md', hasQuestions: true });
   const modified = carnet.agents.modify(SESSION, 'banner', 'Use the `/api/banner` route instead');
-  expect(modified).toMatchObject({ status: 'running', note: null });
+  expect(modified.agent).toMatchObject({ status: 'running', note: null });
+  expect(modified.effects).toEqual([]);
   expect(carnet.events.read(SESSION).at(-1)).toMatchObject({
     type: 'answered',
     agent: 'banner',

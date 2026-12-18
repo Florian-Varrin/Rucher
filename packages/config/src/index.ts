@@ -1,4 +1,4 @@
-export { CORE_RULES, SERVER_RULES } from './generated/core-rules.ts';
+export { CORE_RULES, SERVER_AGENT_RULES, SERVER_RULES } from './generated/core-rules.ts';
 export { BUILT_IN_KINDS } from './generated/kinds.ts';
 export { NEXT_ACTIONS } from './generated/next-actions.ts';
 export { BUILT_IN_WORKFLOWS } from './generated/workflows.ts';

@@ -231,6 +231,18 @@ export {
 } from './resume.ts';
 export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
 export {
+  type AgentEffect,
+  agentCallContext,
+  agentFence,
+  type AgentFence,
+  type AgentRuntime,
+  type AgentStart,
+  applyEffects,
+  prepareAgentStart,
+  runsAgents,
+} from './agent-runtime.ts';
+export { type AgentWorktree, createAgentWorktree } from './agent-worktree.ts';
+export {
   agentAction,
   formatClock,
   MAIN_FAILED_SUFFIX,
@@ -252,7 +264,13 @@ export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
-export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type {
+  AnswerResult,
+  FinishResult,
+  FinishWithInput,
+  ModifyResult,
+  StepResult,
+} from './actions/agents.ts';
 export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
 export type { BriefResult } from './actions/brief.ts';
 export type {

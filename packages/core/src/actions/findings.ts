@@ -5,7 +5,9 @@ import { mayProduce, statusWhenDone } from '@rucher/carnet';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
 import { type RunStep, runStepOf } from '../workflow-steps.ts';
-import { requireOpenAgent } from './agents.ts';
+import { requireOpenAgent, step as stepAgent } from './agents.ts';
+import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { findingsSentMessage } from '@rucher/render';
 import { syncDiscussionStatus } from './discussions.ts';
 
 export type TriageInput = Omit<DecisionInput, 'decision'> & {
@@ -38,6 +40,23 @@ export interface DecideResult {
   // The closing note, when the reviewer closed.
   note?: string | undefined;
   step?: RunStep | undefined;
+  effects: AgentEffect[];
+}
+
+// The server does what the main would after a round: the target goes back to work with the
+// findings it was sent.
+function sendBack(
+  carnet: Carnet,
+  session: string,
+  review: Agent,
+  sent: readonly Finding[],
+): AgentEffect[] {
+  const target = review.target ? carnet.agents.get(session, review.target) : undefined;
+  if (!sent.length || !target || target.status === 'closed') return [];
+  if (target.status !== 'running') {
+    stepAgent(carnet, session, { name: target.name, step: 'answered', next: 'running' });
+  }
+  return [{ type: 'wake', agent: target.id, message: findingsSentMessage(review.name, sent) }];
 }
 
 export function decideAndClose(
@@ -105,6 +124,7 @@ export function decideAndClose(
       agent: carnet.agents.byId(agent.id) ?? agent,
       sent: [],
       outcome: 'pending',
+      effects: [],
     };
   }
   // The end of a round: what was sent goes to the target now, even while deferred findings keep
@@ -139,6 +159,12 @@ export function decideAndClose(
     outcome = 'closed';
   }
   const discussing = discuss();
+  const effects: AgentEffect[] = runsAgents(carnet, session)
+    ? [
+        ...sendBack(carnet, session, agent, sent),
+        ...(outcome === 'closed' ? [{ type: 'close' as const, agent: agent.id }] : []),
+      ]
+    : [];
   return {
     ...base,
     discussing,
@@ -148,6 +174,7 @@ export function decideAndClose(
     round,
     note,
     step: step?.current && !sendsBack ? step : undefined,
+    effects,
   };
 }
 

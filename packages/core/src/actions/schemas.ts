@@ -20,7 +20,7 @@ const worktree = z.union([z.string().min(1), z.literal(false)]).optional();
 
 export const ACTION_SCHEMAS = {
   // A launch from the interactive harness also takes a run, a sandbox, a worktree path and cold
-  // or fork flags.
+  // or fork flags; one in a server session, the repo its worktree comes from.
   'agent.create': AgentCreateParamsSchema.omit({
     session: true,
     mode: true,
@@ -32,6 +32,7 @@ export const ACTION_SCHEMAS = {
     sandbox: z.string().optional(),
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),
+    repo: z.string().min(1).optional(),
   }),
   'agent.promote': AgentPromoteParamsSchema.omit({
     session: true,
@@ -44,6 +45,7 @@ export const ACTION_SCHEMAS = {
     worktree,
     cold: z.boolean().optional(),
     fork: z.boolean().optional(),
+    repo: z.string().min(1).optional(),
   }),
   'agent.inject': AgentInjectParamsSchema.omit({ session: true, agent: true }),
   'agent.modify': AgentModifyParamsSchema.omit({ session: true, agent: true }),

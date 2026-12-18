@@ -21,6 +21,10 @@ export function extractServerRules(workflow: string): string {
   return extractSection(workflow, 'server');
 }
 
+export function extractServerAgentRules(workflow: string): string {
+  return extractSection(workflow, 'server-agent');
+}
+
 export function templateLiteral(text: string): string {
   return `\`${text.replace(/[`\\]/g, '\\$&').replace(/\$\{/g, '\\${')}\``;
 }
@@ -31,6 +35,8 @@ export function renderCoreRules(workflow: string): string {
     `export const CORE_RULES = ${templateLiteral(extractCoreRules(workflow))};`,
     '',
     `export const SERVER_RULES = ${templateLiteral(extractServerRules(workflow))};`,
+    '',
+    `export const SERVER_AGENT_RULES = ${templateLiteral(extractServerAgentRules(workflow))};`,
     '',
   ].join('\n');
 }

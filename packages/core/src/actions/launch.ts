@@ -21,6 +21,9 @@ import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
 import { worktreeCommandFor, worktreeRequired } from '../worktree-name.ts';
 import { requireOpenAgent } from './agents.ts';
 import { mainBranch } from '../git-branches.ts';
+import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { type AgentWorktree, createAgentWorktree, removeAgentWorktree } from '../agent-worktree.ts';
+import { promotedMessage } from '@rucher/render';
 
 export interface CreateAgentInput {
   name: string;
@@ -41,6 +44,8 @@ export interface CreateAgentInput {
   mission?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
+  // The workspace repo a worktree the server makes branches from, when there are several.
+  repo?: string | undefined;
 }
 
 export interface CreateResult {
@@ -50,6 +55,7 @@ export interface CreateResult {
   step?: RunStep | undefined;
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
+  effects: AgentEffect[];
 }
 
 /** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
@@ -96,26 +102,67 @@ function withDeliver(
   return { ...rest, deliver: base ? { ...value, base } : value };
 }
 
+// A worktree the server made for a launch that then failed goes with it.
+function withWorktree<T>(worktree: AgentWorktree | undefined, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (worktree) removeAgentWorktree(worktree);
+    throw error;
+  }
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
-  const workspace = carnet.workspace;
   const runStart = planRunStart(carnet, session, input);
   const step = runStart?.workflow.steps[runStart.index];
   const kind = step?.kind ?? input.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
+  const server = runsAgents(carnet, session);
+  let made: AgentWorktree | undefined;
   if (input.worktree === undefined && definition.access[0] === 'worktree') {
-    throw new RucherError(
-      'WORKTREE_REQUIRED',
-      worktreeRequired(kind, worktreeCommandFor(carnet, session, input.name, input.baseCommit)),
-    );
+    if (!server) {
+      throw new RucherError(
+        'WORKTREE_REQUIRED',
+        worktreeRequired(kind, worktreeCommandFor(carnet, session, input.name, input.baseCommit)),
+      );
+    }
+    made = createAgentWorktree(carnet, session, {
+      name: input.name,
+      kind,
+      baseCommit: input.baseCommit,
+      repo: input.repo,
+    });
   }
-  const kindDef = withDeliver(
-    carnet,
-    input.name,
-    definition,
-    input.worktree || undefined,
-    input.deliver,
+  return withWorktree(made, () =>
+    createAgent(carnet, session, input, {
+      kind,
+      definition,
+      runStart,
+      worktree: made?.path ?? (input.worktree || undefined),
+      baseCommit: input.baseCommit ?? made?.base,
+      server,
+    }),
   );
+}
+
+function createAgent(
+  carnet: Carnet,
+  session: string,
+  input: CreateAgentInput,
+  resolved: {
+    kind: string;
+    definition: KindDefinition;
+    runStart: ReturnType<typeof planRunStart>;
+    worktree: string | undefined;
+    baseCommit: string | undefined;
+    server: boolean;
+  },
+): CreateResult {
+  const workspace = carnet.workspace;
+  const { kind, definition, runStart } = resolved;
+  const step = runStart?.workflow.steps[runStart.index];
+  const kindDef = withDeliver(carnet, input.name, definition, resolved.worktree, input.deliver);
   const target =
     input.target ??
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
@@ -164,8 +211,8 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       kind,
       kindDef,
       target,
-      baseCommit: input.baseCommit,
-      worktree: input.worktree || undefined,
+      baseCommit: resolved.baseCommit,
+      worktree: resolved.worktree,
       sandbox: input.sandbox,
       harness: run.harness,
       model: run.model,
@@ -182,6 +229,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     run,
     step: runStepOf(carnet, agent),
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
+    effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };
 }
 
@@ -192,6 +240,7 @@ export type PromoteInput = Omit<
   // False: a worktree kind the human allows to run without one.
   worktree?: string | false | undefined;
   deliver?: DeliverInput | undefined;
+  repo?: string | undefined;
 };
 
 export interface PromoteResult {
@@ -202,6 +251,7 @@ export interface PromoteResult {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   // The report of the former kind, copied aside.
   kept?: string | undefined;
+  effects: AgentEffect[];
 }
 
 // A cold agent has no conversation to resume as a fork.
@@ -231,6 +281,41 @@ export function promote(
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
   const definition = input.kind ? carnet.kindDefinition(input.kind) : undefined;
+  const server = runsAgents(carnet, session);
+  const made =
+    server &&
+    definition &&
+    input.worktree === undefined &&
+    !current.worktree &&
+    definition.access[0] === 'worktree'
+      ? createAgentWorktree(carnet, session, {
+          name,
+          kind: definition.name,
+          baseCommit: input.baseCommit,
+          repo: input.repo,
+        })
+      : undefined;
+  return withWorktree(made, () =>
+    promoteAgent(
+      carnet,
+      session,
+      current,
+      made ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base } : input,
+      definition,
+      server,
+    ),
+  );
+}
+
+function promoteAgent(
+  carnet: Carnet,
+  session: string,
+  current: Agent,
+  input: PromoteInput,
+  definition: KindDefinition | undefined,
+  server: boolean,
+): PromoteResult {
+  const { name } = current;
   // A promotion keeps the worktree it had: false only spares asking for a new one.
   const worktree = input.worktree || current.worktree || undefined;
   const kindDef =
@@ -300,5 +385,26 @@ export function promote(
       );
     }
   }
-  return { agent, from: current.kind, cold, run, kept };
+  return {
+    agent,
+    from: current.kind,
+    cold,
+    run,
+    kept,
+    effects: server ? promoteEffects(current, agent, cold) : [],
+  };
+}
+
+// A new worktree moves where the agent runs, so its runner restarts there.
+function promoteEffects(current: Agent, agent: Agent, cold: boolean): AgentEffect[] {
+  if (cold) {
+    return [
+      { type: 'close', agent: agent.id },
+      { type: 'launch', agent: agent.id },
+    ];
+  }
+  const message = promotedMessage(agent.kind);
+  return agent.worktree !== current.worktree
+    ? [{ type: 'restart', agent: agent.id, message }]
+    : [{ type: 'wake', agent: agent.id, message }];
 }

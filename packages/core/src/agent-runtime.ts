@@ -1,0 +1,184 @@
+import { RucherError } from '@rucher/protocol';
+import {
+  type Agent,
+  type AgentContext,
+  agentAccess,
+  type EnqueueMainContextInput,
+  type Session,
+} from '@rucher/carnet';
+import { kindDefOf } from '@rucher/protocol';
+import { SERVER_AGENT_RULES } from '@rucher/config';
+import { coldLaunchMessage, coldSystemAppend, forkLaunchMessage } from '@rucher/render';
+import { reportPath } from '@rucher/system';
+import type { Carnet } from './carnet.ts';
+import { type Access, type CallContext, scratchRoots } from './guard.ts';
+import { renderBrief } from './mcp/brief.ts';
+import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
+import type { Workspace } from './workspace/workspace.ts';
+
+/**
+ * What a gesture asks of the process running a server session's agents. A launch starts the agent
+ * as it was registered; a wake sends it a message, resuming its conversation when nothing runs it;
+ * a restart does the same after stopping it, because where it runs changed.
+ */
+export type AgentEffect =
+  | { type: 'launch'; agent: number }
+  | { type: 'wake'; agent: number; message: string }
+  | { type: 'restart'; agent: number; message: string }
+  | { type: 'close'; agent: number };
+
+/** The port a server implements so core gestures move the agents it runs. */
+export interface AgentRuntime {
+  launch(agent: number): Promise<void>;
+  wake(agent: number, message: string): Promise<void>;
+  restart(agent: number, message: string): Promise<void>;
+  close(agent: number): Promise<void>;
+  // Recorded for the session's main, which reads it with its next turn.
+  enqueueMain(session: string, input: EnqueueMainContextInput): void;
+}
+
+export async function applyEffects(
+  runtime: AgentRuntime,
+  effects: readonly AgentEffect[],
+): Promise<void> {
+  for (const effect of effects) {
+    switch (effect.type) {
+      case 'launch':
+        await runtime.launch(effect.agent);
+        break;
+      case 'wake':
+        await runtime.wake(effect.agent, effect.message);
+        break;
+      case 'restart':
+        await runtime.restart(effect.agent, effect.message);
+        break;
+      case 'close':
+        await runtime.close(effect.agent);
+        break;
+    }
+  }
+}
+
+/** A session whose agents the server runs: gestures there carry their effects out themselves. */
+export function runsAgents(carnet: Carnet, session: string): boolean {
+  return carnet.sessions.get(session)?.mode === 'server';
+}
+
+function requireWorkspace(carnet: Carnet): Workspace {
+  if (!carnet.workspace) {
+    throw new RucherError('NO_WORKSPACE', 'The server runs agents of a workspace only');
+  }
+  return carnet.workspace;
+}
+
+/** Where an agent may write, read from its row on each call so a promotion moves it at once. */
+export interface AgentFence {
+  access: Exclude<Access, 'main'>;
+  cwd: string;
+  roots: string[];
+  reportPath: string;
+}
+
+export function agentFence(carnet: Carnet, agent: Agent): AgentFence {
+  const workspace = requireWorkspace(carnet);
+  const report = reportPath(workspace, agent.name, agent.id);
+  const place = agent.worktree ?? agent.sandbox;
+  return {
+    access: agentAccess(agent),
+    cwd: place ?? workspace.runDirectory,
+    roots: [...(place ? [place] : []), report],
+    reportPath: report,
+  };
+}
+
+/** The guard's view of a call by an agent the server runs. */
+export function agentCallContext(
+  carnet: Carnet,
+  agentId: number,
+): { access: Access; context: CallContext } {
+  const agent = carnet.agents.byId(agentId);
+  if (!agent) throw new RucherError('AGENT_NOT_FOUND', `No agent ${agentId}`);
+  const fence = agentFence(carnet, agent);
+  return {
+    access: fence.access,
+    context: {
+      label: `the ${agent.kind} contract`,
+      worktree: agent.worktree,
+      sandbox: agent.sandbox,
+      scratchRoots: [fence.reportPath, ...scratchRoots(carnet.env)],
+      roots: fence.roots,
+    },
+  };
+}
+
+/** What a harness adapter needs to run an agent of a server session. */
+export interface AgentStart {
+  agent: Agent;
+  mode: AgentContext;
+  cwd: string;
+  dirs: string[];
+  roots: string[];
+  access: Exclude<Access, 'main'>;
+  systemAppend: string;
+  firstMessage: string;
+  reportPath: string;
+  // A fork's parent: the main's conversation on the harness.
+  forkOf?: string | undefined;
+}
+
+function agentRules(workspace: Workspace): string {
+  const extra = workspaceRules(workspace);
+  const base = `Rucher rules:\n${SERVER_AGENT_RULES}`;
+  return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
+}
+
+// cold: a fork the server cannot make, such as from a main with no conversation yet. A cold start's
+// brief is its first message, so preparing one records the brief as received.
+export function prepareAgentStart(
+  carnet: Carnet,
+  agent: Agent,
+  main: Session,
+  options: { cold?: boolean } = {},
+): AgentStart {
+  const workspace = requireWorkspace(carnet);
+  const fence = agentFence(carnet, agent);
+  const dirs = [
+    ...new Set([workspace.runDirectory, ...workspace.repos.map((repo) => repo.path)]),
+  ].filter((dir) => dir !== fence.cwd);
+  const mode: AgentContext = options.cold || agent.context === 'cold' ? 'cold' : 'fork';
+  const launch = {
+    name: agent.name,
+    kind: agent.kind,
+    task: agent.task,
+    reportPath: fence.reportPath,
+  };
+  const base = {
+    agent,
+    mode,
+    cwd: fence.cwd,
+    dirs,
+    roots: fence.roots,
+    access: fence.access,
+    reportPath: fence.reportPath,
+  };
+  if (mode === 'cold') {
+    return {
+      ...base,
+      systemAppend: coldSystemAppend({
+        kind: agent.kind,
+        contract: kindDefOf(agent).contract || undefined,
+        rules: agentRules(workspace),
+      }),
+      firstMessage: coldLaunchMessage(
+        launch,
+        renderBrief({ ...carnet.brief(agent.session, agent.name), contract: undefined }),
+      ),
+    };
+  }
+  return {
+    ...base,
+    systemAppend: assemblePrompt(workspace, main, carnet.env).text,
+    firstMessage: forkLaunchMessage({ ...launch, rules: SERVER_AGENT_RULES }),
+    forkOf: main.harnessRef ?? main.id,
+  };
+}

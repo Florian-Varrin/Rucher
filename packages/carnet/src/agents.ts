@@ -699,7 +699,8 @@ export function finishAgent(
     ? 'blocked'
     : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
   const at = nowIso(ctx);
-  // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
+  // A paired fork, or an agent a server runs, keeps writing its final message after agent_done; the
+  // end of its turn marks the real end.
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
@@ -718,7 +719,7 @@ export function finishAgent(
       input.blockedCause ?? null,
       agent.id,
     );
-  if (!agent.harnessAgentId) publishPending(ctx, agent.id);
+  if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
 

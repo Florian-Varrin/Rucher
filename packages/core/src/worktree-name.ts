@@ -31,12 +31,23 @@ export interface WorktreeNameInput {
   base?: string | undefined;
 }
 
-export function worktreeCommand(input: WorktreeNameInput): string {
+export interface WorktreePlace {
+  branch: string;
+  path: string;
+}
+
+export function worktreePlace(input: WorktreeNameInput): WorktreePlace {
   const leaf = `${input.name}-${input.suffix}`;
-  const branch = `${input.prefix}${input.label}/${leaf}`;
-  const path = input.runDirectory
-    ? join(input.runDirectory, 'worktrees', input.label, leaf)
-    : `<scratchpad>/worktrees/${input.label}/${leaf}`;
+  return {
+    branch: `${input.prefix}${input.label}/${leaf}`,
+    path: input.runDirectory
+      ? join(input.runDirectory, 'worktrees', input.label, leaf)
+      : `<scratchpad>/worktrees/${input.label}/${leaf}`,
+  };
+}
+
+export function worktreeCommand(input: WorktreeNameInput): string {
+  const { branch, path } = worktreePlace(input);
   return `git worktree add -b ${branch} ${path} ${input.base ?? '<base>'}`;
 }
 
@@ -45,21 +56,34 @@ export function branchPrefix(env: NodeJS.ProcessEnv, workspace: Workspace | null
   return typeof prefix === 'string' ? prefix : DEFAULT_BRANCH_PREFIX;
 }
 
-export function worktreeCommandFor(
+function worktreeNameFor(
   carnet: Carnet,
   session: string,
   name: string,
   base?: string,
-): string {
+): WorktreeNameInput {
   const row = carnet.sessions.get(session);
-  return worktreeCommand({
+  return {
     prefix: branchPrefix(carnet.env, carnet.workspace),
     label: row ? sessionLabel(row) : session.slice(0, 8),
     name,
     suffix: worktreeSuffix(),
     runDirectory: carnet.workspace?.runDirectory,
     base,
-  });
+  };
+}
+
+export function worktreeCommandFor(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  base?: string,
+): string {
+  return worktreeCommand(worktreeNameFor(carnet, session, name, base));
+}
+
+export function worktreePlaceFor(carnet: Carnet, session: string, name: string): WorktreePlace {
+  return worktreePlace(worktreeNameFor(carnet, session, name));
 }
 
 export function worktreeRequired(kind: string, command: string): string {

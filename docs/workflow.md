@@ -184,8 +184,23 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 - The Main line and the journal live in Carnet: update them through its tools, so every client shows the same state. Status files and status updates in the chat duplicate it.
 - At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
+- Only the human launches agents. When they ask, `agent_create` registers the agent and the server runs it: there is no launch call to make. A fork asked for during your turn starts when your turn ends, with the whole turn.
+- A `<rucher-context>` block is information from the server, such as an agent launched from the app or one that finished: take it into account, never acknowledge or answer it.
 
 <!-- prompt:server end -->
+
+### Server agent rules
+
+An agent the Rucher server runs gets these rules: a cold agent in its system prompt, after its kind's contract; a fork in its first message, since it keeps the main's system prompt.
+
+<!-- prompt:server-agent start -->
+
+- You are an agent of a Rucher server session: the human follows you in the Rucher app, which shows your status from Carnet.
+- Write your report to the path your first message names, not to a scratchpad: the server keeps it there.
+- `agent_update` at meaningful progress, `agent_done` as your last tool action, then one line that carries no results.
+- Do not commit, push or stash: the human does. Writes outside your worktree, sandbox and report are refused.
+
+<!-- prompt:server-agent end -->
 
 ## Workspaces on disk
 
