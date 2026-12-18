@@ -186,6 +186,59 @@ test('chat says a turn failed and prompts again', async () => {
   expect(prompts).toBe(2);
 });
 
+test('chat routes @agent, @all and /interrupt @agent, and prints agent lines with their name', async () => {
+  const { io, server, harness } = await boot();
+  expect(
+    await serverChat(
+      io,
+      { create: { workspace: 'shop', name: 'cart', temp: false } },
+      typed(io, [['/quit']]),
+    ),
+  ).toBe(0);
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  const { agent } = await other.request('agent.create', {
+    session: 'cart',
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const look = () => harness.runners.findLast((runner) => runner.opts.agent?.id === agent.id)!;
+  await until(() => look().sent.length === 1);
+  const main = harness.runners[0]!;
+  const report = join(tempDirectory('report-'), 'look.md');
+  writeFileSync(report, '## For the main\n\n- done\n');
+  io.output.length = 0;
+  const input = typed(io, [
+    ['@look hello', '[look] echo: hello\n'],
+    ['@all status?', '[look] echo: status?\n'],
+    ['@nobody hi', 'echo: @nobody hi'],
+    ['/interrupt @look'],
+    [
+      `@look call agent_done ${JSON.stringify({ name: 'look', report_path: report })}`,
+      '[look] [ended: review',
+    ],
+    ['/quit'],
+  ]);
+  expect(await serverChat(io, { session: 'cart' }, input)).toBe(0);
+  await until(() => main.sent.length === 2);
+  expect(
+    look()
+      .sent.map((sent) => sent.text)
+      .slice(1),
+  ).toEqual(['hello', 'status?', expect.stringContaining('call agent_done')]);
+  expect(main.sent.map((sent) => sent.text)).toEqual(['status?', '@nobody hi']);
+  const output = io.output.join('');
+  expect(output).toContain('\necho: status?\n');
+  expect(output).toContain('[look] [agent_done]\n');
+  expect(output).toContain('[look] [ended: review]\n');
+  other.close();
+});
+
 test('the interface of a new session: flag, then config, then claude-code', () => {
   const io = makeIo();
   createWorkspace('shop', { env: io.env });
