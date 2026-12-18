@@ -39,3 +39,11 @@ The round ends once nothing is left to decide or route. The result lists the sen
 - **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
 - **New agents,** once every finding is routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]` (a worktree first when it needs one), then in a later message launch it as a fork with ``You are agent `<name>`.``, the mission, and "Your contract and brief: `agent_brief` with your name.". The brief carries the findings, so the prompt does not paste them. Choosing Fix with an agent is the human's request to launch it.
+
+<!-- next:after_server -->
+
+The round ends once nothing is left to decide or route. The result lists the findings sent under `sent to <target>:`, and says whether the review stays open on deferred findings or is closed. Then:
+
+- **Sent findings:** nothing to do: the server sent them to the target, which fixes them and finishes again.
+- **In main:** fix them one at a time.
+- **New agents,** once every finding is routed: `agent_create` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`; the server runs it, and its brief carries the findings. Choosing Fix with an agent is the human's request to launch it.

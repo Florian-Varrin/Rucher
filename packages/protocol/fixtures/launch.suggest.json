@@ -8,6 +8,7 @@
       "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
       "kind": "implement",
       "mode": "cold",
+      "repo": "shop-api",
       "task": "Add a Redis cache to the product reads",
       "attachments": [
         {
@@ -36,6 +37,7 @@
       "effort": "high",
       "runSource": "run.kinds.implement (workspace · key)",
       "worktree": true,
+      "repos": ["shop-api", "shop-web"],
       "mainContext": {
         "tokens": 212000,
         "coldAbove": 180000

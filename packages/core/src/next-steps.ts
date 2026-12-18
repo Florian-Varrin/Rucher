@@ -13,6 +13,7 @@ import { branchPrefix } from './worktree-name.ts';
 import { interfaceById } from './harnesses/registry.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
 import { loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { runsAgents } from './agent-runtime.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
 export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -108,10 +109,20 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     worktreeKinds: worktreeKinds(carnet),
     delivery: delivery(carnet, agent),
+    server: runsAgents(carnet, session),
   });
 }
 
 export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
   const run = carnet.runs.get(step.run.id);
-  return run && runAfterCloseText(run, step.transition, agent, worktreeKinds(carnet));
+  return (
+    run &&
+    runAfterCloseText(
+      run,
+      step.transition,
+      agent,
+      worktreeKinds(carnet),
+      runsAgents(carnet, agent.session),
+    )
+  );
 }

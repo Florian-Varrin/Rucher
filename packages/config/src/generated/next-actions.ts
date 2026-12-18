@@ -12,6 +12,15 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 5. \`agent_step applied\`: the agent moves to 🧪 test, first in "Waiting on you". \`tested\` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, \`agent_step answered\` with \`next: running\` and note \`conflict\`, then \`SendMessage\` the fork the new base: it rebases and finishes again.`,
+    steps_server: `**Apply:** the work lands uncommitted in the main repo, where the human tests it.
+
+1. \`agent_step applying\`. It warns when a review of the agent is not triaged yet: say so, and go on only if the human confirms.
+2. Diff the worktree (\`git add -N\` for new files) and \`git apply -3\` it into the main repo, uncommitted; resolve conflicts.
+3. Run typecheck and tests in the main repo, and audit the comments.
+4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
+5. \`agent_step applied\`: the agent moves to 🧪 test, first in "Waiting on you". \`tested\` is optional: it logs the test and keeps the agent on test until the commit.
+
+**A conflict you can't resolve:** revert the partial apply, then \`agent_step answered\` with \`next: running\` and the conflict and the new base as \`note\`: the server sends the note to the agent, which rebases and finishes again.`,
     now: `**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with \`AskUserQuestion\`:
 
 - **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
@@ -29,6 +38,13 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 - **Later:** nothing. The agent stays blocked.
 
 Modify is the question's free text: \`agent_step answered\`, then \`SendMessage\` the human's changes with the fix.`,
+    blocked_server: `**Blocked by its environment: {{cause}}.** Show the human the cause and what the agent tried (the report's Blocked section). Fixing the environment is the human's call: propose the fix, and never work around it in the agent's place. Then ask with \`AskUserQuestion\`:
+
+- **Resume (Recommended)**, once the environment is fixed: \`agent_step answered\`: it moves back to running, and the server tells it the environment is fixed and to go on where it stopped.
+- **Close:** \`agent_step dropped\` with the cause as its note.
+- **Later:** nothing. The agent stays blocked.
+
+Modify is the question's free text: \`agent_step answered\` with the human's changes as \`note\`: the server sends them with the fix.`,
   },
   close: {
     option: `- **Close:** \`agent_step dropped\` with a short note. Its report stays readable, and its sandbox is removed.`,
@@ -70,6 +86,7 @@ Modify is the question's free text: \`agent_step answered\`, then \`SendMessage\
   },
   modify: {
     option: `- **Modify** (the question's free text): \`agent_step answered\` with \`next: running\`, then \`SendMessage\` the human's changes to the fork. It revises its work and finishes again, possibly with new questions.`,
+    option_server: `- **Modify** (the question's free text): \`agent_modify\` with the human's changes: the server sends them to the agent, which revises its work and finishes again, possibly with new questions.`,
   },
   more: {
     option: `- **More options (e):** ask again with the options below. The human typing \`e\` does the same.`,
@@ -80,7 +97,9 @@ Modify is the question's free text: \`agent_step answered\`, then \`SendMessage\
   },
   promote: {
     option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: {{kind}}\`.`,
+    option_server: `- **{{Kind}} next:** ask what it should do, unless the human said it, then \`agent_promote\` with \`kind: {{kind}}\`, and a \`mission\` when it continues cold: the server continues it.`,
     workflow: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.`,
+    workflow_server: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.`,
   },
   question: {
     questions: `**Questions.** \`agent_questions(name)\` lists the open ones.
@@ -104,12 +123,15 @@ Modify is the question's free text: \`agent_step answered\`, then \`SendMessage\
   },
   'resume-source': {
     option: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\`, then \`SendMessage\` it what to rework: it finishes again.`,
+    option_server: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\` and what to rework as \`note\`: the server sends it the note, and it finishes again.`,
     route: `- **Send back to {{target}},** only while it is not applied: the finding joins its list of fixes;`,
   },
   spawn: {
     option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start {{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
+    option_server: `- **Spawn {{kind}}:** a {{kind}} agent on this one: \`agent_create\` with \`kind: {{kind}}\`, a name, a task, this agent as \`target\` when the kind takes one, and a \`mission\` when it runs cold; the server runs it. This agent keeps waiting for its own next action, which comes after.`,
     route: `- **{{Kind}} agent:** a new {{kind}} agent takes the finding;`,
     workflow: `- **Spawn {{kind}}:** the workflow's next step: \`agent_start\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; launch it as its \`Launch:\` line says.`,
+    workflow_server: `- **Spawn {{kind}}:** the workflow's next step: \`agent_create\` with \`workflow_run: {{run}}\`, a name and a task{{worktree}}, plus a \`mission\` when it runs cold. Carnet takes the kind from the run, sets the target when the kind needs one and attaches the open deliverable of the step before; the server runs it.`,
   },
   triage: {
     triage: `\`review_findings(name)\` lists the open findings, each with its recommended route: **To decide** (no decision yet, blocking first, then those deferred in an earlier round) and **To route** (chosen for a fix, route not set). Its last line, \`next: decide\`, \`next: route\` or \`next: discuss <n>\`, says where to go on, so a triage cut halfway resumes where it stopped. Record each answer as it comes with \`review_decide(name, [{n, decision, reason?, agent?, kind?}])\`.`,
@@ -138,6 +160,11 @@ Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planne
 - **Sent findings:** \`agent_step answered\` on the target with \`next: running\`, then \`SendMessage\` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
 - **New agents,** once every finding is routed: \`agent_start\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\` (a worktree first when it needs one), then in a later message launch it as a fork with \`\`You are agent \`<name>\`.\`\`, the mission, and "Your contract and brief: \`agent_brief\` with your name.". The brief carries the findings, so the prompt does not paste them. Choosing Fix with an agent is the human's request to launch it.`,
+    after_server: `The round ends once nothing is left to decide or route. The result lists the findings sent under \`sent to <target>:\`, and says whether the review stays open on deferred findings or is closed. Then:
+
+- **Sent findings:** nothing to do: the server sent them to the target, which fixes them and finishes again.
+- **In main:** fix them one at a time.
+- **New agents,** once every finding is routed: \`agent_create\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\`; the server runs it, and its brief carries the findings. Choosing Fix with an agent is the human's request to launch it.`,
   },
   waves: {
     option: `- **Waves:** run the plan's steps as agents, wave by wave.`,
@@ -145,8 +172,10 @@ Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planne
   workflow: {
     alternatives: `Alternatives, off the workflow, behind More options (e) in a second \`AskUserQuestion\`; a promotion to another kind takes the agent out of its run:`,
     worktree: `, in a worktree when the human allows one (without it, \`WORKTREE_REQUIRED\` gives the \`git worktree add\` command), or \`worktree: false\``,
+    worktree_server: `, in a worktree the server makes (\`repo\` names it when the workspace has several repos), or \`worktree: false\` when the human wants none`,
     ask: `The agent it waited on is closed. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
     back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
+    back_server: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
     waiting: `Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
     next: `Workflow run {{run}} goes on with its next step:`,
   },

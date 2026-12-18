@@ -1,7 +1,15 @@
 import { type Mode, RucherError } from '@rucher/protocol';
 import { type CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio';
-import { type Carnet, INSTRUCTIONS, openCarnet, type OpenCarnetOptions } from '@rucher/core';
+import {
+  type AgentRuntime,
+  applyEffects,
+  type Carnet,
+  INSTRUCTIONS,
+  openCarnet,
+  type OpenCarnetOptions,
+  SERVER_INSTRUCTIONS,
+} from '@rucher/core';
 import * as z from 'zod/v4';
 import {
   createSessionResolver,
@@ -18,6 +26,8 @@ export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carne
   // Which tools it exposes; interactive by default.
   mode?: Mode | undefined;
   afterTool?: ((carnet: Carnet, sessionId: string) => void) | undefined;
+  // Carries out what a tool's write asks of the agents a server session runs.
+  runtime?: AgentRuntime | undefined;
 }
 
 type JsonSchema = Record<string, unknown>;
@@ -76,18 +86,19 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
     resolver ??= createSessionResolver({ ...options, carnet });
     return { carnet, resolver };
   };
+  const mode = options.mode ?? 'interactive';
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: INSTRUCTIONS },
+    { instructions: mode === 'server' ? SERVER_INSTRUCTIONS : INSTRUCTIONS },
   );
-  for (const tool of toolsFor(options.mode ?? 'interactive')) {
+  for (const tool of toolsFor(mode)) {
     const validating = takesSession(tool.schema)
       ? tool.schema
       : tool.schema.extend({ session: z.unknown().optional() });
     server.registerTool(
       tool.name,
       { description: tool.description, inputSchema: leanInputSchema(tool.schema, validating) },
-      (args: Record<string, unknown>): CallToolResult => {
+      async (args: Record<string, unknown>): Promise<CallToolResult> => {
         try {
           if (!takesSession(tool.schema) && args.session !== undefined) {
             throw sessionRefused(tool.name);
@@ -109,6 +120,9 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
           };
           const out = tool.run(carnet, sessionId, args, currentId);
           if (write) options.afterTool?.(carnet, sessionId);
+          if (out.effects?.length && options.runtime) {
+            await applyEffects(options.runtime, out.effects);
+          }
           return { content: [{ type: 'text', text: out.text }] };
         } catch (error) {
           if (error instanceof RucherError) return errorResult(error);

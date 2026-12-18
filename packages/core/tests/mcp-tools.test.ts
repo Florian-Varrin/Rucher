@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { beforeAll, expect, test } from 'vite-plus/test';
 import { type Carnet, openCarnet } from '../src/index.ts';
-import { INSTRUCTIONS, TOOLS } from '../src/index.ts';
+import { INSTRUCTIONS, toolsFor } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { makeCarnet, SESSION, tempDirectory, testHome } from './helpers.ts';
 
@@ -41,7 +41,11 @@ beforeAll(async () => {
 test("instructions fit Claude Code's limit and tools are listed", async () => {
   expect(INSTRUCTIONS.length).toBeLessThan(4096);
   const { tools } = await client.listTools();
-  expect(tools.map((tool) => tool.name).sort()).toEqual(TOOLS.map((tool) => tool.name).sort());
+  expect(tools.map((tool) => tool.name).sort()).toEqual(
+    toolsFor('interactive')
+      .map((tool) => tool.name)
+      .sort(),
+  );
   const start = tools.find((tool) => tool.name === 'agent_start');
   expect(start?.inputSchema).toMatchObject({ type: 'object', required: ['name', 'task'] });
 });
@@ -391,7 +395,7 @@ test('a session needs a workspace, and agent_start without one has no report des
       "INSERT INTO sessions (id, workspace, created_at, last_active_at) VALUES (?, 'gone', 'x', 'x')",
     )
     .run(SESSION);
-  const start = TOOLS.find((tool) => tool.name === 'agent_start');
+  const start = toolsFor('interactive').find((tool) => tool.name === 'agent_start');
   const result = start?.run(free, SESSION, {
     name: 'banner',
     task: 'Add banner',

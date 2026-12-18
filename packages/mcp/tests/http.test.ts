@@ -72,20 +72,13 @@ test('an agent token refuses another session; no token creates one', async () =>
   await agent.client.close();
 });
 
-test('the server mode hides the tools that drive the harness subagents', async () => {
+test('the server mode hides the tool that registers a harness subagent', async () => {
   const { fetch } = served();
   const { client } = await connect(fetch, 'main-token');
   const names = (await client.listTools()).tools.map((tool) => tool.name);
   expect(names).toContain('table_set');
-  for (const name of [
-    'agent_start',
-    'agent_promote',
-    'agent_inject',
-    'agent_report',
-    'agent_step',
-  ]) {
-    expect(names).not.toContain(name);
-  }
+  expect(names).toContain('agent_create');
+  expect(names).not.toContain('agent_start');
   await client.close();
 });
 

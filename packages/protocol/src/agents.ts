@@ -185,6 +185,8 @@ const launchFields = {
   worktree: z.literal(false).optional(),
   mission: z.string().optional(),
   deliver: DeliverInputSchema.optional(),
+  // The workspace repo the server makes a worktree from, by name; needed when it has several.
+  repo: z.string().min(1).optional(),
 };
 
 export const AgentCreateParamsSchema = z.object({
@@ -359,6 +361,7 @@ export const LaunchSuggestParamsSchema = z.object({
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
+  repo: z.string().min(1).optional(),
   // What the cold mission is pre-filled from.
   task: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
@@ -377,6 +380,8 @@ export const LaunchSuggestResultSchema = z.object({
   // Where harness and model come from: the main's for a fork, else the config key and its level.
   runSource: z.string(),
   worktree: z.boolean(),
+  // The workspace's repos by name, for a worktree kind to pick from.
+  repos: z.array(z.string()),
   mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),
   // The main's context is above context.coldAbove: the card suggests cold.
   suggestCold: z.boolean(),

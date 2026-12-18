@@ -4,6 +4,8 @@
 
 Each file is generated into `packages/config/src/generated/next-actions.ts`. The text before the first `<!-- next:<part> -->` marker is for human readers only. In the parts, `{{kind}}` and `{{Kind}}` stand for the kind a step names, `{{target}}` for the agent's target, `{{routes}}` for the routes of a review's findings, and in a workflow run `{{run}}`, `{{agent}}`, `{{round}}`, `{{rounds}}` and `{{worktree}}` for the run, the other agent of a loop, its rounds, and the worktree hint of a kind that works in one.
 
+In a session of the [Rucher server](../server.md), the server runs the agents: a part `<part>_server`, when the file has one, replaces `<part>` there, with `agent_create`, `agent_modify` or a `note` the server sends in place of a launch or a `SendMessage`.
+
 - Gestures: [question](question.md), [plan](plan.md), [read](read.md), [triage](triage.md), [apply](apply.md), and [deliver](deliver.md) in place of apply when an agent's `deliver` keeps its worktree or sends it to its own branch. `{{branch}}` and `{{base}}` stand there for the agent's branch and the main checkout's.
 - `then` steps: [inject](inject.md), [promote](promote.md), [spawn](spawn.md), [resume source](resume-source.md), [waves](waves.md). `none` shows as Close.
 - Every agent: [modify](modify.md), [close](close.md), [later](later.md), [more](more.md).

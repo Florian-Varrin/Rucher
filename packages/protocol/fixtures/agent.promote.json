@@ -9,7 +9,8 @@
       "agent": "redis-plan",
       "kind": "implement",
       "mode": "fork",
-      "baseCommit": "61af27d"
+      "baseCommit": "61af27d",
+      "repo": "shop-api"
     }
   },
   "response": {

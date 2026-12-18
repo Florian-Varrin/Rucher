@@ -12,7 +12,14 @@ export interface AgentWorktree {
   repo: string;
 }
 
-function repoPathOf(carnet: Carnet, session: string, name: string, kind: string, repo?: string) {
+// The repo a server-made worktree branches from: the one named, else the workspace's only one.
+export function worktreeRepo(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  kind: string,
+  repo?: string,
+): string {
   const repos = carnet.workspace?.repos ?? [];
   if (repo) {
     const found = repos.find(
@@ -48,7 +55,7 @@ export function createAgentWorktree(
   session: string,
   input: { name: string; kind: string; baseCommit?: string | undefined; repo?: string | undefined },
 ): AgentWorktree {
-  const repo = repoPathOf(carnet, session, input.name, input.kind, input.repo);
+  const repo = worktreeRepo(carnet, session, input.name, input.kind, input.repo);
   const { branch, path } = worktreePlaceFor(carnet, session, input.name);
   try {
     const base = git(repo, [

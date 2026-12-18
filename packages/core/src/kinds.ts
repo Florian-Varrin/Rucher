@@ -15,7 +15,7 @@ import {
   type ReportSummary,
   renderReportSummary,
 } from '@rucher/render';
-import type { DecideResult, TriageInput } from './actions/findings.ts';
+import type { DecideResult } from './actions/findings.ts';
 import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
@@ -23,6 +23,7 @@ import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
 import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
 import { runStepOf } from './workflow-steps.ts';
+import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
@@ -55,6 +56,7 @@ export function createAgentText(carnet: Carnet, session: string, result: CreateR
     ...result,
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
+    server: runsAgents(carnet, session),
   });
 }
 
@@ -293,21 +295,9 @@ export function findingsText(
   return findingsTextOf(findingsView(carnet, session, name), openOnly);
 }
 
-function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
+export function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
   // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
   const after = result.step ? runAfterClose(carnet, result.agent, result.step) : undefined;
-  return decideResultText(result, after);
-}
-
-export function decideText(
-  carnet: Carnet,
-  session: string,
-  name: string,
-  decisions: readonly TriageInput[],
-  override = false,
-): string {
-  return decideResultTextOf(
-    carnet,
-    carnet.findings.decideAndClose(session, name, decisions, override),
-  );
+  const server = result.effects.some((effect) => effect.type === 'wake');
+  return decideResultText({ ...result, server }, after);
 }

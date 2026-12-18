@@ -17,6 +17,8 @@ import { configLevels } from './config.ts';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
 import { handedOn, planRunStart } from './workflow-steps.ts';
+import { runsAgents } from './agent-runtime.ts';
+import { worktreeRepo } from './agent-worktree.ts';
 
 export type LaunchSuggestInput = Omit<z.infer<typeof LaunchSuggestParamsSchema>, 'session'>;
 export type LaunchSuggestion = z.infer<typeof LaunchSuggestResultSchema>;
@@ -146,6 +148,11 @@ export function suggestLaunch(
     problems.push(`${model} does not take effort ${input.effort}`);
   }
 
+  const worktree = kindDef.access[0] === 'worktree';
+  if (worktree && runsAgents(carnet, session.id)) {
+    attempt(() => worktreeRepo(carnet, session.id, kind, kind, input.repo));
+  }
+
   const context =
     host.mainTokens !== undefined
       ? { tokens: host.mainTokens, coldAbove: coldAboveSetting(carnet) }
@@ -181,7 +188,8 @@ export function suggestLaunch(
     model,
     effort: input.effort ?? null,
     runSource,
-    worktree: kindDef.access[0] === 'worktree',
+    worktree,
+    repos: (carnet.workspace?.repos ?? []).map((repo) => repo.name),
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,
     mission,

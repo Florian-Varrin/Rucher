@@ -58,6 +58,15 @@ export interface CreateTextInput {
   workspace?: string | undefined;
   // A fork inherits the main's context, so its size is the reason to suggest cold.
   mainContext?: { tokens: number; coldAbove?: number | undefined } | undefined;
+  // The server runs it: no launch call for the main to make.
+  server?: boolean | undefined;
+}
+
+// A fork asked for during the main's turn needs that whole turn, so it starts once the turn ends.
+function serverStartText(agent: Agent): string {
+  return agent.context === 'cold'
+    ? 'The server starts it cold, with its brief'
+    : 'The server forks it when your turn ends';
 }
 
 function mainContextLine(context: CreateTextInput['mainContext']): string {
@@ -83,7 +92,9 @@ export function createText(input: CreateTextInput): string {
     agent.mission || agent.attachments?.length
       ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
       : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${launchText(agent)}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const start = input.server ? serverStartText(agent) : launchText(agent);
+  const worktree = input.server && agent.worktree ? `\nWorktree: ${agent.worktree}` : '';
+  const extra = `${workflowLine}${deliverLine(agent)}${worktree}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -262,6 +273,7 @@ export interface PromoteTextInput {
   cold: boolean;
   run?: { run: WorkflowRun; left: boolean } | undefined;
   kept?: string | undefined;
+  server?: boolean | undefined;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
@@ -281,6 +293,14 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
+  if (result.server) {
+    lines.push(
+      result.cold
+        ? 'The server relaunches it cold, with its mission and the kept report'
+        : `The server tells it it is now ${article(agent.kind)} agent`,
+    );
+    return lines.join('\n');
+  }
   lines.push(
     result.cold
       ? `cold: launch the rucher ${kindDefOf(agent).root ?? agent.kind} agent; it reads its mission and the kept report with agent_brief`
@@ -374,6 +394,8 @@ export interface DecideTextInput {
   outcome: string;
   round?: { used: number; rounds: number } | undefined;
   note?: string | undefined;
+  // The server sent the findings itself.
+  server?: boolean | undefined;
 }
 
 // after: what the run does next, once the triage closed the reviewer.
@@ -398,7 +420,10 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
     lines.push(`${name} triaged: ${result.note}, closed`);
   }
   if (sent.length && agent.target) {
-    lines.push(`send to ${agent.target}:`, ...sent.map(formatFinding));
+    lines.push(
+      `${result.server ? 'sent' : 'send'} to ${agent.target}:`,
+      ...sent.map(formatFinding),
+    );
   }
   if (after) lines.push(after);
   lines.push(...discussing);
