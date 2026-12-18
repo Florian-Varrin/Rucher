@@ -50,7 +50,8 @@ export function seed(env: NodeJS.ProcessEnv, root: string): void {
   }
 }
 
-// A server session whose main waits on a permission.
+// A server session with an agent launched from a client, whose main waits on a permission: the
+// launch reaches the main with that message, as a line of its context.
 export async function seedServerSession(env: NodeJS.ProcessEnv, socketPath: string): Promise<void> {
   const client = await connectOrSpawn({ socketPath, clientInfo: { name: 'gui-dev-seed' } });
   try {
@@ -58,6 +59,14 @@ export async function seedServerSession(env: NodeJS.ProcessEnv, socketPath: stri
       workspace: WORKSPACE,
       name: 'deps',
       kind: 'active',
+    });
+    await client.request('agent.create', {
+      session: session.id,
+      name: 'cache-lib',
+      task: 'Compare the Redis clients for the cache',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Compare ioredis and node-redis for a read-through cache; recommend one.',
     });
     await client.request('chat.send', {
       session: session.id,
@@ -71,6 +80,9 @@ export async function seedServerSession(env: NodeJS.ProcessEnv, socketPath: stri
       store.close();
     }
   } finally {
-    client.close();
+    await new Promise<void>((resolve) => {
+      client.onClose(() => resolve());
+      client.close();
+    });
   }
 }

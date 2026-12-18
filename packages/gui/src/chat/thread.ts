@@ -29,7 +29,15 @@ export interface NoticeItem {
   text: string;
 }
 
-export type ThreadItem = MessageItem | ToolsItem | NoticeItem;
+// Lines the server gave the main without making it answer (`<rucher-context>`), shown folded.
+export interface ContextItem {
+  kind: 'context';
+  id: string;
+  lines: string[];
+  via: EventPayload<'main.context'>['via'];
+}
+
+export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem;
 
 // The messages-only view of the main hides reasoning and tools; an agent's thread shows them.
 export type StreamMode = 'full' | 'messages';
@@ -151,6 +159,29 @@ export function addNotice(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'notice', id, text });
 }
 
+// Delivered with the human's message, the lines go before the message this client just sent.
+export function addContext(
+  thread: Thread,
+  id: string,
+  lines: string[],
+  via: ContextItem['via'],
+): void {
+  const item: ContextItem = { kind: 'context', id, lines, via };
+  const last = thread.items.at(-1);
+  if (via === 'prompt' && last?.kind === 'message' && last.role === 'user') {
+    thread.items.splice(-1, 0, item);
+  } else thread.items.push(item);
+}
+
+const CONTEXT_BLOCK = /^<rucher-context>\n([\s\S]*?)\n<\/rucher-context>(?:\n\n)?/;
+
+// A message to the main the server prefixed with its queued lines.
+export function splitContext(text: string): { lines: string[]; text: string } | null {
+  const match = CONTEXT_BLOCK.exec(text);
+  if (!match) return null;
+  return { lines: match[1]!.split('\n'), text: text.slice(match[0].length) };
+}
+
 // History comes from the harness transcript, under other ids than the live stream: a live message
 // already there is dropped from the history's tail.
 export function loadHistory(
@@ -163,17 +194,26 @@ export function loadHistory(
       .filter((item): item is MessageItem => item.kind === 'message')
       .map((item) => `${item.role}\n${item.text}`),
   );
-  let keep = messages.length;
-  while (keep > 0 && seen.has(`${messages[keep - 1]!.role}\n${messages[keep - 1]!.text}`)) keep--;
+  const parsed = messages.map((entry) => {
+    const split = entry.role === 'user' ? splitContext(entry.text) : null;
+    return { entry, text: split ? split.text : entry.text, context: split?.lines ?? null };
+  });
+  let keep = parsed.length;
+  while (keep > 0 && seen.has(`${parsed[keep - 1]!.entry.role}\n${parsed[keep - 1]!.text}`)) keep--;
   thread.items = [
-    ...messages.slice(0, keep).map((entry): MessageItem => ({
-      kind: 'message',
-      id: entry.id,
-      role: entry.role,
-      text: entry.text,
-      streaming: false,
-      reasoning: null,
-    })),
+    ...parsed.slice(0, keep).flatMap(({ entry, text, context }): ThreadItem[] => [
+      ...(context
+        ? [{ kind: 'context', id: `context-${entry.id}`, lines: context, via: 'prompt' } as const]
+        : []),
+      {
+        kind: 'message',
+        id: entry.id,
+        role: entry.role,
+        text,
+        streaming: false,
+        reasoning: null,
+      },
+    ]),
     ...live,
   ];
   thread.history = 'loaded';

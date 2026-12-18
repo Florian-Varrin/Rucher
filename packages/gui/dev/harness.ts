@@ -32,9 +32,10 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
   { name: 'Bash', input: { command: 'pnpm test' }, output: '12 tests passed' },
 ];
 
-// A scripted main, so the dev server needs no model. Each turn streams: reasoning, then the reply's
-// text in deltas. A text that starts with "work " runs tool calls first, one of them failing; one
-// that starts with "ask " asks a permission for that command.
+// A scripted main or agent, so the dev server needs no model. Each turn streams: reasoning, then the
+// reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
+// first, one of them failing; one that starts with "ask " asks a permission for that command. The
+// server's `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -44,12 +45,15 @@ class ScriptedRunner implements Runner {
   private readonly transcript: TranscriptEntry[];
 
   private readonly stepMs: number;
+  private briefed: boolean;
 
-  constructor(id: string, stepMs: number, transcripts: Transcripts) {
+  constructor(id: string, stepMs: number, transcripts: Transcripts, agent: boolean) {
     this.id = id;
     this.stepMs = stepMs;
+    this.briefed = !agent;
     this.harnessRef = Promise.resolve(id);
     this.transcript = transcripts.get(id) ?? [];
+    if (this.transcript.length > 0) this.briefed = true;
     transcripts.set(id, this.transcript);
   }
 
@@ -57,7 +61,8 @@ class ScriptedRunner implements Runner {
     this.transcript.push({ id: randomUUID(), role: 'user', text: input.text });
     this.output.push({ type: 'activity', activity: 'working' });
     const messageId = randomUUID();
-    const command = /^ask (.+)$/s.exec(input.text)?.[1];
+    const said = input.text.replace(/^<rucher-context>\n[\s\S]*?\n<\/rucher-context>\n\n/, '');
+    const command = /^ask (.+)$/s.exec(said)?.[1];
     if (command) {
       const id = randomUUID();
       const tool = { id: `tool-${id}`, name: 'Bash', input: { command } };
@@ -76,14 +81,15 @@ class ScriptedRunner implements Runner {
       this.output.push({ type: 'permission', id, tool: tool.name, input: tool.input });
       return Promise.resolve();
     }
-    const working = /^work\b/.test(input.text);
+    const working = /^work\b/.test(said) || !this.briefed;
+    this.briefed = true;
     const steps: Step[] = [
       {
         wait: this.stepMs * 2,
         event: {
           type: 'reasoning',
           messageId,
-          text: `The user wrote "${input.text}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
+          text: `The user wrote "${said.split('\n')[0]}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
           durationMs: this.stepMs * 2,
         },
       },
@@ -112,7 +118,7 @@ class ScriptedRunner implements Runner {
     }
     const text = working
       ? 'Done: the cache client is in src/cache.ts, and the tests pass again.'
-      : `echo: ${input.text}`;
+      : `echo: ${said}`;
     this.play([...steps, ...this.reply(working ? randomUUID() : messageId, text)]);
     return Promise.resolve();
   }
@@ -179,7 +185,12 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
   const transcripts = options.transcripts ?? new Map();
   const stepMs = options.stepMs ?? 0;
   const make = (opts: StartOpts, resumed?: string) =>
-    new ScriptedRunner(resumed ?? opts.sessionId ?? randomUUID(), stepMs, transcripts);
+    new ScriptedRunner(
+      resumed ?? opts.sessionId ?? randomUUID(),
+      stepMs,
+      transcripts,
+      opts.agent !== undefined,
+    );
   return {
     id: 'claude-code',
     capabilities: {

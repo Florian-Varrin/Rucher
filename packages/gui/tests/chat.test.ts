@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
+import { routeInput } from '../src/chat/route.ts';
 import { createChat } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -38,21 +39,23 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
     ['cache', true],
   ]);
 
-  await chat.open(session);
-  const thread = chat.thread(session);
+  const main = { session, agent: null };
+  await chat.open(main);
+  const thread = chat.thread(main);
   expect(thread.items.map((item) => item.kind === 'message' && item.text)).toEqual([
     'Add a Redis client to shop-api',
     'Done: client in src/cache.ts.',
   ]);
 
-  await chat.send(session, 'add a test');
+  await chat.send(main, { to: 'main' }, 'add a test', { working: [] });
   await until(
     () =>
-      thread.items.length === 6 &&
+      thread.items.length === 7 &&
       pupitre.state.snapshot!.runners[0]!.activity === 'idle' &&
       pupitre.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
   );
-  const [, , sent, reasoning, tools, reply] = thread.items;
+  const [, , context, sent, reasoning, tools, reply] = thread.items;
+  expect(context).toMatchObject({ kind: 'context', via: 'prompt' });
   expect(sent).toMatchObject({ role: 'user', text: 'add a test' });
   expect(reasoning).toMatchObject({ reasoning: { durationMs: 2400 }, text: '' });
   expect(tools?.kind === 'tools' && tools.tools.map((call) => [call.name, call.status])).toEqual([
@@ -60,4 +63,38 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
     ['Bash', 'failed'],
   ]);
   expect(reply).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
+});
+
+test("an agent's thread streams apart from the main's, and @all reaches both", async () => {
+  const chat = createChat();
+  const pupitre = createPupitre(mockPlatform(), { attach: chat.attach });
+  await pupitre.start();
+  const session = pupitre.state.selected!.session;
+  const [agent] = treeOf(pupitre.state)[0]!.sessions[0]!.view!.agents;
+  const target = { session, agent: agent!.name };
+  const main = { session, agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  expect(thread.mode).toBe('full');
+
+  const replied = (text: string) => (item: (typeof thread.items)[number]) =>
+    item.kind === 'message' && item.text === `Mocked reply to: ${text}` && !item.streaming;
+  const route = routeInput(`@${agent!.name} look again`, null, [agent!.name]);
+  expect(route).toEqual({ target: { to: 'agent', name: agent!.name }, text: 'look again' });
+  await chat.send(main, route.target, route.text, { working: [agent!.name] });
+  await until(() => thread.items.some(replied('look again')));
+  expect(pupitre.state.activities[`${session}/${agent!.name}`]).toBe('idle');
+  expect(chat.thread(main).items.at(-1)).toMatchObject({ text: `@${agent!.name} look again` });
+
+  const all = routeInput('@all stop and report', agent!.name, [agent!.name]);
+  await chat.send(target, all.target, all.text, { working: [agent!.name] });
+  await until(
+    () =>
+      thread.items.some(replied('stop and report')) &&
+      chat.thread(main).items.some(replied('stop and report')),
+  );
+  expect(routeInput('go on', agent!.name, [agent!.name]).target).toEqual({
+    to: 'agent',
+    name: agent!.name,
+  });
 });

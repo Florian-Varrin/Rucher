@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -10,13 +10,28 @@ import { seed, seedServerSession, WORKSPACE } from '../dev/seed.ts';
 const byText = (a: string, b: string) => a.localeCompare(b);
 
 let server: RunningServer | undefined;
+const roots: string[] = [];
 afterEach(async () => {
   await server?.stop();
+  server = undefined;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test('the seeded dev server serves its agents and a pending permission', async () => {
+function home(): { root: string; env: NodeJS.ProcessEnv } {
   const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
-  const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  roots.push(root);
+  return { root, env: { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') } };
+}
+
+async function closed(client: { onClose(listener: () => void): void; close(): void }) {
+  await new Promise<void>((resolve) => {
+    client.onClose(() => resolve());
+    client.close();
+  });
+}
+
+test('the seeded dev server serves its agents and a pending permission', async () => {
+  const { root, env } = home();
   seed(env, root);
   server = await startServer({
     env,
@@ -28,10 +43,7 @@ test('the seeded dev server serves its agents and a pending permission', async (
   await seedServerSession(env, server.socketPath);
   const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
   const snapshot = await client.request('state.snapshot', {});
-  await new Promise<void>((resolve) => {
-    client.onClose(() => resolve());
-    client.close();
-  });
+  await closed(client);
   const agents = snapshot.workspaces[0]!.sessions.flatMap((view) => view.agents);
   expect(snapshot.workspaces[0]!.sessions.map((view) => view.name ?? '').sort(byText)).toEqual([
     'checkout',
@@ -40,6 +52,7 @@ test('the seeded dev server serves its agents and a pending permission', async (
   expect(
     agents.map((agent) => [agent.name, agent.status]).sort((a, b) => byText(a[0]!, b[0]!)),
   ).toEqual([
+    ['cache-lib', 'running'],
     ['idempotency', 'apply'],
     ['ledger', 'blocked'],
     ['retry-policy', 'answer'],
@@ -51,8 +64,7 @@ test('the seeded dev server serves its agents and a pending permission', async (
 });
 
 test('the scripted main streams reasoning, tools and its reply, and keeps a transcript', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
-  const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  const { root, env } = home();
   seed(env, root);
   const transcripts: Transcripts = new Map();
   server = await startServer({
@@ -99,8 +111,52 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
   expect(events.filter((event) => event === 'chat.delta').length).toBeGreaterThan(1);
   const { messages } = await client.request('chat.history', { session: session.id });
   expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
-  await new Promise<void>((resolve) => {
-    client.onClose(() => resolve());
-    client.close();
+  await closed(client);
+});
+
+test('an agent launched from a client runs its own thread, and its launch reaches the main folded in its next message', async () => {
+  const { root, env } = home();
+  seed(env, root);
+  const transcripts: Transcripts = new Map();
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness({ transcripts }),
+    history: scriptedHistory(transcripts),
+    idleMinutes: 0,
   });
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const contexts: string[][] = [];
+  client.on('main.context', (event) => contexts.push(event.lines));
+  const replies: string[] = [];
+  const waiters: (() => void)[] = [];
+  client.on('chat.message', (event) => {
+    if (event.agent !== 'cache-lib') return;
+    replies.push(event.text);
+    waiters.shift()?.();
+  });
+  const replied = () => new Promise<void>((resolve) => waiters.push(resolve));
+  const briefed = replied();
+  await seedServerSession(env, server.socketPath);
+  await briefed;
+  const { sessions } = await client.request('session.list', {});
+  const session = sessions.find((item) => item.name === 'deps')!.id;
+
+  const [launch] = contexts;
+  expect(launch).toHaveLength(1);
+  expect(launch![0]).toContain('cache-lib');
+  const main = (await client.request('chat.history', { session })).messages;
+  expect(main[0]!.text).toMatch(/^<rucher-context>\n.*cache-lib[\s\S]*<\/rucher-context>\n\nask /);
+
+  const answered = replied();
+  await client.request('chat.send', {
+    session,
+    target: { to: 'agent', name: 'cache-lib' },
+    text: 'which one?',
+  });
+  await answered;
+  expect(replies[1]).toBe('echo: which one?');
+  const thread = (await client.request('chat.history', { session, agent: 'cache-lib' })).messages;
+  expect(thread.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+  await closed(client);
 });

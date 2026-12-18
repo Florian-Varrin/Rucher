@@ -1,15 +1,26 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
+import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
+import { type Chat, threadKey } from '../chat/store.ts';
 import { statusEmoji, TURN_MARKS } from '../pupitre/status.ts';
-import { activityKey, type Pupitre } from '../pupitre/store.ts';
+import type { Pupitre } from '../pupitre/store.ts';
 import { treeOf } from './tree.ts';
 
-const props = defineProps<{ pupitre: Pupitre }>();
+const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
 const state = props.pupitre.state;
 
 const workspaces = computed(() => treeOf(state));
 const collapsed = reactive(new Set<string>());
 const root = ref<HTMLElement | null>(null);
+
+// From agent.status while its runner works, worded from what its thread shows.
+function agentActivity(session: string, agent: string): string | null {
+  return activityLine(
+    props.chat.threads[threadKey({ session, agent })],
+    agentWorks(state, session, agent),
+    runnerOf(state, session, agent)?.permissions[0],
+  );
+}
 
 function isSelected(session: string, agent: string | null): boolean {
   return state.selected?.session === session && state.selected.agent === agent;
@@ -143,14 +154,11 @@ function key(event: KeyboardEvent, group: string | null, select?: () => void): v
                   <span class="name">{{ agent.name }}</span>
                 </div>
                 <div
-                  v-if="
-                    agent.status === 'running' &&
-                    state.activities[activityKey(session.id, agent.name)]
-                  "
+                  v-if="agent.status === 'running' && agentActivity(session.id, agent.name)"
                   class="activity"
                   data-testid="tree-activity"
                 >
-                  {{ state.activities[activityKey(session.id, agent.name)] }}
+                  {{ agentActivity(session.id, agent.name) }}
                 </div>
               </li>
             </ul>

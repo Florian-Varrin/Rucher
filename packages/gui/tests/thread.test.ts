@@ -1,5 +1,7 @@
 import { expect, test } from 'vite-plus/test';
+import { activityLine } from '../src/chat/activity.ts';
 import {
+  addContext,
   addUserMessage,
   applyEvent,
   endTurn,
@@ -7,6 +9,7 @@ import {
   loadHistory,
   newThread,
   runningTool,
+  splitContext,
   visibleItems,
 } from '../src/chat/thread.ts';
 import { failureText, toolActivity, toolLine } from '../src/chat/tools.ts';
@@ -126,4 +129,41 @@ test('tool lines and activity read in a few words', () => {
   expect(formatDuration(400)).toBe('< 1 s');
   expect(formatDuration(7200)).toBe('7 s');
   expect(formatDuration(95_000)).toBe('1 min 35 s');
+});
+
+test("the main's context lines fold before the message they came with, live or from history", () => {
+  const thread = newThread('messages');
+  addUserMessage(thread, 'u1', 'hello');
+  addContext(thread, 'c1', ['agent a launched'], 'prompt');
+  addContext(thread, 'c2', ['agent a done'], 'tool-result');
+  expect(thread.items.map((item) => item.id)).toEqual(['c1', 'u1', 'c2']);
+  expect(visibleItems(thread).map((item) => item.kind)).toEqual(['context', 'message', 'context']);
+
+  const block = '<rucher-context>\nagent a launched\nagent b done\n</rucher-context>\n\nhi';
+  expect(splitContext(block)).toEqual({ lines: ['agent a launched', 'agent b done'], text: 'hi' });
+  expect(splitContext('hi')).toBeNull();
+  const loaded = newThread('messages');
+  loadHistory(loaded, [{ id: 'h1', role: 'user', text: block, at: null }]);
+  expect(loaded.items).toMatchObject([
+    { kind: 'context', lines: ['agent a launched', 'agent b done'] },
+    { kind: 'message', role: 'user', text: 'hi' },
+  ]);
+});
+
+test('the activity line reads the runner: its permission, its running call, its text', () => {
+  const thread = newThread('full');
+  expect(activityLine(thread, false, undefined)).toBeNull();
+  expect(activityLine(undefined, true, undefined)).toBe('⏳ works');
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 't1',
+    name: 'Bash',
+    input: { command: 'pnpm test' },
+    status: 'started',
+  });
+  expect(activityLine(thread, true, undefined)).toBe('⏳ runs pnpm test');
+  expect(
+    activityLine(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
+  ).toBe('⏸ waits for your permission: Bash rm -rf dist');
 });

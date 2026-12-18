@@ -27,7 +27,7 @@ onMounted(() => void pupitre.start());
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <div class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
-        <Tree :pupitre="pupitre" />
+        <Tree :pupitre="pupitre" :chat="chat" />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">

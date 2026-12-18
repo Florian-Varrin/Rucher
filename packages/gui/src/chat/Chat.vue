@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Pupitre, Target } from '../pupitre/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import type { Chat } from './store.ts';
-import { formatDuration, runningTool, type StreamMode, visibleItems } from './thread.ts';
+import { activityLine, agentWorks, runnerOf } from './activity.ts';
+import { routeInput } from './route.ts';
+import { type Chat, threadKey } from './store.ts';
+import { formatDuration, type StreamMode, visibleItems } from './thread.ts';
 import ToolGroup from './ToolGroup.vue';
-import { type ToolCall, toolActivity, toolTarget } from './tools.ts';
+import type { ToolCall } from './tools.ts';
 
 const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
 const state = props.pupitre.state;
@@ -23,22 +25,40 @@ const agent = computed(() => {
   const name = state.selected?.agent;
   return name ? (session.value?.view?.agents.find((item) => item.name === name) ?? null) : null;
 });
-const served = computed(() => session.value?.served === true && !state.selected?.agent);
-const thread = computed(() => (session.value ? props.chat.threads[session.value.id] : undefined));
+const target = computed<Target | null>(() =>
+  session.value ? { session: session.value.id, agent: agent.value?.name ?? null } : null,
+);
+const targetName = computed(() => agent.value?.name ?? 'the main');
+const served = computed(() => session.value?.served === true);
+const thread = computed(() =>
+  target.value ? props.chat.threads[threadKey(target.value)] : undefined,
+);
 const items = computed(() => (thread.value ? visibleItems(thread.value) : []));
 const runner = computed(() =>
-  state.snapshot?.runners.find((item) => item.session === session.value?.id && item.agent === null),
+  target.value ? runnerOf(state, target.value.session, target.value.agent) : undefined,
 );
 const permissions = computed(() => runner.value?.permissions ?? []);
-const running = computed(() => runner.value !== undefined && runner.value.activity !== 'idle');
-const failed = computed(() => session.value?.view?.turn === 'failed' && !running.value);
+// An agent's runner activity comes live with agent.status; the main's with the snapshot.
+const running = computed(() => {
+  if (!agent.value) return runner.value !== undefined && runner.value.activity !== 'idle';
+  return agentWorks(state, session.value!.id, agent.value.name);
+});
+const failed = computed(
+  () => !agent.value && session.value?.view?.turn === 'failed' && !running.value,
+);
+const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
+const working = computed(() =>
+  (state.snapshot?.runners ?? []).flatMap((item) =>
+    item.session === session.value?.id && item.agent !== null ? [item.agent] : [],
+  ),
+);
 
 watch(
-  () => (served.value ? session.value?.id : undefined),
-  (id) => {
-    if (id) {
-      props.chat.thread(id);
-      void props.chat.open(id);
+  () => (served.value && target.value ? threadKey(target.value) : undefined),
+  (key) => {
+    if (key && target.value) {
+      props.chat.thread(target.value);
+      void props.chat.open(target.value);
     }
   },
   { immediate: true },
@@ -51,22 +71,7 @@ function waitingOn(tool: ToolCall): boolean {
   );
 }
 
-// The live line under the thread, from the last thing the runner did.
-const activity = computed(() => {
-  const permission = permissions.value[0];
-  if (permission) {
-    const target = toolTarget(permission.input);
-    return `⏸ waits for your permission: ${permission.tool}${target ? ` ${target}` : ''}`;
-  }
-  if (!running.value || !thread.value) return null;
-  const tool = runningTool(thread.value);
-  if (tool) return `⏳ ${toolActivity(tool)}`;
-  const last = thread.value.items.at(-1);
-  if (last?.kind === 'message' && last.role === 'assistant') {
-    return last.streaming ? '⏳ writes' : '⏳ thinks';
-  }
-  return '⏳ works';
-});
+const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
 
 const draft = ref('');
 const scroller = ref<HTMLElement | null>(null);
@@ -92,30 +97,35 @@ watch(
 );
 
 async function send(): Promise<void> {
-  const text = draft.value.trim();
-  if (!text || !session.value) return;
+  if (!target.value) return;
+  const routed = routeInput(draft.value, target.value.agent, agentNames.value);
+  if (!routed.text) return;
   draft.value = '';
   stick = true;
-  await props.chat.send(session.value.id, text);
+  await props.chat.send(target.value, routed.target, routed.text, { working: working.value });
 }
 
 function key(event: KeyboardEvent): void {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void send();
-  } else if (event.key === 'Escape' && running.value && session.value) {
+  } else if (event.key === 'Escape' && running.value && target.value) {
     event.preventDefault();
-    void props.chat.interrupt(session.value.id);
+    void props.chat.interrupt(target.value);
   }
 }
 
 function setMode(mode: StreamMode): void {
-  if (session.value) props.chat.setMode(session.value.id, mode);
+  if (target.value) props.chat.setMode(target.value, mode);
 }
 
 function reasoningLabel(durationMs: number | null): string {
   const duration = formatDuration(durationMs);
   return duration ? `Reasoning · ${duration}` : 'Reasoning';
+}
+
+function contextLabel(lines: string[]): string {
+  return `Context for the main · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
 }
 </script>
 
@@ -144,9 +154,6 @@ function reasoningLabel(durationMs: number | null): string {
     </header>
 
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
-    <div v-else-if="agent" class="empty" data-testid="chat-agent">
-      An agent's thread comes with the server's agents: the chat serves the main only for now.
-    </div>
     <div v-else-if="!served" class="empty" data-testid="chat-interactive">
       This session runs in its own terminal: its chat stays there.
     </div>
@@ -156,7 +163,7 @@ function reasoningLabel(durationMs: number | null): string {
         class="thread"
         role="log"
         aria-live="polite"
-        aria-label="Main thread"
+        :aria-label="`Thread of ${targetName}`"
         data-testid="thread"
         @scroll="onScroll"
       >
@@ -187,6 +194,12 @@ function reasoningLabel(durationMs: number | null): string {
             </div>
           </template>
           <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waitingOn" />
+          <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
+            <summary>{{ contextLabel(item.lines) }}</summary>
+            <ul>
+              <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
+            </ul>
+          </details>
           <p v-else role="alert">{{ item.text }}</p>
         </li>
       </ol>
@@ -198,8 +211,8 @@ function reasoningLabel(durationMs: number | null): string {
         <textarea
           v-model="draft"
           rows="3"
-          aria-label="Message to the main"
-          placeholder="Message the main · Enter sends, Shift+Enter for a new line, Esc stops"
+          :aria-label="`Message to ${targetName}`"
+          :placeholder="`Message ${targetName} · @agent or @all to route · Enter sends, Shift+Enter for a new line, Esc stops`"
           data-testid="composer"
           :disabled="state.connection !== 'open'"
           @keydown="key"
@@ -209,15 +222,15 @@ function reasoningLabel(durationMs: number | null): string {
             v-if="running"
             type="button"
             data-testid="interrupt"
-            aria-label="Stop the main"
-            @click="session && chat.interrupt(session.id)"
+            :aria-label="`Stop ${targetName}`"
+            @click="target && chat.interrupt(target)"
           >
             Stop
           </button>
           <button
             type="submit"
             data-testid="send"
-            aria-label="Send to the main"
+            :aria-label="`Send to ${targetName}`"
             :disabled="!draft.trim() || state.connection !== 'open'"
           >
             Send
@@ -320,6 +333,22 @@ h2 {
   margin: 0.3rem 0 0;
   padding-left: 0.6rem;
   font-style: italic;
+}
+.context {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.context summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.context ul {
+  margin: 0.3rem 0 0;
+  padding-left: 0.6rem;
+  border-left: 2px solid var(--border);
+  list-style: none;
+  font-family: var(--mono);
+  white-space: pre-wrap;
 }
 .notice {
   color: var(--danger);
