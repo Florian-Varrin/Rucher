@@ -95,6 +95,21 @@ import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import { purgeSessions } from '@rucher/carnet';
 import { changesSince, lastSeq, purgeChanges } from '@rucher/carnet';
 import {
+  deliverMainContext,
+  type EnqueueMainContextInput,
+  enqueueMainContext,
+  listDecisions,
+  type ListDecisionsOptions,
+  listMainContext,
+  type ListMainContextOptions,
+  type MainContextVia,
+  pendingMainContext,
+  recordDecision,
+  type RecordDecisionInput,
+  setAgentHarnessRef,
+  setHumanAnswer,
+} from '@rucher/carnet';
+import {
   createSession,
   type CreateSessionInput,
   defaultSession,
@@ -405,6 +420,8 @@ export class Carnet {
     // A kind or a workflow step, checked (run settings, worktree, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
+    setHarnessRef: (id: number, harnessRef: string) =>
+      this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     attach: (id: number, attachments: readonly Attachment[]) =>
       this.write(() => addAttachments(this.ctx, id, attachments)),
     start: (session: string, input: StartAgentInput) =>
@@ -637,6 +654,26 @@ export class Carnet {
     forgetTranscript: (session: string) => this.write(() => forgetTranscript(this.ctx, session)),
     find: (question: string, options?: SearchOptions) =>
       searchSessions(this.ctx, question, options),
+  };
+
+  readonly decisions = {
+    record: (session: string, input: RecordDecisionInput) =>
+      this.write(() => recordDecision(this.ctx, session, input)),
+    setHumanAnswer: (id: number, humanAnswer: unknown) =>
+      this.write(() => setHumanAnswer(this.ctx, id, humanAnswer)),
+    list: (session: string, options?: ListDecisionsOptions) =>
+      listDecisions(this.ctx, session, options),
+  };
+
+  // What the server tells a session's main without making it answer.
+  readonly mainContext = {
+    enqueue: (session: string, input: EnqueueMainContextInput) =>
+      this.write(() => enqueueMainContext(this.ctx, session, input)),
+    pending: (session: string) => pendingMainContext(this.ctx, session),
+    deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
+      this.write(() => deliverMainContext(this.ctx, session, via, ids)),
+    list: (session: string, options?: ListMainContextOptions) =>
+      listMainContext(this.ctx, session, options),
   };
 
   readonly changes = {

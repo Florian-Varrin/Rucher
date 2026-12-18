@@ -53,6 +53,9 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
     ctx.db.prepare('UPDATE workflow_runs SET session = ? WHERE session = ?').run(intoId, fromId);
+    for (const table of ['decisions', 'main_context']) {
+      ctx.db.prepare(`UPDATE ${table} SET session = ? WHERE session = ?`).run(intoId, fromId);
+    }
     mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,

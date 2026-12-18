@@ -584,6 +584,22 @@ function checkSandbox(
 }
 
 // Cleared once the folder is gone, so a later agent may take the same path.
+// The agent's conversation on its harness, to resume it there.
+export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
+  return agentById(ctx, id);
+}
+
+export function checkAgentInSession(ctx: Ctx, session: string, agentId: number): void {
+  const row = ctx.db.prepare('SELECT session FROM agents WHERE id = ?').get(agentId) as
+    | { session: string }
+    | undefined;
+  if (row?.session !== session) {
+    throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${agentId} in session ${session}`);
+  }
+}
+
 export function clearSandbox(ctx: Ctx, id: number): void {
   ctx.db.prepare('UPDATE agents SET sandbox = NULL WHERE id = ?').run(id);
 }

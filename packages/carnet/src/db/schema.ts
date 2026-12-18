@@ -881,6 +881,41 @@ CREATE INDEX agents_harness_agent_id ON agents(session, harness_agent_id);
 ${SEARCH_TRIGGERS}
 ${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'agents'))}
 `,
+  // The decision journal, and the queue of what the server tells a session's main. Neither joins
+  // the changes feed: the main.context event carries the delivered lines.
+  `
+CREATE TABLE decisions (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  usage TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT,
+  action TEXT NOT NULL,
+  human_answer TEXT,
+  latency_ms INTEGER,
+  at TEXT NOT NULL
+);
+CREATE INDEX decisions_session ON decisions(session, id);
+CREATE INDEX decisions_agent ON decisions(agent_id);
+CREATE INDEX decisions_usage ON decisions(usage, at);
+CREATE TABLE main_context (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  data TEXT NOT NULL,
+  actor TEXT,
+  created_at TEXT NOT NULL,
+  delivered_at TEXT,
+  via TEXT
+);
+CREATE INDEX main_context_session ON main_context(session, id);
+CREATE INDEX main_context_agent ON main_context(agent_id);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
