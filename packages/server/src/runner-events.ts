@@ -1,3 +1,4 @@
+import type { PermissionVerdict, ServerToolCall } from '@rucher/core';
 import type {
   EventName,
   EventPayload,
@@ -8,26 +9,50 @@ import type {
 
 export type Emit = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
 
-// agent: the agent's name; undefined for the session's main.
+/** A runner's Carnet agent; undefined for the session's main. */
+export interface RunnerAgent {
+  id: number;
+  name: string;
+}
+
+/** Level 1 of the decision journal, and the journal itself. */
+export interface PermissionPolicy {
+  // The rule that allows this ask without a client, if any.
+  rule(call: ServerToolCall): string | undefined;
+  journal(call: ServerToolCall, verdict: PermissionVerdict): void;
+}
+
 interface Held extends PendingPermission {
   session: string;
-  agent: string | undefined;
+  agent: RunnerAgent | undefined;
   runner: Runner;
+  askedAt: number;
 }
 
 function from(session: string, agent: string | undefined) {
   return agent === undefined ? { session } : { session, agent };
 }
 
-/** The permission questions every runner of the server waits on, answered by id from any client. */
+function callOf(session: string, agent: RunnerAgent | undefined, tool: string, input: unknown) {
+  return { session, ...(agent ? { agent: agent.id } : {}), tool, input };
+}
+
+/**
+ * The permission questions every runner of the server waits on: a rule answers at once, else any
+ * client answers by id. Each answer is journaled.
+ */
 export class Permissions {
   private readonly held = new Map<string, Held>();
 
-  constructor(private readonly emit: Emit) {}
+  constructor(
+    private readonly emit: Emit,
+    private readonly policy: PermissionPolicy,
+    private readonly log: (line: string) => void,
+  ) {}
 
   of(session: string, agent: string | undefined): PendingPermission[] {
     return [...this.held.values()]
-      .filter((held) => held.session === session && held.agent === agent)
+      .filter((held) => held.session === session && held.agent?.name === agent)
       .map(({ id, tool, input, reason }) => ({
         id,
         tool,
@@ -39,31 +64,75 @@ export class Permissions {
   request(
     runner: Runner,
     session: string,
-    agent: string | undefined,
+    agent: RunnerAgent | undefined,
     event: Extract<RunnerEvent, { type: 'permission' }>,
   ): void {
     const { type: _type, ...permission } = event;
-    this.held.set(event.id, { ...permission, session, agent, runner });
-    this.emit('permission.requested', { ...from(session, agent), ...permission });
+    const askedAt = performance.now();
+    const call = callOf(session, agent, event.tool, event.input);
+    let rule: string | undefined;
+    try {
+      rule = this.policy.rule(call);
+    } catch (error) {
+      this.log(`permission rules failed, asking clients: ${(error as Error).message}`);
+    }
+    this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
+    if (rule !== undefined && runner.resolvePermission(event.id, true)) {
+      this.journal(call, {
+        decision: 'allow',
+        actor: 'rule',
+        rule,
+        latencyMs: Math.round(performance.now() - askedAt),
+      });
+      this.emit('permission.resolved', {
+        ...from(session, agent?.name),
+        id: event.id,
+        decision: 'allow',
+        by: { kind: 'rule', rule },
+      });
+      return;
+    }
+    this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
   }
 
   cancel(id: string): void {
     const held = this.held.get(id);
     if (!held) return;
     this.held.delete(id);
-    this.emit('permission.resolved', { ...from(held.session, held.agent), id, decision: 'deny' });
+    this.emit('permission.resolved', {
+      ...from(held.session, held.agent?.name),
+      id,
+      decision: 'deny',
+    });
   }
 
-  resolve(id: string, allow: boolean, reason?: string): boolean {
+  resolve(id: string, allow: boolean, reason?: string, answers?: Record<string, string>): boolean {
     const held = this.held.get(id);
-    if (!held || !held.runner.resolvePermission(id, allow, reason)) return false;
+    if (!held || !held.runner.resolvePermission(id, allow, reason, answers)) return false;
     this.held.delete(id);
+    this.journal(callOf(held.session, held.agent, held.tool, held.input), {
+      decision: allow ? 'allow' : 'deny',
+      actor: 'human',
+      ...(reason === undefined ? {} : { reason }),
+      ...(answers === undefined ? {} : { answers }),
+      latencyMs: Math.round(performance.now() - held.askedAt),
+    });
     this.emit('permission.resolved', {
-      ...from(held.session, held.agent),
+      ...from(held.session, held.agent?.name),
       id,
       decision: allow ? 'allow' : 'deny',
+      by: { kind: 'client' },
     });
     return true;
+  }
+
+  // The answer stands even when its journal line fails.
+  private journal(call: ServerToolCall, verdict: PermissionVerdict): void {
+    try {
+      this.policy.journal(call, verdict);
+    } catch (error) {
+      this.log(`permission ${call.tool} not journaled: ${(error as Error).message}`);
+    }
   }
 
   // A runner that stopped answers nothing more.

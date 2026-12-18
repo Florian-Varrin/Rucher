@@ -3,9 +3,11 @@ import {
   type Carnet,
   type CarnetStore,
   type EnqueueMainContextInput,
+  journalPermission,
   listWorkspaces,
   prepareServerNew,
   prepareServerResume,
+  serverPermissionRule,
   type ServerStart,
   type Session,
   type SessionKind,
@@ -90,7 +92,16 @@ export class Runners {
   private readonly agents: AgentRunners;
 
   constructor(private readonly options: RunnersOptions) {
-    this.permissions = new Permissions(options.emit);
+    this.permissions = new Permissions(
+      options.emit,
+      {
+        rule: (call) => serverPermissionRule(options.store.forSession(call.session), call),
+        journal: (call, verdict) => {
+          journalPermission(options.store.forSession(call.session), call, verdict);
+        },
+      },
+      options.log,
+    );
     this.agents = new AgentRunners({
       ...options,
       permissions: this.permissions,
@@ -403,8 +414,13 @@ export class Runners {
     return true;
   }
 
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean {
-    return this.permissions.resolve(id, allow, reason);
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string>,
+  ): boolean {
+    return this.permissions.resolve(id, allow, reason, answers);
   }
 
   async close(reference: string): Promise<SessionSummary> {

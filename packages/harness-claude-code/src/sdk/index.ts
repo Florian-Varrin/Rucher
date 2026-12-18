@@ -16,6 +16,7 @@ export {
   ClaudeCodeRunner,
   claudeHistory,
   createTranslator,
+  permissionResult,
   type HistoryMessage,
   rucherPluginsOff,
   sessionOptions,

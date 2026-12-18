@@ -1,11 +1,4 @@
-import {
-  agentCallContext,
-  type CarnetStore,
-  checkToolCall,
-  scratchRoots,
-  sessionContext,
-  toolCallOf,
-} from '@rucher/core';
+import { type CarnetStore, guardServerCall, sessionContext } from '@rucher/core';
 import {
   claudeCodeHarness,
   type ClaudeCodeHooks,
@@ -19,23 +12,18 @@ export interface RunServerOptions {
   version: string;
 }
 
-function hooks(store: CarnetStore, env: NodeJS.ProcessEnv): ClaudeCodeHooks {
+function hooks(store: CarnetStore): ClaudeCodeHooks {
   return {
-    preToolUse: ({ session, agent, tool, input, cwd, roots, access }) => {
-      const call = toolCallOf(tool, input, cwd);
-      if (agent !== undefined) {
-        // Read from its row on each call, so a promotion moves the fence at once.
-        const fence = agentCallContext(store.forSession(session), agent);
-        const verdict = checkToolCall(fence.access, call, fence.context);
-        return verdict.allow ? undefined : verdict.reason;
-      }
-      const verdict = checkToolCall(access, call, {
-        label: 'the Rucher server',
-        scratchRoots: scratchRoots(env),
+    preToolUse: ({ session, agent, tool, input, cwd, roots, access }) =>
+      guardServerCall(store.forSession(session), {
+        session,
+        agent,
+        tool,
+        input,
+        cwd,
         roots,
-      });
-      return verdict.allow ? undefined : verdict.reason;
-    },
+        access,
+      }),
     postToolUse: () => undefined,
     sessionStart: (id, source, agent) => {
       if (agent !== undefined) return undefined;
@@ -54,7 +42,7 @@ export async function runServer(options: RunServerOptions): Promise<RunningServe
     version: options.version,
     harnessStatus: { id: 'claude-code', ...claude },
     harness: (store) =>
-      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store, options.env) }),
+      claudeCodeHarness({ path: claude.path, env: options.env, hooks: hooks(store) }),
     history: claudeHistory,
   });
 }

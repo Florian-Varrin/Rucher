@@ -10,8 +10,8 @@ import type {
   StartOpts,
 } from '@rucher/protocol';
 
-// Echoes each message, asks a permission for a text that starts with "ask ", and fails the turn
-// for one that starts with "fail ". A scripted agent: each line `call <tool> <json arguments>`
+// Echoes each message, asks a permission for a text that starts with "ask " (Bash) or for
+// `use <tool> <json input>`, and fails the turn for one that starts with "fail ". A scripted agent: each line `call <tool> <json arguments>`
 // calls that Carnet tool over the runner's MCP URL with its token, then the turn replies with the
 // tool results.
 export class FakeRunner implements Runner {
@@ -26,6 +26,8 @@ export class FakeRunner implements Runner {
   died: Error | undefined;
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
+  // The answers each allowed permission handed back, by permission id.
+  readonly answers = new Map<string, Record<string, string>>();
 
   private mcp: Promise<McpClient> | undefined;
   private script: Promise<void> = Promise.resolve();
@@ -43,11 +45,17 @@ export class FakeRunner implements Runner {
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    if (input.text.startsWith('ask ')) {
+    const use = /^use (\S+)\s*(.*)$/s.exec(input.text);
+    if (input.text.startsWith('ask ') || use) {
       const id = randomUUID();
       const allowed = new Promise<boolean>((resolve) => this.pending.set(id, resolve));
       this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({ type: 'permission', id, tool: 'Bash', input: { command: input.text } });
+      this.output.push({
+        type: 'permission',
+        id,
+        tool: use ? use[1]! : 'Bash',
+        input: use ? (JSON.parse(use[2] || '{}') as unknown) : { command: input.text },
+      });
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
@@ -123,10 +131,16 @@ export class FakeRunner implements Runner {
     this.output.push({ type: 'turn-end', reason: 'done' });
   }
 
-  resolvePermission(id: string, allow: boolean): boolean {
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    _reason?: string,
+    answers?: Record<string, string>,
+  ): boolean {
     const resolve = this.pending.get(id);
     if (!resolve) return false;
     this.pending.delete(id);
+    if (allow && answers) this.answers.set(id, answers);
     this.output.push({ type: 'activity', activity: 'working' });
     resolve(allow);
     return true;

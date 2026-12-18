@@ -416,7 +416,7 @@ export class AgentRunners {
         if (forwardStream(emit, live.session, live.name, event)) continue;
         switch (event.type) {
           case 'permission':
-            permissions.request(live.runner, live.session, live.name, event);
+            permissions.request(live.runner, live.session, live, event);
             break;
           case 'permission-cancelled':
             permissions.cancel(event.id);

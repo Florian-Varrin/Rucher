@@ -75,8 +75,14 @@ export interface Runner {
   interrupt(): Promise<void>;
   close(): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
-  // Answers a `permission` event; false when that request is no longer pending.
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean;
+  // Answers a `permission` event; false when that request is no longer pending. answers go to an
+  // allowed AskUserQuestion.
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string>,
+  ): boolean;
   compact?(focus?: string): Promise<void>;
   setEffort?(effort: Effort): Promise<void>;
 }

@@ -313,6 +313,19 @@ export function createTranslator(
   };
 }
 
+// AskUserQuestion reads its answers from the input the permission hands back.
+export function permissionResult(
+  input: Record<string, unknown>,
+  allow: boolean,
+  reason?: string,
+  answers?: Record<string, string>,
+): PermissionResult {
+  if (!allow) return { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' };
+  return answers
+    ? { behavior: 'allow', updatedInput: { ...input, answers } }
+    : { behavior: 'allow' };
+}
+
 type Start = { kind: 'start' } | { kind: 'resume'; id: string } | { kind: 'fork'; parent: string };
 
 function conversationOptions(start: Start, opts: StartOpts): Partial<Options> {
@@ -333,7 +346,10 @@ export class ClaudeCodeRunner implements Runner {
   readonly harnessRef: Promise<string>;
   private readonly input = new AsyncQueue<SDKUserMessage>();
   private readonly output = new AsyncQueue<RunnerEvent>();
-  private readonly pending = new Map<string, (result: PermissionResult) => void>();
+  private readonly pending = new Map<
+    string,
+    { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }
+  >();
   private readonly translate = createTranslator();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
@@ -369,7 +385,7 @@ export class ClaudeCodeRunner implements Runner {
   ): Promise<PermissionResult> {
     const id = randomUUID();
     return new Promise((resolve) => {
-      this.pending.set(id, resolve);
+      this.pending.set(id, { input, resolve });
       signal.addEventListener('abort', () => {
         if (!this.pending.delete(id)) return;
         resolve({ behavior: 'deny', message: 'Interrupted' });
@@ -380,16 +396,17 @@ export class ClaudeCodeRunner implements Runner {
     });
   }
 
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean {
-    const resolve = this.pending.get(id);
-    if (!resolve) return false;
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string>,
+  ): boolean {
+    const pending = this.pending.get(id);
+    if (!pending) return false;
     this.pending.delete(id);
     this.output.push({ type: 'activity', activity: 'working' });
-    resolve(
-      allow
-        ? { behavior: 'allow' }
-        : { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' },
-    );
+    pending.resolve(permissionResult(pending.input, allow, reason, answers));
     return true;
   }
 
@@ -436,7 +453,7 @@ export class ClaudeCodeRunner implements Runner {
 
   async interrupt(): Promise<void> {
     this.interrupted = true;
-    for (const [id, resolve] of this.pending) {
+    for (const [id, { resolve }] of this.pending) {
       this.pending.delete(id);
       resolve({ behavior: 'deny', message: 'Interrupted', interrupt: true });
       this.output.push({ type: 'permission-cancelled', id });

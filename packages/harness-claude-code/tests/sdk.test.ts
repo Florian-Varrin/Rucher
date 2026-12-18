@@ -11,6 +11,7 @@ import {
   createTranslator,
   findClaudeCode,
   minimumClaudeCode,
+  permissionResult,
   sessionOptions,
 } from '../src/sdk/index.ts';
 
@@ -348,6 +349,19 @@ const recorded = [
     usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 5 },
   },
 ];
+
+test("a client's answers reach AskUserQuestion through the allowed input", () => {
+  const input = { questions: [{ question: 'Which client?', header: 'Client', options: [] }] };
+  expect(permissionResult(input, true, undefined, { 'Which client?': 'ioredis' })).toEqual({
+    behavior: 'allow',
+    updatedInput: { ...input, answers: { 'Which client?': 'ioredis' } },
+  });
+  expect(permissionResult(input, true)).toEqual({ behavior: 'allow' });
+  expect(permissionResult(input, false, 'not now', { 'Which client?': 'ioredis' })).toEqual({
+    behavior: 'deny',
+    message: 'not now',
+  });
+});
 
 test('the translator keys streamed text and its message by the API message id', () => {
   let clock = 1000;

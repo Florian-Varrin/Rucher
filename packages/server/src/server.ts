@@ -465,8 +465,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       id: string;
       decision: 'allow' | 'deny';
       reason?: string;
+      answers?: Record<string, string>;
     }) => ({
-      resolved: runners.resolvePermission(params.id, params.decision === 'allow', params.reason),
+      resolved: runners.resolvePermission(
+        params.id,
+        params.decision === 'allow',
+        params.reason,
+        params.answers,
+      ),
     }),
     'config.show': (params: { workspace?: string }) => {
       const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;

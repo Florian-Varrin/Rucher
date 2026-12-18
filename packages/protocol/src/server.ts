@@ -93,6 +93,8 @@ export const PermissionResolveParamsSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(['allow', 'deny']),
   reason: z.string().optional(),
+  // AskUserQuestion's answers, by question text; a multi-select joins its labels with commas.
+  answers: z.record(z.string(), z.string()).optional(),
 });
 // False when another client answered first.
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
