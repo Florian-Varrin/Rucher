@@ -5,7 +5,7 @@ import { rucherPaths } from '@rucher/system';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
-import { type RunningServer, startServer } from '@rucher/server';
+import { type HarnessStatus, type RunningServer, startServer } from '@rucher/server';
 import {
   type ChatInput,
   serverChat,
@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
 });
 
-async function boot() {
+async function boot(harnessStatus?: HarnessStatus) {
   const io = makeIo();
   const repo = join(tempDirectory('repo-'), 'shop-api');
   mkdirSync(repo, { recursive: true });
@@ -36,6 +36,7 @@ async function boot() {
     history: () => Promise.resolve([]),
     pollMs: 20,
     idleMinutes: 0,
+    ...(harnessStatus ? { harnessStatus } : {}),
   });
   running.push(server);
   return { io, server, harness };
@@ -87,6 +88,27 @@ test('status, start and stop talk to a running server', async () => {
   expect(await serverStatus(io, false)).toBe(1);
   expect(io.output.join('')).toBe('not running\n');
   expect(await serverStop(io, false)).toBe(0);
+});
+
+test('status and start show the harness binary and warn when it is too old', async () => {
+  const { io } = await boot({
+    id: 'claude-code',
+    path: '/opt/claude',
+    version: '2.1.100',
+    minimum: '2.1.345',
+    source: 'env',
+    warning: 'Claude Code 2.1.100 at /opt/claude is older than 2.1.345',
+  });
+  expect(await serverStatus(io, false)).toBe(0);
+  expect(io.output.join('')).toContain(
+    'claude-code: 2.1.100 (env, minimum 2.1.345), /opt/claude\n',
+  );
+  expect(io.errors.join('')).toBe(
+    'warning: Claude Code 2.1.100 at /opt/claude is older than 2.1.345\n',
+  );
+  io.errors.length = 0;
+  expect(await serverStart(io)).toBe(0);
+  expect(io.errors.join('')).toContain('older than 2.1.345');
 });
 
 test('chat creates a server session, talks to its main, answers a permission', async () => {

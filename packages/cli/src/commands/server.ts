@@ -3,7 +3,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { withoutSessionEnv } from '@rucher/core';
-import { type Client, ERROR_CODES, ProtocolError } from '@rucher/protocol';
+import { type Client, ERROR_CODES, type MethodResult, ProtocolError } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { runningServer, serverLogPath, serverSocketPath } from '@rucher/system';
 import packageJson from '../../package.json' with { type: 'json' };
@@ -17,7 +17,8 @@ const CLIENT = { name: 'rucher-cli', version: packageJson.version };
 const serverPackage = () => import('@rucher/server');
 
 async function spawnServer(io: Io): Promise<void> {
-  (await serverPackage()).findClaudeCode(io.env);
+  const claude = (await serverPackage()).findClaudeCode(io.env);
+  if (claude.warning) io.stderr(`warning: ${claude.warning}\n`);
   const self = rucherInjection();
   const logPath = serverLogPath(io.env);
   mkdirSync(dirname(logPath), { recursive: true });
@@ -74,6 +75,8 @@ export async function serverStart(io: Io): Promise<number> {
   io.stdout(
     `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
   );
+  // A fresh start already warned before spawning.
+  if (running && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
   return 0;
 }
 
@@ -98,11 +101,17 @@ export async function serverStatus(io: Io, json: boolean): Promise<number> {
       `socket: ${status.socketPath}`,
       ...(status.mcp ? [`mcp: ${status.mcp.url}`] : []),
       `log: ${status.logPath}`,
+      ...(status.harness ? [harnessLine(status.harness)] : []),
       `clients: ${status.clients}, sessions: ${status.runners}`,
       ...status.sessions.map((session) => `  ${session.name ?? session.id}`),
     ].join('\n') + '\n',
   );
+  if (status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
   return 0;
+}
+
+function harnessLine(harness: NonNullable<MethodResult<'server.status'>['harness']>): string {
+  return `${harness.id}: ${harness.version ?? 'unknown version'} (${harness.source}, minimum ${harness.minimum ?? 'none'}), ${harness.path}`;
 }
 
 export async function serverStop(io: Io, force: boolean): Promise<number> {

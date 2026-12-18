@@ -13,7 +13,7 @@ rucher server stop --force     # closes them first
 
 `rucher new --interface rucher`, `rucher resume` of a server session and `rucher server chat` start it when it is not running. It stops by itself after `server.idleMinutes` (15 by default, see [config.md](config.md)) with no client connected and no session open. One server runs per user: a second start finds the lock held and connects to the first.
 
-The server needs Claude Code on the `PATH`, or at `RUCHER_CLAUDE_PATH`, at least as recent as the version its SDK bundles: `start` refuses otherwise (`CLAUDE_CODE_MISSING`, `CLAUDE_CODE_TOO_OLD`, see [errors.md](reference/errors.md#server)). It never runs the SDK's own Claude Code binary, so `npm i -g @rucher/cli --omit=optional` skips those platform packages. Its log is `~/.local/state/rucher/server.log` (see [files-and-env.md](reference/files-and-env.md)); a server that fails at startup leaves its error there too.
+The server runs the Claude Code its Agent SDK bundles, installed with `@rucher/cli` as an optional dependency. `RUCHER_CLAUDE_PATH` runs another binary instead; without the bundled one (`npm i -g @rucher/cli --omit=optional`), the server runs `claude` on the `PATH`. A binary older than the version the SDK bundles, or whose version it cannot read, still starts: `start`, `status` and the server log print a warning with the version found, the one expected and the fix. No binary at all refuses the start (`CLAUDE_CODE_MISSING`, see [errors.md](reference/errors.md#server)). Its log is `~/.local/state/rucher/server.log` (see [files-and-env.md](reference/files-and-env.md)); a server that fails at startup leaves its error there too.
 
 ## Server sessions
 

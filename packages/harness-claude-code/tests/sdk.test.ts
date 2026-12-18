@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -17,20 +18,63 @@ function temp(): string {
   return mkdtempSync(join(tmpdir(), 'rucher-server-'));
 }
 
-test('the Claude Code check refuses a missing or older binary', () => {
+test('the minimum Claude Code comes from the SDK manifest', () => {
   expect(compareVersions('2.1.337', '2.1.326')).toBe(1);
   expect(compareVersions('2.1.3', '2.1.3')).toBe(0);
   expect(compareVersions('2.0.99', '2.1.0')).toBe(-1);
-  expect(compareVersions(minimumClaudeCode(), CLAUDE_CODE_FLOOR)).toBeGreaterThanOrEqual(0);
-  const env = { RUCHER_CLAUDE_PATH: '/opt/claude' };
-  expect(findClaudeCode(env, '2.1.326', () => '2.1.400 (Claude Code)\n')).toEqual({
+  const entry = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
+  const manifest = JSON.parse(readFileSync(join(dirname(entry), 'manifest.json'), 'utf8')) as {
+    version: string;
+  };
+  expect(compareVersions(manifest.version, CLAUDE_CODE_FLOOR)).toBe(1);
+  expect(minimumClaudeCode()).toBe(manifest.version);
+});
+
+test('Claude Code is RUCHER_CLAUDE_PATH, else the bundled binary, else claude on the PATH', () => {
+  const version = () => '2.1.400 (Claude Code)\n';
+  const bundled = () => '/sdk/claude';
+  expect(
+    findClaudeCode(
+      { RUCHER_CLAUDE_PATH: '/opt/claude' },
+      { minimum: '2.1.326', read: version, bundled },
+    ),
+  ).toEqual({
     path: '/opt/claude',
     version: '2.1.400',
+    source: 'env',
+    minimum: '2.1.326',
+    warning: null,
   });
-  expect(() => findClaudeCode(env, '2.1.326', () => '2.1.100 (Claude Code)')).toThrow(
-    expect.objectContaining({ code: 'CLAUDE_CODE_TOO_OLD' }),
+  expect(findClaudeCode({}, { minimum: '2.1.326', read: version, bundled })).toMatchObject({
+    path: '/sdk/claude',
+    source: 'bundled',
+  });
+  expect(
+    findClaudeCode({ PATH: '' }, { minimum: '2.1.326', read: version, bundled: () => undefined }),
+  ).toMatchObject({ path: 'claude', source: 'path' });
+});
+
+test('an older or unreadable Claude Code warns with the fix, a missing one refuses', () => {
+  const env = { RUCHER_CLAUDE_PATH: '/opt/claude' };
+  const old = findClaudeCode(env, { minimum: '2.1.345', read: () => '2.1.100 (Claude Code)' });
+  expect(old).toMatchObject({ version: '2.1.100', source: 'env' });
+  expect(old.warning).toBe(
+    'Claude Code 2.1.100 at /opt/claude is older than 2.1.345, the version the Agent SDK expects: update the Claude Code at RUCHER_CLAUDE_PATH, or unset it to use the bundled one',
   );
-  expect(() => findClaudeCode(env, '2.1.326', () => undefined)).toThrow(
+  const bundled = findClaudeCode(
+    {},
+    { minimum: '2.1.345', read: () => '2.1.300', bundled: () => '/sdk/claude' },
+  );
+  expect(bundled.warning).toContain(': npm i -g @rucher/cli@latest');
+  const unknown = findClaudeCode(
+    { PATH: '' },
+    { minimum: '2.1.345', read: () => 'claude', bundled: () => undefined },
+  );
+  expect(unknown).toMatchObject({ version: null, source: 'path' });
+  expect(unknown.warning).toContain(
+    'Claude Code of unknown version at claude is older than 2.1.345',
+  );
+  expect(() => findClaudeCode(env, { minimum: '2.1.326', read: () => undefined })).toThrow(
     expect.objectContaining({ code: 'CLAUDE_CODE_MISSING' }),
   );
 });

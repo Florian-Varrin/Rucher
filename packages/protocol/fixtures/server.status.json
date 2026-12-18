@@ -21,6 +21,14 @@
       "logPath": "/home/me/.local/state/rucher/server.log",
       "mcp": {
         "url": "http://127.0.0.1:41877/mcp"
+      },
+      "harness": {
+        "id": "claude-code",
+        "path": "/usr/lib/node_modules/@rucher/cli/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude",
+        "version": "2.1.345",
+        "minimum": "2.1.345",
+        "source": "bundled",
+        "warning": null
       }
     }
   }

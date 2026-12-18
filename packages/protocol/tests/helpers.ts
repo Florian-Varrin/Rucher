@@ -58,4 +58,5 @@ export const STATUS = {
   sessions: [],
   logPath: '/home/me/.local/state/rucher/server.log',
   mcp: null,
+  harness: null,
 };

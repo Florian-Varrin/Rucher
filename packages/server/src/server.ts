@@ -59,6 +59,16 @@ export interface ServerOptions {
   // How long session.close waits for a runner to stop before releasing it anyway.
   closeTimeoutMs?: number;
   log?: Log;
+  harnessStatus?: HarnessStatus;
+}
+
+export interface HarnessStatus {
+  id: string;
+  path: string;
+  version: string | null;
+  minimum: string | null;
+  source: string;
+  warning: string | null;
 }
 
 export interface RunningServer {
@@ -162,6 +172,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sessions: runners.sessions(),
       logPath: log.path,
       mcp: mcp ? { url: mcp.url } : null,
+      harness: options.harnessStatus ?? null,
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -395,6 +406,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
   if (process.platform !== 'win32') chmodSync(socketPath, 0o600);
   log.write(`server ${options.version} started, pid ${process.pid}, socket ${socketPath}`);
+  if (options.harnessStatus?.warning) log.write(`warning: ${options.harnessStatus.warning}`);
 
   const poll = setInterval(() => {
     try {

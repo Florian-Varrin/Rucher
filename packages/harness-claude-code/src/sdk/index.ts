@@ -1,8 +1,11 @@
 export {
   CLAUDE_CODE_FLOOR,
+  bundledClaudeCode,
   type ClaudeCode,
+  type ClaudeCodeSource,
   compareVersions,
   findClaudeCode,
+  type FindClaudeCodeOptions,
   minimumClaudeCode,
   type VersionReader,
 } from './claude-binary.ts';

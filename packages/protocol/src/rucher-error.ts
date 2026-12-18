@@ -65,8 +65,7 @@ export type RucherErrorCode =
   | 'HARNESS_UNAVAILABLE'
   | 'COMMAND_FAILED'
   | 'ATTACHED'
-  | 'CLAUDE_CODE_MISSING'
-  | 'CLAUDE_CODE_TOO_OLD';
+  | 'CLAUDE_CODE_MISSING';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;
