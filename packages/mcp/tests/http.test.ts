@@ -4,6 +4,9 @@ import type { CallerIdentity } from '@rucher/core';
 import { createHttpHandler } from '../src/index.ts';
 import { makeCarnet, SESSION } from '../../core/tests/helpers.ts';
 
+const OTHER = '7d1e0f42-5b6a-4c3d-9e8f-0a1b2c3d4e5f';
+const UNKNOWN = '1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9';
+
 function served() {
   const { carnet, root } = makeCarnet();
   carnet.sessions.ensure(SESSION, root);
@@ -19,7 +22,7 @@ function served() {
   });
   const fetch = (input: string | URL | Request, init?: RequestInit) =>
     handler.fetch(new Request(input, init));
-  return { carnet, fetch };
+  return { carnet, root, fetch };
 }
 
 async function connect(fetch: typeof globalThis.fetch, token: string) {
@@ -53,20 +56,29 @@ test('each token acts as its own caller; another agent and main tools are refuse
   await agent.client.close();
 });
 
-test('the server mode hides the tools that drive the harness subagents', async () => {
+test('an agent token refuses another session; no token creates one', async () => {
+  const { carnet, root, fetch } = served();
+  carnet.sessions.ensure(OTHER, root);
+  const main = await connect(fetch, 'main-token');
+  const agent = await connect(fetch, 'banner-token');
+  expect(await main.call('log_read', { session: OTHER })).not.toMatch(/^[A-Z_]+:/);
+  expect(await agent.call('log_read', { session: SESSION })).not.toMatch(/^[A-Z_]+:/);
+  expect(await agent.call('log_read', { session: OTHER })).toMatch(/^AGENT_BOUND:/);
+  for (const { call } of [main, agent]) {
+    expect(await call('log_read', { session: UNKNOWN })).toMatch(/^SESSION_NOT_FOUND:/);
+  }
+  expect(carnet.sessions.get(UNKNOWN)).toBeUndefined();
+  await main.client.close();
+  await agent.client.close();
+});
+
+test('the server mode hides the tool that registers a harness subagent', async () => {
   const { fetch } = served();
   const { client } = await connect(fetch, 'main-token');
   const names = (await client.listTools()).tools.map((tool) => tool.name);
   expect(names).toContain('table_set');
-  for (const name of [
-    'agent_start',
-    'agent_promote',
-    'agent_inject',
-    'agent_report',
-    'agent_step',
-  ]) {
-    expect(names).not.toContain(name);
-  }
+  expect(names).toContain('agent_create');
+  expect(names).not.toContain('agent_start');
   await client.close();
 });
 

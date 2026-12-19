@@ -3,7 +3,7 @@ import { renameSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { join, relative } from 'node:path';
 import { type GitTree, repairWorktree } from '@rucher/system';
-import { shellQuote, type UndoList } from './undo.ts';
+import { shellQuote, type UndoList } from '../workspace/undo.ts';
 
 export interface GitTreeHolder {
   session: string;

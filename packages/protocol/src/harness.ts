@@ -1,5 +1,4 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
-import type { Ref } from './model/reserved.ts';
 import type { EFFORTS } from './server.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
@@ -27,16 +26,12 @@ export interface Capabilities {
   compact: boolean;
   // The model's thinking reaches the stream.
   reasoning: boolean;
+  // Honours `StartOpts.compactAt`.
+  setCompactAt: boolean;
   effort(model: string): Effort[];
 }
 
 export type Access = 'read-only' | 'worktree' | 'main';
-
-// The server joins the attachments itself, so the main never copies them.
-export interface Brief {
-  mission: string;
-  attachments: Ref[];
-}
 
 export interface StartOpts {
   cwd: string;
@@ -48,12 +43,33 @@ export interface StartOpts {
   systemAppend: string;
   // Added to the agent's environment.
   env?: Record<string, string>;
-  brief?: Brief;
+  // The Carnet agent this runner is; absent for a main. The server sends its first message.
+  agent?: { session: string; id: number };
+  // A fork resumes its parent up to this harness message id instead of its whole conversation.
+  forkAt?: string;
   // The Rucher MCP over HTTP; the token is the agent's identity.
   mcp: { url: string; token: string };
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // A request: the harness's own config may override it, the effective value comes back in `context`.
+  compactAt?: number;
+}
+
+// The conversation's context against its compaction threshold; compactAt is absent when
+// auto-compaction is off or unknown.
+export interface ContextGauge {
+  tokens: number;
+  compactAt?: number;
+  window?: number;
+  autoCompact: boolean;
+}
+
+// Read on demand, mid-turn included: a turn's usage event comes only at its end.
+export interface LiveUsage {
+  context?: ContextGauge;
+  // Input and output of the turn in progress.
+  turnTokens: number;
 }
 
 export interface Harness {
@@ -63,7 +79,6 @@ export interface Harness {
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;
   fork?(parentId: string, opts: StartOpts): Runner;
-  contextSize?(id: string): Promise<number>;
 }
 
 export interface RunnerInput {
@@ -79,10 +94,17 @@ export interface Runner {
   interrupt(): Promise<void>;
   close(): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
-  // Answers a `permission` event; false when that request is no longer pending.
-  resolvePermission(id: string, allow: boolean, reason?: string): boolean;
+  // Answers a `permission` event; false when that request is no longer pending. answers go to an
+  // allowed AskUserQuestion.
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    reason?: string,
+    answers?: Record<string, string>,
+  ): boolean;
   compact?(focus?: string): Promise<void>;
   setEffort?(effort: Effort): Promise<void>;
+  readUsage?(): Promise<LiveUsage>;
 }
 
 export type RunnerEvent =
@@ -109,6 +131,9 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
-  | { type: 'compacted'; trigger: 'manual' | 'auto' }
+  | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens?: number }
+  | ({ type: 'context' } & ContextGauge)
+  // The model the harness runs, once it says.
+  | { type: 'run'; model: string }
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

@@ -1,0 +1,19 @@
+{
+  "method": "queue.reorder",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 20,
+    "method": "queue.reorder",
+    "params": {
+      "session": "cache",
+      "agents": ["redis-plan", "redis-impl"]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 20,
+    "result": {
+      "agents": ["redis-plan", "redis-impl"]
+    }
+  }
+}

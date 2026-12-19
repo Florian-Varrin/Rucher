@@ -1,0 +1,50 @@
+{
+  "method": "launch.suggest",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "method": "launch.suggest",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "kind": "implement",
+      "mode": "cold",
+      "repo": "shop-api",
+      "task": "Add a Redis cache to the product reads",
+      "attachments": [
+        {
+          "type": "deliverable",
+          "agent": "redis-plan",
+          "section": "plan"
+        },
+        {
+          "type": "doc",
+          "path": "/home/dev/src/shop-api/docs/cache.md"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 54,
+    "result": {
+      "kind": "implement",
+      "workflow": null,
+      "stepIndex": null,
+      "mode": "cold",
+      "forkUnavailable": null,
+      "harness": "claude-code",
+      "model": "opus",
+      "effort": "high",
+      "runSource": "run.kinds.implement (workspace · key)",
+      "repos": ["shop-api", "shop-web"],
+      "mainContext": {
+        "tokens": 212000,
+        "coldAbove": 180000
+      },
+      "suggestCold": true,
+      "mission": "Add a Redis cache to the product reads.\n\nYou are an implement agent. Attached: the plan of redis-plan, and docs/cache.md.",
+      "askMain": "Launch a cold implement agent for this task: Add a Redis cache to the product reads. Attached: the plan of redis-plan and docs/cache.md. Write its mission, then launch it: `agent_create` with `kind: implement`, `cold: true` and the attachments.",
+      "problems": []
+    }
+  }
+}

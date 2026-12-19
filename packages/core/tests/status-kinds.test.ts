@@ -37,7 +37,7 @@ test('each line shows the kind and, while it waits, the next action with its det
       'Main',
       '  idle',
       '',
-      'Waiting on you',
+      'Waiting on supervisor',
       '  1. ❓ [pl] cache       validate · 2 questions',
       '  2. 👀 [pl] login       validate · plan',
       '  3. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main',

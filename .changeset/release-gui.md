@@ -1,0 +1,5 @@
+---
+'@rucher/cli': minor
+---
+
+Preview of the Rucher GUI, a client of the Rucher server built from the repository (not in the npm package yet), in the browser or as a Tauri desktop shell (`pnpm --filter @rucher/gui desktop`) that reaches the server's Unix socket with no local port, starts it through the `rucher` CLI, raises native notifications and edits drafts in an external editor. A resizable tree of workspaces, sessions and agents, with session creation; a streaming chat per main or agent with `@agent` and `@all` routing, per-agent Stop, `/compact`, vim keys, rendered Markdown, the harness's event lines and a terminal session's transcript read-only; a pupitre with the permissions, the main's `AskUserQuestion`, questions and triage cards, the report card with each agent's next actions, and a reorderable waiting queue; the launch card, reference documents, kinds and workflows editors, config view and palette. The client reconnects to the server after a drop, checks the link with a heartbeat, and follows a terminal session's transcript live.

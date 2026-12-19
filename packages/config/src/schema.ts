@@ -170,7 +170,15 @@ export const configSchema = z.strictObject({
         .optional(),
     })
     .optional(),
-  context: z.strictObject({ coldAbove: count.optional() }).optional(),
+  context: z
+    .strictObject({
+      coldAbove: count.optional(),
+      // A share of the harness's effective compaction threshold, in percent.
+      compactAbove: z.number().int().min(1).max(100).optional(),
+      // Claude Code refuses an auto-compact window under 100k.
+      compactAt: count.pipe(z.number().min(100_000)).optional(),
+    })
+    .optional(),
   branches: z.strictObject({ prefix: branchPrefix.optional() }).optional(),
   waves: z.strictObject({ launch: z.enum(['confirm', 'auto']).optional() }).optional(),
   deliver: deliverSchema.optional(),

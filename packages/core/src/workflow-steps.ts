@@ -41,6 +41,7 @@ export function runStepOf(carnet: Carnet, agent: Agent): RunStep | undefined {
       back: step.loop.back,
       rounds: loopRounds(carnet, step),
       used: run.reviewRounds,
+      exhausted: step.loop.exhausted,
     };
     return { run, index, step, current: true, transition, loop };
   }

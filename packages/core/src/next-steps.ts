@@ -1,18 +1,19 @@
-import { type Agent, mainTargetRange } from '@rucher/carnet';
+import { type Agent, mainTargetRange, mayProduce, promotionsOf } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
+import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
 import {
-  applicableThen,
-  deliverablesOf,
-  deliverOf,
-  routeOf,
-  type ThenContext,
-} from '@rucher/carnet';
-import { type Delivery, nextStepsText, runAfterCloseText, runThen } from '@rucher/render';
-import { currentBranch, mainBranch } from './git-branches.ts';
-import { branchPrefix } from './worktree-name.ts';
+  leadingThen,
+  type NextStepsInput,
+  nextStepsText,
+  orderedThen,
+  runAfterCloseText,
+  runThen,
+} from '@rucher/render';
+import { delivery } from './code/deliver.ts';
 import { interfaceById } from './harnesses/registry.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
 import { loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { runsAgents } from './agent-runtime.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
 export function canSendBack(carnet: Carnet, session: string, target: string | null): boolean {
@@ -57,32 +58,18 @@ function worktreeKinds(carnet: Carnet): string[] {
     .map(([name]) => name);
 }
 
-/** Where the agent's deliver stands; on its own branch, read from git. */
-export function delivery(carnet: Carnet, agent: Agent): Delivery | undefined {
-  const deliver = deliverOf(agent);
-  if (!deliver || !agent.worktree) return undefined;
-  const result: Delivery = {
-    deliver,
-    committed: carnet.events.hasAgentEvent(agent.id, 'committed'),
-    pushed: carnet.events.hasAgentEvent(agent.id, 'pushed'),
-    worktree: agent.worktree,
-  };
-  if (deliver.target !== 'own') return result;
-  const branch = currentBranch(agent.worktree);
-  // The branch the worktree was cut from, recorded at launch, else the main checkout's today.
-  const base = deliver.base ?? mainBranch(agent.worktree);
-  const prefix = branchPrefix(carnet.env, carnet.workspace);
-  let problem: string | undefined;
-  if (!branch) problem = `no branch could be read in ${agent.worktree}`;
-  else if (!branch.startsWith(prefix)) {
-    problem = `its branch ${branch} is outside ${prefix}, where Rucher keeps its branches`;
-  } else if (!base) problem = 'the main checkout is on no branch, so the PR has no base';
-  else if (branch === base) problem = `its branch ${branch} is the main checkout's`;
-  return { ...result, branch, base, problem };
+// The kind a reviewer continues as, once its triage kept findings for it and nothing is left open.
+export function keptToPromote(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (!mayProduce(agent, 'findings')) return undefined;
+  const findings = carnet.findings.list(session, agent.name);
+  if (!findings.some((finding) => finding.decision === 'promoted')) return undefined;
+  if (findings.some((finding) => finding.decision === null || finding.decision === 'fix')) {
+    return undefined;
+  }
+  return promotionsOf(agent, carnet.kinds())[0];
 }
 
-export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
-  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStepsInput {
   const step = runStepOf(carnet, agent);
   const loopStep = step && step.run.workflow.steps[step.index + 1];
   const blockedOnOpen =
@@ -94,7 +81,7 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     step?.current && step.loop && agent.blockedOn && !blockedOnOpen
       ? applicableThen(agent, thenContext(carnet, session, agent, { ...step, backTo: agent }))
       : undefined;
-  return nextStepsText({
+  return {
     agent,
     step,
     discussions: carnet.discussions.openOf(agent.id),
@@ -106,12 +93,43 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     applicable: applicableThen(agent, thenContext(carnet, session, agent, step)),
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
+    promoteTo: keptToPromote(carnet, session, agent),
     worktreeKinds: worktreeKinds(carnet),
     delivery: delivery(carnet, agent),
-  });
+    server: runsAgents(carnet, session),
+  };
+}
+
+export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  return nextStepsText(nextStepsInput(carnet, session, agent));
+}
+
+/** The then steps a waiting agent's options offer, the one they lead with first. */
+export function nextThen(carnet: Carnet, session: string, agent: Agent): string[] {
+  if (['closed', 'running', 'blocked'].includes(agent.status)) return [];
+  const input = nextStepsInput(carnet, session, agent);
+  const { step } = input;
+  if (step?.current && step.loop && agent.blockedOn) {
+    if (input.blockedOnOpen) return [];
+    const applicable = input.resumedApplicable ?? [];
+    const leading = leadingThen(agent, applicable, { ...step, backTo: agent });
+    return orderedThen(applicable, leading.recommended ?? leading.workflowStep);
+  }
+  const leading = leadingThen(agent, input.applicable, step);
+  return orderedThen(input.applicable, leading.recommended ?? leading.workflowStep);
 }
 
 export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {
   const run = carnet.runs.get(step.run.id);
-  return run && runAfterCloseText(run, step.transition, agent, worktreeKinds(carnet));
+  return (
+    run &&
+    runAfterCloseText(
+      run,
+      step.transition,
+      agent,
+      worktreeKinds(carnet),
+      runsAgents(carnet, agent.session),
+    )
+  );
 }

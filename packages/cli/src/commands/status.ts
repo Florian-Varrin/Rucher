@@ -9,6 +9,7 @@ import {
   MAIN_HEADER,
   MAIN_IDLE,
   renderSections,
+  RUN_TAG_PATTERN,
   sessionTitle,
   formatClock,
   type Session,
@@ -28,9 +29,13 @@ export interface StatusOptions {
   rows?: number | undefined;
 }
 
-const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on you', BLOCKED_HEADER, 'Running']);
+const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on supervisor', BLOCKED_HEADER, 'Running']);
 
 const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
+const AGENT_RUN_TAG = new RegExp(
+  `(${KIND_TAG_PATTERN.source} \\S+ )(${RUN_TAG_PATTERN.source})(?= |$)`,
+);
+const MAIN_RUN_TAG = new RegExp(`^${MAIN_HEADER} (${RUN_TAG_PATTERN.source})$`);
 
 function truncate(line: string, columns: number): string {
   const chars = Array.from(line);
@@ -42,12 +47,16 @@ function colorizeLine(line: string, io: Io): string {
   if (line === LEGEND) return colors.dim(line);
   const cut = truncate(line, io.columns);
   if (SECTION_HEADERS.has(line)) return colors.bold(cut);
+  const main = MAIN_RUN_TAG.exec(cut);
+  if (main) return `${colors.bold(MAIN_HEADER)} ${colors.dim(main[1]!)}`;
   if (line.startsWith('  ⚠')) return colors.red(cut);
   if (line.startsWith('  ⚙️') || line.startsWith('  ⏸')) return colors.yellow(cut);
   if (line === '  nothing' || line === `  ${MAIN_IDLE}`) return colors.dim(cut);
   // Dimmed so the agent's name is the brightest word; a tag cut by truncation stays plain.
-  if (AGENT_LINE.test(cut)) return cut.replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
-  return cut;
+  if (!AGENT_LINE.test(cut)) return cut;
+  return cut
+    .replace(AGENT_RUN_TAG, (_match, before: string, run: string) => `${before}${colors.dim(run)}`)
+    .replace(KIND_TAG_PATTERN, (tag) => colors.dim(tag));
 }
 
 export function colorizeStatus(text: string, io: Io): string {
@@ -70,7 +79,7 @@ function sessionHeader(session: Named, io: Io): string {
 
 function sessionLines(view: SessionView, io: Io): string[] {
   if (view.status === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
-  return renderSections(view)
+  return renderSections(view, { runTags: true })
     .split('\n')
     .map((line) => colorizeLine(line, io));
 }
@@ -79,7 +88,7 @@ function sessionBlock(view: SessionView, io: Io): string {
   return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
 }
 
-const CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on you'];
+const CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on supervisor'];
 
 function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);

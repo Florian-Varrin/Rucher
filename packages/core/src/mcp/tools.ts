@@ -10,7 +10,7 @@ import { FINDING_DECISIONS, FINDING_SEVERITIES } from '@rucher/carnet';
 import {
   answerQuestionsText,
   createAgentText,
-  decideText,
+  decideResultTextOf,
   findingsText,
   nextAgent,
   openQuestionsText,
@@ -29,15 +29,21 @@ import { formatEventLine, resumeContext, sessionLabel } from '../resume.ts';
 import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@rucher/carnet';
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
-import { AGENT_STEPS, stepAgent } from '../steps.ts';
+import { AGENT_STEPS } from '../steps.ts';
+import { resourcesLine, resourcesText, stepText } from '@rucher/render';
+import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
+import { agentResources } from '../resources.ts';
 
 export interface ToolOutput {
   text: string;
+  // What the server carries out once the write is done, in a session whose agents it runs.
+  effects?: readonly AgentEffect[] | undefined;
 }
 
 export type ToolAccess = 'read' | 'write';
 
 export const INTERACTIVE_ONLY: readonly Mode[] = ['interactive'];
+export const SERVER_ONLY: readonly Mode[] = ['server'];
 
 export function toolsFor(mode: Mode): ToolDefinition[] {
   return TOOLS.filter((tool) => !tool.modes || tool.modes.includes(mode));
@@ -53,6 +59,10 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   // The modes that expose it; both when omitted. A tool that drives the harness's own subagents
   // is interactive only: the server does not run them.
   modes?: readonly Mode[];
+  // A tool of a domain the generic base does not know (rule 9).
+  domain?: 'code' | undefined;
+  // Its answer shows the named agent's resources: its live runner is read first.
+  readsResources?: true;
   description: string;
   schema: Schema;
   run: (
@@ -60,6 +70,7 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
     sessionId: string,
     args: z.infer<Schema>,
     currentId?: () => string | undefined,
+    runtime?: AgentRuntime,
   ) => ToolOutput;
 }
 
@@ -88,6 +99,59 @@ function deliverInput(choice: (typeof DELIVER_CHOICES)[number] | undefined): Del
   return { level, target };
 }
 
+// The fields agent_start and agent_create share.
+const launchFields = {
+  name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
+  task: z.string().min(1).describe('One-line task given to the fork'),
+  kind: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('A kind (research, plan, implement, review, free…) or a workflow'),
+  from: z.string().min(1).optional().describe('--from: workflow step to start at'),
+  workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+  target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
+  base_commit: z.string().optional().describe('Commit the fork starts from'),
+  cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
+  fork: z.boolean().optional().describe('--fork'),
+  model: z.string().min(1).optional().describe('Cold agents only: --model override'),
+  harness: z.enum(HARNESSES).optional().describe('Cold agents only: --harness override'),
+  mission: z
+    .string()
+    .optional()
+    .describe(
+      'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+    ),
+  attachments: z
+    .array(attachmentInput)
+    .optional()
+    .describe(
+      'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
+    ),
+  deliver,
+};
+
+const launchSchema = z.object(launchFields);
+
+function launchInput(args: z.infer<typeof launchSchema>) {
+  return {
+    name: args.name,
+    task: args.task,
+    kind: args.kind,
+    from: args.from,
+    workflowRun: args.workflow_run,
+    target: args.target,
+    baseCommit: args.base_commit,
+    cold: args.cold,
+    fork: args.fork,
+    model: args.model,
+    harness: args.harness,
+    mission: args.mission,
+    attachments: args.attachments,
+    deliver: deliverInput(args.deliver),
+  };
+}
+
 const agentStart = defineTool({
   name: 'agent_start',
   access: 'write',
@@ -95,18 +159,7 @@ const agentStart = defineTool({
   modes: INTERACTIVE_ONLY,
   description:
     'Main only. Register an agent before launching it in a later message; returns the exact launch.',
-  schema: z.object({
-    name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
-    task: z.string().min(1).describe('One-line task given to the fork'),
-    kind: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('A kind (research, plan, implement, review, free…) or a workflow'),
-    from: z.string().min(1).optional().describe('--from: workflow step to start at'),
-    workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
-    target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
-    base_commit: z.string().optional().describe('Commit the fork starts from'),
+  schema: launchSchema.extend({
     worktree: z
       .union([z.string().min(1), z.literal(false)])
       .optional()
@@ -115,54 +168,69 @@ const agentStart = defineTool({
       .string()
       .optional()
       .describe('Read-only kinds: writable folder under sandboxes/, removed at close'),
-    cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
-    fork: z.boolean().optional().describe('--fork'),
-    model: z.string().min(1).optional().describe('Cold agents only: --model override'),
-    harness: z.enum(HARNESSES).optional().describe('Cold agents only: --harness override'),
-    mission: z
-      .string()
-      .optional()
-      .describe(
-        'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
-      ),
-    attachments: z
-      .array(attachmentInput)
-      .optional()
-      .describe(
-        'By reference, read with agent_brief: doc {path}, ref {id}, deliverable {agent, section}, for_main {agent}; after triage, findings {review, n: [..]} spawned for this name',
-      ),
-    deliver,
   }),
   run: (carnet, sessionId, args) => ({
     text: createAgentText(
       carnet,
       sessionId,
       carnet.agents.create(sessionId, {
-        name: args.name,
-        task: args.task,
-        kind: args.kind,
-        from: args.from,
-        workflowRun: args.workflow_run,
-        target: args.target,
-        baseCommit: args.base_commit,
+        ...launchInput(args),
         worktree: args.worktree,
         sandbox: args.sandbox,
-        cold: args.cold,
-        fork: args.fork,
-        model: args.model,
-        harness: args.harness,
-        mission: args.mission,
-        attachments: args.attachments,
-        deliver: deliverInput(args.deliver),
       }),
     ),
   }),
+});
+
+const repo = z
+  .string()
+  .min(1)
+  .optional()
+  .describe('Worktree kinds: the repo the server makes it from, when the workspace has several');
+
+const agentCreate = defineTool({
+  name: 'agent_create',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    'Main only, when asked. Launch an agent: the server runs it, a fork once your turn ends.',
+  schema: launchSchema.extend({
+    worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
+    repo,
+  }),
+  run: (carnet, sessionId, args) => {
+    const result = carnet.agents.create(sessionId, {
+      ...launchInput(args),
+      worktree: args.worktree,
+      repo: args.repo,
+    });
+    return { text: createAgentText(carnet, sessionId, result), effects: result.effects };
+  },
+});
+
+const agentModify = defineTool({
+  name: 'agent_modify',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    "Main only. The human's changes for an open agent: the server sends them, it works again.",
+  schema: z.object({
+    name: agentName,
+    text: z.string().min(1).describe("The human's changes, as the agent should read them"),
+  }),
+  run: (carnet, sessionId, args) => {
+    const { agent, effects } = carnet.agents.modify(sessionId, args.name, args.text);
+    return { text: `${EMOJI.running} ${agent.name} back to work with the changes`, effects };
+  },
 });
 
 const agentUpdate = defineTool({
   name: 'agent_update',
   access: 'write',
   caller: 'any',
+  readsResources: true,
   description:
     "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on.",
   schema: z.object({
@@ -176,19 +244,24 @@ const agentUpdate = defineTool({
       .optional()
       .describe('Open agent it waits on until that one closes; null clears'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const agent = carnet.agents.update(sessionId, args.name, {
       status: args.status,
       note: args.note,
       reportPath: args.report_path,
       blockedOn: args.blocked_on,
     });
-    const text = renderAgentLine(
+    const line = renderAgentLine(
       carnet.status.agent(agent),
       0,
       agent.blockedOn ? `→ ${agent.blockedOn}` : null,
     );
-    return { text };
+    // Running is the fork's own progress call.
+    const resources =
+      agent.status === 'running'
+        ? resourcesLine(agentResources(carnet, agent, runtime?.resources?.(agent.id)))
+        : undefined;
+    return { text: resources ? `${line}\n${resources}` : line };
   },
 });
 
@@ -281,7 +354,10 @@ const agentDrop = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const agent = carnet.agents.drop(sessionId, args.name, args.reason);
-    return { text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}` };
+    return {
+      text: `${agent.name} closed${sandboxRemovedSuffix(agent.sandboxRemoved)}`,
+      effects: runsAgents(carnet, sessionId) ? [{ type: 'close', agent: agent.id }] : [],
+    };
   },
 });
 
@@ -331,7 +407,6 @@ const agentInject = defineTool({
   name: 'agent_inject',
   access: 'write',
   caller: 'main',
-  modes: INTERACTIVE_ONLY,
   description:
     "Main only, when asked. A report section for your context ('For the main', a plan's outline); the agent stays open.",
   schema: z.object({
@@ -362,10 +437,60 @@ const agentReport = defineTool({
   }),
   run: (carnet, sessionId, args) => {
     const name = nextAgent(carnet, sessionId, args.name);
-    if (!name) return { text: 'Nothing waiting on you.' };
+    if (!name) return { text: 'Nothing waiting on supervisor.' };
     return { text: renderReportSummary(carnet.agents.summary(sessionId, name)) };
   },
 });
+
+// The steps it returns are worded for the session: in a server one, the server runs the agents.
+const agentReportServer = defineTool({
+  ...agentReport,
+  modes: SERVER_ONLY,
+  description:
+    "Main only, when the human asks for an agent's next action: summary of its report (named, else first waiting), then the steps. Show the summary as is, follow the steps.",
+});
+
+const promoteSchema = z.object({
+  name: agentName,
+  kind: z
+    .string({ error: PROMOTE_KIND_REQUIRED })
+    .min(1, { error: PROMOTE_KIND_REQUIRED })
+    .describe('A kind its then names'),
+  worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
+  base_commit: z.string().optional().describe('Worktree base commit'),
+  cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
+  fork: z.boolean().optional().describe('--fork'),
+  mission: z.string().optional().describe('Required when it continues cold'),
+  target: z.string().optional(),
+  deliver,
+});
+
+const promoteServerSchema = promoteSchema.extend({
+  worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
+  repo,
+});
+
+function promoteOutput(
+  carnet: Carnet,
+  sessionId: string,
+  args: z.infer<typeof promoteSchema> & { repo?: string | undefined },
+): ToolOutput {
+  const result = carnet.agents.promoteWith(sessionId, args.name, {
+    kind: args.kind,
+    worktree: args.worktree,
+    baseCommit: args.base_commit,
+    cold: args.cold,
+    fork: args.fork,
+    mission: args.mission,
+    target: args.target,
+    deliver: deliverInput(args.deliver),
+    repo: args.repo,
+  });
+  return {
+    text: promoteResultText({ ...result, server: runsAgents(carnet, sessionId) }),
+    effects: result.effects,
+  };
+}
 
 const agentPromote = defineTool({
   name: 'agent_promote',
@@ -373,35 +498,20 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold.',
-  schema: z.object({
-    name: agentName,
-    kind: z
-      .string({ error: PROMOTE_KIND_REQUIRED })
-      .min(1, { error: PROMOTE_KIND_REQUIRED })
-      .describe('A kind its then names'),
-    worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
-    base_commit: z.string().optional().describe('Worktree base commit'),
-    cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
-    fork: z.boolean().optional().describe('--fork'),
-    mission: z.string().optional().describe('Required when it continues cold'),
-    target: z.string().optional(),
-    deliver,
-  }),
-  run: (carnet, sessionId, args) => ({
-    text: promoteResultText(
-      carnet.agents.promoteWith(sessionId, args.name, {
-        kind: args.kind,
-        worktree: args.worktree,
-        baseCommit: args.base_commit,
-        cold: args.cold,
-        fork: args.fork,
-        mission: args.mission,
-        target: args.target,
-        deliver: deliverInput(args.deliver),
-      }),
-    ),
-  }),
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+  schema: promoteSchema,
+  run: promoteOutput,
+});
+
+const agentPromoteServer = defineTool({
+  name: 'agent_promote',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it, or relaunches it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+  schema: promoteServerSchema,
+  run: promoteOutput,
 });
 
 const reviewFindings = defineTool({
@@ -425,7 +535,7 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), promoted (the reviewer keeps it to fix once promoted), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
   schema: z.object({
     name: agentName,
     decisions: z
@@ -448,19 +558,35 @@ const reviewDecide = defineTool({
       .optional()
       .describe('Only to correct a mistake: re-decide findings already decided'),
   }),
-  run: (carnet, sessionId, args) => ({
-    text: decideText(carnet, sessionId, args.name, args.decisions, args.override === true),
-  }),
+  run: (carnet, sessionId, args) => {
+    const result = carnet.findings.decideAndClose(
+      sessionId,
+      args.name,
+      args.decisions,
+      args.override === true,
+    );
+    return { text: decideResultTextOf(carnet, result), effects: result.effects };
+  },
 });
 
 const agentBrief = defineTool({
   name: 'agent_brief',
   access: 'write',
   caller: 'agent',
+  readsResources: true,
   description:
     "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
   schema: z.object({ name: agentName }),
-  run: (carnet, sessionId, args) => ({ text: renderBrief(carnet.brief(sessionId, args.name)) }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const brief = carnet.brief(sessionId, args.name);
+    const agent = carnet.agents.get(sessionId, args.name);
+    return {
+      text: renderBrief(
+        brief,
+        agent && resourcesText(agentResources(carnet, agent, runtime?.resources?.(agent.id))),
+      ),
+    };
+  },
 });
 
 const refList = defineTool({
@@ -485,7 +611,7 @@ const queueReorder = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only, when asked. Pin agents first in Waiting on you, each until its status changes.',
+    'Main only, when asked. Pin agents first in Waiting on supervisor, each until its status changes.',
   schema: z.object({
     names: z.array(agentName).min(1).describe('Agent names in handling order'),
   }),
@@ -519,7 +645,7 @@ const agentStep = defineTool({
   name: 'agent_step',
   access: 'write',
   caller: 'main',
-  modes: INTERACTIVE_ONLY,
+  domain: 'code',
   description:
     "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
   schema: z.object({
@@ -530,7 +656,10 @@ const agentStep = defineTool({
     note: z.string().optional().describe('Journal note; the reason for dropped'),
     next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Next status override, e.g. running'),
   }),
-  run: (carnet, sessionId, args) => ({ text: stepAgent(carnet, sessionId, args) }),
+  run: (carnet, sessionId, args) => {
+    const result = carnet.agents.step(sessionId, args);
+    return { text: stepText(result), effects: result.effects };
+  },
 });
 
 const tableClear = defineTool({
@@ -668,6 +797,8 @@ const logRead = defineTool({
 
 export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
+  agentCreate,
+  agentModify,
   agentUpdate,
   agentDone,
   agentDrop,
@@ -677,7 +808,9 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentAnswer,
   agentInject,
   agentReport,
+  agentReportServer,
   agentPromote,
+  agentPromoteServer,
   reviewFindings,
   reviewDecide,
   agentBrief,

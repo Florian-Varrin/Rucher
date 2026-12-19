@@ -3,6 +3,7 @@ import {
   type Agent,
   type AgentContext,
   type AgentRow,
+  getAgentById,
   publishPending,
   toAgent,
 } from '@rucher/carnet';
@@ -202,16 +203,21 @@ export function stopSubagent(
 ): Agent | undefined {
   repairByName(ctx, session, harnessAgentId, names);
   const agent = byHarnessAgentId(ctx, session, harnessAgentId);
-  if (agent && agent.status !== 'running' && usage) attachUsage(ctx, agent.id, usage);
-  if (!agent || agent.status !== 'running') return undefined;
+  return agent && agentTurnEnded(ctx, agent, usage);
+}
+
+/** The end of an agent's turn, whatever runs it: its pending end is published, else it is noted stopped. */
+export function agentTurnEnded(ctx: Ctx, agent: Agent, usage?: TranscriptUsage): Agent | undefined {
+  if (agent.status !== 'running' && usage) attachUsage(ctx, agent.id, usage);
+  if (agent.status !== 'running') return undefined;
   const payload = usage ? { usage } : undefined;
   if (agent.pendingStatus) {
     publishPending(ctx, agent.id, payload);
-    return byHarnessAgentId(ctx, session, harnessAgentId);
+    return getAgentById(ctx, agent.id);
   }
   // Only agent_done finishes an agent: one that ended its turn may be waiting on background tasks.
   setNote(ctx, agent.id, STOPPED_NOTE);
-  return byHarnessAgentId(ctx, session, harnessAgentId);
+  return getAgentById(ctx, agent.id);
 }
 
 function setNote(ctx: Ctx, id: number, note: string | null): void {

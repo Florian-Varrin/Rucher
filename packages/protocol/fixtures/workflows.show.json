@@ -1,0 +1,53 @@
+{
+  "method": "workflows.show",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 53,
+    "method": "workflows.show",
+    "params": {
+      "workspace": "shop",
+      "name": "feature"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 53,
+    "result": {
+      "workflow": {
+        "name": "feature",
+        "layer": "built-in",
+        "steps": [
+          {
+            "kind": "plan"
+          },
+          {
+            "kind": "implement",
+            "via": "promote"
+          },
+          {
+            "kind": "review",
+            "via": "spawn",
+            "then": "inject",
+            "loop": {
+              "back": "resume source",
+              "rounds": 3,
+              "exhausted": "promote implement"
+            }
+          }
+        ],
+        "notes": ""
+      },
+      "path": null,
+      "chain": [
+        {
+          "name": "feature",
+          "layer": "built-in",
+          "path": null
+        }
+      ],
+      "file": null,
+      "raw": null,
+      "valid": true
+    }
+  }
+}

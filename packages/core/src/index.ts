@@ -29,9 +29,37 @@ export {
   type MergeWorkspacesOptions,
   planWorkspaceMerge,
 } from './workspace/merge.ts';
-export { type GitTreeHolder, type TreeMove } from './workspace/git-trees.ts';
+export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
-export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export {
+  contextSettings,
+  locateAgent,
+  nextAgent,
+  type ReportDocument,
+  reportDocument,
+} from './kinds.ts';
+export { agentResources } from './resources.ts';
+export {
+  agentReportData,
+  answerResultData,
+  decideResultData,
+  findingsData,
+  questionsData,
+  reportSummaryData,
+  runStepData,
+} from './agent-data.ts';
+export {
+  kindsListData,
+  kindsShowData,
+  workflowsListData,
+  workflowsShowData,
+} from './catalog-data.ts';
+export {
+  type LaunchHost,
+  type LaunchSuggestInput,
+  type LaunchSuggestion,
+  suggestLaunch,
+} from './launch-suggest.ts';
 export { pullRequestText } from './report.ts';
 export type { ReportSummary } from '@rucher/render';
 export {
@@ -210,6 +238,49 @@ export {
 } from './resume.ts';
 export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
 export {
+  type AgentEffect,
+  agentCallContext,
+  agentFence,
+  type AgentFence,
+  type AgentLiveResources,
+  type AgentRuntime,
+  type AgentStart,
+  applyEffects,
+  prepareAgentStart,
+  runsAgents,
+} from './agent-runtime.ts';
+export {
+  answeredContexts,
+  closedContext,
+  discussionContexts,
+  endedContext,
+  injectedContext,
+  launchedContext,
+  modifiedContext,
+  promotedContext,
+  type MainContextDelivery,
+  queueForMain,
+  takeMainContext,
+  triagedContexts,
+} from './main-context.ts';
+export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
+export {
+  type OwnPlaces,
+  PERMISSION_RULES,
+  type PermissionRule,
+  permissionRule,
+  READ_ONLY_TOOLS,
+} from './permission-rules.ts';
+export {
+  type GuardVerdict,
+  guardServerCall,
+  journalPermission,
+  PERMISSION_USAGE,
+  type PermissionVerdict,
+  serverPermissionRule,
+  type ServerToolCall,
+} from './server-permissions.ts';
+export {
   agentAction,
   formatClock,
   MAIN_FAILED_SUFFIX,
@@ -225,13 +296,21 @@ export {
   renderMainLine,
   renderTableLine,
   BLOCKED_HEADER,
+  RUN_TAG_PATTERN,
+  runTag,
   statusEmoji,
 } from '@rucher/render';
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
-export type { AnswerResult, FinishResult, FinishWithInput, StepResult } from './actions/agents.ts';
+export type {
+  AnswerResult,
+  FinishResult,
+  FinishWithInput,
+  ModifyResult,
+  StepResult,
+} from './actions/agents.ts';
 export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
 export type { BriefResult } from './actions/brief.ts';
 export type {
@@ -252,7 +331,7 @@ export {
   writeGenerated,
 } from './run-directory-files.ts';
 export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
-export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './worktree-name.ts';
+export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
@@ -280,4 +359,16 @@ export {
   type WorkflowRegistry,
   workflowSnapshot,
 } from '@rucher/config';
-export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';
+export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
+export {
+  checkDefinitions,
+  customizeDefinition,
+  deleteDefinition,
+  type DefinitionCategory,
+  type DefinitionDraft,
+  type DefinitionProblem,
+  type DeletedDefinition,
+  type EditableLayer,
+  saveDefinition,
+  type SavedDefinition,
+} from './definition-files.ts';

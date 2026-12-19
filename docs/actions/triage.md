@@ -28,7 +28,7 @@ The routes:
 
 {{routes}}
 
-Record each route: `sent`, `fixed` (in main), or `spawned` with the planned `agent` name and `kind`; or `ignored`, with its reason. A decided finding is refused (`FINDING_DECIDED`): `override: true` is only for a mistake the human points out.
+Record each route: `sent`, `fixed` (in main), `promoted` (the reviewer keeps it), or `spawned` with the planned `agent` name and `kind`; or `ignored`, with its reason. A decided finding is refused (`FINDING_DECIDED`): `override: true` is only for a mistake the human points out.
 
 `--text` shows every open finding with its route in one block, and the human answers both passes in one message, like `1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>`: `fix` alone takes the recommended route, `ok` accepts a route to set, and `discuss` is recorded with the others, then discussed as above.
 
@@ -39,3 +39,19 @@ The round ends once nothing is left to decide or route. The result lists the sen
 - **Sent findings:** `agent_step answered` on the target with `next: running`, then `SendMessage` them to its fork: it fixes them and finishes again.
 - **In main:** fix them one at a time.
 - **New agents,** once every finding is routed: `agent_start` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]` (a worktree first when it needs one), then in a later message launch it as a fork with ``You are agent `<name>`.``, the mission, and "Your contract and brief: `agent_brief` with your name.". The brief carries the findings, so the prompt does not paste them. Choosing Fix with an agent is the human's request to launch it.
+
+<!-- next:after_server -->
+
+The round ends once nothing is left to decide or route. The result lists the findings sent under `sent to <target>:`, and says whether the review stays open on deferred findings or is closed. Then:
+
+- **Sent findings:** nothing to do: the server sent them to the target, which fixes them and finishes again.
+- **In main:** fix them one at a time.
+- **New agents,** once every finding is routed: `agent_create` each with a one-line `mission` and `attachments: [{type: 'findings', review: <review name>, n: [..]}]`; the server runs it, and its brief carries the findings. Choosing Fix with an agent is the human's request to launch it.
+
+<!-- next:promote -->
+
+The triage kept findings for {{agent}} to fix itself: `agent_promote` {{agent}} with `kind: {{kind}}`, then see "Promoting an agent" in the workflow. It works in {{target}}'s worktree, and its brief lists the findings it kept.
+
+<!-- next:promote_server -->
+
+The triage kept findings for {{agent}} to fix itself: `agent_promote` {{agent}} with `kind: {{kind}}`: the server continues it in {{target}}'s worktree, and its brief lists the findings it kept.

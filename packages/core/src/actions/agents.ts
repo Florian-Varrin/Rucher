@@ -24,6 +24,8 @@ import { type AgentStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
 import { runStepOf } from '../workflow-steps.ts';
 import { syncDiscussionStatus } from './discussions.ts';
+import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE, REVIEW_AGAIN_MESSAGE } from '@rucher/render';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -259,6 +261,34 @@ export function answer(
   };
 }
 
+export interface ModifyResult {
+  agent: Agent;
+  effects: AgentEffect[];
+}
+
+// The human's new instruction to an open agent: it goes back to work, the journal keeps the text.
+export function modify(carnet: Carnet, session: string, name: string, text: string): ModifyResult {
+  const agent = requireOpenAgent(carnet, session, name);
+  if (agent.status === 'closed') {
+    throw new RucherError('INVALID_STATUS', `${name} is closed: start a new agent instead`);
+  }
+  carnet.events.log(session, { type: 'answered', agent: name, note: text });
+  const updated = carnet.agents.update(session, name, {
+    status: 'running',
+    note: null,
+    blockedOn: null,
+  });
+  // A loop's reviewer modified is the loop's Back: the round goes on from its side.
+  const runStep = runStepOf(carnet, agent);
+  const looping = runStep?.current === true && runStep.run.status === 'looping';
+  if (looping) carnet.runs.setStatus(runStep.run.id, 'running');
+  const message = looping ? `${REVIEW_AGAIN_MESSAGE}\n\n${text}` : text;
+  return {
+    agent: updated,
+    effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],
+  };
+}
+
 export const AGENT_STEPS = [
   'answered',
   'applying',
@@ -289,6 +319,7 @@ export interface StepResult {
   link?: string | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
+  effects: AgentEffect[];
 }
 
 const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
@@ -319,15 +350,39 @@ function requirePullRequest(carnet: Carnet, agent: Agent, step: 'pushed' | 'pr')
   }
 }
 
+// Where an interactive main would send the agent a message, the server wakes it with that text.
+function stepEffects(
+  agent: Agent,
+  current: Agent | ClosedAgent,
+  input: StepAgentInput,
+  looping: boolean,
+): AgentEffect[] {
+  if (current.status === 'closed') return [{ type: 'close', agent: agent.id }];
+  if (current.status !== 'running' || agent.status === 'running') return [];
+  const message =
+    agent.status === 'blocked'
+      ? [ENVIRONMENT_FIXED_MESSAGE, input.note].filter(Boolean).join('\n\n')
+      : looping
+        ? REVIEW_AGAIN_MESSAGE
+        : (input.note ?? GO_ON_MESSAGE);
+  return [{ type: 'wake', agent: agent.id, message }];
+}
+
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
   const { name, commit, link, note } = input;
   const agent = requireOpenAgent(carnet, session, name);
-  const result = (current: Agent | ClosedAgent, extra: Partial<StepResult> = {}): StepResult => ({
+  const server = runsAgents(carnet, session);
+  const result = (
+    current: Agent | ClosedAgent,
+    extra: Partial<StepResult> = {},
+    looping = false,
+  ): StepResult => ({
     agent: current,
     step: input.step,
     status: current.status,
     sandboxRemoved: 'sandboxRemoved' in current ? current.sandboxRemoved : false,
     untriaged: [],
+    effects: server ? stepEffects(agent, current, input, looping) : [],
     ...extra,
   });
   switch (input.step) {
@@ -415,12 +470,12 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       });
       // A loop's reviewer resumed: the round goes on from its side.
       const runStep = runStepOf(carnet, agent);
-      if (runStep?.current && runStep.run.status === 'looping' && next === 'running') {
-        carnet.runs.setStatus(runStep.run.id, 'running');
-      }
+      const looping =
+        runStep?.current === true && runStep.run.status === 'looping' && next === 'running';
+      if (runStep && looping) carnet.runs.setStatus(runStep.run.id, 'running');
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);
-      return result(updated);
+      return result(updated, {}, looping);
     }
   }
 }

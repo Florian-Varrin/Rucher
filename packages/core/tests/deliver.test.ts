@@ -8,7 +8,7 @@ import { beforeEach, expect, test } from 'vite-plus/test';
 import { kindDefOf } from '@rucher/protocol';
 import { globalConfigPath, NEXT_ACTIONS, parseConfig } from '@rucher/config';
 import { type Carnet, pullRequestText } from '../src/index.ts';
-import { mainCheckoutBranch } from '../src/git-branches.ts';
+import { mainCheckoutBranch } from '../src/code/git-branches.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { deliverOf as deliverOfAgent } from '@rucher/carnet';
 import { builtInDef, makeCarnet, SESSION } from './helpers.ts';

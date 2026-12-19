@@ -54,7 +54,7 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 | **Journal**              | What was done, decided, committed; enough to rebuild a session                                                            | events table + markdown export                            |
 | **Core**                 | The engine: SDK wrapper, agents, forks, permissions, normalized events; reads and writes Carnet                           | TypeScript library, later                                 |
 | **TUI**                  | One window: chat, `@agent` routing, agent list, permission queue                                                          | Ink on top of Core, later                                 |
-| **GUI**                  | The same thing in graphical form, if the need ever arises                                                                 | on top of Core, maybe                                     |
+| **GUI**                  | The same tree, chat and pupitre in graphical form, as a client of the server                                              | Vue over the protocol                                     |
 | **Harnesses**            | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
 
 _Carnet_ is French for notebook.
@@ -72,7 +72,7 @@ _Carnet_ is French for notebook.
 ## What Rucher is not
 
 - Not an autonomous agent that ships a feature without the human.
-- Not a web service nor a SaaS. A GUI would only come last, on top of the same Core.
+- Not a web service nor a SaaS. The GUI is a client of the same server and Core, not a hosted app.
 - Not a replacement for Claude Code: a layer on top.
 - Not a big project to finish before it is useful.
 
@@ -85,7 +85,7 @@ _Carnet_ is French for notebook.
 5. **`rucher` skill + plugin** — the workflow packaged, installable in one command. _Done._
 6. **Core + TUI** — the engine, then the terminal interface launched by `rucher`, once the previous bricks have shown what is really missing. _Next._
 7. **Multiple harnesses** — when the need for other models is real. _Prepared: Claude Code is one harness behind the harness interface._
-8. **GUI** — a graphical interface plugged into the same Core as the TUI, if the need arises.
+8. **GUI** — a graphical client of the Rucher server, on the same Core, with a desktop shell for local builds.
 
 Each step stops where it is useful. The next one starts only if the lack is felt.
 

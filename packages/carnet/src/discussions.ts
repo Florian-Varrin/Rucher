@@ -3,8 +3,7 @@ import { type Ctx, nowIso } from './context.ts';
 export const DISCUSSION_ITEMS = ['finding', 'question'] as const;
 export type DiscussionItem = (typeof DISCUSSION_ITEMS)[number];
 
-// The decision or answer that opens a discussion instead of settling the item.
-export const DISCUSS = 'discuss';
+export { DISCUSS } from '@rucher/protocol';
 
 export interface Discussion {
   id: number;

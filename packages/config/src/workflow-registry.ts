@@ -12,6 +12,7 @@ import { kindDirectories, type KindRegistry } from './kind-registry.ts';
 import {
   type DefinitionOwner,
   definitionDirectories,
+  type DraftFile,
   type Layered,
   loadLayered,
   type Resolved,
@@ -130,16 +131,27 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
           `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
         );
       }
+      const exhausted = step.loop.exhausted;
+      if (exhausted && kindThen && !kindThen.includes(exhausted)) {
+        problems.push(`${label}: loop exhausted ${exhausted} is not in ${step.kind}'s then`);
+      }
+      if (exhausted && parseThen(exhausted)?.primitive === 'resume source') {
+        problems.push(`${label}: loop exhausted resume source would send back past the rounds`);
+      }
     }
   });
   return problems;
 }
 
-/** Built-in, user then workspace workflows, checked against the kinds they chain. */
+/**
+ * Built-in, user then workspace workflows, checked against the kinds they chain.
+ * `draftKinds`: the kinds were loaded with a draft, so this load is not cached either.
+ */
 export function loadWorkflows(
   kinds: KindRegistry,
   userFolder: string,
   workspace?: DefinitionOwner | null,
+  { draft, draftKinds = false }: { draft?: DraftFile | undefined; draftKinds?: boolean } = {},
 ): WorkflowRegistry {
   return loadLayered<WorkflowFields>({
     builtIns: builtIns(),
@@ -150,6 +162,8 @@ export function loadWorkflows(
       return steps ? { steps } : {};
     },
     reads: kindDirectories(userFolder, workspace).map(({ path }) => path),
+    draft,
+    uncached: draftKinds,
     check: (fields, name) => {
       if (!fields.steps) return ['steps is required'];
       const clash = kinds.top.has(name) ? [`a kind is named ${name} too`] : [];

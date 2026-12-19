@@ -309,6 +309,7 @@ export interface PrepareServerNewOptions {
   name?: string | undefined;
   harness: string;
   model?: string | undefined;
+  effort?: string | undefined;
   env: NodeJS.ProcessEnv;
 }
 
@@ -345,6 +346,7 @@ export function prepareServerNew(carnet: Carnet, options: PrepareServerNewOption
     interface: 'rucher',
     harness: options.harness,
     model: options.model,
+    effort: options.effort,
   });
   return serverStart(workspace, session, options.env, false);
 }

@@ -1,0 +1,149 @@
+import * as z from 'zod/v4';
+import {
+  AccessSchema,
+  AgentModeSchema,
+  DEFINITION_NAME,
+  DefinitionLayerSchema,
+  KindDefinitionSchema,
+  WorkflowDefinitionSchema,
+} from './kinds.ts';
+
+// The kinds and workflows a workspace resolves, as `rucher kinds` and `rucher workflows` list them.
+// Without a workspace, the built-in and user layers only.
+
+const workspace = z.string().min(1).optional();
+const name = z.string().min(1);
+const path = z.string().nullable();
+
+export const DefinitionsParamsSchema = z.object({ workspace });
+export const DefinitionParamsSchema = z.object({ workspace, name });
+
+const ChainLinkSchema = z.object({ name, layer: DefinitionLayerSchema, path });
+
+// What the definition's own file sets, before extends, for the editors; null for a built-in.
+const DefinitionFileSchema = z
+  .object({
+    extends: z.string().nullable(),
+    fields: z.record(z.string(), z.unknown()),
+    body: z.string(),
+  })
+  .nullable();
+
+// An invalid definition is listed with `valid` false and no resolved fields.
+const definitionRow = {
+  name,
+  layer: DefinitionLayerSchema,
+  extends: z.string().nullable(),
+  path,
+  valid: z.boolean(),
+};
+
+export const KindRowSchema = z.object({
+  ...definitionRow,
+  abbr: z.string().nullable(),
+  mode: AgentModeSchema.nullable(),
+  access: z.array(AccessSchema).nullable(),
+  // A definition of this name in a layer above is invalid, so this one stands in for it.
+  problems: z.boolean(),
+});
+export const KindsListResultSchema = z.object({ kinds: z.array(KindRowSchema) });
+
+const KIND_FIELDS = [
+  'abbr',
+  'mode',
+  'access',
+  'target',
+  'produces',
+  'supervisor',
+  'then',
+  'contract',
+] as const;
+
+export const KindsShowResultSchema = z.object({
+  kind: KindDefinitionSchema.nullable(),
+  path,
+  // The definition first, then each base it extends.
+  chain: z.array(ChainLinkSchema),
+  // The definition of the chain each field comes from; null when none sets it.
+  sources: z.record(z.enum(KIND_FIELDS), z.string().nullable()),
+  file: DefinitionFileSchema,
+  // The file as written, so an unparsable definition can still be read.
+  raw: z.string().nullable().optional(),
+  valid: z.boolean().optional(),
+});
+
+export const WorkflowRowSchema = z.object({
+  ...definitionRow,
+  steps: z.array(z.string()).nullable(),
+});
+export const WorkflowsListResultSchema = z.object({ workflows: z.array(WorkflowRowSchema) });
+
+export const WorkflowsShowResultSchema = z.object({
+  workflow: WorkflowDefinitionSchema.nullable(),
+  path,
+  chain: z.array(ChainLinkSchema),
+  file: DefinitionFileSchema,
+  raw: z.string().nullable().optional(),
+  valid: z.boolean().optional(),
+});
+
+// The editors write the user or the workspace layer; built-ins are read-only.
+export const EditableLayerSchema = z.enum(['user', 'workspace']);
+
+// What the editor's form holds: the frontmatter without name and extends, and the markdown below it.
+export const DefinitionDraftSchema = z.object({
+  layer: EditableLayerSchema,
+  name: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes'),
+  extends: name.optional(),
+  fields: z
+    .record(z.string(), z.unknown())
+    .refine(
+      (fields) => !('name' in fields) && !('extends' in fields),
+      'name and extends are params',
+    ),
+  body: z.string(),
+});
+
+// Without a draft, every problem of the layers; with one, those the draft would bring.
+export const DefinitionCheckParamsSchema = z.object({
+  workspace,
+  draft: DefinitionDraftSchema.optional(),
+});
+
+export const DefinitionProblemSchema = z.object({
+  name: z.string().nullable(),
+  layer: DefinitionLayerSchema,
+  path,
+  message: z.string(),
+});
+export const DefinitionCheckResultSchema = z.object({
+  problems: z.array(DefinitionProblemSchema),
+});
+
+// Refused with the problems when the draft does not check. `raw` writes the file as typed, so an
+// unparsable definition can be fixed in the editor.
+export const DefinitionSaveParamsSchema = DefinitionDraftSchema.extend({
+  workspace,
+  raw: z.string().optional(),
+});
+
+// By default the version that masks it under the same name, extending it; with `as`, a copy.
+export const DefinitionCustomizeParamsSchema = z.object({
+  workspace,
+  name,
+  layer: EditableLayerSchema,
+  as: z.string().regex(DEFINITION_NAME, 'lowercase letters, digits and dashes').optional(),
+});
+
+export const DefinitionSaveResultSchema = z.object({
+  name,
+  layer: EditableLayerSchema,
+  path: z.string(),
+  created: z.boolean(),
+});
+
+export const DefinitionDeleteResultSchema = z.object({
+  name,
+  layer: EditableLayerSchema,
+  path: z.string(),
+});

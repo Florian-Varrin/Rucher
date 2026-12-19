@@ -12,6 +12,7 @@ const ALLOWED_IMPORTS: Record<string, readonly string[]> = {
   mcp: ['protocol', 'core'],
   server: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp'],
   cli: ['protocol', 'system', 'core', 'harness-claude-code', 'mcp', 'server'],
+  gui: ['protocol'],
 };
 
 const PACKAGES = Object.keys(ALLOWED_IMPORTS);
@@ -83,6 +84,7 @@ const CORE_OS_DEBT = [
   'actions/launch.ts',
   'brief.ts',
   'carnet.ts',
+  'code/git-trees.ts',
   'context-files.ts',
   'documents.ts',
   'guard.ts',
@@ -96,12 +98,35 @@ const CORE_OS_DEBT = [
   'shell.ts',
   'status/line.ts',
   'workspace/backup.ts',
-  'workspace/git-trees.ts',
   'workspace/merge.ts',
   'workspace/rename.ts',
   'workspace/undo.ts',
   'workspace/workspace.ts',
 ];
+
+const CODE_ACCESS: Restriction = {
+  regex: '^\\.{1,2}/(\\.\\./)*code/',
+  message:
+    'The generic core does not know code (rule 9): go through the workspace provider or list the file in CODE_DEBT.',
+};
+
+// Generic core files that still import the code module, until a second domain shows the abstraction.
+const CODE_DEBT = [
+  // Resolves deliver and makes the promote's worktree requirement text.
+  'actions/launch.ts',
+  // Reads where an agent's deliver stands.
+  'next-steps.ts',
+  // Moves the git trees of the merged workspaces.
+  'workspace/merge.ts',
+  // Moves the git trees of the renamed workspace.
+  'workspace/rename.ts',
+];
+
+// The code module itself, the package's public face and the composition point of the domains.
+const CODE_ALLOWED = ['code/**', 'index.ts', 'domains.ts'];
+
+const knowsCode = (file: string) =>
+  file.startsWith('code/') || CODE_ALLOWED.includes(file) || CODE_DEBT.includes(file);
 
 const restricted = (paths: RestrictedNames[], patterns: Restriction[]) => ({
   'no-restricted-imports': ['error', { paths, patterns }] as ['error', object],
@@ -112,14 +137,23 @@ const overrides = [
     files: [`packages/${name}/src/**`],
     rules: restricted(OWN_IMPORTS[name]?.paths ?? [], [
       ...(OWN_IMPORTS[name]?.patterns ?? []),
+      ...(name === 'core' ? [CODE_ACCESS] : []),
       ...TOOLS[name]!,
     ]),
   })),
-  // A later override replaces the rule's options: these files keep only the tool limits.
-  {
-    files: CORE_OS_DEBT.map((file) => `packages/core/src/${file}`),
-    rules: restricted([], TOOLS.core!),
-  },
+  // A later override replaces the rule's options, so each debt file gets the limits it still keeps.
+  // A glob comes first so the files it covers can still override it.
+  ...[...new Set([...CODE_ALLOWED, ...CORE_OS_DEBT, ...CODE_DEBT])].map((file) => ({
+    files: [`packages/core/src/${file}`],
+    rules: restricted(
+      [],
+      [
+        ...(CORE_OS_DEBT.includes(file) ? [] : [OS_ACCESS]),
+        ...(knowsCode(file) ? [] : [CODE_ACCESS]),
+        ...TOOLS.core!,
+      ],
+    ),
+  })),
   {
     files: ['packages/cli/scripts/**'],
     rules: restricted(

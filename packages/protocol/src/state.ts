@@ -36,6 +36,9 @@ export const AgentViewSchema = z.object({
   reportPath: z.string().nullable(),
   sandbox: z.string().nullable(),
   target: z.string().nullable(),
+  harness: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
@@ -47,6 +50,9 @@ export const SessionViewSchema = z.object({
   kind: SessionKindSchema,
   status: SessionStatusSchema,
   interface: z.string(),
+  harness: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
   turn: TurnSchema.nullable(),
   main: TableItemSchema.nullable(),
   agents: z.array(AgentViewSchema),
@@ -86,6 +92,7 @@ export const SessionSummarySchema = z.object({
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),
   model: z.string().nullable(),
+  effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
@@ -99,11 +106,26 @@ export const PendingPermissionSchema = z.object({
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 
+// The harness's context gauge, with the server's verdict against `context.compactAbove`.
+export const ContextGaugeSchema = z.object({
+  tokens: z.number().int().nonnegative(),
+  compactAt: z.number().int().positive().optional(),
+  window: z.number().int().positive().optional(),
+  autoCompact: z.boolean(),
+  compactSuggested: z.boolean(),
+});
+export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
+
 export const RunnerInfoSchema = z.object({
   session: z.string(),
+  // The agent it runs; null for the session's main. Absent on an older server.
+  agent: z.string().nullable().optional(),
   harness: z.enum(HARNESS_IDS),
   activity: z.enum(['working', 'waiting', 'idle']),
   permissions: z.array(PendingPermissionSchema),
+  // Unknown until the runner's first turn ends.
+  context: ContextGaugeSchema.optional(),
+  compact: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

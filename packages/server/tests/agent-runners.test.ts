@@ -1,0 +1,637 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import type { Client, EventName, EventPayload } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { rucherPaths } from '@rucher/system';
+import { startServer } from '../src/index.ts';
+import { fakeHarness, type FakeRunner } from './fake-harness.ts';
+
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+function home() {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-agents-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: root,
+    HOME: root,
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+  };
+  const repo = join(root, 'repos', 'shop-api');
+  mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      stdio: 'ignore',
+    });
+  git('init', '-q', '-b', 'develop');
+  writeFileSync(join(repo, 'README.md'), 'shop\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  createWorkspace('shop', { repos: [repo], env });
+  return { root, env };
+}
+
+async function serve(root: string, env: NodeJS.ProcessEnv) {
+  const harness = fakeHarness();
+  const server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => harness,
+    history: (ref: string, cwd: string) =>
+      Promise.resolve([{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}` }]),
+    socketPath: join(root, 'run', 'server.sock'),
+    pollMs: 20,
+    idleMinutes: 0,
+    closeTimeoutMs: 1_000,
+    // In memory: a line logged as a client leaves must not land in a removed folder.
+    log: { path: join(root, 'server.log'), write: () => undefined },
+  });
+  cleanups.unshift(() => server.stop());
+  return { harness, server };
+}
+
+async function boot() {
+  const { root, env } = home();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const report = (name: string, body = '## For the main\n\n- done\n') => {
+    const path = join(root, `${name}.md`);
+    writeFileSync(path, body);
+    return path;
+  };
+  return { env, root, server, harness, client, session, main: harness.runners[0]!, report };
+}
+
+function next<E extends EventName>(
+  client: Client,
+  event: E,
+  match: (payload: EventPayload<E>) => boolean = () => true,
+): Promise<EventPayload<E>> {
+  return new Promise((resolve) => {
+    const off = client.on(event, (payload) => {
+      if (!match(payload)) return;
+      off();
+      resolve(payload);
+    });
+  });
+}
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const call = (tool: string, args: Record<string, unknown>) =>
+  `call ${tool} ${JSON.stringify(args)}`;
+
+function runnerOf(harness: ReturnType<typeof fakeHarness>, agent: number): FakeRunner | undefined {
+  return harness.runners.findLast((runner) => runner.opts.agent?.id === agent);
+}
+
+test('a cold agent from a client starts with its brief, ends with agent_done, and its runner closes', async () => {
+  const { client, session, harness, report } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+    effort: 'high',
+  });
+  expect(created).toMatchObject({ mode: 'cold', harness: 'claude-code', effort: 'high' });
+  const id = created.agent.id;
+  const runner = runnerOf(harness, id)!;
+  expect(runner.forkedFrom).toBeUndefined();
+  expect(runner.opts).toMatchObject({
+    agent: { session: session.id, id },
+    access: 'read-only',
+    effort: 'high',
+  });
+  expect(runner.opts.mcp.token).not.toBe(harness.runners[0]!.opts.mcp.token);
+  expect(runner.sent[0]?.text).toContain('Find where carts expire.');
+  await until(() => runner.sent.length === 1, 'the brief');
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners).toContainEqual(expect.objectContaining({ session: session.id, agent: 'look' }));
+
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  expect(await done).toMatchObject({ session: session.id, agent: 'look', status: 'review' });
+  await until(() => runner.closed, 'the runner to close');
+  const { runners: after } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(after.some((info) => info.agent === 'look')).toBe(false);
+});
+
+const GAUGE = { tokens: 300_000, compactAt: 367_000, window: 400_000, autoCompact: true };
+
+test("the main's gauge reaches clients, the snapshot and the launch card", async () => {
+  const { client, session, main } = await boot();
+  main.gauge = GAUGE;
+  const context = next(client, 'context');
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hello' });
+  expect(await context).toEqual({ session: session.id, ...GAUGE, compactSuggested: true });
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === null)?.context).toMatchObject({
+    tokens: 300_000,
+    compactSuggested: true,
+  });
+  expect(
+    await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
+  ).toMatchObject({ mainContext: { tokens: 300_000, coldAbove: 180_000 }, suggestCold: true });
+  main.gauge = { ...GAUGE, tokens: 200_000 };
+  const lower = next(client, 'context');
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'again' });
+  expect(await lower).toMatchObject({ tokens: 200_000, compactSuggested: false });
+});
+
+test("an agent's gauge and usage reach its Resources line; compactAt goes to harnesses that set it", async () => {
+  const { env, client, session, harness } = await boot();
+  const config = rucherPaths(env).config;
+  mkdirSync(config, { recursive: true });
+  writeFileSync(
+    join(config, 'config.json'),
+    JSON.stringify({ context: { compactAt: '150k', compactAbove: 50 } }),
+  );
+  const create = (name: string) =>
+    client.request('agent.create', {
+      session: session.id,
+      name,
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+    });
+  const plain = await create('plain');
+  expect(runnerOf(harness, plain.agent.id)!.opts).not.toHaveProperty('compactAt');
+  harness.capabilities.setCompactAt = true;
+  const { agent } = await create('look');
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.opts.compactAt).toBe(150_000);
+  runner.gauge = { ...GAUGE, tokens: 200_000 };
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  expect(await context).toMatchObject({ tokens: 200_000, compactSuggested: true });
+  const answer = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.includes('Resources'),
+  );
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_update', { name: 'look', status: 'running' }),
+  });
+  expect((await answer).text).toContain(
+    'Resources: tokens 4 · context 200k / 367k before compaction',
+  );
+});
+
+test('a cold brief shows the context the agent starts with, and a progress call reads its runner mid-turn', async () => {
+  const { client, session, harness } = await boot();
+  harness.live = { context: { ...GAUGE, tokens: 14_000 }, turnTokens: 0 };
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.sent[0]?.text).toContain('## Resources\n\ncontext 14k / 367k before compaction');
+  runner.live = { context: { ...GAUGE, tokens: 40_000 }, turnTokens: 3_000 };
+  const answer = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.includes('Resources'),
+  );
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_update', { name: 'look', status: 'running' }),
+  });
+  expect((await answer).text).toContain(
+    'Resources: tokens 3k · context 40k / 367k before compaction',
+  );
+});
+
+test("a fork the main launches mid-turn starts from the main's conversation once the turn ends", async () => {
+  const { client, session, harness, main } = await boot();
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  const answered = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === undefined && payload.text.includes('forks it'),
+  );
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_create', { name: 'ttl', task: 'Plan the ttl', kind: 'plan', fork: true }),
+  });
+  await answered;
+  await until(() => harness.runners.length === 2, 'the fork');
+  const fork = harness.runners[1]!;
+  expect(fork.forkedFrom).toBe(main.id);
+  expect(fork.opts.agent?.session).toBe(session.id);
+  await until(() => fork.sent.length === 1, 'the launch line');
+  expect(fork.sent[0]?.text).toContain('`agent_brief` with your name');
+});
+
+test('Modify resumes a waiting agent; @agent and @all reach agents; close stops the runner', async () => {
+  const { client, session, harness, report } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const first = runnerOf(harness, agent.id)!;
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look'), has_questions: true }),
+  });
+  expect((await done).status).toBe('answer');
+  await until(() => first.closed, 'the runner to close');
+
+  const modified = await client.request('agent.modify', {
+    session: session.id,
+    agent: 'look',
+    text: 'Look at the cron too',
+  });
+  expect(modified.agent.status).toBe('running');
+  const resumed = runnerOf(harness, agent.id)!;
+  expect(resumed).not.toBe(first);
+  expect(resumed.resumed).toBe(first.id);
+  expect(resumed.sent.map((input) => input.text)).toEqual(['Look at the cron too']);
+
+  const echoed = next(client, 'chat.message', (payload) => payload.agent === 'look');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'all' },
+    text: 'status?',
+  });
+  expect((await echoed).text).toBe('echo: status?');
+  // Behind what the main was told of look: launched from a client, then waiting.
+  expect(harness.runners[0]!.sent.at(-1)?.text).toMatch(/<\/rucher-context>\n\nstatus\?$/);
+
+  const closed = await client.request('agent.close', { session: session.id, agent: 'look' });
+  expect(closed.agent.status).toBe('closed');
+  expect(resumed.closed).toBe(true);
+  const history = await client.request('chat.history', { session: session.id, agent: 'look' });
+  expect(history.messages[0]?.text).toContain(first.id);
+});
+
+test('an answer, a triage and a close from a client settle what the main last read', async () => {
+  const { client, session, main, report } = await boot();
+  const create = (name: string, kind: string, target?: string) =>
+    client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind,
+      mode: 'cold',
+      mission: `${name}.`,
+      ...(target ? { target } : {}),
+    });
+  const finish = async (name: string, extra: Record<string, unknown>) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  const toMain = async (text: string) => {
+    await client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+    return main.sent.at(-1)!.text;
+  };
+  await create('look', 'plan');
+  await finish('look', {
+    questions: [{ text: 'Keep the cron?', recommendation: 'Yes' }],
+  });
+  await create('check', 'review', 'main');
+  await finish('check', {
+    findings: [{ severity: 'to_fix', location: 'cart.ts:3', text: 'never expires' }],
+  });
+  expect(await toMain('hi')).toContain('ended · answer · 1 question · waits on the human');
+
+  await client.request('questions.answer', {
+    session: session.id,
+    agent: 'look',
+    answers: [{ n: 1, answer: 'Yes' }],
+  });
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'check',
+    decisions: [{ n: 1, decision: 'ignored', reason: 'fine as is' }],
+  });
+  const settled = await toMain('next');
+  expect(settled).toBe(
+    [
+      '<rucher-context>',
+      'agent look 1 question answered by the human (test) · next: review',
+      'agent check triaged by the human (test) · 0 sent, 0 fixed, 1 ignored, closed',
+      '</rucher-context>',
+      '',
+      'next',
+    ].join('\n'),
+  );
+
+  await client.request('agent.close', { session: session.id, agent: 'look', reason: 'merged' });
+  expect(await toMain('then')).toContain('agent look closed by the human (test): merged');
+});
+
+test('findings sent back wake their target with the list, and close the review', async () => {
+  const { client, session, harness, report } = await boot();
+  const finish = async (name: string, extra: Record<string, unknown> = {}) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  const target = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache',
+    task: 't',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Cache carts.',
+  });
+  expect(runnerOf(harness, target.agent.id)!.opts.access).toBe('worktree');
+  await finish('cache');
+  await until(() => runnerOf(harness, target.agent.id)!.closed, 'the target to stop');
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'cache-check',
+    task: 't',
+    kind: 'review',
+    target: 'cache',
+    mode: 'cold',
+    mission: 'Review cache.',
+  });
+  await finish('cache-check', {
+    findings: [{ severity: 'blocking', location: 'cart.ts:3', text: 'never expires' }],
+  });
+  const decided = await client.request('findings.decide', {
+    session: session.id,
+    agent: 'cache-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  expect(decided).toMatchObject({ outcome: 'closed', sent: [1] });
+  const woken = runnerOf(harness, target.agent.id)!;
+  expect(woken.resumed).toBeDefined();
+  expect(woken.sent[0]?.text).toContain('1. [blocking] cart.ts:3: never expires');
+  await until(() => runnerOf(harness, review.agent.id)!.closed, 'the review to stop');
+});
+
+test('a harness that fails keeps the write and notes why; a closed session stops its agents', async () => {
+  const { client, session, harness, env } = await boot();
+  harness.startError = new Error('claude not found');
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  expect(created.agent.status).toBe('running');
+  const store = openCarnetStore({ env });
+  try {
+    expect(store.forSession(session.id).agents.require(session.id, 'look').note).toBe(
+      'did not start: claude not found',
+    );
+  } finally {
+    store.close();
+  }
+  delete harness.startError;
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Retry' });
+  const runner = runnerOf(harness, created.agent.id)!;
+  await until(() => runner.sent.length === 2, 'the brief and the retry');
+
+  await client.request('session.close', { session: session.id });
+  expect(runner.closed).toBe(true);
+  const reopened = openCarnetStore({ env });
+  try {
+    expect(reopened.forSession(session.id).agents.require(session.id, 'look').note).toBe(
+      'stopped: session closed',
+    );
+  } finally {
+    reopened.close();
+  }
+});
+
+test('a deferred fork kept across a restart starts when its session is resumed', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const { agent } = carnet.agents.create(session.id, {
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  carnet.agents.setDeferred(agent.id, true);
+  store.close();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const held = openCarnetStore({ env });
+  try {
+    expect(held.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
+      status: 'running',
+      deferred: true,
+      note: 'stopped: server restarted',
+    });
+  } finally {
+    held.close();
+  }
+  await client.request('session.resume', { session: session.id });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the deferred fork');
+  const reopened = openCarnetStore({ env });
+  try {
+    expect(reopened.forSession(session.id).agents.require(session.id, 'look').deferred).toBe(false);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('an explicit effort is kept when the agent resumes after a restart', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const { agent } = carnet.agents.create(session.id, {
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  carnet.agents.setEffort(agent.id, 'high');
+  store.close();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('session.resume', { session: session.id });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the resumed agent');
+  expect(runnerOf(harness, agent.id)?.opts.effort).toBe('high');
+});
+
+test('agents a dead server left running wait with a note until Modify resumes them', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  carnet.agents.create(session.id, {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  store.close();
+  await serve(root, env);
+  const reopened = openCarnetStore({ env });
+  try {
+    expect(reopened.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
+      status: 'running',
+      note: 'stopped: server restarted',
+    });
+  } finally {
+    reopened.close();
+  }
+});
+
+test("a fork launched with no effort runs at the main's, which survives the main's resume", async () => {
+  const { root, env } = home();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+    effort: 'high',
+  });
+  expect(session.effort).toBe('high');
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Plan the ttl',
+    kind: 'plan',
+    mode: 'fork',
+  });
+  expect(created).toMatchObject({ mode: 'fork', effort: 'high', agent: { effort: 'high' } });
+  await until(() => runnerOf(harness, created.agent.id) !== undefined, 'the fork');
+  expect(runnerOf(harness, created.agent.id)?.opts.effort).toBe('high');
+
+  await client.request('session.close', { session: session.id });
+  await client.request('session.resume', { session: session.id });
+  expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main', effort: 'high' });
+});
+
+test('the model a runner reports fills an unknown model, never one already known', async () => {
+  const { client, session, harness, main, env } = await boot();
+  main.report({ type: 'run', model: 'claude-opus-4-5' });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, created.agent.id)!;
+  runner.report({ type: 'run', model: 'claude-sonnet-4-6' });
+  runner.report({ type: 'run', model: 'claude-haiku-4-5' });
+  const read = () => {
+    const store = openCarnetStore({ env });
+    try {
+      const carnet = store.forSession(session.id);
+      return {
+        main: carnet.sessions.require(session.id).model,
+        agent: carnet.agents.require(session.id, 'look').model,
+      };
+    } finally {
+      store.close();
+    }
+  };
+  await until(() => read().agent !== null && read().main !== null, 'the reported models');
+  expect(read()).toEqual({ main: 'claude-opus-4-5', agent: 'claude-sonnet-4-6' });
+});

@@ -6,7 +6,7 @@
     "method": "chat.history",
     "params": {
       "session": "cache",
-      "limit": 2
+      "limit": 3
     }
   },
   "response": {
@@ -25,6 +25,13 @@
           "role": "assistant",
           "text": "Done: client in src/cache.ts.",
           "at": "2026-12-06T09:59:30.000Z"
+        },
+        {
+          "id": "m3",
+          "role": "user",
+          "text": "Agent cache-tests finished",
+          "at": "2026-12-06T10:00:00.000Z",
+          "kind": "event"
         }
       ]
     }

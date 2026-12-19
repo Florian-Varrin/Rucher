@@ -1,0 +1,434 @@
+import {
+  type ChatTarget,
+  encodeLine,
+  ERROR_CODES,
+  failure,
+  type MethodName,
+  type MethodResult,
+  notification,
+  parseLine,
+  PROTOCOL_VERSION,
+  success,
+  type Transport,
+} from '@rucher/protocol';
+import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
+import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
+import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
+import configShow from '@rucher/protocol/fixtures/config.show.json' with { type: 'json' };
+import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
+import kindsShow from '@rucher/protocol/fixtures/kinds.show.json' with { type: 'json' };
+import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
+import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
+import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
+import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
+import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
+import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
+import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
+import workflowsShow from '@rucher/protocol/fixtures/workflows.show.json' with { type: 'json' };
+import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
+import { mockGestures, NOT_HANDLED } from './gestures.ts';
+
+type Snapshot = MethodResult<'state.snapshot'>;
+type Reference = MethodResult<'ref.list'>['references'][number];
+type Session = MethodResult<'session.list'>['sessions'][number];
+type Suggestion = MethodResult<'launch.suggest'>;
+type AgentView = Snapshot['workspaces'][number]['sessions'][number]['agents'][number];
+// The fixtures' running agent, in the served session, so its thread can be followed.
+const RUNNING_AGENT = agentList.response.result.agents.find(
+  (agent) => agent.status === 'running',
+) as AgentView;
+
+const CANNED: Partial<Record<MethodName, unknown>> = {
+  'chat.history': chatHistory.response.result,
+  'config.show': configShow.response.result,
+  'kinds.list': kindsList.response.result,
+  'server.status': serverStatus.response.result,
+  'workflows.list': workflowsList.response.result,
+  'workspace.list': workspaceList.response.result,
+};
+
+// The fixture's card, resolved again for the kind or workflow and the mode asked.
+function suggest(params: Record<string, unknown>): Suggestion {
+  const base = structuredClone(launchSuggest.response.result) as Suggestion;
+  const pick = typeof params.kind === 'string' ? params.kind : 'implement';
+  const workflow = workflowsList.response.result.workflows.find((row) => row.name === pick);
+  const kind = workflow?.steps[0] ?? pick;
+  const row = kindsList.response.result.kinds.find((item) => item.name === kind);
+  if (!row?.valid) throw new Error(`No kind ${kind}`);
+  const mode: Suggestion['mode'] =
+    (params.mode as Suggestion['mode'] | undefined) ?? (row.mode === 'cold' ? 'cold' : 'fork');
+  const task = typeof params.task === 'string' ? params.task : undefined;
+  const cold = mode === 'cold';
+  return {
+    ...base,
+    kind,
+    workflow: workflow?.name ?? null,
+    stepIndex: workflow ? 0 : null,
+    mode,
+    model: typeof params.model === 'string' ? params.model : base.model,
+    effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
+    repos: row.access?.[0] === 'worktree' ? base.repos : [],
+    mission: cold ? `${task ?? 'The task'}.\n\nYou are a ${kind} agent.` : null,
+    askMain: cold ? `Launch a cold ${kind} agent for this task: ${task ?? '…'}.` : null,
+    problems: [],
+  };
+}
+
+type Played = [method: string, params: Record<string, unknown>];
+
+// One scripted turn of a runner: reasoning, a read, a failing command, the reply in deltas, then
+// its context gauge, past the compaction suggestion from the third turn on.
+function turn(from: Record<string, string>, text: string, n: number): Played[] {
+  const id = `mock-${n}`;
+  const reply = `Mocked reply to: ${text}`;
+  return [
+    ['chat.reasoning', { ...from, messageId: id, text: 'Read the cache first.', durationMs: 2400 }],
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-t1`,
+        name: 'Read',
+        input: { file_path: 'src/cache.ts' },
+        status: 'started',
+      },
+    ],
+    ['chat.tool', { ...from, id: `${id}-t1`, name: 'Read', input: null, status: 'done' }],
+    [
+      'chat.tool',
+      { ...from, id: `${id}-t2`, name: 'Bash', input: { command: 'pnpm test' }, status: 'started' },
+    ],
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-t2`,
+        name: 'Bash',
+        input: null,
+        status: 'failed',
+        output: '2 tests failed',
+      },
+    ],
+    ...reply
+      .split(/(?<= )/)
+      .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
+    ['chat.message', { ...from, messageId: `${id}-r`, role: 'assistant', text: reply }],
+    [
+      'context',
+      {
+        ...from,
+        tokens: 200_000 + n * 40_000,
+        compactAt: 367_000,
+        window: 400_000,
+        autoCompact: true,
+        compactSuggested: 200_000 + n * 40_000 > 367_000 * 0.8,
+      },
+    ],
+  ];
+}
+
+// A server answering from the protocol's fixtures, in the page: states without a real server.
+// It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
+// references and the gestures of `gestures.ts`.
+export function serveMock(
+  transport: Transport,
+  state: Snapshot = withAgent(structuredClone(snapshot.response.result) as Snapshot),
+  stepMs = 150,
+): void {
+  const emit = (method: string, params: Record<string, unknown>) =>
+    transport.send(encodeLine(notification(method, params)));
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let turns = 0;
+  const sessions = structuredClone(sessionList.response.result.sessions) as Session[];
+  const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
+    (reference) => reference.scope === 'session',
+  );
+
+  // The pupitre follows Carnet through the feed: a session change makes it read the state again.
+  function changed(session: string, entity = 'session', id = session): void {
+    state.seq += 1;
+    const change = {
+      seq: state.seq,
+      at: new Date().toISOString(),
+      workspace: 'shop',
+      session,
+      entity,
+      id,
+      op: 'update',
+      payload: null,
+    };
+    emit('changes', { changes: [change] });
+  }
+
+  const gestures = mockGestures(state, changed);
+
+  function setTurn(session: string, turn: 'working' | null): void {
+    const runner = state.runners.find((item) => item.session === session);
+    if (runner) runner.activity = turn === 'working' ? 'working' : 'idle';
+    for (const workspace of state.workspaces) {
+      for (const view of workspace.sessions) if (view.id === session) view.turn = turn;
+    }
+    emit('turn.changed', { session, turn });
+    changed(session);
+  }
+
+  function setAgentActivity(session: string, agent: string, activity: 'working' | 'idle'): void {
+    const runner = state.runners.find((item) => item.session === session && item.agent === agent);
+    if (runner) runner.activity = activity;
+    emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
+  }
+
+  function play(session: string, agent: string | null, text: string): void {
+    if (agent) setAgentActivity(session, agent, 'working');
+    else setTurn(session, 'working');
+    const steps = turn(agent ? { session, agent } : { session }, text, ++turns);
+    steps.forEach(([method, params], index) => {
+      const timer = setTimeout(
+        () => {
+          timers.delete(timer);
+          emit(method, params);
+          if (index < steps.length - 1) return;
+          if (agent) setAgentActivity(session, agent, 'idle');
+          else setTurn(session, null);
+        },
+        stepMs * (index + 1),
+      );
+      timers.add(timer);
+    });
+  }
+
+  // Lines queued for the main go with the human's next message to it.
+  let queued = [`agent ${RUNNING_AGENT.name} launched by the human (gui) · implement · cold`];
+  function toMain(session: string, text: string): void {
+    if (queued.length > 0) {
+      emit('main.context', { session, lines: queued, via: 'prompt', at: new Date().toISOString() });
+      queued = [];
+    }
+    play(session, null, text);
+  }
+
+  function handle(method: string, params: Record<string, unknown>): unknown {
+    switch (method) {
+      case 'initialize':
+        return { protocolVersion: PROTOCOL_VERSION, server: { name: 'rucher', version: 'mock' } };
+      case 'state.snapshot':
+        return state;
+      case 'state.subscribe':
+        return { seq: state.seq, resync: false };
+      case 'permission.resolve': {
+        const runner = state.runners.find((item) =>
+          item.permissions.some((permission) => permission.id === params.id),
+        );
+        if (!runner) return { resolved: false };
+        runner.permissions = runner.permissions.filter((permission) => permission.id !== params.id);
+        runner.activity = 'working';
+        queueMicrotask(() =>
+          emit('permission.resolved', {
+            session: runner.session,
+            ...(runner.agent ? { agent: runner.agent } : {}),
+            id: params.id,
+            decision: params.decision,
+          }),
+        );
+        return { resolved: true };
+      }
+      case 'chat.send': {
+        const session = String(params.session);
+        const text = String(params.text);
+        const target = params.target as ChatTarget;
+        queueMicrotask(() => {
+          if (target.to === 'agent') return play(session, target.name, text);
+          toMain(session, text);
+          if (target.to === 'all') play(session, RUNNING_AGENT.name, text);
+        });
+        return { accepted: true };
+      }
+      case 'chat.history':
+        return params.agent === undefined && params.session === sessions[0]!.id
+          ? CANNED['chat.history']
+          : { messages: [] };
+      case 'session.list':
+        return { sessions };
+      case 'session.resume': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.attachedTo = { kind: 'server' };
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.close': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.attachedTo = null;
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'chat.compact':
+        return { compacted: true };
+      case 'queue.reorder': {
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === params.session);
+        if (!view) throw new Error(`No session ${String(params.session)}`);
+        const names = params.agents as string[];
+        view.waiting = names.flatMap((name) => view.waiting.filter((agent) => agent.name === name));
+        queueMicrotask(() => changed(view.id));
+        return { agents: view.waiting.map((agent) => agent.name) };
+      }
+      case 'kinds.show': {
+        const name = String(params.name);
+        if (name === kindsShow.response.result.kind?.name) return kindsShow.response.result;
+        const row = kindsList.response.result.kinds.find((item) => item.name === name);
+        if (!row) throw new Error(`No kind ${name}`);
+        return {
+          ...kindsShow.response.result,
+          kind: { ...kindsShow.response.result.kind, name, abbr: row.abbr, mode: row.mode },
+          chain: [{ name, layer: row.layer, path: row.path }],
+        };
+      }
+      case 'workflows.show': {
+        const name = String(params.name);
+        if (name === workflowsShow.response.result.workflow?.name) {
+          return workflowsShow.response.result;
+        }
+        throw new Error(`No workflow ${name}`);
+      }
+      case 'kinds.check':
+      case 'workflows.check':
+        return { problems: [] };
+      case 'kinds.save':
+      case 'workflows.save':
+      case 'kinds.customize':
+      case 'workflows.customize': {
+        const name =
+          typeof params.name === 'string'
+            ? params.name
+            : typeof params.as === 'string'
+              ? params.as
+              : 'copy';
+        return {
+          name,
+          layer: (params.layer as 'user' | 'workspace') ?? 'user',
+          path: `/tmp/${name}.md`,
+          created: true,
+        };
+      }
+      case 'kinds.delete':
+      case 'workflows.delete': {
+        const name = typeof params.name === 'string' ? params.name : 'definition';
+        return { name, layer: 'user', path: `/tmp/${name}.md` };
+      }
+      case 'session.create': {
+        const name = typeof params.name === 'string' ? params.name : null;
+        if (name && sessions.some((session) => session.name === name)) {
+          throw new Error(`A session named "${name}" already exists`);
+        }
+        const session: Session = {
+          ...(structuredClone(sessionCreate.response.result.session) as Session),
+          id: crypto.randomUUID(),
+          name,
+          workspace: String(params.workspace),
+          kind: params.kind as Session['kind'],
+        };
+        sessions.push(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'launch.suggest':
+        return suggest(params);
+      case 'agent.create': {
+        const suggestion = suggest(params);
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === params.session);
+        if (!view) throw new Error(`No session ${String(params.session)}`);
+        const agent: AgentView = {
+          ...structuredClone(agentCreate.response.result.agent),
+          id: 100 + view.agents.length,
+          name: String(params.name),
+          kind: suggestion.kind,
+        };
+        view.agents.push(agent);
+        view.running.push(agent);
+        queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
+        return { ...agentCreate.response.result, agent, mode: suggestion.mode };
+      }
+      case 'ref.list':
+        return { references: references.filter((reference) => !reference.removedAt) };
+      case 'ref.add': {
+        const reference: Reference = {
+          id: Math.max(0, ...references.map((item) => item.id)) + 1,
+          session: String(params.session),
+          scope: 'session',
+          path: String(params.path),
+          title: null,
+          bytes: 1024,
+          missing: false,
+          addedAt: new Date().toISOString(),
+          removedAt: null,
+        };
+        references.push(reference);
+        queueMicrotask(() => changed(reference.session, 'reference', String(reference.id)));
+        return { reference };
+      }
+      case 'ref.remove': {
+        const reference = references.find((item) => String(item.id) === params.ref);
+        if (!reference) throw new Error(`No reference ${String(params.ref)}`);
+        reference.removedAt = new Date().toISOString();
+        queueMicrotask(() => changed(reference.session, 'reference', String(reference.id)));
+        return { reference };
+      }
+      case 'chat.interrupt': {
+        const running = timers.size > 0;
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
+        const target = params.target as ChatTarget;
+        const session = String(params.session);
+        if (running) {
+          queueMicrotask(() =>
+            target.to === 'agent'
+              ? setAgentActivity(session, target.name, 'idle')
+              : setTurn(session, null),
+          );
+        }
+        return { interrupted: running };
+      }
+    }
+    const handled = gestures(method, params);
+    if (handled !== NOT_HANDLED) return handled;
+    if (method in CANNED) return CANNED[method as MethodName];
+    throw new Error(`${method} is not mocked`);
+  }
+
+  transport.onLine((line) => {
+    const message = parseLine(line);
+    if (message.kind !== 'request') return;
+    const { id, method, params } = message.message;
+    try {
+      transport.send(
+        encodeLine(success(id, handle(method, (params ?? {}) as Record<string, unknown>))),
+      );
+    } catch (error) {
+      transport.send(
+        encodeLine(
+          failure(id, { code: ERROR_CODES.NOT_SUPPORTED, message: (error as Error).message }),
+        ),
+      );
+    }
+  });
+}
+
+function withAgent(state: Snapshot): Snapshot {
+  const view = state.workspaces[0]!.sessions[0]!;
+  view.agents.push(RUNNING_AGENT);
+  view.running.push(RUNNING_AGENT);
+  state.runners.push({
+    session: view.id,
+    agent: RUNNING_AGENT.name,
+    harness: 'claude-code',
+    activity: 'idle',
+    permissions: [],
+    compact: true,
+  });
+  return state;
+}

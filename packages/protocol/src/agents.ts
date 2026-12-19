@@ -1,0 +1,462 @@
+import * as z from 'zod/v4';
+import {
+  AgentModeSchema,
+  DeliverableSchema,
+  DeliverInputSchema,
+  ThenSchema,
+  WORKFLOW_VIAS,
+} from './kinds.ts';
+import { HARNESS_IDS } from './run.ts';
+import { EffortSchema } from './server.ts';
+import { AgentViewSchema } from './state.ts';
+
+// The schemas of the agent, questions and findings methods. An agent is named by its name, as in
+// the MCP tools; a method returns data, its tool the text render builds from the same gather.
+
+export const AGENT_STATUSES = [
+  'running',
+  'discussing',
+  'answer',
+  'review',
+  'apply',
+  'test',
+  'blocked',
+  'closed',
+] as const;
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
+
+export const USER_ACTION_STATUSES = [
+  'discussing',
+  'answer',
+  'review',
+  'apply',
+  'test',
+  'blocked',
+] as const;
+export type UserActionStatus = (typeof USER_ACTION_STATUSES)[number];
+
+export const OPEN_AGENT_STATUSES = ['running', ...USER_ACTION_STATUSES] as const;
+
+export const FINDING_SEVERITIES = ['blocking', 'to_fix', 'suggestion'] as const;
+export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
+
+export const FINDING_DECISIONS = [
+  'fix',
+  'sent',
+  'fixed',
+  'ignored',
+  'spawned',
+  // Kept by the reviewer itself, fixed once it is promoted.
+  'promoted',
+  'deferred',
+] as const;
+export type FindingDecision = (typeof FINDING_DECISIONS)[number];
+
+// The decision or answer that opens a discussion instead of settling the item.
+export const DISCUSS = 'discuss';
+
+const count = z.number().int().nonnegative();
+const itemNumber = z.number().int().min(1);
+const agentId = z.number().int().positive();
+const session = z.string().min(1);
+const agent = z.string().min(1);
+
+function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
+  return [
+    z.object({ type: z.literal('ref'), id: z.number().int().positive() }),
+    z.object({
+      type: z.literal('deliverable'),
+      agent,
+      section: z.enum(['plan', 'report']),
+    }),
+    z.object({ type: z.literal('for_main'), agent }),
+    z.object({
+      type: z.literal('findings'),
+      review: agent,
+      n: z.array(itemNumber).min(1),
+    }),
+  ] as const;
+}
+
+export const AttachmentSchema = z.discriminatedUnion('type', attachmentShapes(agentId));
+export type Attachment = z.infer<typeof AttachmentSchema>;
+
+// What a caller passes before resolution: an agent by name, or a document by path that becomes a
+// ref once stored.
+export const AttachmentInputSchema = z.discriminatedUnion('type', [
+  ...attachmentShapes(z.union([agentId, z.string().min(1)])),
+  z.object({ type: z.literal('doc'), path: z.string().min(1) }),
+]);
+export type AttachmentInput = z.infer<typeof AttachmentInputSchema>;
+
+export const ProducedSchema = z.array(DeliverableSchema).min(1);
+export type Produced = z.infer<typeof ProducedSchema>;
+
+export const RecommendedThenSchema = z.object({ then: ThenSchema, reason: z.string().min(1) });
+export type RecommendedThen = z.infer<typeof RecommendedThenSchema>;
+
+export const QuestionSchema = z.object({
+  n: itemNumber,
+  total: count,
+  text: z.string(),
+  context: z.string().nullable(),
+  recommendation: z.string(),
+  alternatives: z.array(z.string()),
+  answer: z.string().nullable(),
+  answeredAt: z.string().nullable(),
+});
+export type QuestionData = z.infer<typeof QuestionSchema>;
+
+export const FindingSchema = z.object({
+  n: itemNumber,
+  total: count,
+  severity: z.enum(FINDING_SEVERITIES),
+  location: z.string().nullable(),
+  text: z.string(),
+  fix: z.string().nullable(),
+  decision: z.enum(FINDING_DECISIONS).nullable(),
+  reason: z.string().nullable(),
+  // The reviewer's proposed route.
+  route: z.string().nullable(),
+  spawnName: z.string().nullable(),
+  spawnKind: z.string().nullable(),
+  spawnedAgent: agentId.nullable(),
+  deliveredAt: z.string().nullable(),
+  // Deferred since the last round ended: not asked again before the next one.
+  deferredThisRound: z.boolean(),
+});
+export type FindingData = z.infer<typeof FindingSchema>;
+
+// An agent's place in its workflow run.
+export const RunStepSchema = z.object({
+  run: z.object({
+    id: z.number().int().positive(),
+    name: z.string(),
+    status: z.string(),
+    steps: z.array(z.object({ kind: z.string(), via: z.enum(WORKFLOW_VIAS).optional() })),
+  }),
+  index: count,
+  // The agent holds the run's step and the run waits on its gesture.
+  current: z.boolean(),
+  transition: z.string().optional(),
+  taken: z.string().optional(),
+  loop: z
+    .object({ back: z.string(), rounds: count, used: count, exhausted: z.string().optional() })
+    .optional(),
+  // The agent a loop sent work back to: once it finishes, this reviewer is resumed.
+  backTo: z.string().optional(),
+});
+export type RunStepData = z.infer<typeof RunStepSchema>;
+
+const lines = z.array(z.string());
+
+// The facts of a report preview: excerpts of the sections each contract requires, and state.
+export const ReportSummarySchema = z.object({
+  agent: AgentViewSchema,
+  reportPath: z.string(),
+  step: RunStepSchema.optional(),
+  report: z.object({ forMain: lines, gaps: lines }).optional(),
+  // Steps empty: the agent answered a question in Understanding, kept whole.
+  plan: z
+    .object({
+      understanding: lines,
+      steps: lines,
+      first: z.string().optional(),
+      // For a client only: the plan as answered, whole, in markdown.
+      document: z.string().optional(),
+    })
+    .optional(),
+  questions: z.object({ open: count, total: count }).optional(),
+  findings: z
+    .object({
+      verdict: lines,
+      pending: z.object({ blocking: count, to_fix: count, suggestion: count }),
+      toRoute: count,
+      deferred: count,
+      notVerified: lines,
+    })
+    .optional(),
+  worktree: z
+    .object({ done: lines, deviations: lines, risks: lines, commitMessage: lines })
+    .optional(),
+  recommendedThen: RecommendedThenSchema.optional(),
+  // The then steps its next action offers, the one it leads with first.
+  then: z.array(z.string()).optional(),
+  // The report's opening, when it holds none of the contract sections.
+  excerpt: lines.optional(),
+  // Why its environment stopped it, and what it tried.
+  blocked: lines.optional(),
+  next: z.string().optional(),
+});
+export type ReportSummaryData = z.infer<typeof ReportSummarySchema>;
+
+// Fields an agent launch and a promotion share.
+const launchFields = {
+  mode: AgentModeSchema.optional(),
+  target: z.string().optional(),
+  baseCommit: z.string().optional(),
+  // false: no worktree, for a kind that would get one.
+  worktree: z.literal(false).optional(),
+  mission: z.string().optional(),
+  deliver: DeliverInputSchema.optional(),
+  // The workspace repo the server makes a worktree from, by name; needed when it has several.
+  repo: z.string().min(1).optional(),
+};
+
+export const AgentCreateParamsSchema = z.object({
+  session,
+  name: z.string().min(1),
+  task: z.string().min(1),
+  // A kind or a workflow.
+  kind: z.string().min(1).optional(),
+  from: z.string().min(1).optional(),
+  harness: z.enum(HARNESS_IDS).optional(),
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+  // The workflow run whose next step this agent takes; its kind and mode come from the step.
+  workflowRun: z.number().int().positive().optional(),
+  ...launchFields,
+});
+export const AgentCreateResultSchema = z.object({
+  agent: AgentViewSchema,
+  mode: AgentModeSchema,
+  harness: z.enum(HARNESS_IDS),
+  model: z.string().nullable(),
+  effort: EffortSchema.nullable(),
+  reportPath: z.string().nullable(),
+  step: RunStepSchema.optional(),
+});
+
+export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });
+export const AgentListResultSchema = z.object({ agents: z.array(AgentViewSchema) });
+
+export const AgentContextParamsSchema = z.object({ session, agent });
+export const AgentContextResultSchema = z.object({
+  name: agent,
+  kind: z.string(),
+  context: AgentModeSchema.nullable(),
+  task: z.string().nullable(),
+  mission: z.string().nullable(),
+  attachments: z.array(
+    z.object({
+      type: z.string(),
+      title: z.string(),
+      bytes: z.number().int().nonnegative().nullable(),
+      missing: z.boolean(),
+    }),
+  ),
+});
+
+// Without an agent, the first one waiting on the human.
+export const AgentReportParamsSchema = z.object({ session, agent: agent.optional() });
+export const AgentReportResultSchema = z.object({ summary: ReportSummarySchema.nullable() });
+
+export const AgentPromoteParamsSchema = z.object({
+  session,
+  agent,
+  kind: z.string().min(1),
+  ...launchFields,
+});
+export const AgentPromoteResultSchema = z.object({ agent: AgentViewSchema, mode: AgentModeSchema });
+
+export const AgentInjectParamsSchema = z.object({
+  session,
+  agent,
+  section: z.string().optional(),
+  full: z.boolean().optional(),
+});
+export const AgentInjectResultSchema = z.object({
+  // The full report, the plan outline or the section's heading.
+  part: z.string(),
+  lineCount: count,
+  text: z.string(),
+});
+
+export const AgentModifyParamsSchema = z.object({ session, agent, text: z.string().min(1) });
+export const AgentModifyResultSchema = z.object({ agent: AgentViewSchema });
+
+export const AgentCloseParamsSchema = z.object({ session, agent, reason: z.string().optional() });
+export const AgentCloseResultSchema = z.object({
+  agent: AgentViewSchema,
+  sandboxRemoved: z.boolean(),
+});
+
+const discussing = z.array(itemNumber);
+
+// Without all, the open ones only.
+export const QuestionsListParamsSchema = z.object({ session, agent, all: z.boolean().optional() });
+export const QuestionsListResultSchema = z.object({
+  questions: z.array(QuestionSchema),
+  discussing,
+});
+
+export const AnswerInputSchema = z.object({ n: itemNumber, answer: z.string().min(1) });
+export const QuestionsAnswerParamsSchema = z.object({
+  session,
+  agent,
+  answers: z.array(AnswerInputSchema).min(1),
+});
+export const AnswerResultSchema = z.object({
+  agent: AgentViewSchema,
+  answered: count,
+  later: count,
+  open: count,
+  total: count,
+  // Opened by this call.
+  discussing,
+  // Set once every question is answered: the agent moved there.
+  status: z.enum(['apply', 'review']).nullable(),
+});
+export type AnswerResultData = z.infer<typeof AnswerResultSchema>;
+
+export const FindingsListParamsSchema = z.object({ session, agent, all: z.boolean().optional() });
+export const FindingsListResultSchema = z.object({
+  findings: z.array(FindingSchema),
+  discussing,
+  // The routes a finding can take now, in its then's order.
+  routes: z.array(z.string()),
+  // A workflow keeps its own route; the reviewer's other one only shows.
+  inRun: z.boolean(),
+});
+export type FindingsListData = z.infer<typeof FindingsListResultSchema>;
+
+export const DecisionInputSchema = z.object({
+  n: itemNumber,
+  decision: z.enum([...FINDING_DECISIONS, DISCUSS]),
+  reason: z.string().optional(),
+  // Spawned only: the planned agent and its kind.
+  agent: z.string().min(1).optional(),
+  kind: z.string().min(1).optional(),
+});
+export const FindingsDecideParamsSchema = z.object({
+  session,
+  agent,
+  decisions: z.array(DecisionInputSchema).min(1),
+  // Only to correct a mistake: re-decide findings already decided.
+  override: z.boolean().optional(),
+});
+export const DECIDE_OUTCOMES = [
+  'pending',
+  'looping',
+  'promoting',
+  'deferred',
+  'corrected',
+  'closed',
+] as const;
+export const DecideResultSchema = z.object({
+  agent: AgentViewSchema,
+  decided: count,
+  // Opened by this call.
+  discussing,
+  findings: z.array(FindingSchema),
+  toDecide: count,
+  toRoute: count,
+  deferred: count,
+  // Delivered to the target by this call.
+  sent: z.array(itemNumber),
+  outcome: z.enum(DECIDE_OUTCOMES),
+  round: z.object({ used: count, rounds: count }).optional(),
+  // The closing note, when the reviewer closed.
+  note: z.string().optional(),
+  step: RunStepSchema.optional(),
+});
+export type DecideResultData = z.infer<typeof DecideResultSchema>;
+
+// The runner's activity line, which Carnet does not hold: the status comes from `changes`.
+export const AgentStatusEventSchema = z.object({
+  session,
+  agent,
+  activity: z.string().nullable(),
+  since: z.string(),
+});
+
+// Once per end of an agent, for notifications and the main's context.
+export const AgentDoneEventSchema = z.object({
+  session,
+  agent,
+  status: z.enum(AGENT_STATUSES),
+  produced: z.array(DeliverableSchema),
+  recommendedThen: RecommendedThenSchema.optional(),
+  blocked: z.object({ cause: z.string() }).optional(),
+});
+
+// Lines that reached the main, so a client folds them into its chat.
+export const MainContextEventSchema = z.object({
+  session,
+  lines: z.array(z.string()),
+  via: z.enum(['prompt', 'tool-result', 'compaction']),
+  at: z.string(),
+});
+
+// The launch card's defaults, resolved as agent.create would, without starting anything.
+export const LaunchSuggestParamsSchema = z.object({
+  session,
+  // A kind or a workflow; a workflow suggests its first step.
+  kind: z.string().min(1).optional(),
+  workflowRun: z.number().int().positive().optional(),
+  mode: AgentModeSchema.optional(),
+  harness: z.enum(HARNESS_IDS).optional(),
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  repo: z.string().min(1).optional(),
+  // What the cold mission is pre-filled from.
+  task: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+});
+export const LaunchSuggestResultSchema = z.object({
+  kind: z.string(),
+  workflow: z.string().nullable(),
+  // The run's step this launch takes.
+  stepIndex: count.nullable(),
+  mode: AgentModeSchema,
+  // Null when a fork can be taken; else why not (no main conversation, a harness without fork).
+  forkUnavailable: z.string().nullable(),
+  harness: z.enum(HARNESS_IDS),
+  model: z.string().nullable(),
+  effort: EffortSchema.nullable(),
+  // Where harness and model come from: the main's for a fork, else the config key and its level.
+  runSource: z.string(),
+  // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
+  repos: z.array(z.string()),
+  mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),
+  // The main's context is above context.coldAbove: the card suggests cold.
+  suggestCold: z.boolean(),
+  // Cold only: the task, the kind or step, and the attachments joined, for the human to edit.
+  mission: z.string().nullable(),
+  // Cold only: the message a client sends the main to have it write the mission and launch.
+  askMain: z.string().nullable(),
+  // Why agent.create would refuse these choices as they stand, and unsupported settings.
+  problems: z.array(z.string()),
+});
+
+export const ReferenceSchema = z.object({
+  id: z.number().int().positive(),
+  session,
+  // agent: in one agent's brief only.
+  scope: z.enum(['session', 'agent']),
+  path: z.string(),
+  title: z.string().nullable(),
+  bytes: count.nullable(),
+  missing: z.boolean(),
+  addedAt: z.string(),
+  removedAt: z.string().nullable(),
+});
+export type ReferenceData = z.infer<typeof ReferenceSchema>;
+
+// A markdown file, by absolute path. With an agent, it goes into that open agent's brief only.
+export const RefAddParamsSchema = z.object({
+  session,
+  path: z.string().min(1),
+  agent: agent.optional(),
+});
+// With an agent, also its own documents; with all, the removed ones too.
+export const RefListParamsSchema = z.object({
+  session,
+  agent: agent.optional(),
+  all: z.boolean().optional(),
+});
+export const RefListResultSchema = z.object({ references: z.array(ReferenceSchema) });
+// By id, or by path.
+export const RefRemoveParamsSchema = z.object({ session, ref: z.string().min(1) });
+export const ReferenceResultSchema = z.object({ reference: ReferenceSchema });

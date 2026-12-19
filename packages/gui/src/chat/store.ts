@@ -1,0 +1,271 @@
+import { reactive } from 'vue';
+import type { ChatTarget, Client, MethodResult } from '@rucher/protocol';
+import type { Target } from '../pupitre/store.ts';
+import {
+  addContext,
+  addNotice,
+  addUserMessage,
+  appendHistory,
+  appendHistoryEvents,
+  applyEvent,
+  type ChatEvent,
+  endTurn,
+  loadHistory,
+  newThread,
+  removeItem,
+  type StreamMode,
+  type Thread,
+} from './thread.ts';
+
+const HISTORY_LIMIT = 200;
+export const FOLLOW_MS = 5000;
+
+export interface Recipients {
+  // The agents a runner works for now: `@all` reaches them with the main.
+  working: readonly string[];
+}
+
+export interface Chat {
+  // By threadKey: the main's under its session id.
+  threads: Record<string, Thread>;
+  attach: (client: Client) => void;
+  thread(target: Target): Thread;
+  open(target: Target): Promise<void>;
+  // A read-only transcript has no live stream: it is read again while shown. null stops.
+  follow(target: Target | null): void;
+  // From the open thread, to wherever the target sends it.
+  send(from: Target, target: ChatTarget, text: string, recipients: Recipients): Promise<void>;
+  interrupt(target: Target): Promise<void>;
+  compact(target: Target, focus?: string): Promise<void>;
+  setMode(target: Target, mode: StreamMode): void;
+}
+
+export function threadKey(target: Target): string {
+  return target.agent === null ? target.session : `${target.session}/${target.agent}`;
+}
+
+function chatTarget(target: Target): ChatTarget {
+  return target.agent === null ? { to: 'main' } : { to: 'agent', name: target.agent };
+}
+
+// The thread of each runner, the main's and every agent's, fed by the chat events as they come.
+export function createChat(): Chat {
+  const threads = reactive<Record<string, Thread>>({});
+  let client: Client | undefined;
+  let counter = 0;
+  let shown: Target | null = null;
+  let followed: Target | null = null;
+  let followTimer: ReturnType<typeof setInterval> | undefined;
+  // By threadKey: the history pull in flight, and whether another was asked meanwhile.
+  const pulls = new Map<string, { again: boolean }>();
+
+  function thread(target: Target): Thread {
+    threads[threadKey(target)] ??= newThread(target.agent === null ? 'messages' : 'full');
+    return threads[threadKey(target)]!;
+  }
+
+  function feed(session: string, agent: string | undefined, event: ChatEvent): void {
+    applyEvent(thread({ session, agent: agent ?? null }), event);
+  }
+
+  function failed(target: Target, error: unknown): void {
+    addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
+  }
+
+  function reached(from: Target, target: ChatTarget, recipients: Recipients): Target[] {
+    const main = { session: from.session, agent: null };
+    switch (target.to) {
+      case 'main':
+        return [main];
+      case 'agent':
+        return [{ session: from.session, agent: target.name }];
+      case 'all':
+        return [main, ...recipients.working.map((agent) => ({ session: from.session, agent }))];
+      case 'thread':
+        return [];
+    }
+  }
+
+  async function load(
+    used: Client,
+    target: Target,
+  ): Promise<MethodResult<'chat.history'>['messages']> {
+    const { messages } = await used.request('chat.history', {
+      session: target.session,
+      ...(target.agent === null ? {} : { agent: target.agent }),
+      limit: HISTORY_LIMIT,
+    });
+    return messages;
+  }
+
+  // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
+  // them. A followed transcript takes every new entry, a live thread only the events.
+  function pull(target: Target): void {
+    const key = threadKey(target);
+    const running = pulls.get(key);
+    if (running) {
+      running.again = true;
+      return;
+    }
+    const entry = { again: false };
+    pulls.set(key, entry);
+    queueMicrotask(() => {
+      void (async () => {
+        try {
+          do {
+            entry.again = false;
+            const current = thread(target);
+            const used = client;
+            if (!used || current.history !== 'loaded') break;
+            const follows = followed !== null && threadKey(followed) === key;
+            let messages: MethodResult<'chat.history'>['messages'];
+            try {
+              messages = await load(used, target);
+            } catch (error) {
+              if (!follows && client === used && !used.isClosed) failed(target, error);
+              break;
+            }
+            if (follows) appendHistory(current, messages);
+            else appendHistoryEvents(current, messages);
+          } while (entry.again);
+        } finally {
+          pulls.delete(key);
+        }
+      })();
+    });
+  }
+
+  // What streamed while disconnected is lost: threads read their history again, the shown one now.
+  function resetThreads(): void {
+    for (const each of Object.values(threads)) {
+      endTurn(each);
+      if (each.history === 'loaded') {
+        each.items = [];
+        each.history = 'none';
+      }
+    }
+  }
+
+  async function chatOpen(target: Target): Promise<void> {
+    shown = target;
+    const current = thread(target);
+    const used = client;
+    if (!used || current.history !== 'none') return;
+    current.history = 'loading';
+    try {
+      loadHistory(current, await load(used, target));
+    } catch (error) {
+      current.history = 'none';
+      if (client !== used) {
+        if (shown && threadKey(shown) === threadKey(target)) await chatOpen(target);
+      } else failed(target, error);
+    }
+  }
+
+  return {
+    threads,
+    attach: (connected) => {
+      const reconnected = client !== undefined;
+      client = connected;
+      if (reconnected) resetThreads();
+      client.on('changes', ({ changes }) => {
+        const target = followed;
+        if (target && changes.some((change) => change.session === target.session)) pull(target);
+      });
+      client.on('chat.delta', (event) =>
+        feed(event.session, event.agent, { type: 'delta', ...event }),
+      );
+      client.on('chat.message', (event) =>
+        feed(event.session, event.agent, { type: 'message', ...event }),
+      );
+      client.on('chat.reasoning', (event) =>
+        feed(event.session, event.agent, { type: 'reasoning', ...event }),
+      );
+      client.on('chat.tool', (event) =>
+        feed(event.session, event.agent, { type: 'tool', ...event }),
+      );
+      client.on('turn.changed', (event) => {
+        if (event.turn !== 'working') {
+          const target = { session: event.session, agent: event.agent ?? null };
+          endTurn(thread(target));
+          // An agent's end is pulled once, from agent.status.
+          if (!event.agent) pull(target);
+        }
+      });
+      client.on('agent.status', (event) => {
+        if (event.activity !== 'working' && event.activity !== 'waiting') {
+          const target = { session: event.session, agent: event.agent };
+          endTurn(thread(target));
+          pull(target);
+          pull({ session: event.session, agent: null });
+        }
+      });
+      client.on('main.context', (event) => {
+        addContext(
+          thread({ session: event.session, agent: null }),
+          `context-${++counter}`,
+          event.lines,
+          event.via,
+        );
+      });
+      if (reconnected && shown) void chatOpen(shown);
+    },
+    thread,
+    open: chatOpen,
+    follow(target) {
+      clearInterval(followTimer);
+      followTimer = undefined;
+      followed = target;
+      if (!target) return;
+      followTimer = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) pull(target);
+      }, FOLLOW_MS);
+    },
+    async send(from, target, text, recipients) {
+      if (!client) return;
+      const reach = reached(from, target, recipients);
+      const optimistic: { target: Target; id: string }[] = [];
+      for (const each of reach) {
+        const id = `sent-${++counter}`;
+        addUserMessage(thread(each), id, text);
+        optimistic.push({ target: each, id });
+      }
+      if (!reach.some((each) => threadKey(each) === threadKey(from))) {
+        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`;
+        const id = `sent-${++counter}`;
+        addUserMessage(thread(from), id, shown);
+        optimistic.push({ target: from, id });
+      }
+      try {
+        await client.request('chat.send', { session: from.session, target, text });
+      } catch (error) {
+        for (const item of optimistic) removeItem(thread(item.target), item.id);
+        failed(from, error);
+      }
+    },
+    async interrupt(target) {
+      try {
+        await client?.request('chat.interrupt', {
+          session: target.session,
+          target: chatTarget(target),
+        });
+      } catch (error) {
+        failed(target, error);
+      }
+    },
+    async compact(target, focus) {
+      try {
+        await client?.request('chat.compact', {
+          session: target.session,
+          target: chatTarget(target),
+          ...(focus ? { focus } : {}),
+        });
+      } catch (error) {
+        failed(target, error);
+      }
+    },
+    setMode(target, mode) {
+      thread(target).mode = mode;
+    },
+  };
+}

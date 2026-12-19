@@ -12,6 +12,7 @@ import {
   MAIN_WORKING_EMOJI,
 } from './symbols.ts';
 import type { AgentView, SessionView, StatusView } from '@rucher/carnet';
+import { runTag } from './run-tag.ts';
 
 // The interface shows only when it is not the default one.
 export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interface'>): string {
@@ -22,7 +23,7 @@ export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interfa
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
 export const BLOCKED_HEADER = 'Waiting on agents';
-export const MAIN_WAITING_SUFFIX = '(waiting on you)';
+export const MAIN_WAITING_SUFFIX = '(waiting on supervisor)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
 export function renderTableLine(item: TableItem): string {
@@ -31,7 +32,11 @@ export function renderTableLine(item: TableItem): string {
 
 const TURN_MARKS = {
   working: { emoji: MAIN_WORKING_EMOJI, suffix: MAIN_WORKING_SUFFIX, alone: 'main working' },
-  waiting: { emoji: MAIN_WAITING_EMOJI, suffix: MAIN_WAITING_SUFFIX, alone: 'waiting on you' },
+  waiting: {
+    emoji: MAIN_WAITING_EMOJI,
+    suffix: MAIN_WAITING_SUFFIX,
+    alone: 'waiting on supervisor',
+  },
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
@@ -89,40 +94,57 @@ export function agentAction(agent: AgentView): string | null {
   return detail ? `${agent.action} · ${detail}` : agent.action;
 }
 
+function labelOf(agent: AgentView, tag: string | null): string {
+  return tag ? `${agent.name} ${tag}` : agent.name;
+}
+
 export function renderAgentLine(
   agent: AgentView,
   nameWidth = 0,
   text: string | null = agentAction(agent),
+  tag: string | null = null,
 ): string {
-  const head = `${statusEmoji(agent.status)} ${kindTag(agent.abbr)} ${agent.name}`;
-  const action = text ? ` ${' '.repeat(Math.max(nameWidth - agent.name.length, 0))} ${text}` : '';
+  const label = labelOf(agent, tag);
+  const head = `${statusEmoji(agent.status)} ${kindTag(agent.abbr)} ${label}`;
+  const action = text ? ` ${' '.repeat(Math.max(nameWidth - label.length, 0))} ${text}` : '';
   return agent.note ? `${head}${action} — ${agent.note}` : `${head}${action}`;
 }
 
-// Aligns the actions of one section, so the eye reads them as a column.
-function nameWidth(agents: readonly AgentView[]): number {
-  return Math.max(0, ...agents.map((agent) => agent.name.length));
+export interface SectionOptions {
+  // Each agent's and the main's harness, model and effort: for the human's pane only.
+  runTags?: boolean | undefined;
 }
 
-export function renderSections(view: SessionView): string {
+export function renderSections(view: SessionView, options: SectionOptions = {}): string {
+  const tagOf = (run: Parameters<typeof runTag>[0]) => (options.runTags ? runTag(run) : null);
+  // Aligns the actions of one section, so the eye reads them as a column.
+  const widthOf = (agents: readonly AgentView[]) =>
+    Math.max(0, ...agents.map((agent) => labelOf(agent, tagOf(agent)).length));
+  const line = (agent: AgentView, width: number) =>
+    renderAgentLine(agent, width, agentAction(agent), tagOf(agent));
   const out: string[] = [];
+  const mainTag = tagOf(view);
   // Always shown, so the sections below never jump when a turn starts or ends.
-  out.push(MAIN_HEADER, `  ${renderMainLine(view.main, view.turn)}`, '');
-  out.push('Waiting on you');
+  out.push(
+    mainTag ? `${MAIN_HEADER} ${mainTag}` : MAIN_HEADER,
+    `  ${renderMainLine(view.main, view.turn)}`,
+    '',
+  );
+  out.push('Waiting on supervisor');
   if (view.waiting.length === 0) out.push('  nothing');
-  const waitingWidth = nameWidth(view.waiting);
-  view.waiting.forEach((line, index) => {
-    out.push(`  ${index + 1}.${line.pinned ? '📌' : ''} ${renderAgentLine(line, waitingWidth)}`);
+  const waitingWidth = widthOf(view.waiting);
+  view.waiting.forEach((agent, index) => {
+    out.push(`  ${index + 1}.${agent.pinned ? '📌' : ''} ${line(agent, waitingWidth)}`);
   });
   if (view.blocked.length > 0) {
     out.push('', BLOCKED_HEADER);
-    const blockedWidth = nameWidth(view.blocked);
-    for (const line of view.blocked) out.push(`  ${renderAgentLine(line, blockedWidth)}`);
+    const blockedWidth = widthOf(view.blocked);
+    for (const agent of view.blocked) out.push(`  ${line(agent, blockedWidth)}`);
   }
   out.push('', 'Running');
   if (view.running.length === 0) out.push('  nothing');
-  const runningWidth = nameWidth(view.running);
-  for (const line of view.running) out.push(`  ${renderAgentLine(line, runningWidth)}`);
+  const runningWidth = widthOf(view.running);
+  for (const agent of view.running) out.push(`  ${line(agent, runningWidth)}`);
   return out.join('\n');
 }
 
@@ -141,7 +163,8 @@ export function renderStatus(view: StatusView): string {
 
 export function renderReportHeader(agent: AgentView): string {
   const emoji = agent.status === 'closed' ? '' : `${statusEmoji(agent.status)} `;
-  return `${agent.name} ${kindTag(agent.abbr)} ${emoji}→ ${agent.gesture}`;
+  const tag = runTag(agent);
+  return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 
 export function renderAgentListLine(agent: AgentView): string {

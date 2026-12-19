@@ -22,7 +22,7 @@ Every agent has a kind: it sets what the agent may do, what it hands in and its 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
 - **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
-- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on you". When the agent meant is unclear, ask back.
+- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on supervisor". When the agent meant is unclear, ask back.
 
 - **Fork or cold:** a fork sees the conversation; a cold agent (the plugin's `rucher:<kind>` agents) does not, and reads a `mission` and `attachments` with `agent_brief`. Cold suits work that stands on what is written, a fork work that came out of the discussion.
 
@@ -39,9 +39,9 @@ Update statuses before and after each piece of work, not at the end of the turn,
 
 ### Promoting an agent
 
-An agent can continue under another kind (research into plan or implement, a validated plan into implement), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
+An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
 
-1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`.
+1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
 2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true` and a `mission` to continue cold. Its result says how to continue.
 3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
 4. Cold: launch `rucher:<root>` with ``You are agent `<name>`.`` and the report path; the brief gives the rest.

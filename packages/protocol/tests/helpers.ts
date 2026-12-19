@@ -59,4 +59,6 @@ export const STATUS = {
   logPath: '/home/me/.local/state/rucher/server.log',
   mcp: null,
   harness: null,
+  compact: false,
+  harnesses: [],
 };

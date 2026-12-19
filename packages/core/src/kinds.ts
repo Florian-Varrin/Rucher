@@ -1,6 +1,6 @@
 import { rucherPaths } from '@rucher/system';
 import { RucherError } from '@rucher/protocol';
-import type { AnswerInput, Agent, Discussion, Finding, Session } from '@rucher/carnet';
+import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
 import { deliverablesOf, shortId } from '@rucher/carnet';
 import { agentTag } from '@rucher/render';
 import { lenientSetting } from '@rucher/config';
@@ -9,22 +9,46 @@ import {
   createText,
   decideResultText,
   findingsText as findingsTextOf,
+  type FindingsTextInput,
   injectText,
   openQuestionsText as openQuestionsTextOf,
   type ReportSummary,
   renderReportSummary,
 } from '@rucher/render';
-import type { DecideResult, TriageInput } from './actions/findings.ts';
+import type { DecideResult } from './actions/findings.ts';
 import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
-import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
+import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
 import { runStepOf } from './workflow-steps.ts';
+import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
 
-function mainContext(
+// A fork must start even when a config file is broken, so the hint reads it leniently.
+export function numberSetting(carnet: Carnet, key: string): number | undefined {
+  const value = lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, key);
+  return typeof value === 'number' ? value : undefined;
+}
+
+export function coldAboveSetting(carnet: Carnet): number | undefined {
+  return numberSetting(carnet, 'context.coldAbove');
+}
+
+export function contextSettings(carnet: Carnet): {
+  coldAbove?: number | undefined;
+  compactAbove?: number | undefined;
+  compactAt?: number | undefined;
+} {
+  return {
+    coldAbove: coldAboveSetting(carnet),
+    compactAbove: numberSetting(carnet, 'context.compactAbove'),
+    compactAt: numberSetting(carnet, 'context.compactAt'),
+  };
+}
+
+export function mainContext(
   carnet: Carnet,
   sessionId: string,
 ): { tokens: number; coldAbove?: number | undefined } | undefined {
@@ -36,20 +60,17 @@ function mainContext(
     .find((path) => path.endsWith('.jsonl'));
   const tokens = transcript ? launch?.lastContext?.(transcript) : undefined;
   if (!tokens) return undefined;
-  // A fork must start even when a config file is broken, so the hint reads it leniently.
-  const coldAbove = lenientSetting(
-    rucherPaths(carnet.env).config,
-    carnet.workspace,
-    'context.coldAbove',
-  );
-  return { tokens, coldAbove: typeof coldAbove === 'number' ? coldAbove : undefined };
+  return { tokens, coldAbove: coldAboveSetting(carnet) };
 }
 
 export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
+  const server = runsAgents(carnet, session);
   return createText({
     ...result,
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
+    server,
+    worksIn: server ? (result.agent.worktree ?? undefined) : undefined,
   });
 }
 
@@ -82,7 +103,7 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
   );
 }
 
-// The named agent (or the only one starting with it), else the first of Waiting on you, so the
+// The named agent (or the only one starting with it), else the first of Waiting on supervisor, so the
 // model never sorts the queue itself.
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {
@@ -109,13 +130,31 @@ function discussedNumbers(carnet: Carnet, agent: Agent, item: Discussion['item']
     .map((discussion) => discussion.n);
 }
 
-export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+export interface QuestionsView {
+  agent: Agent;
+  questions: Question[];
+  // Numbers of the questions under discussion.
+  discussing: number[];
+}
+
+// Without all, the open questions only.
+export function questionsView(
+  carnet: Carnet,
+  session: string,
+  name: string,
+  all = false,
+): QuestionsView {
   const agent = requireAgent(carnet, session, name);
-  return openQuestionsTextOf(
-    name,
-    carnet.questions.list(session, name, true),
-    discussedNumbers(carnet, agent, 'question'),
-  );
+  return {
+    agent,
+    questions: carnet.questions.list(session, name, !all),
+    discussing: discussedNumbers(carnet, agent, 'question'),
+  };
+}
+
+export function openQuestionsText(carnet: Carnet, session: string, name: string): string {
+  const view = questionsView(carnet, session, name);
+  return openQuestionsTextOf(name, view.questions, view.discussing);
 }
 
 export function answerQuestionsText(
@@ -166,6 +205,8 @@ export function summarizeReport(carnet: Carnet, session: string, name: string): 
     recommendedThen: agent.recommendedThen ?? undefined,
     next: nextSteps(carnet, session, agent),
   };
+  const then = nextThen(carnet, session, agent);
+  if (then.length > 0) summary.then = then;
   // Its deliverable was never made: what stopped it is all there is to read.
   if (agent.status === 'blocked') {
     summary.blocked = firstLines(section('blocked'), 6);
@@ -249,41 +290,32 @@ export function reportDocument(carnet: Carnet, session: string, name: string): R
   return { text: plan ?? report.trimEnd(), path: agent.reportPath };
 }
 
+export function findingsView(carnet: Carnet, session: string, name: string): FindingsTextInput {
+  const agent = requireAgent(carnet, session, name);
+  return {
+    agent,
+    all: carnet.findings.list(session, name),
+    open: carnet.findings.list(session, name, 'open'),
+    discussed: discussedNumbers(carnet, agent, 'finding'),
+    routes: applicableRoutes(carnet, session, agent),
+    inRun: runStepOf(carnet, agent)?.current === true,
+  };
+}
+
 export function findingsText(
   carnet: Carnet,
   session: string,
   name: string,
   openOnly: boolean,
 ): string {
-  const agent = requireAgent(carnet, session, name);
-  return findingsTextOf(
-    {
-      agent,
-      all: carnet.findings.list(session, name),
-      open: carnet.findings.list(session, name, 'open'),
-      discussed: discussedNumbers(carnet, agent, 'finding'),
-      routes: applicableRoutes(carnet, session, agent),
-      inRun: runStepOf(carnet, agent)?.current === true,
-    },
-    openOnly,
-  );
+  return findingsTextOf(findingsView(carnet, session, name), openOnly);
 }
 
-function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
+export function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
   // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
   const after = result.step ? runAfterClose(carnet, result.agent, result.step) : undefined;
-  return decideResultText(result, after);
-}
-
-export function decideText(
-  carnet: Carnet,
-  session: string,
-  name: string,
-  decisions: readonly TriageInput[],
-  override = false,
-): string {
-  return decideResultTextOf(
-    carnet,
-    carnet.findings.decideAndClose(session, name, decisions, override),
-  );
+  const server =
+    result.effects.some((effect) => effect.type === 'wake') ||
+    (result.outcome === 'promoting' && runsAgents(carnet, result.agent.session));
+  return decideResultText({ ...result, server }, after);
 }

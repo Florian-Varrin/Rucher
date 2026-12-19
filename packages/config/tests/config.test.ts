@@ -68,6 +68,9 @@ test('unknown keys, bad values and literal secrets are refused', () => {
     'decide.decisions.permission.above',
   );
   expect(codeOf(() => parse({ context: { coldAbove: 'lots' } }))).toBe('CONFIG_INVALID');
+  expect(parse({ context: { compactAt: '150k' } }).get('context.compactAt')).toBe(150_000);
+  expect(codeOf(() => parse({ context: { compactAt: '80k' } }))).toBe('CONFIG_INVALID');
+  expect(codeOf(() => parse({ context: { compactAbove: 120 } }))).toBe('CONFIG_INVALID');
   expect(parse({ waves: { launch: 'auto' } }).get('waves.launch')).toBe('auto');
   expect(
     parse({ providers: { ollama: { url: 'http://spark:11434', local: true } } }).get(

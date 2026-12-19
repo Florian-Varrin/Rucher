@@ -10,6 +10,10 @@ Alternatives, off the workflow, behind More options (e) in a second `AskUserQues
 
 , in a worktree when the human allows one (without it, `WORKTREE_REQUIRED` gives the `git worktree add` command), or `worktree: false`
 
+<!-- next:worktree_server -->
+
+, in a worktree the server makes (`repo` names it when the workspace has several repos), or `worktree: false` when the human wants none
+
 <!-- next:ask -->
 
 The agent it waited on is closed. Ask with `AskUserQuestion`, unless the human's words already chose:
@@ -17,6 +21,10 @@ The agent it waited on is closed. Ask with `AskUserQuestion`, unless the human's
 <!-- next:back -->
 
 - **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`, then `SendMessage` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.
+
+<!-- next:back_server -->
+
+- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`: the server has it review again what changed since its findings. Its next triage sends findings back while rounds are left.
 
 <!-- next:waiting -->
 

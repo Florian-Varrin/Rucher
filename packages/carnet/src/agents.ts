@@ -29,6 +29,7 @@ import { logEvent, type LogEventInput } from './events.ts';
 import { endRunsOf } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
+import { type ObservedRun, observedColumns } from './observed-run.ts';
 
 export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
 
@@ -140,7 +141,7 @@ export interface Agent {
   doneAt: string | null;
   startedAt: string;
   updatedAt: string;
-  // When the status last changed, so Waiting on you can put the longest waiting first.
+  // When the status last changed, so Waiting on supervisor can put the longest waiting first.
   statusSince: string;
   harness: string | null;
   model: string | null;
@@ -158,6 +159,9 @@ export interface Agent {
   stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
+  effort: string | null;
+  // A fork waiting for its main's turn; kept across a server restart.
+  deferred: boolean;
 }
 
 export interface StartAgentInput {
@@ -177,6 +181,7 @@ export interface StartAgentInput {
   kinds?: KindCatalog | undefined;
   harness?: string | undefined;
   model?: string | undefined;
+  effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
 }
@@ -237,6 +242,8 @@ export interface AgentRow {
   workflow_run: number | null;
   step_index: number | null;
   blocked_cause: string | null;
+  effort: string | null;
+  deferred: number;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -274,6 +281,8 @@ export function toAgent(row: AgentRow): Agent {
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
+    effort: row.effort ?? null,
+    deferred: row.deferred === 1,
   };
 }
 
@@ -465,9 +474,9 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at, status_since, harness, model, context, mission,
+         sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
          attachments, kind_def, workflow_run, step_index)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -483,6 +492,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       input.harness ?? DEFAULT_HARNESS,
       input.model ?? null,
+      input.effort ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
@@ -584,6 +594,44 @@ function checkSandbox(
 }
 
 // Cleared once the folder is gone, so a later agent may take the same path.
+// The agent's conversation on its harness, to resume it there.
+export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
+  return agentById(ctx, id);
+}
+
+export function setAgentEffort(ctx: Ctx, id: number, effort: string | null): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET effort = ? WHERE id = ?').run(effort, id);
+  return agentById(ctx, id);
+}
+
+/** True when the row changed. */
+export function recordAgentRun(ctx: Ctx, id: number, run: ObservedRun): boolean {
+  const columns = observedColumns(agentById(ctx, id), run);
+  if (!columns) return false;
+  ctx.db
+    .prepare('UPDATE agents SET model = ?, effort = ? WHERE id = ?')
+    .run(columns.model, columns.effort, id);
+  return true;
+}
+
+export function setAgentDeferred(ctx: Ctx, id: number, deferred: boolean): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET deferred = ? WHERE id = ?').run(deferred ? 1 : 0, id);
+  return agentById(ctx, id);
+}
+
+export function checkAgentInSession(ctx: Ctx, session: string, agentId: number): void {
+  const row = ctx.db.prepare('SELECT session FROM agents WHERE id = ?').get(agentId) as
+    | { session: string }
+    | undefined;
+  if (row?.session !== session) {
+    throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${agentId} in session ${session}`);
+  }
+}
+
 export function clearSandbox(ctx: Ctx, id: number): void {
   ctx.db.prepare('UPDATE agents SET sandbox = NULL WHERE id = ?').run(id);
 }
@@ -683,7 +731,8 @@ export function finishAgent(
     ? 'blocked'
     : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
   const at = nowIso(ctx);
-  // A paired fork keeps writing its final message after agent_done; SubagentStop marks the real end.
+  // A paired fork, or an agent a server runs, keeps writing its final message after agent_done; the
+  // end of its turn marks the real end.
   ctx.db
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
@@ -702,7 +751,7 @@ export function finishAgent(
       input.blockedCause ?? null,
       agent.id,
     );
-  if (!agent.harnessAgentId) publishPending(ctx, agent.id);
+  if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
   return agentById(ctx, agent.id);
 }
 

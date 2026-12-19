@@ -1,0 +1,207 @@
+import type { PermissionVerdict, ServerToolCall } from '@rucher/core';
+import type {
+  ContextGauge,
+  ContextGaugeView,
+  EventName,
+  EventPayload,
+  PendingPermission,
+  Runner,
+  RunnerEvent,
+} from '@rucher/protocol';
+
+export type Emit = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
+
+/** A runner's Carnet agent; undefined for the session's main. */
+export interface RunnerAgent {
+  id: number;
+  name: string;
+}
+
+/** Level 1 of the decision journal, and the journal itself. */
+export interface PermissionPolicy {
+  // The rule that allows this ask without a client, if any.
+  rule(call: ServerToolCall): string | undefined;
+  journal(call: ServerToolCall, verdict: PermissionVerdict): void;
+}
+
+interface Held extends PendingPermission {
+  session: string;
+  agent: RunnerAgent | undefined;
+  runner: Runner;
+  askedAt: number;
+}
+
+function from(session: string, agent: string | undefined) {
+  return agent === undefined ? { session } : { session, agent };
+}
+
+function callOf(session: string, agent: RunnerAgent | undefined, tool: string, input: unknown) {
+  return { session, ...(agent ? { agent: agent.id } : {}), tool, input };
+}
+
+/**
+ * The permission questions every runner of the server waits on: a rule answers at once, else any
+ * client answers by id. Each answer is journaled.
+ */
+export class Permissions {
+  private readonly held = new Map<string, Held>();
+
+  constructor(
+    private readonly emit: Emit,
+    private readonly policy: PermissionPolicy,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  of(session: string, agent: string | undefined): PendingPermission[] {
+    return [...this.held.values()]
+      .filter((held) => held.session === session && held.agent?.name === agent)
+      .map(({ id, tool, input, reason }) => ({
+        id,
+        tool,
+        input,
+        ...(reason === undefined ? {} : { reason }),
+      }));
+  }
+
+  request(
+    runner: Runner,
+    session: string,
+    agent: RunnerAgent | undefined,
+    event: Extract<RunnerEvent, { type: 'permission' }>,
+  ): void {
+    const { type: _type, ...permission } = event;
+    const askedAt = performance.now();
+    const call = callOf(session, agent, event.tool, event.input);
+    let rule: string | undefined;
+    try {
+      rule = this.policy.rule(call);
+    } catch (error) {
+      this.log(`permission rules failed, asking clients: ${(error as Error).message}`);
+    }
+    this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
+    if (rule !== undefined && runner.resolvePermission(event.id, true)) {
+      this.journal(call, {
+        decision: 'allow',
+        actor: 'rule',
+        rule,
+        latencyMs: Math.round(performance.now() - askedAt),
+      });
+      this.emit('permission.resolved', {
+        ...from(session, agent?.name),
+        id: event.id,
+        decision: 'allow',
+        by: { kind: 'rule', rule },
+      });
+      return;
+    }
+    this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+  }
+
+  cancel(id: string): void {
+    const held = this.held.get(id);
+    if (!held) return;
+    this.held.delete(id);
+    this.emit('permission.resolved', {
+      ...from(held.session, held.agent?.name),
+      id,
+      decision: 'deny',
+    });
+  }
+
+  resolve(id: string, allow: boolean, reason?: string, answers?: Record<string, string>): boolean {
+    const held = this.held.get(id);
+    if (!held || !held.runner.resolvePermission(id, allow, reason, answers)) return false;
+    this.held.delete(id);
+    this.journal(callOf(held.session, held.agent, held.tool, held.input), {
+      decision: allow ? 'allow' : 'deny',
+      actor: 'human',
+      ...(reason === undefined ? {} : { reason }),
+      ...(answers === undefined ? {} : { answers }),
+      latencyMs: Math.round(performance.now() - held.askedAt),
+    });
+    this.emit('permission.resolved', {
+      ...from(held.session, held.agent?.name),
+      id,
+      decision: allow ? 'allow' : 'deny',
+      by: { kind: 'client' },
+    });
+    return true;
+  }
+
+  // The answer stands even when its journal line fails.
+  private journal(call: ServerToolCall, verdict: PermissionVerdict): void {
+    try {
+      this.policy.journal(call, verdict);
+    } catch (error) {
+      this.log(`permission ${call.tool} not journaled: ${(error as Error).message}`);
+    }
+  }
+
+  // A runner that stopped answers nothing more.
+  forget(runner: Runner): void {
+    for (const [id, held] of this.held) {
+      if (held.runner !== runner) continue;
+      this.held.delete(id);
+      this.emit('permission.resolved', {
+        ...from(held.session, held.agent?.name),
+        id,
+        decision: 'deny',
+      });
+    }
+  }
+}
+
+const DEFAULT_COMPACT_ABOVE = 80;
+
+/** Compaction is suggested past compactAbove % of the harness's threshold. */
+export function gaugeView(gauge: ContextGauge, compactAbove?: number): ContextGaugeView {
+  const share = compactAbove ?? DEFAULT_COMPACT_ABOVE;
+  return {
+    tokens: gauge.tokens,
+    ...(gauge.compactAt === undefined ? {} : { compactAt: gauge.compactAt }),
+    ...(gauge.window === undefined ? {} : { window: gauge.window }),
+    autoCompact: gauge.autoCompact,
+    compactSuggested:
+      gauge.compactAt !== undefined && gauge.tokens > (gauge.compactAt * share) / 100,
+  };
+}
+
+/** Sends a runner's stream to clients; false for the events its owner handles itself. */
+export function forwardStream(
+  emit: Emit,
+  session: string,
+  agent: string | undefined,
+  event: RunnerEvent,
+): boolean {
+  const source = from(session, agent);
+  switch (event.type) {
+    case 'delta':
+      emit('chat.delta', { ...source, messageId: event.messageId, text: event.text });
+      return true;
+    case 'message':
+      emit('chat.message', {
+        ...source,
+        messageId: event.messageId,
+        role: event.role,
+        text: event.text,
+      });
+      return true;
+    case 'reasoning': {
+      const { type: _type, ...reasoning } = event;
+      emit('chat.reasoning', { ...source, ...reasoning });
+      return true;
+    }
+    case 'tool': {
+      const { type: _type, ...tool } = event;
+      emit('chat.tool', { ...source, ...tool });
+      return true;
+    }
+    case 'usage': {
+      const { type: _type, ...usage } = event;
+      emit('usage', { ...source, ...usage });
+      return true;
+    }
+    default:
+      return false;
+  }
+}

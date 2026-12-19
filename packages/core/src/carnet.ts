@@ -35,7 +35,7 @@ import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
-import { addReference, listReferences, removeReference } from '@rucher/carnet';
+import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
@@ -95,6 +95,26 @@ import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import { purgeSessions } from '@rucher/carnet';
 import { changesSince, lastSeq, purgeChanges } from '@rucher/carnet';
 import {
+  deliverMainContext,
+  type EnqueueMainContextInput,
+  enqueueMainContext,
+  listDecisions,
+  type ListDecisionsOptions,
+  listMainContext,
+  type ListMainContextOptions,
+  type MainContextVia,
+  pendingMainContext,
+  recordDecision,
+  type RecordDecisionInput,
+  setAgentDeferred,
+  setAgentEffort,
+  recordAgentRun,
+  type ObservedRun,
+  recordSessionRun,
+  setAgentHarnessRef,
+  setHumanAnswer,
+} from '@rucher/carnet';
+import {
   createSession,
   type CreateSessionInput,
   defaultSession,
@@ -142,6 +162,7 @@ import {
   pairSubagent,
   pendingPlanAgent,
   requestLaunch,
+  agentTurnEnded,
   stopSubagent,
   unpairedAgent,
 } from './subagents.ts';
@@ -165,12 +186,15 @@ import {
   finishWith,
   type FinishResult,
   type FinishWithInput,
+  modify,
+  type ModifyResult,
   step,
   type StepAgentInput,
   type StepResult,
 } from './actions/agents.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
+import { type Brief, buildBrief } from './brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -182,6 +206,12 @@ import {
 import { inject, type InjectInput, type InjectResult } from './actions/report.ts';
 import type { ReportSummary } from '@rucher/render';
 import { summarizeReport } from './kinds.ts';
+import {
+  type LaunchHost,
+  type LaunchSuggestInput,
+  type LaunchSuggestion,
+  suggestLaunch,
+} from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
 
 export interface CarnetOptions {
@@ -232,6 +262,10 @@ export class Carnet {
 
   workflows(kinds: KindRegistry = this.kinds()): WorkflowRegistry {
     return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
+  }
+
+  suggestLaunch(session: string, input: LaunchSuggestInput, host: LaunchHost): LaunchSuggestion {
+    return suggestLaunch(this, session, input, host);
   }
 
   readonly runs = {
@@ -305,6 +339,8 @@ export class Carnet {
       }),
     setHarnessRef: (id: string, harnessRef: string) =>
       this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
+    recordRun: (id: string, run: ObservedRun) =>
+      this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.
     detachServer: (id: string) =>
       this.write(() => {
@@ -404,6 +440,14 @@ export class Carnet {
     // A kind or a workflow step, checked (run settings, worktree, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
+    setHarnessRef: (id: number, harnessRef: string) =>
+      this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
+    setEffort: (id: number, effort: string | null) =>
+      this.write(() => setAgentEffort(this.ctx, id, effort)),
+    recordRun: (id: number, run: ObservedRun) =>
+      this.write(() => recordAgentRun(this.ctx, id, run)),
+    setDeferred: (id: number, deferred: boolean) =>
+      this.write(() => setAgentDeferred(this.ctx, id, deferred)),
     attach: (id: number, attachments: readonly Attachment[]) =>
       this.write(() => addAttachments(this.ctx, id, attachments)),
     start: (session: string, input: StartAgentInput) =>
@@ -440,6 +484,8 @@ export class Carnet {
       this.write(() => finishWith(this, session, name, parseAction('agent.done', input))),
     answer: (session: string, name: string, answers: readonly AnswerInput[]): AnswerResult =>
       this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
+    modify: (session: string, name: string, text: string): ModifyResult =>
+      this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
     step: (session: string, input: StepAgentInput): StepResult =>
       this.write(() => step(this, session, parseAction('agent.step', input))),
     drop: (session: string, name: string, reason?: string) =>
@@ -492,6 +538,12 @@ export class Carnet {
       names?: string[],
       usage?: TranscriptUsage,
     ) => this.write(() => stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+    // The end of a turn of an agent the server runs, which needs no pairing.
+    turnEnded: (id: number, usage?: TranscriptUsage) =>
+      this.write(() => {
+        const agent = getAgentById(this.ctx, id);
+        return agent && agentTurnEnded(this.ctx, agent, usage);
+      }),
   };
 
   readonly questions = {
@@ -619,11 +671,20 @@ export class Carnet {
     },
     remove: (session: string, idOrPath: string) =>
       this.write(() => removeReference(this.ctx, session, idOrPath, this.workspace?.runDirectory)),
+    get: (session: string, id: number) => {
+      const reference = getReference(this.ctx, id);
+      return reference?.session === session ? reference : undefined;
+    },
   };
 
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
     return this.write(() => receiveBrief(this, this.ctx, session, name));
+  }
+
+  // What the agent was given, without marking the brief received.
+  loaded(session: string, name: string): Brief {
+    return buildBrief(this.ctx, this.agents.require(session, name).id);
   }
 
   readonly search = {
@@ -634,6 +695,26 @@ export class Carnet {
     forgetTranscript: (session: string) => this.write(() => forgetTranscript(this.ctx, session)),
     find: (question: string, options?: SearchOptions) =>
       searchSessions(this.ctx, question, options),
+  };
+
+  readonly decisions = {
+    record: (session: string, input: RecordDecisionInput) =>
+      this.write(() => recordDecision(this.ctx, session, input)),
+    setHumanAnswer: (id: number, humanAnswer: unknown) =>
+      this.write(() => setHumanAnswer(this.ctx, id, humanAnswer)),
+    list: (session: string, options?: ListDecisionsOptions) =>
+      listDecisions(this.ctx, session, options),
+  };
+
+  // What the server tells a session's main without making it answer.
+  readonly mainContext = {
+    enqueue: (session: string, input: EnqueueMainContextInput) =>
+      this.write(() => enqueueMainContext(this.ctx, session, input)),
+    pending: (session: string) => pendingMainContext(this.ctx, session),
+    deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
+      this.write(() => deliverMainContext(this.ctx, session, via, ids)),
+    list: (session: string, options?: ListMainContextOptions) =>
+      listMainContext(this.ctx, session, options),
   };
 
   readonly changes = {

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "pnpm",
+      "args": [
+        "--filter",
+        "@rucher/gui",
+        "exec",
+        "playwright-mcp",
+        "--config",
+        "playwright-mcp.json",
+        "--headless"
+      ]
+    }
+  }
+}

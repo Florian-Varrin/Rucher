@@ -1,16 +1,44 @@
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
+  type AgentEffect,
+  agentFence,
+  agentReportData,
+  answeredContexts,
+  answerResultData,
+  applyEffects,
+  type Carnet,
   type CarnetStore,
+  closedContext,
+  decideResultData,
+  definitions,
+  discussionContexts,
+  type EnqueueMainContextInput,
+  findingsData,
+  injectedContext,
+  kindsListData,
+  kindsShowData,
+  launchedContext,
+  type LaunchSuggestInput,
   listWorkspaces,
   loadWorkspace,
+  modifiedContext,
   openCarnetStore,
+  promotedContext,
+  questionsData,
+  queueForMain,
   resolvedConfig,
+  runStepData,
+  runsAgents,
+  triagedContexts,
   withoutSessionEnv,
+  workflowsListData,
+  workflowsShowData,
 } from '@rucher/core';
 import {
+  type ChatTarget,
   type ClientInfo,
   encodeLine,
   ERROR_CODES,
@@ -18,10 +46,13 @@ import {
   type EventPayload,
   failure,
   type Harness,
+  type HarnessId,
   type Id,
+  isEffort,
   isMethodName,
   METHODS,
   type MethodName,
+  type MethodParams,
   notification,
   parseLine,
   PROTOCOL_VERSION,
@@ -33,9 +64,11 @@ import {
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
+import { definitionHandlers } from './definitions.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { Relay } from './relay.ts';
+import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners, sessionSummary } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
@@ -44,14 +77,14 @@ export interface HistoryReader {
     session: string,
     cwd: string,
     limit: number,
-  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string }[]>;
+  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string; kind?: 'event' }[]>;
 }
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
   version: string;
   // Built once the server holds Carnet, which the harness hooks read.
-  harness: (store: CarnetStore) => Harness;
+  harness: (store: CarnetStore, main: MainChannel) => Harness;
   history: HistoryReader;
   socketPath?: string;
   pollMs?: number;
@@ -60,6 +93,11 @@ export interface ServerOptions {
   closeTimeoutMs?: number;
   log?: Log;
   harnessStatus?: HarnessStatus;
+}
+
+/** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
+export interface MainChannel {
+  context(session: string, via: 'tool' | 'compaction'): string | undefined;
 }
 
 export interface HarnessStatus {
@@ -97,17 +135,21 @@ function errorObject(error: unknown) {
   return { code: ERROR_CODES.INTERNAL_ERROR, message: (error as Error).message ?? String(error) };
 }
 
+function workspaceOf(name: string | undefined, env: NodeJS.ProcessEnv) {
+  return name ? loadWorkspace(name, env) : null;
+}
+
 function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   const resolved = resolvedConfig(env, undefined, { profiles: false });
   const value = resolved.values.get('server.idleMinutes');
   return typeof value === 'number' ? value : 15;
 }
 
-function mainOnly(target: { to: string }): void {
-  if (target.to !== 'main') {
+function absolutePath(path: string): void {
+  if (!isAbsolute(path)) {
     throw new ProtocolError(
-      ERROR_CODES.NOT_SUPPORTED,
-      `Messages to ${target.to} come with the server's agents; only main for now`,
+      ERROR_CODES.INVALID_PARAMS,
+      `A document is given by absolute path, not ${path}`,
     );
   }
 }
@@ -144,12 +186,34 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let net: NetServer | undefined;
   let runners: Runners;
   let relay: Relay;
+  let harness: Harness;
 
   function broadcast<E extends EventName>(event: E, payload: EventPayload<E>, all: boolean): void {
     const line = encodeLine(notification(event, payload as Record<string, unknown>));
     for (const connection of connections) {
       if (connection.client && (all || connection.subscribed)) connection.transport.send(line);
     }
+  }
+
+  // After a write: clients see it at once, then the agents move. A runtime failure never undoes
+  // the write: the agent's note says why it does not run.
+  async function carryOut(effects: readonly AgentEffect[]): Promise<void> {
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    try {
+      await applyEffects(runners.runtime, effects);
+    } catch (error) {
+      log.write(`agent effects failed: ${(error as Error).message}`);
+    }
+  }
+
+  // A client's gesture the main did not make: it reads it with what next reaches it.
+  function tellMain(
+    connection: Connection,
+    carnet: Carnet,
+    session: string,
+    inputs: readonly EnqueueMainContextInput[],
+  ): void {
+    queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
   }
 
   const handlers: { [M in MethodName]?: Handler } = {
@@ -173,6 +237,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logPath: log.path,
       mcp: mcp ? { url: mcp.url } : null,
       harness: options.harnessStatus ?? null,
+      compact: runners.compactAvailable(),
+      harnesses: runners.harnesses(),
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -243,30 +309,250 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.close': async (params: { session: string }) => ({
       session: await runners.close(params.session),
     }),
-    'chat.send': async (params: { session: string; target: { to: string }; text: string }) => {
-      mainOnly(params.target);
-      return { accepted: await runners.send(params.session, params.text) };
-    },
-    'chat.interrupt': async (params: { session: string; target: { to: string } }) => {
-      mainOnly(params.target);
-      return { interrupted: await runners.interrupt(params.session) };
-    },
-    'chat.history': async (params: { session: string; limit?: number }) => {
-      const { session } = runners.resolve(params.session);
-      if (!session.cwd || session.mode !== 'server') return { messages: [] };
-      const messages = await options.history(
-        session.harnessRef ?? session.id,
-        session.cwd,
-        params.limit ?? 50,
-      );
+    'chat.send': async (params: { session: string; target: ChatTarget; text: string }) => ({
+      accepted: await runners.send(params.session, params.text, params.target),
+    }),
+    'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
+      interrupted: await runners.interrupt(params.session, params.target),
+    }),
+    'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
+      compacted: await runners.compact(params.session, params.target, params.focus),
+    }),
+    'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const limit = params.limit ?? 50;
+      let messages: Awaited<ReturnType<HistoryReader>> = [];
+      if (params.agent !== undefined) {
+        const agent = carnet.agents.require(session.id, params.agent);
+        if (agent.harnessRef) {
+          messages = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, limit);
+        }
+      } else if (session.cwd) {
+        messages = await options.history(session.harnessRef ?? session.id, session.cwd, limit);
+      }
       return { messages: messages.map((message) => ({ ...message, at: null })) };
+    },
+    'agent.list': (params: { session: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        agents: params.all
+          ? carnet.agents
+              .list(session.id, { includeClosed: true })
+              .map((agent) => carnet.status.agent(agent))
+          : carnet.status.session(session).agents,
+      };
+    },
+    'agent.context': (params: { session: string; agent: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const brief = carnet.loaded(session.id, params.agent);
+      return {
+        name: brief.name,
+        kind: brief.kind,
+        context: brief.context,
+        task: brief.task,
+        mission: brief.mission,
+        attachments: brief.parts
+          .filter((part) => part.type !== 'workplace' && part.type !== 'target')
+          .map((part) => ({
+            type: part.type,
+            title: part.title,
+            bytes: part.bytes ?? null,
+            missing: part.missing === true,
+          })),
+      };
+    },
+    'agent.report': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return { summary: agentReportData(carnet, session.id, params.agent) };
+    },
+    'agent.create': async (params: MethodParams<'agent.create'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const forkUnavailable = runners.forkUnavailable(session);
+      const cold = params.mode === 'cold' || forkUnavailable !== null;
+      const result = carnet.agents.create(session.id, {
+        name: params.name,
+        task: params.task,
+        kind: params.kind,
+        from: params.from,
+        workflowRun: params.workflowRun,
+        target: params.target,
+        baseCommit: params.baseCommit,
+        worktree: params.worktree,
+        cold: cold || undefined,
+        fork: !cold && params.mode === 'fork' ? true : undefined,
+        model: params.model,
+        harness: params.harness,
+        effort: params.effort,
+        mission: params.mission,
+        attachments: params.attachments,
+        deliver: params.deliver,
+        repo: params.repo,
+      });
+      tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
+      await carryOut(result.effects);
+      return {
+        agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent),
+        mode: result.cold ? 'cold' : 'fork',
+        harness: (result.run.harness ?? harness.id) as HarnessId,
+        model: result.run.model ?? null,
+        effort: isEffort(result.agent.effort) ? result.agent.effort : null,
+        reportPath: result.reportPath ?? null,
+        ...(result.step ? { step: runStepData(result.step) } : {}),
+      };
+    },
+    'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.promoteWith(session.id, params.agent, {
+        kind: params.kind,
+        worktree: params.worktree,
+        baseCommit: params.baseCommit,
+        cold: params.mode === 'cold' || undefined,
+        fork: params.mode === 'fork' || undefined,
+        mission: params.mission,
+        target: params.target,
+        deliver: params.deliver,
+        repo: params.repo,
+      });
+      tellMain(connection, carnet, session.id, [promotedContext(result.agent, result.cold)]);
+      await carryOut(result.effects);
+      return { agent: carnet.status.agent(result.agent), mode: result.cold ? 'cold' : 'fork' };
+    },
+    'agent.inject': (
+      params: {
+        session: string;
+        agent: string;
+        section?: string;
+        full?: boolean;
+      },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.inject(session.id, params.agent, {
+        section: params.section,
+        full: params.full,
+      });
+      tellMain(connection, carnet, session.id, [injectedContext(result)]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { part: result.part, lineCount: result.lineCount, text: result.text };
+    },
+    'agent.modify': async (
+      params: { session: string; agent: string; text: string },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.modify(session.id, params.agent, params.text);
+      tellMain(connection, carnet, session.id, [modifiedContext(result.agent, params.text)]);
+      await carryOut(result.effects);
+      return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
+    },
+    'agent.close': async (
+      params: { session: string; agent: string; reason?: string },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.drop(session.id, params.agent, params.reason);
+      tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
+      await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
+      return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
+    },
+    'queue.reorder': (params: { session: string; agents: string[] }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const pinned = carnet.agents
+        .reorderQueue(session.id, params.agents)
+        .filter((agent) => agent.queueOrder !== null)
+        .sort((left, right) => left.queueOrder! - right.queueOrder!);
+      return { agents: pinned.map((agent) => agent.name) };
+    },
+    'questions.answer': (
+      params: {
+        session: string;
+        agent: string;
+        answers: { n: number; answer: string }[];
+      },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.agents.answer(session.id, params.agent, params.answers);
+      tellMain(connection, carnet, session.id, [
+        ...answeredContexts(result),
+        ...discussionContexts(result.discussing),
+      ]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return answerResultData(carnet, result);
+    },
+    'findings.decide': async (params: MethodParams<'findings.decide'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const result = carnet.findings.decideAndClose(
+        session.id,
+        params.agent,
+        params.decisions,
+        params.override === true,
+      );
+      tellMain(connection, carnet, session.id, [
+        ...triagedContexts(result),
+        ...discussionContexts(result.discussing),
+      ]);
+      await carryOut(result.effects);
+      return decideResultData(carnet, result);
+    },
+    'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return questionsData(carnet, session.id, params.agent, params.all);
+    },
+    'findings.list': (params: { session: string; agent: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return findingsData(carnet, session.id, params.agent, params.all);
+    },
+    'launch.suggest': (params: LaunchSuggestInput & { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { session: _session, ...input } = params;
+      const mainTokens =
+        session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
+      return carnet.suggestLaunch(session.id, input, {
+        forkUnavailable: runners.forkUnavailable(session),
+        mainTokens,
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+    },
+    'kinds.list': (params: { workspace?: string }) =>
+      kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
+    'kinds.show': (params: { workspace?: string; name: string }) =>
+      kindsShowData(definitions(env, workspaceOf(params.workspace, env)).kinds(), params.name),
+    'workflows.list': (params: { workspace?: string }) =>
+      workflowsListData(definitions(env, workspaceOf(params.workspace, env)).workflows()),
+    'workflows.show': (params: { workspace?: string; name: string }) =>
+      workflowsShowData(
+        definitions(env, workspaceOf(params.workspace, env)).workflows(),
+        params.name,
+      ),
+    'ref.add': (params: { session: string; path: string; agent?: string }) => {
+      absolutePath(params.path);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.add(session.id, params.path, { agent: params.agent }) };
+    },
+    'ref.list': (params: { session: string; agent?: string; all?: boolean }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        references: carnet.references.list(session.id, { agent: params.agent, all: params.all }),
+      };
+    },
+    'ref.remove': (params: { session: string; ref: string }) => {
+      if (!/^\d+$/.test(params.ref)) absolutePath(params.ref);
+      const { carnet, session } = runners.resolve(params.session);
+      return { reference: carnet.references.remove(session.id, params.ref) };
     },
     'permission.resolve': (params: {
       id: string;
       decision: 'allow' | 'deny';
       reason?: string;
+      answers?: Record<string, string>;
     }) => ({
-      resolved: runners.resolvePermission(params.id, params.decision === 'allow', params.reason),
+      resolved: runners.resolvePermission(
+        params.id,
+        params.decision === 'allow',
+        params.reason,
+        params.answers,
+      ),
     }),
     'config.show': (params: { workspace?: string }) => {
       const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;
@@ -280,6 +566,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : resolved.problems,
       };
     },
+    ...definitionHandlers(env),
   };
 
   async function dispatch(request: Request, connection: Connection): Promise<unknown> {
@@ -371,15 +658,25 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     store = openCarnetStore({ env });
     // The lock is held, so a session still held by a server was left by a dead one.
-    for (const id of store.releaseServerSessions()) log.write(`session ${id} released`);
+    for (const id of store.releaseServerSessions()) {
+      log.write(`session ${id} released`);
+      // Their runners died with the previous server.
+      try {
+        stopRunningAgents(store.forSession(id), id, STOPPED_BY_RESTART);
+      } catch (error) {
+        log.write(`session ${id} agents not stopped: ${(error as Error).message}`);
+      }
+    }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     relay = new Relay(store);
-    mcp = await startMcpListener(store, tokens, (line) => log.write(line));
+    harness = options.harness(store, {
+      context: (session, via) => runners.mainContext(session, via),
+    });
     runners = new Runners({
       store,
       env,
-      harness: options.harness(store),
+      harness,
       tokens,
       mcpUrl: () => mcp!.url,
       emit: (event, payload) => broadcast(event, payload, true),
@@ -387,6 +684,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
     });
+    mcp = await startMcpListener(
+      store,
+      tokens,
+      (line) => log.write(line),
+      runners.runtime,
+      () => relay.poll((event, payload) => broadcast(event, payload, false)),
+    );
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
     // The socket only gets 0600 once bound: a private folder covers the moment before.

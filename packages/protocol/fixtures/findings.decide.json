@@ -1,0 +1,122 @@
+{
+  "method": "findings.decide",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "method": "findings.decide",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-review",
+      "decisions": [
+        {
+          "n": 1,
+          "decision": "fix"
+        },
+        {
+          "n": 2,
+          "decision": "ignored",
+          "reason": "kept as is"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 40,
+    "result": {
+      "agent": {
+        "id": 14,
+        "name": "redis-review",
+        "kind": "review",
+        "abbr": "rv",
+        "status": "review",
+        "gesture": "triage",
+        "action": "triage",
+        "detail": {
+          "findings": {
+            "pending": 2,
+            "blocking": 1,
+            "deferred": 0
+          }
+        },
+        "blockedOn": null,
+        "blocked": false,
+        "blockedCause": null,
+        "note": null,
+        "pinned": false,
+        "promotedFrom": null,
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-review-14.md",
+        "sandbox": null,
+        "target": "redis-client"
+      },
+      "decided": 2,
+      "discussing": [],
+      "findings": [
+        {
+          "n": 1,
+          "total": 2,
+          "severity": "blocking",
+          "location": "src/cache.ts:12",
+          "text": "The client never closes on shutdown",
+          "fix": "Quit the client in the shutdown hook",
+          "decision": "fix",
+          "reason": null,
+          "route": "send back",
+          "spawnName": null,
+          "spawnKind": null,
+          "spawnedAgent": null,
+          "deliveredAt": null,
+          "deferredThisRound": false
+        },
+        {
+          "n": 2,
+          "total": 2,
+          "severity": "suggestion",
+          "location": "src/cache.ts:12",
+          "text": "The TTL is a magic number",
+          "fix": null,
+          "decision": "ignored",
+          "reason": "kept as is",
+          "route": "in main",
+          "spawnName": null,
+          "spawnKind": null,
+          "spawnedAgent": null,
+          "deliveredAt": null,
+          "deferredThisRound": false
+        }
+      ],
+      "toDecide": 0,
+      "toRoute": 1,
+      "deferred": 0,
+      "sent": [],
+      "outcome": "pending",
+      "step": {
+        "run": {
+          "id": 4,
+          "name": "feature",
+          "status": "running",
+          "steps": [
+            {
+              "kind": "plan"
+            },
+            {
+              "kind": "implement",
+              "via": "promote"
+            },
+            {
+              "kind": "review",
+              "via": "spawn"
+            }
+          ]
+        },
+        "index": 2,
+        "current": true,
+        "loop": {
+          "back": "send back",
+          "rounds": 2,
+          "used": 0
+        }
+      }
+    }
+  }
+}

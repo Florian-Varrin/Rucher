@@ -1396,7 +1396,8 @@ const serverCommand = defineCommand({
   subCommands: {
     start: defineCommand({
       meta: { name: 'start', description: 'Start the server in the background, unless it runs' },
-      run: serverAction((io) => serverStart(io)),
+      args: { json: { type: 'boolean', description: 'Print JSON' } },
+      run: ({ args }) => serverAction((io) => serverStart(io, args.json === true))(),
     }),
     stop: defineCommand({
       meta: { name: 'stop', description: 'Stop the server; --force also closes its sessions' },

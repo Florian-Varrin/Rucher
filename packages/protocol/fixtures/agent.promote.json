@@ -1,0 +1,42 @@
+{
+  "method": "agent.promote",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 33,
+    "method": "agent.promote",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-plan",
+      "kind": "implement",
+      "mode": "fork",
+      "baseCommit": "61af27d",
+      "repo": "shop-api"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 33,
+    "result": {
+      "agent": {
+        "id": 12,
+        "name": "redis-plan",
+        "kind": "implement",
+        "abbr": "im",
+        "status": "running",
+        "gesture": "apply",
+        "action": "apply",
+        "detail": {},
+        "blockedOn": null,
+        "blocked": false,
+        "blockedCause": null,
+        "note": null,
+        "pinned": false,
+        "promotedFrom": "plan",
+        "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
+        "sandbox": null,
+        "target": null
+      },
+      "mode": "fork"
+    }
+  }
+}

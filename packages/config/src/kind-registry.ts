@@ -14,6 +14,7 @@ import {
 import {
   type DefinitionOwner,
   definitionDirectories,
+  type DraftFile,
   type Layered,
   loadLayered,
   type Resolved,
@@ -203,7 +204,11 @@ function crossKindProblems(
 }
 
 /** Built-in, user then workspace kinds; an invalid one gives way to the valid one below it. */
-export function loadKinds(userFolder: string, workspace?: DefinitionOwner | null): KindRegistry {
+export function loadKinds(
+  userFolder: string,
+  workspace?: DefinitionOwner | null,
+  draft?: DraftFile,
+): KindRegistry {
   return loadLayered<KindFields>({
     builtIns: BUILT_IN_KINDS.map((kind) => ({
       name: kind.name,
@@ -216,6 +221,7 @@ export function loadKinds(userFolder: string, workspace?: DefinitionOwner | null
     check: kindProblemsOf,
     checkAll: crossKindProblems,
     fallback: true,
+    draft,
   });
 }
 

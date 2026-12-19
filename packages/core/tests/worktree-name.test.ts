@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vite-plus/test';
 import type { Carnet } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
-import { sessionLabel, worktreeCommand, worktreeSuffix } from '../src/worktree-name.ts';
+import { sessionLabel, worktreeCommand, worktreeSuffix } from '../src/code/worktree-name.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
 let carnet: Carnet;

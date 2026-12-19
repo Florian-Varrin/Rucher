@@ -11,4 +11,7 @@ export default defineConfig({
       customExports: { './fixtures/*': './fixtures/*' },
     },
   },
+  test: {
+    globalSetup: ['../system/tests/temp-root.ts'],
+  },
 });

@@ -202,7 +202,12 @@ export const WorkflowStepSchema = z
     run: RunPairSchema.optional(),
     mode: AgentModeSchema.optional(),
     loop: z
-      .object({ back: ThenSchema, rounds: z.number().int().positive().optional() })
+      .object({
+        back: ThenSchema,
+        rounds: z.number().int().positive().optional(),
+        // Taken only when the rounds are spent with findings still open.
+        exhausted: ThenSchema.optional(),
+      })
       .strict()
       .optional(),
   })

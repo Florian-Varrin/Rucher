@@ -97,7 +97,9 @@ function renderMatch(carnet: Carnet, match: SessionMatch, io: Io, all: boolean):
   const lines = [head, `  Main: ${summary.main}`];
   if (summary.waitingCount > 0) {
     const more = summary.waitingCount - summary.waiting.length;
-    lines.push(`  Waiting on you: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`);
+    lines.push(
+      `  Waiting on supervisor: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`,
+    );
   }
   if (summary.events.length > 0) lines.push(`  Last: ${summary.events.join(' · ')}`);
   for (const hit of match.hits) {

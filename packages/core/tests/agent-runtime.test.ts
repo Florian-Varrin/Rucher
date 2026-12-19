@@ -1,0 +1,282 @@
+import { SERVER_AGENT_RULES } from '@rucher/config';
+import { reportPath } from '@rucher/system';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vite-plus/test';
+import {
+  agentCallContext,
+  type AgentEffect,
+  type AgentRuntime,
+  applyEffects,
+  type Carnet,
+  checkToolCall,
+  createWorkspace,
+  openWorkspaceCarnet,
+  prepareAgentStart,
+  prepareServerNew,
+  STOPPED_NOTE,
+} from '../src/index.ts';
+import { tempDirectory } from './helpers.ts';
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function repo(root: string, name: string): string {
+  const path = join(root, name);
+  mkdirSync(path, { recursive: true });
+  git(path, 'init', '-q', '-b', 'develop');
+  writeFileSync(join(path, 'README.md'), `${name}\n`);
+  git(path, 'add', '.');
+  git(path, 'commit', '-q', '-m', 'first');
+  return path;
+}
+
+function serverSession(repos = 1): { carnet: Carnet; session: string; repos: string[] } {
+  const root = tempDirectory('agent-runtime-');
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: join(root, 'rucher'),
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+  };
+  const paths = Array.from({ length: repos }, (_, index) => repo(root, `shop-${index}`));
+  const workspace = createWorkspace('shop', { env, repos: paths });
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  const start = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  return { carnet, session: start.session.id, repos: paths };
+}
+
+const MISSION = 'Find where carts expire.';
+
+test('a server launch of a worktree kind makes the worktree the main would have made', () => {
+  const { carnet, session, repos } = serverSession();
+  const head = git(repos[0]!, 'rev-parse', 'HEAD');
+  const created = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 'Make carts expire',
+    kind: 'implement',
+    cold: true,
+    mission: MISSION,
+  });
+  const worktree = created.agent.worktree!;
+  expect(worktree.startsWith(join(carnet.workspace!.runDirectory, 'worktrees', 'cart'))).toBe(true);
+  expect(existsSync(join(worktree, 'README.md'))).toBe(true);
+  expect(git(worktree, 'branch', '--show-current')).toMatch(/^rucher\/cart\/expiry-[a-z0-9]{4}$/);
+  expect(created.agent.baseCommit).toBe(head);
+  expect(created.effects).toEqual([{ type: 'launch', agent: created.agent.id }]);
+});
+
+test('a failed server launch removes the worktree it made', () => {
+  const { carnet, session, repos } = serverSession();
+  carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'research' });
+  expect(() =>
+    carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement' }),
+  ).toThrow();
+  expect(git(repos[0]!, 'worktree', 'list').split('\n')).toHaveLength(1);
+  expect(git(repos[0]!, 'branch', '--list', 'rucher/*')).toBe('');
+});
+
+test('a server worktree needs the repo named when the workspace has several', () => {
+  const { carnet, session, repos } = serverSession(2);
+  expect(() =>
+    carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement' }),
+  ).toThrow(/2 repos \(shop-0, shop-1\): name the repo/);
+  const created = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'implement',
+    repo: 'shop-1',
+  });
+  expect(git(repos[1]!, 'worktree', 'list').split('\n')).toHaveLength(2);
+  expect(created.agent.worktree).toBeTruthy();
+});
+
+test('an interactive session still asks the main for the worktree, and gets no effects', () => {
+  const root = tempDirectory('agent-runtime-');
+  const env: NodeJS.ProcessEnv = { RUCHER_HOME: join(root, 'rucher') };
+  const workspace = createWorkspace('shop', { env, repos: [repo(root, 'shop')] });
+  const carnet = openWorkspaceCarnet(workspace, { env });
+  const session = '0360889d-99c7-4c8f-8447-50ce30696e5a';
+  carnet.sessions.upsertFromHook({ session_id: session, cwd: root, source: 'startup' });
+  expect(() =>
+    carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement' }),
+  ).toThrow(/git worktree add -b rucher\//);
+  expect(
+    carnet.agents.create(session, { name: 'look', task: 't', kind: 'research' }).effects,
+  ).toEqual([]);
+});
+
+test('a cold start carries its contract and rules in the system prompt and its brief as first message', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 'Find where carts expire',
+    kind: 'research',
+    cold: true,
+    mission: MISSION,
+  });
+  const start = prepareAgentStart(carnet, agent, carnet.sessions.require(session));
+  const report = reportPath(carnet.workspace!, 'expiry', agent.id);
+  expect(start.mode).toBe('cold');
+  expect(start.systemAppend).toContain('Your contract (research):');
+  expect(start.systemAppend).toContain(SERVER_AGENT_RULES);
+  expect(start.firstMessage()).toContain(MISSION);
+  expect(start.firstMessage()).toContain(`Your report: ${report}`);
+  expect(start.firstMessage()).not.toContain('## Contract');
+  expect(start).toMatchObject({
+    cwd: carnet.workspace!.runDirectory,
+    access: 'read-only',
+    roots: [report],
+    reportPath: report,
+  });
+  expect(start.forkOf).toBeUndefined();
+  expect(start.dirs).toEqual(carnet.workspace!.repos.map((entry) => entry.path));
+  expect(carnet.events.read(session).at(-1)).toMatchObject({ type: 'briefed', agent: 'expiry' });
+});
+
+test('a fork starts from the main conversation with its launch line', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 'Make carts expire',
+    kind: 'implement',
+    fork: true,
+  });
+  const main = carnet.sessions.require(session);
+  const start = prepareAgentStart(carnet, agent, main);
+  expect(start.mode).toBe('fork');
+  expect(start.forkOf).toBe(main.id);
+  expect(start.cwd).toBe(agent.worktree);
+  expect(start.access).toBe('worktree');
+  expect(start.dirs).toContain(carnet.workspace!.runDirectory);
+  expect(start.firstMessage()).toContain('`agent_brief` with your name');
+  expect(start.firstMessage()).toContain(SERVER_AGENT_RULES);
+  expect(start.systemAppend).toContain('This is the Rucher session cart');
+  expect(prepareAgentStart(carnet, agent, main, { cold: true }).mode).toBe('cold');
+});
+
+test('the guard reads access and roots from the row, so a promotion moves the fence at once', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'plan',
+    fork: true,
+  });
+  const report = reportPath(carnet.workspace!, 'expiry', agent.id);
+  const write = (path: string) => {
+    const { access, context } = agentCallContext(carnet, agent.id);
+    return checkToolCall(access, { tool: 'Write', filePath: path }, context).allow;
+  };
+  const repoFile = join(carnet.workspace!.repos[0]!.path, 'cart.ts');
+  expect(write(report)).toBe(true);
+  expect(write(repoFile)).toBe(false);
+  carnet.agents.finishWith(session, 'expiry', { reportPath: report });
+  carnet.agents.update(session, 'expiry', { status: 'review' });
+  const promoted = carnet.agents.promoteWith(session, 'expiry', { kind: 'implement' });
+  expect(promoted.effects).toEqual([
+    {
+      type: 'restart',
+      agent: agent.id,
+      message: 'You are now an implement agent: read your contract with `agent_brief`.',
+    },
+  ]);
+  expect(write(join(promoted.agent.worktree!, 'cart.ts'))).toBe(true);
+  expect(write(repoFile)).toBe(false);
+});
+
+test('gestures return the wake the main would have sent', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'research' });
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md', hasQuestions: true });
+  expect(carnet.agents.modify(session, 'expiry', 'Look at the cron too').effects).toEqual([
+    { type: 'wake', agent: agent.id, message: 'Look at the cron too' },
+  ]);
+  carnet.agents.finishWith(session, 'expiry', {
+    reportPath: '/tmp/expiry.md',
+    blocked: { on: 'environment', cause: 'database down', tried: 'restart' },
+  });
+  const resumed = carnet.agents.step(session, { name: 'expiry', step: 'answered' });
+  expect(resumed.effects).toEqual([
+    { type: 'wake', agent: agent.id, message: expect.stringContaining('environment is fixed') },
+  ]);
+  const dropped = carnet.agents.step(session, { name: 'expiry', step: 'dropped' });
+  expect(dropped.effects).toEqual([{ type: 'close', agent: agent.id }]);
+});
+
+test('findings sent back wake their target with the list, and the review closes', () => {
+  const { carnet, session } = serverSession();
+  const target = carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'implement' });
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md' });
+  const review = carnet.agents.create(session, {
+    name: 'expiry-check',
+    task: 't',
+    kind: 'review',
+    target: 'expiry',
+    fork: true,
+  });
+  carnet.agents.finishWith(session, 'expiry-check', {
+    reportPath: '/tmp/check.md',
+    findings: [{ severity: 'blocking', location: 'cart.ts:3', text: 'never expires', fix: 'ttl' }],
+  });
+  const decided = carnet.findings.decideAndClose(session, 'expiry-check', [
+    { n: 1, decision: 'sent' },
+  ]);
+  expect(decided.outcome).toBe('closed');
+  expect(decided.effects).toEqual([
+    {
+      type: 'wake',
+      agent: target.agent.id,
+      message: expect.stringContaining('1. [blocking] cart.ts:3: never expires'),
+    },
+    { type: 'close', agent: review.agent.id },
+  ]);
+  expect(carnet.agents.byId(target.agent.id)?.status).toBe('running');
+  expect(decided.sent[0]?.deliveredAt).toBeNull();
+  expect(carnet.findings.list(session, 'expiry-check')[0]?.deliveredAt).not.toBeNull();
+});
+
+test("an agent's turn end publishes its pending end, else notes it stopped", () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, { name: 'expiry', task: 't', kind: 'research' });
+  carnet.agents.setHarnessRef(agent.id, 'sdk-1');
+  expect(carnet.agents.turnEnded(agent.id)?.note).toBe(STOPPED_NOTE);
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md' });
+  expect(carnet.agents.byId(agent.id)).toMatchObject({
+    status: 'running',
+    pendingStatus: 'review',
+  });
+  expect(carnet.agents.turnEnded(agent.id)).toMatchObject({
+    status: 'review',
+    pendingStatus: null,
+  });
+  expect(carnet.agents.turnEnded(agent.id)).toBeUndefined();
+});
+
+test('the runtime carries effects out in order', async () => {
+  const calls: string[] = [];
+  const runtime: AgentRuntime = {
+    launch: async (agent) => void calls.push(`launch ${agent}`),
+    wake: async (agent, message) => void calls.push(`wake ${agent} ${message}`),
+    restart: async (agent, message) => void calls.push(`restart ${agent} ${message}`),
+    close: async (agent) => void calls.push(`close ${agent}`),
+    enqueueMain: () => undefined,
+  };
+  const effects: AgentEffect[] = [
+    { type: 'close', agent: 1 },
+    { type: 'launch', agent: 1 },
+    { type: 'wake', agent: 2, message: 'go' },
+    { type: 'restart', agent: 3, message: 'moved' },
+  ];
+  await applyEffects(runtime, effects);
+  expect(calls).toEqual(['close 1', 'launch 1', 'wake 2 go', 'restart 3 moved']);
+});

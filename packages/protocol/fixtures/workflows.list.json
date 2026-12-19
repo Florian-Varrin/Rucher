@@ -1,0 +1,43 @@
+{
+  "method": "workflows.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 52,
+    "method": "workflows.list",
+    "params": {
+      "workspace": "shop"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 52,
+    "result": {
+      "workflows": [
+        {
+          "name": "bugfix",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "steps": ["plan", "implement", "review"]
+        },
+        {
+          "name": "feature",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "steps": ["plan", "implement", "review"]
+        },
+        {
+          "name": "plan-implement",
+          "layer": "built-in",
+          "extends": null,
+          "path": null,
+          "valid": true,
+          "steps": ["plan", "implement"]
+        }
+      ]
+    }
+  }
+}

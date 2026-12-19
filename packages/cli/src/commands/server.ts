@@ -3,7 +3,15 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { withoutSessionEnv } from '@rucher/core';
-import { type Client, ERROR_CODES, type MethodResult, ProtocolError } from '@rucher/protocol';
+import {
+  type ChatTarget as MessageTarget,
+  type Client,
+  ERROR_CODES,
+  type EventPayload,
+  type MethodResult,
+  parseChatInput,
+  ProtocolError,
+} from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { runningServer, serverLogPath, serverSocketPath } from '@rucher/system';
 import packageJson from '../../package.json' with { type: 'json' };
@@ -67,13 +75,15 @@ export async function serverRun(io: Io): Promise<number> {
   return 0;
 }
 
-export async function serverStart(io: Io): Promise<number> {
+export async function serverStart(io: Io, json: boolean): Promise<number> {
   const running = runningServer(io.env);
   const client = await connectServer(io, true);
   const status = await client.request('server.status', {});
   client.close();
   io.stdout(
-    `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
+    json
+      ? `${JSON.stringify({ running: true, started: !running, ...status }, null, 2)}\n`
+      : `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
   );
   // A fresh start already warned before spawning.
   if (running && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
@@ -169,53 +179,96 @@ export async function serverChat(
   io.stdout(
     `session ${summary.name ?? session.slice(0, 8)} (${summary.workspace}): /quit to leave, the session stays open in the server\n`,
   );
-  const permissions: string[] = [];
-  const asked = (permission: { id: string; tool: string; input: unknown }) => {
-    if (permissions.includes(permission.id)) return;
-    permissions.push(permission.id);
-    io.stdout(`\nallow ${permission.tool} ${JSON.stringify(permission.input)}? (y/n)\n`);
+  const say = chatPrinter(io);
+  const permissions: {
+    id: string;
+    tool: string;
+    input: unknown;
+    agent?: string | undefined;
+  }[] = [];
+  const asked = (permission: {
+    id: string;
+    tool: string;
+    input: unknown;
+    agent?: string | undefined;
+  }) => {
+    if (permissions.some((item) => item.id === permission.id)) return;
+    permissions.push(permission);
+    if (permission.tool === 'AskUserQuestion') {
+      const questions = (permission.input as { questions?: { question?: string }[] } | null)
+        ?.questions;
+      say.line(permission.agent, 'AskUserQuestion:');
+      for (const question of questions ?? []) {
+        if (question.question) say.line(permission.agent, `  ${question.question}`);
+      }
+      say.line(
+        permission.agent,
+        'Answer in the GUI, or type n to skip. Allow without answers is refused.',
+      );
+      return;
+    }
+    say.line(
+      permission.agent,
+      `allow ${permission.tool} ${JSON.stringify(permission.input)}? (y/n)`,
+    );
   };
   const streamed = new Set<string>();
   client.on('chat.delta', (event) => {
     if (event.session !== session) return;
     streamed.add(event.messageId);
-    io.stdout(event.text);
+    say(event.agent, event.text);
   });
   client.on('chat.message', (event) => {
     if (event.session !== session || event.role !== 'assistant') return;
-    if (!streamed.has(event.messageId)) io.stdout(event.text);
-    io.stdout('\n');
+    say(event.agent, streamed.has(event.messageId) ? '\n' : `${event.text}\n`);
   });
   client.on('chat.tool', (event) => {
-    if (event.session === session && event.status === 'started') io.stdout(`[${event.name}]\n`);
+    if (event.session === session && event.status === 'started') {
+      say.line(event.agent, `[${event.name}]`);
+    }
   });
   client.on('permission.requested', (event) => {
     if (event.session === session) asked(event);
   });
   // Answered elsewhere, or settled by an interrupt: the next line is no longer its answer.
   client.on('permission.resolved', (event) => {
-    const index = permissions.indexOf(event.id);
+    const index = permissions.findIndex((item) => item.id === event.id);
     if (event.session !== session || index === -1) return;
     permissions.splice(index, 1);
-    io.stdout(`[permission ${event.decision === 'allow' ? 'allowed' : 'denied'}]\n`);
+    say.line(event.agent, `[permission ${event.decision === 'allow' ? 'allowed' : 'denied'}]`);
   });
   client.on('turn.changed', (event) => {
     if (event.session !== session) return;
-    if (event.turn === 'failed') io.stdout('[turn failed]\n');
-    if (event.turn === null || event.turn === 'failed') input.prompt();
+    if (event.turn === 'failed') say.line(event.agent, '[turn failed]');
+    if (event.agent === undefined && (event.turn === null || event.turn === 'failed')) {
+      input.prompt();
+    }
+  });
+  client.on('agent.done', (event) => {
+    if (event.session !== session) return;
+    say.line(event.agent, agentEnd(event));
+    input.prompt();
   });
   await client.request('state.subscribe', {});
   const { runners } = await client.request('state.snapshot', {});
-  for (const permission of runners.find((runner) => runner.session === session)?.permissions ??
-    []) {
-    asked(permission);
+  for (const runner of runners.filter((runner) => runner.session === session)) {
+    for (const permission of runner.permissions) {
+      asked({ ...permission, agent: runner.agent ?? undefined });
+    }
   }
+  const targetOf = async (text: string): Promise<{ target: MessageTarget; text: string }> => {
+    if (!text.startsWith('@')) return { target: { to: 'main' }, text };
+    const { agents } = await client.request('agent.list', { session });
+    const parsed = parseChatInput(text, { agents: agents.map((agent) => agent.name), kinds: [] });
+    return parsed.type === 'message' ? parsed : { target: { to: 'main' }, text };
+  };
   input.prompt();
   for await (const line of input.lines) {
     const text = line.trim();
     if (text === '/quit') break;
-    if (text === '/interrupt') {
-      await client.request('chat.interrupt', { session, target: { to: 'main' } });
+    if (text === '/interrupt' || text.startsWith('/interrupt ')) {
+      const { target } = await targetOf(text.slice('/interrupt'.length).trim());
+      await client.request('chat.interrupt', { session, target });
       continue;
     }
     if (text === '/close') {
@@ -224,17 +277,57 @@ export async function serverChat(
     }
     const pending = permissions.shift();
     if (pending) {
+      if (pending.tool === 'AskUserQuestion' && /^y(es)?$/i.test(text)) {
+        permissions.unshift(pending);
+        say.line(pending.agent, 'AskUserQuestion needs answers: use the GUI, or type n to skip.');
+        continue;
+      }
       const decision = /^y(es)?$/i.test(text) ? 'allow' : 'deny';
-      await client.request('permission.resolve', { id: pending, decision });
+      await client.request('permission.resolve', { id: pending.id, decision });
       continue;
     }
-    if (text === '') {
+    const message = await targetOf(text);
+    if (message.text === '') {
       input.prompt();
       continue;
     }
-    await client.request('chat.send', { session, target: { to: 'main' }, text });
+    await client.request('chat.send', { session, ...message });
   }
   input.close();
   client.close();
   return 0;
+}
+
+function agentEnd(event: EventPayload<'agent.done'>): string {
+  if (event.blocked) return `[blocked: ${event.blocked.cause}]`;
+  const produced = event.produced.length > 0 ? `, ${event.produced.join(', ')}` : '';
+  return `[ended: ${event.status}${produced}]`;
+}
+
+// Lines of the runners as they interleave: an agent's lines carry its name, the main's none.
+function chatPrinter(io: Io) {
+  // The runner whose line is not finished: '' for the main.
+  let open: string | null = null;
+  const say = (agent: string | undefined, text: string) => {
+    const source = agent ?? '';
+    text.split('\n').forEach((part, index) => {
+      if (index > 0 && (open === null || open === source)) {
+        io.stdout('\n');
+        open = null;
+      }
+      if (part === '') return;
+      if (open !== null && open !== source) io.stdout('\n');
+      if (open !== source && source) io.stdout(`[${source}] `);
+      io.stdout(part);
+      open = source;
+    });
+  };
+  return Object.assign(say, {
+    // A line of its own, even while a runner streams.
+    line(agent: string | undefined, text: string) {
+      if (open !== null) io.stdout('\n');
+      open = null;
+      say(agent, `${text}\n`);
+    },
+  });
 }

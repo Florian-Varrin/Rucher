@@ -8,14 +8,14 @@ test('resume context keeps the status and drops the oldest events to fit', () =>
     carnet.events.log(SESSION, { type: 'tested', note: `step ${index}` });
   const session = carnet.sessions.require(SESSION);
   const full = resumeContext(carnet, session);
-  expect(full).toContain('Waiting on you');
+  expect(full).toContain('Waiting on supervisor');
   expect(full).not.toContain('step 9\n');
   expect(full).toContain('step 10');
   expect(full.endsWith('step 29')).toBe(true);
 
   const small = resumeContext(carnet, session, { maxCharacters: 400 });
   expect(small.length).toBeLessThanOrEqual(400);
-  expect(small).toContain('Waiting on you');
+  expect(small).toContain('Waiting on supervisor');
   expect(small.endsWith('step 29')).toBe(true);
   expect(resumeContext(carnet, session, { maxCharacters: 50 })).toHaveLength(50);
 });
@@ -66,7 +66,7 @@ test('the resume summary is one line naming what waits, what runs and the last s
   const summary = resumeSummary(carnet, carnet.sessions.require(SESSION));
   expect(summary).not.toContain('\n');
   expect(summary).toMatch(/^Rucher session .+ resumed: Main: Reviewing the theme; /);
-  expect(summary).toContain('1 waiting on you, first theme-pass (plan validate');
+  expect(summary).toContain('1 waiting on supervisor, first theme-pass (plan validate');
   expect(summary).toContain('1 running');
   expect(summary).toMatch(/last event \d\d:\d\d {2}finished {2}theme-pass/);
   expect(summary.endsWith('Full state: session_resume_info.')).toBe(true);

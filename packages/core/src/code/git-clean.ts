@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import type { AgentWorktree } from '@rucher/carnet';
 import { git, realPath, strictlyInside, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
-import { branchPrefix } from '../worktree-name.ts';
+import { branchPrefix } from './worktree-name.ts';
 
 export interface GitCleanOptions {
   force?: boolean | undefined;

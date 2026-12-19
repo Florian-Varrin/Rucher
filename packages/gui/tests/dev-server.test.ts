@@ -1,0 +1,436 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { type RunningServer, startServer } from '@rucher/server';
+import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harness.ts';
+import { REPOS, seed, seedServerSession, specPath, WORKSPACE } from '../dev/seed.ts';
+import { createLauncher } from '../src/launch/store.ts';
+import type { Client } from '@rucher/protocol';
+import { DISCUSS } from '@rucher/protocol';
+import { toolTarget } from '../src/chat/tools.ts';
+import { nextOptions, RESUME_MESSAGE } from '../src/report/next.ts';
+import {
+  askAnswers,
+  askedQuestions,
+  LATER,
+  nextQuestion,
+  questionOptions,
+} from '../src/questions/questions.ts';
+import {
+  launchParams,
+  plannedAgents,
+  recommendedRoute,
+  routeDecision,
+  spawnName,
+  toDecide,
+  toRoute,
+} from '../src/triage/triage.ts';
+
+const byText = (a: string, b: string) => a.localeCompare(b);
+
+let server: RunningServer | undefined;
+const roots: string[] = [];
+afterEach(async () => {
+  await server?.stop();
+  server = undefined;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function home(): { root: string; env: NodeJS.ProcessEnv } {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  roots.push(root);
+  return { root, env: { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') } };
+}
+
+async function closed(client: { onClose(listener: () => void): void; close(): void }) {
+  await new Promise<void>((resolve) => {
+    client.onClose(() => resolve());
+    client.close();
+  });
+}
+
+async function until<T>(read: () => Promise<T>, check: (value: T) => boolean): Promise<T> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const value = await read();
+    if (check(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('timed out');
+}
+
+async function seeded(): Promise<{ client: Client; sessions: Map<string, string> }> {
+  const { root, env } = home();
+  seed(env, root);
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness(),
+    history: () => Promise.resolve([]),
+    idleMinutes: 0,
+  });
+  await seedServerSession(env, server.socketPath, root);
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const { sessions } = await client.request('session.list', {});
+  return {
+    client,
+    sessions: new Map(sessions.map((session) => [session.name ?? '', session.id])),
+  };
+}
+
+test('the seeded dev server serves its agents and the pending permissions', async () => {
+  const { client, sessions } = await seeded();
+  const snapshot = await until(
+    () => client.request('state.snapshot', {}),
+    (state) => state.runners.filter((runner) => runner.permissions.length > 0).length === 3,
+  );
+  await closed(client);
+  const agents = snapshot.workspaces[0]!.sessions.flatMap((view) => view.agents);
+  expect([...sessions.keys()].sort(byText)).toEqual(['checkout', 'deps', 'store']);
+  expect(
+    agents.map((agent) => [agent.name, agent.status]).sort((a, b) => byText(a[0]!, b[0]!)),
+  ).toEqual([
+    ['audit', 'running'],
+    ['cache-check', 'review'],
+    ['cache-keys', 'answer'],
+    ['cache-lib', 'running'],
+    ['idempotency', 'apply'],
+    ['ledger', 'blocked'],
+    ['pool-size', 'review'],
+    ['redis-client', 'apply'],
+    ['redis-ping', 'blocked'],
+    ['retry-policy', 'answer'],
+    ['webhooks', 'running'],
+  ]);
+  const asked = snapshot.runners
+    .filter((runner) => runner.permissions.length > 0)
+    .map((runner) => [
+      runner.session === sessions.get('deps') ? 'deps' : 'store',
+      runner.agent,
+      runner.permissions[0]!.tool,
+      toolTarget(runner.permissions[0]!.input) ?? '',
+    ])
+    .sort((a, b) => byText(a.join(), b.join()));
+  expect(asked).toEqual([
+    ['deps', null, 'Bash', 'pnpm add ioredis'],
+    ['deps', 'audit', 'Bash', 'pnpm audit'],
+    ['store', null, 'AskUserQuestion', ''],
+  ]);
+});
+
+test("the questions card's answers go one by one: later, discuss, then answered", async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('deps')!;
+  const target = { session, agent: 'cache-keys' };
+  const list = () => client.request('questions.list', { ...target, all: true });
+  let { questions, discussing } = await list();
+  const putOff = new Set<number>();
+  let current = nextQuestion(questions, discussing, putOff)!;
+  expect(questionOptions(current).map((option) => option.label)).toEqual([
+    'ioredis (Recommended)',
+    'node-redis',
+    'Later',
+  ]);
+  await client.request('questions.answer', { ...target, answers: [{ n: 1, answer: LATER }] });
+  putOff.add(1);
+  ({ questions, discussing } = await list());
+  current = nextQuestion(questions, discussing, putOff)!;
+  expect(current.n).toBe(2);
+  expect(questionOptions(current).map((option) => option.answer)).toEqual([
+    'The route and its query',
+    null,
+    LATER,
+  ]);
+  const discussed = await client.request('questions.answer', {
+    ...target,
+    answers: [{ n: 2, answer: DISCUSS }],
+  });
+  expect(discussed.discussing).toEqual([2]);
+  ({ questions, discussing } = await list());
+  expect(nextQuestion(questions, discussing, new Set())!.n).toBe(2);
+  await client.request('questions.answer', {
+    ...target,
+    answers: [{ n: 2, answer: 'The route only' }],
+  });
+  const done = await client.request('questions.answer', {
+    ...target,
+    answers: [{ n: 1, answer: questionOptions(questions[0]!)[0]!.answer! }],
+  });
+  expect([done.open, done.status]).toEqual([0, 'review']);
+  await closed(client);
+});
+
+test('the triage card decides, routes, launches the planned agent and sends back', async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('deps')!;
+  const target = { session, agent: 'cache-check' };
+  let listed = await client.request('findings.list', { ...target, all: true });
+  expect(listed.routes).toEqual([
+    'send back',
+    'in main',
+    'implement',
+    'promote implement',
+    'plan',
+    'research',
+  ]);
+  expect(toDecide(listed.findings, listed.discussing).map((finding) => finding.n)).toEqual([
+    1, 2, 3,
+  ]);
+  await client.request('findings.decide', {
+    ...target,
+    decisions: [1, 2].map((n) => ({ n, decision: 'fix' as const })),
+  });
+  await client.request('findings.decide', {
+    ...target,
+    decisions: [{ n: 3, decision: 'ignored', reason: 'named once' }],
+  });
+  listed = await client.request('findings.list', { ...target, all: true });
+  const routing = toRoute(listed.findings);
+  const decisions = routing.map((finding) => {
+    const route = recommendedRoute(listed.routes, finding, listed.inRun)!;
+    return routeDecision(finding.n, { route, name: spawnName(finding) });
+  });
+  expect(decisions).toEqual([
+    { n: 1, decision: 'sent' },
+    { n: 2, decision: 'spawned', agent: 'fix-session-store', kind: 'implement' },
+  ]);
+  const result = await client.request('findings.decide', { ...target, decisions });
+  expect([result.outcome, result.sent]).toEqual(['closed', [1]]);
+  const planned = plannedAgents(result.findings);
+  expect(planned).toEqual([{ name: 'fix-session-store', kind: 'implement', n: [2] }]);
+  await client.request('agent.create', {
+    ...launchParams(session, 'cache-check', planned[0]!),
+    worktree: false,
+    mission: 'Fix finding 2 of cache-check.',
+  });
+  listed = await client.request('findings.list', { ...target, all: true });
+  expect(plannedAgents(listed.findings)).toEqual([]);
+  await closed(client);
+});
+
+test("the main's AskUserQuestion takes its answers through permission.resolve", async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('store')!;
+  const replied = new Promise<string>((resolve) =>
+    client.on('chat.message', (event) => {
+      if (event.session === session) resolve(event.text);
+    }),
+  );
+  await client.request('state.subscribe', {});
+  const snapshot = await until(
+    () => client.request('state.snapshot', {}),
+    (state) => state.runners.some((runner) => runner.session === session && runner.permissions[0]),
+  );
+  const permission = snapshot.runners.find((runner) => runner.session === session)!.permissions[0]!;
+  const questions = askedQuestions(permission.input)!;
+  const answers = askAnswers(questions, { [questions[0]!.question]: ['Redis'] }, {})!;
+  expect(answers).toEqual({ 'Which cache store for the sessions?': 'Redis' });
+  await client.request('permission.resolve', { id: permission.id, decision: 'allow', answers });
+  expect(await replied).toBe('You chose Redis.');
+  await closed(client);
+});
+
+test('the scripted main streams reasoning, tools and its reply, and keeps a transcript', async () => {
+  const { root, env } = home();
+  seed(env, root);
+  const transcripts: Transcripts = new Map();
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness({ transcripts }),
+    history: scriptedHistory(transcripts),
+    idleMinutes: 0,
+  });
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const events: string[] = [];
+  for (const event of [
+    'chat.reasoning',
+    'chat.tool',
+    'chat.delta',
+    'chat.message',
+    'context',
+  ] as const) {
+    client.on(event, (payload) => {
+      const detail = 'status' in payload ? `${payload.name}:${payload.status}` : '';
+      events.push(`${event}${detail ? ` ${detail}` : ''}`);
+    });
+  }
+  const done = new Promise<void>((resolve) => client.on('context', () => resolve()));
+  const { session } = await client.request('session.create', {
+    workspace: WORKSPACE,
+    name: 'work',
+    kind: 'active',
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'work now',
+  });
+  await done;
+  expect(events.filter((event) => event !== 'chat.delta')).toEqual([
+    'chat.reasoning',
+    'chat.tool Read:started',
+    'chat.tool Read:done',
+    'chat.tool Grep:started',
+    'chat.tool Grep:done',
+    'chat.tool Bash:started',
+    'chat.tool Bash:failed',
+    'chat.tool Edit:started',
+    'chat.tool Edit:done',
+    'chat.tool Bash:started',
+    'chat.tool Bash:done',
+    'chat.message',
+    'context',
+  ]);
+  expect(events.filter((event) => event === 'chat.delta').length).toBeGreaterThan(1);
+  const { messages } = await client.request('chat.history', { session: session.id });
+  expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+  await closed(client);
+});
+
+test('an agent launched from a client runs its own thread, and its launch reaches the main folded in its next message', async () => {
+  const { root, env } = home();
+  seed(env, root);
+  const transcripts: Transcripts = new Map();
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness({ transcripts }),
+    history: scriptedHistory(transcripts),
+    idleMinutes: 0,
+  });
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const contexts: string[][] = [];
+  client.on('main.context', (event) => contexts.push(event.lines));
+  const replies: string[] = [];
+  const waiters: (() => void)[] = [];
+  client.on('chat.message', (event) => {
+    if (event.agent !== 'cache-lib') return;
+    replies.push(event.text);
+    waiters.shift()?.();
+  });
+  const replied = () => new Promise<void>((resolve) => waiters.push(resolve));
+  const briefed = replied();
+  await seedServerSession(env, server.socketPath, root);
+  await briefed;
+  const { sessions } = await client.request('session.list', {});
+  const session = sessions.find((item) => item.name === 'deps')!.id;
+
+  const [launch] = contexts;
+  expect(launch).toHaveLength(1);
+  expect(launch![0]).toContain('cache-lib');
+  const main = (await client.request('chat.history', { session })).messages;
+  expect(main[0]!.text).toMatch(/^<rucher-context>\n.*cache-lib[\s\S]*<\/rucher-context>\n\nask /);
+
+  const answered = replied();
+  await client.request('chat.send', {
+    session,
+    target: { to: 'agent', name: 'cache-lib' },
+    text: 'which one?',
+  });
+  await answered;
+  expect(replies[1]).toBe('echo: which one?');
+  const thread = (await client.request('chat.history', { session, agent: 'cache-lib' })).messages;
+  expect(thread.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+  await closed(client);
+});
+
+test('the launch card starts a cold worktree agent on the seeded server', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  seed(env, root);
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness(),
+    history: () => Promise.resolve([]),
+    idleMinutes: 0,
+  });
+  await seedServerSession(env, server.socketPath, root);
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const { sessions } = await client.request('session.list', {});
+  const session = sessions.find((item) => item.name === 'deps')!.id;
+  const { references } = await client.request('ref.list', { session });
+  expect(references.map((reference) => [reference.path, reference.title])).toEqual([
+    [specPath(root), 'Cache design'],
+  ]);
+
+  const launcher = createLauncher();
+  launcher.attach(client);
+  await launcher.open(session, WORKSPACE, { task: 'Add a Redis cache', pick: 'implement' });
+  const { state } = launcher;
+  expect(state.suggestion).toMatchObject({ mode: 'cold', repos: REPOS });
+  expect(state.suggestion!.forkUnavailable).toMatch(/cannot fork/);
+  expect(launcher.problem()).toBe('Pick a repo');
+  state.form.repo = 'shop-web';
+  const result = await launcher.launch();
+  expect(state.error).toBeNull();
+  expect(result).toMatchObject({ mode: 'cold', agent: { name: 'add-a-redis', kind: 'implement' } });
+  const { agents } = await client.request('agent.list', { session });
+  // Seeded agents can share a started_at second, so their order is not fixed.
+  expect(agents.map((agent) => agent.name).sort()).toEqual(
+    [
+      'cache-lib',
+      'cache-keys',
+      'redis-client',
+      'pool-size',
+      'redis-ping',
+      'cache-check',
+      'audit',
+      'add-a-redis',
+    ].sort(),
+  );
+  await new Promise<void>((resolve) => {
+    client.onClose(() => resolve());
+    client.close();
+  });
+});
+
+test('the report card reads a summary with its then steps, and its gestures reach the agents', async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('deps')!;
+  const { summary } = await client.request('agent.report', { session, agent: 'pool-size' });
+  expect(summary?.then).toEqual(['promote implement', 'inject', 'promote plan']);
+  expect(nextOptions(summary!).map((option) => [option.label, option.recommended])).toEqual([
+    ['Implement next', true],
+    ['Inject', false],
+    ['Inject and summarize', false],
+    ['Plan next', false],
+    ['Close', false],
+    ['Later', false],
+  ]);
+  const injected = await client.request('agent.inject', { session, agent: 'pool-size' });
+  expect([injected.part, injected.lineCount]).toEqual(['for the main', 1]);
+
+  const blocked = await client.request('agent.report', { session, agent: 'redis-ping' });
+  expect(blocked.summary?.blocked).toEqual(['Tried `redis-cli ping`: connection refused.']);
+  expect(nextOptions(blocked.summary!).map((option) => option.type)).toEqual([
+    'resume',
+    'close',
+    'later',
+  ]);
+  const resumed = await client.request('agent.modify', {
+    session,
+    agent: 'redis-ping',
+    text: RESUME_MESSAGE,
+  });
+  expect(resumed.agent.status).toBe('running');
+
+  const promoted = await client.request('agent.promote', {
+    session,
+    agent: 'pool-size',
+    kind: 'plan',
+  });
+  expect([promoted.agent.kind, promoted.agent.status]).toEqual(['plan', 'running']);
+
+  const apply = await client.request('agent.report', { session, agent: 'redis-client' });
+  expect(nextOptions(apply.summary!)[0]).toMatchObject({ type: 'apply', recommended: true });
+  const dropped = await client.request('agent.close', {
+    session,
+    agent: 'redis-client',
+    reason: 'dropped',
+  });
+  expect(dropped.agent.status).toBe('closed');
+  await closed(client);
+});

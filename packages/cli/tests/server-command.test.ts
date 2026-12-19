@@ -77,8 +77,15 @@ test('status, start and stop talk to a running server', async () => {
   expect(await serverStatus(io, true)).toBe(0);
   expect(JSON.parse(io.output.join(''))).toMatchObject({ running: true, runners: 0 });
   io.output.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.output.join('')).toMatch(/^already running: pid/);
+  io.output.length = 0;
+  expect(await serverStart(io, true)).toBe(0);
+  expect(JSON.parse(io.output.join(''))).toMatchObject({
+    running: true,
+    started: false,
+    socketPath: server.socketPath,
+  });
   io.output.length = 0;
   const stopped = server.stopped;
   expect(await serverStop(io, false)).toBe(0);
@@ -107,7 +114,7 @@ test('status and start show the harness binary and warn when it is too old', asy
     'warning: Claude Code 2.1.100 at /opt/claude is older than 2.1.345\n',
   );
   io.errors.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.errors.join('')).toContain('older than 2.1.345');
 });
 
@@ -147,6 +154,26 @@ test('chat creates a server session, talks to its main, answers a permission', a
   expect(harness.runners[1]?.opts.sessionId).toBe(harness.runners[0]?.id);
 });
 
+test('chat prints AskUserQuestion and refuses Allow without answers', async () => {
+  const { io, harness } = await boot();
+  const input = typed(io, [
+    ['use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}', 'AskUserQuestion:'],
+    ['y', 'needs answers'],
+    ['n', 'denied'],
+    ['/quit'],
+  ]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'ask', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('Keep the cron?');
+  expect(output).toContain('Allow without answers is refused');
+  expect(output).toContain('AskUserQuestion needs answers: use the GUI, or type n to skip.');
+  expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual([
+    'use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}',
+  ]);
+});
+
 test('chat drops a permission answered by another client, and keeps slash commands', async () => {
   const { io, server, harness } = await boot();
   const other = await connectOrSpawn({
@@ -184,6 +211,65 @@ test('chat says a turn failed and prompts again', async () => {
   expect(io.output.join('')).toContain('[turn failed]\n');
   // The first prompt, then the one after the failed turn.
   expect(prompts).toBe(2);
+});
+
+test('chat routes @agent, @all and /interrupt @agent, and prints agent lines with their name', async () => {
+  const { io, server, harness } = await boot();
+  expect(
+    await serverChat(
+      io,
+      { create: { workspace: 'shop', name: 'cart', temp: false } },
+      typed(io, [['/quit']]),
+    ),
+  ).toBe(0);
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  const { agent } = await other.request('agent.create', {
+    session: 'cart',
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const look = () => harness.runners.findLast((runner) => runner.opts.agent?.id === agent.id)!;
+  await until(() => look().sent.length === 1);
+  const main = harness.runners[0]!;
+  const report = join(tempDirectory('report-'), 'look.md');
+  writeFileSync(report, '## For the main\n\n- done\n');
+  io.output.length = 0;
+  const input = typed(io, [
+    ['@look hello', '[look] echo: hello\n'],
+    ['@all status?', '[look] echo: status?\n'],
+    ['@nobody hi', 'echo: @nobody hi'],
+    ['/interrupt @look'],
+    [
+      `@look call agent_done ${JSON.stringify({ name: 'look', report_path: report })}`,
+      '[look] [ended: review',
+    ],
+    ['/quit'],
+  ]);
+  expect(await serverChat(io, { session: 'cart' }, input)).toBe(0);
+  await until(() => main.sent.length === 2);
+  expect(
+    look()
+      .sent.map((sent) => sent.text)
+      .slice(1),
+  ).toEqual(['hello', 'status?', expect.stringContaining('call agent_done')]);
+  // The main is told of the launch it did not make, ahead of the human's message.
+  expect(main.sent.map((sent) => sent.text)).toEqual([
+    expect.stringMatching(
+      /^<rucher-context>\nagent look launched [^\n]*\n<\/rucher-context>\n\nstatus\?$/,
+    ),
+    '@nobody hi',
+  ]);
+  const output = io.output.join('');
+  expect(output).toContain('</rucher-context>\n\nstatus?\n');
+  expect(output).toContain('[look] [agent_done]\n');
+  expect(output).toContain('[look] [ended: review]\n');
+  other.close();
 });
 
 test('the interface of a new session: flag, then config, then claude-code', () => {

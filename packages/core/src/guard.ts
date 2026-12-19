@@ -76,12 +76,12 @@ function realish(path: string): string {
   }
 }
 
-function inside(path: string, folder: string): boolean {
+export function inside(path: string, folder: string): boolean {
   const rest = relative(realish(folder), realish(path));
   return rest === '' || (!rest.startsWith('..') && !isAbsolute(rest));
 }
 
-function absolute(path: string, cwd: string | undefined): string {
+export function absolute(path: string, cwd: string | undefined): string {
   if (path === '~' || path.startsWith('~/')) return join(homedir(), path.slice(1));
   return isAbsolute(path) ? path : resolve(cwd ?? '/', path);
 }

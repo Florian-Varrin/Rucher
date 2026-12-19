@@ -1,0 +1,22 @@
+{
+  "method": "kinds.customize",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "method": "kinds.customize",
+    "params": {
+      "name": "review",
+      "layer": "user"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "result": {
+      "name": "review",
+      "layer": "user",
+      "path": "/home/dev/.config/rucher/kinds/review.md",
+      "created": true
+    }
+  }
+}

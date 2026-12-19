@@ -1,0 +1,24 @@
+{
+  "method": "workflows.customize",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 63,
+    "method": "workflows.customize",
+    "params": {
+      "workspace": "shop",
+      "name": "feature",
+      "layer": "workspace",
+      "as": "shop-feature"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 63,
+    "result": {
+      "name": "shop-feature",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/workflows/shop-feature.md",
+      "created": true
+    }
+  }
+}

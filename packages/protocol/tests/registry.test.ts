@@ -7,6 +7,7 @@ import {
   isEventName,
   isMethodName,
   METHODS,
+  PARITY,
   parseLine,
   RequestSchema,
 } from '../src/index.ts';
@@ -34,13 +35,52 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.create',
     'session.resume',
     'session.close',
+    'launch.suggest',
+    'agent.create',
+    'agent.list',
+    'agent.context',
+    'agent.report',
+    'agent.promote',
+    'agent.inject',
+    'agent.modify',
+    'agent.close',
+    'queue.reorder',
     'chat.send',
     'chat.interrupt',
+    'chat.compact',
     'chat.history',
+    'questions.list',
+    'questions.answer',
+    'findings.list',
+    'findings.decide',
     'permission.resolve',
+    'kinds.list',
+    'kinds.show',
+    'kinds.check',
+    'kinds.save',
+    'kinds.customize',
+    'kinds.delete',
+    'workflows.list',
+    'workflows.show',
+    'workflows.check',
+    'workflows.save',
+    'workflows.customize',
+    'workflows.delete',
     'config.show',
+    'ref.add',
+    'ref.list',
+    'ref.remove',
   ]);
-  expect(EVENTS['agent.done'].reserved).toEqual(['produced', 'recommendedThen']);
+});
+
+test('every final method has a parity entry, and one without a tool says why', () => {
+  const finals = Object.keys(METHODS).filter(
+    (name) => METHODS[name as keyof typeof METHODS].status === 'final',
+  );
+  expect(Object.keys(PARITY).sort()).toEqual(finals.sort());
+  for (const [name, entry] of Object.entries(PARITY)) {
+    if (entry.tool === null) expect(entry.reason, name).toBeTruthy();
+  }
 });
 
 test('every fixture exchange is valid against its method schemas', () => {

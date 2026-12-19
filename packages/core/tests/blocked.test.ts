@@ -11,7 +11,7 @@ function fixture() {
   return { carnet, view };
 }
 
-test('an agent waiting on another open agent leaves Waiting on you for Waiting on agents', () => {
+test('an agent waiting on another open agent leaves Waiting on supervisor for Waiting on agents', () => {
   const { carnet, view } = fixture();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(renderSections(view())).toBe(
@@ -19,7 +19,7 @@ test('an agent waiting on another open agent leaves Waiting on you for Waiting o
       'Main',
       '  idle',
       '',
-      'Waiting on you',
+      'Waiting on supervisor',
       '  nothing',
       '',
       'Waiting on agents',

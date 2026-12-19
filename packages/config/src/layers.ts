@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DEFINITION_LAYERS, DEFINITION_NAME, type DefinitionLayer } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
 
@@ -44,6 +44,14 @@ export interface Layered<T> {
   top: Map<string, Definition<T>>;
   resolved: Map<string, Resolved<T>>;
   problems: LayerProblem[];
+  /** Every definition read, of every layer. */
+  all: Definition<T>[];
+}
+
+/** A definition checked before it is written: read in place of the file at its path, or as a new one. */
+export interface DraftFile {
+  path: string;
+  source: string;
 }
 
 export interface LayeredOptions<T> {
@@ -60,6 +68,9 @@ export interface LayeredOptions<T> {
   fallback?: boolean;
   /** Other folders this load reads, included in the cache key. */
   reads?: readonly string[];
+  draft?: DraftFile | undefined;
+  /** Never cached, as a load with a draft: what it depends on is not all on disk. */
+  uncached?: boolean | undefined;
 }
 
 const NAME = DEFINITION_NAME;
@@ -82,12 +93,14 @@ function fileDefinition<T>(
   layer: Layer,
   path: string,
   parse: LayeredOptions<T>['parse'],
+  draft: DraftFile | undefined,
 ): Definition<T> {
   const fallbackName = basename(path, '.md');
   // A parse error after the name is read still replaces that name, not the file name.
   let declaredName: string | undefined;
   try {
-    const { meta, body } = parseFrontmatter(readFileSync(path, 'utf8'));
+    const text = draft?.path === path ? draft.source : readFileSync(path, 'utf8');
+    const { meta, body } = parseFrontmatter(text);
     const { name = fallbackName, extends: base, ...rest } = meta;
     if (typeof name !== 'string' || !NAME.test(name)) {
       throw new Error(`name ${JSON.stringify(name)}: lowercase letters, digits and dashes`);
@@ -108,10 +121,16 @@ function readLayer<T>(
   directory: string,
   parse: LayeredOptions<T>['parse'],
   problems: LayerProblem[],
+  draft: DraftFile | undefined,
 ): Map<string, Definition<T>> {
   const definitions = new Map<string, Definition<T>>();
-  for (const file of definitionFiles(directory)) {
-    const definition = fileDefinition(layer, join(directory, file), parse);
+  const files = definitionFiles(directory);
+  if (draft && dirname(draft.path) === directory && !files.includes(basename(draft.path))) {
+    files.push(basename(draft.path));
+    files.sort();
+  }
+  for (const file of files) {
+    const definition = fileDefinition(layer, join(directory, file), parse, draft);
     const twin = definitions.get(definition.name);
     if (twin) {
       problems.push({
@@ -151,6 +170,7 @@ const cache = new Map<string, { stamp: string; layered: Layered<unknown> }>();
  * Kept until a file of its folders, or of `reads`, changes.
  */
 export function loadLayered<T>(options: LayeredOptions<T>): Layered<T> {
+  if (options.draft || options.uncached) return readLayered(options);
   const reads = options.reads ?? [];
   const key = JSON.stringify([options.directories, reads]);
   const stamp = [...options.directories.map(({ path }) => path), ...reads]
@@ -179,7 +199,7 @@ function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
   const layers = [
     builtIns,
     ...options.directories.map(({ layer, path }) =>
-      readLayer(layer, path, options.parse, problems),
+      readLayer(layer, path, options.parse, problems, options.draft),
     ),
   ];
 
@@ -296,5 +316,5 @@ function readLayered<T>(options: LayeredOptions<T>): Layered<T> {
       else resolved.delete(issue.name);
     }
   }
-  return { top, resolved, problems };
+  return { top, resolved, problems, all: layers.flatMap((layer) => [...layer.values()]) };
 }
