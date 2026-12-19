@@ -22,7 +22,7 @@ export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interfa
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
 export const BLOCKED_HEADER = 'Waiting on agents';
-export const MAIN_WAITING_SUFFIX = '(waiting on you)';
+export const MAIN_WAITING_SUFFIX = '(waiting on supervisor)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
 export function renderTableLine(item: TableItem): string {
@@ -31,7 +31,11 @@ export function renderTableLine(item: TableItem): string {
 
 const TURN_MARKS = {
   working: { emoji: MAIN_WORKING_EMOJI, suffix: MAIN_WORKING_SUFFIX, alone: 'main working' },
-  waiting: { emoji: MAIN_WAITING_EMOJI, suffix: MAIN_WAITING_SUFFIX, alone: 'waiting on you' },
+  waiting: {
+    emoji: MAIN_WAITING_EMOJI,
+    suffix: MAIN_WAITING_SUFFIX,
+    alone: 'waiting on supervisor',
+  },
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
@@ -108,7 +112,7 @@ export function renderSections(view: SessionView): string {
   const out: string[] = [];
   // Always shown, so the sections below never jump when a turn starts or ends.
   out.push(MAIN_HEADER, `  ${renderMainLine(view.main, view.turn)}`, '');
-  out.push('Waiting on you');
+  out.push('Waiting on supervisor');
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = nameWidth(view.waiting);
   view.waiting.forEach((line, index) => {

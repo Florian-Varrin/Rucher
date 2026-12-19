@@ -58,7 +58,7 @@ test('one start skill for every kind, a cold agent per built-in, and next covers
   const next = files.get('skills/next/SKILL.md') ?? '';
   expect(frontmatterOf(next).name).toBe('next');
   expect(next).toContain('`agent_report`');
-  expect(next).toContain('the first agent of "Waiting on you"');
+  expect(next).toContain('the first agent of "Waiting on supervisor"');
   expect(next).toContain('`Next:` steps');
   expect(next.length).toBeLessThan(1000);
 });

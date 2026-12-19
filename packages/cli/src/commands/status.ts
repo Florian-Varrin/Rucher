@@ -28,7 +28,7 @@ export interface StatusOptions {
   rows?: number | undefined;
 }
 
-const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on you', BLOCKED_HEADER, 'Running']);
+const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on supervisor', BLOCKED_HEADER, 'Running']);
 
 const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
 
@@ -79,7 +79,7 @@ function sessionBlock(view: SessionView, io: Io): string {
   return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
 }
 
-const CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on you'];
+const CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on supervisor'];
 
 function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);

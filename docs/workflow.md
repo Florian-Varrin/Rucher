@@ -33,7 +33,7 @@ Every agent has a kind: it sets what the agent may do, what it hands in and its 
 Research gathers information (how something works, why, what exists), even when a fix will follow; plan is for a change whose approach needs planning. A plan agent is a Rucher fork started with `agent_start`, not Claude Code's built-in `Plan` subagent or plan mode: only a Rucher agent shows in the pane and hands its questions to the human.
 
 - **Launch:** `/rucher:start <kind|workflow> <task>`, also for a request in words. `agent_start` resolves the kind, custom ones included, and returns the exact `Launch:` line. The contract reaches the agent from Carnet (its start hook, `agent_brief`), so the launch prompt does not repeat it.
-- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on you". When the agent meant is unclear, ask back.
+- **Next:** `/rucher:next [agent] [--text]`, also for a request in words ("inject auth", "apply webhook", "handle the next one"): `agent_report` gives the report's summary and the steps of the agent's next action; without a name, the first agent of "Waiting on supervisor". When the agent meant is unclear, ask back.
 
 <!-- skill:skip start -->
 
@@ -133,11 +133,11 @@ auth stays in a cookie session: partner SSO requires cookies
 
 The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on you" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
+"Waiting on supervisor" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on you" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on you" once that agent closes), the running agents, and the legends pinned to the bottom.
+- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on supervisor" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on supervisor" once that agent closes), the running agents, and the legends pinned to the bottom.
 - `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, pushed, pr, triaged, dropped, with report links, commit shas and PR links.
 - Nothing about status in the chat.
 

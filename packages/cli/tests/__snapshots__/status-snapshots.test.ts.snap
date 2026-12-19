@@ -7,7 +7,7 @@ docs
 Main
   idle
 
-Waiting on you
+Waiting on supervisor
   nothing
 
 Running
@@ -15,9 +15,9 @@ Running
 
 shop
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   1.📌 📥 [im] webhook     apply
   2. ❓ [pl] cache       validate · 1 question
   3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
@@ -30,7 +30,7 @@ Running
   ⏳ [im] billing — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --all snapshot > all kind 1`] = `
@@ -40,7 +40,7 @@ docs
 Main
   idle
 
-Waiting on you
+Waiting on supervisor
   nothing
 
 Running
@@ -48,16 +48,16 @@ Running
 
 shop
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   1. 👀 [rs] auth  inject
 
 Running
   nothing
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --watch first frame snapshot 1`] = `
@@ -66,9 +66,9 @@ exports[`rucher status --watch first frame snapshot 1`] = `
   "[H[2JHH:MM - shop · test-workspace
 
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   1.📌 📥 [im] webhook     apply
   2. ❓ [pl] cache       validate · 1 question
   3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
@@ -101,8 +101,8 @@ Running
 
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer
-👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing
+❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
   "[?25h",
 ]
 `;
@@ -111,9 +111,9 @@ exports[`rucher status snapshot, once > color 1`] = `
 "[2mHH:MM[22m - [36mshop · test-workspace[39m
 
 [1mMain[22m
-[33m  ⏸ Step 1 — applying (waiting on you)[39m
+[33m  ⏸ Step 1 — applying (waiting on supervisor)[39m
 
-[1mWaiting on you[22m
+[1mWaiting on supervisor[22m
   1.📌 📥 [im] webhook     apply
   2. ❓ [2m[pl][22m cache       validate · 1 question
   3. 👀 [2m[rv][22m webhook-qa  triage · 1 finding (1 blocking) → webhook
@@ -126,16 +126,16 @@ exports[`rucher status snapshot, once > color 1`] = `
   ⏳ [2m[im][22m billing — migrating the schema
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
-[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
+[2m⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
 `;
 
 exports[`rucher status snapshot, once > default 1`] = `
 "HH:MM - shop · test-workspace
 
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   1.📌 📥 [im] webhook     apply
   2. ❓ [pl] cache       validate · 1 question
   3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
@@ -148,16 +148,16 @@ Running
   ⏳ [im] billing — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > kind 1`] = `
 "HH:MM - shop · test-workspace
 
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   1. ❓ [pl] cache  validate · 1 question
 
 Waiting on agents
@@ -167,7 +167,7 @@ Running
   nothing
 
 [pl] plan
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > narrow 1`] = `
@@ -176,7 +176,7 @@ exports[`rucher status snapshot, once > narrow 1`] = `
 Main
   ⏸ Step 1 — applying (waitin…
 
-Waiting on you
+Waiting on supervisor
   1.📌 📥 [im] webhook     apply
   2. ❓ [pl] cache       valid…
   3. 👀 [rv] webhook-qa  triag…
@@ -189,7 +189,7 @@ Running
   ⏳ [im] billing — migrating …
 
 [im] implement · [pl] plan · …
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > other 1`] = `
@@ -198,23 +198,23 @@ exports[`rucher status snapshot, once > other 1`] = `
 Main
   idle
 
-Waiting on you
+Waiting on supervisor
   nothing
 
 Running
   ⏳ [rs] docs
 
 [rs] research
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > rows 1`] = `
 "HH:MM - shop · test-workspace
 
 Main
-  ⏸ Step 1 — applying (waiting on you)
+  ⏸ Step 1 — applying (waiting on supervisor)
 
-Waiting on you
+Waiting on supervisor
   … 4 more
 
 Waiting on agents
@@ -222,5 +222,5 @@ Waiting on agents
   … 3 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;

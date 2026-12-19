@@ -249,7 +249,7 @@ function key(
               <span
                 v-if="session.view?.waiting.length"
                 class="badge"
-                :aria-label="`${session.view.waiting.length} waiting on you`"
+                :aria-label="`${session.view.waiting.length} waiting on supervisor`"
                 data-testid="tree-waiting"
                 >{{ session.view.waiting.length }}</span
               >

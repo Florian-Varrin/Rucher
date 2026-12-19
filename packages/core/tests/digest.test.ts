@@ -48,7 +48,7 @@ test('compact and clear put the session state first; resume keeps its one line',
   for (const source of ['compact', 'clear']) {
     const [digest] = start(carnet, root, source).contextParts;
     expect(digest).toMatch(/^Rucher session .+, current state:\nMain: Reviewing the theme\n/);
-    expect(digest).toContain('Waiting on you\n');
+    expect(digest).toContain('Waiting on supervisor\n');
     expect(digest).toMatch(/\n {2}.+ cache +validate · 2 questions/);
     expect(digest).toMatch(/\n {2}.+ queue +validate · 2 questions/);
     expect(digest).toMatch(

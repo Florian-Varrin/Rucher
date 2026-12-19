@@ -811,8 +811,8 @@ test('agent_report keeps an implement short and counts a review by severity', as
   );
 });
 
-test('agent_report without a name takes the first of Waiting on you, a pin first', async () => {
-  expect((await call('agent_report')).text).toBe('Nothing waiting on you.');
+test('agent_report without a name takes the first of Waiting on supervisor, a pin first', async () => {
+  expect((await call('agent_report')).text).toBe('Nothing waiting on supervisor.');
   await call('agent_start', { name: 'auth', task: 't', kind: 'research' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   await call('agent_start', { name: 'cache', task: 't', kind: 'plan' });
@@ -1051,7 +1051,7 @@ test('a decided finding is refused unless overridden', async () => {
   ).toBe('decided 1 · 1 to decide, 1 to route of 2');
 });
 
-test('an override that opens a finding puts a triaged review back on Waiting on you', async () => {
+test('an override that opens a finding puts a triaged review back on Waiting on supervisor', async () => {
   for (const decision of ['deferred', 'fix'] as const) {
     const name = `again-${decision}`;
     await call('agent_start', {

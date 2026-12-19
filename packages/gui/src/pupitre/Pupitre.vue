@@ -247,7 +247,7 @@ async function askMain(session: string, text: string): Promise<void> {
 
       <section aria-labelledby="waiting-title">
         <h3 id="waiting-title" class="waiting-title">
-          Waiting on you
+          Waiting on supervisor
           <button
             v-if="current.served && view?.waiting.length"
             type="button"

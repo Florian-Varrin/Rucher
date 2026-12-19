@@ -27,21 +27,21 @@ test('renders the default session as plain text without color', () => {
     'Main',
     '  ⚙️ Step 1 — applying (main working)',
     '',
-    'Waiting on you',
+    'Waiting on supervisor',
     '  1. ❓ [pl] dto  validate · questions',
     '',
     'Running',
     '  ⏳ [pl] banner',
     '',
     '[pl] plan',
-    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+    '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
   ]);
 });
 
 test('colors headers and the main working line when color is on', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
-  expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
+  expect(text).toContain('\x1b[1mWaiting on supervisor\x1b[22m');
   expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
 });
 
@@ -122,10 +122,10 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
   expect(lines.filter((line) => line === LEGEND)).toHaveLength(1);
   expect(lines.at(-1)).toBe(LEGEND);
-  expect(lines.filter((line) => line === 'Waiting on you')).toHaveLength(2);
+  expect(lines.filter((line) => line === 'Waiting on supervisor')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
-      line !== '' && (lines[index + 1] === 'Waiting on you' || lines[index + 1] === 'Main'),
+      line !== '' && (lines[index + 1] === 'Waiting on supervisor' || lines[index + 1] === 'Main'),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });

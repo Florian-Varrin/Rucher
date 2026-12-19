@@ -19,12 +19,12 @@ export const STATUS_EMOJI: Record<string, string> = {
 
 export const TURN_MARKS: Record<Turn, { emoji: string; label: string }> = {
   working: { emoji: '⚙️', label: 'main working' },
-  waiting: { emoji: '⏸', label: 'waiting on you' },
+  waiting: { emoji: '⏸', label: 'waiting on supervisor' },
   failed: { emoji: '⚠', label: 'turn failed' },
 };
 
 export const LEGEND =
-  '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running';
+  '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running';
 
 export function statusEmoji(status: string): string {
   return STATUS_EMOJI[status] ?? '';

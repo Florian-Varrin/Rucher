@@ -103,7 +103,7 @@ export function locateAgent(carnet: Carnet, name: string): { session: Session; a
   );
 }
 
-// The named agent (or the only one starting with it), else the first of Waiting on you, so the
+// The named agent (or the only one starting with it), else the first of Waiting on supervisor, so the
 // model never sorts the queue itself.
 export function nextAgent(carnet: Carnet, session: string, prefix?: string): string | undefined {
   if (!prefix) {

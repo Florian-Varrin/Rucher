@@ -271,7 +271,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       for (const key of now) {
         if (!waitingSeen.has(key)) {
           const agent = key.slice(key.indexOf('/') + 1);
-          platform.notify('Waiting on you', agent);
+          platform.notify('Waiting on supervisor', agent);
         }
       }
     }

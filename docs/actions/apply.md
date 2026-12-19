@@ -18,7 +18,7 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
 3. Run typecheck and tests in the main repo, and audit the comments.
 4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on you". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, `agent_step answered` with `next: running` and note `conflict`, then `SendMessage` the fork the new base: it rebases and finishes again.
 
@@ -30,7 +30,7 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 2. Diff the worktree (`git add -N` for new files) and `git apply -3` it into the main repo, uncommitted; resolve conflicts.
 3. Run typecheck and tests in the main repo, and audit the comments.
 4. Present the check results, how to test, the open questions with recommendations, and a one-line commit message; the summary already showed what was done.
-5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on you". `tested` is optional: it logs the test and keeps the agent on test until the commit.
+5. `agent_step applied`: the agent moves to 🧪 test, first in "Waiting on supervisor". `tested` is optional: it logs the test and keeps the agent on test until the commit.
 
 **A conflict you can't resolve:** revert the partial apply, then `agent_step answered` with `next: running` and the conflict and the new base as `note`: the server sends the note to the agent, which rebases and finishes again.
 
