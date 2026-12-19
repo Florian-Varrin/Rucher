@@ -12,6 +12,7 @@
     "check": "vp check && vue-tsc --noEmit",
     "dev:server": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/server.ts",
     "dev:agent": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/agent.ts",
+    "dev:real": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/real.ts",
     "browser:install": "playwright-mcp install-browser chromium"
   },
   "dependencies": {

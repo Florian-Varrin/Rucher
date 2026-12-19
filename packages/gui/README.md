@@ -45,6 +45,10 @@ server: ws://127.0.0.1:<port>
 
 `?mock` serves `@rucher/protocol`'s fixtures from inside the page (`src/mock/server.ts`): no server. It adds the fixtures' running agent to the served session, and plays resolving a permission and a scripted turn on `chat.send` (reasoning, a read, a failing command, the reply in deltas) of the main, an agent or both, `launch.suggest` and `agent.create` from the fixtures' kinds and workflows, and `ref.*` on an in-page list; the main's first message carries a `main.context` line; and the gestures (`src/mock/gestures.ts`): the fixtures' questions and findings on two agents, an agent waiting on a permission and the main's `AskUserQuestion`.
 
+## Real data
+
+`dev/clone-home.ts <empty dir>` copies the user's Rucher config, Carnet and run directories (not the worktrees) into a new `RUCHER_HOME`. `RUCHER_HOME=<that dir> pnpm run dev:real` then starts, on that clone, the server as `rucher server run` does (the user's Claude Code), the relay and Vite. It never runs on the real home: the server would migrate Carnet past the installed `rucher`.
+
 ## Playwright MCP
 
 The repo's `.mcp.json` (and `.cursor/mcp.json` for grok-build) declares one MCP server, `playwright`, run from this package's `@playwright/mcp` with `playwright-mcp.json`: Playwright's own Chromium (`channel: chromium`), an in-memory profile per run (`isolated`), requests limited to `127.0.0.1` and `localhost`. It never opens the user's Chrome, profile or extensions. `.claude/settings.json` enables it and allows the tools the loop needs: navigation, snapshot, click, typing and keys, hover, select, forms, waits, screenshots, console and network messages, tabs, close and resize. Running code in the page (`browser_evaluate`, `browser_run_code_unsafe`), uploads, drag and drop, dialogs and media emulation still ask.

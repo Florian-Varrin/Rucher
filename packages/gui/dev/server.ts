@@ -1,16 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { WebSocketServer } from 'ws';
-import { createLineDecoder } from '@rucher/protocol';
+import type { WebSocketServer } from 'ws';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts';
+import { startRelay } from './relay.ts';
 import { seed, seedServerSession } from './seed.ts';
 
-// The Rucher server on a throwaway home, seeded, with a WebSocket on 127.0.0.1 that relays each
-// message to its socket: the browser cannot reach a Unix socket, and the real server opens no port.
+// The Rucher server on a throwaway home, seeded, behind the WebSocket relay.
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '0' } } });
 
@@ -50,30 +48,9 @@ try {
   server = running;
   await seedServerSession(env, running.socketPath, root);
 
-  const loopback = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
-  const listener = new WebSocketServer({
-    host: '127.0.0.1',
-    port: Number(values.port),
-    verifyClient: ({ origin }: { origin: string }) => loopback.test(origin),
-  });
-  wss = listener;
-  listener.on('connection', (ws) => {
-    const socket = connect(running.socketPath);
-    const decoder = createLineDecoder();
-    socket.on('data', (chunk: Buffer) => {
-      for (const line of decoder.push(chunk)) ws.send(line);
-    });
-    socket.on('close', () => ws.close());
-    socket.on('error', () => ws.close());
-    ws.on('message', (data: Buffer) => socket.write(`${data.toString()}\n`));
-    ws.on('close', () => socket.end());
-  });
-  await new Promise<void>((resolve, reject) => {
-    listener.once('listening', resolve);
-    listener.once('error', reject);
-  });
-  const { port } = listener.address() as AddressInfo;
-  console.log(JSON.stringify({ ws: `ws://127.0.0.1:${port}`, home: root }));
+  const relay = await startRelay(running.socketPath, Number(values.port));
+  wss = relay.wss;
+  console.log(JSON.stringify({ ws: relay.url, home: root }));
 } catch (error) {
   console.error(error);
   await shutdown(1);
