@@ -1,5 +1,21 @@
 # @rucher/carnet
 
+## 0.7.0-beta.0
+
+### Minor Changes
+
+- 32aaf27: A review can be promoted to implement to fix the findings it kept: triage routes a finding `promote implement`, recorded as `promoted`, and the promoted reviewer takes over the reviewed agent's worktree and base, the reviewed agent being closed (refused while it still runs). A cold reviewer stays cold: it keeps its harness and model and gets its report and kept findings, not its conversation. A workflow loop's `exhausted` step is taken only when the rounds are spent with findings still open; the built-in `feature` review step loops `back: resume source, rounds: 3, exhausted: promote implement`.
+- 32aaf27: Each agent and the main show a run tag `harness·model·effort` on their line in `rucher status`, the GUI pupitre, the chat header and the report card. A fork runs at its main's harness, model and effort; a cold agent at what its launch names. The harness's own reports fill what is unknown: the main's model at session start, the effort of its tool calls, the model the SDK names at init. A server session with no model set keeps the first one the SDK reports on later resumes and forks. `xhigh` joins the efforts. Schema v33 adds the main's effort.
+- 32aaf27: Breaking change. The Rucher server runs a session's agents, at parity with the interactive mode: its main gets `agent_create`, `agent_modify`, `agent_promote`, `agent_inject`, `agent_step` and `agent_report` worded for the server, a client launches with `agent.create`, and each agent runs fork or cold in its own Claude Code conversation with its own token, in a worktree the server makes (`repo` names it in a workspace of several repos), woken and resumed across restarts and ended by `agent_done`. A fork launched during a main turn starts when that turn ends; a main with no conversation yet gives a cold agent. The main is told what happened without it (an agent launched, answered, triaged, injected, finished or blocked from a client) in a `<rucher-context>` block delivered ahead of the human's next message, with a tool result or after a compaction, never as a message of its own. Permission asks are answered by level 1 rules first (read-only tools, Carnet tools, an agent's writes inside its roots), and every decision is journaled with its actor; the main's writes outside the workspace are asked instead of refused, and its `AskUserQuestion` is answered through `permission.resolve` `answers`. An agent token naming another session is refused (`AGENT_BOUND`). Schema v31 adds the decision journal, the main context queue and the agent `harness_ref`, v32 an agent's effort and deferred fork, and v33 the main's effort: these migrations are one-way, and rucher 0.6.x refuses a Carnet at v32 or later, so keep every `rucher` of the machine on this beta once it opened the database.
+
+### Patch Changes
+
+- Updated dependencies [32aaf27]
+- Updated dependencies [32aaf27]
+- Updated dependencies [32aaf27]
+- Updated dependencies [32aaf27]
+  - @rucher/protocol@0.4.0-beta.0
+
 ## 0.6.0
 
 ### Minor Changes
