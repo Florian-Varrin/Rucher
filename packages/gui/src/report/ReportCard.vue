@@ -136,7 +136,7 @@ async function openPromote(kind: string): Promise<void> {
       kind,
     });
     // A worktree it already has is kept: no repo to pick.
-    const needsRepo = suggestion.worktree && !state.summary?.agent.sandbox;
+    const needsRepo = suggestion.repos.length > 0 && !state.summary?.agent.sandbox;
     state.promote.repos = needsRepo && suggestion.repos.length > 1 ? suggestion.repos : [];
     state.promote.forkUnavailable = suggestion.forkUnavailable;
   } catch (error) {

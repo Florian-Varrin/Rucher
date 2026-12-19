@@ -1,7 +1,8 @@
 import { RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
 import { git, SystemError } from '@rucher/system';
-import type { Carnet } from './carnet.ts';
+import type { Carnet } from '../carnet.ts';
+import type { WorkspaceProvider } from '../workspace-provider.ts';
 import { worktreePlaceFor, worktreeRequired, worktreeCommandFor } from './worktree-name.ts';
 
 export interface AgentWorktree {
@@ -79,3 +80,20 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
     // The launch's own error is the one to report.
   }
 }
+
+export const WORKTREE_PROVIDER: WorkspaceProvider = {
+  needed: (definition) => definition.access[0] === 'worktree',
+  check: (carnet, session, input) => {
+    worktreeRepo(carnet, session, input.name, input.kind, input.repo);
+  },
+  provide: (carnet, session, input) => {
+    const worktree = createAgentWorktree(carnet, session, { ...input, baseCommit: input.base });
+    return {
+      path: worktree.path,
+      base: worktree.base,
+      discard: () => removeAgentWorktree(worktree),
+    };
+  },
+  required: (carnet, session, input) =>
+    worktreeRequired(input.kind, worktreeCommandFor(carnet, session, input.name, input.base)),
+};

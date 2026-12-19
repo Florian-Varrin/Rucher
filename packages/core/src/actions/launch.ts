@@ -1,28 +1,22 @@
-import {
-  type Deliver,
-  type DeliverInput,
-  DeliverSchema,
-  deliverText,
-  RucherError,
-} from '@rucher/protocol';
+import { type DeliverInput, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { AttachmentInput } from '@rucher/carnet';
 import { type Agent, agentMode, KIND_REQUIRED, type PromoteAgentInput } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { configLevels } from '../config.ts';
-import { type ConfigLevels, resolveDeliver, type ResolvedRun, resolveRun } from '@rucher/config';
+import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
 import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
 import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
-import { worktreeCommandFor, worktreeRequired } from '../worktree-name.ts';
 import { requireOpenAgent } from './agents.ts';
-import { mainBranch } from '../git-branches.ts';
+import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
-import { type AgentWorktree, createAgentWorktree, removeAgentWorktree } from '../agent-worktree.ts';
+import { WORKSPACE_PROVIDER } from '../domains.ts';
+import type { ProvidedWorkspace } from '../workspace-provider.ts';
 import { promotedMessage } from '@rucher/render';
 
 export interface CreateAgentInput {
@@ -58,56 +52,12 @@ export interface CreateResult {
   effects: AgentEffect[];
 }
 
-/** The kind's definition as the agent keeps it: deliver resolved when it works in a worktree, else none. */
-function withDeliver(
-  carnet: Carnet,
-  name: string,
-  kindDef: KindDefinition,
-  worktree: string | undefined,
-  launch: DeliverInput | undefined,
-): KindDefinition {
-  const { deliver: kindDefault, ...rest } = kindDef;
-  if (!worktree) {
-    if (launch) {
-      throw new RucherError(
-        'DELIVER_UNAVAILABLE',
-        `${name} works without a worktree: deliver only says how far a worktree goes`,
-      );
-    }
-    return rest;
-  }
-  const resolve = (config?: Omit<ConfigLevels, 'session'>) =>
-    resolveDeliver({
-      kind: kindDef.name,
-      bases: kindBases(carnet.kinds(), kindDef.name),
-      kindDefault,
-      launch: launch === undefined ? undefined : DeliverSchema.parse(launch),
-      config,
-    }).value;
-  let value: Deliver;
-  try {
-    value = resolve(configLevels(carnet.env, carnet.workspace));
-  } catch (error) {
-    // A broken config file never stops a fork from starting: the kind's deliver holds.
-    if (!(error instanceof RucherError) || error.code !== 'CONFIG_INVALID') throw error;
-    value = resolve();
-  }
-  if (value.target === 'task') {
-    throw new RucherError(
-      'DELIVER_UNAVAILABLE',
-      `deliver ${deliverText(value)} for ${name}: target task needs the Rucher server's integration worktree; pass deliver with target main or own`,
-    );
-  }
-  const base = value.target === 'own' ? mainBranch(worktree) : undefined;
-  return { ...rest, deliver: base ? { ...value, base } : value };
-}
-
-// A worktree the server made for a launch that then failed goes with it.
-function withWorktree<T>(worktree: AgentWorktree | undefined, run: () => T): T {
+// A workspace the server made for a launch that then failed goes with it.
+function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (worktree) removeAgentWorktree(worktree);
+    workspace?.discard();
     throw error;
   }
 }
@@ -119,22 +69,18 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
-  let made: AgentWorktree | undefined;
-  if (input.worktree === undefined && definition.access[0] === 'worktree') {
+  let made: ProvidedWorkspace | undefined;
+  if (input.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
+    const place = { name: input.name, kind, base: input.baseCommit, repo: input.repo };
     if (!server) {
       throw new RucherError(
         'WORKTREE_REQUIRED',
-        worktreeRequired(kind, worktreeCommandFor(carnet, session, input.name, input.baseCommit)),
+        WORKSPACE_PROVIDER.required(carnet, session, place),
       );
     }
-    made = createAgentWorktree(carnet, session, {
-      name: input.name,
-      kind,
-      baseCommit: input.baseCommit,
-      repo: input.repo,
-    });
+    made = WORKSPACE_PROVIDER.provide(carnet, session, place);
   }
-  return withWorktree(made, () =>
+  return withWorkspace(made, () =>
     createAgent(carnet, session, input, {
       kind,
       definition,
@@ -287,15 +233,15 @@ export function promote(
     definition &&
     input.worktree === undefined &&
     !current.worktree &&
-    definition.access[0] === 'worktree'
-      ? createAgentWorktree(carnet, session, {
+    WORKSPACE_PROVIDER.needed(definition)
+      ? WORKSPACE_PROVIDER.provide(carnet, session, {
           name,
           kind: definition.name,
-          baseCommit: input.baseCommit,
+          base: input.baseCommit,
           repo: input.repo,
         })
       : undefined;
-  return withWorktree(made, () =>
+  return withWorkspace(made, () =>
     promoteAgent(
       carnet,
       session,
@@ -360,10 +306,11 @@ function promoteAgent(
     worktree: input.worktree || undefined,
     worktreeRequired:
       input.worktree === undefined && kindDef
-        ? worktreeRequired(
-            kindDef.name,
-            worktreeCommandFor(carnet, session, name, input.baseCommit),
-          )
+        ? WORKSPACE_PROVIDER.required(carnet, session, {
+            name,
+            kind: kindDef.name,
+            base: input.baseCommit,
+          })
         : undefined,
     kindDef,
     cold,

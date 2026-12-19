@@ -90,7 +90,6 @@ test('launch.suggest fills the card without the main, and says why a fork is not
     kind: 'implement',
     mode: 'cold',
     forkUnavailable: 'the claude-code harness cannot fork',
-    worktree: true,
   });
   // The fixture's agent and document are not in this home.
   expect(replayed.problems).toEqual([
@@ -101,7 +100,7 @@ test('launch.suggest fills the card without the main, and says why a fork is not
     'Add a Redis cache to the product reads.\n\nYou are an implement agent.',
   );
   const plan = await client.request('launch.suggest', { session: 'card', kind: 'plan' });
-  expect(plan).toMatchObject({ mode: 'cold', mission: 'You are a plan agent.' });
+  expect(plan).toMatchObject({ mode: 'cold', mission: 'You are a plan agent.', repos: [] });
 
   await Promise.all(stops.splice(0).map((stop) => stop()));
   const { client: other } = await boot(fakeHarness());

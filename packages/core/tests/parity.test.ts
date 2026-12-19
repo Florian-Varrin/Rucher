@@ -26,3 +26,10 @@ test('every method tool is offered to a server main, and every main tool has a m
   }
   for (const tool of Object.keys(TOOLS_WITHOUT_METHOD)) expect(mainTools, tool).toContain(tool);
 });
+
+test("the server main's only code-domain tool is agent_step", () => {
+  const code = toolsFor('server')
+    .filter((tool) => tool.caller === 'main' && tool.domain === 'code')
+    .map((tool) => tool.name);
+  expect(code).toEqual(['agent_step']);
+});

@@ -29,7 +29,7 @@ export {
   type MergeWorkspacesOptions,
   planWorkspaceMerge,
 } from './workspace/merge.ts';
-export { type GitTreeHolder, type TreeMove } from './workspace/git-trees.ts';
+export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
 export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
 export {
@@ -250,7 +250,7 @@ export {
   queueForMain,
   takeMainContext,
 } from './main-context.ts';
-export { type AgentWorktree, createAgentWorktree } from './agent-worktree.ts';
+export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {
   type OwnPlaces,
   PERMISSION_RULES,
@@ -316,7 +316,7 @@ export {
   writeGenerated,
 } from './run-directory-files.ts';
 export { eventUsage, formatTokens, formatUsage } from '@rucher/render';
-export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './worktree-name.ts';
+export { branchPrefix, DEFAULT_BRANCH_PREFIX } from './code/worktree-name.ts';
 export * from './harnesses/registry.ts';
 export { shellQuote, type UndoStep } from './workspace/undo.ts';
 export * from './mcp/index.ts';
@@ -344,7 +344,7 @@ export {
   type WorkflowRegistry,
   workflowSnapshot,
 } from '@rucher/config';
-export { gitCleanup, type GitCleanOptions } from './workspace/git-clean.ts';
+export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
   checkDefinitions,
   customizeDefinition,

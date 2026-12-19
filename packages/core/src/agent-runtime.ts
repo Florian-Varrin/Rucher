@@ -15,6 +15,9 @@ import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
+import { withDomainRules } from './domains.ts';
+
+const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
 /**
  * What a gesture asks of the process running a server session's agents. A launch starts the agent
@@ -128,7 +131,7 @@ export interface AgentStart {
 
 function agentRules(workspace: Workspace): string {
   const extra = workspaceRules(workspace);
-  const base = `Rucher rules:\n${SERVER_AGENT_RULES}`;
+  const base = `Rucher rules:\n${SERVER_AGENT_RULE_TEXT}`;
   return extra ? `${base}\n\nRules of the ${workspace.name} workspace:\n${extra}` : base;
 }
 
@@ -178,7 +181,7 @@ export function prepareAgentStart(
   return {
     ...base,
     systemAppend: assemblePrompt(workspace, main, carnet.env).text,
-    firstMessage: forkLaunchMessage({ ...launch, rules: SERVER_AGENT_RULES }),
+    firstMessage: forkLaunchMessage({ ...launch, rules: SERVER_AGENT_RULE_TEXT }),
     forkOf: main.harnessRef ?? main.id,
   };
 }

@@ -143,7 +143,7 @@ test('agent_create makes a worktree in the repo it names', async () => {
     repo: 'shop-web',
   });
   const worktree = carnet.agents.require(session, 'cache').worktree!;
-  expect(created).toContain(`Worktree: ${worktree}`);
+  expect(created).toContain(`Works in: ${worktree}`);
   expect(git(worktree, 'show', 'HEAD:README.md')).toBe('shop-web');
   await client.close();
 });

@@ -345,7 +345,7 @@ test('the launch card starts a cold worktree agent on the seeded server', async 
   launcher.attach(client);
   await launcher.open(session, WORKSPACE, { task: 'Add a Redis cache', pick: 'implement' });
   const { state } = launcher;
-  expect(state.suggestion).toMatchObject({ mode: 'cold', worktree: true, repos: REPOS });
+  expect(state.suggestion).toMatchObject({ mode: 'cold', repos: REPOS });
   expect(state.suggestion!.forkUnavailable).toMatch(/cannot fork/);
   expect(launcher.problem()).toBe('Pick a repo');
   state.form.repo = 'shop-web';

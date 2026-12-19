@@ -1,4 +1,4 @@
-import { CORE_RULES, SERVER_RULES } from '@rucher/config';
+import { CODE_RULES, CORE_RULES, SERVER_RULES } from '@rucher/config';
 import { corePromptPath } from '@rucher/system';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +27,7 @@ function writeWorkspacePrompt(root: string, text: string): void {
 
 test('the base rules are the core rules unless the config prompt.md replaces them', () => {
   const { env } = setup();
-  expect(baseRules(env)).toBe(CORE_RULES);
+  expect(baseRules(env)).toBe(`${CORE_RULES}\n${CODE_RULES.core}`);
   mkdirSync(join(env.RUCHER_HOME, 'config'), { recursive: true });
   writeFileSync(corePromptPath(env), '- my own rules\n');
   expect(baseRules(env)).toBe('- my own rules');

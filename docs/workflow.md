@@ -157,21 +157,27 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 - **Skills:** the workflow above, without its reference tables, is the plugin's `rucher` skill. The next-action steps are generated from [actions/](actions/) and each kind's contract from [kinds/](kinds/) into Carnet, which returns them when needed: `agent_report` gives the steps for the agent's state, a fork gets its contract at start and from `agent_brief`. It loads itself when you ask Claude for forks or parallel work, or with `/rucher`. The kinds' launch and final-action skills are generated from [kinds/](kinds/).
 - **Server instructions:** the Rucher MCP server tells every session which tool to use when; no workflow rules there.
 
-`~/.config/rucher/prompt.md` replaces the core rules, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.
+Each rule section is a generic block, then a code block with what only the code domain knows (applying, committing, pushing): a session gets both, the generic lines first. `~/.config/rucher/prompt.md` replaces the core rules, generic and code, and `prompt.md` in a workspace's definition (`~/.config/rucher/workspaces/<name>/`) adds rules for that workspace. Claude Code keeps a session's system prompt until the conversation is compacted, so new rules reach a running session only after its next compaction, or in a new session.
 
 ### Core rules
 
 <!-- prompt:core start -->
 
 - Agents work in parallel; the human handles their results one at a time, in the order they choose.
-- The human decides: only they launch agents, ask for a report or its next action, apply, test and commit. Agents propose and do not push.
+- The human decides: only they launch agents and ask for a report or its next action. Agents propose.
 - Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
 - When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. They do not commit, push or stash; the main sorts their Learnings at the end of a step.
+- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
 - The rucher skill holds the workflow: load it to launch agents or handle their results.
 
 <!-- prompt:core end -->
+
+<!-- prompt:core-code start -->
+
+- Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
+
+<!-- prompt:core-code end -->
 
 ### Server rules
 
@@ -180,7 +186,7 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 <!-- prompt:server start -->
 
 - The human handles results one at a time, in the Rucher app, in the order they choose.
-- The human decides: only they apply, test and commit. You propose, and do not commit or push unless asked.
+- The human decides: you propose.
 - The Main line and the journal live in Carnet: update them through its tools, so every client shows the same state. Status files and status updates in the chat duplicate it.
 - At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
@@ -188,6 +194,12 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 - A `<rucher-context>` block is information from the server, such as an agent launched from the app or one that finished: take it into account, never acknowledge or answer it.
 
 <!-- prompt:server end -->
+
+<!-- prompt:server-code start -->
+
+- Only the human applies, tests and commits. Do not commit or push unless asked.
+
+<!-- prompt:server-code end -->
 
 ### Server agent rules
 
@@ -198,9 +210,15 @@ An agent the Rucher server runs gets these rules: a cold agent in its system pro
 - You are an agent of a Rucher server session: the human follows you in the Rucher app, which shows your status from Carnet.
 - Write your report to the path your first message names, not to a scratchpad: the server keeps it there.
 - `agent_update` at meaningful progress, `agent_done` as your last tool action, then one line that carries no results.
-- Do not commit, push or stash: the human does. Writes outside your worktree, sandbox and report are refused.
+- Writes outside your workspace and report are refused.
 
 <!-- prompt:server-agent end -->
+
+<!-- prompt:server-agent-code start -->
+
+- Do not commit, push or stash: the human does.
+
+<!-- prompt:server-agent-code end -->
 
 ## Workspaces on disk
 

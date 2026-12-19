@@ -43,7 +43,7 @@ test("a fork takes the main's run and needs no mission", () => {
     forkUnavailable: null,
     harness: 'claude-code',
     runSource: "the main's",
-    worktree: false,
+    repos: [],
     mission: null,
     askMain: null,
     problems: [],
@@ -70,7 +70,7 @@ test('without a fork the card goes cold and pre-fills the mission from the task 
   expect(result).toMatchObject({
     mode: 'cold',
     forkUnavailable: NO_FORK.forkUnavailable,
-    worktree: true,
+    repos: ['api'],
     problems: [],
   });
   expect(result.runSource).toMatch(/^run\.default \(/);

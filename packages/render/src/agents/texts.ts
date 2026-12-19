@@ -60,6 +60,8 @@ export interface CreateTextInput {
   mainContext?: { tokens: number; coldAbove?: number | undefined } | undefined;
   // The server runs it: no launch call for the main to make.
   server?: boolean | undefined;
+  // The place the server made for it to work in.
+  worksIn?: string | undefined;
 }
 
 // A fork asked for during the main's turn needs that whole turn, so it starts once the turn ends.
@@ -93,8 +95,8 @@ export function createText(input: CreateTextInput): string {
       ? `\nBrief: ${agent.attachments?.length ?? 0} attachments, the agent reads it with agent_brief`
       : '';
   const start = input.server ? serverStartText(agent) : launchText(agent);
-  const worktree = input.server && agent.worktree ? `\nWorktree: ${agent.worktree}` : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${worktree}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
+  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace\nagent_done keeps the report where the agent writes it${extra}`;
   }

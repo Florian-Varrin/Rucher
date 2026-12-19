@@ -381,8 +381,7 @@ export const LaunchSuggestResultSchema = z.object({
   effort: EffortSchema.nullable(),
   // Where harness and model come from: the main's for a fork, else the config key and its level.
   runSource: z.string(),
-  worktree: z.boolean(),
-  // The workspace's repos by name, for a worktree kind to pick from.
+  // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),
   mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),
   // The main's context is above context.coldAbove: the card suggests cold.

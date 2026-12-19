@@ -33,9 +33,7 @@ const docPath = ref('');
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
-const needsRepo = computed(
-  () => suggestion.value?.worktree === true && suggestion.value.repos.length > 1,
-);
+const needsRepo = computed(() => (suggestion.value?.repos.length ?? 0) > 1);
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const sessionTitle = computed(

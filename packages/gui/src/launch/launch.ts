@@ -94,7 +94,7 @@ export function launchProblem(form: LaunchForm, suggestion: Suggestion | null): 
   if (!form.name.trim()) return 'Name the agent';
   if (!suggestion) return 'Pick a kind or a workflow';
   if (suggestion.mode === 'cold' && !form.mission.trim()) return 'A cold agent needs a mission';
-  if (suggestion.worktree && suggestion.repos.length > 1 && !form.repo) return 'Pick a repo';
+  if (suggestion.repos.length > 1 && !form.repo) return 'Pick a repo';
   return suggestion.problems[0] ?? null;
 }
 

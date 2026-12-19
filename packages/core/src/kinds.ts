@@ -52,11 +52,13 @@ export function mainContext(
 }
 
 export function createAgentText(carnet: Carnet, session: string, result: CreateResult): string {
+  const server = runsAgents(carnet, session);
   return createText({
     ...result,
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
-    server: runsAgents(carnet, session),
+    server,
+    worksIn: server ? (result.agent.worktree ?? undefined) : undefined,
   });
 }
 

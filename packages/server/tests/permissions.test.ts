@@ -111,7 +111,7 @@ test("a worktree agent's edit in its worktree is allowed by rule and journaled",
   expect(await resolved).toMatchObject({
     agent: 'expiry',
     decision: 'allow',
-    by: { kind: 'rule', rule: 'own-worktree' },
+    by: { kind: 'rule', rule: 'own-root' },
   });
   expect((await reply).text).toBe('allowed');
   expect(decisions(agent.id)).toEqual([
@@ -121,7 +121,7 @@ test("a worktree agent's edit in its worktree is allowed by rule and journaled",
       actor: 'rule',
       action: 'allow',
       question: { tool: 'Write', input: { file_path: file, content: 'x' } },
-      answer: { decision: 'allow', rule: 'own-worktree' },
+      answer: { decision: 'allow', rule: 'own-root' },
       latencyMs: expect.any(Number),
     }),
   ]);

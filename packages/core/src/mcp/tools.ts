@@ -58,6 +58,8 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   // The modes that expose it; both when omitted. A tool that drives the harness's own subagents
   // is interactive only: the server does not run them.
   modes?: readonly Mode[];
+  // A tool of a domain the generic base does not know (rule 9).
+  domain?: 'code' | undefined;
   description: string;
   schema: Schema;
   run: (
@@ -623,6 +625,7 @@ const agentStep = defineTool({
   name: 'agent_step',
   access: 'write',
   caller: 'main',
+  domain: 'code',
   description:
     "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
   schema: z.object({

@@ -146,7 +146,7 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
         task: params.task,
         attachments: params.attachments,
       });
-      if (suggestion.worktree && suggestion.repos.length > 1) {
+      if (suggestion.repos.length > 1) {
         Object.assign(item, { state: 'repo', repos: suggestion.repos, repo: suggestion.repos[0] });
         continue;
       }

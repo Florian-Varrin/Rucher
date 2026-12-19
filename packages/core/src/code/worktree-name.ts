@@ -1,9 +1,9 @@
 import { rucherPaths } from '@rucher/system';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import type { Carnet } from './carnet.ts';
+import type { Carnet } from '../carnet.ts';
 import { lenientSetting } from '@rucher/config';
-import type { Workspace } from './workspace/workspace.ts';
+import type { Workspace } from '../workspace/workspace.ts';
 
 export const DEFAULT_BRANCH_PREFIX = 'rucher/';
 

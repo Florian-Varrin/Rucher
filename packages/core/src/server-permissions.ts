@@ -93,13 +93,12 @@ export function serverPermissionRule(
   carnet: Carnet,
   call: ServerToolCall,
 ): PermissionRule | undefined {
-  if (call.agent === undefined) return permissionRule(toolCallOf(call.tool, call.input), {});
+  if (call.agent === undefined)
+    return permissionRule(toolCallOf(call.tool, call.input), { roots: [] });
   const agent = carnet.agents.byId(call.agent);
   if (!agent) return undefined;
   const fence = agentFence(carnet, agent);
   return permissionRule(toolCallOf(call.tool, call.input, call.cwd ?? fence.cwd), {
-    worktree: agent.worktree,
-    sandbox: agent.sandbox,
-    reportPath: fence.reportPath,
+    roots: fence.roots,
   });
 }

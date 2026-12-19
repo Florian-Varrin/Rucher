@@ -42,15 +42,15 @@ function serverSession(): { carnet: Carnet; session: string; repo: string } {
   return { carnet, session: start.session.id, repo };
 }
 
-test('read-only and Carnet tools pass, edits only in the places the row gives', () => {
-  const own = { worktree: '/srv/shop/wt', sandbox: '/srv/shop/sandbox', reportPath: '/srv/r.md' };
-  expect(permissionRule({ tool: 'Grep' }, {})).toBe('read-only-tool');
-  expect(permissionRule({ tool: 'mcp__rucher__agent_done' }, {})).toBe('rucher-tool');
-  expect(permissionRule({ tool: 'Edit', filePath: '/srv/shop/wt/a.ts' }, own)).toBe('own-worktree');
-  expect(permissionRule({ tool: 'Write', filePath: 'b.ts', cwd: '/srv/shop/sandbox' }, own)).toBe(
-    'own-sandbox',
+test('read-only and Carnet tools pass, edits only in the roots the row gives', () => {
+  const own = { roots: ['/srv/shop/wt', '/srv/r.md'] };
+  expect(permissionRule({ tool: 'Grep' }, { roots: [] })).toBe('read-only-tool');
+  expect(permissionRule({ tool: 'mcp__rucher__agent_done' }, { roots: [] })).toBe('rucher-tool');
+  expect(permissionRule({ tool: 'Edit', filePath: '/srv/shop/wt/a.ts' }, own)).toBe('own-root');
+  expect(permissionRule({ tool: 'Write', filePath: 'b.ts', cwd: '/srv/shop/wt' }, own)).toBe(
+    'own-root',
   );
-  expect(permissionRule({ tool: 'Write', filePath: '/srv/r.md' }, own)).toBe('own-report');
+  expect(permissionRule({ tool: 'Write', filePath: '/srv/r.md' }, own)).toBe('own-root');
   expect(permissionRule({ tool: 'Write', filePath: '/srv/shop/a.ts' }, own)).toBeUndefined();
   expect(permissionRule({ tool: 'Bash', command: 'ls' }, own)).toBeUndefined();
   expect(permissionRule({ tool: 'AskUserQuestion' }, own)).toBeUndefined();
@@ -73,8 +73,8 @@ test("a server agent's rules read its row: worktree and report, not the repo", (
       tool: 'Edit',
       input: { file_path: filePath },
     });
-  expect(rule(join(agent.worktree!, 'cart.ts'))).toBe('own-worktree');
-  expect(rule(reportPath(carnet.workspace!, 'expiry', agent.id))).toBe('own-report');
+  expect(rule(join(agent.worktree!, 'cart.ts'))).toBe('own-root');
+  expect(rule(reportPath(carnet.workspace!, 'expiry', agent.id))).toBe('own-root');
   expect(rule(join(repo, 'cart.ts'))).toBeUndefined();
   expect(serverPermissionRule(carnet, { session, tool: 'Edit', input: { file_path: 'x' } })).toBe(
     undefined,

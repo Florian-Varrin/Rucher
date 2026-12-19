@@ -82,5 +82,6 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   session_new: 'A client names a session at session.create',
   session_drop: 'Archiving a session has no method yet',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
-  agent_step: "Apply steps stay the main's until the server applies; a client asks the main",
+  agent_step:
+    "Code domain until step 5: apply steps stay the main's until the server applies; a client asks the main",
 };

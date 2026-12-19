@@ -65,7 +65,7 @@ function suggest(params: Record<string, unknown>): Suggestion {
     mode,
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
-    worktree: row.access?.[0] === 'worktree',
+    repos: row.access?.[0] === 'worktree' ? base.repos : [],
     mission: cold ? `${task ?? 'The task'}.\n\nYou are a ${kind} agent.` : null,
     askMain: cold ? `Launch a cold ${kind} agent for this task: ${task ?? '…'}.` : null,
     problems: [],

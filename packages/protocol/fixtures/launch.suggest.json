@@ -36,7 +36,6 @@
       "model": "opus",
       "effort": "high",
       "runSource": "run.kinds.implement (workspace · key)",
-      "worktree": true,
       "repos": ["shop-api", "shop-web"],
       "mainContext": {
         "tokens": 212000,
