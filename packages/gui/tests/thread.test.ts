@@ -12,7 +12,14 @@ import {
   splitContext,
   visibleItems,
 } from '../src/chat/thread.ts';
-import { failureText, toolActivity, toolLine } from '../src/chat/tools.ts';
+import {
+  failureDetail,
+  failureText,
+  toolActivity,
+  toolDetail,
+  toolLine,
+  toolTarget,
+} from '../src/chat/tools.ts';
 
 const session = 's1';
 
@@ -125,6 +132,14 @@ test('tool lines and activity read in a few words', () => {
     'runs pnpm test',
   );
   expect(failureText([{ type: 'text', text: '\nboom' }])).toBe('boom');
+  const command = `printf "%s" ok && go mod download && go build ./... && go vet ./... && go test ./...\necho $pipestatus`;
+  expect(toolTarget({ command })).toMatch(/…$/);
+  expect(toolDetail({ command })).toBe(command);
+  expect(toolDetail({ file_path: '/repo/src/cache.ts' })).toBe('/repo/src/cache.ts');
+  expect(toolDetail({})).toBeNull();
+  const error = `INVALID_DELIVERABLE: ${'the report misses its sections '.repeat(4)}\nsee the contract`;
+  expect(failureText(error)).toMatch(/…$/);
+  expect(failureDetail([{ type: 'text', text: `\n${error}` }])).toBe(error);
   expect(formatDuration(null)).toBeNull();
   expect(formatDuration(400)).toBe('< 1 s');
   expect(formatDuration(7200)).toBe('7 s');

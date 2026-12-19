@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
-import { toolTarget } from '../chat/tools.ts';
+import { toolDetail, toolTarget } from '../chat/tools.ts';
 import { ASK_USER_QUESTION, askAnswers, askedQuestions } from '../questions/questions.ts';
 import type { Pupitre } from './store.ts';
 
@@ -16,6 +16,10 @@ const free = reactive<Record<string, string>>({});
 const answers = computed(() => (questions.value ? askAnswers(questions.value, picks, free) : null));
 const summary = computed(
   () => toolTarget(props.permission.input) ?? JSON.stringify(props.permission.input),
+);
+// Read whole before Allow: the summary cuts commands and keeps only a file's name.
+const detail = computed(
+  () => toolDetail(props.permission.input) ?? JSON.stringify(props.permission.input, null, 2),
 );
 
 function toggle(question: string, label: string, multi: boolean): void {
@@ -95,7 +99,8 @@ function picked(question: string, label: string): boolean {
     <template v-else>
       <div class="line">
         <span class="who">{{ who }}</span>
-        <code>{{ permission.tool }}: {{ summary }}</code>
+        <code>{{ permission.tool }}</code>
+        <pre data-testid="permission-detail">{{ detail }}</pre>
         <span v-if="permission.reason" class="muted">{{ permission.reason }}</span>
       </div>
       <div class="buttons">
@@ -144,9 +149,19 @@ function picked(question: string, label: string): boolean {
   margin: 0;
   font-size: 0.8rem;
 }
-code {
+code,
+pre {
   font-family: var(--mono);
   overflow-wrap: anywhere;
+}
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow-y: auto;
+  background: var(--field);
+  border-radius: 4px;
+  padding: 0.2rem 0.4rem;
 }
 fieldset {
   border: none;

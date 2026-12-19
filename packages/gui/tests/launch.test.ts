@@ -6,6 +6,7 @@ import {
   agentAttachments,
   createParams,
   emptyForm,
+  freshName,
   type KindRow,
   kindWords,
   launchProblem,
@@ -30,6 +31,13 @@ test('a name comes from the task, accents and punctuation dropped', () => {
 test('a name leaves out the words Carnet reads as a kind', () => {
   const words = kindWords(kindsList.response.result.kinds as KindRow[]);
   expect(nameFromTask('Plan the impl of an rs cache', words)).toBe('the-of-cache');
+});
+
+test('a name no open agent holds', () => {
+  const taken = new Set(['cache', 'cache-2']);
+  expect(freshName('cache', taken)).toBe('cache-3');
+  expect(freshName('ttl', taken)).toBe('ttl');
+  expect(freshName('', taken)).toBe('');
 });
 
 test('the card asks launch.suggest only once a kind or a workflow is picked', () => {
@@ -162,4 +170,18 @@ test('ask the main hands over the message that has it write the mission', async 
     'Launch a cold research agent for this task: Audit the TTLs.',
   );
   expect(launcher.state.session).toBeNull();
+});
+
+test('a spawn from a finished agent names a fresh agent, not the one it works on', async () => {
+  const { launcher } = await launcherOnMock();
+  await launcher.open(
+    SESSION,
+    'shop',
+    { task: 'Review redis-client', pick: 'review', workflowRun: 4, target: 'redis-client' },
+    ['redis-client'],
+  );
+  expect(launcher.state.form.pick).toBe('review');
+  expect(launcher.state.form.name).toBe('redis-client-2');
+  launcher.setTask('Review the redis-client keys');
+  expect(launcher.state.form.name).toBe('the-redis-client');
 });

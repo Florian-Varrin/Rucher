@@ -73,6 +73,16 @@ type Card =
   // agent null: the first one waiting.
   | { type: 'report'; session: string; agent: string | null };
 const card = ref<Card | null>(null);
+const notice = ref<string | null>(null);
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+const NOTICE_MS = 6000;
+
+function finished(line: string): void {
+  card.value = null;
+  notice.value = line;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (notice.value = null), NOTICE_MS);
+}
 
 function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
@@ -87,7 +97,13 @@ async function spawn(session: string, preset: LaunchPreset): Promise<void> {
   const workspace = workspaces.value.find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  await props.launcher.open(session, workspace?.name || null, preset);
+  const agents = sessions.value.find((item) => item.id === session)?.view?.agents ?? [];
+  await props.launcher.open(
+    session,
+    workspace?.name || null,
+    preset,
+    agents.map((agent) => agent.name),
+  );
 }
 
 // A discussion goes on in the main's chat: the server tells the main which item is open.
@@ -121,6 +137,8 @@ async function askMain(session: string, text: string): Promise<void> {
         :who="item.who"
       />
     </section>
+
+    <p v-if="notice" class="notice" role="status" data-testid="pupitre-notice">{{ notice }}</p>
 
     <template v-if="current">
       <section aria-labelledby="main-title">
@@ -238,6 +256,7 @@ async function askMain(session: string, text: string): Promise<void> {
       :session="card.session"
       :agent="card.agent"
       @close="card = null"
+      @done="finished"
       @answer="(agent) => card && (card = { type: 'questions', session: card.session, agent })"
       @triage="(agent) => card && (card = { type: 'triage', session: card.session, agent })"
       @spawn="(preset) => card && spawn(card.session, preset)"
@@ -301,6 +320,13 @@ ol {
 }
 .main {
   margin: 0;
+}
+.notice {
+  margin: 0.6rem 0 0;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.85rem;
 }
 .legend {
   margin-top: auto;

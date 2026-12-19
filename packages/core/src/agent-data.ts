@@ -9,7 +9,13 @@ import type { ReportSummary, RunStep } from '@rucher/render';
 import type { AnswerResult } from './actions/agents.ts';
 import type { DecideResult } from './actions/findings.ts';
 import type { Carnet } from './carnet.ts';
-import { findingsView, nextAgent, questionsView, summarizeReport } from './kinds.ts';
+import {
+  findingsView,
+  nextAgent,
+  questionsView,
+  reportDocument,
+  summarizeReport,
+} from './kinds.ts';
 
 // The data the protocol's methods return, from the same gathers and actions as the tools' texts.
 
@@ -46,7 +52,12 @@ export function agentReportData(
   name?: string,
 ): ReportSummaryData | null {
   const found = nextAgent(carnet, session, name);
-  return found ? reportSummaryData(summarizeReport(carnet, session, found)) : null;
+  if (!found) return null;
+  const data = reportSummaryData(summarizeReport(carnet, session, found));
+  // The human validates from the whole plan; the main's outline keeps the steps only.
+  if (data.plan)
+    data.plan = { ...data.plan, document: reportDocument(carnet, session, found).text };
+  return data;
 }
 
 export function questionsData(carnet: Carnet, session: string, name: string, all = false) {

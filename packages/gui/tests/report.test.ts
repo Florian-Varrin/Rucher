@@ -4,7 +4,8 @@ import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { typ
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createPupitre } from '../src/pupitre/store.ts';
-import { injectedLine, nextOptions } from '../src/report/next.ts';
+import { markdownBlocks } from '../src/report/markdown.ts';
+import { injectedLine, type NextOption, nextOptions, spawnPreset } from '../src/report/next.ts';
 
 const FIXTURE = agentReport.response.result.summary as ReportSummaryData;
 
@@ -57,6 +58,23 @@ test("a workflow run's spawn step takes its run; another spawn only its kind", (
     { type: 'spawn', kind: 'plan', recommended: false },
   ]);
   expect(options[1]!.workflowRun).toBeUndefined();
+});
+
+test('a spawn opens the launch card on the step kind, on the worktree it has', () => {
+  const option: NextOption = {
+    type: 'spawn',
+    label: 'Spawn review',
+    recommended: true,
+    kind: 'review',
+  };
+  expect(
+    spawnPreset({ ...option, workflowRun: 4 }, { name: 'cache-impl', sandbox: '/wt' }),
+  ).toEqual({ pick: 'review', workflowRun: 4, target: 'cache-impl' });
+  expect(spawnPreset(option, { name: 'cache-plan', sandbox: null })).toEqual({
+    pick: 'review',
+    workflowRun: null,
+    target: null,
+  });
 });
 
 test('blocked, apply, test and triage offer their own gesture first', () => {
@@ -121,4 +139,36 @@ test('the mock serves the report card: summaries, inject, promote, modify and cl
   expect(modified.agent.status).toBe('running');
   const closedAgent = await pupitre.request('agent.close', { session, agent: 'redis-plan' });
   expect(closedAgent.agent.status).toBe('closed');
+});
+
+test('a plan reads as blocks, a fence nested in a list item kept as code', () => {
+  const plan = [
+    '# p: the plan as answered',
+    '## Plan',
+    '',
+    '1. Create it with:',
+    '',
+    '   ```markdown',
+    '   Requires Go.',
+    '',
+    '   Build with `go build`.',
+    '   ```',
+    '',
+    '2. Check',
+  ].join('\n');
+  expect(markdownBlocks(plan)).toEqual([
+    { type: 'heading', level: 1, text: 'p: the plan as answered' },
+    { type: 'heading', level: 2, text: 'Plan' },
+    { type: 'text', text: '1. Create it with:' },
+    {
+      type: 'code',
+      lang: 'markdown',
+      text: 'Requires Go.\n\nBuild with `go build`.',
+      indent: 3,
+    },
+    { type: 'text', text: '2. Check' },
+  ]);
+  expect(markdownBlocks('```\nopen')).toEqual([
+    { type: 'code', lang: '', text: 'open', indent: 0 },
+  ]);
 });

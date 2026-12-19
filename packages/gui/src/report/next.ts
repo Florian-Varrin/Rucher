@@ -94,6 +94,18 @@ export function nextOptions(summary: ReportSummaryData): NextOption[] {
   return recommendFirst([...options, later()]);
 }
 
+// The launch card's preset: the step's kind picked, the run kept, the worktree when it has one.
+export function spawnPreset(
+  option: NextOption,
+  agent: { name: string; sandbox: string | null },
+): { pick: string; workflowRun: number | null; target: string | null } {
+  return {
+    pick: option.kind!,
+    workflowRun: option.workflowRun ?? null,
+    target: agent.sandbox ? agent.name : null,
+  };
+}
+
 function later(): NextOption {
   return option('later', 'Later');
 }

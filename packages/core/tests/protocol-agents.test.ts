@@ -87,3 +87,15 @@ test("the agent, questions and findings results match the protocol's schemas", (
     agents: carnet.agents.list(SESSION).map((agent) => carnet.status.agent(agent)),
   });
 });
+
+test("a plan's summary carries its whole text for a client, nested blocks kept", () => {
+  const { carnet, root } = withSession();
+  carnet.agents.start(SESSION, { name: 'docs', task: 't', kind: 'plan' });
+  const plan = '1. Write it:\n\n   ```markdown\n   Requires Go.\n   ```\n\n2. Check it';
+  finish(carnet, root, 'docs', `## Understanding\n\nA file.\n\n## Plan\n\n${plan}\n`);
+  const report = agentReportData(carnet, SESSION, 'docs');
+  parses(AgentReportResultSchema, { summary: report });
+  expect(report?.plan?.steps).toEqual(['1. Write it:', '2. Check it']);
+  expect(report?.plan?.document).toContain(plan);
+  expect(report?.plan?.document).toContain('## Understanding\n\nA file.');
+});

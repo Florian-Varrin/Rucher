@@ -69,6 +69,14 @@ export function nameFromTask(task: string, skip: ReadonlySet<string> = new Set()
     .join('-');
 }
 
+// Carnet refuses a name an open agent of the session holds.
+export function freshName(base: string, taken: ReadonlySet<string>): string {
+  if (!base || !taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n++;
+  return `${base}-${n}`;
+}
+
 export function suggestParams(
   session: string,
   form: LaunchForm,

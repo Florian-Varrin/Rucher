@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
 import type { Pupitre } from '../pupitre/store.ts';
 import { statusEmoji } from '../pupitre/status.ts';
+import { markdownBlocks } from './markdown.ts';
 import {
   applyMessage,
   commitMessage,
@@ -11,6 +12,7 @@ import {
   type NextOption,
   nextOptions,
   RESUME_MESSAGE,
+  spawnPreset,
   summarizeMessage,
 } from './next.ts';
 
@@ -18,6 +20,8 @@ import {
 const props = defineProps<{ pupitre: Pupitre; session: string; agent: string | null }>();
 const emit = defineEmits<{
   close: [];
+  // A gesture carried out: the card gives way to the line, so nothing under it stays covered.
+  done: [line: string];
   answer: [agent: string];
   triage: [agent: string];
   spawn: [preset: { pick: string; workflowRun: number | null; target: string | null }];
@@ -30,8 +34,12 @@ type Step =
   | { type: 'promote'; kind: string }
   | { type: 'send-back'; target: string }
   // message: the main's summary to ask for once Close or Later is chosen.
-  | { type: 'injected'; line: string; message: string | null }
-  | { type: 'done'; line: string };
+  | { type: 'injected'; line: string; message: string | null };
+
+interface Done {
+  type: 'done';
+  line: string;
+}
 
 const dialog = ref<HTMLDialogElement | null>(null);
 const state = reactive({
@@ -54,6 +62,13 @@ const state = reactive({
 
 const name = computed(() => state.summary?.agent.name ?? props.agent);
 const options = computed(() => (state.summary ? nextOptions(state.summary) : []));
+// Its own title repeats the card's.
+const planBlocks = computed(() => {
+  const document = state.summary?.plan?.document;
+  if (!document) return null;
+  const blocks = markdownBlocks(document);
+  return blocks[0]?.type === 'heading' && blocks[0].level === 1 ? blocks.slice(1) : blocks;
+});
 
 async function focusFirst(): Promise<void> {
   await nextTick();
@@ -76,12 +91,16 @@ async function load(): Promise<void> {
   state.loaded = true;
 }
 
-async function run(gesture: () => Promise<Step | null>): Promise<void> {
+async function run(gesture: () => Promise<Step | Done | null>): Promise<void> {
   if (state.busy) return;
   state.busy = true;
   try {
     const next = await gesture();
     state.error = null;
+    if (next?.type === 'done') {
+      emit('done', next.line);
+      return;
+    }
     if (next) state.step = next;
   } catch (error) {
     state.error = (error as Error).message;
@@ -91,18 +110,17 @@ async function run(gesture: () => Promise<Step | null>): Promise<void> {
   }
 }
 
-function close(reason?: string): Promise<void> {
-  return run(async () => {
-    const { sandboxRemoved } = await props.pupitre.request('agent.close', {
-      session: props.session,
-      agent: name.value!,
-      ...(reason ? { reason } : {}),
-    });
-    return {
-      type: 'done',
-      line: `${name.value} closed${sandboxRemoved ? ', its sandbox removed' : ''}.`,
-    };
+async function closeAgent(reason?: string): Promise<string> {
+  const { sandboxRemoved } = await props.pupitre.request('agent.close', {
+    session: props.session,
+    agent: name.value!,
+    ...(reason ? { reason } : {}),
   });
+  return `${name.value} closed${sandboxRemoved ? ', its sandbox removed' : ''}.`;
+}
+
+function close(reason?: string): Promise<void> {
+  return run(async () => ({ type: 'done', line: await closeAgent(reason) }));
 }
 
 function modify(agent: string, text: string, line: string): Promise<void> {
@@ -194,12 +212,10 @@ async function pick(option: NextOption): Promise<void> {
     case 'promote':
       return openPromote(option.kind!);
     case 'spawn':
-      emit('spawn', {
-        pick: option.workflowRun ? '' : option.kind!,
-        workflowRun: option.workflowRun ?? null,
-        // A spawned agent works on this one's worktree, when it has one.
-        target: state.summary?.agent.sandbox ? agent : null,
-      });
+      emit(
+        'spawn',
+        spawnPreset(option, { name: agent, sandbox: state.summary?.agent.sandbox ?? null }),
+      );
       return;
     case 'send-back':
       state.text = '';
@@ -217,9 +233,19 @@ function sendModify(): Promise<void> | undefined {
 }
 
 async function finishInjected(closeIt: boolean, message: string | null): Promise<void> {
-  if (closeIt) await close(INJECTED_NOTE);
-  if (message) emit('inMain', message);
-  else if (!closeIt) dialog.value?.close();
+  if (!message) {
+    if (closeIt) await close(INJECTED_NOTE);
+    else dialog.value?.close();
+    return;
+  }
+  if (closeIt) {
+    await run(async () => {
+      await closeAgent(INJECTED_NOTE);
+      return null;
+    });
+    if (state.error) return;
+  }
+  emit('inMain', message);
 }
 
 function shortcut(event: KeyboardEvent): void {
@@ -289,7 +315,19 @@ onMounted(() => {
           <pre>{{ state.summary.report.gaps.join('\n') }}</pre>
         </template>
       </template>
-      <template v-if="state.summary.plan">
+      <div v-if="planBlocks" class="document" data-testid="report-plan">
+        <template v-for="(block, index) in planBlocks" :key="index">
+          <h3 v-if="block.type === 'heading' && block.level <= 2">{{ block.text }}</h3>
+          <h4 v-else-if="block.type === 'heading'">{{ block.text }}</h4>
+          <pre
+            v-else-if="block.type === 'code'"
+            class="code"
+            :style="{ marginLeft: `${block.indent}ch` }"
+            >{{ block.text }}</pre>
+          <p v-else class="text">{{ block.text }}</p>
+        </template>
+      </div>
+      <template v-else-if="state.summary.plan">
         <h3>Understanding</h3>
         <pre>{{ state.summary.plan.understanding.join('\n') }}</pre>
         <template v-if="state.summary.plan.steps.length">
@@ -525,11 +563,6 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-else-if="state.step.type === 'done'" class="done" data-testid="report-done">
-      <p>{{ state.step.line }}</p>
-      <button type="button" @click="dialog?.close()">Close</button>
-    </div>
-
     <div v-if="state.loaded && !state.summary" class="done">
       <button type="button" @click="dialog?.close()">Close</button>
     </div>
@@ -582,6 +615,22 @@ pre {
 }
 .summary p {
   margin: 0.4rem 0 0;
+}
+.document .text {
+  white-space: pre-wrap;
+}
+.document h4 {
+  margin: 0.5rem 0 0.2rem;
+  font-size: 0.9rem;
+}
+.document .code {
+  margin-top: 0.3rem;
+  padding: 0.3rem 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  background: var(--field);
+  border-radius: 4px;
+  overflow-x: auto;
 }
 .path {
   font-family: var(--mono);

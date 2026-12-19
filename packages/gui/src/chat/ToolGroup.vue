@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { failureText, type ToolCall, toolLine } from './tools.ts';
+import { failureDetail, failureText, type ToolCall, toolDetail, toolLine } from './tools.ts';
 
 const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
 const open = ref(false);
@@ -11,18 +11,26 @@ interface Line {
   target: string | null;
   mark: '' | '✗' | '⏸' | '…';
   failure: string | null;
+  // What the line cuts: the full input and error, shown once the group is open.
+  detail: string | null;
+  error: string | null;
 }
 
 const lines = computed<Line[]>(() =>
   props.tools.map((tool) => {
     const { verb, target } = toolLine(tool);
     const waiting = tool.status === 'started' && props.waiting(tool);
+    const failure = tool.status === 'failed' ? failureText(tool.output) : null;
+    const detail = toolDetail(tool.input);
+    const error = tool.status === 'failed' ? failureDetail(tool.output) : null;
     return {
       tool,
       verb,
       target,
       mark: tool.status === 'failed' ? '✗' : waiting ? '⏸' : tool.status === 'started' ? '…' : '',
-      failure: tool.status === 'failed' ? failureText(tool.output) : null,
+      failure,
+      detail: detail !== target ? detail : null,
+      error: error !== failure ? error : null,
     };
   }),
 );
@@ -31,6 +39,9 @@ const lines = computed<Line[]>(() =>
 const head = computed(() => lines.value.at(-1)!);
 const failed = computed(() => lines.value.filter((line) => line.mark === '✗').length);
 const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸'));
+const opens = computed(
+  () => props.tools.length > 1 || head.value.detail !== null || head.value.error !== null,
+);
 </script>
 
 <template>
@@ -38,15 +49,13 @@ const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸
     <button
       type="button"
       class="head"
-      :aria-expanded="tools.length > 1 ? open : undefined"
+      :aria-expanded="opens ? open : undefined"
       :aria-label="`${tools.length} tool calls, last: ${head.verb} ${head.target ?? ''}`"
       data-testid="tool-group-toggle"
-      :disabled="tools.length === 1"
+      :disabled="!opens"
       @click="open = !open"
     >
-      <span class="chevron" aria-hidden="true">{{
-        tools.length > 1 ? (open ? '▾' : '▸') : '·'
-      }}</span>
+      <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
       <span class="verb">{{ head.verb }}</span>
       <code v-if="head.target">{{ head.target }}</code>
       <span v-if="head.mark === '…'" class="pending" aria-label="running">…</span>
@@ -61,13 +70,17 @@ const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸
         >⏸ waiting for your permission</span
       >
     </button>
-    <ul v-if="open && tools.length > 1" data-testid="tool-group-calls">
+    <ul v-if="open && opens" data-testid="tool-group-calls">
       <li v-for="line in lines" :key="line.tool.id" :data-status="line.tool.status">
-        <span class="verb">{{ line.verb }}</span>
-        <code v-if="line.target">{{ line.target }}</code>
-        <span v-if="line.mark === '✗'" class="failed">✗ {{ line.failure ?? 'failed' }}</span>
-        <span v-else-if="line.mark === '⏸'" class="waiting">⏸</span>
-        <span v-else-if="line.mark === '…'" class="pending">…</span>
+        <div class="call">
+          <span class="verb">{{ line.verb }}</span>
+          <code v-if="line.target">{{ line.target }}</code>
+          <span v-if="line.mark === '✗'" class="failed">✗ {{ line.failure ?? 'failed' }}</span>
+          <span v-else-if="line.mark === '⏸'" class="waiting">⏸</span>
+          <span v-else-if="line.mark === '…'" class="pending">…</span>
+        </div>
+        <pre v-if="line.detail" data-testid="tool-detail">{{ line.detail }}</pre>
+        <pre v-if="line.error" class="failed" data-testid="tool-error">{{ line.error }}</pre>
       </li>
     </ul>
   </div>
@@ -116,10 +129,21 @@ ul {
   margin: 0.2rem 0 0 1.2rem;
   padding: 0;
 }
-li {
+li + li {
+  margin-top: 0.15rem;
+}
+.call {
   display: flex;
   gap: 0.4rem;
   align-items: baseline;
   white-space: nowrap;
+}
+pre {
+  margin: 0.1rem 0 0.2rem 1rem;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16rem;
+  overflow-y: auto;
 }
 </style>

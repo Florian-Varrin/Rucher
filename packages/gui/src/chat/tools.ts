@@ -39,17 +39,31 @@ function fileName(path: string): string {
   return path.split('/').filter(Boolean).at(-1) ?? path;
 }
 
-// What a call acts on, in a few words: a file name, a command, a pattern.
-export function toolTarget(input: unknown): string | null {
-  const path = field(input, 'file_path') ?? field(input, 'notebook_path');
-  if (path) return fileName(path);
-  const text =
+function pathOf(input: unknown): string | null {
+  return field(input, 'file_path') ?? field(input, 'notebook_path');
+}
+
+function textOf(input: unknown): string | null {
+  return (
     field(input, 'command') ??
     field(input, 'pattern') ??
     field(input, 'url') ??
     field(input, 'query') ??
-    field(input, 'description');
+    field(input, 'description')
+  );
+}
+
+// What a call acts on, in a few words: a file name, a command, a pattern.
+export function toolTarget(input: unknown): string | null {
+  const path = pathOf(input);
+  if (path) return fileName(path);
+  const text = textOf(input);
   return text ? shorten(text) : null;
+}
+
+// The same, whole: the full path, every line of the command.
+export function toolDetail(input: unknown): string | null {
+  return pathOf(input) ?? (textOf(input)?.trim() || null);
 }
 
 // MCP tools read as their own name: mcp__rucher__agent_list is agent_list.
@@ -72,8 +86,8 @@ export function toolActivity(tool: Pick<ToolCall, 'name' | 'input'>): string {
   return target ? `${verb} ${target}` : verb;
 }
 
-// The first line of a failed call's output: "2 tests failed".
-export function failureText(output: unknown): string | null {
+// A failed call's whole output.
+export function failureDetail(output: unknown): string | null {
   const text =
     typeof output === 'string'
       ? output
@@ -83,7 +97,11 @@ export function failureText(output: unknown): string | null {
             .filter((part): part is string => part !== null)
             .join('\n')
         : null;
-  if (!text) return null;
-  const line = text.split('\n').find((part) => part.trim() !== '');
+  return text?.trim() || null;
+}
+
+// Its first line: "2 tests failed".
+export function failureText(output: unknown): string | null {
+  const line = failureDetail(output)?.split('\n')[0];
   return line ? shorten(line) : null;
 }

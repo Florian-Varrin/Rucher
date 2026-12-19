@@ -37,7 +37,8 @@
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
         "plan": {
           "understanding": ["shop-api reads products from Postgres on every request."],
-          "steps": ["1. Add a Redis client", "2. Cache product reads", "3. Invalidate on write"]
+          "steps": ["1. Add a Redis client", "2. Cache product reads", "3. Invalidate on write"],
+          "document": "# redis-plan [pl]: the plan as answered\n\n## Understanding\n\nshop-api reads products from Postgres on every request.\n\n## Plan\n\n1. Add a Redis client in `src/cache.ts`:\n\n   ```ts\n   export const redis = new Redis(process.env.REDIS_URL);\n   ```\n\n2. Cache product reads\n3. Invalidate on write"
         },
         "questions": {
           "open": 2,

@@ -3,6 +3,7 @@ import type { Client, MethodResult } from '@rucher/protocol';
 import {
   createParams,
   emptyForm,
+  freshName,
   type KindRow,
   kindWords,
   type LaunchForm,
@@ -19,6 +20,8 @@ export interface LauncherState {
   session: string | null;
   kinds: KindRow[];
   workflows: WorkflowRow[];
+  // The names of the session's open agents.
+  taken: string[];
   form: LaunchForm;
   // Set by a hand edit: the suggestion no longer fills it.
   nameEdited: boolean;
@@ -39,7 +42,12 @@ export type LaunchPreset = Partial<
 export interface Launcher {
   readonly state: LauncherState;
   attach(client: Client): void;
-  open(session: string, workspace: string | null, preset?: LaunchPreset): Promise<void>;
+  open(
+    session: string,
+    workspace: string | null,
+    preset?: LaunchPreset,
+    taken?: readonly string[],
+  ): Promise<void>;
   close(): void;
   setTask(task: string): void;
   setName(name: string): void;
@@ -57,6 +65,7 @@ export function createLauncher(): Launcher {
     session: null,
     kinds: [],
     workflows: [],
+    taken: [],
     form: emptyForm(),
     nameEdited: false,
     missionEdited: false,
@@ -95,6 +104,10 @@ export function createLauncher(): Launcher {
     }
   }
 
+  function nameFor(task: string): string {
+    return freshName(nameFromTask(task, kindWords(state.kinds)), new Set(state.taken));
+  }
+
   function changed(): void {
     clearTimeout(timer);
     state.pending = true;
@@ -106,12 +119,13 @@ export function createLauncher(): Launcher {
     attach(connected) {
       client = connected;
     },
-    async open(session, workspace, preset = {}) {
+    async open(session, workspace, preset = {}, taken = []) {
       clearTimeout(timer);
       // In place: views hold the form.
       Object.assign(state.form, emptyForm(), preset);
       Object.assign(state, {
         session,
+        taken: [...taken],
         nameEdited: false,
         missionEdited: false,
         suggestion: null,
@@ -120,7 +134,7 @@ export function createLauncher(): Launcher {
         busy: false,
         error: null,
       });
-      state.form.name = nameFromTask(state.form.task);
+      state.form.name = nameFor(state.form.task);
       if (!client) return;
       const definitions = workspace ? { workspace } : {};
       try {
@@ -130,7 +144,7 @@ export function createLauncher(): Launcher {
         ]);
         state.kinds = kinds.kinds.filter((row) => row.valid);
         state.workflows = workflows.workflows.filter((row) => row.valid);
-        state.form.name = nameFromTask(state.form.task, kindWords(state.kinds));
+        state.form.name = nameFor(state.form.task);
       } catch (error) {
         state.error = (error as Error).message;
       }
@@ -143,7 +157,7 @@ export function createLauncher(): Launcher {
     },
     setTask(task) {
       state.form.task = task;
-      if (!state.nameEdited) state.form.name = nameFromTask(task, kindWords(state.kinds));
+      if (!state.nameEdited) state.form.name = nameFor(task);
       changed();
     },
     setName(name) {

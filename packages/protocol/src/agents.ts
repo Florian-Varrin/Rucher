@@ -153,7 +153,15 @@ export const ReportSummarySchema = z.object({
   step: RunStepSchema.optional(),
   report: z.object({ forMain: lines, gaps: lines }).optional(),
   // Steps empty: the agent answered a question in Understanding, kept whole.
-  plan: z.object({ understanding: lines, steps: lines, first: z.string().optional() }).optional(),
+  plan: z
+    .object({
+      understanding: lines,
+      steps: lines,
+      first: z.string().optional(),
+      // For a client only: the plan as answered, whole, in markdown.
+      document: z.string().optional(),
+    })
+    .optional(),
   questions: z.object({ open: count, total: count }).optional(),
   findings: z
     .object({

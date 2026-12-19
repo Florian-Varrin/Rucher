@@ -68,7 +68,8 @@ watch(
 
 async function open(): Promise<void> {
   if (!current.value || !canLaunch.value) return;
-  await props.launcher.open(current.value.session.id, current.value.workspace);
+  const taken = (current.value.session.view?.agents ?? []).map((agent) => agent.name);
+  await props.launcher.open(current.value.session.id, current.value.workspace, {}, taken);
 }
 
 function attached(key: string): boolean {
@@ -178,8 +179,9 @@ function key(event: KeyboardEvent): void {
     @close="launcher.close()"
     @dragover="over"
     @drop="drop"
+    @keydown="key"
   >
-    <form v-if="state.session" @submit.prevent="launch" @keydown="key">
+    <form v-if="state.session" @submit.prevent="launch">
       <h2 id="launch-title">
         Launch an agent <span class="muted">› {{ sessionTitle }}</span>
       </h2>
@@ -340,6 +342,16 @@ function key(event: KeyboardEvent): void {
       </p>
 
       <div class="buttons">
+        <button
+          v-if="!state.editing"
+          type="button"
+          class="edit"
+          data-testid="launch-edit"
+          aria-keyshortcuts="e"
+          @click="edit"
+        >
+          Edit options
+        </button>
         <button type="button" data-testid="launch-cancel" @click="launcher.close()">Cancel</button>
         <button
           v-if="cold && suggestion?.askMain"
@@ -509,6 +521,9 @@ p[role='status'] {
   border-radius: 6px;
   padding: 0.3rem 0.8rem;
   cursor: pointer;
+}
+.buttons .edit {
+  margin-right: auto;
 }
 .buttons .primary:not(:disabled) {
   background: var(--accent);
