@@ -48,7 +48,7 @@ try {
     idleMinutes: 0,
   });
   server = running;
-  await seedServerSession(env, running.socketPath);
+  await seedServerSession(env, running.socketPath, root);
 
   const loopback = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
   const listener = new WebSocketServer({

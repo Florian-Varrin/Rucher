@@ -1,0 +1,92 @@
+import { reactive } from 'vue';
+import type { Client, ReferenceData } from '@rucher/protocol';
+
+export interface ReferencesState {
+  session: string | null;
+  references: ReferenceData[];
+  error: string | null;
+}
+
+export interface References {
+  readonly state: ReferencesState;
+  attach(client: Client): void;
+  show(session: string | null): Promise<void>;
+  add(paths: readonly string[]): Promise<void>;
+  remove(id: number): Promise<void>;
+  fail(message: string): void;
+}
+
+// The selected session's reference documents, read again when the feed moves one of them.
+export function createReferences(): References {
+  const state = reactive<ReferencesState>({ session: null, references: [], error: null });
+  let client: Client | undefined;
+  let asked = 0;
+
+  async function load(): Promise<void> {
+    const session = state.session;
+    const ask = ++asked;
+    if (!client || !session) {
+      state.references = [];
+      return;
+    }
+    try {
+      const { references } = await client.request('ref.list', { session });
+      if (ask === asked) state.references = references.filter((item) => item.scope === 'session');
+    } catch (error) {
+      if (ask === asked) state.error = (error as Error).message;
+    }
+  }
+
+  return {
+    state,
+    attach(connected) {
+      client = connected;
+      client.on('changes', ({ changes }) => {
+        if (
+          changes.some(
+            (change) => change.entity === 'reference' && change.session === state.session,
+          )
+        ) {
+          void load();
+        }
+      });
+      void load();
+    },
+    async show(session) {
+      if (session === state.session) return;
+      state.session = session;
+      state.references = [];
+      state.error = null;
+      await load();
+    },
+    async add(paths) {
+      const session = state.session;
+      if (!client || !session) return;
+      state.error = null;
+      const failed: string[] = [];
+      for (const path of paths) {
+        try {
+          await client.request('ref.add', { session, path });
+        } catch (error) {
+          failed.push((error as Error).message);
+        }
+      }
+      if (failed.length > 0) state.error = failed.join('\n');
+      await load();
+    },
+    async remove(id) {
+      const session = state.session;
+      if (!client || !session) return;
+      try {
+        await client.request('ref.remove', { session, ref: String(id) });
+        state.error = null;
+      } catch (error) {
+        state.error = (error as Error).message;
+      }
+      await load();
+    },
+    fail(message) {
+      state.error = message;
+    },
+  };
+}

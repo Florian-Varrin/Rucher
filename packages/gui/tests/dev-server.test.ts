@@ -5,7 +5,8 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harness.ts';
-import { seed, seedServerSession, WORKSPACE } from '../dev/seed.ts';
+import { REPOS, seed, seedServerSession, specPath, WORKSPACE } from '../dev/seed.ts';
+import { createLauncher } from '../src/launch/store.ts';
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 
@@ -40,7 +41,7 @@ test('the seeded dev server serves its agents and a pending permission', async (
     history: () => Promise.resolve([]),
     idleMinutes: 0,
   });
-  await seedServerSession(env, server.socketPath);
+  await seedServerSession(env, server.socketPath, root);
   const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
   const snapshot = await client.request('state.snapshot', {});
   await closed(client);
@@ -137,7 +138,7 @@ test('an agent launched from a client runs its own thread, and its launch reache
   });
   const replied = () => new Promise<void>((resolve) => waiters.push(resolve));
   const briefed = replied();
-  await seedServerSession(env, server.socketPath);
+  await seedServerSession(env, server.socketPath, root);
   await briefed;
   const { sessions } = await client.request('session.list', {});
   const session = sessions.find((item) => item.name === 'deps')!.id;
@@ -159,4 +160,43 @@ test('an agent launched from a client runs its own thread, and its launch reache
   const thread = (await client.request('chat.history', { session, agent: 'cache-lib' })).messages;
   expect(thread.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
   await closed(client);
+});
+
+test('the launch card starts a cold worktree agent on the seeded server', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
+  const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
+  seed(env, root);
+  server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => scriptedHarness(),
+    history: () => Promise.resolve([]),
+    idleMinutes: 0,
+  });
+  await seedServerSession(env, server.socketPath, root);
+  const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
+  const { sessions } = await client.request('session.list', {});
+  const session = sessions.find((item) => item.mode === 'server')!.id;
+  const { references } = await client.request('ref.list', { session });
+  expect(references.map((reference) => [reference.path, reference.title])).toEqual([
+    [specPath(root), 'Cache design'],
+  ]);
+
+  const launcher = createLauncher();
+  launcher.attach(client);
+  await launcher.open(session, WORKSPACE, { task: 'Add a Redis cache', pick: 'implement' });
+  const { state } = launcher;
+  expect(state.suggestion).toMatchObject({ mode: 'cold', worktree: true, repos: REPOS });
+  expect(state.suggestion!.forkUnavailable).toMatch(/cannot fork/);
+  expect(launcher.problem()).toBe('Pick a repo');
+  state.form.repo = 'shop-web';
+  const result = await launcher.launch();
+  expect(state.error).toBeNull();
+  expect(result).toMatchObject({ mode: 'cold', agent: { name: 'add-a-redis', kind: 'implement' } });
+  const { agents } = await client.request('agent.list', { session });
+  expect(agents.map((agent) => agent.name)).toEqual(['cache-lib', 'add-a-redis']);
+  await new Promise<void>((resolve) => {
+    client.onClose(() => resolve());
+    client.close();
+  });
 });

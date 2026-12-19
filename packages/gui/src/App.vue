@@ -2,15 +2,27 @@
 import { onMounted } from 'vue';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
+import LaunchCard from './launch/LaunchCard.vue';
+import { createLauncher } from './launch/store.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
+import References from './references/References.vue';
+import { createReferences } from './references/store.ts';
 import Tree from './tree/Tree.vue';
 
 const chat = createChat();
-const pupitre = createPupitre(currentPlatform(), { attach: chat.attach });
+const launcher = createLauncher();
+const references = createReferences();
+const pupitre = createPupitre(currentPlatform(), {
+  attach: (client) => {
+    chat.attach(client);
+    launcher.attach(client);
+    references.attach(client);
+  },
+});
 const layout = createLayout();
 const state = pupitre.state;
 onMounted(() => void pupitre.start());
@@ -20,6 +32,7 @@ onMounted(() => void pupitre.start());
   <div class="app">
     <header class="bar">
       <h1>Rucher</h1>
+      <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
       <p role="status" data-testid="connection" :data-state="state.connection">
         {{ state.connection }}
       </p>
@@ -35,7 +48,10 @@ onMounted(() => void pupitre.start());
       </main>
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
-        <Pupitre :pupitre="pupitre" />
+        <div class="side">
+          <Pupitre :pupitre="pupitre" />
+          <References :pupitre="pupitre" :references="references" />
+        </div>
       </div>
     </div>
   </div>
@@ -94,11 +110,13 @@ body,
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 1rem;
   padding: 0.3rem 1rem;
   border-bottom: 1px solid var(--border);
 }
 .bar h1 {
   margin: 0;
+  margin-right: auto;
   font-size: 0.95rem;
 }
 .bar p {
@@ -125,6 +143,15 @@ body,
   flex: none;
   min-width: 0;
   overflow: hidden;
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.side > :first-child {
+  flex: 1;
+  min-height: 0;
 }
 .center {
   flex: 1;

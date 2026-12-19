@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -5,12 +6,33 @@ import { createWorkspace, openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 
 export const WORKSPACE = 'shop';
+export const REPOS = ['shop-api', 'shop-web'];
+
+// A repo with one commit, so the server can make an agent's worktree from it.
+function gitRepo(path: string): void {
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'README.md'), `# ${path}\n`);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=seed', '-c', 'user.email=seed@rucher', ...args], {
+      cwd: path,
+      stdio: 'ignore',
+    });
+  git('init', '-q', '-b', 'main');
+  git('add', '.');
+  git('commit', '-q', '-m', 'seed');
+}
+
+export function specPath(root: string): string {
+  return join(root, 'docs', 'cache.md');
+}
 
 // A known state for the pupitre: a Claude Code session whose agents wait on each gesture.
 export function seed(env: NodeJS.ProcessEnv, root: string): void {
-  const repo = join(root, 'repos', 'shop-api');
-  mkdirSync(repo, { recursive: true });
-  const workspace = createWorkspace(WORKSPACE, { repos: [repo], env });
+  const repos = REPOS.map((name) => join(root, 'repos', name));
+  for (const repo of repos) gitRepo(repo);
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  writeFileSync(specPath(root), '# Cache design\n\nRedis in front of the product reads.\n');
+  const workspace = createWorkspace(WORKSPACE, { repos, env });
   const store = openCarnetStore({ env });
   try {
     const carnet = store.workspace(WORKSPACE);
@@ -50,9 +72,13 @@ export function seed(env: NodeJS.ProcessEnv, root: string): void {
   }
 }
 
-// A server session with an agent launched from a client, whose main waits on a permission: the
-// launch reaches the main with that message, as a line of its context.
-export async function seedServerSession(env: NodeJS.ProcessEnv, socketPath: string): Promise<void> {
+// A server session with a reference document and an agent launched from a client, whose main
+// waits on a permission: the launch reaches the main with that message, as a line of its context.
+export async function seedServerSession(
+  env: NodeJS.ProcessEnv,
+  socketPath: string,
+  root: string,
+): Promise<void> {
   const client = await connectOrSpawn({ socketPath, clientInfo: { name: 'gui-dev-seed' } });
   try {
     const { session } = await client.request('session.create', {
@@ -60,6 +86,7 @@ export async function seedServerSession(env: NodeJS.ProcessEnv, socketPath: stri
       name: 'deps',
       kind: 'active',
     });
+    await client.request('ref.add', { session: session.id, path: specPath(root) });
     await client.request('agent.create', {
       session: session.id,
       name: 'cache-lib',
