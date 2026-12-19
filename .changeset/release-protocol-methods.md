@@ -1,0 +1,6 @@
+---
+'@rucher/protocol': minor
+'@rucher/cli': minor
+---
+
+Breaking change. The agent, questions, findings, launch card, editors and references methods are final, with a parity table against the Carnet tools: `launch.suggest`, `agent.create` (with `workflowRun` and `repo`), `agent.list`, `agent.context`, `agent.report`, `agent.promote`, `agent.inject`, `agent.modify`, `agent.close`, `queue.reorder`, `questions.list`, `questions.answer`, `findings.list`, `findings.decide`, `kinds.*` and `workflows.*` (`list`, `show`, `check`, `save`, `customize`, `delete`, writing the user or a workspace layer after a draft check), `ref.add`, `ref.list`, `ref.remove`, and `chat.compact`. Events `agent.status`, `agent.done`, `main.context` and `context` are final; Carnet state reaches clients only through `changes`, so the draft `table.changed`, `question.added` and `discussion.changed` events and the draft `agent.next` and `agent.later` methods are removed. `chat.history` gives what the harness sent into a conversation (an agent finished, a slash command) as `kind: 'event'` lines, the hand-back events the SDK drops included. Harness interface: `Brief` and `StartOpts.brief` are removed (the server sends an agent's first message), `contextSize` gives way to `readUsage`, `StartOpts` gains `agent`, `forkAt` and `compactAt`, and `resolvePermission` takes `answers`.
