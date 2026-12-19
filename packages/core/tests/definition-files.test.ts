@@ -7,7 +7,9 @@ import {
   checkDefinitions,
   customizeDefinition,
   definitions,
+  kindsShowData,
   saveDefinition,
+  workflowsShowData,
 } from '../src/index.ts';
 import { tempDirectory, testHome } from './helpers.ts';
 
@@ -206,4 +208,30 @@ test('a workflow saves, customizes and copies through the same layers', () => {
       body: '',
     }),
   ).toThrow(/workflow loose not saved: .*no valid kind named nothing/);
+});
+
+test("show gives a layer definition's own file for the editors, null for a built-in", () => {
+  const { env, workspace } = setup();
+  customizeDefinition(env, workspace, 'kinds', { name: 'review', layer: 'workspace' });
+  saveDefinition(env, workspace, 'kinds', {
+    layer: 'user',
+    name: 'checker',
+    fields: CHECKER,
+    body: 'Check the docs.',
+  });
+  const kinds = definitions(env, workspace).kinds();
+  expect(kindsShowData(kinds, 'review').file).toEqual({ extends: 'review', fields: {}, body: '' });
+  expect(kindsShowData(kinds, 'checker').file).toMatchObject({
+    extends: null,
+    fields: { abbr: 'ck', access: 'read-only' },
+    body: 'Check the docs.',
+  });
+  expect(kindsShowData(kinds, 'plan').file).toBeNull();
+  customizeDefinition(env, workspace, 'workflows', { name: 'feature', layer: 'user' });
+  const workflows = definitions(env, workspace).workflows();
+  expect(workflowsShowData(workflows, 'feature').file).toEqual({
+    extends: 'feature',
+    fields: {},
+    body: '',
+  });
 });

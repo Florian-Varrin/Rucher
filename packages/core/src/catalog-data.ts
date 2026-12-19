@@ -32,6 +32,16 @@ function definitionRow(registry: Registry, name: string) {
   };
 }
 
+function fileOf(resolved: Resolved<unknown>) {
+  const own = resolved.chain[0]!;
+  if (own.layer === 'built-in') return null;
+  return {
+    extends: own.extends ?? null,
+    fields: { ...(own.value as Record<string, unknown>) },
+    body: own.body,
+  };
+}
+
 function chainOf(resolved: Resolved<unknown>) {
   return resolved.chain.map((definition) => ({
     name: definition.name,
@@ -86,6 +96,7 @@ export function kindsShowData(
       ...sources,
       contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
     },
+    file: fileOf(resolved),
   };
 }
 
@@ -109,5 +120,10 @@ export function workflowsShowData(
 ): z.infer<typeof WorkflowsShowResultSchema> {
   const workflow = requireWorkflow(workflows, name);
   const resolved = workflows.resolved.get(name)!;
-  return { workflow, path: resolved.path ?? null, chain: chainOf(resolved) };
+  return {
+    workflow,
+    path: resolved.path ?? null,
+    chain: chainOf(resolved),
+    file: fileOf(resolved),
+  };
 }

@@ -4,6 +4,8 @@ import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import LaunchCard from './launch/LaunchCard.vue';
 import { createLauncher } from './launch/store.ts';
+import Editors from './editors/Editors.vue';
+import { createEditors, editorsWorkspace } from './editors/store.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
@@ -16,11 +18,13 @@ import Tree from './tree/Tree.vue';
 const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
+const editors = createEditors();
 const pupitre = createPupitre(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
+    editors.attach(client);
   },
 });
 const layout = createLayout();
@@ -33,6 +37,15 @@ onMounted(() => void pupitre.start());
     <header class="bar">
       <h1>Rucher</h1>
       <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
+      <button
+        type="button"
+        class="open-editors"
+        data-testid="open-editors"
+        :disabled="state.connection !== 'open'"
+        @click="editors.show(editorsWorkspace(state))"
+      >
+        Kinds and workflows
+      </button>
       <p role="status" data-testid="connection" :data-state="state.connection">
         {{ state.connection }}
       </p>
@@ -54,6 +67,7 @@ onMounted(() => void pupitre.start());
         </div>
       </div>
     </div>
+    <Editors v-if="editors.state.open" :editors="editors" :pupitre="state" />
   </div>
 </template>
 
@@ -121,6 +135,11 @@ body,
 }
 .bar p {
   margin: 0;
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+.open-editors {
+  margin-left: 1rem;
   font-size: 0.8rem;
 }
 [data-state='open'] {

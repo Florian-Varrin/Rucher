@@ -20,6 +20,15 @@ export const DefinitionParamsSchema = z.object({ workspace, name });
 
 const ChainLinkSchema = z.object({ name, layer: DefinitionLayerSchema, path });
 
+// What the definition's own file sets, before extends, for the editors; null for a built-in.
+const DefinitionFileSchema = z
+  .object({
+    extends: z.string().nullable(),
+    fields: z.record(z.string(), z.unknown()),
+    body: z.string(),
+  })
+  .nullable();
+
 // An invalid definition is listed with `valid` false and no resolved fields.
 const definitionRow = {
   name,
@@ -57,6 +66,7 @@ export const KindsShowResultSchema = z.object({
   chain: z.array(ChainLinkSchema).min(1),
   // The definition of the chain each field comes from; null when none sets it.
   sources: z.record(z.enum(KIND_FIELDS), z.string().nullable()),
+  file: DefinitionFileSchema,
 });
 
 export const WorkflowRowSchema = z.object({
@@ -69,6 +79,7 @@ export const WorkflowsShowResultSchema = z.object({
   workflow: WorkflowDefinitionSchema,
   path,
   chain: z.array(ChainLinkSchema).min(1),
+  file: DefinitionFileSchema,
 });
 
 // The editors write the user or the workspace layer; built-ins are read-only.
