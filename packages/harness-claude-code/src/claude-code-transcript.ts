@@ -7,11 +7,11 @@ const SKIP_BLOCK_BYTES = 1024 * 1024;
 const NEWLINE = 0x0a;
 
 // Text the harness injects into the conversation, not what the human or the model wrote.
-const INJECTED =
-  /<(system-reminder|task-notification|local-command-[a-z]+|command-[a-z]+|bash-[a-z]+)>[\s\S]*?<\/\1>/g;
+export const INJECTED_BLOCK =
+  /<(system-reminder|task-notification|agent-message|local-command-[a-z]+|command-[a-z]+|bash-[a-z]+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
 function clean(text: string): string {
-  const stripped = text.replace(INJECTED, '').trim();
+  const stripped = text.replace(INJECTED_BLOCK, '').trim();
   return stripped.length > MESSAGE_MAX_CHARACTERS
     ? stripped.slice(0, MESSAGE_MAX_CHARACTERS)
     : stripped;

@@ -45,19 +45,23 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   const main = { session, agent: null };
   await chat.open(main);
   const thread = chat.thread(main);
-  expect(thread.items.map((item) => item.kind === 'message' && item.text)).toEqual([
+  expect(
+    thread.items.map((item) => item.kind !== 'tools' && item.kind !== 'context' && item.text),
+  ).toEqual([
     'Add a Redis client to shop-api',
     'Done: client in src/cache.ts.',
+    'Agent cache-tests finished',
   ]);
+  expect(thread.items[2]).toMatchObject({ kind: 'event' });
 
   await chat.send(main, { to: 'main' }, 'add a test', { working: [] });
   await until(
     () =>
-      thread.items.length === 7 &&
+      thread.items.length === 8 &&
       pupitre.state.snapshot!.runners[0]!.activity === 'idle' &&
       pupitre.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
   );
-  const [, , context, sent, reasoning, tools, reply] = thread.items;
+  const [, , , context, sent, reasoning, tools, reply] = thread.items;
   expect(context).toMatchObject({ kind: 'context', via: 'prompt' });
   expect(sent).toMatchObject({ role: 'user', text: 'add a test' });
   expect(reasoning).toMatchObject({ reasoning: { durationMs: 2400 }, text: '' });

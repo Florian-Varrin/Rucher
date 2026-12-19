@@ -7,12 +7,11 @@ import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../pupitre/context.ts';
 import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
-import Markdown from './Markdown.vue';
 import { routeInput } from './route.ts';
 import { type Chat, threadKey } from './store.ts';
-import { formatDuration, type StreamMode, visibleItems } from './thread.ts';
+import { type StreamMode, visibleItems } from './thread.ts';
 import { vimKey, type VimState } from './vim.ts';
-import ToolGroup from './ToolGroup.vue';
+import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 
 const props = defineProps<{
@@ -52,7 +51,12 @@ const heldInteractive = computed(
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
-const items = computed(() => (thread.value ? visibleItems(thread.value) : []));
+const mode = computed(() => thread.value?.mode ?? 'messages');
+// A read-only transcript has no stream toggle: it shows every line it holds.
+const items = computed(() => {
+  if (!thread.value) return [];
+  return interactive.value ? thread.value.items : visibleItems(thread.value);
+});
 const runner = computed(() =>
   target.value ? runnerOf(state, target.value.session, target.value.agent) : undefined,
 );
@@ -243,15 +247,6 @@ function over(event: DragEvent): void {
 function setMode(mode: StreamMode): void {
   if (target.value) props.chat.setMode(target.value, mode);
 }
-
-function reasoningLabel(durationMs: number | null): string {
-  const duration = formatDuration(durationMs);
-  return duration ? `Reasoning · ${duration}` : 'Reasoning';
-}
-
-function contextLabel(lines: string[]): string {
-  return `Context for the main · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
-}
 </script>
 
 <template>
@@ -298,11 +293,13 @@ function contextLabel(lines: string[]): string {
       </p>
       <ol class="thread" role="log" data-testid="thread">
         <li v-if="thread?.history === 'loading'" class="notice">Loading the history…</li>
-        <li v-for="item in items" :key="item.id" :class="item.kind">
-          <div v-if="item.kind === 'message' && item.text" class="bubble" :class="item.role">
-            {{ item.text }}
-          </div>
-        </li>
+        <ThreadItem
+          v-for="item in items"
+          :key="item.id"
+          :item="item"
+          :mode="mode"
+          :waiting="waitingOn"
+        />
       </ol>
     </template>
     <template v-else>
@@ -320,48 +317,13 @@ function contextLabel(lines: string[]): string {
         @scroll="onScroll"
       >
         <li v-if="thread?.history === 'loading'" class="notice">Loading the history…</li>
-        <li
+        <ThreadItem
           v-for="item in items"
           :key="item.id"
-          :class="item.kind"
-          :data-testid="`item-${item.kind}`"
-        >
-          <template v-if="item.kind === 'message'">
-            <details
-              v-if="item.reasoning && thread?.mode === 'full'"
-              class="reasoning"
-              data-testid="reasoning"
-            >
-              <summary>{{ reasoningLabel(item.reasoning.durationMs) }}</summary>
-              <p>{{ item.reasoning.text }}</p>
-            </details>
-            <div
-              v-if="item.text && item.role === 'user'"
-              class="bubble user"
-              :class="{ streaming: item.streaming }"
-              data-role="user"
-              data-testid="message"
-            >
-              {{ item.text }}
-            </div>
-            <Markdown
-              v-else-if="item.text"
-              class="bubble markdown"
-              :class="{ streaming: item.streaming }"
-              data-role="assistant"
-              data-testid="message"
-              :text="item.text"
-            />
-          </template>
-          <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waitingOn" />
-          <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
-            <summary>{{ contextLabel(item.lines) }}</summary>
-            <ul>
-              <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
-            </ul>
-          </details>
-          <p v-else role="alert">{{ item.text }}</p>
-        </li>
+          :item="item"
+          :mode="mode"
+          :waiting="waitingOn"
+        />
       </ol>
       <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
         {{ editorNotice }}
@@ -494,31 +456,6 @@ h2 {
   flex-direction: column;
   gap: 0.6rem;
 }
-.bubble {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.45;
-}
-.bubble.user {
-  align-self: flex-end;
-  max-width: 80%;
-  margin-left: auto;
-  width: fit-content;
-  background: var(--selected);
-  border-radius: 8px;
-  padding: 0.4rem 0.7rem;
-}
-.markdown :deep(p) {
-  margin: 0.2rem 0;
-}
-.markdown :deep(pre) {
-  overflow: auto;
-  font-family: var(--mono);
-  font-size: 0.85rem;
-}
-.markdown :deep(code) {
-  font-family: var(--mono);
-}
 .focus {
   font: inherit;
   width: 8rem;
@@ -527,42 +464,6 @@ h2 {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.2rem 0.4rem;
-}
-.bubble.streaming::after {
-  content: '▍';
-  color: var(--accent);
-}
-.reasoning {
-  font-size: 0.85rem;
-  color: var(--muted);
-  margin-bottom: 0.3rem;
-}
-.reasoning summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.reasoning p {
-  white-space: pre-wrap;
-  border-left: 2px solid var(--border);
-  margin: 0.3rem 0 0;
-  padding-left: 0.6rem;
-  font-style: italic;
-}
-.context {
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-.context summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.context ul {
-  margin: 0.3rem 0 0;
-  padding-left: 0.6rem;
-  border-left: 2px solid var(--border);
-  list-style: none;
-  font-family: var(--mono);
-  white-space: pre-wrap;
 }
 .notice {
   color: var(--danger);

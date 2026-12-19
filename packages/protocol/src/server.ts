@@ -81,6 +81,8 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
+  // A line the harness injected (agent finished, slash command), not written by the human or the model.
+  kind: z.literal('event').optional(),
 });
 
 export const ChatHistoryParamsSchema = z.object({

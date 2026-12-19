@@ -76,7 +76,7 @@ export interface HistoryReader {
     session: string,
     cwd: string,
     limit: number,
-  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string }[]>;
+  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string; kind?: 'event' }[]>;
 }
 
 export interface ServerOptions {

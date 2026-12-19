@@ -37,7 +37,10 @@ function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
     version: '0.0.0-test',
     harness: () => harness,
     history: (session: string) =>
-      Promise.resolve([{ id: 'm1', role: 'user' as const, text: `history of ${session}` }]),
+      Promise.resolve([
+        { id: 'm1', role: 'user' as const, text: `history of ${session}` },
+        { id: 'm2', role: 'user' as const, text: 'Agent cache finished', kind: 'event' as const },
+      ]),
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
@@ -151,6 +154,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   const history = await client.request('chat.history', { session: 'cache' });
   expect(history.messages).toEqual([
     { id: 'm1', role: 'user', text: `history of ${session.id}`, at: null },
+    { id: 'm2', role: 'user', text: 'Agent cache finished', kind: 'event', at: null },
   ]);
 
   await expect(

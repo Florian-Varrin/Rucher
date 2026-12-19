@@ -29,6 +29,9 @@ import type {
   StartOpts,
 } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
+import { type HistoryMessage, type HistoryRecord, historyEntry, textOf } from './history.ts';
+
+export type { HistoryMessage };
 
 // Claude Code's native subagents: a server-launched agent's work is the server's to split.
 export const SUBAGENT_TOOLS = ['Agent', 'Task'];
@@ -57,12 +60,6 @@ export interface ClaudeCodeHarnessOptions {
   path: string;
   env: NodeJS.ProcessEnv;
   hooks: ClaudeCodeHooks;
-}
-
-export interface HistoryMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
 }
 
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'max'];
@@ -134,15 +131,6 @@ export function rucherPluginsOff(
       .filter((key) => key.startsWith('rucher@'))
       .map((key) => [key, false]),
   );
-}
-
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((block): block is { type: 'text'; text: string } => block?.type === 'text')
-    .map((block) => block.text)
-    .join('');
 }
 
 function decide(decision: 'deny' | 'ask', reason: string) {
@@ -582,14 +570,6 @@ export async function claudeHistory(
   const messages = await getSessionMessages(session, { dir: cwd });
   return messages
     .filter((message) => message.parent_tool_use_id === null)
-    .map((message) => {
-      const body = message.message as { content?: unknown } | undefined;
-      return {
-        id: message.uuid,
-        role: message.type === 'assistant' ? ('assistant' as const) : ('user' as const),
-        text: message.type === 'system' ? '' : textOf(body?.content),
-      };
-    })
-    .filter((message) => message.text !== '')
+    .flatMap((message) => historyEntry(message as HistoryRecord) ?? [])
     .slice(-limit);
 }

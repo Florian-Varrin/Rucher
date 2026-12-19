@@ -37,7 +37,14 @@ export interface ContextItem {
   via: EventPayload<'main.context'>['via'];
 }
 
-export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem;
+// A line the harness sent into the conversation (agent finished, slash command).
+export interface EventItem {
+  kind: 'event';
+  id: string;
+  text: string;
+}
+
+export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem | EventItem;
 
 // The messages-only view of the main hides reasoning and tools; an agent's thread shows them.
 export type StreamMode = 'full' | 'messages';
@@ -199,25 +206,28 @@ export function loadHistory(
       .map((item) => `${item.role}\n${item.text}`),
   );
   const parsed = messages.map((entry) => {
-    const split = entry.role === 'user' ? splitContext(entry.text) : null;
+    const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
     return { entry, text: split ? split.text : entry.text, context: split?.lines ?? null };
   });
   let keep = parsed.length;
   while (keep > 0 && seen.has(`${parsed[keep - 1]!.entry.role}\n${parsed[keep - 1]!.text}`)) keep--;
   thread.items = [
-    ...parsed.slice(0, keep).flatMap(({ entry, text, context }): ThreadItem[] => [
-      ...(context
-        ? [{ kind: 'context', id: `context-${entry.id}`, lines: context, via: 'prompt' } as const]
-        : []),
-      {
-        kind: 'message',
-        id: entry.id,
-        role: entry.role,
-        text,
-        streaming: false,
-        reasoning: null,
-      },
-    ]),
+    ...parsed.slice(0, keep).flatMap(({ entry, text, context }): ThreadItem[] => {
+      if (entry.kind === 'event') return [{ kind: 'event', id: entry.id, text }];
+      return [
+        ...(context
+          ? [{ kind: 'context', id: `context-${entry.id}`, lines: context, via: 'prompt' } as const]
+          : []),
+        {
+          kind: 'message',
+          id: entry.id,
+          role: entry.role,
+          text,
+          streaming: false,
+          reasoning: null,
+        },
+      ];
+    }),
     ...live,
   ];
   thread.history = 'loaded';
@@ -227,7 +237,10 @@ export function loadHistory(
 export function visibleItems(thread: Thread): ThreadItem[] {
   if (thread.mode === 'full') return thread.items;
   return thread.items.filter(
-    (item) => item.kind !== 'tools' && (item.kind !== 'message' || item.text !== ''),
+    (item) =>
+      item.kind !== 'tools' &&
+      item.kind !== 'event' &&
+      (item.kind !== 'message' || item.text !== ''),
   );
 }
 

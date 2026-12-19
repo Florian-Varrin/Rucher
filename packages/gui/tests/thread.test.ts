@@ -119,6 +119,19 @@ test('history goes before the live items, without the messages they already hold
   expect(thread.history).toBe('loaded');
 });
 
+test('events from the history stay out of the messages view and out of the context split', () => {
+  const thread = newThread('messages');
+  loadHistory(thread, [
+    { id: 'h1', role: 'user', text: 'hello', at: null },
+    { id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' },
+    { id: 'h3', role: 'assistant', text: 'ok', at: null },
+  ]);
+  expect(thread.items.map((item) => item.kind)).toEqual(['message', 'event', 'message']);
+  expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'message']);
+  thread.mode = 'full';
+  expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'event', 'message']);
+});
+
 test('tool lines and activity read in a few words', () => {
   expect(toolLine({ name: 'Read', input: { file_path: '/a/b/cache.ts' } })).toEqual({
     verb: 'Read',
