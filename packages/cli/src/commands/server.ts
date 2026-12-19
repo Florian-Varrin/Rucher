@@ -75,13 +75,15 @@ export async function serverRun(io: Io): Promise<number> {
   return 0;
 }
 
-export async function serverStart(io: Io): Promise<number> {
+export async function serverStart(io: Io, json: boolean): Promise<number> {
   const running = runningServer(io.env);
   const client = await connectServer(io, true);
   const status = await client.request('server.status', {});
   client.close();
   io.stdout(
-    `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
+    json
+      ? `${JSON.stringify({ running: true, started: !running, ...status }, null, 2)}\n`
+      : `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
   );
   // A fresh start already warned before spawning.
   if (running && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);

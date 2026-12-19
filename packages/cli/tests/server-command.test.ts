@@ -77,8 +77,15 @@ test('status, start and stop talk to a running server', async () => {
   expect(await serverStatus(io, true)).toBe(0);
   expect(JSON.parse(io.output.join(''))).toMatchObject({ running: true, runners: 0 });
   io.output.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.output.join('')).toMatch(/^already running: pid/);
+  io.output.length = 0;
+  expect(await serverStart(io, true)).toBe(0);
+  expect(JSON.parse(io.output.join(''))).toMatchObject({
+    running: true,
+    started: false,
+    socketPath: server.socketPath,
+  });
   io.output.length = 0;
   const stopped = server.stopped;
   expect(await serverStop(io, false)).toBe(0);
@@ -107,7 +114,7 @@ test('status and start show the harness binary and warn when it is too old', asy
     'warning: Claude Code 2.1.100 at /opt/claude is older than 2.1.345\n',
   );
   io.errors.length = 0;
-  expect(await serverStart(io)).toBe(0);
+  expect(await serverStart(io, false)).toBe(0);
   expect(io.errors.join('')).toContain('older than 2.1.345');
 });
 

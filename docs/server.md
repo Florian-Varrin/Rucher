@@ -6,6 +6,7 @@ The Rucher server is a background process that runs sessions itself, instead of 
 
 ```bash
 rucher server start            # in the background; nothing to do when it already runs
+rucher server start --json     # the same, printing the status as JSON (socketPath included)
 rucher server status           # pid, socket, MCP address, log, clients and open sessions
 rucher server stop             # refused while sessions are open
 rucher server stop --force     # closes them first
