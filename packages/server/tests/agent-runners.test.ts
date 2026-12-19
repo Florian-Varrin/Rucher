@@ -571,3 +571,67 @@ test('agents a dead server left running wait with a note until Modify resumes th
     reopened.close();
   }
 });
+
+test("a fork launched with no effort runs at the main's, which survives the main's resume", async () => {
+  const { root, env } = home();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+    effort: 'high',
+  });
+  expect(session.effort).toBe('high');
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Plan the ttl',
+    kind: 'plan',
+    mode: 'fork',
+  });
+  expect(created).toMatchObject({ mode: 'fork', effort: 'high', agent: { effort: 'high' } });
+  await until(() => runnerOf(harness, created.agent.id) !== undefined, 'the fork');
+  expect(runnerOf(harness, created.agent.id)?.opts.effort).toBe('high');
+
+  await client.request('session.close', { session: session.id });
+  await client.request('session.resume', { session: session.id });
+  expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main', effort: 'high' });
+});
+
+test('the model a runner reports fills an unknown model, never one already known', async () => {
+  const { client, session, harness, main, env } = await boot();
+  main.report({ type: 'run', model: 'claude-opus-4-5' });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, created.agent.id)!;
+  runner.report({ type: 'run', model: 'claude-sonnet-4-6' });
+  runner.report({ type: 'run', model: 'claude-haiku-4-5' });
+  const read = () => {
+    const store = openCarnetStore({ env });
+    try {
+      const carnet = store.forSession(session.id);
+      return {
+        main: carnet.sessions.require(session.id).model,
+        agent: carnet.agents.require(session.id, 'look').model,
+      };
+    } finally {
+      store.close();
+    }
+  };
+  await until(() => read().agent !== null && read().main !== null, 'the reported models');
+  expect(read()).toEqual({ main: 'claude-opus-4-5', agent: 'claude-sonnet-4-6' });
+});

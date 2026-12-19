@@ -20,6 +20,7 @@ import {
   type Effort,
   ERROR_CODES,
   HARNESS_IDS,
+  isEffort,
   type ChatTarget,
   type ContextGaugeView,
   type Harness,
@@ -78,6 +79,7 @@ export function sessionSummary(session: Session): SessionSummary {
         ? (session.harness as HarnessId)
         : null,
     model: session.model,
+    effort: isEffort(session.effort) ? session.effort : null,
     attachedTo: session.attachedTo,
   };
 }
@@ -176,10 +178,6 @@ export class Runners {
     }
   }
 
-  setEffort(agent: number, effort: Effort | undefined): void {
-    this.agents.setEffort(agent, effort);
-  }
-
   // Why this session's main cannot be forked now; null when it can.
   forkUnavailable(session: Session): string | null {
     const { harness } = this.options;
@@ -253,9 +251,10 @@ export class Runners {
       name: params.name,
       harness: this.options.harness.id,
       model: params.model,
+      effort: params.effort,
       env: this.options.env,
     });
-    return this.start(carnet, start, true, params.effort);
+    return this.start(carnet, start, true);
   }
 
   resume(reference: string): SessionSummary {
@@ -269,12 +268,7 @@ export class Runners {
   }
 
   // created: the row was made for this start, so a failure leaves nothing behind.
-  private start(
-    carnet: Carnet,
-    start: ServerStart,
-    created: boolean,
-    effort?: Effort,
-  ): SessionSummary {
+  private start(carnet: Carnet, start: ServerStart, created: boolean): SessionSummary {
     const { harness, tokens } = this.options;
     const { session } = start;
     // Refused while an interactive process or another server holds it.
@@ -285,7 +279,7 @@ export class Runners {
       cwd: start.cwd,
       dirs: start.dirs,
       ...(session.model ? { model: session.model } : {}),
-      ...(effort ? { effort } : {}),
+      ...(isEffort(session.effort) ? { effort: session.effort } : {}),
       sessionId: session.id,
       systemAppend: start.systemAppend,
       env: {
@@ -346,7 +340,8 @@ export class Runners {
     const session = live.session;
     try {
       for await (const event of live.runner.events()) {
-        live.unstarted = false;
+        // The harness names its model before any turn: that alone does not start the session.
+        if (event.type !== 'run') live.unstarted = false;
         if (live.closing) continue;
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
@@ -367,6 +362,11 @@ export class Runners {
             break;
           case 'compacted':
             this.options.log(`session ${session} compacted (${event.trigger})`);
+            break;
+          case 'run':
+            if (carnet.sessions.recordRun(session, { model: event.model, keepModel: true })) {
+              this.options.changed();
+            }
             break;
           case 'context': {
             const { type: _type, ...gauge } = event;

@@ -6,6 +6,7 @@ import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../pupitre/context.ts';
+import { runTag } from '../pupitre/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
 import { routeInput } from './route.ts';
 import { type Chat, threadKey } from './store.ts';
@@ -44,6 +45,15 @@ const interactive = computed(() => session.value !== null && session.value.serve
 const summary = computed(() =>
   props.pupitre.state.sessions.find((item) => item.id === session.value?.id),
 );
+const run = computed(() => {
+  if (agent.value) return runTag(agent.value);
+  const view = session.value?.view;
+  return runTag({
+    harness: view?.harness ?? summary.value?.harness,
+    model: view?.model ?? summary.value?.model,
+    effort: view?.effort ?? summary.value?.effort,
+  });
+});
 const detached = computed(() => served.value && summary.value?.attachedTo == null);
 const heldInteractive = computed(
   () => interactive.value && summary.value?.attachedTo?.kind === 'interactive',
@@ -261,6 +271,7 @@ function setMode(mode: StreamMode): void {
       <h2 id="chat-title">
         <template v-if="session">
           {{ session.title }} <span class="target">› {{ agent ? agent.name : 'main' }}</span>
+          <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
         </template>
         <template v-else>No session</template>
       </h2>
@@ -425,6 +436,12 @@ h2 {
 .target {
   color: var(--muted);
   font-weight: normal;
+}
+.run {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: normal;
+  color: var(--muted);
 }
 .modes {
   display: flex;

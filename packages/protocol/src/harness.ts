@@ -133,5 +133,7 @@ export type RunnerEvent =
   | { type: 'error'; message: string }
   | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens?: number }
   | ({ type: 'context' } & ContextGauge)
+  // The model the harness runs, once it says.
+  | { type: 'run'; model: string }
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

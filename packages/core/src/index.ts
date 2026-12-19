@@ -296,6 +296,8 @@ export {
   renderMainLine,
   renderTableLine,
   BLOCKED_HEADER,
+  RUN_TAG_PATTERN,
+  runTag,
   statusEmoji,
 } from '@rucher/render';
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';

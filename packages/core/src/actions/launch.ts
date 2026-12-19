@@ -41,6 +41,7 @@ export interface CreateAgentInput {
   fork?: boolean | undefined;
   model?: string | undefined;
   harness?: Harness | undefined;
+  effort?: string | undefined;
   mission?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
@@ -126,18 +127,19 @@ function createAgent(
     }) === 'cold';
   const given = input.harness !== undefined || input.model !== undefined;
   const bases = kindBases(carnet.kinds(), kind);
+  const main = carnet.sessions.require(session);
+  const parent = {
+    harness: (main.harness ?? undefined) as Harness | undefined,
+    model: main.model ?? undefined,
+  };
   // A step's fork is a fork of the main: its run may only name the main's own.
   if (!cold && !given && step?.run) {
-    const main = carnet.sessions.require(session);
     resolveRun({
       kind,
       bases,
       context: 'fork',
       override: step.run,
-      parent: {
-        harness: (main.harness ?? undefined) as Harness | undefined,
-        model: main.model ?? undefined,
-      },
+      parent,
       interface: 'claude-code',
     });
   }
@@ -146,6 +148,7 @@ function createAgent(
     bases,
     context: cold ? 'cold' : 'fork',
     override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
+    parent: cold ? undefined : parent,
     interface: 'claude-code',
     config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
   });
@@ -168,6 +171,8 @@ function createAgent(
       sandbox: input.sandbox,
       harness: run.harness,
       model: run.model,
+      // A fork runs at its main's effort.
+      effort: input.effort ?? (cold ? undefined : (main.effort ?? undefined)),
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
     },

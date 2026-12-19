@@ -11,7 +11,7 @@ import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { type AgentView, LEGEND, mainLine } from './status.ts';
+import { type AgentView, LEGEND, mainLine, runTag } from './status.ts';
 import type { Pupitre } from './store.ts';
 
 const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher }>();
@@ -30,6 +30,13 @@ const view = computed(() => current.value?.view ?? null);
 const main = computed(() => mainLine(view.value ?? { main: null, turn: null }));
 const runners = computed(() => state.snapshot?.runners ?? []);
 const summary = computed(() => state.sessions.find((item) => item.id === current.value?.id));
+const mainRun = computed(() =>
+  runTag({
+    harness: view.value?.harness ?? summary.value?.harness,
+    model: view.value?.model ?? summary.value?.model,
+    effort: view.value?.effort ?? summary.value?.effort,
+  }),
+);
 const workflows = reactive<Record<string, string>>({});
 
 function runnerOfAgent(agent: string) {
@@ -203,9 +210,7 @@ async function askMain(session: string, text: string): Promise<void> {
         <p class="main" data-testid="main-line">
           <span aria-hidden="true">{{ main.emoji }}</span> {{ main.text }}
         </p>
-        <p v-if="summary" class="muted" data-testid="session-run">
-          {{ summary.harness ?? 'harness' }}{{ summary.model ? `/${summary.model}` : '' }}
-        </p>
+        <p v-if="mainRun" class="muted" data-testid="session-run">{{ mainRun }}</p>
         <section
           v-if="state.selected?.agent"
           class="agent-context"
@@ -270,6 +275,7 @@ async function askMain(session: string, text: string): Promise<void> {
               :served="current.served"
               :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
               :model="agent.model"
+              :effort="agent.effort"
               :workflow="workflows[agent.name] || undefined"
               @open="open(agent)"
               @answer="openCard('questions', agent.name)"
@@ -311,6 +317,7 @@ async function askMain(session: string, text: string): Promise<void> {
             :served="current.served"
             :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
             :model="agent.model"
+            :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
           />
@@ -331,6 +338,7 @@ async function askMain(session: string, text: string): Promise<void> {
             :served="current.served"
             :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
             :model="agent.model"
+            :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
           />

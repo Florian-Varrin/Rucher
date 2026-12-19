@@ -1,6 +1,7 @@
 export * from './mcp/instructions.ts';
 export * from './status/digest.ts';
 export * from './status/render.ts';
+export * from './status/run-tag.ts';
 export * from './usage.ts';
 export * from './agents/next-steps.ts';
 export * from './agents/run-step.ts';

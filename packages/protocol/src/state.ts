@@ -38,6 +38,7 @@ export const AgentViewSchema = z.object({
   target: z.string().nullable(),
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
@@ -49,6 +50,9 @@ export const SessionViewSchema = z.object({
   kind: SessionKindSchema,
   status: SessionStatusSchema,
   interface: z.string(),
+  harness: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
   turn: TurnSchema.nullable(),
   main: TableItemSchema.nullable(),
   agents: z.array(AgentViewSchema),
@@ -88,6 +92,7 @@ export const SessionSummarySchema = z.object({
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),
   model: z.string().nullable(),
+  effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;

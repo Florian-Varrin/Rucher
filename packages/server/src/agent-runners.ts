@@ -13,10 +13,9 @@ import {
 import {
   type ContextGauge,
   type ContextGaugeView,
-  EFFORTS,
-  type Effort,
   ERROR_CODES,
   type Harness,
+  isEffort,
   ProtocolError,
   RucherError,
   type Runner,
@@ -162,18 +161,6 @@ export class AgentRunners {
     this.options.emit('context', { session: live.session, agent: live.name, ...live.context });
   }
 
-  setEffort(id: number, effort: Effort | undefined): void {
-    if (!effort) return;
-    const { carnet } = this.locate(id);
-    carnet.agents.setEffort(id, effort);
-  }
-
-  private effortOf(agent: Agent): Effort | undefined {
-    return agent.effort && (EFFORTS as readonly string[]).includes(agent.effort)
-      ? (agent.effort as Effort)
-      : undefined;
-  }
-
   isLive(id: number): boolean {
     return this.live.has(id);
   }
@@ -278,7 +265,7 @@ export class AgentRunners {
     const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
     const prepared = prepareAgentStart(carnet, agent, main, { cold });
     const token = tokens.mint({ session: agent.session, agent: agent.id });
-    const effort = this.effortOf(agent);
+    const effort = isEffort(agent.effort) ? agent.effort : undefined;
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
     const opts: StartOpts = {
@@ -534,6 +521,11 @@ export class AgentRunners {
             break;
           case 'compacted':
             log(`agent ${live.name} compacted (${event.trigger})`);
+            break;
+          case 'run':
+            if (carnet.agents.recordRun(live.id, { model: event.model, keepModel: true })) {
+              this.options.changed();
+            }
             break;
           case 'context': {
             const { type: _type, ...gauge } = event;

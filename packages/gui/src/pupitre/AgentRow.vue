@@ -2,7 +2,7 @@
 import type { PendingPermission } from '@rucher/protocol';
 import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { agentAction, type AgentView, gesturesOf, statusEmoji } from './status.ts';
+import { agentAction, type AgentView, gesturesOf, runTag, statusEmoji } from './status.ts';
 import type { Pupitre } from './store.ts';
 
 defineProps<{
@@ -14,6 +14,7 @@ defineProps<{
   context?: ContextGaugeText | undefined;
   harness?: string | undefined;
   model?: string | null | undefined;
+  effort?: string | null | undefined;
   workflow?: string | undefined;
 }>();
 const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
@@ -26,8 +27,8 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
       <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
       <span class="kind">[{{ agent.abbr }}]</span>
       <strong>{{ agent.name }}</strong>
-      <span v-if="harness || model" class="run">{{
-        [harness, model].filter(Boolean).join('/')
+      <span v-if="runTag({ harness, model, effort })" class="run">{{
+        runTag({ harness, model, effort })
       }}</span>
       <span v-if="workflow" class="run">{{ workflow }}</span>
       <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>

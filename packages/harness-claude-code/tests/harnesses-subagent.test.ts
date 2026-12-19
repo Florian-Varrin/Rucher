@@ -70,3 +70,28 @@ test('before its stop, a subagent is named by the metadata beside the main trans
   );
   expect(claudeCodeHooks.subagentNames(parsed)).toEqual(['alpha']);
 });
+
+test('a tool payload carries the caller effort and what an Agent call asks to run', () => {
+  const parsed = claudeCodeHooks.parseToolPayload(
+    JSON.stringify({
+      session_id: 's',
+      tool_name: 'Agent',
+      effort: { level: 'high' },
+      tool_input: { subagent_type: 'rucher:research', model: 'haiku', effort: 'low' },
+    }),
+  );
+  expect(parsed).toMatchObject({ effort: 'high', launch_model: 'haiku', launch_effort: 'low' });
+  const bare = claudeCodeHooks.parseToolPayload(
+    JSON.stringify({ session_id: 's', tool_name: 'Read', effort: 'high', tool_input: {} }),
+  );
+  expect(bare).toMatchObject({ effort: undefined, launch_model: undefined });
+});
+
+test('a SessionStart payload carries the main model when Claude Code sends it', () => {
+  const payload = { session_id: 's', source: 'startup' };
+  expect(
+    claudeCodeHooks.parseSessionPayload(JSON.stringify({ ...payload, model: 'claude-opus-4-5' }))
+      .model,
+  ).toBe('claude-opus-4-5');
+  expect(claudeCodeHooks.parseSessionPayload(JSON.stringify(payload)).model).toBeUndefined();
+});

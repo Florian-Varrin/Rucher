@@ -5,6 +5,7 @@ import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
+import { type ObservedRun, observedColumns } from './observed-run.ts';
 import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
 
 export type SessionKind = 'active' | 'temp';
@@ -36,9 +37,10 @@ export interface Session {
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
-  // The main agent's harness and model; harnessRef is its id there when it differs from id.
+  // The main agent's harness, model and effort; harnessRef is its id there when it differs from id.
   harness: string | null;
   model: string | null;
+  effort: string | null;
   harnessRef: string | null;
   profile: string | null;
   // The resolved profile and where each setting came from, frozen for the session.
@@ -67,6 +69,7 @@ interface SessionRow {
   ended_at: string | null;
   harness: string | null;
   model: string | null;
+  effort: string | null;
   harness_ref: string | null;
   profile: string | null;
   profile_def: string | null;
@@ -77,6 +80,7 @@ export interface HarnessSessionPayload {
   cwd?: string | undefined;
   source?: string | undefined;
   session_title?: string | undefined;
+  model?: string | undefined;
 }
 
 export type HookSessionPayload = HarnessSessionPayload;
@@ -103,6 +107,7 @@ export interface CreateSessionInput {
   // For an interface that is not its own harness.
   harness?: string | null | undefined;
   model?: string | null | undefined;
+  effort?: string | null | undefined;
 }
 
 export interface ListSessionsOptions {
@@ -112,7 +117,7 @@ export interface ListSessionsOptions {
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
   hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, harness, model,
-  harness_ref, profile, profile_def`;
+  effort, harness_ref, profile, profile_def`;
 
 // The claude-code interface is its own harness; the others set their harness themselves.
 function interfaceHarness(id: string): string | null {
@@ -142,6 +147,7 @@ function toSession(row: SessionRow): Session {
     endedAt: row.ended_at,
     harness: row.harness,
     model: row.model,
+    effort: row.effort,
     harnessRef: row.harness_ref,
     profile: row.profile,
     profileDef: fromJsonColumn(snapshot, row.profile_def),
@@ -208,8 +214,8 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
     ctx.db
       .prepare(
         `INSERT INTO sessions (id, workspace, name, kind, status, cwd, repo, interface, mode, harness,
-           model, last_title, parent_id, prompt_version, created_at, last_active_at)
-         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           model, effort, last_title, parent_id, prompt_version, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.id,
@@ -222,6 +228,7 @@ export function createSession(ctx: Ctx, input: CreateSessionInput): Session {
         modeOf((input.interface ?? DEFAULT_INTERFACE) as InterfaceId),
         input.harness ?? interfaceHarness(input.interface ?? DEFAULT_INTERFACE),
         input.model ?? null,
+        input.effort ?? null,
         input.name ?? null,
         input.parentId ?? null,
         input.promptVersion ?? null,
@@ -577,6 +584,16 @@ export function setHarnessRef(ctx: Ctx, id: string, harnessRef: string): Session
   requireSession(ctx, id);
   ctx.db.prepare('UPDATE sessions SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
   return requireSession(ctx, id);
+}
+
+/** True when the row changed. */
+export function recordSessionRun(ctx: Ctx, id: string, run: ObservedRun): boolean {
+  const columns = observedColumns(requireSession(ctx, id), run);
+  if (!columns) return false;
+  ctx.db
+    .prepare('UPDATE sessions SET model = ?, effort = ? WHERE id = ?')
+    .run(columns.model, columns.effort, id);
+  return true;
 }
 
 /** Every session the server holds, in every workspace. */

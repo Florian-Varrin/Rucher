@@ -67,6 +67,11 @@ export interface HarnessToolPayload {
   // An Agent call's subagent type, and the agent names it may launch: description, then prompt.
   subagent_type?: string | undefined;
   launched_names?: string[] | undefined;
+  // The effort the caller runs at: the subagent's, else the main's.
+  effort?: string | undefined;
+  // What an Agent call asks its subagent to run.
+  launch_model?: string | undefined;
+  launch_effort?: string | undefined;
 }
 
 export interface HarnessCommand {

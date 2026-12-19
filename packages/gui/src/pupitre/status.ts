@@ -26,6 +26,22 @@ export const TURN_MARKS: Record<Turn, { emoji: string; label: string }> = {
 export const LEGEND =
   '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running';
 
+// `@rucher/render`'s runTag.
+const HARNESS_SHORT: Record<string, string> = { 'claude-code': 'cc', 'grok-build': 'gb' };
+
+export interface RunParts {
+  harness?: string | null | undefined;
+  model?: string | null | undefined;
+  effort?: string | null | undefined;
+}
+
+export function runTag(run: RunParts): string | null {
+  const harness = run.harness && (HARNESS_SHORT[run.harness] ?? run.harness);
+  const model = run.model && run.model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
+  const parts = [harness, model, run.effort].filter(Boolean);
+  return parts.length > 0 ? parts.join('·') : null;
+}
+
 export function statusEmoji(status: string): string {
   return STATUS_EMOJI[status] ?? '';
 }

@@ -29,6 +29,7 @@ import { logEvent, type LogEventInput } from './events.ts';
 import { endRunsOf } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
+import { type ObservedRun, observedColumns } from './observed-run.ts';
 
 export const KIND_REQUIRED = 'kind is required: a registered kind, see rucher kinds list';
 
@@ -180,6 +181,7 @@ export interface StartAgentInput {
   kinds?: KindCatalog | undefined;
   harness?: string | undefined;
   model?: string | undefined;
+  effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
 }
@@ -472,9 +474,9 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
-         sandbox, started_at, updated_at, status_since, harness, model, context, mission,
+         sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
          attachments, kind_def, workflow_run, step_index)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -490,6 +492,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       at,
       input.harness ?? DEFAULT_HARNESS,
       input.model ?? null,
+      input.effort ?? null,
       input.context ?? (kindDef.mode === 'cold' ? 'cold' : null),
       input.mission?.trim() || null,
       toJsonColumn(attachmentsSchema, input.attachments, 'attachments'),
@@ -602,6 +605,16 @@ export function setAgentEffort(ctx: Ctx, id: number, effort: string | null): Age
   agentById(ctx, id);
   ctx.db.prepare('UPDATE agents SET effort = ? WHERE id = ?').run(effort, id);
   return agentById(ctx, id);
+}
+
+/** True when the row changed. */
+export function recordAgentRun(ctx: Ctx, id: number, run: ObservedRun): boolean {
+  const columns = observedColumns(agentById(ctx, id), run);
+  if (!columns) return false;
+  ctx.db
+    .prepare('UPDATE agents SET model = ?, effort = ? WHERE id = ?')
+    .run(columns.model, columns.effort, id);
+  return true;
 }
 
 export function setAgentDeferred(ctx: Ctx, id: number, deferred: boolean): Agent {

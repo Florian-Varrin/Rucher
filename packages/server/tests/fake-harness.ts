@@ -48,6 +48,11 @@ export class FakeRunner implements Runner {
     this.effort = opts.effort;
   }
 
+  // An event the harness sends on its own, outside any turn.
+  report(event: RunnerEvent): void {
+    this.output.push(event);
+  }
+
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
     this.output.push({ type: 'activity', activity: 'working' });

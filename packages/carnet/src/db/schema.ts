@@ -920,6 +920,7 @@ CREATE INDEX main_context_agent ON main_context(agent_id);
 ALTER TABLE agents ADD COLUMN effort TEXT;
 ALTER TABLE agents ADD COLUMN deferred INTEGER NOT NULL DEFAULT 0;
 `,
+  'ALTER TABLE sessions ADD COLUMN effort TEXT;',
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

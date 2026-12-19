@@ -710,7 +710,7 @@ test('agent_report summarises a research and inject echo false only confirms', a
   await call('agent_done', { name: 'auth', report_path: report('auth', body) });
   expect(withoutNext((await call('agent_report', { name: 'auth' })).text)).toBe(
     [
-      'auth [rs] 👀 → inject',
+      'auth [rs] cc 👀 → inject',
       'For the main:',
       'Tokens live 1 h.',
       'Gaps:',
@@ -758,7 +758,7 @@ test('agent_report gives a plan its understanding, plan steps and open questions
   });
   expect(withoutNext((await call('agent_report', { name: 'design' })).text)).toBe(
     [
-      'design [pl] ❓ → validate',
+      'design [pl] cc ❓ → validate',
       'Understanding:',
       'Cache the list.',
       'Plan, 2 steps:',
@@ -781,7 +781,7 @@ test('agent_report shows a plan without a plan its whole understanding', async (
   });
   expect(withoutNext((await call('agent_report', { name: 'how' })).text)).toBe(
     [
-      'how [pl] 👀 → validate',
+      'how [pl] cc 👀 → validate',
       'Understanding:',
       'No change asked.',
       'The cache expires after 60 s.',
@@ -802,7 +802,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
     ),
   });
   const summary = withoutNext((await call('agent_report', { name: 'hook' })).text).split('\n');
-  expect(summary[0]).toBe('hook [im] 📥 → apply');
+  expect(summary[0]).toBe('hook [im] cc 📥 → apply');
   expect(summary.filter((line) => line.startsWith('- file'))).toHaveLength(8);
   expect(summary).not.toContain('  - detail');
   expect(summary).toContain('…');
@@ -831,7 +831,7 @@ test('agent_report keeps an implement short and counts a review by severity', as
   });
   expect(withoutNext((await call('agent_report', { name: 'hook-check' })).text)).toBe(
     [
-      'hook-check [rv] 👀 → triage',
+      'hook-check [rv] cc 👀 → triage',
       'Verdict:',
       'Needs rework',
       'Findings: 1 blocking, 2 suggestion',
@@ -855,9 +855,9 @@ test('agent_report without a name takes the first of Waiting on supervisor, a pi
   await call('agent_start', { name: 'hook', task: 't', kind: 'implement', worktree: false });
   await call('agent_done', { name: 'hook', report_path: report('hook', '# h') });
   carnet.agents.update(SESSION, 'hook', { status: 'test' });
-  expect((await call('agent_report')).text).toMatch(/^hook \[im\] 🧪/);
+  expect((await call('agent_report')).text).toMatch(/^hook \[im\] cc 🧪/);
   await call('queue_reorder', { names: ['auth'] });
-  expect((await call('agent_report')).text).toMatch(/^auth \[rs\] 👀/);
+  expect((await call('agent_report')).text).toMatch(/^auth \[rs\] cc 👀/);
 });
 
 test('agent_report takes a unique name start and lists an ambiguous one', async () => {
@@ -878,7 +878,7 @@ test('agent_report falls back to the top of a report without contract sections',
   expect((await call('agent_report', { name: 'odd' })).text).toContain('REPORT_MISSING');
   await call('agent_done', { name: 'odd', report_path: report('odd', '# odd\n\nfree text\n') });
   expect(withoutNext((await call('agent_report', { name: 'odd' })).text)).toBe(
-    ['odd [rs] 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
+    ['odd [rs] cc 👀 → inject', 'Report:', 'free text', `report: ${destination('odd')}`].join('\n'),
   );
 });
 
@@ -1491,7 +1491,7 @@ test('a free agent declares its deliverable, which sets its gesture and its next
   expect(agent?.status).toBe('review');
   expect(agent?.produced).toEqual(['plan']);
   const text = (await call('agent_report', { name: 'cache' })).text;
-  expect(text.split('\n')[0]).toBe('cache [fr] 👀 → validate');
+  expect(text.split('\n')[0]).toBe('cache [fr] cc 👀 → validate');
   expect(text).toContain('Plan, 2 steps:');
   const next = text.split('\n\nNext:\n')[1] ?? '';
   expect(next.startsWith(action('plan', 'ask'))).toBe(true);

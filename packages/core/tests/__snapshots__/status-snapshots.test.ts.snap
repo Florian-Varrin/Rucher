@@ -19,13 +19,13 @@ exports[`agent_list, queue and report header snapshot > all 1`] = `
 
 exports[`agent_list, queue and report header snapshot > headers 1`] = `
 [
-  "auth [rs] 👀 → inject",
-  "cache [pl] ❓ → validate",
-  "design [pl] 👀 → validate",
-  "webhook-qa [rv] 👀 → triage",
-  "old-check [rv] 👀 → triage",
-  "webhook [im] 📥 → apply",
-  "tested [im] 🧪 → apply",
+  "auth [rs] cc 👀 → inject",
+  "cache [pl] cc ❓ → validate",
+  "design [pl] cc 👀 → validate",
+  "webhook-qa [rv] cc 👀 → triage",
+  "old-check [rv] cc 👀 → triage",
+  "webhook [im] cc 📥 → apply",
+  "tested [im] cc 🧪 → apply",
 ]
 `;
 

@@ -48,6 +48,7 @@ import {
   type Harness,
   type HarnessId,
   type Id,
+  isEffort,
   isMethodName,
   METHODS,
   type MethodName,
@@ -381,12 +382,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         fork: !cold && params.mode === 'fork' ? true : undefined,
         model: params.model,
         harness: params.harness,
+        effort: params.effort,
         mission: params.mission,
         attachments: params.attachments,
         deliver: params.deliver,
         repo: params.repo,
       });
-      runners.setEffort(result.agent.id, params.effort);
       tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
       await carryOut(result.effects);
       return {
@@ -394,7 +395,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         mode: result.cold ? 'cold' : 'fork',
         harness: (result.run.harness ?? harness.id) as HarnessId,
         model: result.run.model ?? null,
-        effort: params.effort ?? null,
+        effort: isEffort(result.agent.effort) ? result.agent.effort : null,
         reportPath: result.reportPath ?? null,
         ...(result.step ? { step: runStepData(result.step) } : {}),
       };

@@ -24,7 +24,6 @@ export const ACTION_SCHEMAS = {
   'agent.create': AgentCreateParamsSchema.omit({
     session: true,
     mode: true,
-    effort: true,
     worktree: true,
   }).extend({
     workflowRun: z.number().int().min(1).optional(),

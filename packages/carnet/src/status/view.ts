@@ -53,6 +53,7 @@ export interface AgentView {
   target: string | null;
   harness: string | null;
   model: string | null;
+  effort: string | null;
 }
 
 export interface SessionView {
@@ -61,6 +62,10 @@ export interface SessionView {
   kind: SessionKind;
   status: SessionStatus;
   interface: string;
+  // The main agent's run.
+  harness: string | null;
+  model: string | null;
+  effort: string | null;
   turn: Turn | null;
   main: TableItem | null;
   agents: AgentView[];
@@ -143,6 +148,7 @@ function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
     target: agent.target,
     harness: agent.harness,
     model: agent.model,
+    effort: agent.effort,
   };
 }
 
@@ -215,6 +221,9 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
       kind: session.kind,
       status: session.status,
       interface: session.interface,
+      harness: session.harness,
+      model: session.model,
+      effort: session.effort,
       turn: getTurn(ctx, session.id),
       main,
       agents,

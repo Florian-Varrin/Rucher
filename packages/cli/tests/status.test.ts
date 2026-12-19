@@ -24,14 +24,14 @@ test('renders the default session as plain text without color', () => {
   expect(lines[0]).toMatch(/^\d\d:\d\d - 0360889d · test-workspace$/);
   expect(lines.slice(1)).toEqual([
     '',
-    'Main',
+    'Main cc',
     '  ⚙️ Step 1 — applying (main working)',
     '',
     'Waiting on supervisor',
-    '  1. ❓ [pl] dto  validate · questions',
+    '  1. ❓ [pl] dto cc  validate · questions',
     '',
     'Running',
-    '  ⏳ [pl] banner',
+    '  ⏳ [pl] banner cc',
     '',
     '[pl] plan',
     '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
@@ -61,6 +61,21 @@ test('a custom kind tag is dimmed too and named in the legend', () => {
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
   expect(text).toContain('  ⏳ \x1b[2m[dp2]\x1b[22m cache');
   expect(text).toContain('[dp2] deep-plan · [pl] plan');
+});
+
+test('dims the run tags of the agents and the main, and a narrow pane cuts the note first', () => {
+  const { carnet } = seeded();
+  carnet.sessions.recordRun(SESSION, { model: 'claude-opus-4-5', effort: 'high' });
+  carnet.agents.recordRun(carnet.agents.require(SESSION, 'banner').id, {
+    model: 'sonnet',
+    effort: 'low',
+  });
+  carnet.agents.update(SESSION, 'banner', { status: 'running', note: 'reading the cache code' });
+  const text = renderStatusView(carnet, makeIo({ color: true }), {});
+  expect(text).toContain('\x1b[1mMain\x1b[22m \x1b[2mcc·opus-4-5·high\x1b[22m');
+  expect(text).toContain('  ⏳ \x1b[2m[pl]\x1b[22m banner \x1b[2mcc·sonnet·low\x1b[22m — ');
+  const narrow = renderStatusView(carnet, makeIo({ columns: 34 }), {}).split('\n');
+  expect(narrow).toContain('  ⏳ [pl] banner cc·sonnet·low — r…');
 });
 
 test('leaves a kind tag cut by truncation plain', () => {
@@ -125,7 +140,8 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => line === 'Waiting on supervisor')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
-      line !== '' && (lines[index + 1] === 'Waiting on supervisor' || lines[index + 1] === 'Main'),
+      line !== '' &&
+      (lines[index + 1] === 'Waiting on supervisor' || lines[index + 1]?.startsWith('Main')),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });
@@ -267,7 +283,7 @@ test('with a height, tall content gives way above the legend, notes first', () =
   const lines = renderStatusView(carnet, makeIo({ columns: 200 }), { rows: 16 }).split('\n');
   expect(lines).toHaveLength(16);
   expect(lines[0]).toMatch(/^\d\d:\d\d - /);
-  expect(lines).toContain('  1. ❓ [pl] dto  validate · questions');
+  expect(lines).toContain('  1. ❓ [pl] dto cc  validate · questions');
   expect(lines.some((line) => /^ {2}… \d+ more$/.test(line))).toBe(true);
   expect(lines.at(-1)).toBe(LEGEND);
 });
@@ -286,7 +302,7 @@ test('without a height, the output is unchanged: no padding, legend on one line'
   const lines = renderStatusView(carnet, makeIo(), {}).split('\n');
   expect(lines.at(-1)).toBe(LEGEND);
   expect(lines.at(-3)).toBe('');
-  expect(lines.at(-4)).toBe('  ⏳ [pl] banner');
+  expect(lines.at(-4)).toBe('  ⏳ [pl] banner cc');
 });
 
 test('watch with a height ends its frame on the last row and repaints on resize', async () => {

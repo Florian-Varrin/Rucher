@@ -51,7 +51,10 @@
           "promotedFrom": null,
           "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-client-13.md",
           "sandbox": null,
-          "target": null
+          "target": null,
+          "harness": "claude-code",
+          "model": "sonnet",
+          "effort": "high"
         },
         {
           "id": 14,

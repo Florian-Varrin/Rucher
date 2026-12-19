@@ -4,30 +4,30 @@ exports[`rucher status --all snapshot > all 1`] = `
 "HH:MM - test-workspace
 
 docs
-Main
+Main cc
   idle
 
 Waiting on supervisor
   nothing
 
 Running
-  ⏳ [rs] docs
+  ⏳ [rs] docs cc
 
 shop
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 📥 [im] webhook cc     apply
+  2. ❓ [pl] cache cc       validate · 1 question
+  3. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth cc        inject
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
 
 Running
-  ⏳ [im] billing — migrating the schema
+  ⏳ [im] billing cc — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -37,21 +37,21 @@ exports[`rucher status --all snapshot > all kind 1`] = `
 "HH:MM - test-workspace
 
 docs
-Main
+Main cc
   idle
 
 Waiting on supervisor
   nothing
 
 Running
-  ⏳ [rs] docs
+  ⏳ [rs] docs cc
 
 shop
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1. 👀 [rs] auth  inject
+  1. 👀 [rs] auth cc  inject
 
 Running
   nothing
@@ -65,20 +65,20 @@ exports[`rucher status --watch first frame snapshot 1`] = `
   "[?25l",
   "[H[2JHH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 📥 [im] webhook cc     apply
+  2. ❓ [pl] cache cc       validate · 1 question
+  3. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth cc        inject
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
 
 Running
-  ⏳ [im] billing — migrating the schema
+  ⏳ [im] billing cc — migrating the schema
 
 
 
@@ -110,20 +110,20 @@ Running
 exports[`rucher status snapshot, once > color 1`] = `
 "[2mHH:MM[22m - [36mshop · test-workspace[39m
 
-[1mMain[22m
+[1mMain[22m [2mcc[22m
 [33m  ⏸ Step 1 — applying (waiting on supervisor)[39m
 
 [1mWaiting on supervisor[22m
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [2m[pl][22m cache       validate · 1 question
-  3. 👀 [2m[rv][22m webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [2m[rs][22m auth        inject
+  1.📌 📥 [im] webhook cc     apply
+  2. ❓ [2m[pl][22m cache [2mcc[22m       validate · 1 question
+  3. 👀 [2m[rv][22m webhook-qa [2mcc[22m  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [2m[rs][22m auth [2mcc[22m        inject
 
 [1mWaiting on agents[22m
-  ⏳ [2m[pl][22m waiter  → billing
+  ⏳ [2m[pl][22m waiter [2mcc[22m  → billing
 
 [1mRunning[22m
-  ⏳ [2m[im][22m billing — migrating the schema
+  ⏳ [2m[im][22m billing [2mcc[22m — migrating the schema
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
 [2m⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
@@ -132,20 +132,20 @@ exports[`rucher status snapshot, once > color 1`] = `
 exports[`rucher status snapshot, once > default 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       validate · 1 question
-  3. 👀 [rv] webhook-qa  triage · 1 finding (1 blocking) → webhook
-  4. 👀 [rs] auth        inject
+  1.📌 📥 [im] webhook cc     apply
+  2. ❓ [pl] cache cc       validate · 1 question
+  3. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
+  4. 👀 [rs] auth cc        inject
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
 
 Running
-  ⏳ [im] billing — migrating the schema
+  ⏳ [im] billing cc — migrating the schema
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -154,14 +154,14 @@ Running
 exports[`rucher status snapshot, once > kind 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1. ❓ [pl] cache  validate · 1 question
+  1. ❓ [pl] cache cc  validate · 1 question
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
 
 Running
   nothing
@@ -173,20 +173,20 @@ Running
 exports[`rucher status snapshot, once > narrow 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waitin…
 
 Waiting on supervisor
-  1.📌 📥 [im] webhook     apply
-  2. ❓ [pl] cache       valid…
-  3. 👀 [rv] webhook-qa  triag…
-  4. 👀 [rs] auth        inject
+  1.📌 📥 [im] webhook cc     a…
+  2. ❓ [pl] cache cc       va…
+  3. 👀 [rv] webhook-qa cc  tr…
+  4. 👀 [rs] auth cc        in…
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
 
 Running
-  ⏳ [im] billing — migrating …
+  ⏳ [im] billing cc — migrati…
 
 [im] implement · [pl] plan · …
 ⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -195,14 +195,14 @@ Running
 exports[`rucher status snapshot, once > other 1`] = `
 "HH:MM - docs · test-workspace
 
-Main
+Main cc
   idle
 
 Waiting on supervisor
   nothing
 
 Running
-  ⏳ [rs] docs
+  ⏳ [rs] docs cc
 
 [rs] research
 ⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
@@ -211,14 +211,14 @@ Running
 exports[`rucher status snapshot, once > rows 1`] = `
 "HH:MM - shop · test-workspace
 
-Main
+Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
   … 4 more
 
 Waiting on agents
-  ⏳ [pl] waiter  → billing
+  ⏳ [pl] waiter cc  → billing
   … 3 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review

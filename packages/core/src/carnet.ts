@@ -108,6 +108,9 @@ import {
   type RecordDecisionInput,
   setAgentDeferred,
   setAgentEffort,
+  recordAgentRun,
+  type ObservedRun,
+  recordSessionRun,
   setAgentHarnessRef,
   setHumanAnswer,
 } from '@rucher/carnet';
@@ -336,6 +339,8 @@ export class Carnet {
       }),
     setHarnessRef: (id: string, harnessRef: string) =>
       this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
+    recordRun: (id: string, run: ObservedRun) =>
+      this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.
     detachServer: (id: string) =>
       this.write(() => {
@@ -439,6 +444,8 @@ export class Carnet {
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
+    recordRun: (id: number, run: ObservedRun) =>
+      this.write(() => recordAgentRun(this.ctx, id, run)),
     setDeferred: (id: number, deferred: boolean) =>
       this.write(() => setAgentDeferred(this.ctx, id, deferred)),
     attach: (id: number, attachments: readonly Attachment[]) =>

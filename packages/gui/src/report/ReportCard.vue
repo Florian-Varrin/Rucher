@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
 import type { Pupitre } from '../pupitre/store.ts';
-import { statusEmoji } from '../pupitre/status.ts';
+import { runTag, statusEmoji } from '../pupitre/status.ts';
 import { markdownBlocks } from './markdown.ts';
 import {
   applyMessage,
@@ -282,6 +282,9 @@ onMounted(() => {
           <span class="muted"
             >[{{ state.summary.agent.abbr }}] {{ state.summary.agent.action }}</span
           >
+          <span v-if="runTag(state.summary.agent)" class="run" data-testid="report-run">{{
+            runTag(state.summary.agent)
+          }}</span>
         </template>
         <template v-else>Next action{{ agent ? ` of ${agent}` : '' }}</template>
       </h2>
@@ -608,6 +611,12 @@ h3 {
 .muted {
   color: var(--muted);
   font-weight: normal;
+}
+.run {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: normal;
+  color: var(--muted);
 }
 .close {
   all: unset;

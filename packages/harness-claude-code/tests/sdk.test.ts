@@ -386,6 +386,13 @@ test('the translator keys streamed text and its message by the API message id', 
   ]);
 });
 
+test('the init message names the model the runner runs', () => {
+  const translate = createTranslator();
+  expect(translate({ type: 'system', subtype: 'init', model: 'claude-opus-4-5' } as never)).toEqual(
+    [{ type: 'run', model: 'claude-opus-4-5' }],
+  );
+});
+
 test('the gauge reads the effective threshold, and none when auto-compaction is off', () => {
   const usage = { totalTokens: 250_000, rawMaxTokens: 400_000, isAutoCompactEnabled: true };
   expect(gaugeOf({ ...usage, autoCompactThreshold: 367_000 } as never)).toEqual({

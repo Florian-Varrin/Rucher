@@ -71,7 +71,7 @@ export interface ClaudeCodeHarnessOptions {
   hooks: ClaudeCodeHooks;
 }
 
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'max'];
+const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const CAPABILITIES: Capabilities = {
   fork: true,
@@ -307,6 +307,7 @@ export function createTranslator(
         return events;
       }
       case 'system':
+        if (message.subtype === 'init') return [{ type: 'run', model: message.model }];
         return message.subtype === 'compact_boundary'
           ? [
               {

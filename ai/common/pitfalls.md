@@ -36,6 +36,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The `git commit` guard judges the command, not the repo**: it also blocks a commit in a throwaway repo. Make test repos with `git clone` of an existing one, or give a brief that needs no commit.
 - **A flag kept on the agent row across a server restart** (`deferred`) is cleared on every other path: close, `closeSession`, `stopRunningAgents` with any other note.
 - **A reboot clears `/tmp`**, scratchpads and any worktree there: Rucher puts agent worktrees under `<run directory>/worktrees/<session>/`, never in `/tmp`.
+- **The SDK-reported model never replaces a known one** (`keepModel` in `carnet/src/observed-run.ts`): `resolveRun` checks a fork's or a promotion's run against its parent's as given, so an alias (`opus`) overwritten with the full id the harness reports would refuse it with `RUN_FIXED`. Only what runs replaces a model: the Agent call of a cold agent, and an interactive main's SessionStart on `startup` or `resume` (a `--model` switch), which can turn a `rucher new --model` alias into the full id. The reverse holds in the server: a session or agent created without a model is pinned to the one the SDK reports at start (`sessions.model`, `agents.model`), so resumes and the main's forks reuse it instead of following the harness default.
 
 ## Claude Code behaviour
 
@@ -50,6 +51,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Scratchpads sit under `/tmp/claude-<uid>` on Linux whatever `TMPDIR` says**, and macOS `/tmp` is `/private/tmp`: the guard compares real paths across all known roots.
 - **Pattern guards on Bash judge text, not effects**: quotes, comments and heredocs must be parsed as text; git global options (`-C`, `-c`) must be matched.
 - **Plugin skill names follow their folder under `skills/`**, read one level deep (`skills/start` gives `rucher:start`).
+- **Hook payloads carry the run, an Agent call ignores part of it**: SessionStart may carry `model`; PreToolUse, PostToolUse and the stop hooks carry `effort.level`, the caller's (a subagent's in its own calls). An Agent call's `model` and `effort` are ignored for `subagent_type: fork`, which runs at the main's.
 - **A plugin cannot set the classic status line**; a mod pins one line per plugin, prefixed with the plugin name.
 - **MCP server `instructions` are cut at 4096 characters** (tested in `packages/carnet`).
 - **The MCP tool definitions are capped at 17,000 bytes** (`mcp-budget.test.ts`) and sit just under it: a longer tool description needs a trim elsewhere.
