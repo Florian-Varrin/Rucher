@@ -7,7 +7,15 @@ import {
   routeOf,
   type ThenContext,
 } from '@rucher/carnet';
-import { type Delivery, nextStepsText, runAfterCloseText, runThen } from '@rucher/render';
+import {
+  type Delivery,
+  leadingThen,
+  type NextStepsInput,
+  nextStepsText,
+  orderedThen,
+  runAfterCloseText,
+  runThen,
+} from '@rucher/render';
 import { currentBranch, mainBranch } from './git-branches.ts';
 import { branchPrefix } from './worktree-name.ts';
 import { interfaceById } from './harnesses/registry.ts';
@@ -82,8 +90,7 @@ export function delivery(carnet: Carnet, agent: Agent): Delivery | undefined {
   return { ...result, branch, base, problem };
 }
 
-export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
-  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStepsInput {
   const step = runStepOf(carnet, agent);
   const loopStep = step && step.run.workflow.steps[step.index + 1];
   const blockedOnOpen =
@@ -95,7 +102,7 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     step?.current && step.loop && agent.blockedOn && !blockedOnOpen
       ? applicableThen(agent, thenContext(carnet, session, agent, { ...step, backTo: agent }))
       : undefined;
-  return nextStepsText({
+  return {
     agent,
     step,
     discussions: carnet.discussions.openOf(agent.id),
@@ -110,7 +117,27 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
     worktreeKinds: worktreeKinds(carnet),
     delivery: delivery(carnet, agent),
     server: runsAgents(carnet, session),
-  });
+  };
+}
+
+export function nextSteps(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (agent.status === 'closed' || agent.status === 'running') return undefined;
+  return nextStepsText(nextStepsInput(carnet, session, agent));
+}
+
+/** The then steps a waiting agent's options offer, the one they lead with first. */
+export function nextThen(carnet: Carnet, session: string, agent: Agent): string[] {
+  if (['closed', 'running', 'blocked'].includes(agent.status)) return [];
+  const input = nextStepsInput(carnet, session, agent);
+  const { step } = input;
+  if (step?.current && step.loop && agent.blockedOn) {
+    if (input.blockedOnOpen) return [];
+    const applicable = input.resumedApplicable ?? [];
+    const leading = leadingThen(agent, applicable, { ...step, backTo: agent });
+    return orderedThen(applicable, leading.recommended ?? leading.workflowStep);
+  }
+  const leading = leadingThen(agent, input.applicable, step);
+  return orderedThen(input.applicable, leading.recommended ?? leading.workflowStep);
 }
 
 export function runAfterClose(carnet: Carnet, agent: Agent, step: RunStep): string | undefined {

@@ -47,6 +47,7 @@
           "then": "promote implement",
           "reason": "the plan is small enough for one agent"
         },
+        "then": ["promote implement", "waves"],
         "next": "1. agent_questions redis-plan, then ask each question."
       }
     }

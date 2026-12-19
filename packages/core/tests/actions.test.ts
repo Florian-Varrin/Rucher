@@ -248,6 +248,23 @@ test('inject and the first brief are actions; the report summary is plain data',
   ]);
 });
 
+test('the report summary lists the then steps its options offer, the recommended one first', () => {
+  const { carnet, root } = withSession();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'research', mission: 'm' });
+  const report = join(root, 'cache.md');
+  writeFileSync(report, '# c\n\n## For the main\n\nRedis\n');
+  carnet.agents.finishWith(SESSION, 'cache', {
+    reportPath: report,
+    recommendedThen: { then: 'promote implement', reason: 'small enough' },
+  });
+
+  expect(carnet.agents.summary(SESSION, 'cache').then).toEqual([
+    'promote implement',
+    'inject',
+    'promote plan',
+  ]);
+});
+
 const SOURCE = join(import.meta.dirname, '..', 'src');
 const CARNET_SOURCE = join(import.meta.dirname, '..', '..', 'carnet', 'src');
 const CLI_SOURCE = join(import.meta.dirname, '..', '..', 'cli', 'src');

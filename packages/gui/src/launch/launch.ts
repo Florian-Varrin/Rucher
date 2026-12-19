@@ -18,6 +18,8 @@ export interface LaunchForm {
   pick: string;
   // The run of a workflow whose next step this launch takes.
   workflowRun: number | null;
+  // The agent it works on, for a spawn from a finished agent.
+  target: string | null;
   // null: what launch.suggest resolves.
   mode: AgentMode | null;
   harness: HarnessId | null;
@@ -34,6 +36,7 @@ export function emptyForm(): LaunchForm {
     name: '',
     pick: '',
     workflowRun: null,
+    target: null,
     mode: null,
     harness: null,
     model: '',
@@ -107,6 +110,7 @@ export function createParams(
     task: form.task.trim(),
     ...(form.pick ? { kind: form.pick } : {}),
     ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
+    ...(form.target ? { target: form.target } : {}),
     mode: suggestion.mode,
     ...(form.harness ? { harness: form.harness } : {}),
     ...(form.model.trim() ? { model: form.model.trim() } : {}),

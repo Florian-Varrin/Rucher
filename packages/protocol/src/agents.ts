@@ -168,6 +168,8 @@ export const ReportSummarySchema = z.object({
     .object({ done: lines, deviations: lines, risks: lines, commitMessage: lines })
     .optional(),
   recommendedThen: RecommendedThenSchema.optional(),
+  // The then steps its next action offers, the one it leads with first.
+  then: z.array(z.string()).optional(),
   // The report's opening, when it holds none of the contract sections.
   excerpt: lines.optional(),
   // Why its environment stopped it, and what it tried.

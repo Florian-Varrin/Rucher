@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import type { Chat } from '../chat/store.ts';
+import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import QuestionsCard from '../questions/QuestionsCard.vue';
+import ReportCard from '../report/ReportCard.vue';
 import { treeOf } from '../tree/tree.ts';
 import TriageCard from '../triage/TriageCard.vue';
 import AgentRow from './AgentRow.vue';
@@ -9,10 +11,11 @@ import PermissionCard from './PermissionCard.vue';
 import { type AgentView, LEGEND, mainLine } from './status.ts';
 import type { Pupitre } from './store.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
+const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher }>();
 const state = props.pupitre.state;
 
-const sessions = computed(() => treeOf(state).flatMap((workspace) => workspace.sessions));
+const workspaces = computed(() => treeOf(state));
+const sessions = computed(() => workspaces.value.flatMap((workspace) => workspace.sessions));
 const titles = computed(
   () => new Map(sessions.value.map((session) => [session.id, session.title])),
 );
@@ -57,14 +60,26 @@ const strays = computed(() => {
     );
 });
 
-const card = ref<{ type: 'questions' | 'triage'; session: string; agent: string } | null>(null);
+type Card =
+  | { type: 'questions' | 'triage'; session: string; agent: string }
+  // agent null: the first one waiting.
+  | { type: 'report'; session: string; agent: string | null };
+const card = ref<Card | null>(null);
 
 function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
 }
 
-function openCard(type: 'questions' | 'triage', agent: AgentView): void {
-  if (current.value) card.value = { type, session: current.value.id, agent: agent.name };
+function openCard(type: Card['type'], agent: string | null): void {
+  if (current.value) card.value = { type, session: current.value.id, agent } as Card;
+}
+
+async function spawn(session: string, preset: LaunchPreset): Promise<void> {
+  card.value = null;
+  const workspace = workspaces.value.find((item) =>
+    item.sessions.some((candidate) => candidate.id === session),
+  );
+  await props.launcher.open(session, workspace?.name || null, preset);
 }
 
 // A discussion goes on in the main's chat: the server tells the main which item is open.
@@ -122,7 +137,19 @@ async function askMain(session: string, text: string): Promise<void> {
       </section>
 
       <section aria-labelledby="waiting-title">
-        <h3 id="waiting-title">Waiting on you</h3>
+        <h3 id="waiting-title" class="waiting-title">
+          Waiting on you
+          <button
+            v-if="current.served && view?.waiting.length"
+            type="button"
+            class="next"
+            data-testid="next-first"
+            aria-label="Next action of the first agent waiting"
+            @click="openCard('report', null)"
+          >
+            Next
+          </button>
+        </h3>
         <p v-if="!view?.waiting.length" class="muted">nothing</p>
         <ol v-else data-testid="waiting">
           <AgentRow
@@ -133,8 +160,9 @@ async function askMain(session: string, text: string): Promise<void> {
             :permissions="permissionsOf(agent.name)"
             :served="current.served"
             @open="open(agent)"
-            @answer="openCard('questions', agent)"
-            @triage="openCard('triage', agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
           />
         </ol>
       </section>
@@ -192,6 +220,18 @@ async function askMain(session: string, text: string): Promise<void> {
       @discuss="toMain(card.session)"
       @in-main="(text) => card && askMain(card.session, text)"
     />
+    <ReportCard
+      v-if="card?.type === 'report'"
+      :key="`report-${card.agent ?? ''}`"
+      :pupitre="pupitre"
+      :session="card.session"
+      :agent="card.agent"
+      @close="card = null"
+      @answer="(agent) => card && (card = { type: 'questions', session: card.session, agent })"
+      @triage="(agent) => card && (card = { type: 'triage', session: card.session, agent })"
+      @spawn="(preset) => card && spawn(card.session, preset)"
+      @in-main="(text) => card && askMain(card.session, text)"
+    />
   </aside>
 </template>
 
@@ -221,6 +261,22 @@ h3 {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
+}
+.waiting-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.next {
+  font: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  border: 1px solid var(--accent);
+  background: var(--field);
+  color: var(--fg);
+  border-radius: 4px;
+  padding: 0 0.5rem;
+  cursor: pointer;
 }
 ul,
 ol {

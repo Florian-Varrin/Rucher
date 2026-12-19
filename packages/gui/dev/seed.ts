@@ -86,7 +86,8 @@ export function seed(env: NodeJS.ProcessEnv, root: string): void {
 
 // A server session with a reference document and an agent launched from a client, whose main
 // waits on a permission: the launch reaches the main with that message, as a line of its context.
-// Its agents wait on each card: questions, findings, and a running one on a permission. A second
+// Its agents wait on each card: questions, findings, and a running one on a permission; on the
+// report card, a research agent to inject or promote and one blocked by its environment. A second
 // server session's main asks with AskUserQuestion.
 export async function seedServerSession(
   env: NodeJS.ProcessEnv,
@@ -118,7 +119,7 @@ export async function seedServerSession(
     try {
       const carnet = store.workspace(WORKSPACE);
       carnet.table.set(session.id, { text: 'deps: add the cache client' });
-      seedCards(carnet, session.id);
+      seedCards(carnet, session.id, root);
     } finally {
       store.close();
     }
@@ -147,7 +148,14 @@ export async function seedServerSession(
   }
 }
 
-function seedCards(carnet: Carnet, session: string): void {
+function writeReport(root: string, name: string, text: string): string {
+  const path = join(root, 'reports', `${name}.md`);
+  mkdirSync(join(root, 'reports'), { recursive: true });
+  writeFileSync(path, `# ${name}\n\n${text}`);
+  return path;
+}
+
+function seedCards(carnet: Carnet, session: string, root: string): void {
   carnet.agents.start(session, { name: 'cache-keys', task: 'Plan the cache', kind: 'plan' });
   carnet.questions.add(session, 'cache-keys', [
     {
@@ -158,9 +166,43 @@ function seedCards(carnet: Carnet, session: string): void {
     },
     { text: 'What should the cache key hold?', recommendation: 'The route and its query' },
   ]);
-  carnet.agents.update(session, 'cache-keys', { status: 'answer' });
+  carnet.agents.update(session, 'cache-keys', {
+    status: 'answer',
+    reportPath: writeReport(
+      root,
+      'cache-keys',
+      '## Understanding\n\nProduct reads hit Postgres on every request.\n\n## Plan\n\n1. Add the Redis client\n2. Cache the product reads\n3. Invalidate on write\n',
+    ),
+  });
   carnet.agents.start(session, { name: 'redis-client', task: 'Add the cache', kind: 'implement' });
-  carnet.agents.update(session, 'redis-client', { status: 'apply' });
+  carnet.agents.update(session, 'redis-client', {
+    status: 'apply',
+    reportPath: writeReport(
+      root,
+      'redis-client',
+      '## Done\n\n- `src/cache.ts`: the client and a read-through helper\n\n## Risks\n\nNone known.\n\n## Commit message\n\nCache the product reads in Redis\n',
+    ),
+  });
+  carnet.agents.start(session, { name: 'pool-size', task: 'Size the pool', kind: 'research' });
+  carnet.agents.finish(session, 'pool-size', {
+    reportPath: writeReport(
+      root,
+      'pool-size',
+      '## For the main\n\nA pool of 10 connections covers the peak with room to spare.\n',
+    ),
+    hasQuestions: false,
+    recommendedThen: { then: 'promote implement', reason: 'the change is one setting' },
+  });
+  carnet.agents.start(session, { name: 'redis-ping', task: 'Measure Redis', kind: 'research' });
+  carnet.agents.finish(session, 'redis-ping', {
+    reportPath: writeReport(
+      root,
+      'redis-ping',
+      '## Blocked\n\nTried `redis-cli ping`: connection refused.\n',
+    ),
+    hasQuestions: false,
+    blockedCause: 'no Redis on localhost:6379',
+  });
   carnet.agents.start(session, {
     name: 'cache-check',
     task: 'Review the cache',

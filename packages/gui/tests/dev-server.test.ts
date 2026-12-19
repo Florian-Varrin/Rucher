@@ -10,6 +10,7 @@ import { createLauncher } from '../src/launch/store.ts';
 import type { Client } from '@rucher/protocol';
 import { DISCUSS } from '@rucher/protocol';
 import { toolTarget } from '../src/chat/tools.ts';
+import { nextOptions, RESUME_MESSAGE } from '../src/report/next.ts';
 import {
   askAnswers,
   askedQuestions,
@@ -96,7 +97,9 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
     ['cache-lib', 'running'],
     ['idempotency', 'apply'],
     ['ledger', 'blocked'],
+    ['pool-size', 'review'],
     ['redis-client', 'apply'],
+    ['redis-ping', 'blocked'],
     ['retry-policy', 'answer'],
     ['webhooks', 'running'],
   ]);
@@ -350,16 +353,69 @@ test('the launch card starts a cold worktree agent on the seeded server', async 
   expect(state.error).toBeNull();
   expect(result).toMatchObject({ mode: 'cold', agent: { name: 'add-a-redis', kind: 'implement' } });
   const { agents } = await client.request('agent.list', { session });
-  expect(agents.map((agent) => agent.name)).toEqual([
-    'cache-lib',
-    'cache-keys',
-    'redis-client',
-    'cache-check',
-    'audit',
-    'add-a-redis',
-  ]);
+  // Seeded agents can share a started_at second, so their order is not fixed.
+  expect(agents.map((agent) => agent.name).sort()).toEqual(
+    [
+      'cache-lib',
+      'cache-keys',
+      'redis-client',
+      'pool-size',
+      'redis-ping',
+      'cache-check',
+      'audit',
+      'add-a-redis',
+    ].sort(),
+  );
   await new Promise<void>((resolve) => {
     client.onClose(() => resolve());
     client.close();
   });
+});
+
+test('the report card reads a summary with its then steps, and its gestures reach the agents', async () => {
+  const { client, sessions } = await seeded();
+  const session = sessions.get('deps')!;
+  const { summary } = await client.request('agent.report', { session, agent: 'pool-size' });
+  expect(summary?.then).toEqual(['promote implement', 'inject', 'promote plan']);
+  expect(nextOptions(summary!).map((option) => [option.label, option.recommended])).toEqual([
+    ['Implement next', true],
+    ['Inject', false],
+    ['Inject and summarize', false],
+    ['Plan next', false],
+    ['Close', false],
+    ['Later', false],
+  ]);
+  const injected = await client.request('agent.inject', { session, agent: 'pool-size' });
+  expect([injected.part, injected.lineCount]).toEqual(['for the main', 1]);
+
+  const blocked = await client.request('agent.report', { session, agent: 'redis-ping' });
+  expect(blocked.summary?.blocked).toEqual(['Tried `redis-cli ping`: connection refused.']);
+  expect(nextOptions(blocked.summary!).map((option) => option.type)).toEqual([
+    'resume',
+    'close',
+    'later',
+  ]);
+  const resumed = await client.request('agent.modify', {
+    session,
+    agent: 'redis-ping',
+    text: RESUME_MESSAGE,
+  });
+  expect(resumed.agent.status).toBe('running');
+
+  const promoted = await client.request('agent.promote', {
+    session,
+    agent: 'pool-size',
+    kind: 'plan',
+  });
+  expect([promoted.agent.kind, promoted.agent.status]).toEqual(['plan', 'running']);
+
+  const apply = await client.request('agent.report', { session, agent: 'redis-client' });
+  expect(nextOptions(apply.summary!)[0]).toMatchObject({ type: 'apply', recommended: true });
+  const dropped = await client.request('agent.close', {
+    session,
+    agent: 'redis-client',
+    reason: 'dropped',
+  });
+  expect(dropped.agent.status).toBe('closed');
+  await closed(client);
 });

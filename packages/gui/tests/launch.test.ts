@@ -146,6 +146,8 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
     'redis-plan',
     'redis-review',
     'redis-impl',
+    'redis-survey',
+    'redis-bench',
     'ttl-review',
   ]);
 });

@@ -100,6 +100,28 @@ function loopBackLine(
   return text && recommend(fill(text, { agent: agentName, round, rounds }));
 }
 
+/** The then step an agent's options lead with: its run's step, else its recommendation. */
+export function leadingThen(
+  agent: Pick<Agent, 'recommendedThen'>,
+  applicable: readonly string[],
+  step: RunStep | undefined,
+): { workflowStep?: string | undefined; recommended?: string | undefined } {
+  const back = step?.backTo;
+  const runStep = step?.current
+    ? runThen(step).first?.find((text) => applicable.includes(text))
+    : undefined;
+  // A looping run refuses a spawn into it until Back is taken.
+  const workflowStep =
+    back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
+  const recommended =
+    back !== undefined ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
+  return { workflowStep, recommended };
+}
+
+export function orderedThen(applicable: readonly string[], leading: string | undefined): string[] {
+  return leading ? [leading, ...applicable.filter((text) => text !== leading)] : [...applicable];
+}
+
 /**
  * The options of an agent's then, its recommended step first, then every agent's own. In a
  * workflow run, the run's step leads and the other then steps follow as alternatives.
@@ -114,18 +136,10 @@ function optionsBlock(
   const { agent } = input;
   const server = input.server === true;
   const back = step?.backTo;
-  const runStep = step?.current
-    ? runThen(step).first?.find((text) => applicable.includes(text))
-    : undefined;
-  // A looping run refuses a spawn into it until Back is taken.
-  const workflowStep =
-    back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
-  const recommended =
-    back !== undefined || own ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
-  const leading = recommended ?? workflowStep;
-  const ordered = leading
-    ? [leading, ...applicable.filter((text) => text !== leading)]
-    : [...applicable];
+  const leading = leadingThen(agent, applicable, step);
+  const { workflowStep } = leading;
+  const recommended = own ? undefined : leading.recommended;
+  const ordered = orderedThen(applicable, recommended ?? workflowStep);
   const lead: string[] = own ? [recommend(own.option)] : [];
   const options: string[] = [];
   const steps: string[] = own ? [own.steps] : [];

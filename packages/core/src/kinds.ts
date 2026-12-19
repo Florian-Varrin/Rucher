@@ -21,7 +21,7 @@ import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
-import { applicableRoutes, nextSteps, runAfterClose } from './next-steps.ts';
+import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
@@ -191,6 +191,8 @@ export function summarizeReport(carnet: Carnet, session: string, name: string): 
     recommendedThen: agent.recommendedThen ?? undefined,
     next: nextSteps(carnet, session, agent),
   };
+  const then = nextThen(carnet, session, agent);
+  if (then.length > 0) summary.then = then;
   // Its deliverable was never made: what stopped it is all there is to read.
   if (agent.status === 'blocked') {
     summary.blocked = firstLines(section('blocked'), 6);

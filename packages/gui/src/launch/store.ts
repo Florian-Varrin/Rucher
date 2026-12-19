@@ -32,7 +32,9 @@ export interface LauncherState {
   error: string | null;
 }
 
-export type LaunchPreset = Partial<Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'mode'>>;
+export type LaunchPreset = Partial<
+  Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'target' | 'mode'>
+>;
 
 export interface Launcher {
   readonly state: LauncherState;

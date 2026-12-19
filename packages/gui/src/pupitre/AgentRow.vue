@@ -11,7 +11,7 @@ defineProps<{
   // The session runs in the server, so its gestures go through it.
   served: boolean;
 }>();
-const emit = defineEmits<{ open: []; answer: []; triage: [] }>();
+const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
 </script>
 
 <template>
@@ -42,6 +42,15 @@ const emit = defineEmits<{ open: []; answer: []; triage: [] }>();
         @click="emit('triage')"
       >
         Triage
+      </button>
+      <button
+        v-if="agent.status !== 'running'"
+        type="button"
+        :data-testid="`next-${agent.name}`"
+        :aria-label="`Next action of ${agent.name}`"
+        @click="emit('next')"
+      >
+        Next
       </button>
     </div>
     <PermissionCard

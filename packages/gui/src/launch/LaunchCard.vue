@@ -212,6 +212,7 @@ function key(event: KeyboardEvent): void {
           </optgroup>
         </select>
       </label>
+      <p v-if="form.target" class="hint" data-testid="launch-target">On {{ form.target }}</p>
 
       <p v-if="summary" class="summary" data-testid="launch-summary">
         <code>{{ summary }}</code>
