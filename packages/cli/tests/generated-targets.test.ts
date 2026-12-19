@@ -11,7 +11,7 @@ import { SKILL_PATH } from '../scripts/skill.ts';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const ALLOWED = ['packages/config/src/generated', 'plugins/', 'packages/cli/plugin'];
 const MARKER = /^(\/\/|<!--) Generated from \S+ by pnpm run build\. Do not edit\./m;
-const SKIPPED = new Set(['node_modules', 'dist', '.turbo', 'coverage', '.vite']);
+const SKIPPED = new Set(['node_modules', 'dist', '.turbo', 'coverage', '.vite', 'target']);
 
 const allowed = (path: string) => ALLOWED.some((prefix) => path.startsWith(prefix));
 
