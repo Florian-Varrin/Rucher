@@ -259,6 +259,7 @@ export {
   READ_ONLY_TOOLS,
 } from './permission-rules.ts';
 export {
+  type GuardVerdict,
   guardServerCall,
   journalPermission,
   PERMISSION_USAGE,

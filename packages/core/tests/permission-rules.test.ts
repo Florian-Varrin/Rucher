@@ -96,7 +96,9 @@ test('a guard deny is journaled as a rule, an allow is not', () => {
     });
   expect(call(reportPath(carnet.workspace!, 'look', agent.id))).toBeUndefined();
   expect(carnet.decisions.list(session)).toEqual([]);
-  const reason = call(join(repo, 'cart.ts'));
+  const verdict = call(join(repo, 'cart.ts'));
+  expect(verdict?.decision).toBe('deny');
+  const reason = verdict?.reason;
   expect(reason).toContain('limits writes');
   expect(carnet.decisions.list(session)).toEqual([
     expect.objectContaining({
@@ -109,4 +111,40 @@ test('a guard deny is journaled as a rule, an allow is not', () => {
       answer: { decision: 'deny', rule: 'write-outside-roots', reason },
     }),
   ]);
+});
+
+test("the main's writes outside the roots ask the human, unjournaled; agents keep the fence", () => {
+  const { carnet, session, repo } = serverSession();
+  const guard = (tool: string, input: unknown, agent?: number) =>
+    guardServerCall(carnet, {
+      session,
+      agent,
+      tool,
+      input,
+      cwd: repo,
+      roots: [repo],
+      access: agent === undefined ? 'main' : 'worktree',
+    });
+  expect(guard('Write', { file_path: join(repo, 'cart.ts') })).toBeUndefined();
+  for (const [tool, input] of [
+    ['Write', { file_path: '/etc/rucher-x' }],
+    ['Bash', { command: 'echo x > /etc/rucher-x' }],
+    ['Bash', { command: 'ls | tee /etc/rucher-x' }],
+    ['Bash', { command: 'echo x > "$OUT"' }],
+  ] as const) {
+    expect(guard(tool, input)).toEqual({
+      decision: 'ask',
+      reason: expect.stringContaining(repo),
+    });
+  }
+  expect(carnet.decisions.list(session)).toEqual([]);
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'implement',
+    cold: true,
+    mission: 'm',
+  });
+  expect(guard('Write', { file_path: '/etc/rucher-x' }, agent.id)?.decision).toBe('deny');
+  expect(carnet.decisions.list(session)).toHaveLength(1);
 });

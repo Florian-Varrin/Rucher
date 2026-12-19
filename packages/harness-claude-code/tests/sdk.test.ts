@@ -107,7 +107,8 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       hooks: {
         preToolUse: (call) => {
           calls.push(call);
-          return call.tool === 'Write' ? 'outside the workspace' : undefined;
+          if (call.tool === 'Write') return { decision: 'ask', reason: 'outside the workspace' };
+          return call.tool === 'Edit' ? { decision: 'deny', reason: 'launch refused' } : undefined;
         },
         postToolUse: () => undefined,
         sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
@@ -151,16 +152,20 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   const write = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {}, cwd: '/run' };
   expect(await pre(write as unknown as HookInput, 't1', { signal })).toMatchObject({
     hookSpecificOutput: {
-      permissionDecision: 'deny',
+      permissionDecision: 'ask',
       permissionDecisionReason: 'outside the workspace',
     },
   });
   expect(calls[0]).toMatchObject({ session: 's1', roots: ['/run', repo], access: 'main' });
+  const edit = { ...write, tool_name: 'Edit' };
+  expect(await pre(edit as unknown as HookInput, 't2', { signal })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'launch refused' },
+  });
   const agent = { ...write, tool_name: 'Agent' };
-  expect(await pre(agent as unknown as HookInput, 't2', { signal })).toMatchObject({
+  expect(await pre(agent as unknown as HookInput, 't3', { signal })).toMatchObject({
     hookSpecificOutput: { permissionDecision: 'deny' },
   });
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   const start = options.hooks!.SessionStart![0]!.hooks[0]!;
   const compact = { hook_event_name: 'SessionStart', source: 'compact' };
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({

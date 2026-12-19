@@ -32,7 +32,8 @@ export const SUBAGENT_TOOLS = ['Agent', 'Task'];
 
 // session is the Carnet session; agent is absent for its main.
 export interface ClaudeCodeHooks {
-  // A deny reason, or undefined to let the call through to Claude Code's own rules.
+  // Undefined lets the call through to Claude Code's own rules; an ask goes to canUseTool whatever
+  // those rules allow.
   preToolUse(call: {
     session: string;
     agent?: number;
@@ -41,7 +42,7 @@ export interface ClaudeCodeHooks {
     cwd: string;
     roots: string[];
     access: Access;
-  }): string | undefined;
+  }): { decision: 'deny' | 'ask'; reason: string } | undefined;
   // Context the model reads with the tool's result, within the same turn.
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
@@ -126,11 +127,11 @@ function textOf(content: unknown): string {
     .join('');
 }
 
-function deny(reason: string) {
+function decide(decision: 'deny' | 'ask', reason: string) {
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse' as const,
-      permissionDecision: 'deny' as const,
+      permissionDecision: decision,
       permissionDecisionReason: reason,
     },
   };
@@ -146,9 +147,9 @@ export function sessionOptions(
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
     if (SUBAGENT_TOOLS.includes(input.tool_name)) {
-      return deny('Subagents are not available here: the Rucher server runs the agents');
+      return decide('deny', 'Subagents are not available here: the Rucher server runs the agents');
     }
-    const reason = harness.hooks.preToolUse({
+    const verdict = harness.hooks.preToolUse({
       session,
       ...(agent === undefined ? {} : { agent }),
       tool: input.tool_name,
@@ -157,7 +158,7 @@ export function sessionOptions(
       roots: opts.roots,
       access: opts.access,
     });
-    return reason === undefined ? {} : deny(reason);
+    return verdict === undefined ? {} : decide(verdict.decision, verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
     if (input.hook_event_name !== 'SessionStart') return {};

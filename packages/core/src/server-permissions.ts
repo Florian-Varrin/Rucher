@@ -42,14 +42,20 @@ export function journalPermission(
   });
 }
 
+export interface GuardVerdict {
+  decision: 'deny' | 'ask';
+  reason: string;
+}
+
 /**
  * The guard of a server runner, read from the agent's row on each call so a promotion moves the
- * fence at once. A deny is journaled as a rule's decision.
+ * fence at once. A deny is journaled as a rule's decision. The main's writes outside the roots
+ * are the human's to allow, as in an interactive session.
  */
 export function guardServerCall(
   carnet: Carnet,
   call: ServerToolCall & { cwd: string; roots: string[]; access: Access },
-): string | undefined {
+): GuardVerdict | undefined {
   const started = performance.now();
   const toolCall = toolCallOf(call.tool, call.input, call.cwd);
   const fence =
@@ -65,6 +71,13 @@ export function guardServerCall(
       : agentCallContext(carnet, call.agent);
   const verdict = checkToolCall(fence.access, toolCall, fence.context);
   if (verdict.allow) return undefined;
+  if (call.agent === undefined && verdict.rule === 'write-outside-roots') {
+    const roots = call.roots.join(', ');
+    return {
+      decision: 'ask',
+      reason: `Writes outside the workspace (${roots}) or to a target only the shell resolves`,
+    };
+  }
   journalPermission(carnet, call, {
     decision: 'deny',
     actor: 'rule',
@@ -72,7 +85,7 @@ export function guardServerCall(
     reason: verdict.reason,
     latencyMs: Math.round(performance.now() - started),
   });
-  return verdict.reason;
+  return { decision: 'deny', reason: verdict.reason };
 }
 
 /** The level 1 rule that allows an ask of a server runner, if any. */
