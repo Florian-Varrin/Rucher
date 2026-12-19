@@ -129,9 +129,9 @@ test('a cold start carries its contract and rules in the system prompt and its b
   expect(start.mode).toBe('cold');
   expect(start.systemAppend).toContain('Your contract (research):');
   expect(start.systemAppend).toContain(SERVER_AGENT_RULES);
-  expect(start.firstMessage).toContain(MISSION);
-  expect(start.firstMessage).toContain(`Your report: ${report}`);
-  expect(start.firstMessage).not.toContain('## Contract');
+  expect(start.firstMessage()).toContain(MISSION);
+  expect(start.firstMessage()).toContain(`Your report: ${report}`);
+  expect(start.firstMessage()).not.toContain('## Contract');
   expect(start).toMatchObject({
     cwd: carnet.workspace!.runDirectory,
     access: 'read-only',
@@ -158,8 +158,8 @@ test('a fork starts from the main conversation with its launch line', () => {
   expect(start.cwd).toBe(agent.worktree);
   expect(start.access).toBe('worktree');
   expect(start.dirs).toContain(carnet.workspace!.runDirectory);
-  expect(start.firstMessage).toContain('`agent_brief` with your name');
-  expect(start.firstMessage).toContain(SERVER_AGENT_RULES);
+  expect(start.firstMessage()).toContain('`agent_brief` with your name');
+  expect(start.firstMessage()).toContain(SERVER_AGENT_RULES);
   expect(start.systemAppend).toContain('This is the Rucher session cart');
   expect(prepareAgentStart(carnet, agent, main, { cold: true }).mode).toBe('cold');
 });

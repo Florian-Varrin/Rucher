@@ -66,3 +66,64 @@ test('past the limit, the rest is a count of events', () => {
     '+4 events: agent_list for the rest',
   ]);
 });
+
+test('a later event settles what an earlier one left waiting on the human', () => {
+  const rendered = renderMainContext([
+    item('agent.ended', 1, { name: 'look', status: 'answer', produced: [], questions: 2 }),
+    item('questions.answered', 1, { name: 'look', answered: 1, later: 0, open: 1, status: null }),
+    item('agent.ended', 2, { name: 'check', status: 'review', produced: ['findings'] }),
+    item(
+      'findings.triaged',
+      2,
+      {
+        name: 'check',
+        decided: 2,
+        toDecide: 0,
+        toRoute: 0,
+        deferred: 0,
+        outcome: 'closed',
+        note: '1 sent, 1 ignored',
+        sent: 1,
+        target: 'cache',
+      },
+      'gui',
+    ),
+    item('agent.ended', 3, { name: 'probe', status: 'blocked', produced: [] }),
+    item('agent.closed', 3, { name: 'probe', reason: 'redis is back' }, 'gui'),
+    item('questions.answered', 4, {
+      name: 'plan',
+      answered: 3,
+      later: 1,
+      open: 0,
+      status: 'apply',
+    }),
+  ]);
+  expect(rendered.lines).toEqual([
+    'agent look ended · answer · 2 questions; then 1 question answered · 1 still open · waits on the human',
+    'agent check ended · review · findings; then triaged by the human (gui) · 1 sent, 1 ignored, closed · 1 finding sent to cache',
+    'agent probe blocked; then closed by the human (gui): redis is back',
+    'agent plan 3 questions answered · 1 put off · next: apply',
+  ]);
+});
+
+test('a triage still pending waits on the human; a sent-back round stays open', () => {
+  const base = { name: 'check', toRoute: 1, deferred: 0, sent: 0 };
+  expect(
+    renderMainContext([
+      item('findings.triaged', 1, { ...base, decided: 1, toDecide: 2, outcome: 'pending' }),
+    ]).lines,
+  ).toEqual(['agent check 1 finding decided · 2 to decide, 1 to route · waits on the human']);
+  expect(
+    renderMainContext([
+      item('findings.triaged', 2, {
+        ...base,
+        decided: 1,
+        toDecide: 0,
+        outcome: 'looping',
+        round: { used: 1, rounds: 3 },
+        sent: 1,
+        target: 'cache',
+      }),
+    ]).lines,
+  ).toEqual(['agent check triaged · round 1 of 3 sent back, stays open · 1 finding sent to cache']);
+});

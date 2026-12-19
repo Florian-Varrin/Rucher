@@ -37,6 +37,33 @@ export interface DiscussionLine {
   total: number;
 }
 
+export interface AnsweredLine {
+  name: string;
+  answered: number;
+  later: number;
+  open: number;
+  // Where the agent moved once every question was answered.
+  status: string | null;
+}
+
+export interface ClosedLine {
+  name: string;
+  reason?: string | undefined;
+}
+
+export interface TriagedLine {
+  name: string;
+  decided: number;
+  toDecide: number;
+  toRoute: number;
+  deferred: number;
+  outcome: string;
+  note?: string | undefined;
+  sent: number;
+  target?: string | null | undefined;
+  round?: { used: number; rounds: number } | undefined;
+}
+
 const short = (text: string, limit: number) =>
   text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 
@@ -45,9 +72,8 @@ const by = (actor: string | null) => (actor ? ` by the human (${actor})` : '');
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 function ended(data: EndedLine): string {
-  if (data.status === 'blocked') {
-    return `blocked${data.blockedCause ? `: ${data.blockedCause}` : ''} · waits on the human`;
-  }
+  if (data.status === 'blocked')
+    return `blocked${data.blockedCause ? `: ${data.blockedCause}` : ''}`;
   const parts = [`ended · ${data.status}`];
   if (data.produced.length > 0) parts.push(data.produced.join(', '));
   if (data.questions) parts.push(plural(data.questions, 'question'));
@@ -57,21 +83,48 @@ function ended(data: EndedLine): string {
     );
   }
   if (data.recommendedThen) parts.push(`recommends ${data.recommendedThen}`);
-  parts.push('waits on the human');
   return parts.join(' · ');
 }
 
+function answered(data: AnsweredLine, actor: string | null): Fragment {
+  const parts = [`${plural(data.answered, 'question')} answered${by(actor)}`];
+  if (data.later) parts.push(`${data.later} put off`);
+  if (data.open) return { line: [...parts, `${data.open} still open`].join(' · '), waits: true };
+  if (data.status) parts.push(`next: ${data.status}`);
+  return { line: parts.join(' · '), waits: false };
+}
+
+function triaged(data: TriagedLine, actor: string | null): Fragment {
+  if (data.outcome === 'pending') {
+    return {
+      line: `${plural(data.decided, 'finding')} decided${by(actor)} · ${data.toDecide} to decide, ${data.toRoute} to route`,
+      waits: true,
+    };
+  }
+  const parts = [`triaged${by(actor)}`];
+  if (data.outcome === 'looping' && data.round) {
+    parts.push(`round ${data.round.used} of ${data.round.rounds} sent back, stays open`);
+  } else if (data.outcome === 'deferred') parts.push(`${data.deferred} deferred, stays open`);
+  else if (data.outcome === 'corrected') parts.push('corrected, already closed');
+  else parts.push(data.note ? `${short(data.note, TASK_LIMIT)}, closed` : 'closed');
+  if (data.sent && data.target)
+    parts.push(`${plural(data.sent, 'finding')} sent to ${data.target}`);
+  return { line: parts.join(' · '), waits: false };
+}
+
 // The part after `agent <name>`, and a text that follows the line, such as an injected report.
+// waits is the agent's state the event leaves: a later event that sets it settles an earlier one.
 interface Fragment {
   line: string;
   body?: string;
+  waits?: boolean;
 }
 
 const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> = {
   'agent.launched': (data: LaunchedLine, actor) => ({
     line: `launched${by(actor)} · ${data.kind} · ${data.mode}${data.task ? ` · task: ${short(data.task, TASK_LIMIT)}` : ''}`,
   }),
-  'agent.ended': (data: EndedLine) => ({ line: ended(data) }),
+  'agent.ended': (data: EndedLine) => ({ line: ended(data), waits: true }),
   'agent.injected': (data: InjectedLine, actor) => ({
     line: `report injected${by(actor)} (${data.part}), below`,
     body: data.text.trim(),
@@ -79,7 +132,23 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'discussion.opened': (data: DiscussionLine, actor) => ({
     line: `discussion opened${by(actor)} on ${data.item} ${data.n}/${data.total}: the human continues it in this chat`,
   }),
+  'questions.answered': answered,
+  'agent.closed': (data: ClosedLine, actor) => ({
+    line: `closed${by(actor)}${data.reason ? `: ${short(data.reason, TASK_LIMIT)}` : ''}`,
+    waits: false,
+  }),
+  'findings.triaged': triaged,
 };
+
+const WAITS = ' · waits on the human';
+
+// Only the last state an event set is told: what an agent waited for is stale once settled.
+function lineOf(fragments: readonly Fragment[]): string {
+  const last = fragments.findLastIndex((part) => part.waits !== undefined);
+  return fragments
+    .map((part, index) => (part.waits && index === last ? `${part.line}${WAITS}` : part.line))
+    .join('; then ');
+}
 
 function fragment(item: MainContextItem): Fragment {
   const render = REGISTRY[item.kind] as
@@ -119,7 +188,7 @@ export function renderMainContext(
   const shown = groups.slice(0, limit);
   const lines = shown.map((group) => {
     const fragments = group.items.map(fragment);
-    const line = fragments.map((part) => part.line).join('; then ');
+    const line = lineOf(fragments);
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });

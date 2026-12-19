@@ -22,6 +22,7 @@
   "devDependencies": {
     "@playwright/mcp": "catalog:",
     "@rucher/core": "workspace:*",
+    "@rucher/harness-claude-code": "workspace:*",
     "@rucher/server": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",

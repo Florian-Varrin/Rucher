@@ -65,6 +65,13 @@ export interface ContextGauge {
   autoCompact: boolean;
 }
 
+// Read on demand, mid-turn included: a turn's usage event comes only at its end.
+export interface LiveUsage {
+  context?: ContextGauge;
+  // Input and output of the turn in progress.
+  turnTokens: number;
+}
+
 export interface Harness {
   id: HarnessId;
   capabilities: Capabilities;
@@ -97,6 +104,7 @@ export interface Runner {
   ): boolean;
   compact?(focus?: string): Promise<void>;
   setEffort?(effort: Effort): Promise<void>;
+  readUsage?(): Promise<LiveUsage>;
 }
 
 export type RunnerEvent =

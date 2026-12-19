@@ -250,6 +250,8 @@ export {
   runsAgents,
 } from './agent-runtime.ts';
 export {
+  answeredContexts,
+  closedContext,
   discussionContexts,
   endedContext,
   injectedContext,
@@ -257,6 +259,7 @@ export {
   type MainContextDelivery,
   queueForMain,
   takeMainContext,
+  triagedContexts,
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {

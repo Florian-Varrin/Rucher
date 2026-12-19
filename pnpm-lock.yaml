@@ -400,6 +400,9 @@ importers:
       '@rucher/core':
         specifier: workspace:*
         version: link:../core
+      '@rucher/harness-claude-code':
+        specifier: workspace:*
+        version: link:../harness-claude-code
       '@rucher/server':
         specifier: workspace:*
         version: link:../server

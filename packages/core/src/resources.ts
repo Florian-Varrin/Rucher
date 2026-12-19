@@ -1,6 +1,6 @@
 import type { Agent } from '@rucher/carnet';
 import type { AgentResources } from '@rucher/render';
-import type { AgentRuntime } from './agent-runtime.ts';
+import type { AgentLiveResources } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
 import { numberSetting } from './kinds.ts';
 import { runStepOf } from './workflow-steps.ts';
@@ -9,10 +9,9 @@ import { runStepOf } from './workflow-steps.ts';
 export function agentResources(
   carnet: Carnet,
   agent: Agent,
-  runtime?: AgentRuntime,
+  live?: AgentLiveResources,
 ): AgentResources {
   const step = runStepOf(carnet, agent);
-  const live = runtime?.resources?.(agent.id);
   const elapsedMs = carnet.now().getTime() - Date.parse(agent.startedAt);
   const tokenLimit = numberSetting(carnet, 'autonomy.budget.tokens');
   return {

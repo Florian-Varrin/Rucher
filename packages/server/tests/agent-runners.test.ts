@@ -214,6 +214,35 @@ test("an agent's gauge and usage reach its Resources line; compactAt goes to har
   );
 });
 
+test('a cold brief shows the context the agent starts with, and a progress call reads its runner mid-turn', async () => {
+  const { client, session, harness } = await boot();
+  harness.live = { context: { ...GAUGE, tokens: 14_000 }, turnTokens: 0 };
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.sent[0]?.text).toContain('## Resources\n\ncontext 14k / 367k before compaction');
+  runner.live = { context: { ...GAUGE, tokens: 40_000 }, turnTokens: 3_000 };
+  const answer = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.includes('Resources'),
+  );
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_update', { name: 'look', status: 'running' }),
+  });
+  expect((await answer).text).toContain(
+    'Resources: tokens 3k · context 40k / 367k before compaction',
+  );
+});
+
 test("a fork the main launches mid-turn starts from the main's conversation once the turn ends", async () => {
   const { client, session, harness, main } = await boot();
   const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
@@ -284,6 +313,67 @@ test('Modify resumes a waiting agent; @agent and @all reach agents; close stops 
   expect(resumed.closed).toBe(true);
   const history = await client.request('chat.history', { session: session.id, agent: 'look' });
   expect(history.messages[0]?.text).toContain(first.id);
+});
+
+test('an answer, a triage and a close from a client settle what the main last read', async () => {
+  const { client, session, main, report } = await boot();
+  const create = (name: string, kind: string, target?: string) =>
+    client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind,
+      mode: 'cold',
+      mission: `${name}.`,
+      ...(target ? { target } : {}),
+    });
+  const finish = async (name: string, extra: Record<string, unknown>) => {
+    const done = next(client, 'agent.done', (payload) => payload.agent === name);
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: call('agent_done', { name, report_path: report(name), ...extra }),
+    });
+    await done;
+  };
+  const toMain = async (text: string) => {
+    await client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+    return main.sent.at(-1)!.text;
+  };
+  await create('look', 'plan');
+  await finish('look', {
+    questions: [{ text: 'Keep the cron?', recommendation: 'Yes' }],
+  });
+  await create('check', 'review', 'main');
+  await finish('check', {
+    findings: [{ severity: 'to_fix', location: 'cart.ts:3', text: 'never expires' }],
+  });
+  expect(await toMain('hi')).toContain('ended · answer · 1 question · waits on the human');
+
+  await client.request('questions.answer', {
+    session: session.id,
+    agent: 'look',
+    answers: [{ n: 1, answer: 'Yes' }],
+  });
+  await client.request('findings.decide', {
+    session: session.id,
+    agent: 'check',
+    decisions: [{ n: 1, decision: 'ignored', reason: 'fine as is' }],
+  });
+  const settled = await toMain('next');
+  expect(settled).toBe(
+    [
+      '<rucher-context>',
+      'agent look 1 question answered by the human (test) · next: review',
+      'agent check triaged by the human (test) · 0 sent, 0 fixed, 1 ignored, closed',
+      '</rucher-context>',
+      '',
+      'next',
+    ].join('\n'),
+  );
+
+  await client.request('agent.close', { session: session.id, agent: 'look', reason: 'merged' });
+  expect(await toMain('then')).toContain('agent look closed by the human (test): merged');
 });
 
 test('findings sent back wake their target with the list, and close the review', async () => {

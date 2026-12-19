@@ -1,11 +1,16 @@
 import type { Agent, Discussion, EnqueueMainContextInput, MainContextVia } from '@rucher/carnet';
 import {
+  type AnsweredLine,
+  type ClosedLine,
   type DiscussionLine,
   type EndedLine,
   type InjectedLine,
   type LaunchedLine,
   renderMainContext,
+  type TriagedLine,
 } from '@rucher/render';
+import type { AnswerResult } from './actions/agents.ts';
+import type { DecideResult } from './actions/findings.ts';
 import type { InjectResult } from './actions/report.ts';
 import { type AgentRuntime, runsAgents } from './agent-runtime.ts';
 import type { Carnet } from './carnet.ts';
@@ -58,6 +63,41 @@ export function discussionContexts(discussions: readonly Discussion[]): EnqueueM
     };
     return { kind: 'discussion.opened', agentId: discussion.agentId, data };
   });
+}
+
+// A call that only opened discussions or put nothing in leaves no line: its discussions tell it.
+export function answeredContexts(result: AnswerResult): EnqueueMainContextInput[] {
+  if (result.answered === 0 && result.later === 0) return [];
+  const data: AnsweredLine = {
+    name: result.agent.name,
+    answered: result.answered,
+    later: result.later,
+    open: result.open,
+    status: result.status,
+  };
+  return [{ kind: 'questions.answered', agentId: result.agent.id, data }];
+}
+
+export function closedContext(agent: Agent, reason?: string): EnqueueMainContextInput {
+  const data: ClosedLine = { name: agent.name, ...(reason ? { reason } : {}) };
+  return { kind: 'agent.closed', agentId: agent.id, data };
+}
+
+export function triagedContexts(result: DecideResult): EnqueueMainContextInput[] {
+  if (result.decided === 0 && result.outcome === 'pending') return [];
+  const data: TriagedLine = {
+    name: result.agent.name,
+    decided: result.decided,
+    toDecide: result.toDecide,
+    toRoute: result.toRoute,
+    deferred: result.deferred,
+    outcome: result.outcome,
+    sent: result.sent.length,
+    ...(result.note ? { note: result.note } : {}),
+    ...(result.agent.target ? { target: result.agent.target } : {}),
+    ...(result.round ? { round: result.round } : {}),
+  };
+  return [{ kind: 'findings.triaged', agentId: result.agent.id, data }];
 }
 
 /** Queues a client's gesture for the main of a session the server runs; actor names the client. */

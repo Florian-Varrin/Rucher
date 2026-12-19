@@ -11,6 +11,7 @@ import {
   type TranscriptUsage,
 } from '@rucher/core';
 import {
+  type ContextGauge,
   type ContextGaugeView,
   type Effort,
   type Harness,
@@ -36,6 +37,8 @@ interface AgentLive {
   activity: RunnerInfo['activity'];
   since: string;
   usage: TranscriptUsage | undefined;
+  // The turn in progress, until its usage event.
+  turnTokens?: number | undefined;
   context?: ContextGaugeView;
   closing?: Promise<void>;
 }
@@ -126,10 +129,30 @@ export class AgentRunners {
   resources(id: number): AgentLiveResources | undefined {
     const live = this.live.get(id);
     if (!live) return undefined;
+    const done = live.usage && live.usage.input + live.usage.output;
     return {
-      tokens: live.usage && live.usage.input + live.usage.output,
+      tokens: live.turnTokens ? (done ?? 0) + live.turnTokens : done,
       context: live.context,
     };
+  }
+
+  /** Reads its runner now: between turns' ends, nothing else updates its resources. */
+  async refresh(id: number): Promise<void> {
+    const live = this.live.get(id);
+    if (!live?.runner.readUsage || live.closing) return;
+    try {
+      const usage = await live.runner.readUsage();
+      if (this.live.get(id) !== live) return;
+      live.turnTokens = usage.turnTokens;
+      if (usage.context) this.setContext(this.locate(id).carnet, live, usage.context);
+    } catch (error) {
+      this.options.log(`agent ${live.name} usage not read: ${(error as Error).message}`);
+    }
+  }
+
+  private setContext(carnet: Carnet, live: AgentLive, gauge: ContextGauge): void {
+    live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+    this.options.emit('context', { session: live.session, agent: live.name, ...live.context });
   }
 
   setEffort(id: number, effort: Effort | undefined): void {
@@ -283,7 +306,9 @@ export class AgentRunners {
     this.options.log(
       `agent ${agent.name} of ${agent.session} ${how === 'resume' ? 'resumed' : `started (${how})`}`,
     );
-    const first = how === 'resume' ? [] : [prepared.firstMessage];
+    // Before the first message, the gauge holds what the agent starts with: a cold brief shows it.
+    if (how !== 'resume') await this.refresh(agent.id);
+    const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
     for (const text of [...first, ...messages]) await runner.send({ text });
     this.options.changed();
   }
@@ -436,7 +461,10 @@ export class AgentRunners {
     try {
       for await (const event of live.runner.events()) {
         if (live.closing) continue;
-        if (event.type === 'usage') live.usage = addUsage(live.usage, event);
+        if (event.type === 'usage') {
+          live.usage = addUsage(live.usage, event);
+          live.turnTokens = undefined;
+        }
         if (forwardStream(emit, live.session, live.name, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -457,8 +485,7 @@ export class AgentRunners {
             break;
           case 'context': {
             const { type: _type, ...gauge } = event;
-            live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
-            emit('context', { session: live.session, agent: live.name, ...live.context });
+            this.setContext(carnet, live, gauge);
             break;
           }
           case 'turn-end':

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { registerInterface } from '@rucher/core';
+import { claudeCode } from '@rucher/harness-claude-code';
 import { runServer } from '@rucher/server';
 import { startRelay } from './relay.ts';
 
@@ -13,6 +15,7 @@ if (!process.env.RUCHER_HOME) {
   process.exit(1);
 }
 
+registerInterface(claudeCode);
 const gui = join(dirname(fileURLToPath(import.meta.url)), '..');
 const server = await runServer({ env: process.env, version: '0.0.0-dev' });
 const relay = await startRelay(server.socketPath, 0);

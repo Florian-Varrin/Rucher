@@ -46,6 +46,8 @@ export interface AgentRuntime {
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
   // What its live runner used: undefined when nothing runs it.
   resources?(agent: number): AgentLiveResources | undefined;
+  // Reads its live runner now, so resources reflect the turn in progress.
+  refreshResources?(agent: number): Promise<void>;
 }
 
 export interface AgentLiveResources {
@@ -137,7 +139,8 @@ export interface AgentStart {
   roots: string[];
   access: Exclude<Access, 'main'>;
   systemAppend: string;
-  firstMessage: string;
+  // A cold brief shows the resources the agent starts with.
+  firstMessage(live?: AgentLiveResources): string;
   reportPath: string;
   // A fork's parent: the main's conversation on the harness.
   forkOf?: string | undefined;
@@ -179,6 +182,7 @@ export function prepareAgentStart(
     reportPath: fence.reportPath,
   };
   if (mode === 'cold') {
+    const brief = { ...carnet.brief(agent.session, agent.name), contract: undefined };
     return {
       ...base,
       systemAppend: coldSystemAppend({
@@ -186,19 +190,17 @@ export function prepareAgentStart(
         contract: kindDefOf(agent).contract || undefined,
         rules: agentRules(workspace),
       }),
-      firstMessage: coldLaunchMessage(
-        launch,
-        renderBrief(
-          { ...carnet.brief(agent.session, agent.name), contract: undefined },
-          resourcesText(agentResources(carnet, agent)),
+      firstMessage: (live) =>
+        coldLaunchMessage(
+          launch,
+          renderBrief(brief, resourcesText(agentResources(carnet, agent, live))),
         ),
-      ),
     };
   }
   return {
     ...base,
     systemAppend: assemblePrompt(workspace, main, carnet.env).text,
-    firstMessage: forkLaunchMessage({ ...launch, rules: SERVER_AGENT_RULE_TEXT }),
+    firstMessage: () => forkLaunchMessage({ ...launch, rules: SERVER_AGENT_RULE_TEXT }),
     forkOf: main.harnessRef ?? main.id,
   };
 }

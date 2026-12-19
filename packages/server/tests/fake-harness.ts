@@ -5,6 +5,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  LiveUsage,
   Runner,
   RunnerEvent,
   RunnerInput,
@@ -31,6 +32,8 @@ export class FakeRunner implements Runner {
   readonly answers = new Map<string, Record<string, string>>();
   // Reported before each turn's end, as a harness that reads its context does.
   gauge: ContextGauge | undefined;
+  // What a read mid-turn finds.
+  live: LiveUsage | undefined;
 
   private mcp: Promise<McpClient> | undefined;
   private script: Promise<void> = Promise.resolve();
@@ -171,6 +174,10 @@ export class FakeRunner implements Runner {
     this.output.close();
   }
 
+  readUsage(): Promise<LiveUsage> {
+    return Promise.resolve(this.live ?? { turnTokens: 0 });
+  }
+
   events(): AsyncIterable<RunnerEvent> {
     const died = this.died;
     if (!died) return this.output;
@@ -181,7 +188,13 @@ export class FakeRunner implements Runner {
   }
 }
 
-type FakeHarness = Harness & { runners: FakeRunner[]; startError?: Error; streamError?: Error };
+type FakeHarness = Harness & {
+  runners: FakeRunner[];
+  startError?: Error;
+  streamError?: Error;
+  // What each new runner's reads find.
+  live?: LiveUsage;
+};
 
 export function fakeHarness(): FakeHarness {
   const runners: FakeRunner[] = [];
@@ -189,6 +202,7 @@ export function fakeHarness(): FakeHarness {
     if (harness.startError) throw harness.startError;
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
+    runner.live = harness.live;
     runners.push(runner);
     return runner;
   };

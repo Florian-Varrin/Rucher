@@ -8,6 +8,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { expect, test } from 'vite-plus/test';
 import {
   agentResources,
+  type AgentLiveResources,
   type AgentRuntime,
   Carnet,
   MEMORY_DB,
@@ -89,8 +90,7 @@ test('an agent with no limit and no runner shows its time only past a minute', (
 test('configured budgets and the live runner fill the resources, unenforced', () => {
   const { carnet, agent, wait } = setup({ autonomy: { budget: { timeout: '4h', tokens: '2M' } } });
   wait(90);
-  const runtime = runtimeWith({ tokens: 600_000, context: gauge });
-  expect(agentResources(carnet, agent, runtime)).toMatchObject({
+  expect(agentResources(carnet, agent, { tokens: 600_000, context: gauge })).toMatchObject({
     elapsedMs: 90 * 60_000,
     timeout: 4 * 3600,
     tokens: { used: 600_000, limit: 2_000_000 },
@@ -117,4 +117,29 @@ test('an interactive agent with nothing known gets no Resources section', async 
   expect(await call('agent_update', { name: 'cart', status: 'running' })).not.toContain(
     'Resources',
   );
+});
+
+test('the brief and a progress update read the live runner first', async () => {
+  const { carnet } = setup();
+  let live: AgentLiveResources = {};
+  const refreshed: number[] = [];
+  const runtime: AgentRuntime = {
+    ...runtimeWith(undefined),
+    resources: () => live,
+    refreshResources: (agent) => {
+      refreshed.push(agent);
+      live = { tokens: 1_200, context: gauge };
+      return Promise.resolve();
+    },
+  };
+  const call = await connect(carnet, runtime);
+  expect(await call('agent_brief', { name: 'cart' })).toContain(
+    '## Resources\n\ntokens 1k · context 250k / 367k before compaction',
+  );
+  live = {};
+  expect(await call('agent_update', { name: 'cart', status: 'running' })).toContain(
+    'Resources: tokens 1k',
+  );
+  const { id } = carnet.agents.require(SESSION, 'cart');
+  expect(refreshed).toEqual([id, id]);
 });

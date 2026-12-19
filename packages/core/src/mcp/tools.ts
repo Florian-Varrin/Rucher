@@ -61,6 +61,8 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
   modes?: readonly Mode[];
   // A tool of a domain the generic base does not know (rule 9).
   domain?: 'code' | undefined;
+  // Its answer shows the named agent's resources: its live runner is read first.
+  readsResources?: true;
   description: string;
   schema: Schema;
   run: (
@@ -228,6 +230,7 @@ const agentUpdate = defineTool({
   name: 'agent_update',
   access: 'write',
   caller: 'any',
+  readsResources: true,
   description:
     "Set an agent's status and note. Forks: running at progress. Main: only moves agent_step lacks, and blocked_on.",
   schema: z.object({
@@ -256,7 +259,7 @@ const agentUpdate = defineTool({
     // Running is the fork's own progress call.
     const resources =
       agent.status === 'running'
-        ? resourcesLine(agentResources(carnet, agent, runtime))
+        ? resourcesLine(agentResources(carnet, agent, runtime?.resources?.(agent.id)))
         : undefined;
     return { text: resources ? `${line}\n${resources}` : line };
   },
@@ -570,6 +573,7 @@ const agentBrief = defineTool({
   name: 'agent_brief',
   access: 'write',
   caller: 'agent',
+  readsResources: true,
   description:
     "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
   schema: z.object({ name: agentName }),
@@ -577,7 +581,10 @@ const agentBrief = defineTool({
     const brief = carnet.brief(sessionId, args.name);
     const agent = carnet.agents.get(sessionId, args.name);
     return {
-      text: renderBrief(brief, agent && resourcesText(agentResources(carnet, agent, runtime))),
+      text: renderBrief(
+        brief,
+        agent && resourcesText(agentResources(carnet, agent, runtime?.resources?.(agent.id))),
+      ),
     };
   },
 });

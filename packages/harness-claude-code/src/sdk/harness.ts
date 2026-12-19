@@ -21,6 +21,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  LiveUsage,
   ModelInfo,
   Runner,
   RunnerEvent,
@@ -383,6 +384,8 @@ export class ClaudeCodeRunner implements Runner {
   private resolveRef: ((id: string) => void) | undefined;
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
+  // The turn's API calls by message id: a message comes once per content block.
+  private readonly turnUsage = new Map<string, number>();
 
   constructor(harness: ClaudeCodeHarnessOptions, opts: StartOpts, start: Start) {
     // A fork without a chosen id learns it from the harness.
@@ -445,8 +448,18 @@ export class ClaudeCodeRunner implements Runner {
           this.resolveRef(message.session_id);
           this.resolveRef = undefined;
         }
+        if (message.type === 'assistant' && !message.parent_tool_use_id) {
+          const { usage } = message.message;
+          this.turnUsage.set(
+            message.message.id ?? message.uuid,
+            usage.input_tokens + usage.output_tokens,
+          );
+        }
         // Before turn-end: the server may close a finished agent's runner on it.
-        if (message.type === 'result') await this.readContext();
+        if (message.type === 'result') {
+          this.turnUsage.clear();
+          await this.readContext();
+        }
         for (const event of this.translate(message)) {
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
@@ -466,6 +479,11 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   private async readContext(): Promise<void> {
+    const gauge = await this.gauge();
+    if (gauge) this.output.push({ type: 'context', ...gauge });
+  }
+
+  private async gauge(): Promise<ContextGauge | undefined> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<undefined>((resolve) => {
       timer = setTimeout(resolve, CONTEXT_TIMEOUT_MS, undefined);
@@ -475,12 +493,20 @@ export class ClaudeCodeRunner implements Runner {
         this.query.getContextUsage({ detail: 'summary' }),
         timeout,
       ]);
-      if (usage) this.output.push({ type: 'context', ...gaugeOf(usage) });
+      return usage && gaugeOf(usage);
     } catch {
       // The gauge is informative: a failed read leaves the last one in place.
+      return undefined;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async readUsage(): Promise<LiveUsage> {
+    const context = await this.gauge();
+    let turnTokens = 0;
+    for (const tokens of this.turnUsage.values()) turnTokens += tokens;
+    return { ...(context ? { context } : {}), turnTokens };
   }
 
   send(input: RunnerInput): Promise<void> {

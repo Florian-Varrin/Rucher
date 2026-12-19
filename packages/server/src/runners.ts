@@ -139,6 +139,7 @@ export class Runners {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
     resources: (agent) => this.agents.resources(agent),
+    refreshResources: (agent) => this.agents.refresh(agent),
   };
 
   /** The main's last gauge; undefined until its runner ends a turn. */

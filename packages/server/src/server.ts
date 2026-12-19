@@ -6,10 +6,12 @@ import {
   type AgentEffect,
   agentFence,
   agentReportData,
+  answeredContexts,
   answerResultData,
   applyEffects,
   type Carnet,
   type CarnetStore,
+  closedContext,
   decideResultData,
   definitions,
   discussionContexts,
@@ -28,6 +30,7 @@ import {
   resolvedConfig,
   runStepData,
   runsAgents,
+  triagedContexts,
   withoutSessionEnv,
   workflowsListData,
   workflowsShowData,
@@ -409,9 +412,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(result.effects);
       return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
     },
-    'agent.close': async (params: { session: string; agent: string; reason?: string }) => {
+    'agent.close': async (
+      params: { session: string; agent: string; reason?: string },
+      connection,
+    ) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.drop(session.id, params.agent, params.reason);
+      tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
@@ -425,7 +432,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ) => {
       const { carnet, session } = runners.resolve(params.session);
       const result = carnet.agents.answer(session.id, params.agent, params.answers);
-      tellMain(connection, carnet, session.id, discussionContexts(result.discussing));
+      tellMain(connection, carnet, session.id, [
+        ...answeredContexts(result),
+        ...discussionContexts(result.discussing),
+      ]);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return answerResultData(carnet, result);
     },
@@ -437,7 +447,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.decisions,
         params.override === true,
       );
-      tellMain(connection, carnet, session.id, discussionContexts(result.discussing));
+      tellMain(connection, carnet, session.id, [
+        ...triagedContexts(result),
+        ...discussionContexts(result.discussing),
+      ]);
       await carryOut(result.effects);
       return decideResultData(carnet, result);
     },

@@ -119,6 +119,10 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
               return undefined;
             }
           };
+          if (tool.readsResources && options.runtime?.refreshResources) {
+            const agent = carnet.agents.get(sessionId, String(args.name));
+            if (agent) await options.runtime.refreshResources(agent.id);
+          }
           const out = tool.run(carnet, sessionId, args, currentId, options.runtime);
           if (write) options.afterTool?.(carnet, sessionId);
           let text = out.text;
