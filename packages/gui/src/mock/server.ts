@@ -19,6 +19,7 @@ import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: '
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
 import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
 import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
+import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with { type: 'json' };
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
@@ -27,6 +28,7 @@ import { mockGestures, NOT_HANDLED } from './gestures.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
+type Session = MethodResult<'session.list'>['sessions'][number];
 type Suggestion = MethodResult<'launch.suggest'>;
 type AgentView = Snapshot['workspaces'][number]['sessions'][number]['agents'][number];
 // The fixtures' running agent, in the served session, so its thread can be followed.
@@ -39,7 +41,6 @@ const CANNED: Partial<Record<MethodName, unknown>> = {
   'config.show': configShow.response.result,
   'kinds.list': kindsList.response.result,
   'server.status': serverStatus.response.result,
-  'session.list': sessionList.response.result,
   'workflows.list': workflowsList.response.result,
   'workspace.list': workspaceList.response.result,
 };
@@ -113,8 +114,8 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 }
 
 // A server answering from the protocol's fixtures, in the page: states without a real server.
-// It plays resolving a permission, a scripted turn of the main, a launch, the references and
-// the gestures of `gestures.ts`.
+// It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
+// references and the gestures of `gestures.ts`.
 export function serveMock(
   transport: Transport,
   state: Snapshot = withAgent(structuredClone(snapshot.response.result) as Snapshot),
@@ -124,6 +125,7 @@ export function serveMock(
     transport.send(encodeLine(notification(method, params)));
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let turns = 0;
+  const sessions = structuredClone(sessionList.response.result.sessions) as Session[];
   const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
     (reference) => reference.scope === 'session',
   );
@@ -228,7 +230,27 @@ export function serveMock(
         return { accepted: true };
       }
       case 'chat.history':
-        return params.agent === undefined ? CANNED['chat.history'] : { messages: [] };
+        return params.agent === undefined && params.session === sessions[0]!.id
+          ? CANNED['chat.history']
+          : { messages: [] };
+      case 'session.list':
+        return { sessions };
+      case 'session.create': {
+        const name = typeof params.name === 'string' ? params.name : null;
+        if (name && sessions.some((session) => session.name === name)) {
+          throw new Error(`A session named "${name}" already exists`);
+        }
+        const session: Session = {
+          ...(structuredClone(sessionCreate.response.result.session) as Session),
+          id: crypto.randomUUID(),
+          name,
+          workspace: String(params.workspace),
+          kind: params.kind as Session['kind'],
+        };
+        sessions.push(session);
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
       case 'launch.suggest':
         return suggest(params);
       case 'agent.create': {

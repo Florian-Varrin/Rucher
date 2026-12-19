@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, nextTick, reactive, ref } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { statusEmoji, TURN_MARKS } from '../pupitre/status.ts';
@@ -12,6 +12,44 @@ const state = props.pupitre.state;
 const workspaces = computed(() => treeOf(state));
 const collapsed = reactive(new Set<string>());
 const root = ref<HTMLElement | null>(null);
+
+// The workspace whose "New session" form is open.
+const creating = reactive({
+  workspace: null as string | null,
+  name: '',
+  busy: false,
+  error: null as string | null,
+});
+
+function openNew(workspace: string): void {
+  Object.assign(creating, { workspace, name: '', busy: false, error: null });
+  collapsed.delete(workspace);
+  void nextTick(() =>
+    root.value?.querySelector<HTMLInputElement>('[data-testid="new-session-name"]')?.focus(),
+  );
+}
+
+function closeNew(): void {
+  const workspace = creating.workspace;
+  creating.workspace = null;
+  if (workspace) {
+    root.value?.querySelector<HTMLElement>(`[data-testid="tree-workspace-${workspace}"]`)?.focus();
+  }
+}
+
+async function createSession(): Promise<void> {
+  if (!creating.workspace || creating.busy) return;
+  creating.busy = true;
+  creating.error = null;
+  try {
+    await props.pupitre.createSession(creating.workspace, creating.name.trim() || undefined);
+    creating.workspace = null;
+  } catch (error) {
+    creating.error = (error as Error).message;
+  } finally {
+    creating.busy = false;
+  }
+}
 
 // From agent.status while its runner works, worded from what its thread shows.
 function agentActivity(session: string, agent: string): string | null {
@@ -44,7 +82,12 @@ function items(): HTMLElement[] {
   );
 }
 
-function key(event: KeyboardEvent, group: string | null, select?: () => void): void {
+function key(
+  event: KeyboardEvent,
+  group: string | null,
+  select?: () => void,
+  create?: () => void,
+): void {
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
@@ -72,6 +115,10 @@ function key(event: KeyboardEvent, group: string | null, select?: () => void): v
       if (select) select();
       else if (group) toggle(group);
       break;
+    case 'n':
+      if (!create) return;
+      create();
+      break;
     default:
       return;
   }
@@ -92,9 +139,48 @@ function key(event: KeyboardEvent, group: string | null, select?: () => void): v
         :aria-label="`Workspace ${workspace.name}`"
         :tabindex="tabIndex(null, null)"
         :data-testid="`tree-workspace-${workspace.name}`"
-        @keydown.self="key($event, workspace.name)"
+        aria-keyshortcuts="n"
+        @keydown.self="key($event, workspace.name, undefined, () => openNew(workspace.name))"
       >
-        <div class="row workspace" @click="toggle(workspace.name)">{{ workspace.name }}</div>
+        <div class="row workspace" @click="toggle(workspace.name)">
+          <span class="name">{{ workspace.name }}</span>
+          <button
+            type="button"
+            class="new"
+            tabindex="-1"
+            :aria-label="`New session in ${workspace.name}`"
+            title="New session (n)"
+            :data-testid="`new-session-${workspace.name}`"
+            :disabled="pupitre.state.connection !== 'open'"
+            @click.stop="openNew(workspace.name)"
+          >
+            +
+          </button>
+        </div>
+        <form
+          v-if="creating.workspace === workspace.name"
+          class="new-session"
+          :aria-label="`New session in ${workspace.name}`"
+          data-testid="new-session-form"
+          @submit.prevent="createSession"
+          @keydown.esc.stop.prevent="closeNew"
+        >
+          <input
+            v-model="creating.name"
+            type="text"
+            placeholder="Name (optional)"
+            aria-label="Session name, optional"
+            data-testid="new-session-name"
+            :disabled="creating.busy"
+          />
+          <button type="submit" data-testid="new-session-create" :disabled="creating.busy">
+            Create
+          </button>
+          <button type="button" data-testid="new-session-cancel" @click="closeNew">Cancel</button>
+          <p v-if="creating.error" class="error" role="alert" data-testid="new-session-error">
+            {{ creating.error }}
+          </p>
+        </form>
         <ul v-show="!collapsed.has(workspace.name)" role="group">
           <li
             v-for="session in workspace.sessions"
@@ -211,6 +297,34 @@ ul {
   font-size: 0.75rem;
   letter-spacing: 0.05em;
   color: var(--muted);
+}
+.new {
+  margin-left: auto;
+  padding: 0 0.4rem;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.new:hover {
+  color: var(--fg);
+}
+.new-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.2rem 0.75rem 0.4rem 1.65rem;
+}
+.new-session input {
+  flex: 1;
+  min-width: 6rem;
+}
+.new-session .error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--danger);
 }
 .mark {
   width: 1.2em;

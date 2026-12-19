@@ -41,3 +41,19 @@ test('the mock refuses what its fixtures do not play', async () => {
     code: ERROR_CODES.NOT_SUPPORTED,
   });
 });
+
+test('a new session is created active in its workspace, listed and selected', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const session = await pupitre.createSession('shop', 'ttl');
+  expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
+  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'ttl']);
+  expect(pupitre.state.selected).toEqual({ session: session.id, agent: null });
+
+  const unnamed = await pupitre.createSession('shop');
+  expect(unnamed.name).toBeNull();
+  await expect(pupitre.createSession('shop', 'ttl')).rejects.toThrow(
+    'A session named "ttl" already exists',
+  );
+  expect(pupitre.state.selected).toEqual({ session: unnamed.id, agent: null });
+});

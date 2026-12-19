@@ -37,6 +37,9 @@ export interface Pupitre {
   readonly state: PupitreState;
   start(): Promise<void>;
   select(target: Target): void;
+  // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
+  // the view that asked to show the error.
+  createSession(workspace: string, name?: string): Promise<SessionSummary>;
   // answers: AskUserQuestion's, by question text.
   resolvePermission(
     id: string,
@@ -137,6 +140,17 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     },
     select(target) {
       state.selected = target;
+    },
+    async createSession(workspace, name) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      const { session } = await client.request('session.create', {
+        workspace,
+        ...(name ? { name } : {}),
+        kind: 'active',
+      });
+      await refreshSessions();
+      state.selected = { session: session.id, agent: null };
+      return session;
     },
     async resolvePermission(id, decision, answers) {
       try {
