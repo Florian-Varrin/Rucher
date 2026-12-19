@@ -314,6 +314,8 @@ export function findingsText(
 export function decideResultTextOf(carnet: Carnet, result: DecideResult): string {
   // Deferred findings keep the reviewer open, and go to the next step's brief all the same.
   const after = result.step ? runAfterClose(carnet, result.agent, result.step) : undefined;
-  const server = result.effects.some((effect) => effect.type === 'wake');
+  const server =
+    result.effects.some((effect) => effect.type === 'wake') ||
+    (result.outcome === 'promoting' && runsAgents(carnet, result.agent.session));
   return decideResultText({ ...result, server }, after);
 }

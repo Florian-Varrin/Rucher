@@ -498,7 +498,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -509,7 +509,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it, or relaunches it cold.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it, or relaunches it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });
@@ -535,7 +535,7 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), promoted (the reviewer keeps it to fix once promoted), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
   schema: z.object({
     name: agentName,
     decisions: z

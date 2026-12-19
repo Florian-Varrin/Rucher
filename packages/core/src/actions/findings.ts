@@ -1,7 +1,7 @@
 import { RucherError } from '@rucher/protocol';
 import { type Agent, mainTargetRange } from '@rucher/carnet';
 import type { Carnet } from '../carnet.ts';
-import { mayProduce, statusWhenDone } from '@rucher/carnet';
+import { mayProduce, promotionsOf, statusWhenDone } from '@rucher/carnet';
 import { DISCUSS, type Discussion } from '@rucher/carnet';
 import { type DecisionInput, type Finding, type FindingDecision, isOpen } from '@rucher/carnet';
 import { type RunStep, runStepOf } from '../workflow-steps.ts';
@@ -19,6 +19,8 @@ export type DecideOutcome =
   | 'pending'
   // A loop round went back to the target; the reviewer stays open, blocked on it.
   | 'looping'
+  // The reviewer kept findings to fix itself: it stays open until it is promoted.
+  | 'promoting'
   | 'deferred'
   // The reviewer was already closed: a correction.
   | 'corrected'
@@ -37,6 +39,8 @@ export interface DecideResult {
   sent: Finding[];
   outcome: DecideOutcome;
   round?: { used: number; rounds: number } | undefined;
+  // Promoting: the kind it continues as, to fix the findings it kept.
+  promoteTo?: string | undefined;
   // The closing note, when the reviewer closed.
   note?: string | undefined;
   step?: RunStep | undefined;
@@ -80,6 +84,15 @@ export function decideAndClose(
     throw new RucherError(
       'INVALID_TARGET',
       `${name} reviews main: there is no agent to send findings to; fix or ignore them`,
+    );
+  }
+  if (
+    decisions.some((item) => item.decision === 'promoted') &&
+    promotionsOf(agent, carnet.kinds()).length === 0
+  ) {
+    throw new RucherError(
+      'INVALID_DECISION',
+      `${name} is ${agent.kind}, which is never promoted: it cannot keep findings to fix`,
     );
   }
   const findings = decisions.length
@@ -138,12 +151,16 @@ export function decideAndClose(
   let outcome: DecideOutcome;
   let note: string | undefined;
   let round: DecideResult['round'];
+  let promoteTo: string | undefined;
   if (sendsBack && step?.loop && agent.status !== 'closed') {
     round = { used: step.loop.used + 1, rounds: step.loop.rounds };
     carnet.runs.setStatus(step.run.id, 'looping', round.used);
     const status = (carnet.agents.byId(agent.id) ?? agent).status;
     carnet.agents.update(session, name, { status, blockedOn: agent.target });
     outcome = 'looping';
+  } else if (count('promoted') > 0 && agent.status !== 'closed') {
+    outcome = 'promoting';
+    promoteTo = promotionsOf(agent, carnet.kinds())[0];
   } else if (base.deferred > 0) {
     outcome = 'deferred';
   } else if (agent.status === 'closed') {
@@ -172,8 +189,9 @@ export function decideAndClose(
     sent,
     outcome,
     round,
+    promoteTo,
     note,
-    step: step?.current && !sendsBack ? step : undefined,
+    step: step?.current && !sendsBack && !promoteTo ? step : undefined,
     effects,
   };
 }

@@ -34,7 +34,7 @@ steps:
     run: claude-code/sonnet
   - kind: review
     via: spawn
-    loop: { back: resume source, rounds: 3 }
+    loop: { back: resume source, rounds: 3, exhausted: promote implement }
     then: inject
 ---
 ```
@@ -44,7 +44,7 @@ steps:
 - `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
 - `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's, so a fork step's `run` may only name the main's own (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
 - `mode`: `fork` or `cold`, the launch level like `--fork` and `--cold`, which still win when given. Without it, the step takes its kind's default. A step's fork is always a fork of the main, never of the agent before: the main holds the discussion. On a promotion, `mode: cold` continues the agent cold.
-- `loop`: `{ back, rounds }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3).
+- `loop`: `{ back, rounds, exhausted }`, a review step that sends findings back to the agent before it (see below). `rounds` defaults to `autonomy.budget.reviewRounds` (3). `exhausted`, optional, is one of the kind's `then`, taken only when the rounds are spent with findings still open.
 
 With `extends`, `steps` merges by index with the extended workflow's: each step overrides the fields it sets on the step at the same index, a value such as `run` or `loop` replaced whole, and a step beyond the inherited list is added at the end. A step may then leave out its `kind`, so masking a built-in under its own name to set models takes only the `run` lines (`- {}` keeps a step as it is). A step that names another kind replaces the one below whole, since its `via`, `then`, `run` and `loop` belonged to that kind. The checks run on the merged steps.
 
@@ -55,7 +55,7 @@ Workflows load in the same layers as kinds: the built-in ones, yours in `~/.conf
 - `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its harness and model;
 - `mode: fork` needs `via: spawn`, since a promotion keeps its agent;
 - a step's `then` is one of its kind's, and leads to the next step when there is one;
-- `loop` goes on a `via: spawn` step whose kind hands in findings, with `back: resume source` among its kind's `then`;
+- `loop` goes on a `via: spawn` step whose kind hands in findings, with `back: resume source` among its kind's `then`, and an `exhausted` among them too, other than `resume source`;
 - `extends` never loops.
 
 ## How a run moves
@@ -74,4 +74,5 @@ A loop step goes back and forth with the step before, the same agent on each sid
 1. The reviewer's findings come to triage with `send back` first while rounds are left. A round that sends findings back keeps the reviewer open, waiting on the implementer (`→ <implementer>` in "Waiting on agents").
 2. The implementer fixes them and finishes; its next step is **Back to the reviewer**, resumed with `SendMessage`. If the implementer is closed instead (committed or dropped), the reviewer stops waiting and offers **Back** itself, the run's own step right after it.
 3. The reviewer reviews again. Once `rounds` are spent, `send back` no longer shows.
-4. The loop ends when a triage sends nothing back. The run then goes on with its next step, whose brief gets the findings still open, or ends when there is none.
+4. With `exhausted: promote implement`, once `rounds` are spent, the findings still open come to triage with **Promote to implement** first: the reviewer keeps the ones to fix (`promoted`), then `agent_promote` makes it an implement agent in the implementer's worktree, with its harness and model (a reviewer that ran cold continues cold, briefed with its kept report). The implementer is dropped, its worktree going on with the promoted reviewer, which fixes the kept findings, listed in its brief, then is applied. On a last step, the run ends there. A loop that ends clean never takes `exhausted`.
+5. The loop ends when a triage sends nothing back. The run then goes on with its next step, whose brief gets the findings still open, or ends when there is none.

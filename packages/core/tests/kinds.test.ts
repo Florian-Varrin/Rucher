@@ -293,8 +293,39 @@ test('promote requires a kind and refuses moves outside the chain', async () => 
     mission: 'Check it',
     target: 'main',
   });
-  expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
+  expect((await call('agent_promote', { name: 'audit', kind: 'plan' })).text).toContain(
     'INVALID_KIND',
+  );
+  expect((await call('agent_promote', { name: 'audit', kind: 'implement' })).text).toContain(
+    'WORKTREE_REQUIRED',
+  );
+});
+
+test('a review promoted to implement takes the worktree of the agent it reviewed', async () => {
+  await implementWithReview();
+  await call('agent_done', {
+    name: 'hook-check',
+    report_path: report('hook-check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'blocking', text: 'leak' }],
+  });
+  await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'fix' }] });
+  await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'promoted' }] });
+  const promoted = (await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text;
+  expect(promoted).toContain('worktree: /wt/hook');
+  expect(carnet.agents.require(SESSION, 'hook-check')).toMatchObject({
+    kind: 'implement',
+    promotedFrom: 'review',
+    worktree: '/wt/hook',
+    baseCommit: 'b1',
+  });
+  expect(carnet.agents.get(SESSION, 'hook')?.status).toBe('closed');
+});
+
+test('a reviewer is promoted into the worktree only once the reviewed agent stops working', async () => {
+  await implementWithReview();
+  await call('agent_step', { name: 'hook', step: 'answered', next: 'running' });
+  expect((await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text).toContain(
+    'hook still works in the worktree',
   );
 });
 
@@ -1361,6 +1392,12 @@ test('agent_report ends with the gesture of the agent state, then its then optio
   expect(await nextOf('hook')).toBeUndefined();
 });
 
+function spawnRoute(kind: string): string {
+  return action('spawn', 'route')
+    .replaceAll('{{kind}}', kind)
+    .replace('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1));
+}
+
 test('the routes of a review come from its then, send back only while the target takes it', async () => {
   await implementWithReview();
   await call('agent_done', {
@@ -1374,11 +1411,12 @@ test('the routes of a review come from its then, send back only while the target
     [
       action('resume-source', 'route').replaceAll('{{target}}', 'hook'),
       action('inject', 'route'),
-      ...['implement', 'plan', 'research'].map((kind) =>
-        action('spawn', 'route')
-          .replaceAll('{{kind}}', kind)
-          .replace('{{Kind}}', kind.charAt(0).toUpperCase() + kind.slice(1)),
-      ),
+      spawnRoute('implement'),
+      action('promote', 'route')
+        .replaceAll('{{kind}}', 'implement')
+        .replaceAll('{{target}}', 'hook'),
+      spawnRoute('plan'),
+      spawnRoute('research'),
     ].join('\n'),
   );
   await call('agent_step', { name: 'hook', step: 'applied' });

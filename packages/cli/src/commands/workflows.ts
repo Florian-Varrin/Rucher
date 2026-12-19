@@ -77,7 +77,7 @@ export function workflowsShow(io: Io, name: string, options: WorkflowsOptions = 
         ? ` run ${[step.run.harness, step.run.model].filter(Boolean).join('/')}`
         : '';
       const loop = step.loop
-        ? ` loop ${step.loop.back}${step.loop.rounds === undefined ? '' : ` × ${step.loop.rounds}`}`
+        ? ` loop ${step.loop.back}${step.loop.rounds === undefined ? '' : ` × ${step.loop.rounds}`}${step.loop.exhausted ? `, exhausted ${step.loop.exhausted}` : ''}`
         : '';
       const then = stepTransition(snapshot.steps, index);
       lines.push(

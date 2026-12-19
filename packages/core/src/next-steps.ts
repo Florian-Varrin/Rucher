@@ -1,4 +1,4 @@
-import { type Agent, mainTargetRange } from '@rucher/carnet';
+import { type Agent, mainTargetRange, mayProduce, promotionsOf } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { applicableThen, deliverablesOf, routeOf, type ThenContext } from '@rucher/carnet';
 import {
@@ -58,6 +58,17 @@ function worktreeKinds(carnet: Carnet): string[] {
     .map(([name]) => name);
 }
 
+// The kind a reviewer continues as, once its triage kept findings for it and nothing is left open.
+export function keptToPromote(carnet: Carnet, session: string, agent: Agent): string | undefined {
+  if (!mayProduce(agent, 'findings')) return undefined;
+  const findings = carnet.findings.list(session, agent.name);
+  if (!findings.some((finding) => finding.decision === 'promoted')) return undefined;
+  if (findings.some((finding) => finding.decision === null || finding.decision === 'fix')) {
+    return undefined;
+  }
+  return promotionsOf(agent, carnet.kinds())[0];
+}
+
 function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStepsInput {
   const step = runStepOf(carnet, agent);
   const loopStep = step && step.run.workflow.steps[step.index + 1];
@@ -82,6 +93,7 @@ function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStep
     applicable: applicableThen(agent, thenContext(carnet, session, agent, step)),
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
+    promoteTo: keptToPromote(carnet, session, agent),
     worktreeKinds: worktreeKinds(carnet),
     delivery: delivery(carnet, agent),
     server: runsAgents(carnet, session),

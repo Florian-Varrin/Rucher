@@ -123,6 +123,7 @@ test('pass 2 routes: the recommended one, decisions and the planned agents', () 
   expect(routeChoices(routes, 'plan')).toEqual(['plan', 'send back', 'in main', 'implement']);
   expect(routeDecision(1, { route: 'send back' })).toEqual({ n: 1, decision: 'sent' });
   expect(routeDecision(1, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
+  expect(routeDecision(1, { route: 'promote implement' })).toEqual({ n: 1, decision: 'promoted' });
   expect(routeDecision(1, { route: 'ignore', reason: ' noise ' })).toEqual({
     n: 1,
     decision: 'ignored',

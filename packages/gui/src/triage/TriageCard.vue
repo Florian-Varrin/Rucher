@@ -249,6 +249,9 @@ function outcomeText(result: DecideResultData): string {
   if (result.outcome === 'looping' && result.round) {
     return `Round ${result.round.used} of ${result.round.rounds} sent back: ${props.agent} stays open until its target finishes.`;
   }
+  if (result.outcome === 'promoting') {
+    return `${props.agent} keeps its findings to fix: promote it to implement.`;
+  }
   if (result.outcome === 'deferred') {
     return `${result.deferred} deferred: ${props.agent} stays open.`;
   }

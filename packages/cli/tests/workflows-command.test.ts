@@ -40,7 +40,9 @@ test('workflows list shows the built-ins and the layers, show gives each step it
   expect(workflowsShow(show, 'feature')).toBe(0);
   const text = show.output.join('');
   expect(text).toContain('1. plan → promote implement');
-  expect(text).toContain('3. review via spawn loop resume source → inject');
+  expect(text).toContain(
+    '3. review via spawn loop resume source × 3, exhausted promote implement → inject',
+  );
   const missing = makeIo({ env });
   expect(workflowsShow(missing, 'nope')).toBe(1);
   expect(missing.errors.join('')).toContain('no workflow named nope');

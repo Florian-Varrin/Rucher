@@ -166,7 +166,14 @@ test('the triage card decides, routes, launches the planned agent and sends back
   const session = sessions.get('deps')!;
   const target = { session, agent: 'cache-check' };
   let listed = await client.request('findings.list', { ...target, all: true });
-  expect(listed.routes).toEqual(['send back', 'in main', 'implement', 'plan', 'research']);
+  expect(listed.routes).toEqual([
+    'send back',
+    'in main',
+    'implement',
+    'promote implement',
+    'plan',
+    'research',
+  ]);
   expect(toDecide(listed.findings, listed.discussing).map((finding) => finding.n)).toEqual([
     1, 2, 3,
   ]);

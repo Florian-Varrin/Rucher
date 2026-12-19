@@ -75,9 +75,9 @@ Update statuses before and after each piece of work, not at the end of the turn,
 
 ### Promoting an agent
 
-An agent can continue under another kind (research into plan or implement, a validated plan into implement), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
+An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
 
-1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`.
+1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
 2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true` and a `mission` to continue cold. Its result says how to continue.
 3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
 4. Cold: launch `rucher:<root>` with ``You are agent `<name>`.`` and the report path; the brief gives the rest.

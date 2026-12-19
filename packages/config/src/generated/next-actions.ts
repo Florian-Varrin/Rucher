@@ -100,6 +100,7 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     option_server: `- **{{Kind}} next:** ask what it should do, unless the human said it, then \`agent_promote\` with \`kind: {{kind}}\`, and a \`mission\` when it continues cold: the server continues it.`,
     workflow: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.`,
     workflow_server: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.`,
+    route: `- **Promote to {{kind}},** this agent keeps the finding and fixes it once promoted, in {{target}}'s worktree: record \`promoted\`;`,
   },
   question: {
     questions: `**Questions.** \`agent_questions(name)\` lists the open ones.
@@ -152,7 +153,7 @@ The routes:
 
 {{routes}}
 
-Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planned \`agent\` name and \`kind\`; or \`ignored\`, with its reason. A decided finding is refused (\`FINDING_DECIDED\`): \`override: true\` is only for a mistake the human points out.
+Record each route: \`sent\`, \`fixed\` (in main), \`promoted\` (the reviewer keeps it), or \`spawned\` with the planned \`agent\` name and \`kind\`; or \`ignored\`, with its reason. A decided finding is refused (\`FINDING_DECIDED\`): \`override: true\` is only for a mistake the human points out.
 
 \`--text\` shows every open finding with its route in one block, and the human answers both passes in one message, like \`1 fix, 2 fix implement guard-git, 3 fix with guard-git, 4 fix plan, 5 discuss, 6 later, 7 ignore: <reason>\`: \`fix\` alone takes the recommended route, \`ok\` accepts a route to set, and \`discuss\` is recorded with the others, then discussed as above.`,
     after: `The round ends once nothing is left to decide or route. The result lists the sent findings not delivered yet under \`send to <target>:\`, and says whether the review stays open on deferred findings or is closed. Then:
@@ -165,6 +166,8 @@ Record each route: \`sent\`, \`fixed\` (in main), or \`spawned\` with the planne
 - **Sent findings:** nothing to do: the server sent them to the target, which fixes them and finishes again.
 - **In main:** fix them one at a time.
 - **New agents,** once every finding is routed: \`agent_create\` each with a one-line \`mission\` and \`attachments: [{type: 'findings', review: <review name>, n: [..]}]\`; the server runs it, and its brief carries the findings. Choosing Fix with an agent is the human's request to launch it.`,
+    promote: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`, then see "Promoting an agent" in the workflow. It works in {{target}}'s worktree, and its brief lists the findings it kept.`,
+    promote_server: `The triage kept findings for {{agent}} to fix itself: \`agent_promote\` {{agent}} with \`kind: {{kind}}\`: the server continues it in {{target}}'s worktree, and its brief lists the findings it kept.`,
   },
   waves: {
     option: `- **Waves:** run the plan's steps as agents, wave by wave.`,

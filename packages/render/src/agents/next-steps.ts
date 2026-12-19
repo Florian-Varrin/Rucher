@@ -229,6 +229,8 @@ export interface NextStepsInput {
   resumedApplicable?: readonly string[] | undefined;
   // The rounds of the loop step after this one.
   nextLoopRounds?: number | undefined;
+  // It kept findings to fix once promoted to this kind.
+  promoteTo?: string | undefined;
   worktreeKinds: readonly string[];
   delivery?: Delivery | undefined;
   // The server runs the agents: no launch call and no SendMessage for the main to make.
@@ -281,6 +283,15 @@ function triageParts(input: NextStepsInput): string[] {
   return parts.map((name) =>
     (part('triage', name, server) ?? '').replace('{{routes}}', routes.join('\n')),
   );
+}
+
+/** A reviewer that kept findings to fix itself waits for its promotion. */
+export function promotingText(agent: Agent, kind: string, server = false): string {
+  return fill(part('triage', 'promote', server) ?? '', {
+    agent: agent.name,
+    kind,
+    target: agent.target,
+  });
 }
 
 function commitsOnOwnBranch(delivery: Delivery): boolean {
@@ -356,7 +367,9 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {
     if (gesture === 'triage') {
-      parts.push(...triageParts(input));
+      parts.push(
+        ...(input.promoteTo ? [promotingText(agent, input.promoteTo, server)] : triageParts(input)),
+      );
     } else if (gesture === 'apply' && agent.status === 'test') {
       parts.push(part('apply', 'commit', server) ?? '');
     } else if (!asked) {

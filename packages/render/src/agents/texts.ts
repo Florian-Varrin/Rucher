@@ -17,6 +17,7 @@ import { formatFinding, underDiscussionText } from './items.ts';
 import { formatTokens } from '../usage.ts';
 import { renderReportHeader } from '../status/render.ts';
 import { type RunStep, runLabel } from './run-step.ts';
+import { promotingText } from './next-steps.ts';
 
 // Said once for every kind: a workaround would hand in a wrong result as a good one.
 export const ENVIRONMENT_RULE =
@@ -278,6 +279,7 @@ export interface PromoteTextInput {
   cold: boolean;
   run?: { run: WorkflowRun; left: boolean } | undefined;
   kept?: string | undefined;
+  handedOver?: string | undefined;
   server?: boolean | undefined;
 }
 
@@ -288,11 +290,14 @@ export function promoteResultText(result: PromoteTextInput): string {
     lines.push(
       run.left
         ? `workflow ${run.run.name} (run ${run.run.id}) left: ${agent.kind} is off its path`
-        : `workflow ${run.run.name} (run ${run.run.id}): step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
+        : run.run.status === 'done'
+          ? `workflow ${run.run.name} (run ${run.run.id}) done: ${agent.name} fixes what its loop left`
+          : `workflow ${run.run.name} (run ${run.run.id}): step ${run.run.stepIndex + 1}/${run.run.workflow.steps.length} ${agent.kind}`,
     );
   }
   if (result.kept) lines.push(`${result.from} kept: ${result.kept}`);
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
+  if (result.handedOver) lines.push(`${result.handedOver} dropped: its worktree goes on here`);
   const deliver = deliverLine(agent).trim();
   if (deliver) lines.push(deliver);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
@@ -398,6 +403,7 @@ export interface DecideTextInput {
   sent: readonly Finding[];
   outcome: string;
   round?: { used: number; rounds: number } | undefined;
+  promoteTo?: string | undefined;
   note?: string | undefined;
   // The server sent the findings itself.
   server?: boolean | undefined;
@@ -416,6 +422,14 @@ export function decideResultText(result: DecideTextInput, after?: string): strin
   if (result.outcome === 'looping' && result.round) {
     lines.push(
       `${name}: round ${result.round.used} of ${result.round.rounds} sent back, stays open until ${agent.target} finishes`,
+    );
+  } else if (result.outcome === 'promoting') {
+    const kept = findings.filter((finding) => finding.decision === 'promoted');
+    const kind = result.promoteTo ?? 'implement';
+    const where = agent.target ? `, in ${agent.target}'s worktree` : '';
+    lines.push(
+      `${name}: keeps ${kept.map((finding) => finding.n).join(', ')} to fix itself${where}, stays open`,
+      promotingText(agent, kind, result.server),
     );
   } else if (result.outcome === 'deferred') {
     lines.push(`${name}: ${result.deferred} deferred, stays open`);

@@ -50,7 +50,7 @@ export interface StepForm {
   // `harness` or `harness/model`, as a kind file writes it.
   run?: string;
   mode?: AgentMode;
-  loop?: { back: string; rounds?: number };
+  loop?: { back: string; rounds?: number; exhausted?: string };
 }
 
 export interface WorkflowForm {
@@ -176,6 +176,7 @@ function stepFields(step: StepForm): Record<string, unknown> {
     fields.loop = {
       back: step.loop.back.trim(),
       ...(step.loop.rounds === undefined ? {} : { rounds: step.loop.rounds }),
+      ...(step.loop.exhausted?.trim() ? { exhausted: step.loop.exhausted.trim() } : {}),
     };
   }
   return fields;

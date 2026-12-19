@@ -2,7 +2,13 @@ import { type DeliverInput, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { AttachmentInput } from '@rucher/carnet';
-import { type Agent, agentMode, KIND_REQUIRED, type PromoteAgentInput } from '@rucher/carnet';
+import {
+  type Agent,
+  agentMode,
+  KIND_REQUIRED,
+  mayProduce,
+  type PromoteAgentInput,
+} from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
@@ -11,7 +17,7 @@ import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
-import { planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
+import { loopSpent, planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
@@ -197,6 +203,8 @@ export interface PromoteResult {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   // The report of the former kind, copied aside.
   kept?: string | undefined;
+  // The reviewed agent dropped, its worktree taken over by the promoted reviewer.
+  handedOver?: string | undefined;
   effects: AgentEffect[];
 }
 
@@ -223,11 +231,15 @@ export function promote(
   carnet: Carnet,
   session: string,
   name: string,
-  input: PromoteInput,
+  given: PromoteInput,
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
-  const definition = input.kind ? carnet.kindDefinition(input.kind) : undefined;
+  const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
   const server = runsAgents(carnet, session);
+  const reviewed = reviewedWorktree(carnet, session, current, definition, given);
+  const input = reviewed
+    ? { ...given, worktree: reviewed.worktree, baseCommit: reviewed.baseCommit }
+    : given;
   const made =
     server &&
     definition &&
@@ -241,16 +253,52 @@ export function promote(
           repo: input.repo,
         })
       : undefined;
-  return withWorkspace(made, () =>
-    promoteAgent(
+  return withWorkspace(made, () => {
+    const result = promoteAgent(
       carnet,
       session,
       current,
       made ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base } : input,
       definition,
       server,
-    ),
-  );
+    );
+    if (!reviewed) return result;
+    // One agent carries a worktree to its apply: the reviewed one hands it over.
+    const dropped = carnet.agents.drop(
+      session,
+      reviewed.reviewed.name,
+      `its worktree goes on with ${name}`,
+    );
+    const close = server ? [{ type: 'close' as const, agent: dropped.id }] : [];
+    return { ...result, handedOver: dropped.name, effects: [...close, ...result.effects] };
+  });
+}
+
+// A reviewer promoted to a worktree kind fixes its findings where the reviewed agent's work is.
+function reviewedWorktree(
+  carnet: Carnet,
+  session: string,
+  current: Agent,
+  definition: KindDefinition | undefined,
+  input: PromoteInput,
+): { worktree: string; baseCommit: string | undefined; reviewed: Agent } | undefined {
+  if (input.worktree !== undefined || current.worktree || !current.target) return undefined;
+  if (!definition?.access.includes('worktree') || !mayProduce(current, 'findings')) {
+    return undefined;
+  }
+  const reviewed = carnet.agents.get(session, current.target);
+  if (!reviewed?.worktree || reviewed.status === 'closed') return undefined;
+  if (reviewed.status === 'running') {
+    throw new RucherError(
+      'INVALID_KIND',
+      `${reviewed.name} still works in the worktree ${current.name} would take: wait for it to finish`,
+    );
+  }
+  return {
+    worktree: reviewed.worktree,
+    baseCommit: input.baseCommit ?? reviewed.baseCommit ?? undefined,
+    reviewed,
+  };
 }
 
 function promoteAgent(
@@ -301,6 +349,17 @@ function promoteAgent(
     });
   }
   const stepIndex = onPath ? step.index + 1 : undefined;
+  // The loop's exhausted step ends the run when there is no step after it.
+  const ends =
+    !onPath &&
+    step?.current === true &&
+    loopSpent(step) &&
+    step.loop?.exhausted === `promote ${input.kind}` &&
+    !step.run.workflow.steps[step.index + 1];
+  const kept = carnet.findings
+    .list(session, name)
+    .filter((finding) => finding.decision === 'promoted')
+    .map((finding) => finding.n);
   const agent = carnet.agents.promote(session, name, {
     ...input,
     worktree: input.worktree || undefined,
@@ -316,19 +375,23 @@ function promoteAgent(
     cold,
     stepIndex,
   });
+  if (kept.length)
+    carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
   const run = step?.current
     ? stepIndex === undefined
-      ? { run: carnet.runs.setStatus(step.run.id, 'left'), left: true }
+      ? ends
+        ? { run: carnet.runs.setStatus(step.run.id, 'done'), left: false }
+        : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true }
       : { run: carnet.runs.move(step.run.id, stepIndex, agent.id), left: false }
     : undefined;
-  let kept: string | undefined;
+  let keptReport: string | undefined;
   if (current.reportPath && existsSync(current.reportPath)) {
-    kept = keptReportPath(current.reportPath, current.kind);
-    copyFileSync(current.reportPath, kept);
+    keptReport = keptReportPath(current.reportPath, current.kind);
+    copyFileSync(current.reportPath, keptReport);
     if (cold) {
       carnet.agents.attach(
         agent.id,
-        carnet.agents.resolveAttachments(session, [{ type: 'doc', path: kept }]),
+        carnet.agents.resolveAttachments(session, [{ type: 'doc', path: keptReport }]),
       );
     }
   }
@@ -337,7 +400,7 @@ function promoteAgent(
     from: current.kind,
     cold,
     run,
-    kept,
+    kept: keptReport,
     effects: server ? promoteEffects(current, agent, cold) : [],
   };
 }

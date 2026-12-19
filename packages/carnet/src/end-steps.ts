@@ -257,7 +257,8 @@ export function recommendedStep(
   return wanted && applicable.includes(wanted) ? wanted : applicable[0];
 }
 
-// A finding's route, as review_decide records it: the per-item form of a then step.
+// A finding's route, as review_decide records it: the per-item form of a then step. A promote
+// route keeps the finding for the agent itself, fixed once it is promoted.
 export const SEND_BACK = 'send back';
 export const IN_MAIN = 'in main';
 
@@ -266,6 +267,7 @@ export function routeOf(text: string): string | undefined {
   if (step?.primitive === 'resume source') return SEND_BACK;
   if (step?.primitive === 'inject') return IN_MAIN;
   if (step?.primitive === 'spawn') return step.kind;
+  if (step?.primitive === 'promote') return text;
   return undefined;
 }
 

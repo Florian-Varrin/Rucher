@@ -115,7 +115,8 @@ function triaged(data: TriagedLine, actor: string | null): Fragment {
   const parts = [`triaged${by(actor)}`];
   if (data.outcome === 'looping' && data.round) {
     parts.push(`round ${data.round.used} of ${data.round.rounds} sent back, stays open`);
-  } else if (data.outcome === 'deferred') parts.push(`${data.deferred} deferred, stays open`);
+  } else if (data.outcome === 'promoting') parts.push('kept to fix once promoted, stays open');
+  else if (data.outcome === 'deferred') parts.push(`${data.deferred} deferred, stays open`);
   else if (data.outcome === 'corrected') parts.push('corrected, already closed');
   else parts.push(data.note ? `${short(data.note, TASK_LIMIT)}, closed` : 'closed');
   if (data.sent && data.target)

@@ -35,7 +35,16 @@ export function runStepData(step: RunStep): RunStepData {
     current: step.current,
     ...(step.transition ? { transition: step.transition } : {}),
     ...(step.taken ? { taken: step.taken } : {}),
-    ...(step.loop ? { loop: step.loop } : {}),
+    ...(step.loop
+      ? {
+          loop: {
+            back: step.loop.back,
+            rounds: step.loop.rounds,
+            used: step.loop.used,
+            ...(step.loop.exhausted ? { exhausted: step.loop.exhausted } : {}),
+          },
+        }
+      : {}),
     ...(step.backTo ? { backTo: step.backTo.name } : {}),
   };
 }

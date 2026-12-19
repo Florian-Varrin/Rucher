@@ -131,6 +131,13 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
           `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
         );
       }
+      const exhausted = step.loop.exhausted;
+      if (exhausted && kindThen && !kindThen.includes(exhausted)) {
+        problems.push(`${label}: loop exhausted ${exhausted} is not in ${step.kind}'s then`);
+      }
+      if (exhausted && parseThen(exhausted)?.primitive === 'resume source') {
+        problems.push(`${label}: loop exhausted resume source would send back past the rounds`);
+      }
     }
   });
   return problems;

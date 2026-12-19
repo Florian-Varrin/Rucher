@@ -1,4 +1,4 @@
-import { loadKinds, loadWorkflows } from '@rucher/config';
+import { globalConfigPath, loadKinds, loadWorkflows } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -99,6 +99,14 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   bad('research', '  - kind: research');
   bad('first', '  - kind: research\n    via: spawn');
   bad('forked', '  - kind: research\n  - kind: plan\n    via: promote\n    mode: fork');
+  bad(
+    'spent',
+    '  - kind: implement\n  - kind: review\n    via: spawn\n    loop: { back: resume source, exhausted: promote plan }',
+  );
+  bad(
+    'again',
+    '  - kind: implement\n  - kind: review\n    via: spawn\n    loop: { back: resume source, exhausted: resume source }',
+  );
   userWorkflow(env, 'a.md', '---\nname: a\nextends: b\n---\n');
   userWorkflow(env, 'b.md', '---\nname: b\nextends: a\n---\n');
   const workflows = loadWorkflows(
@@ -119,6 +127,8 @@ test('workflow checks refuse what a run could not follow, and extends finds cycl
   expect(problem('research')).toContain('a kind is named research too');
   expect(problem('first')).toContain('the first step starts the run');
   expect(problem('forked')).toContain('mode fork needs via spawn');
+  expect(problem('spent')).toContain("loop exhausted promote plan is not in review's then");
+  expect(problem('again')).toContain('would send back past the rounds');
   expect(problem('a')).toContain('extends cycle');
   expect(workflows.resolved.has('a')).toBe(false);
 });
@@ -174,7 +184,7 @@ test('extends merges steps by index, a step beyond the inherited list added at t
     {
       kind: 'review',
       via: 'spawn',
-      loop: { back: 'resume source' },
+      loop: { back: 'resume source', rounds: 3, exhausted: 'promote implement' },
       then: 'inject',
       run: { harness: 'claude-code', model: 'opus' },
     },
@@ -378,6 +388,142 @@ test('a loop sends back at most its rounds, then the run goes on with the open f
   expect(carnet.brief(SESSION, 'ring-polish').parts.map((part) => part.title)).toContain(
     'Findings 2 of ring-check',
   );
+});
+
+async function loopOnce(name: string, loop: string): Promise<number> {
+  userWorkflow(
+    carnet.env,
+    `${name}.md`,
+    [
+      '---',
+      `name: ${name}`,
+      'steps:',
+      '  - kind: implement',
+      '  - kind: review',
+      '    via: spawn',
+      `    loop: ${loop}`,
+      '---',
+    ].join('\n'),
+  );
+  await call('agent_start', {
+    name: 'ring',
+    task: 't',
+    kind: name,
+    worktree: '/wt/ring',
+    base_commit: 'b1',
+  });
+  await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- x') });
+  await call('agent_start', { name: 'ring-check', task: 't', workflow_run: 1, mission: 'm' });
+  return carnet.agents.require(SESSION, 'ring-check').id;
+}
+
+async function sendBackRound(): Promise<string> {
+  await call('agent_done', {
+    name: 'ring-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'blocking', text: 'bug' }],
+  });
+  await call('review_decide', { name: 'ring-check', decisions: [{ n: 1, decision: 'fix' }] });
+  const sent = await call('review_decide', {
+    name: 'ring-check',
+    decisions: [{ n: 1, decision: 'sent' }],
+  });
+  await call('agent_step', { name: 'ring', step: 'answered', next: 'running' });
+  await call('agent_done', { name: 'ring', report_path: report('ring', '## Done\n\n- y') });
+  await call('agent_step', { name: 'ring-check', step: 'answered', next: 'running' });
+  return sent.text;
+}
+
+test('a loop without rounds takes the budget default, its own rounds otherwise', async () => {
+  mkdirSync(rucherPaths(carnet.env).config, { recursive: true });
+  writeFileSync(
+    globalConfigPath(rucherPaths(carnet.env).config),
+    JSON.stringify({ autonomy: { budget: { reviewRounds: 1 } } }),
+  );
+  await loopOnce('budget', '{ back: resume source }');
+  expect(await sendBackRound()).toContain('round 1 of 1 sent back');
+  await call('agent_done', {
+    name: 'ring-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [{ severity: 'blocking', text: 'again' }],
+  });
+  expect((await call('review_findings', { name: 'ring-check' })).text).not.toContain('send back');
+});
+
+test('loop rounds spent with findings open: the reviewer keeps them and is promoted in the implementer worktree', async () => {
+  const reviewer = await loopOnce(
+    'once',
+    '{ back: resume source, rounds: 1, exhausted: promote implement }',
+  );
+  expect(await sendBackRound()).toContain('round 1 of 1 sent back');
+  await call('agent_done', {
+    name: 'ring-check',
+    report_path: report('check', '## Verdict\n\nNeeds rework'),
+    findings: [
+      { severity: 'blocking', text: 'still wrong', route: 'in main' },
+      { severity: 'suggestion', text: 'style' },
+    ],
+  });
+  const findings = (await call('review_findings', { name: 'ring-check' })).text;
+  expect(findings).toContain('route: promote implement');
+  expect(findings).not.toContain('send back');
+  await call('review_decide', {
+    name: 'ring-check',
+    decisions: [
+      { n: 1, decision: 'fix' },
+      { n: 2, decision: 'ignored', reason: 'taste' },
+    ],
+  });
+  const kept = await call('review_decide', {
+    name: 'ring-check',
+    decisions: [{ n: 1, decision: 'promoted' }],
+  });
+  expect(kept.text).toContain("ring-check: keeps 1 to fix itself, in ring's worktree, stays open");
+  expect(kept.text).toContain('`agent_promote` ring-check with `kind: implement`');
+  expect(kept.text).not.toContain('Workflow');
+  expect(carnet.agents.require(SESSION, 'ring-check').status).toBe('review');
+  expect((await call('agent_report', { name: 'ring-check' })).text).toContain(
+    'The triage kept findings for ring-check to fix itself',
+  );
+
+  const promoted = await call('agent_promote', { name: 'ring-check', kind: 'implement' });
+  expect(promoted.text).toContain('ring-check promoted to implement');
+  expect(promoted.text).toContain('workflow once (run 1) done');
+  expect(promoted.text).toContain('ring dropped: its worktree goes on here');
+  expect(carnet.agents.require(SESSION, 'ring-check')).toMatchObject({
+    kind: 'implement',
+    worktree: '/wt/ring',
+    baseCommit: 'b1',
+  });
+  expect(carnet.agents.get(SESSION, 'ring')?.status).toBe('closed');
+  expect(run(1).status).toBe('done');
+  expect(carnet.agents.require(SESSION, 'ring-check').attachments).toContainEqual({
+    type: 'findings',
+    review: reviewer,
+    n: [1],
+  });
+  expect(carnet.brief(SESSION, 'ring-check').parts.map((part) => part.title)).toContain(
+    'Findings 1 of ring-check',
+  );
+});
+
+test('a loop that ends clean never takes its exhausted step', async () => {
+  await loopOnce('clean', '{ back: resume source, rounds: 1, exhausted: promote implement }');
+  await call('agent_done', {
+    name: 'ring-check',
+    report_path: report('check', '## Verdict\n\nOK with remarks'),
+    findings: [{ severity: 'suggestion', text: 'tidy' }],
+  });
+  const findings = (await call('review_findings', { name: 'ring-check' })).text;
+  expect(findings).toContain('route: send back');
+  await call('review_decide', { name: 'ring-check', decisions: [{ n: 1, decision: 'fix' }] });
+  const closed = await call('review_decide', {
+    name: 'ring-check',
+    decisions: [{ n: 1, decision: 'fixed' }],
+  });
+  expect(closed.text).toContain('ring-check triaged');
+  expect(run(1).status).toBe('done');
+  expect(carnet.agents.require(SESSION, 'ring')).toMatchObject({ kind: 'implement' });
 });
 
 test('--from skips steps, a run step refuses the wrong kind, and an off-path promote leaves the run', async () => {

@@ -63,7 +63,7 @@ After the gesture comes one of the kind's **`then`** steps, alternatives in orde
 - `inject` feeds the deliverable to the main, as is or summarized. It never closes the agent: Close is its own step.
 - `promote <kind>` continues the same agent as another kind, and takes a target when that kind requires one, the same as a start, never the agent itself; a kind that takes none drops the previous target; `spawn <kind>` starts a new one on it (the target, when that kind needs one), and the spawning agent keeps waiting for its own gesture: an implement agent can be reviewed before it is applied.
 - `resume source` sends the work back to the agent this one works on.
-- A review's `then` steps are the routes of its findings: `resume source` is send back, `inject` is in main, `spawn <kind>` a new agent. Each finding gets the reviewer's route while it still applies, else the first that applies.
+- A review's `then` steps are the routes of its findings: `resume source` is send back, `inject` is in main, `spawn <kind>` a new agent, `promote <kind>` the reviewer itself, which keeps the finding and fixes it once promoted (a review promoted to implement works in the worktree of the agent it reviewed, which is dropped). Each finding gets the reviewer's route while it still applies, else the first that applies.
 
 Every agent also offers **Modify** (send it changes, as the question's free text), **Close** and **Later**; `none` shows as Close. A question holds four options: the recommended step, Close, Later, then **More options (e)** when others remain. Later also works per item: a finding deferred, or a question answered `later`, stays open for the next time.
 

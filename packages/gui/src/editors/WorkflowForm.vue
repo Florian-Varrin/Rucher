@@ -67,6 +67,7 @@ function resolvedText(step: WorkflowStep): string {
     step.mode,
     step.then && `then ${step.then}`,
     step.loop && `loop back ${step.loop.back}${step.loop.rounds ? ` ×${step.loop.rounds}` : ''}`,
+    step.loop?.exhausted && `then ${step.loop.exhausted}`,
   ]
     .filter(Boolean)
     .join(' · ');

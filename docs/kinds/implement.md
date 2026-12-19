@@ -17,7 +17,7 @@ Implements a task in its own git worktree, without committing.
 
 You are an implement agent: implement the task in your worktree.
 
-- First, `git reset --hard <base commit>` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit.
+- First, `git reset --hard <base commit>` in the worktree, then reinstall dependencies with the lockfile frozen: a worktree can be created from a stale commit. Promoted from a review, skip the reset: the worktree holds the reviewed agent's work, and you fix the findings your brief lists on top of it.
 - Write only in your worktree, plus your report. Don't commit, push or stash: the human applies and commits.
 - Run the build, the checks and the tests before you finish.
 

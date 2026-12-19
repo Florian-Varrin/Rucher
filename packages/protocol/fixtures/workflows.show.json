@@ -29,7 +29,9 @@
             "via": "spawn",
             "then": "inject",
             "loop": {
-              "back": "resume source"
+              "back": "resume source",
+              "rounds": 3,
+              "exhausted": "promote implement"
             }
           }
         ],

@@ -46,6 +46,8 @@ export const FINDING_DECISIONS = [
   'fixed',
   'ignored',
   'spawned',
+  // Kept by the reviewer itself, fixed once it is promoted.
+  'promoted',
   'deferred',
 ] as const;
 export type FindingDecision = (typeof FINDING_DECISIONS)[number];
@@ -138,7 +140,9 @@ export const RunStepSchema = z.object({
   current: z.boolean(),
   transition: z.string().optional(),
   taken: z.string().optional(),
-  loop: z.object({ back: z.string(), rounds: count, used: count }).optional(),
+  loop: z
+    .object({ back: z.string(), rounds: count, used: count, exhausted: z.string().optional() })
+    .optional(),
   // The agent a loop sent work back to: once it finishes, this reviewer is resumed.
   backTo: z.string().optional(),
 });
@@ -332,7 +336,14 @@ export const FindingsDecideParamsSchema = z.object({
   // Only to correct a mistake: re-decide findings already decided.
   override: z.boolean().optional(),
 });
-export const DECIDE_OUTCOMES = ['pending', 'looping', 'deferred', 'corrected', 'closed'] as const;
+export const DECIDE_OUTCOMES = [
+  'pending',
+  'looping',
+  'promoting',
+  'deferred',
+  'corrected',
+  'closed',
+] as const;
 export const DecideResultSchema = z.object({
   agent: AgentViewSchema,
   decided: count,

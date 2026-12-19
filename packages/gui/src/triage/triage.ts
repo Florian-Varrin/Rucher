@@ -57,8 +57,13 @@ export function routeChoices(routes: readonly string[], recommended: string | un
   return [...(recommended ? [recommended] : []), ...rest].slice(0, ROUTE_CHOICES);
 }
 
+// The reviewer keeps the finding and fixes it once promoted.
+export function isPromoteRoute(route: string): boolean {
+  return route.startsWith('promote ');
+}
+
 export function isAgentRoute(route: string): boolean {
-  return route !== SEND_BACK && route !== IN_MAIN && route !== IGNORE;
+  return route !== SEND_BACK && route !== IN_MAIN && route !== IGNORE && !isPromoteRoute(route);
 }
 
 // A short agent name from the finding's location, without a kind word.
@@ -84,6 +89,7 @@ export function routeDecision(n: number, choice: RouteChoice): Decision {
   if (choice.route === IGNORE) return { n, decision: 'ignored', reason: choice.reason?.trim() };
   if (choice.route === SEND_BACK) return { n, decision: 'sent' };
   if (choice.route === IN_MAIN) return { n, decision: 'fixed' };
+  if (isPromoteRoute(choice.route)) return { n, decision: 'promoted' };
   return { n, decision: 'spawned', agent: choice.name?.trim(), kind: choice.route };
 }
 
