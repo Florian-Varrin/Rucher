@@ -18,11 +18,7 @@
         "layer": "built-in",
         "steps": [
           {
-            "kind": "research"
-          },
-          {
-            "kind": "plan",
-            "via": "promote"
+            "kind": "plan"
           },
           {
             "kind": "implement",

@@ -152,7 +152,6 @@ test('a workflow copied under another name is every step set, in the layer chose
   expect(state.selected).toBe('my-feature');
   expect(state.draft).toMatchObject({ layer: 'user', extends: '' });
   expect(state.draft!.workflow.steps?.map((step) => step.kind)).toEqual([
-    'research',
     'plan',
     'implement',
     'review',

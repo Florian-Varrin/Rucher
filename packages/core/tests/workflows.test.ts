@@ -61,7 +61,6 @@ test('the built-in workflows load and hold', () => {
   expect(workflows.problems).toEqual([]);
   expect([...workflows.resolved.keys()].sort()).toEqual(['bugfix', 'feature', 'plan-implement']);
   expect(workflows.resolved.get('feature')?.value.steps?.map((step) => step.kind)).toEqual([
-    'research',
     'plan',
     'implement',
     'review',
@@ -135,7 +134,6 @@ test('extends merges steps by index, a step beyond the inherited list added at t
       'extends: feature',
       'steps:',
       '  - run: grok-build/grok-4.7',
-      '  - {}',
       '  - kind: implement',
       '  - run: claude-code/opus',
       '---',
@@ -150,7 +148,7 @@ test('extends merges steps by index, a step beyond the inherited list added at t
   userWorkflow(
     env,
     'swap.md',
-    '---\nname: swap\nextends: feature\nsteps:\n  - {}\n  - kind: implement\n---\n',
+    '---\nname: swap\nextends: feature\nsteps:\n  - {}\n  - kind: review\n---\n',
   );
   userWorkflow(env, 'bare.md', '---\nname: bare\nsteps:\n  - run: claude-code\n---\n');
   userWorkflow(
@@ -171,8 +169,7 @@ test('extends merges steps by index, a step beyond the inherited list added at t
   expect(problem('feature')).toBe('');
   expect(workflows.resolved.get('feature')?.layer).toBe('user');
   expect(workflows.resolved.get('feature')?.value.steps).toEqual([
-    { kind: 'research', run: { harness: 'grok-build', model: 'grok-4.7' } },
-    { kind: 'plan', via: 'promote' },
+    { kind: 'plan', run: { harness: 'grok-build', model: 'grok-4.7' } },
     { kind: 'implement', via: 'promote' },
     {
       kind: 'review',
@@ -188,12 +185,12 @@ test('extends merges steps by index, a step beyond the inherited list added at t
     'implement',
     'review',
   ]);
-  expect(problem('swap')).toContain('step 2 (implement): via promote or via spawn');
+  expect(problem('swap')).toContain('step 2 (review): via promote or via spawn');
   expect(problem('bare')).toContain('step 1: kind is required');
   expect(problem('rerun')).toContain("via promote keeps the agent's harness and model");
 });
 
-test('feature runs from research to review, a human gesture between each step', async () => {
+test('feature runs from plan to review, a human gesture between each step', async () => {
   const started = await call('agent_start', {
     name: 'cart',
     task: 'Add a cart',
@@ -201,26 +198,11 @@ test('feature runs from research to review, a human gesture between each step', 
     base_commit: 'abc',
   });
   expect(started.text).toContain(
-    'Workflow feature (run 1): step 1/4 research, next plan (promote)',
+    'Workflow feature (run 1): step 1/3 plan, next implement (promote)',
   );
   const cart = () => carnet.agents.require(SESSION, 'cart');
-  expect(cart()).toMatchObject({ kind: 'research', workflowRun: 1, stepIndex: 0 });
+  expect(cart()).toMatchObject({ kind: 'plan', workflowRun: 1, stepIndex: 0 });
 
-  await call('agent_done', { name: 'cart', report_path: report('cart', '## For the main\n\nok') });
-  const research = (await call('agent_report', { name: 'cart' })).text;
-  expect(research).toContain('Workflow feature (run 1): step 1/4 research, next plan (promote)');
-  expect(research).toContain(
-    "**Plan next (Recommended):** the workflow's next step: `agent_promote` with `kind: plan`",
-  );
-  const alternatives = research.indexOf('Alternatives, off the workflow');
-  expect(alternatives).toBeGreaterThan(research.indexOf('**More options (e):**'));
-  expect(research.indexOf('**Later:**')).toBeLessThan(alternatives);
-  expect(research.slice(alternatives)).toContain('**Inject:**');
-
-  expect((await call('agent_promote', { name: 'cart', kind: 'plan' })).text).toContain(
-    'workflow feature (run 1): step 2/4 plan',
-  );
-  expect(run(1)).toMatchObject({ stepIndex: 1, status: 'running' });
   await call('agent_done', {
     name: 'cart',
     report_path: report('cart', '## Plan\n\n1. Add the table\n2. Add the route'),
@@ -229,17 +211,25 @@ test('feature runs from research to review, a human gesture between each step', 
   expect(cart().status).toBe('answer');
   await call('agent_answer', { name: 'cart', answers: [{ n: 1, answer: 'user' }] });
   const plan = (await call('agent_report', { name: 'cart' })).text;
-  expect(plan).toContain('**Implement next (Recommended):**');
+  expect(plan).toContain('Workflow feature (run 1): step 1/3 plan, next implement (promote)');
+  expect(plan).toContain(
+    "**Implement next (Recommended):** the workflow's next step: `agent_promote` with `kind: implement`",
+  );
   expect(plan).toContain('`WORKTREE_REQUIRED` gives the `git worktree add` command');
 
-  await call('agent_promote', { name: 'cart', kind: 'implement', worktree: '/wt/cart' });
-  expect(run(1)).toMatchObject({ stepIndex: 2 });
+  expect(
+    (await call('agent_promote', { name: 'cart', kind: 'implement', worktree: '/wt/cart' })).text,
+  ).toContain('workflow feature (run 1): step 2/3 implement');
+  expect(run(1)).toMatchObject({ stepIndex: 1 });
   await call('agent_done', { name: 'cart', report_path: report('cart', '## Done\n\n- cart') });
   expect(cart().status).toBe('apply');
   const implement = (await call('agent_report', { name: 'cart' })).text;
   expect(implement).toContain('**Spawn review (Recommended):**');
   expect(implement).toContain('`workflow_run: 1`');
-  expect(implement.slice(implement.indexOf('Alternatives'))).toContain('**Apply:**');
+  const alternatives = implement.indexOf('Alternatives, off the workflow');
+  expect(alternatives).toBeGreaterThan(implement.indexOf('**More options (e):**'));
+  expect(implement.indexOf('**Later:**')).toBeLessThan(alternatives);
+  expect(implement.slice(alternatives)).toContain('**Apply:**');
 
   expect(
     (await call('agent_start', { name: 'cart-check', task: 'Review', workflow_run: 1 })).text,
@@ -250,15 +240,15 @@ test('feature runs from research to review, a human gesture between each step', 
     workflow_run: 1,
     mission: 'Check the cart against its plan',
   });
-  expect(review.text).toContain('step 4/4 review');
+  expect(review.text).toContain('step 3/3 review');
   expect(review.text).toContain('subagent_type rucher:review');
   expect(carnet.agents.require(SESSION, 'cart-check')).toMatchObject({
     kind: 'review',
     target: 'cart',
-    stepIndex: 3,
+    stepIndex: 2,
   });
   expect(run(1)).toMatchObject({
-    stepIndex: 3,
+    stepIndex: 2,
     agentId: carnet.agents.require(SESSION, 'cart-check').id,
   });
   const afterSpawn = (await call('agent_report', { name: 'cart' })).text;
@@ -401,17 +391,32 @@ test('--from skips steps, a run step refuses the wrong kind, and an off-path pro
     from: 'implement',
   });
   expect(started.text).toContain('WORKTREE_REQUIRED');
-  await call('agent_start', { name: 'sso', task: 't', kind: 'feature', from: 'plan' });
-  expect(carnet.agents.require(SESSION, 'sso')).toMatchObject({ kind: 'plan', stepIndex: 1 });
-  expect((await call('agent_start', { name: 'x', task: 't', workflow_run: 1 })).text).toContain(
+  await call('agent_start', {
+    name: 'sso',
+    task: 't',
+    kind: 'feature',
+    from: 'implement',
+    worktree: '/wt/sso',
+  });
+  expect(carnet.agents.require(SESSION, 'sso')).toMatchObject({ kind: 'implement', stepIndex: 1 });
+  expect(
+    (await call('agent_start', { name: 'x', task: 't', kind: 'implement', workflow_run: 1 })).text,
+  ).toContain('starts review next, not implement');
+  await call('agent_start', { name: 'cart', task: 't', kind: 'feature' });
+  expect((await call('agent_start', { name: 'x', task: 't', workflow_run: 2 })).text).toContain(
     'goes on by promote implement',
   );
-  await call('agent_start', { name: 'look', task: 't', kind: 'feature' });
+  userWorkflow(
+    carnet.env,
+    'probe.md',
+    '---\nname: probe\nsteps:\n  - kind: research\n  - kind: plan\n    via: promote\n---\n',
+  );
+  await call('agent_start', { name: 'look', task: 't', kind: 'probe' });
   await call('agent_done', { name: 'look', report_path: report('look', '## For the main\n\nok') });
   expect(
     (await call('agent_promote', { name: 'look', kind: 'implement', worktree: '/wt/l' })).text,
-  ).toContain('workflow feature (run 2) left: implement is off its path');
-  expect(run(2).status).toBe('left');
+  ).toContain('workflow probe (run 3) left: implement is off its path');
+  expect(run(3).status).toBe('left');
   expect(carnet.agents.require(SESSION, 'look').workflowRun).toBeNull();
 });
 

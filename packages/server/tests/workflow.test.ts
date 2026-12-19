@@ -113,7 +113,7 @@ none
 Expire carts
 `;
 
-test('the feature workflow runs from research to review through the protocol alone', async () => {
+test('the feature workflow runs from plan to review through the protocol alone', async () => {
   const { root, harness, client, session } = await boot();
   const runnerOf = (agent: number): FakeRunner =>
     harness.runners.findLast((runner) => runner.opts.agent?.id === agent)!;
@@ -140,7 +140,7 @@ test('the feature workflow runs from research to review through the protocol alo
     mode: 'cold',
     task: 'Expire carts after a day',
   });
-  expect(card).toMatchObject({ kind: 'research', workflow: 'feature', stepIndex: 0 });
+  expect(card).toMatchObject({ kind: 'plan', workflow: 'feature', stepIndex: 0 });
   expect(card.mission).toContain('step 1 of the feature workflow');
   expect(card.askMain).toContain('Expire carts after a day');
 
@@ -155,11 +155,7 @@ test('the feature workflow runs from research to review through the protocol alo
   const ttl = created.agent.id;
   const run = created.step!.run.id;
   expect(created.step).toMatchObject({ index: 0, current: true });
-  await until(() => runnerOf(ttl)?.sent.length === 1, 'the research brief');
-
-  expect((await finish('ttl', '## For the main\n\n- carts live in Redis\n')).status).toBe('review');
-  await client.request('agent.promote', { session: session.id, agent: 'ttl', kind: 'plan' });
-  await until(() => runnerOf(ttl).sent.length >= 1 && !runnerOf(ttl).closed, 'the promotion');
+  await until(() => runnerOf(ttl)?.sent.length === 1, 'the plan brief');
 
   expect(
     (
@@ -191,7 +187,7 @@ test('the feature workflow runs from research to review through the protocol alo
     task: 'Review the cart expiry',
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
-  expect(reviewCard).toMatchObject({ kind: 'review', stepIndex: 3, problems: [] });
+  expect(reviewCard).toMatchObject({ kind: 'review', stepIndex: 2, problems: [] });
   expect(reviewCard.mission).toContain('the plan of ttl');
   const review = await client.request('agent.create', {
     session: session.id,
@@ -203,7 +199,7 @@ test('the feature workflow runs from research to review through the protocol alo
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
   expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl' });
-  expect(review.step).toMatchObject({ index: 3, current: true });
+  expect(review.step).toMatchObject({ index: 2, current: true });
   const reviewer = review.agent.id;
   await until(() => runnerOf(reviewer)?.sent.length === 1, 'the review brief');
   expect(runnerOf(reviewer).sent[0]?.text).toContain('1. Add an expiry to carts.');

@@ -2,11 +2,13 @@
 
 A workflow chains agent kinds and says what happens between two steps: it narrows each kind's `then` list to the one transition it chose, so the next step needs no question. An agent launched outside a workflow keeps its whole list. The built-in workflows are in [workflows/](workflows/); kinds are in [agents](agents.md).
 
-| Workflow         | Steps                                |
-| ---------------- | ------------------------------------ |
-| `feature`        | research → plan → implement → review |
-| `bugfix`         | plan → implement → review            |
-| `plan-implement` | plan → implement                     |
+| Workflow         | Steps                     |
+| ---------------- | ------------------------- |
+| `feature`        | plan → implement → review |
+| `bugfix`         | plan → implement → review |
+| `plan-implement` | plan → implement          |
+
+`feature` has no research step: the plan does its own research, and a separate step would have it done twice. Launch a research on its own when it brings something; its inject brings the report into the main, and a plan forked from the main gets it with the discussion.
 
 ## Starting one
 
@@ -14,7 +16,7 @@ A workflow chains agent kinds and says what happens between two steps: it narrow
 /rucher:start <workflow> <task> [--from <kind>] [--fork|--cold] …
 ```
 
-`agent_start` takes a workflow name where it takes a kind (a workflow never shares a kind's name) and starts the first step, or the step `from` names: `--from plan` skips research. The result names the run and its step: `Workflow feature (run 3): step 1/4 research, next plan (promote)`.
+`agent_start` takes a workflow name where it takes a kind (a workflow never shares a kind's name) and starts the first step, or the step `from` names: `--from implement` skips the plan. The result names the run and its step: `Workflow feature (run 3): step 1/3 plan, next implement (promote)`.
 
 ## Format
 
@@ -25,12 +27,11 @@ A markdown file whose YAML frontmatter holds the steps, and whose body is free n
 name: feature-mix
 extends: feature # optional: steps merge by index with its own, see below
 steps:
-  - kind: research
-    run: claude-code/opus
   - kind: plan
-    via: promote # the same agent goes on: it keeps its context, harness and model
+    run: claude-code/opus
   - kind: implement
     via: spawn # a new agent, briefed with the deliverable before it
+    run: claude-code/sonnet
   - kind: review
     via: spawn
     loop: { back: resume source, rounds: 3 }

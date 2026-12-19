@@ -119,7 +119,7 @@ test('choices agent.create would refuse come back as problems', () => {
 test('a workflow suggests its first step; a run its next spawn with what the step before hands on', () => {
   const { carnet, root } = withSession();
   expect(suggest(carnet, { kind: 'feature' })).toMatchObject({
-    kind: 'research',
+    kind: 'plan',
     workflow: 'feature',
     stepIndex: 0,
   });
@@ -129,19 +129,17 @@ test('a workflow suggests its first step; a run its next spawn with what the ste
     carnet.agents.finishWith(SESSION, 'cart', { reportPath: path });
   };
   carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
-  finish('## For the main\n\nok\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan' });
   finish('## Plan\n\n1. Add the table\n');
   carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
   finish('## Done\n\n- cart\n');
   const result = suggest(carnet, { workflowRun: 1, mode: 'cold', task: 'Review the cart' });
-  expect(result).toMatchObject({ kind: 'review', workflow: 'feature', stepIndex: 3 });
+  expect(result).toMatchObject({ kind: 'review', workflow: 'feature', stepIndex: 2 });
   expect(result.mission).toMatch(
-    /^Review the cart\.\n\nYou are a review agent, step 4 of the feature workflow\./,
+    /^Review the cart\.\n\nYou are a review agent, step 3 of the feature workflow\./,
   );
   // The main is not told what Carnet attaches from the step before.
   expect(result.askMain).toBe(
-    'Launch a cold review agent as step 4 of the feature workflow for this task: Review the cart. Write its mission, then launch it: `agent_create` with `workflow_run: 1` and `cold: true`.',
+    'Launch a cold review agent as step 3 of the feature workflow for this task: Review the cart. Write its mission, then launch it: `agent_create` with `workflow_run: 1` and `cold: true`.',
   );
 });
 
@@ -183,13 +181,12 @@ test('the kinds and workflows reads match the protocol', () => {
   const workflows = workflowsListData(carnet.workflows());
   parses(WorkflowsListResultSchema, workflows);
   expect(workflows.workflows.find((workflow) => workflow.name === 'feature')?.steps).toEqual([
-    'research',
     'plan',
     'implement',
     'review',
   ]);
   const feature = workflowsShowData(carnet.workflows(), 'feature');
   parses(WorkflowsShowResultSchema, feature);
-  expect(feature.workflow.steps[3]).toMatchObject({ kind: 'review', via: 'spawn' });
+  expect(feature.workflow.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
   expect(() => workflowsShowData(carnet.workflows(), 'nope')).toThrow(/No workflow named nope/);
 });

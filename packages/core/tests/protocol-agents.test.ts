@@ -57,8 +57,6 @@ test("the agent, questions and findings results match the protocol's schemas", (
   });
 
   carnet.agents.create(SESSION, { name: 'cart', task: 't', kind: 'feature', baseCommit: 'abc' });
-  finish(carnet, root, 'cart', '## For the main\n\nok\n');
-  carnet.agents.promoteWith(SESSION, 'cart', { kind: 'plan' });
   finish(carnet, root, 'cart', '## Plan\n\n1. Add the table\n');
   carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
   finish(carnet, root, 'cart', '## Done\n\n- cart\n');
@@ -72,7 +70,7 @@ test("the agent, questions and findings results match the protocol's schemas", (
 
   const report = agentReportData(carnet, SESSION, 'cart-check');
   parses(AgentReportResultSchema, { summary: report });
-  expect(report?.step).toMatchObject({ run: { id: 1, name: 'feature' }, index: 3, current: true });
+  expect(report?.step).toMatchObject({ run: { id: 1, name: 'feature' }, index: 2, current: true });
   const findings = findingsData(carnet, SESSION, 'cart-check');
   parses(FindingsListResultSchema, findings);
   expect(findings).toMatchObject({ inRun: true, routes: expect.arrayContaining(['send back']) });

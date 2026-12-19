@@ -27,7 +27,7 @@
           "extends": null,
           "path": null,
           "valid": true,
-          "steps": ["research", "plan", "implement", "review"]
+          "steps": ["plan", "implement", "review"]
         },
         {
           "name": "plan-implement",
