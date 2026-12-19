@@ -203,7 +203,9 @@ function key(event: KeyboardEvent): void {
         .then((edited) => {
           if (edited !== null) draft.value = edited;
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          editorNotice.value = String((error as Error)?.message ?? error);
+        });
     }
   } else {
     editorChord = false;

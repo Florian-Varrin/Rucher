@@ -22,7 +22,22 @@ State follows Carnet through the changes feed: each `changes` batch refetches `s
 
 ## Platforms
 
-Everything the host provides goes through `Platform` (`src/platform/platform.ts`): the connection to the server, starting it, notifications, opening a file in the editor, file dialogs. Only `web` exists: it connects over the dev WebSocket, or to the protocol mock with `?mock`. Notifications ask the browser when an item enters Waiting on you. The `tauri` implementation comes with the desktop shell.
+Everything the host provides goes through `Platform` (`src/platform/platform.ts`): the connection to the server, starting it, notifications, the external editor, file dialogs. Two implementations:
+
+- `web` (`web.ts`): connects over the dev WebSocket, or to the protocol mock with `?mock`. Notifications ask the browser when an item enters Waiting on you. There is no external editor: Ctrl+X Ctrl+E says it opens in the desktop app.
+- `tauri` (`tauri.ts`), picked when the app runs inside the desktop shell: connects through the Rust relay over the server's Unix socket, starts the server through the `rucher` CLI, raises native notifications, and edits the draft in an external editor. `pickFile` returns nothing for now.
+
+## Desktop shell
+
+```bash
+pnpm --filter @rucher/gui desktop
+```
+
+It runs the Tauri shell in dev against the server that `rucher server start` gives. Needs Rust and the WebKitGTK system libraries.
+
+- `RUCHER_CLI` sets the CLI to run (an executable and its arguments, default `rucher` from `PATH`). Point it at the repo's built CLI with an absolute path (`node <repo>/packages/cli/dist/cli.mjs`), and set `RUCHER_HOME` to work on a temporary home.
+- `desktop:build` builds a local binary without an installer; `desktop:test` runs the Rust tests.
+- Ctrl+X Ctrl+E: `RUCHER_EDITOR` runs a graphical editor directly (`code --wait`); otherwise `$VISUAL` or `$EDITOR` runs in a terminal (`$TERMINAL`, or the first one found).
 
 ## Dev loop
 

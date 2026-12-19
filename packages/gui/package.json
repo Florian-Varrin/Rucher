@@ -13,10 +13,15 @@
     "dev:server": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/server.ts",
     "dev:agent": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/agent.ts",
     "dev:real": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/real.ts",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build --no-bundle",
+    "desktop:test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "browser:install": "playwright-mcp install-browser chromium"
   },
   "dependencies": {
     "@rucher/protocol": "workspace:*",
+    "@tauri-apps/api": "catalog:",
+    "@tauri-apps/plugin-notification": "catalog:",
     "vue": "catalog:"
   },
   "devDependencies": {
@@ -24,6 +29,7 @@
     "@rucher/core": "workspace:*",
     "@rucher/harness-claude-code": "workspace:*",
     "@rucher/server": "workspace:*",
+    "@tauri-apps/cli": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "@vitejs/plugin-vue": "catalog:",

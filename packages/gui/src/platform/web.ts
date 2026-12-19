@@ -30,7 +30,6 @@ export function webPlatform(options: WebOptions): Platform {
         });
       }
     },
-    openInEditor: () => Promise.resolve(),
     editText: () => Promise.resolve(null),
     pickFile: () => Promise.resolve(null),
   };

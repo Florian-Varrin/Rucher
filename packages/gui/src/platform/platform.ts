@@ -7,7 +7,6 @@ export interface Platform {
   connect(): Promise<Transport>;
   startServer(): Promise<void>;
   notify(title: string, body: string): void;
-  openInEditor(path: string): Promise<void>;
   editText(text: string): Promise<string | null>;
   pickFile(): Promise<string | null>;
 }

@@ -10,6 +10,9 @@ catalog:
   '@modelcontextprotocol/client': ^2.4.0
   '@modelcontextprotocol/server': ^2.4.0
   '@playwright/mcp': 0.0.87
+  '@tauri-apps/api': ^2.13.0
+  '@tauri-apps/cli': ^2.13.1
+  '@tauri-apps/plugin-notification': ^2.8.1
   '@types/node': ^24
   '@types/ws': ^8.18.1
   '@vitejs/plugin-vue': ^6.1.1
