@@ -1,0 +1,110 @@
+<script setup lang="ts">
+import type { PendingPermission } from '@rucher/protocol';
+import PermissionCard from './PermissionCard.vue';
+import { agentAction, type AgentView, gesturesOf, statusEmoji } from './status.ts';
+import type { Pupitre } from './store.ts';
+
+defineProps<{
+  pupitre: Pupitre;
+  agent: AgentView;
+  permissions: readonly PendingPermission[];
+  // The session runs in the server, so its gestures go through it.
+  served: boolean;
+}>();
+const emit = defineEmits<{ open: []; answer: []; triage: [] }>();
+</script>
+
+<template>
+  <li :data-testid="`agent-${agent.name}`" :data-status="agent.status">
+    <button type="button" class="agent" :aria-label="`Open ${agent.name}`" @click="emit('open')">
+      <span v-if="agent.pinned" aria-label="pinned">📌</span>
+      <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
+      <span class="kind">[{{ agent.abbr }}]</span>
+      <strong>{{ agent.name }}</strong>
+      <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
+    </button>
+    <p v-if="agent.note" class="note">{{ agent.note }}</p>
+    <div v-if="served && !agent.blocked" class="gestures">
+      <button
+        v-if="gesturesOf(agent).answer"
+        type="button"
+        :data-testid="`answer-${agent.name}`"
+        :aria-label="`Answer ${agent.name}'s questions`"
+        @click="emit('answer')"
+      >
+        Answer
+      </button>
+      <button
+        v-if="gesturesOf(agent).triage"
+        type="button"
+        :data-testid="`triage-${agent.name}`"
+        :aria-label="`Triage ${agent.name}'s findings`"
+        @click="emit('triage')"
+      >
+        Triage
+      </button>
+    </div>
+    <PermissionCard
+      v-for="permission in permissions"
+      :key="permission.id"
+      :pupitre="pupitre"
+      :permission="permission"
+      :who="agent.name"
+    />
+  </li>
+</template>
+
+<style scoped>
+li {
+  padding: 0.15rem 0;
+}
+.agent {
+  all: unset;
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  width: 100%;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.agent:hover {
+  background: var(--hover);
+}
+.agent:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.kind {
+  font-family: var(--mono);
+  font-size: 0.8em;
+  color: var(--muted);
+}
+.action {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+.note {
+  margin: 0 0 0 1.6rem;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--muted);
+}
+.gestures {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0.2rem 0 0 1.6rem;
+}
+.gestures button {
+  font: inherit;
+  border: 1px solid var(--accent);
+  background: var(--field);
+  color: inherit;
+  border-radius: 4px;
+  padding: 0.05rem 0.6rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.gestures button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+</style>

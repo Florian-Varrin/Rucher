@@ -1,0 +1,220 @@
+import { expect, test } from 'vite-plus/test';
+import { type FindingData, memoryTransportPair, type QuestionData } from '@rucher/protocol';
+import { serveMock } from '../src/mock/server.ts';
+import type { Platform } from '../src/platform/index.ts';
+import { gesturesOf } from '../src/pupitre/status.ts';
+import { createPupitre } from '../src/pupitre/store.ts';
+import {
+  askAnswers,
+  askedQuestions,
+  nextQuestion,
+  questionHeader,
+  questionOptions,
+} from '../src/questions/questions.ts';
+import {
+  inMainMessage,
+  plannedAgents,
+  recommendedRoute,
+  routeChoices,
+  routeDecision,
+  spawnName,
+  toDecide,
+} from '../src/triage/triage.ts';
+
+function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
+  return {
+    n,
+    total: 3,
+    text: `Question ${n}`,
+    context: null,
+    recommendation: 'yes',
+    alternatives: ['no'],
+    answer: null,
+    answeredAt: null,
+    ...patch,
+  };
+}
+
+function finding(n: number, patch: Partial<FindingData> = {}): FindingData {
+  return {
+    n,
+    total: 4,
+    severity: 'to_fix',
+    location: null,
+    text: `Finding ${n}`,
+    fix: null,
+    decision: null,
+    reason: null,
+    route: null,
+    spawnName: null,
+    spawnKind: null,
+    spawnedAgent: null,
+    deliveredAt: null,
+    deferredThisRound: false,
+    ...patch,
+  };
+}
+
+test('a question offers its recommendation, its alternatives, then Later', () => {
+  expect(questionOptions(question(1))).toEqual([
+    { label: 'yes (Recommended)', answer: 'yes', recommended: true },
+    { label: 'no', answer: 'no', recommended: false },
+    { label: 'Later', answer: 'later', recommended: false },
+  ]);
+  expect(questionOptions(question(1, { alternatives: [] }))[1]).toEqual({
+    label: "I'll answer freely",
+    answer: null,
+    recommended: false,
+  });
+  expect(questionHeader(question(2))).toBe('Q 2/3');
+});
+
+test('the next question skips the answered and those put off, a discussed one first', () => {
+  const questions = [question(1, { answer: 'yes' }), question(2), question(3)];
+  expect(nextQuestion(questions, [], new Set())?.n).toBe(2);
+  expect(nextQuestion(questions, [3], new Set())?.n).toBe(3);
+  expect(nextQuestion(questions, [], new Set([2]))?.n).toBe(3);
+  expect(nextQuestion(questions, [], new Set([2, 3]))).toBeUndefined();
+});
+
+test("AskUserQuestion's answers go by question text, multi-select joined, free text first", () => {
+  const input = {
+    questions: [
+      { question: 'Store?', header: 'Store', options: [{ label: 'Redis' }], multiSelect: false },
+      {
+        question: 'Which caches?',
+        header: 'Caches',
+        options: [{ label: 'A' }, { label: 'B' }],
+        multiSelect: true,
+      },
+    ],
+  };
+  const questions = askedQuestions(input)!;
+  expect(questions[0]!.options).toEqual([{ label: 'Redis', description: '' }]);
+  expect(askAnswers(questions, { 'Store?': ['Redis'] }, {})).toBeNull();
+  expect(askAnswers(questions, { 'Store?': ['Redis'], 'Which caches?': ['A', 'B'] }, {})).toEqual({
+    'Store?': 'Redis',
+    'Which caches?': 'A, B',
+  });
+  expect(
+    askAnswers(questions, { 'Store?': ['Redis'] }, { 'Which caches?': ' only sessions ' }),
+  ).toEqual({ 'Store?': 'Redis', 'Which caches?': 'only sessions' });
+  expect(askedQuestions({ command: 'ls' })).toBeNull();
+});
+
+test('pass 1 takes blocking first, deferred earlier last, and leaves this round deferred', () => {
+  const findings = [
+    finding(1, { severity: 'suggestion' }),
+    finding(2, { decision: 'deferred', severity: 'blocking' }),
+    finding(3, { severity: 'blocking' }),
+    finding(4, { decision: 'deferred', deferredThisRound: true }),
+    finding(5, { decision: 'fix' }),
+    finding(6, { decision: 'ignored' }),
+  ];
+  expect(toDecide(findings, []).map((item) => item.n)).toEqual([3, 1, 2]);
+  expect(toDecide(findings, [4]).map((item) => item.n)).toEqual([3, 1, 2, 4]);
+});
+
+test('pass 2 routes: the recommended one, decisions and the planned agents', () => {
+  const routes = ['send back', 'in main', 'implement', 'plan', 'research'];
+  expect(recommendedRoute(routes, finding(1, { route: 'plan' }), false)).toBe('plan');
+  expect(recommendedRoute(routes, finding(1, { route: 'plan' }), true)).toBe('send back');
+  expect(recommendedRoute(routes, finding(1, { route: 'gone' }), false)).toBe('send back');
+  expect(routeChoices(routes, 'plan')).toEqual(['plan', 'send back', 'in main', 'implement']);
+  expect(routeDecision(1, { route: 'send back' })).toEqual({ n: 1, decision: 'sent' });
+  expect(routeDecision(1, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
+  expect(routeDecision(1, { route: 'ignore', reason: ' noise ' })).toEqual({
+    n: 1,
+    decision: 'ignored',
+    reason: 'noise',
+  });
+  expect(routeDecision(1, { route: 'plan', name: 'guard' })).toEqual({
+    n: 1,
+    decision: 'spawned',
+    agent: 'guard',
+    kind: 'plan',
+  });
+  expect(spawnName(finding(1, { location: 'src/Session Store.ts:40' }))).toBe('fix-session-store');
+  expect(spawnName(finding(7))).toBe('fix-7');
+  const spawned = { decision: 'spawned' as const, spawnName: 'guard', spawnKind: 'plan' };
+  expect(
+    plannedAgents([
+      finding(1, spawned),
+      finding(2, spawned),
+      finding(3, { ...spawned, spawnedAgent: 9 }),
+    ]),
+  ).toEqual([{ name: 'guard', kind: 'plan', n: [1, 2] }]);
+  expect(inMainMessage('check', [finding(2, { location: 'a.ts:1', fix: 'do it' })])).toBe(
+    'Fix in main, one at a time, these findings of check:\n2. [to_fix] a.ts:1: Finding 2 (fix: do it)',
+  );
+});
+
+function mockPlatform(): Platform {
+  return {
+    id: 'web',
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server, undefined, 1);
+      return Promise.resolve(client);
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+    openInEditor: () => Promise.resolve(),
+    pickFile: () => Promise.resolve(null),
+  };
+}
+
+test('the mock plays the cards: questions answered, findings triaged, a permission per agent', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const view = () => pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = (name: string) => view().agents.find((item) => item.name === name)!;
+  expect(gesturesOf(agent('redis-plan'))).toEqual({ answer: true, triage: false });
+  expect(gesturesOf(agent('redis-review'))).toEqual({ answer: false, triage: true });
+  expect(
+    pupitre.state.snapshot!.runners.map((runner) => [
+      runner.agent,
+      runner.permissions.map((item) => item.id),
+    ]),
+  ).toEqual([
+    [null, ['perm-3', 'perm-ask']],
+    ['redis-client', []],
+    ['redis-impl', ['perm-impl']],
+  ]);
+
+  const session = view().id;
+  const target = { session, agent: 'redis-plan' };
+  const answered = await pupitre.request('questions.answer', {
+    ...target,
+    answers: [
+      { n: 1, answer: 'ioredis' },
+      { n: 2, answer: '300 seconds' },
+    ],
+  });
+  expect(answered.status).toBe('review');
+
+  const review = { session, agent: 'redis-review' };
+  await pupitre.request('findings.decide', {
+    ...review,
+    decisions: [
+      { n: 1, decision: 'fix' },
+      { n: 2, decision: 'fix' },
+    ],
+  });
+  const closed = await pupitre.request('findings.decide', {
+    ...review,
+    decisions: [
+      { n: 1, decision: 'sent' },
+      { n: 2, decision: 'fixed' },
+    ],
+  });
+  expect([closed.outcome, closed.sent]).toEqual(['closed', [1]]);
+  for (
+    let attempt = 0;
+    attempt < 100 && view().agents.some((a) => a.name === 'redis-review');
+    attempt++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(view().agents.map((item) => item.name)).not.toContain('redis-review');
+});

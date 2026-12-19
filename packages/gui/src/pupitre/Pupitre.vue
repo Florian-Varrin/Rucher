@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { toolTarget } from '../chat/tools.ts';
+import { computed, nextTick, ref } from 'vue';
+import type { Chat } from '../chat/store.ts';
+import QuestionsCard from '../questions/QuestionsCard.vue';
 import { treeOf } from '../tree/tree.ts';
-import { agentAction, type AgentView, LEGEND, mainLine, statusEmoji } from './status.ts';
+import TriageCard from '../triage/TriageCard.vue';
+import AgentRow from './AgentRow.vue';
+import PermissionCard from './PermissionCard.vue';
+import { type AgentView, LEGEND, mainLine } from './status.ts';
 import type { Pupitre } from './store.ts';
 
-const props = defineProps<{ pupitre: Pupitre }>();
+const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
 const state = props.pupitre.state;
 
 const sessions = computed(() => treeOf(state).flatMap((workspace) => workspace.sessions));
@@ -17,23 +21,63 @@ const current = computed(() =>
 );
 const view = computed(() => current.value?.view ?? null);
 const main = computed(() => mainLine(view.value ?? { main: null, turn: null }));
+const runners = computed(() => state.snapshot?.runners ?? []);
 
-// Every session's: a pending permission holds its main whichever session is on screen.
-const permissions = computed(() =>
-  (state.snapshot?.runners ?? []).flatMap((runner) =>
-    runner.permissions.map((permission) => ({
-      ...permission,
-      session: titles.value.get(runner.session) ?? runner.session,
-    })),
-  ),
+// The selected session's are resolved in place, on its main or agent; the other sessions' wait
+// here, since a pending permission holds its runner whichever session is on screen.
+const elsewhere = computed(() =>
+  runners.value
+    .filter((runner) => runner.session !== current.value?.id)
+    .flatMap((runner) =>
+      runner.permissions.map((permission) => ({
+        permission,
+        who: [titles.value.get(runner.session) ?? runner.session, runner.agent ?? 'main'].join(
+          ' › ',
+        ),
+      })),
+    ),
 );
 
-function summary(input: unknown): string {
-  return toolTarget(input) ?? JSON.stringify(input);
+function permissionsOf(agent: string | null) {
+  return runners.value
+    .filter((runner) => runner.session === current.value?.id && runner.agent === agent)
+    .flatMap((runner) => runner.permissions);
 }
 
-function select(agent: AgentView): void {
+// A permission of an agent the status view does not list (closed, or not in Carnet yet).
+const strays = computed(() => {
+  const listed = new Set((view.value?.agents ?? []).map((agent) => agent.name));
+  return runners.value
+    .filter(
+      (runner) =>
+        runner.session === current.value?.id && runner.agent !== null && !listed.has(runner.agent),
+    )
+    .flatMap((runner) =>
+      runner.permissions.map((permission) => ({ permission, who: runner.agent! })),
+    );
+});
+
+const card = ref<{ type: 'questions' | 'triage'; session: string; agent: string } | null>(null);
+
+function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
+}
+
+function openCard(type: 'questions' | 'triage', agent: AgentView): void {
+  if (current.value) card.value = { type, session: current.value.id, agent: agent.name };
+}
+
+// A discussion goes on in the main's chat: the server tells the main which item is open.
+async function toMain(session: string): Promise<void> {
+  card.value = null;
+  props.pupitre.select({ session, agent: null });
+  await nextTick();
+  document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+}
+
+async function askMain(session: string, text: string): Promise<void> {
+  await props.chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
+  await toMain(session);
 }
 </script>
 
@@ -44,38 +88,15 @@ function select(agent: AgentView): void {
       <span class="session" data-testid="pupitre-session">{{ current?.title ?? '' }}</span>
     </header>
 
-    <section v-if="permissions.length > 0" aria-labelledby="permissions-title" class="permissions">
-      <h3 id="permissions-title">Permission questions</h3>
-      <ul>
-        <li
-          v-for="permission in permissions"
-          :key="permission.id"
-          :data-testid="`permission-${permission.id}`"
-        >
-          <div class="line">
-            <span class="muted">{{ permission.session }}</span>
-            <code>{{ permission.tool }}: {{ summary(permission.input) }}</code>
-          </div>
-          <div class="buttons">
-            <button
-              type="button"
-              data-testid="permission-allow"
-              :aria-label="`Allow ${permission.session} ${permission.tool}: ${summary(permission.input)}`"
-              @click="pupitre.resolvePermission(permission.id, 'allow')"
-            >
-              Allow
-            </button>
-            <button
-              type="button"
-              data-testid="permission-deny"
-              :aria-label="`Deny ${permission.session} ${permission.tool}: ${summary(permission.input)}`"
-              @click="pupitre.resolvePermission(permission.id, 'deny')"
-            >
-              Deny
-            </button>
-          </div>
-        </li>
-      </ul>
+    <section v-if="elsewhere.length > 0" aria-labelledby="permissions-title" class="permissions">
+      <h3 id="permissions-title">Other sessions' permissions</h3>
+      <PermissionCard
+        v-for="item in elsewhere"
+        :key="item.permission.id"
+        :pupitre="pupitre"
+        :permission="item.permission"
+        :who="item.who"
+      />
     </section>
 
     <template v-if="current">
@@ -84,57 +105,52 @@ function select(agent: AgentView): void {
         <p class="main" data-testid="main-line">
           <span aria-hidden="true">{{ main.emoji }}</span> {{ main.text }}
         </p>
+        <PermissionCard
+          v-for="permission in permissionsOf(null)"
+          :key="permission.id"
+          :pupitre="pupitre"
+          :permission="permission"
+          who="main"
+        />
+        <PermissionCard
+          v-for="item in strays"
+          :key="item.permission.id"
+          :pupitre="pupitre"
+          :permission="item.permission"
+          :who="item.who"
+        />
       </section>
 
       <section aria-labelledby="waiting-title">
         <h3 id="waiting-title">Waiting on you</h3>
         <p v-if="!view?.waiting.length" class="muted">nothing</p>
         <ol v-else data-testid="waiting">
-          <li
+          <AgentRow
             v-for="agent in view.waiting"
             :key="agent.id"
-            :data-testid="`agent-${agent.name}`"
-            :data-status="agent.status"
-          >
-            <button
-              type="button"
-              class="agent"
-              :aria-label="`Open ${agent.name}`"
-              @click="select(agent)"
-            >
-              <span v-if="agent.pinned" aria-label="pinned">📌</span>
-              <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-              <span class="kind">[{{ agent.abbr }}]</span>
-              <strong>{{ agent.name }}</strong>
-              <span class="action">{{ agentAction(agent) }}</span>
-            </button>
-            <p v-if="agent.note" class="note">{{ agent.note }}</p>
-          </li>
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :served="current.served"
+            @open="open(agent)"
+            @answer="openCard('questions', agent)"
+            @triage="openCard('triage', agent)"
+          />
         </ol>
       </section>
 
       <section v-if="view?.blocked.length" aria-labelledby="blocked-title">
         <h3 id="blocked-title">Waiting on agents</h3>
         <ul data-testid="blocked">
-          <li
+          <AgentRow
             v-for="agent in view.blocked"
             :key="agent.id"
-            :data-testid="`agent-${agent.name}`"
-            :data-status="agent.status"
-          >
-            <button
-              type="button"
-              class="agent"
-              :aria-label="`Open ${agent.name}`"
-              @click="select(agent)"
-            >
-              <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-              <span class="kind">[{{ agent.abbr }}]</span>
-              <strong>{{ agent.name }}</strong>
-              <span class="action">{{ agentAction(agent) }}</span>
-            </button>
-            <p v-if="agent.note" class="note">{{ agent.note }}</p>
-          </li>
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :served="current.served"
+            @open="open(agent)"
+          />
         </ul>
       </section>
 
@@ -142,30 +158,40 @@ function select(agent: AgentView): void {
         <h3 id="running-title">Running</h3>
         <p v-if="!view?.running.length" class="muted">nothing</p>
         <ul v-else data-testid="running">
-          <li
+          <AgentRow
             v-for="agent in view.running"
             :key="agent.id"
-            :data-testid="`agent-${agent.name}`"
-            :data-status="agent.status"
-          >
-            <button
-              type="button"
-              class="agent"
-              :aria-label="`Open ${agent.name}`"
-              @click="select(agent)"
-            >
-              <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-              <span class="kind">[{{ agent.abbr }}]</span>
-              <strong>{{ agent.name }}</strong>
-              <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
-            </button>
-            <p v-if="agent.note" class="note">{{ agent.note }}</p>
-          </li>
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :served="current.served"
+            @open="open(agent)"
+          />
         </ul>
       </section>
     </template>
 
     <footer class="legend" data-testid="legend">{{ LEGEND }}</footer>
+
+    <QuestionsCard
+      v-if="card?.type === 'questions'"
+      :key="`questions-${card.agent}`"
+      :pupitre="pupitre"
+      :session="card.session"
+      :agent="card.agent"
+      @close="card = null"
+      @discuss="toMain(card.session)"
+    />
+    <TriageCard
+      v-if="card?.type === 'triage'"
+      :key="`triage-${card.agent}`"
+      :pupitre="pupitre"
+      :session="card.session"
+      :agent="card.agent"
+      @close="card = null"
+      @discuss="toMain(card.session)"
+      @in-main="(text) => card && askMain(card.session, text)"
+    />
   </aside>
 </template>
 
@@ -202,80 +228,12 @@ ol {
   margin: 0;
   padding: 0;
 }
-li {
-  padding: 0.15rem 0;
-}
 .muted,
 .session {
   color: var(--muted);
 }
 .main {
   margin: 0;
-}
-.agent {
-  all: unset;
-  display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
-  width: 100%;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.agent:hover {
-  background: var(--hover);
-}
-.agent:focus-visible {
-  outline: 2px solid var(--accent);
-}
-.kind {
-  font-family: var(--mono);
-  font-size: 0.8em;
-  color: var(--muted);
-}
-.action {
-  color: var(--muted);
-  margin-left: auto;
-  font-size: 0.85rem;
-}
-.note {
-  margin: 0 0 0 1.6rem;
-  font-size: 0.8rem;
-  font-style: italic;
-  color: var(--muted);
-}
-.permissions li {
-  border: 1px solid var(--warning);
-  border-radius: 6px;
-  padding: 0.4rem 0.6rem;
-  margin-bottom: 0.4rem;
-}
-.permissions .line {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-.permissions code {
-  font-family: var(--mono);
-  overflow-wrap: anywhere;
-}
-.buttons {
-  display: flex;
-  gap: 0.4rem;
-  margin-top: 0.4rem;
-}
-.buttons button {
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 4px;
-  padding: 0.15rem 0.7rem;
-  cursor: pointer;
-}
-.buttons button[data-testid='permission-allow'] {
-  border-color: var(--accent);
-}
-button:focus-visible {
-  outline: 2px solid var(--accent);
 }
 .legend {
   margin-top: auto;

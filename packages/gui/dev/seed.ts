@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createWorkspace, openCarnetStore } from '@rucher/core';
+import { type Carnet, createWorkspace, openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
 
 export const WORKSPACE = 'shop';
@@ -13,10 +13,22 @@ function gitRepo(path: string): void {
   mkdirSync(path, { recursive: true });
   writeFileSync(join(path, 'README.md'), `# ${path}\n`);
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=seed', '-c', 'user.email=seed@rucher', ...args], {
-      cwd: path,
-      stdio: 'ignore',
-    });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=seed',
+        '-c',
+        'user.email=seed@rucher',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      {
+        cwd: path,
+        stdio: 'ignore',
+      },
+    );
   git('init', '-q', '-b', 'main');
   git('add', '.');
   git('commit', '-q', '-m', 'seed');
@@ -74,6 +86,8 @@ export function seed(env: NodeJS.ProcessEnv, root: string): void {
 
 // A server session with a reference document and an agent launched from a client, whose main
 // waits on a permission: the launch reaches the main with that message, as a line of its context.
+// Its agents wait on each card: questions, findings, and a running one on a permission. A second
+// server session's main asks with AskUserQuestion.
 export async function seedServerSession(
   env: NodeJS.ProcessEnv,
   socketPath: string,
@@ -102,14 +116,78 @@ export async function seedServerSession(
     });
     const store = openCarnetStore({ env });
     try {
-      store.workspace(WORKSPACE).table.set(session.id, { text: 'deps: add the cache client' });
+      const carnet = store.workspace(WORKSPACE);
+      carnet.table.set(session.id, { text: 'deps: add the cache client' });
+      seedCards(carnet, session.id);
     } finally {
       store.close();
     }
+    await client.request('agent.create', {
+      session: session.id,
+      name: 'audit',
+      kind: 'research',
+      task: 'Audit the new dependencies',
+      mission: 'List the advisories of the cache client and its dependencies:\nask pnpm audit',
+    });
+    const { session: other } = await client.request('session.create', {
+      workspace: WORKSPACE,
+      name: 'store',
+      kind: 'active',
+    });
+    await client.request('chat.send', {
+      session: other.id,
+      target: { to: 'main' },
+      text: 'question Which cache store for the sessions?',
+    });
   } finally {
     await new Promise<void>((resolve) => {
       client.onClose(() => resolve());
       client.close();
     });
   }
+}
+
+function seedCards(carnet: Carnet, session: string): void {
+  carnet.agents.start(session, { name: 'cache-keys', task: 'Plan the cache', kind: 'plan' });
+  carnet.questions.add(session, 'cache-keys', [
+    {
+      text: 'Which Redis client?',
+      context: 'ioredis is already in the lockfile of another service',
+      recommendation: 'ioredis',
+      alternatives: ['node-redis'],
+    },
+    { text: 'What should the cache key hold?', recommendation: 'The route and its query' },
+  ]);
+  carnet.agents.update(session, 'cache-keys', { status: 'answer' });
+  carnet.agents.start(session, { name: 'redis-client', task: 'Add the cache', kind: 'implement' });
+  carnet.agents.update(session, 'redis-client', { status: 'apply' });
+  carnet.agents.start(session, {
+    name: 'cache-check',
+    task: 'Review the cache',
+    kind: 'review',
+    target: 'redis-client',
+  });
+  carnet.findings.replace(session, 'cache-check', [
+    {
+      severity: 'blocking',
+      location: 'src/cache.ts:12',
+      text: 'The client never closes on shutdown',
+      fix: 'Quit the client in the shutdown hook',
+      route: 'send back',
+    },
+    {
+      severity: 'to_fix',
+      location: 'src/session-store.ts:40',
+      text: 'Sessions are cached without a TTL',
+      fix: 'Expire them with the session cookie',
+      route: 'implement',
+    },
+    {
+      severity: 'suggestion',
+      location: 'src/cache.ts:30',
+      text: 'The TTL is a magic number',
+      route: 'in main',
+    },
+  ]);
+  carnet.agents.update(session, 'cache-check', { status: 'review' });
 }

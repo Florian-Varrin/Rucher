@@ -25,9 +25,10 @@ test('the pupitre loads the fixtures state and answers a permission', async () =
   expect(pupitre.state.connection).toBe('open');
   expect(pupitre.state.error).toBeNull();
   const runner = pupitre.state.snapshot!.runners[0]!;
-  expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3']);
+  expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
   await pupitre.resolvePermission('perm-3', 'allow');
+  await pupitre.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
   expect(pupitre.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 

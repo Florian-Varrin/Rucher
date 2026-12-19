@@ -34,13 +34,17 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 
 // A scripted main or agent, so the dev server needs no model. Each turn streams: reasoning, then the
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
-// first, one of them failing; one that starts with "ask " asks a permission for that command. The
-// server's `<rucher-context>` lines are information: never echoed.
+// first, one of them failing; one that starts with "ask " asks a permission for that command, as
+// does a brief with an "ask <command>" line; one that starts with "question " asks it with
+// AskUserQuestion. The server's `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
   private readonly output = new AsyncQueue<RunnerEvent>();
-  private readonly pending = new Map<string, (allow: boolean) => void>();
+  private readonly pending = new Map<
+    string,
+    (allow: boolean, answers?: Record<string, string>) => void
+  >();
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly transcript: TranscriptEntry[];
 
@@ -62,7 +66,10 @@ class ScriptedRunner implements Runner {
     this.output.push({ type: 'activity', activity: 'working' });
     const messageId = randomUUID();
     const said = input.text.replace(/^<rucher-context>\n[\s\S]*?\n<\/rucher-context>\n\n/, '');
-    const command = /^ask (.+)$/s.exec(said)?.[1];
+    const question = /^question (.+)$/s.exec(said)?.[1];
+    if (question) return this.ask(messageId, question);
+    const command = this.briefed ? /^ask (.+)$/s.exec(said)?.[1] : /^ask (.+)$/m.exec(said)?.[1];
+    if (command) this.briefed = true;
     if (command) {
       const id = randomUUID();
       const tool = { id: `tool-${id}`, name: 'Bash', input: { command } };
@@ -123,6 +130,39 @@ class ScriptedRunner implements Runner {
     return Promise.resolve();
   }
 
+  private ask(messageId: string, question: string): Promise<void> {
+    const id = randomUUID();
+    const input = {
+      questions: [
+        {
+          question,
+          header: 'Choice',
+          options: [
+            { label: 'Redis', description: 'already deployed' },
+            { label: 'Memory', description: 'lost on restart' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    };
+    const tool = { id: `tool-${id}`, name: 'AskUserQuestion', input };
+    this.output.push({ type: 'tool', ...tool, status: 'started' });
+    this.pending.set(id, (allow, answers) => {
+      const answer = answers?.[question];
+      this.output.push({
+        type: 'tool',
+        ...tool,
+        input: null,
+        status: allow ? 'done' : 'failed',
+        output: answer ?? 'no answer',
+      });
+      this.play(this.reply(messageId, answer ? `You chose ${answer}.` : 'No answer: I hold off.'));
+    });
+    this.output.push({ type: 'activity', activity: 'waiting' });
+    this.output.push({ type: 'permission', id, tool: tool.name, input });
+    return Promise.resolve();
+  }
+
   private reply(messageId: string, text: string): Step[] {
     const words = text.split(/(?<= )/);
     return [
@@ -152,12 +192,17 @@ class ScriptedRunner implements Runner {
     this.timers.add(timer);
   }
 
-  resolvePermission(id: string, allow: boolean): boolean {
+  resolvePermission(
+    id: string,
+    allow: boolean,
+    _reason?: string,
+    answers?: Record<string, string>,
+  ): boolean {
     const resolve = this.pending.get(id);
     if (!resolve) return false;
     this.pending.delete(id);
     this.output.push({ type: 'activity', activity: 'working' });
-    resolve(allow);
+    resolve(allow, answers);
     return true;
   }
 

@@ -23,6 +23,7 @@ import sessionList from '@rucher/protocol/fixtures/session.list.json' with { typ
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
+import { mockGestures, NOT_HANDLED } from './gestures.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
@@ -112,7 +113,8 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 }
 
 // A server answering from the protocol's fixtures, in the page: states without a real server.
-// It plays resolving a permission, a scripted turn of the main, a launch and the references.
+// It plays resolving a permission, a scripted turn of the main, a launch, the references and
+// the gestures of `gestures.ts`.
 export function serveMock(
   transport: Transport,
   state: Snapshot = withAgent(structuredClone(snapshot.response.result) as Snapshot),
@@ -141,6 +143,8 @@ export function serveMock(
     };
     emit('changes', { changes: [change] });
   }
+
+  const gestures = mockGestures(state, changed);
 
   function setTurn(session: string, turn: 'working' | null): void {
     const runner = state.runners.find((item) => item.session === session);
@@ -205,6 +209,7 @@ export function serveMock(
         queueMicrotask(() =>
           emit('permission.resolved', {
             session: runner.session,
+            ...(runner.agent ? { agent: runner.agent } : {}),
             id: params.id,
             decision: params.decision,
           }),
@@ -284,6 +289,8 @@ export function serveMock(
         return { interrupted: running };
       }
     }
+    const handled = gestures(method, params);
+    if (handled !== NOT_HANDLED) return handled;
     if (method in CANNED) return CANNED[method as MethodName];
     throw new Error(`${method} is not mocked`);
   }

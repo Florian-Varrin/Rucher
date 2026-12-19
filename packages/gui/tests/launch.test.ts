@@ -143,6 +143,9 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   const snapshot = await rpc.request('state.snapshot', {});
   expect(snapshot.workspaces[0]!.sessions[0]!.agents.map((agent) => agent.name)).toEqual([
     'redis-client',
+    'redis-plan',
+    'redis-review',
+    'redis-impl',
     'ttl-review',
   ]);
 });

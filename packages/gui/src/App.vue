@@ -62,7 +62,7 @@ onMounted(() => void pupitre.start());
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
-          <Pupitre :pupitre="pupitre" />
+          <Pupitre :pupitre="pupitre" :chat="chat" />
           <References :pupitre="pupitre" :references="references" />
         </div>
       </div>

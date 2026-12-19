@@ -3,6 +3,8 @@ import {
   type Client,
   createClient,
   handshake,
+  type MethodName,
+  type MethodParams,
   type MethodResult,
   type SessionSummary,
 } from '@rucher/protocol';
@@ -35,7 +37,14 @@ export interface Pupitre {
   readonly state: PupitreState;
   start(): Promise<void>;
   select(target: Target): void;
-  resolvePermission(id: string, decision: 'allow' | 'deny'): Promise<void>;
+  // answers: AskUserQuestion's, by question text.
+  resolvePermission(
+    id: string,
+    decision: 'allow' | 'deny',
+    answers?: Record<string, string>,
+  ): Promise<void>;
+  // A gesture's request; it throws, for the view that made it to show the error.
+  request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
 }
 
 export function activityKey(session: string, agent: string): string {
@@ -129,13 +138,21 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     select(target) {
       state.selected = target;
     },
-    async resolvePermission(id, decision) {
+    async resolvePermission(id, decision, answers) {
       try {
-        await client!.request('permission.resolve', { id, decision });
+        await client!.request('permission.resolve', {
+          id,
+          decision,
+          ...(answers ? { answers } : {}),
+        });
         await refresh();
       } catch (error) {
         fail(error);
       }
+    },
+    async request(method, params) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      return client.request(method, params);
     },
   };
 }

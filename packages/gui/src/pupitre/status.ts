@@ -78,3 +78,9 @@ export function mainLine(view: Pick<SessionView, 'main' | 'turn'>): {
   const mark = TURN_MARKS[turn];
   return { emoji: mark.emoji, text: main ? `${main.text} (${mark.label})` : mark.label };
 }
+
+// The cards an agent opens: its open questions come before any other gesture, as in interactive mode.
+export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean } {
+  const answer = (agent.detail.questions ?? 0) > 0;
+  return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
+}
