@@ -123,6 +123,16 @@ test('a rejected send closes the transport with an Error', async () => {
   expect(transport.send('b')).toBe(false);
 });
 
+test('close notifies listeners and stops sends', async () => {
+  const transport = await tauriPlatform().connect();
+  const closes: (Error | undefined)[] = [];
+  transport.onClose((error) => closes.push(error));
+  transport.close();
+  expect(invoke).toHaveBeenCalledWith('rucher_close', { id: 7 });
+  expect(closes).toEqual([undefined]);
+  expect(transport.send('x')).toBe(false);
+});
+
 test('a rejected rucher_connect rejects connect', async () => {
   invoke.mockRejectedValueOnce('no server');
   await expect(tauriPlatform().connect()).rejects.toThrow('no server');

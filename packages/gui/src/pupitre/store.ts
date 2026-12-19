@@ -32,6 +32,7 @@ export interface PupitreState {
   selected: Target | null;
   compact: boolean;
   harnesses: string[];
+  warning: string | null;
 }
 
 export interface PupitreOptions {
@@ -77,6 +78,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     selected: null,
     compact: false,
     harnesses: [],
+    warning: null,
   });
   let client: Client | undefined;
   let waitingSeen = new Set<string>();
@@ -161,9 +163,11 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
           const status = await client.request('server.status', {});
           state.compact = status.compact === true;
           state.harnesses = status.harnesses ?? [];
+          state.warning = status.harness?.warning ?? null;
         } catch {
           state.compact = false;
           state.harnesses = [];
+          state.warning = null;
         }
         client.on('changes', ({ changes }) => {
           void refresh().catch(fail);

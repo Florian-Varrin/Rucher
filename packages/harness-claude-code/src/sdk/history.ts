@@ -11,9 +11,12 @@ export interface HistoryMessage {
 export interface HistoryRecord {
   type: 'user' | 'assistant' | 'system';
   uuid: string;
+  parentUuid?: string | null;
   message?: unknown;
   is_meta?: boolean;
+  isMeta?: boolean;
   isCompactSummary?: boolean;
+  isSidechain?: boolean;
   origin?: { kind?: string; name?: string; from?: string } | null;
 }
 
@@ -67,7 +70,8 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
   const injected = origin !== undefined && origin !== 'human';
   const human = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
   if (!injected && INTERRUPTED.test(human)) return { text: 'Interrupted', kind: 'event' };
-  if (!injected && human !== '' && record.is_meta !== true) return { text: human };
+  if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true)
+    return { text: human };
   const label = eventLabel(text, record) ?? (injected ? `Message from ${origin}` : undefined);
   return label === undefined ? null : { text: label, kind: 'event' };
 }
@@ -80,4 +84,68 @@ export function historyEntry(record: HistoryRecord): HistoryMessage | null {
   }
   const text = textOf((record.message as { content?: unknown } | undefined)?.content);
   return text === '' ? null : { id: record.uuid, role: 'assistant', text };
+}
+
+// Rows other than user and assistant only carry the parent chain.
+export function transcriptRecord(value: unknown): HistoryRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.uuid !== 'string' || record.isSidechain === true) return null;
+  const parentUuid = typeof record.parentUuid === 'string' ? record.parentUuid : null;
+  if (record.type !== 'user' && record.type !== 'assistant') {
+    return { type: 'system', uuid: record.uuid, parentUuid };
+  }
+  const mapped: HistoryRecord = {
+    type: record.type,
+    uuid: record.uuid,
+    parentUuid,
+    message: record.message,
+    is_meta: record.isMeta === true || record.is_meta === true,
+    isCompactSummary: record.isCompactSummary === true,
+  };
+  if (record.origin && typeof record.origin === 'object') {
+    mapped.origin = record.origin as NonNullable<HistoryRecord['origin']>;
+  }
+  return mapped;
+}
+
+// The SDK drops some meta rows (peer hand-backs). Each goes back after the record its parent chain
+// reaches first; one reaching none (before a compaction, on another branch) stays out.
+export function withTranscriptEvents(
+  sdk: HistoryRecord[],
+  transcript: HistoryRecord[],
+): HistoryRecord[] {
+  const kept = new Set(sdk.map((record) => record.uuid));
+  const parents = new Map(transcript.map((record) => [record.uuid, record.parentUuid ?? null]));
+  const anchors = new Map<string, string | null>();
+  function anchorOf(uuid: string): string | null {
+    const path = new Set<string>();
+    let current = parents.get(uuid) ?? null;
+    let found: string | null = null;
+    while (current !== null) {
+      if (kept.has(current)) {
+        found = current;
+        break;
+      }
+      const known = anchors.get(current);
+      if (known !== undefined) {
+        found = known;
+        break;
+      }
+      if (path.has(current)) break;
+      path.add(current);
+      current = parents.get(current) ?? null;
+    }
+    for (const step of path) anchors.set(step, found);
+    return found;
+  }
+  const extras = new Map<string, HistoryRecord[]>();
+  for (const record of transcript) {
+    if (kept.has(record.uuid) || historyEntry(record)?.kind !== 'event') continue;
+    const anchor = anchorOf(record.uuid);
+    if (anchor === null) continue;
+    extras.set(anchor, [...(extras.get(anchor) ?? []), record]);
+  }
+  if (extras.size === 0) return sdk;
+  return sdk.flatMap((record) => [record, ...(extras.get(record.uuid) ?? [])]);
 }

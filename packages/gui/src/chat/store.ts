@@ -5,12 +5,13 @@ import {
   addContext,
   addNotice,
   addUserMessage,
+  appendHistoryEvents,
   applyEvent,
-  removeItem,
   type ChatEvent,
   endTurn,
   loadHistory,
   newThread,
+  removeItem,
   type StreamMode,
   type Thread,
 } from './thread.ts';
@@ -62,6 +63,21 @@ export function createChat(): Chat {
     addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
   }
 
+  async function pullEvents(target: Target): Promise<void> {
+    const current = thread(target);
+    if (!client || current.history !== 'loaded') return;
+    try {
+      const { messages } = await client.request('chat.history', {
+        session: target.session,
+        ...(target.agent === null ? {} : { agent: target.agent }),
+        limit: HISTORY_LIMIT,
+      });
+      appendHistoryEvents(current, messages);
+    } catch (error) {
+      failed(target, error);
+    }
+  }
+
   function reached(from: Target, target: ChatTarget, recipients: Recipients): Target[] {
     const main = { session: from.session, agent: null };
     switch (target.to) {
@@ -94,12 +110,18 @@ export function createChat(): Chat {
       );
       client.on('turn.changed', (event) => {
         if (event.turn !== 'working') {
-          endTurn(thread({ session: event.session, agent: event.agent ?? null }));
+          const target = { session: event.session, agent: event.agent ?? null };
+          endTurn(thread(target));
+          // An agent's end is pulled once, from agent.status.
+          if (!event.agent) void pullEvents(target);
         }
       });
       client.on('agent.status', (event) => {
         if (event.activity !== 'working' && event.activity !== 'waiting') {
-          endTurn(thread({ session: event.session, agent: event.agent }));
+          const target = { session: event.session, agent: event.agent };
+          endTurn(thread(target));
+          void pullEvents(target);
+          void pullEvents({ session: event.session, agent: null });
         }
       });
       client.on('main.context', (event) => {

@@ -233,6 +233,19 @@ export function loadHistory(
   thread.history = 'loaded';
 }
 
+// Events that land in the transcript after the first history load (agent finished, slash command).
+export function appendHistoryEvents(
+  thread: Thread,
+  messages: MethodResult<'chat.history'>['messages'],
+): void {
+  const seen = new Set(thread.items.map((item) => item.id));
+  for (const entry of messages) {
+    if (entry.kind !== 'event' || seen.has(entry.id)) continue;
+    thread.items.push({ kind: 'event', id: entry.id, text: entry.text });
+    seen.add(entry.id);
+  }
+}
+
 // What the messages view keeps: the text of each message.
 export function visibleItems(thread: Thread): ThreadItem[] {
   if (thread.mode === 'full') return thread.items;

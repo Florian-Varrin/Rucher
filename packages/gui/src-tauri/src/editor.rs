@@ -37,15 +37,11 @@ pub fn editor_command(
         .or_else(|| set("EDITOR"))
         .ok_or("Set EDITOR, or RUCHER_EDITOR for a graphical editor")?;
     let terminal: Vec<String> = match set("TERMINAL") {
-        Some(terminal) => vec![terminal, "-e".into()],
+        Some(terminal) => terminal_argv(&terminal),
         None => TERMINALS
             .iter()
             .find(|(name, _)| on_path(name))
-            .map(|(name, args)| {
-                std::iter::once(name.to_string())
-                    .chain(args.iter().map(|a| a.to_string()))
-                    .collect()
-            })
+            .map(|(name, _)| terminal_argv(name))
             .ok_or_else(|| {
                 format!(
                     "No terminal found to run {editor}; set TERMINAL, or RUCHER_EDITOR for a graphical editor"
@@ -58,10 +54,43 @@ pub fn editor_command(
         .collect())
 }
 
+fn terminal_argv(name: &str) -> Vec<String> {
+    let base = std::path::Path::new(name)
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or(name);
+    match TERMINALS.iter().find(|(known, _)| *known == base) {
+        Some((_, args)) => std::iter::once(name.to_string())
+            .chain(args.iter().map(|arg| arg.to_string()))
+            .collect(),
+        None => vec![name.to_string(), "-e".into()],
+    }
+}
+
 fn find_on_path(name: &str) -> bool {
     std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                let path = dir.join(name);
+                path.is_file() && is_executable(&path)
+            })
+        })
         .unwrap_or(false)
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 static EDIT_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -79,12 +108,13 @@ async fn create_temp_file(dir: &std::path::Path, text: &str) -> Result<std::path
     loop {
         let n = EDIT_SEQ.fetch_add(1, Ordering::Relaxed);
         let file = dir.join(format!("rucher-edit-{}-{n}.md", std::process::id()));
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file)
-            .await
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            options.mode(0o600);
+        }
+        match options.open(&file).await {
             Ok(mut handle) => {
                 let written = match handle.write_all(text.as_bytes()).await {
                     Ok(()) => handle.flush().await,
@@ -190,6 +220,29 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn terminal_variable_keeps_known_wait_flags() {
+        let argv = run(
+            &[("EDITOR", "nvim"), ("TERMINAL", "gnome-terminal")],
+            &["xterm"],
+        )
+        .unwrap();
+        assert_eq!(
+            argv,
+            [
+                "gnome-terminal",
+                "--wait",
+                "--",
+                "sh",
+                "-c",
+                "nvim \"$1\"",
+                "rucher-edit",
+                "/tmp/f.md"
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn gnome_terminal_waits() {
         let argv = run(&[("EDITOR", "nvim")], &["gnome-terminal", "xterm"]).unwrap();
         assert_eq!(
@@ -235,6 +288,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&squatted).unwrap(), "taken");
         assert_eq!(std::fs::read_to_string(&second).unwrap(), "b");
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "a");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&first).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn editor_asks_for_rucher_editor() {
+        let error = run(&[("EDITOR", "vim")], &[]).unwrap_err();
+        assert!(error.contains("RUCHER_EDITOR"));
     }
 }

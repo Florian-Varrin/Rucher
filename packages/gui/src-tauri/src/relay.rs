@@ -4,6 +4,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
+// The protocol caps a line at 16 Mi UTF-16 units; each takes at most 3 UTF-8 bytes.
+const MAX_LINE_LENGTH: usize = 3 * 16 * 1024 * 1024;
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RelayEvent {
@@ -53,7 +56,7 @@ impl Relay {
         generation: u64,
         sink: impl Fn(RelayEvent) -> bool + Send + 'static,
     ) -> std::io::Result<u32> {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::io::{AsyncWriteExt, BufReader};
 
         let stream = tokio::net::UnixStream::connect(path).await?;
         let (read_half, mut write_half) = stream.into_split();
@@ -81,9 +84,9 @@ impl Relay {
 
         let connections = Arc::clone(&self.connections);
         tokio::spawn(async move {
-            let mut lines = BufReader::new(read_half).lines();
+            let mut reader = BufReader::new(read_half);
             loop {
-                match lines.next_line().await {
+                match next_line(&mut reader).await {
                     Ok(Some(line)) => {
                         if !sink(RelayEvent::Line { line }) {
                             break;
@@ -105,6 +108,60 @@ impl Relay {
         });
         Ok(id)
     }
+}
+
+#[cfg(unix)]
+async fn next_line(
+    reader: &mut tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>,
+) -> std::io::Result<Option<String>> {
+    use tokio::io::AsyncBufReadExt;
+
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return if buf.is_empty() {
+                Ok(None)
+            } else {
+                line_from(buf)
+            };
+        }
+        if let Some(index) = available.iter().position(|&byte| byte == b'\n') {
+            if buf.len() + index > MAX_LINE_LENGTH {
+                return Err(too_long());
+            }
+            buf.extend_from_slice(&available[..index]);
+            reader.consume(index + 1);
+            return line_from(buf);
+        }
+        if buf.len() + available.len() > MAX_LINE_LENGTH {
+            return Err(too_long());
+        }
+        buf.extend_from_slice(available);
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
+
+#[cfg(unix)]
+fn line_from(mut buf: Vec<u8>) -> std::io::Result<Option<String>> {
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    if buf.len() > MAX_LINE_LENGTH {
+        return Err(too_long());
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+#[cfg(unix)]
+fn too_long() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("Line longer than {MAX_LINE_LENGTH} bytes"),
+    )
 }
 
 #[cfg(all(test, unix))]
@@ -261,6 +318,21 @@ mod tests {
         let (server, _) = listener.accept().await.unwrap();
         let mut lines = BufReader::new(server).lines();
         assert_eq!(lines.next_line().await.unwrap(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn a_line_over_the_cap_closes_the_connection() {
+        let (_relay, _id, mut server, mut rx, path) = setup().await;
+        let mut huge = vec![b'a'; MAX_LINE_LENGTH + 1];
+        huge.push(b'\n');
+        server.write_all(&huge).await.unwrap();
+        match rx.recv().await {
+            Some(RelayEvent::Close { error: Some(error) }) => {
+                assert!(error.contains("Line longer than"));
+            }
+            other => panic!("expected a close, got {other:?}"),
+        }
         let _ = std::fs::remove_file(path);
     }
 }

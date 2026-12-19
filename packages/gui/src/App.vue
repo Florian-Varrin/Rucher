@@ -95,6 +95,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       </p>
     </header>
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
+    <p v-if="state.warning" class="warning" role="status" data-testid="warning">
+      {{ state.warning }}
+    </p>
     <div class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
         <Tree :pupitre="pupitre" :chat="chat" />
@@ -203,6 +206,10 @@ body,
   margin: 0;
   padding: 0.3rem 1rem;
   color: var(--danger);
+}
+.warning {
+  margin: 0;
+  padding: 0.3rem 1rem;
 }
 .panels {
   flex: 1;

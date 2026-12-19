@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,7 +30,15 @@ import type {
   StartOpts,
 } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
-import { type HistoryMessage, type HistoryRecord, historyEntry, textOf } from './history.ts';
+import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
+import {
+  type HistoryMessage,
+  type HistoryRecord,
+  historyEntry,
+  textOf,
+  transcriptRecord,
+  withTranscriptEvents,
+} from './history.ts';
 
 export type { HistoryMessage };
 
@@ -562,14 +571,45 @@ export function claudeCodeHarness(options: ClaudeCodeHarnessOptions): Harness {
   };
 }
 
+function transcriptPath(session: string, cwd: string): string | undefined {
+  const named = join(claudeProjectFolder(cwd), `${session}.jsonl`);
+  if (existsSync(named)) return named;
+  const projects = projectsDirectory(process.env);
+  if (!existsSync(projects)) return undefined;
+  for (const project of readdirSync(projects)) {
+    const path = join(projects, project, `${session}.jsonl`);
+    if (existsSync(path)) return path;
+  }
+  return undefined;
+}
+
+const DROPPED_ROW = /"isMeta":\s*true|"kind":\s*"peer"/;
+
+// Undefined when no row is of a kind the SDK drops, so there is nothing to merge.
+async function readTranscript(path: string): Promise<HistoryRecord[] | undefined> {
+  const text = await readFile(path, 'utf8');
+  if (!DROPPED_ROW.test(text)) return undefined;
+  return text.split('\n').flatMap((line) => {
+    try {
+      return transcriptRecord(JSON.parse(line) as unknown) ?? [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export async function claudeHistory(
   session: string,
   cwd: string,
   limit: number,
 ): Promise<HistoryMessage[]> {
-  const messages = await getSessionMessages(session, { dir: cwd });
-  return messages
-    .filter((message) => message.parent_tool_use_id === null)
-    .flatMap((message) => historyEntry(message as HistoryRecord) ?? [])
-    .slice(-limit);
+  const messages = (await getSessionMessages(session, { dir: cwd })).filter(
+    (message) => message.parent_tool_use_id === null,
+  );
+  const path = transcriptPath(session, cwd);
+  const transcript = path ? await readTranscript(path) : undefined;
+  const records = transcript
+    ? withTranscriptEvents(messages as HistoryRecord[], transcript)
+    : (messages as HistoryRecord[]);
+  return records.flatMap((message) => historyEntry(message) ?? []).slice(-limit);
 }

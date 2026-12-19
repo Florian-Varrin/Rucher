@@ -70,9 +70,8 @@ async function connect(): Promise<Transport> {
       if (closeNotified) listener(closeError);
     },
     close() {
-      closed = true;
-      closeSettled = true;
       void invoke('rucher_close', { id });
+      notifyClose();
     },
   };
 }

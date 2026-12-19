@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { memoryTransportPair } from '@rucher/protocol';
+import { type Client, memoryTransportPair } from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
@@ -184,4 +184,37 @@ test('vim enters normal mode with Ctrl+[ and leaves Esc alone while inserting', 
     ),
   ).toBe(true);
   expect(state.insert).toBe(false);
+});
+
+test('a turn end reads history again and appends its new event lines', async () => {
+  const listeners = new Map<string, (payload: unknown) => void>();
+  const histories = [
+    [{ id: 'h1', role: 'user', text: 'go', at: null }],
+    [
+      { id: 'h1', role: 'user', text: 'go', at: null },
+      { id: 'h2', role: 'user', text: 'Agent cache-tests finished', at: null, kind: 'event' },
+    ],
+  ];
+  const requests: string[] = [];
+  const client = {
+    on(event: string, listener: (payload: unknown) => void) {
+      listeners.set(event, listener);
+      return () => {};
+    },
+    request(method: string) {
+      requests.push(method);
+      return Promise.resolve({ messages: histories.shift() ?? [] });
+    },
+  } as unknown as Client;
+  const chat = createChat();
+  chat.attach(client);
+  const main = { session: 's1', agent: null };
+  await chat.open(main);
+
+  listeners.get('turn.changed')!({ session: 's1', agent: 'cache-tests', turn: null });
+  expect(requests).toEqual(['chat.history']);
+  listeners.get('turn.changed')!({ session: 's1', turn: null });
+  await until(() => chat.thread(main).items.length === 2);
+  expect(chat.thread(main).items[1]).toMatchObject({ kind: 'event', id: 'h2' });
+  expect(requests).toEqual(['chat.history', 'chat.history']);
 });

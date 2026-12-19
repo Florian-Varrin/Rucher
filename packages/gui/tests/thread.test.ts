@@ -3,6 +3,7 @@ import { activityLine } from '../src/chat/activity.ts';
 import {
   addContext,
   addUserMessage,
+  appendHistoryEvents,
   applyEvent,
   endTurn,
   formatDuration,
@@ -117,6 +118,20 @@ test('history goes before the live items, without the messages they already hold
   ]);
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'sent-1']);
   expect(thread.history).toBe('loaded');
+});
+
+test('a later history load appends events the live stream never sent', () => {
+  const thread = newThread('full');
+  loadHistory(thread, [{ id: 'h1', role: 'user', text: 'hello', at: null }]);
+  appendHistoryEvents(thread, [
+    { id: 'h1', role: 'user', text: 'hello', at: null },
+    { id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' },
+  ]);
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2']);
+  appendHistoryEvents(thread, [
+    { id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' },
+  ]);
+  expect(thread.items).toHaveLength(2);
 });
 
 test('events from the history stay out of the messages view and out of the context split', () => {

@@ -57,3 +57,22 @@ test('a new session is created active in its workspace, listed and selected', as
   );
   expect(pupitre.state.selected).toEqual({ session: unnamed.id, agent: null });
 });
+
+test('the pupitre shows the harness warning from server.status', async () => {
+  const platform = mockPlatform();
+  const pupitre = createPupitre({
+    ...platform,
+    async connect() {
+      const transport = await platform.connect();
+      return {
+        ...transport,
+        onLine: (listener) =>
+          transport.onLine((line) =>
+            listener(line.replace('"warning":null', '"warning":"Claude Code is too old"')),
+          ),
+      };
+    },
+  });
+  await pupitre.start();
+  expect(pupitre.state.warning).toBe('Claude Code is too old');
+});

@@ -1,21 +1,54 @@
 use tokio::process::Command;
 
 pub fn parse_cli(value: Option<&str>) -> (String, Vec<String>) {
-    let mut parts = value.unwrap_or("").split_whitespace().map(str::to_string);
+    let mut parts = split_cli(value.unwrap_or("")).into_iter();
     match parts.next() {
         Some(program) => (program, parts.collect()),
         None => ("rucher".to_string(), Vec::new()),
     }
 }
 
-pub fn parse_start_output(stdout: &str) -> Result<String, String> {
-    let value: serde_json::Value = serde_json::from_str(stdout)
-        .map_err(|e| format!("Unreadable output of `server start --json`: {e}"))?;
+fn split_cli(input: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    for c in input.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => current.push(c),
+            (None, '"' | '\'') => quote = Some(c),
+            (None, c) if c.is_whitespace() => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            (None, c) => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+fn socket_path_of(stdout: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     value
         .get("socketPath")
         .and_then(|v| v.as_str())
         .map(str::to_string)
-        .ok_or_else(|| "`server start --json` gave no socketPath".to_string())
+}
+
+pub fn parse_start_output(stdout: &str) -> Result<String, String> {
+    if let Some(path) = socket_path_of(stdout.trim()) {
+        return Ok(path);
+    }
+    for line in stdout.lines().rev() {
+        if let Some(path) = socket_path_of(line.trim()) {
+            return Ok(path);
+        }
+    }
+    Err("`server start --json` gave no socketPath".to_string())
 }
 
 pub async fn start_server() -> Result<String, String> {
@@ -28,8 +61,8 @@ pub async fn start_server() -> Result<String, String> {
         .output()
         .await
         .map_err(|e| format!("Cannot run {program}: {e}. Set RUCHER_CLI or put rucher on PATH"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if !stderr.is_empty() {
             return Err(stderr);
         }
@@ -37,6 +70,9 @@ pub async fn start_server() -> Result<String, String> {
             Some(code) => format!("rucher exited with {code}"),
             None => "rucher was terminated by a signal".to_string(),
         });
+    }
+    if !stderr.is_empty() {
+        eprintln!("{stderr}");
     }
     parse_start_output(&String::from_utf8_lossy(&output.stdout))
 }
@@ -58,6 +94,12 @@ mod tests {
     }
 
     #[test]
+    fn reads_json_after_other_stdout_lines() {
+        let out = "note\n{\"running\":true,\"socketPath\":\"/tmp/r.sock\"}\n";
+        assert_eq!(parse_start_output(out).unwrap(), "/tmp/r.sock");
+    }
+
+    #[test]
     fn splits_rucher_cli() {
         assert_eq!(
             parse_cli(Some("node /x/cli.mjs")),
@@ -65,5 +107,12 @@ mod tests {
         );
         assert_eq!(parse_cli(None), ("rucher".to_string(), Vec::new()));
         assert_eq!(parse_cli(Some("  ")), ("rucher".to_string(), Vec::new()));
+        assert_eq!(
+            parse_cli(Some("node \"/home/me/My Projects/cli.mjs\"")),
+            (
+                "node".to_string(),
+                vec!["/home/me/My Projects/cli.mjs".to_string()]
+            )
+        );
     }
 }

@@ -85,7 +85,7 @@ _Carnet_ is French for notebook.
 5. **`rucher` skill + plugin** — the workflow packaged, installable in one command. _Done._
 6. **Core + TUI** — the engine, then the terminal interface launched by `rucher`, once the previous bricks have shown what is really missing. _Next._
 7. **Multiple harnesses** — when the need for other models is real. _Prepared: Claude Code is one harness behind the harness interface._
-8. **GUI** — a graphical client of the Rucher server, on the same Core. The desktop shell comes later.
+8. **GUI** — a graphical client of the Rucher server, on the same Core, with a desktop shell for local builds.
 
 Each step stops where it is useful. The next one starts only if the lack is felt.
 

@@ -1,5 +1,10 @@
 import { expect, test } from 'vite-plus/test';
-import { type HistoryRecord, historyEntry } from '../src/sdk/history.ts';
+import {
+  type HistoryRecord,
+  historyEntry,
+  transcriptRecord,
+  withTranscriptEvents,
+} from '../src/sdk/history.ts';
 
 function user(content: unknown, extra: Partial<HistoryRecord> = {}): HistoryRecord {
   return { type: 'user', uuid: 'u1', message: { content }, ...extra };
@@ -21,6 +26,7 @@ test('human text stays as written, with or without an origin', () => {
 test('system reminders, meta records and tool results are dropped', () => {
   expect(entry(user('<system-reminder>\nuse the tools\n</system-reminder>'))).toBeNull();
   expect(entry(user('anything', { is_meta: true }))).toBeNull();
+  expect(entry(user('anything', { isMeta: true }))).toBeNull();
   expect(entry(user('<local-command-stdout>Login successful</local-command-stdout>'))).toBeNull();
   expect(entry(user([{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }]))).toBeNull();
   expect(entry({ type: 'system', uuid: 's1' })).toBeNull();
@@ -116,4 +122,52 @@ test('an interruption marker is an event, but the phrase inside human text is no
     role: 'user',
     text: 'why "[Request interrupted by user]" shows up?',
   });
+});
+
+const peerText =
+  'Another Claude session sent a message:\n<agent-message from="a1">\nreport\n</agent-message>';
+
+function peerRow(uuid: string, parentUuid: string): HistoryRecord {
+  return transcriptRecord({
+    type: 'user',
+    uuid,
+    parentUuid,
+    isMeta: true,
+    origin: { kind: 'peer', name: 'plugins-panel' },
+    message: { content: peerText },
+  })!;
+}
+
+const sdk: HistoryRecord[] = [
+  { type: 'user', uuid: 'u1', message: { content: 'go' } },
+  { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'text', text: 'ok' }] } },
+];
+
+test('a peer hand-back the SDK dropped is put back after the record its chain reaches', () => {
+  const merged = withTranscriptEvents(sdk, [
+    peerRow('p0', 'gone'),
+    transcriptRecord({ type: 'user', uuid: 'u1', parentUuid: null, message: { content: 'go' } })!,
+    transcriptRecord({ type: 'attachment', uuid: 'x1', parentUuid: 'u1' })!,
+    peerRow('p1', 'x1'),
+    transcriptRecord({
+      type: 'assistant',
+      uuid: 'a1',
+      parentUuid: 'p1',
+      message: sdk[1]!.message,
+    })!,
+  ]);
+  expect(merged.map((record) => record.uuid)).toEqual(['u1', 'p1', 'a1']);
+  expect(historyEntry(merged[1]!)).toMatchObject({
+    text: 'plugins-panel reported back',
+    kind: 'event',
+  });
+});
+
+test('a dropped event whose chain reaches no kept record stays out', () => {
+  const merged = withTranscriptEvents(sdk, [
+    transcriptRecord({ type: 'system', uuid: 'c0', parentUuid: null })!,
+    peerRow('p0', 'c0'),
+    peerRow('p1', 'p0'),
+  ]);
+  expect(merged).toBe(sdk);
 });
