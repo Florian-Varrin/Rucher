@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type ContextGaugeView, RucherError } from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
@@ -8,11 +8,17 @@ import {
 } from '@rucher/carnet';
 import { kindDefOf } from '@rucher/protocol';
 import { SERVER_AGENT_RULES } from '@rucher/config';
-import { coldLaunchMessage, coldSystemAppend, forkLaunchMessage } from '@rucher/render';
+import {
+  coldLaunchMessage,
+  coldSystemAppend,
+  forkLaunchMessage,
+  resourcesText,
+} from '@rucher/render';
 import { reportPath } from '@rucher/system';
 import type { Carnet } from './carnet.ts';
 import { type Access, type CallContext, scratchRoots } from './guard.ts';
 import { renderBrief } from './mcp/brief.ts';
+import { agentResources } from './resources.ts';
 import { assemblePrompt, workspaceRules } from './prompt/prompt.ts';
 import type { Workspace } from './workspace/workspace.ts';
 import { withDomainRules } from './domains.ts';
@@ -38,6 +44,14 @@ export interface AgentRuntime {
   close(agent: number): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
+  // What its live runner used: undefined when nothing runs it.
+  resources?(agent: number): AgentLiveResources | undefined;
+}
+
+export interface AgentLiveResources {
+  // Input and output of the runner's turns.
+  tokens?: number | undefined;
+  context?: ContextGaugeView | undefined;
 }
 
 export async function applyEffects(
@@ -174,7 +188,10 @@ export function prepareAgentStart(
       }),
       firstMessage: coldLaunchMessage(
         launch,
-        renderBrief({ ...carnet.brief(agent.session, agent.name), contract: undefined }),
+        renderBrief(
+          { ...carnet.brief(agent.session, agent.name), contract: undefined },
+          resourcesText(agentResources(carnet, agent)),
+        ),
       ),
     };
   }

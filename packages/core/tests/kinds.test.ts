@@ -7,7 +7,7 @@ import { type Carnet, forkStartContext, reportDocument } from '../src/index.ts';
 import { createCarnetServer } from '../../mcp/src/index.ts';
 import { builtInKind } from '@rucher/config';
 import { NEXT_ACTIONS } from '@rucher/config';
-import { ENVIRONMENT_RULE, renderAgentLine } from '@rucher/render';
+import { ENVIRONMENT_RULE, renderAgentLine, RESOURCES_RULE } from '@rucher/render';
 import { extractSection } from '../src/report.ts';
 import { makeCarnet, SESSION } from './helpers.ts';
 
@@ -442,6 +442,8 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       '## Environment',
       '',
       ENVIRONMENT_RULE,
+      '',
+      RESOURCES_RULE,
       '',
       '## Target hook',
       '',
@@ -1187,6 +1189,8 @@ test('a spawned finding records its planned agent and links to it at start', asy
       '## Environment',
       '',
       ENVIRONMENT_RULE,
+      '',
+      RESOURCES_RULE,
       '',
       '## Findings 1 of mrv',
       `file: ${destination('mrv')}`,

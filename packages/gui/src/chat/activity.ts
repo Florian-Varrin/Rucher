@@ -1,4 +1,4 @@
-import type { PendingPermission, RunnerInfo } from '@rucher/protocol';
+import type { ContextGaugeView, PendingPermission, RunnerInfo } from '@rucher/protocol';
 import { activityKey, type PupitreState } from '../pupitre/store.ts';
 import { runningTool, type Thread } from './thread.ts';
 import { toolActivity, toolTarget } from './tools.ts';
@@ -42,4 +42,12 @@ export function agentWorks(
   const activity =
     state.activities[activityKey(session, agent)] ?? runnerOf(state, session, agent)?.activity;
   return activity === 'working' || activity === 'waiting';
+}
+
+export function contextOf(
+  state: Pick<PupitreState, 'snapshot' | 'contexts'>,
+  session: string,
+  agent: string | null,
+): ContextGaugeView | undefined {
+  return state.contexts[activityKey(session, agent)] ?? runnerOf(state, session, agent)?.context;
 }

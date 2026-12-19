@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
+  ContextGaugeSchema,
   RunnerInfoSchema,
   SessionKindSchema,
   SessionSummarySchema,
@@ -146,6 +147,7 @@ export const UsageEventSchema = z.object({
   cacheReadTokens: z.number().int().nonnegative().optional(),
   costUsd: z.number().nonnegative().optional(),
 });
+export const ContextEventSchema = z.object({ ...fromRunner, ...ContextGaugeSchema.shape });
 export const PermissionRequestedEventSchema = z.object({
   ...fromRunner,
   id: z.string(),

@@ -172,6 +172,16 @@ class ScriptedRunner implements Runner {
       })),
       { wait: 0, event: { type: 'message', messageId, role: 'assistant', text } },
       { wait: 0, run: () => this.transcript.push({ id: messageId, role: 'assistant', text }) },
+      {
+        wait: 0,
+        event: {
+          type: 'context',
+          tokens: Math.min(30_000 * (this.transcript.length + 1), 390_000),
+          compactAt: 367_000,
+          window: 400_000,
+          autoCompact: true,
+        },
+      },
       { wait: 0, event: { type: 'turn-end', reason: 'done' } },
     ];
   }
@@ -250,6 +260,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       cost: false,
       compact: false,
       reasoning: true,
+      setCompactAt: false,
       effort: () => [],
     },
     models: () => Promise.resolve([{ id: 'scripted', default: true }]),

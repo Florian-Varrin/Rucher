@@ -18,6 +18,7 @@ export type {
   Harness,
   HarnessId,
   Capabilities,
+  ContextGauge,
   Effort,
   ModelInfo,
   Runner,

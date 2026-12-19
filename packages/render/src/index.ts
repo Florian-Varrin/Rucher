@@ -4,6 +4,7 @@ export * from './status/render.ts';
 export * from './usage.ts';
 export * from './agents/next-steps.ts';
 export * from './agents/run-step.ts';
+export * from './agents/resources.ts';
 export * from './agents/texts.ts';
 export * from './status/line.ts';
 export * from './agents/items.ts';

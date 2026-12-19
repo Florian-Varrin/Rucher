@@ -27,13 +27,25 @@ import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
+export function numberSetting(carnet: Carnet, key: string): number | undefined {
+  const value = lenientSetting(rucherPaths(carnet.env).config, carnet.workspace, key);
+  return typeof value === 'number' ? value : undefined;
+}
+
 export function coldAboveSetting(carnet: Carnet): number | undefined {
-  const coldAbove = lenientSetting(
-    rucherPaths(carnet.env).config,
-    carnet.workspace,
-    'context.coldAbove',
-  );
-  return typeof coldAbove === 'number' ? coldAbove : undefined;
+  return numberSetting(carnet, 'context.coldAbove');
+}
+
+export function contextSettings(carnet: Carnet): {
+  coldAbove?: number | undefined;
+  compactAbove?: number | undefined;
+  compactAt?: number | undefined;
+} {
+  return {
+    coldAbove: coldAboveSetting(carnet),
+    compactAbove: numberSetting(carnet, 'context.compactAbove'),
+    compactAt: numberSetting(carnet, 'context.compactAt'),
+  };
 }
 
 export function mainContext(

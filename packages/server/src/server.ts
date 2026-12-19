@@ -449,13 +449,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return findingsData(carnet, session.id, params.agent, params.all);
     },
-    'launch.suggest': async (params: LaunchSuggestInput & { session: string }) => {
+    'launch.suggest': (params: LaunchSuggestInput & { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       const { session: _session, ...input } = params;
       const mainTokens =
-        session.mode === 'server' && harness.contextSize
-          ? await harness.contextSize(session.harnessRef ?? session.id).catch(() => undefined)
-          : undefined;
+        session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
       return carnet.suggestLaunch(session.id, input, {
         forkUnavailable:
           harness.capabilities.fork && harness.fork

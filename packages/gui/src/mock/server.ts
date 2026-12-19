@@ -74,7 +74,8 @@ function suggest(params: Record<string, unknown>): Suggestion {
 
 type Played = [method: string, params: Record<string, unknown>];
 
-// One scripted turn of a runner: reasoning, a read, a failing command, then the reply in deltas.
+// One scripted turn of a runner: reasoning, a read, a failing command, the reply in deltas, then
+// its context gauge, past the compaction suggestion from the third turn on.
 function turn(from: Record<string, string>, text: string, n: number): Played[] {
   const id = `mock-${n}`;
   const reply = `Mocked reply to: ${text}`;
@@ -110,6 +111,17 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
       .split(/(?<= )/)
       .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
     ['chat.message', { ...from, messageId: `${id}-r`, role: 'assistant', text: reply }],
+    [
+      'context',
+      {
+        ...from,
+        tokens: 200_000 + n * 40_000,
+        compactAt: 367_000,
+        window: 400_000,
+        autoCompact: true,
+        compactSuggested: 200_000 + n * 40_000 > 367_000 * 0.8,
+      },
+    ],
   ];
 }
 

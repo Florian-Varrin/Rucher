@@ -30,8 +30,9 @@ import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@ru
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
 import { AGENT_STEPS } from '../steps.ts';
-import { stepText } from '@rucher/render';
-import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
+import { resourcesLine, resourcesText, stepText } from '@rucher/render';
+import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
+import { agentResources } from '../resources.ts';
 
 export interface ToolOutput {
   text: string;
@@ -67,6 +68,7 @@ export interface ToolDefinition<Schema extends z.ZodObject = z.ZodObject> {
     sessionId: string,
     args: z.infer<Schema>,
     currentId?: () => string | undefined,
+    runtime?: AgentRuntime,
   ) => ToolOutput;
 }
 
@@ -239,19 +241,24 @@ const agentUpdate = defineTool({
       .optional()
       .describe('Open agent it waits on until that one closes; null clears'),
   }),
-  run: (carnet, sessionId, args) => {
+  run: (carnet, sessionId, args, _currentId, runtime) => {
     const agent = carnet.agents.update(sessionId, args.name, {
       status: args.status,
       note: args.note,
       reportPath: args.report_path,
       blockedOn: args.blocked_on,
     });
-    const text = renderAgentLine(
+    const line = renderAgentLine(
       carnet.status.agent(agent),
       0,
       agent.blockedOn ? `→ ${agent.blockedOn}` : null,
     );
-    return { text };
+    // Running is the fork's own progress call.
+    const resources =
+      agent.status === 'running'
+        ? resourcesLine(agentResources(carnet, agent, runtime))
+        : undefined;
+    return { text: resources ? `${line}\n${resources}` : line };
   },
 });
 
@@ -566,7 +573,13 @@ const agentBrief = defineTool({
   description:
     "Your brief, read first when your prompt says so: mission, a fork's contract, documents to open, what the main attached.",
   schema: z.object({ name: agentName }),
-  run: (carnet, sessionId, args) => ({ text: renderBrief(carnet.brief(sessionId, args.name)) }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const brief = carnet.brief(sessionId, args.name);
+    const agent = carnet.agents.get(sessionId, args.name);
+    return {
+      text: renderBrief(brief, agent && resourcesText(agentResources(carnet, agent, runtime))),
+    };
+  },
 });
 
 const refList = defineTool({

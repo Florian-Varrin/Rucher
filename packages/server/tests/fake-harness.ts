@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { AsyncQueue } from '@rucher/core';
 import type {
+  ContextGauge,
   Effort,
   Harness,
   Runner,
@@ -28,6 +29,8 @@ export class FakeRunner implements Runner {
   private readonly pending = new Map<string, (allow: boolean) => void>();
   // The answers each allowed permission handed back, by permission id.
   readonly answers = new Map<string, Record<string, string>>();
+  // Reported before each turn's end, as a harness that reads its context does.
+  gauge: ContextGauge | undefined;
 
   private mcp: Promise<McpClient> | undefined;
   private script: Promise<void> = Promise.resolve();
@@ -127,6 +130,7 @@ export class FakeRunner implements Runner {
     this.output.push({ type: 'reasoning', messageId, text: 'thinking' });
     this.output.push({ type: 'delta', messageId, text });
     this.output.push({ type: 'message', messageId, role: 'assistant', text });
+    if (this.gauge) this.output.push({ type: 'context', ...this.gauge });
     this.output.push({ type: 'usage', inputTokens: 1, outputTokens: 1 });
     this.output.push({ type: 'turn-end', reason: 'done' });
   }
@@ -203,6 +207,7 @@ export function fakeHarness(): FakeHarness {
       cost: false,
       compact: false,
       reasoning: true,
+      setCompactAt: false,
       effort: () => ['low', 'medium', 'high'],
     },
     models: () => Promise.resolve([{ id: 'fake', default: true }]),

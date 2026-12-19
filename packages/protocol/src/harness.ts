@@ -26,6 +26,8 @@ export interface Capabilities {
   compact: boolean;
   // The model's thinking reaches the stream.
   reasoning: boolean;
+  // Honours `StartOpts.compactAt`.
+  setCompactAt: boolean;
   effort(model: string): Effort[];
 }
 
@@ -50,6 +52,17 @@ export interface StartOpts {
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // A request: the harness's own config may override it, the effective value comes back in `context`.
+  compactAt?: number;
+}
+
+// The conversation's context against its compaction threshold; compactAt is absent when
+// auto-compaction is off or unknown.
+export interface ContextGauge {
+  tokens: number;
+  compactAt?: number;
+  window?: number;
+  autoCompact: boolean;
 }
 
 export interface Harness {
@@ -59,7 +72,6 @@ export interface Harness {
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;
   fork?(parentId: string, opts: StartOpts): Runner;
-  contextSize?(id: string): Promise<number>;
 }
 
 export interface RunnerInput {
@@ -111,6 +123,7 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
-  | { type: 'compacted'; trigger: 'manual' | 'auto' }
+  | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens?: number }
+  | ({ type: 'context' } & ContextGauge)
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

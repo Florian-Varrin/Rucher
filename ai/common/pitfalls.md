@@ -84,6 +84,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **The Agent SDK spawns the path it is given**: a bare `claude` is resolved on the `PATH` first (`packages/harness-claude-code/src/sdk/claude-binary.ts`), and the SDK's own platform binaries are kept out by `ignoredOptionalDependencies` in `pnpm-workspace.yaml`.
 - **A turn read from the feed is the state at poll time**: the relay derives `turn.changed` from the session row when it polls. The server polls right after its own writes; a turn written by another process that starts and ends between two polls shows no change.
 - **A process that starts sessions must drop its launcher's session variables** (`withoutSessionEnv`, `packages/core/src/session-env.ts`): a server started from a Claude Code session inherits `RUCHER_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` and the like, which would leak into its mains.
+- **`result.usage` is not the context size**: in streaming-input sessions the Agent SDK's `SDKResultMessage.usage` sums the turn's main-loop API calls (`total_cost_usd` and `modelUsage` are the cumulative ones), so it overstates the context. The gauge reads `Query.getContextUsage({ detail: 'summary' })` instead, before the turn's end is forwarded, since the server may close a finished agent's runner on `turn-end`.
 - **The CLI imports `@rucher/server` only dynamically**: a static import would load the Agent SDK in every hook and MCP process (`packages/cli/tests/server-command.test.ts` checks it).
 
 ## Git and releases

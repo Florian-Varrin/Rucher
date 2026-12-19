@@ -1,5 +1,7 @@
 import type { PermissionVerdict, ServerToolCall } from '@rucher/core';
 import type {
+  ContextGauge,
+  ContextGaugeView,
   EventName,
   EventPayload,
   PendingPermission,
@@ -139,6 +141,21 @@ export class Permissions {
   forget(runner: Runner): void {
     for (const [id, held] of this.held) if (held.runner === runner) this.held.delete(id);
   }
+}
+
+const DEFAULT_COMPACT_ABOVE = 80;
+
+/** Compaction is suggested past compactAbove % of the harness's threshold. */
+export function gaugeView(gauge: ContextGauge, compactAbove?: number): ContextGaugeView {
+  const share = compactAbove ?? DEFAULT_COMPACT_ABOVE;
+  return {
+    tokens: gauge.tokens,
+    ...(gauge.compactAt === undefined ? {} : { compactAt: gauge.compactAt }),
+    ...(gauge.window === undefined ? {} : { window: gauge.window }),
+    autoCompact: gauge.autoCompact,
+    compactSuggested:
+      gauge.compactAt !== undefined && gauge.tokens > (gauge.compactAt * share) / 100,
+  };
 }
 
 /** Sends a runner's stream to clients; false for the events its owner handles itself. */

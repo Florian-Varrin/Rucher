@@ -7,6 +7,7 @@ import {
   ChatMessageEventSchema,
   ChatReasoningEventSchema,
   ChatToolEventSchema,
+  ContextEventSchema,
   JournalAppendedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
@@ -32,6 +33,7 @@ export const EVENTS = {
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
   usage: finalEvent(UsageEventSchema),
+  context: finalEvent(ContextEventSchema),
 
   'permission.requested': finalEvent(PermissionRequestedEventSchema),
   'permission.resolved': finalEvent(PermissionResolvedEventSchema),

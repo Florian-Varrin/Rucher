@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PendingPermission } from '@rucher/protocol';
+import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
 import { agentAction, type AgentView, gesturesOf, statusEmoji } from './status.ts';
 import type { Pupitre } from './store.ts';
@@ -10,6 +11,7 @@ defineProps<{
   permissions: readonly PendingPermission[];
   // The session runs in the server, so its gestures go through it.
   served: boolean;
+  context?: ContextGaugeText | undefined;
 }>();
 const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
 </script>
@@ -22,7 +24,16 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
       <span class="kind">[{{ agent.abbr }}]</span>
       <strong>{{ agent.name }}</strong>
       <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
+      <span
+        v-if="context"
+        class="context"
+        :class="{ warn: context.warning }"
+        :title="context.warning ?? undefined"
+        :data-testid="`context-${agent.name}`"
+        >{{ context.text }}</span
+      >
     </button>
+    <p v-if="context?.warning" class="note warn">{{ context.warning }}</p>
     <p v-if="agent.note" class="note">{{ agent.note }}</p>
     <div v-if="served && !agent.blocked" class="gestures">
       <button
@@ -91,6 +102,19 @@ li {
   color: var(--muted);
   margin-left: auto;
   font-size: 0.85rem;
+}
+.context {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.action ~ .context {
+  margin-left: 0;
+}
+.context.warn,
+.note.warn {
+  color: var(--warning);
 }
 .note {
   margin: 0 0 0 1.6rem;

@@ -287,6 +287,9 @@ test('feature runs from plan to review, a human gesture between each step', asyn
 
   await call('agent_step', { name: 'cart-check', step: 'answered', next: 'running' });
   expect(run(1).status).toBe('running');
+  expect((await call('agent_update', { name: 'cart-check', status: 'running' })).text).toContain(
+    'Resources: rounds sent back 1/3',
+  );
   await call('agent_done', {
     name: 'cart-check',
     report_path: report('check', '## Verdict\n\nOK with remarks'),

@@ -6,7 +6,9 @@ import QuestionsCard from '../questions/QuestionsCard.vue';
 import ReportCard from '../report/ReportCard.vue';
 import { treeOf } from '../tree/tree.ts';
 import TriageCard from '../triage/TriageCard.vue';
+import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
+import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
 import { type AgentView, LEGEND, mainLine } from './status.ts';
 import type { Pupitre } from './store.ts';
@@ -40,6 +42,12 @@ const elsewhere = computed(() =>
       })),
     ),
 );
+
+function gaugeOf(agent: string) {
+  const session = current.value?.id;
+  const gauge = session ? contextOf(state, session, agent) : undefined;
+  return gauge && contextGauge(gauge, !agentWorks(state, session!, agent));
+}
 
 function permissionsOf(agent: string | null) {
   return runners.value
@@ -158,6 +166,7 @@ async function askMain(session: string, text: string): Promise<void> {
             :pupitre="pupitre"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
             :served="current.served"
             @open="open(agent)"
             @answer="openCard('questions', agent.name)"
@@ -176,6 +185,7 @@ async function askMain(session: string, text: string): Promise<void> {
             :pupitre="pupitre"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
             :served="current.served"
             @open="open(agent)"
           />
@@ -192,6 +202,7 @@ async function askMain(session: string, text: string): Promise<void> {
             :pupitre="pupitre"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
             :served="current.served"
             @open="open(agent)"
           />

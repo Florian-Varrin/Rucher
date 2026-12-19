@@ -236,13 +236,19 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
   });
   const client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
   const events: string[] = [];
-  for (const event of ['chat.reasoning', 'chat.tool', 'chat.delta', 'chat.message'] as const) {
+  for (const event of [
+    'chat.reasoning',
+    'chat.tool',
+    'chat.delta',
+    'chat.message',
+    'context',
+  ] as const) {
     client.on(event, (payload) => {
       const detail = 'status' in payload ? `${payload.name}:${payload.status}` : '';
       events.push(`${event}${detail ? ` ${detail}` : ''}`);
     });
   }
-  const done = new Promise<void>((resolve) => client.on('chat.message', () => resolve()));
+  const done = new Promise<void>((resolve) => client.on('context', () => resolve()));
   const { session } = await client.request('session.create', {
     workspace: WORKSPACE,
     name: 'work',
@@ -267,6 +273,7 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
     'chat.tool Bash:started',
     'chat.tool Bash:done',
     'chat.message',
+    'context',
   ]);
   expect(events.filter((event) => event === 'chat.delta').length).toBeGreaterThan(1);
   const { messages } = await client.request('chat.history', { session: session.id });

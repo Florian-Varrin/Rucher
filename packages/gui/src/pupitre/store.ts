@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import {
   type Client,
+  type ContextGaugeView,
   createClient,
   handshake,
   type MethodName,
@@ -25,6 +26,9 @@ export interface PupitreState {
   sessions: SessionSummary[];
   // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
   activities: Record<string, string>;
+  // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
+  // the runner, which the snapshot does not.
+  contexts: Record<string, ContextGaugeView>;
   selected: Target | null;
 }
 
@@ -50,8 +54,8 @@ export interface Pupitre {
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
 }
 
-export function activityKey(session: string, agent: string): string {
-  return `${session}/${agent}`;
+export function activityKey(session: string, agent: string | null): string {
+  return `${session}/${agent ?? ''}`;
 }
 
 // The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
@@ -63,6 +67,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     snapshot: null,
     sessions: [],
     activities: {},
+    contexts: {},
     selected: null,
   });
   let client: Client | undefined;
@@ -129,6 +134,9 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
           const key = activityKey(event.session, event.agent);
           if (event.activity) state.activities[key] = event.activity;
           else delete state.activities[key];
+        });
+        client.on('context', ({ session, agent, ...gauge }) => {
+          state.contexts[activityKey(session, agent ?? null)] = gauge;
         });
         const { resync } = await client.request('state.subscribe', { since: state.snapshot!.seq });
         if (resync) await Promise.all([refresh(), refreshSessions()]);

@@ -53,7 +53,14 @@
                 "command": "pnpm add ioredis"
               }
             }
-          ]
+          ],
+          "context": {
+            "tokens": 250000,
+            "compactAt": 367000,
+            "window": 400000,
+            "autoCompact": true,
+            "compactSuggested": false
+          }
         }
       ]
     }

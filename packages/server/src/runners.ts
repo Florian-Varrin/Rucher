@@ -3,6 +3,7 @@ import {
   type Carnet,
   type CarnetStore,
   type EnqueueMainContextInput,
+  contextSettings,
   journalPermission,
   listWorkspaces,
   type MainContextVia,
@@ -20,6 +21,7 @@ import {
   ERROR_CODES,
   HARNESS_IDS,
   type ChatTarget,
+  type ContextGaugeView,
   type Harness,
   type HarnessId,
   type InterfaceId,
@@ -30,7 +32,7 @@ import {
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
-import { type Emit, forwardStream, Permissions } from './runner-events.ts';
+import { type Emit, forwardStream, gaugeView, Permissions } from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
@@ -46,6 +48,7 @@ interface Live {
   unstarted: boolean;
   // Its conversation exists on the harness: an agent can fork it.
   conversed: boolean;
+  context?: ContextGaugeView;
 }
 
 export interface RunnersOptions {
@@ -135,7 +138,13 @@ export class Runners {
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
+    resources: (agent) => this.agents.resources(agent),
   };
+
+  /** The main's last gauge; undefined until its runner ends a turn. */
+  context(session: string): ContextGaugeView | undefined {
+    return this.live.get(session)?.context;
+  }
 
   /**
    * The main's queued context, marked delivered, for a route that reaches it anyway: never a
@@ -178,6 +187,7 @@ export class Runners {
         harness: this.options.harness.id,
         activity: live.activity,
         permissions: this.permissions.of(live.session, undefined),
+        ...(live.context ? { context: live.context } : {}),
       })),
       ...this.agents.info(),
     ];
@@ -242,6 +252,7 @@ export class Runners {
     // Refused while an interactive process or another server holds it.
     const attached = carnet.sessions.attach(session.id, { kind: 'server' });
     const token = tokens.mint({ session: session.id, agent: null });
+    const { compactAt } = contextSettings(carnet);
     const opts = {
       cwd: start.cwd,
       dirs: start.dirs,
@@ -256,6 +267,7 @@ export class Runners {
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
+      ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
     try {
@@ -327,6 +339,12 @@ export class Runners {
           case 'compacted':
             this.options.log(`session ${session} compacted (${event.trigger})`);
             break;
+          case 'context': {
+            const { type: _type, ...gauge } = event;
+            live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+            emit('context', { session, ...live.context });
+            break;
+          }
           case 'turn-end':
             live.activity = 'idle';
             live.conversed = true;

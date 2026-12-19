@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import { createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { rucherPaths } from '@rucher/system';
 import { startServer } from '../src/index.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 
@@ -143,6 +144,74 @@ test('a cold agent from a client starts with its brief, ends with agent_done, an
   await until(() => runner.closed, 'the runner to close');
   const { runners: after } = await client.request('state.snapshot', { workspace: 'shop' });
   expect(after.some((info) => info.agent === 'look')).toBe(false);
+});
+
+const GAUGE = { tokens: 300_000, compactAt: 367_000, window: 400_000, autoCompact: true };
+
+test("the main's gauge reaches clients, the snapshot and the launch card", async () => {
+  const { client, session, main } = await boot();
+  main.gauge = GAUGE;
+  const context = next(client, 'context');
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hello' });
+  expect(await context).toEqual({ session: session.id, ...GAUGE, compactSuggested: true });
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === null)?.context).toMatchObject({
+    tokens: 300_000,
+    compactSuggested: true,
+  });
+  expect(
+    await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
+  ).toMatchObject({ mainContext: { tokens: 300_000, coldAbove: 180_000 }, suggestCold: true });
+  main.gauge = { ...GAUGE, tokens: 200_000 };
+  const lower = next(client, 'context');
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'again' });
+  expect(await lower).toMatchObject({ tokens: 200_000, compactSuggested: false });
+});
+
+test("an agent's gauge and usage reach its Resources line; compactAt goes to harnesses that set it", async () => {
+  const { env, client, session, harness } = await boot();
+  const config = rucherPaths(env).config;
+  mkdirSync(config, { recursive: true });
+  writeFileSync(
+    join(config, 'config.json'),
+    JSON.stringify({ context: { compactAt: '150k', compactAbove: 50 } }),
+  );
+  const create = (name: string) =>
+    client.request('agent.create', {
+      session: session.id,
+      name,
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+    });
+  const plain = await create('plain');
+  expect(runnerOf(harness, plain.agent.id)!.opts).not.toHaveProperty('compactAt');
+  harness.capabilities.setCompactAt = true;
+  const { agent } = await create('look');
+  const runner = runnerOf(harness, agent.id)!;
+  expect(runner.opts.compactAt).toBe(150_000);
+  runner.gauge = { ...GAUGE, tokens: 200_000 };
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  expect(await context).toMatchObject({ tokens: 200_000, compactSuggested: true });
+  const answer = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.includes('Resources'),
+  );
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_update', { name: 'look', status: 'running' }),
+  });
+  expect((await answer).text).toContain(
+    'Resources: tokens 4 · context 200k / 367k before compaction',
+  );
 });
 
 test("a fork the main launches mid-turn starts from the main's conversation once the turn ends", async () => {

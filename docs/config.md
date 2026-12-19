@@ -32,25 +32,28 @@ Both files are JSON. An unknown key or a wrong value is refused with `CONFIG_INV
 
 ## Detailed keys
 
-| Key                                           | Values                                                                                                                                                                              |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category.             |
-| `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none) |
-| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                    |
-| `context.coldAbove`                           | context size over which a cold agent is suggested (`180k` by default)                                                                                                               |
-| `server.idleMinutes`                          | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                   |
-| `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                            |
-| `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                               |
-| `apply.check`                                 | the test command run after an apply                                                                                                                                                 |
-| `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                     |
+| Key                                           | Values                                                                                                                                                                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autonomy.gestures.<gesture>`                 | `auto` or `human`, for `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply`, `commit`, `push`, `pr`. `permission` also takes a table by tool category.                                                                                                           |
+| `autonomy.budget`                             | `tokens` (`500k`, `2M`), `waves`, `timeout` (`30m`, `4h`, `2d`), `reviewRounds` (3 by default: the rounds a [workflow loop](workflows.md#loops) sends back when its step sets none). An agent's Resources line shows `timeout` and `tokens` as its limits, without enforcing them |
+| `decide.fallback`, `decide.decisions.<usage>` | `mode` (`off`, `shadow`, `on`), `above`, `below`, `minConfidence` (0 to 1), `fallback` (`none`, `harness-small`)                                                                                                                                                                  |
+| `context.coldAbove`                           | context size over which a cold agent is suggested (`180k` by default)                                                                                                                                                                                                             |
+| `context.compactAbove`                        | percent (1 to 100) of a server runner's effective compaction threshold over which the app suggests `/compact` between two steps (`80` by default)                                                                                                                                 |
+| `context.compactAt`                           | the compaction threshold the server asks its harness for at each runner start, at least `100k`; unset by default, the harness's own config deciding. The harness's config may still override it: the gauge shows the effective threshold                                          |
+| `server.idleMinutes`                          | minutes the [Rucher server](server.md) stays up with no client and no session open, then stops (`15` by default; `0` never stops)                                                                                                                                                 |
+| `waves.launch`                                | `confirm` or `auto`; the profile sets it                                                                                                                                                                                                                                          |
+| `branches.prefix`                             | where agent branches go, `rucher/` by default: a ref path ending with `/`; Rucher's branches are `<prefix><session>/<agent>-<suffix>`                                                                                                                                             |
+| `apply.check`                                 | the test command run after an apply                                                                                                                                                                                                                                               |
+| `providers.<name>`                            | `token` (always `env:NAME`, never the secret itself), `url`, `account`, `local`                                                                                                                                                                                                   |
 
-**Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove` and `branches.prefix` act in the claude-code interface:**
+**Besides `interface` and `server.idleMinutes`, only `run`, `deliver`, `context.coldAbove`, `branches.prefix` and `autonomy.budget.timeout` act in the claude-code interface:**
 
 - a cold research or review gets its model from `run`;
 - a worktree agent's next steps follow its `deliver`, and target `task` is refused at launch, `bot`'s included;
 - a fork keeps the main's model;
 - `agent_start` suggests `--cold` above `context.coldAbove`;
-- `WORKTREE_REQUIRED` names the agent's branch under `branches.prefix`.
+- `WORKTREE_REQUIRED` names the agent's branch under `branches.prefix`;
+- an agent's Resources line shows `autonomy.budget.timeout` beside its time.
 
 Every other key is checked, resolved and shown by `rucher config show`, and waits for the Rucher server.
 

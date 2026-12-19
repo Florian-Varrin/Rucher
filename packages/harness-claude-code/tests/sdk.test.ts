@@ -10,6 +10,7 @@ import {
   compareVersions,
   createTranslator,
   findClaudeCode,
+  gaugeOf,
   minimumClaudeCode,
   permissionResult,
   sessionOptions,
@@ -379,10 +380,55 @@ test('the translator keys streamed text and its message by the API message id', 
     { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
     { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
     { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },
-    { type: 'compacted', trigger: 'auto' },
+    { type: 'compacted', trigger: 'auto', preTokens: 1 },
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
   ]);
+});
+
+test('the gauge reads the effective threshold, and none when auto-compaction is off', () => {
+  const usage = { totalTokens: 250_000, rawMaxTokens: 400_000, isAutoCompactEnabled: true };
+  expect(gaugeOf({ ...usage, autoCompactThreshold: 367_000 } as never)).toEqual({
+    tokens: 250_000,
+    compactAt: 367_000,
+    window: 400_000,
+    autoCompact: true,
+  });
+  expect(gaugeOf(usage as never)).toMatchObject({ compactAt: 400_000 });
+  expect(gaugeOf({ ...usage, isAutoCompactEnabled: false } as never)).toEqual({
+    tokens: 250_000,
+    window: 400_000,
+    autoCompact: false,
+  });
+});
+
+test('a requested compaction threshold goes to the flag settings only when given', () => {
+  const harness = {
+    path: '/opt/claude',
+    env: { CLAUDE_CONFIG_DIR: temp() },
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+    },
+  };
+  const opts = {
+    cwd: '/run',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+    access: 'main' as const,
+    roots: ['/run'],
+  };
+  const runner = {
+    session: 's1',
+    canUseTool: () => Promise.resolve({ behavior: 'allow' as const }),
+  };
+  expect(sessionOptions(harness, opts, runner).settings).toEqual({ enabledPlugins: {} });
+  expect(sessionOptions(harness, { ...opts, compactAt: 150_000 }, runner).settings).toEqual({
+    enabledPlugins: {},
+    autoCompactWindow: 150_000,
+  });
 });
 
 function imports(file: string): string[] {

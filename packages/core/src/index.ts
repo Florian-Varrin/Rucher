@@ -31,7 +31,14 @@ export {
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
-export { locateAgent, nextAgent, type ReportDocument, reportDocument } from './kinds.ts';
+export {
+  contextSettings,
+  locateAgent,
+  nextAgent,
+  type ReportDocument,
+  reportDocument,
+} from './kinds.ts';
+export { agentResources } from './resources.ts';
 export {
   agentReportData,
   answerResultData,
@@ -235,6 +242,7 @@ export {
   agentCallContext,
   agentFence,
   type AgentFence,
+  type AgentLiveResources,
   type AgentRuntime,
   type AgentStart,
   applyEffects,

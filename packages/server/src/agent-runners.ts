@@ -3,12 +3,15 @@ import {
   type Agent,
   type Carnet,
   type CarnetStore,
+  type AgentLiveResources,
+  contextSettings,
   endedContext,
   prepareAgentStart,
   type Session,
   type TranscriptUsage,
 } from '@rucher/core';
 import {
+  type ContextGaugeView,
   type Effort,
   type Harness,
   RucherError,
@@ -17,7 +20,7 @@ import {
   type RunnerInfo,
   type StartOpts,
 } from '@rucher/protocol';
-import { type Emit, forwardStream, type Permissions } from './runner-events.ts';
+import { type Emit, forwardStream, gaugeView, type Permissions } from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export const STOPPED_BY_RESTART = 'stopped: server restarted';
@@ -33,6 +36,7 @@ interface AgentLive {
   activity: RunnerInfo['activity'];
   since: string;
   usage: TranscriptUsage | undefined;
+  context?: ContextGaugeView;
   closing?: Promise<void>;
 }
 
@@ -115,7 +119,17 @@ export class AgentRunners {
       harness: this.options.harness.id,
       activity: live.activity,
       permissions: this.options.permissions.of(live.session, live.name),
+      ...(live.context ? { context: live.context } : {}),
     }));
+  }
+
+  resources(id: number): AgentLiveResources | undefined {
+    const live = this.live.get(id);
+    if (!live) return undefined;
+    return {
+      tokens: live.usage && live.usage.input + live.usage.output,
+      context: live.context,
+    };
   }
 
   setEffort(id: number, effort: Effort | undefined): void {
@@ -217,6 +231,7 @@ export class AgentRunners {
     const token = tokens.mint({ session: agent.session, agent: agent.id });
     const effort = this.efforts.get(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
+    const { compactAt } = contextSettings(carnet);
     const opts: StartOpts = {
       cwd: prepared.cwd,
       dirs: prepared.dirs,
@@ -232,6 +247,7 @@ export class AgentRunners {
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
+      ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
     try {
@@ -439,6 +455,12 @@ export class AgentRunners {
           case 'compacted':
             log(`agent ${live.name} compacted (${event.trigger})`);
             break;
+          case 'context': {
+            const { type: _type, ...gauge } = event;
+            live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+            emit('context', { session: live.session, agent: live.name, ...live.context });
+            break;
+          }
           case 'turn-end':
             live.activity = 'idle';
             this.status(live);

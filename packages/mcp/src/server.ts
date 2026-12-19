@@ -119,7 +119,7 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
               return undefined;
             }
           };
-          const out = tool.run(carnet, sessionId, args, currentId);
+          const out = tool.run(carnet, sessionId, args, currentId, options.runtime);
           if (write) options.afterTool?.(carnet, sessionId);
           let text = out.text;
           if (out.effects?.length && options.runtime) {

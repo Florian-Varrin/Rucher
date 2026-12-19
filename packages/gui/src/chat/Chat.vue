@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { Pupitre, Target } from '../pupitre/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { activityLine, agentWorks, runnerOf } from './activity.ts';
+import { contextGauge } from '../pupitre/context.ts';
+import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
 import { routeInput } from './route.ts';
 import { type Chat, threadKey } from './store.ts';
 import { formatDuration, type StreamMode, visibleItems } from './thread.ts';
@@ -72,6 +73,10 @@ function waitingOn(tool: ToolCall): boolean {
 }
 
 const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
+const gauge = computed(() => {
+  const found = target.value && contextOf(state, target.value.session, target.value.agent);
+  return found ? contextGauge(found, !running.value) : undefined;
+});
 
 const draft = ref('');
 const scroller = ref<HTMLElement | null>(null);
@@ -138,6 +143,15 @@ function contextLabel(lines: string[]): string {
         </template>
         <template v-else>No session</template>
       </h2>
+      <span
+        v-if="served && gauge"
+        class="gauge"
+        :class="{ warn: gauge.warning }"
+        :title="gauge.warning ?? undefined"
+        data-testid="context-gauge"
+      >
+        {{ gauge.warning ? `${gauge.text} · ${gauge.warning}` : gauge.text }}
+      </span>
       <div v-if="served && thread" class="modes" role="group" aria-label="Stream">
         <span class="label" aria-hidden="true">Stream</span>
         <button
@@ -242,6 +256,14 @@ function contextLabel(lines: string[]): string {
 </template>
 
 <style scoped>
+.gauge {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.gauge.warn {
+  color: var(--warning);
+}
 .chat {
   display: flex;
   flex-direction: column;

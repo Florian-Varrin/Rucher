@@ -11,12 +11,14 @@ import {
   type PermissionResult,
   query,
   type Query,
+  type SDKControlGetContextUsageResponse,
   type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
   Capabilities,
+  ContextGauge,
   Effort,
   Harness,
   ModelInfo,
@@ -76,8 +78,23 @@ const CAPABILITIES: Capabilities = {
   cost: true,
   compact: true,
   reasoning: true,
+  setCompactAt: true,
   effort: () => EFFORTS,
 };
+
+const CONTEXT_TIMEOUT_MS = 2000;
+
+export function gaugeOf(usage: SDKControlGetContextUsageResponse): ContextGauge {
+  const compactAt = usage.isAutoCompactEnabled
+    ? (usage.autoCompactThreshold ?? usage.rawMaxTokens)
+    : undefined;
+  return {
+    tokens: usage.totalTokens,
+    ...(compactAt ? { compactAt } : {}),
+    ...(usage.rawMaxTokens ? { window: usage.rawMaxTokens } : {}),
+    autoCompact: usage.isAutoCompactEnabled,
+  };
+}
 
 const PERMISSION_MODES: Record<Access, PermissionMode> = {
   'read-only': 'default',
@@ -182,7 +199,11 @@ export function sessionOptions(
     ...(opts.effort ? { effort: opts.effort } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: opts.systemAppend },
     settingSources: ['user', 'project', 'local'],
-    settings: { enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]) },
+    // The flag tier: managed settings and CLAUDE_CODE_AUTO_COMPACT_WINDOW still win.
+    settings: {
+      enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
+      ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
+    },
     settingsDelivery: 'initialize',
     // Omitted, the SDK may pick auto, which skips the asks clients answer.
     permissionMode: PERMISSION_MODES[opts.access],
@@ -289,7 +310,13 @@ export function createTranslator(
       }
       case 'system':
         return message.subtype === 'compact_boundary'
-          ? [{ type: 'compacted', trigger: message.compact_metadata.trigger }]
+          ? [
+              {
+                type: 'compacted',
+                trigger: message.compact_metadata.trigger,
+                preTokens: message.compact_metadata.pre_tokens,
+              },
+            ]
           : [];
       case 'result':
         streaming = undefined;
@@ -418,11 +445,16 @@ export class ClaudeCodeRunner implements Runner {
           this.resolveRef(message.session_id);
           this.resolveRef = undefined;
         }
+        // Before turn-end: the server may close a finished agent's runner on it.
+        if (message.type === 'result') await this.readContext();
         for (const event of this.translate(message)) {
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
             this.output.push({ type: 'turn-end', reason: 'interrupted' });
           } else this.output.push(event);
+        }
+        if (message.type === 'system' && message.subtype === 'compact_boundary') {
+          await this.readContext();
         }
       }
     } catch (error) {
@@ -430,6 +462,24 @@ export class ClaudeCodeRunner implements Runner {
       this.output.push({ type: 'turn-end', reason: 'failed' });
     } finally {
       this.output.close();
+    }
+  }
+
+  private async readContext(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, CONTEXT_TIMEOUT_MS, undefined);
+    });
+    try {
+      const usage = await Promise.race([
+        this.query.getContextUsage({ detail: 'summary' }),
+        timeout,
+      ]);
+      if (usage) this.output.push({ type: 'context', ...gaugeOf(usage) });
+    } catch {
+      // The gauge is informative: a failed read leaves the last one in place.
+    } finally {
+      clearTimeout(timer);
     }
   }
 

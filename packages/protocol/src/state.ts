@@ -99,6 +99,16 @@ export const PendingPermissionSchema = z.object({
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 
+// The harness's context gauge, with the server's verdict against `context.compactAbove`.
+export const ContextGaugeSchema = z.object({
+  tokens: z.number().int().nonnegative(),
+  compactAt: z.number().int().positive().optional(),
+  window: z.number().int().positive().optional(),
+  autoCompact: z.boolean(),
+  compactSuggested: z.boolean(),
+});
+export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
+
 export const RunnerInfoSchema = z.object({
   session: z.string(),
   // The agent it runs; null for the session's main.
@@ -106,6 +116,8 @@ export const RunnerInfoSchema = z.object({
   harness: z.enum(HARNESS_IDS),
   activity: z.enum(['working', 'waiting', 'idle']),
   permissions: z.array(PendingPermissionSchema),
+  // Unknown until the runner's first turn ends.
+  context: ContextGaugeSchema.optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 
