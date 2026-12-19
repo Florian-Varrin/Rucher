@@ -20,7 +20,8 @@ export interface Target {
 }
 
 export interface PupitreState {
-  connection: 'connecting' | 'open' | 'closed';
+  // reconnecting: the connection was lost and is retried; closed: stopped by the client.
+  connection: 'connecting' | 'open' | 'reconnecting' | 'closed';
   error: string | null;
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
@@ -43,7 +44,9 @@ export interface PupitreOptions {
 export interface Pupitre {
   readonly state: PupitreState;
   readonly platform: Platform;
+  // Connects, and connects again with backoff whenever the connection is lost, until stop.
   start(): Promise<void>;
+  stop(): void;
   select(target: Target): void;
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
@@ -65,8 +68,13 @@ export function activityKey(session: string, agent: string | null): string {
   return `${session}/${agent ?? ''}`;
 }
 
+const RECONNECT_MIN_MS = 500;
+const RECONNECT_MAX_MS = 10_000;
+export const HEARTBEAT_MS = 30_000;
+
 // The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
-// session list when a session changed.
+// session list when a session changed. A heartbeat compares the feed position, in case a batch was
+// lost.
 export function createPupitre(platform: Platform, options: PupitreOptions = {}): Pupitre {
   const state = reactive<PupitreState>({
     connection: 'connecting',
@@ -104,14 +112,138 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     };
   }
 
+  let stopped = false;
+  let delay = RECONNECT_MIN_MS;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+  function connected(): Client {
+    if (!client) throw new Error('Not connected to a Rucher server');
+    return client;
+  }
+
   const refresh = coalesced(async () => {
-    state.snapshot = await client!.request('state.snapshot', {});
+    state.snapshot = await connected().request('state.snapshot', {});
     notifyWaiting();
   });
   const refreshSessions = coalesced(async () => {
-    state.sessions = (await client!.request('session.list', {})).sessions;
+    state.sessions = (await connected().request('session.list', {})).sessions;
     if (!state.selected) selectFirst();
   });
+
+  function listen(current: Client): void {
+    current.on('changes', ({ changes }) => {
+      void refresh().catch(fail);
+      if (changes.some((change) => change.entity === 'session')) {
+        void refreshSessions().catch(fail);
+      }
+    });
+    for (const event of ['permission.requested', 'permission.resolved'] as const) {
+      current.on(event, () => void refresh().catch(fail));
+    }
+    current.on('agent.status', (event) => {
+      const key = activityKey(event.session, event.agent);
+      if (event.activity) state.activities[key] = event.activity;
+      else delete state.activities[key];
+    });
+    current.on('context', ({ session, agent, ...gauge }) => {
+      state.contexts[activityKey(session, agent ?? null)] = gauge;
+    });
+  }
+
+  // Activities and gauges come only as events: the new snapshot's runners say them again, and a
+  // gauge of a runner gone keeps its last value.
+  function forgetLive(): void {
+    for (const key of Object.keys(state.activities)) delete state.activities[key];
+    for (const runner of state.snapshot?.runners ?? []) {
+      delete state.contexts[activityKey(runner.session, runner.agent ?? null)];
+    }
+  }
+
+  async function readStatus(current: Client): Promise<void> {
+    try {
+      const status = await current.request('server.status', {});
+      state.compact = status.compact === true;
+      state.harnesses = status.harnesses ?? [];
+      state.warning = status.harness?.warning ?? null;
+    } catch {
+      state.compact = false;
+      state.harnesses = [];
+      state.warning = null;
+    }
+  }
+
+  async function connect(): Promise<void> {
+    retry = undefined;
+    const since = state.snapshot?.seq;
+    state.connection = since === undefined ? 'connecting' : 'reconnecting';
+    let current: Client | undefined;
+    try {
+      current = createClient(await platform.connect());
+      const opened = current;
+      opened.onClose(() => lost(opened));
+      await handshake(opened, { name: 'rucher-gui' });
+      if (stopped) {
+        opened.close();
+        return;
+      }
+      client = opened;
+      options.attach?.(opened);
+      listen(opened);
+      if (since === undefined) {
+        await Promise.all([refresh(), refreshSessions()]);
+        const { resync } = await opened.request('state.subscribe', { since: state.snapshot!.seq });
+        if (resync) await Promise.all([refresh(), refreshSessions()]);
+      } else {
+        // The backlog replays the changes missed to every store; the runners are not in the feed,
+        // so the snapshot is read again either way.
+        await opened.request('state.subscribe', { since });
+        await Promise.all([refresh(), refreshSessions()]);
+        forgetLive();
+      }
+      await readStatus(opened);
+      if (client !== opened) return;
+      state.connection = 'open';
+      state.error = null;
+      delay = RECONNECT_MIN_MS;
+      heartbeat ??= setInterval(() => void beat(), HEARTBEAT_MS);
+    } catch (error) {
+      fail(error);
+      if (current && client === current) client = undefined;
+      current?.close();
+      schedule();
+    }
+  }
+
+  function schedule(): void {
+    if (stopped || retry) return;
+    state.connection = state.snapshot ? 'reconnecting' : 'connecting';
+    retry = setTimeout(() => void connect(), delay);
+    delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+  }
+
+  function lost(which: Client): void {
+    if (which !== client) return;
+    client = undefined;
+    clearInterval(heartbeat);
+    heartbeat = undefined;
+    if (stopped) state.connection = 'closed';
+    else schedule();
+  }
+
+  async function beat(): Promise<void> {
+    const current = client;
+    if (!current || state.connection !== 'open') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try {
+      const { seq } = await current.request('state.subscribe', {});
+      if (seq !== state.snapshot?.seq) await Promise.all([refresh(), refreshSessions()]);
+    } catch {
+      // A connection that no longer answers is dropped, to be opened again.
+      current.close();
+      lost(current);
+    }
+  }
 
   function selectFirst(): void {
     const sessions = state.sessions.filter((session) => session.status !== 'archived');
@@ -151,48 +283,19 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     state,
     platform,
     async start() {
-      try {
-        client = createClient(await platform.connect());
-        client.onClose(() => {
-          state.connection = 'closed';
-        });
-        await handshake(client, { name: 'rucher-gui' });
-        options.attach?.(client);
-        await Promise.all([refresh(), refreshSessions()]);
-        try {
-          const status = await client.request('server.status', {});
-          state.compact = status.compact === true;
-          state.harnesses = status.harnesses ?? [];
-          state.warning = status.harness?.warning ?? null;
-        } catch {
-          state.compact = false;
-          state.harnesses = [];
-          state.warning = null;
-        }
-        client.on('changes', ({ changes }) => {
-          void refresh().catch(fail);
-          if (changes.some((change) => change.entity === 'session')) {
-            void refreshSessions().catch(fail);
-          }
-        });
-        for (const event of ['permission.requested', 'permission.resolved'] as const) {
-          client.on(event, () => void refresh().catch(fail));
-        }
-        client.on('agent.status', (event) => {
-          const key = activityKey(event.session, event.agent);
-          if (event.activity) state.activities[key] = event.activity;
-          else delete state.activities[key];
-        });
-        client.on('context', ({ session, agent, ...gauge }) => {
-          state.contexts[activityKey(session, agent ?? null)] = gauge;
-        });
-        const { resync } = await client.request('state.subscribe', { since: state.snapshot!.seq });
-        if (resync) await Promise.all([refresh(), refreshSessions()]);
-        state.connection = 'open';
-      } catch (error) {
-        state.connection = 'closed';
-        fail(error);
-      }
+      stopped = false;
+      await connect();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(retry);
+      retry = undefined;
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+      const current = client;
+      client = undefined;
+      current?.close();
+      state.connection = 'closed';
     },
     select(target) {
       state.selected = target;
@@ -228,7 +331,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       await refresh();
     },
     async resolvePermission(id, decision, answers) {
-      await client!.request('permission.resolve', {
+      await connected().request('permission.resolve', {
         id,
         decision,
         ...(answers ? { answers } : {}),

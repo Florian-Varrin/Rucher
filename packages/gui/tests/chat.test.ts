@@ -1,9 +1,15 @@
-import { expect, test } from 'vite-plus/test';
-import { type Client, memoryTransportPair } from '@rucher/protocol';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import {
+  type Client,
+  type EventName,
+  memoryTransportPair,
+  type MethodResult,
+  type Transport,
+} from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
-import { createChat } from '../src/chat/store.ts';
+import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { contextGauge } from '../src/pupitre/context.ts';
@@ -217,4 +223,107 @@ test('a turn end reads history again and appends its new event lines', async () 
   await until(() => chat.thread(main).items.length === 2);
   expect(chat.thread(main).items[1]).toMatchObject({ kind: 'event', id: 'h2' });
   expect(requests).toEqual(['chat.history', 'chat.history']);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test('after a reconnect the open thread reads its history again, once', async () => {
+  const servers: Transport[] = [];
+  const platform = mockPlatform();
+  const chat = createChat();
+  const pupitre = createPupitre(
+    {
+      ...platform,
+      async connect() {
+        const [client, server] = memoryTransportPair();
+        serveMock(server, undefined, 1);
+        servers.push(server);
+        return client;
+      },
+    },
+    { attach: chat.attach },
+  );
+  await pupitre.start();
+  const main = { session: pupitre.state.selected!.session, agent: null };
+  await chat.open(main);
+  const thread = chat.thread(main);
+  const ids = thread.items.map((item) => item.id);
+  thread.items.push({ kind: 'notice', id: 'gone', text: 'streamed before the loss' });
+
+  servers[0]!.close();
+  await until(() => pupitre.state.connection === 'open' && servers.length === 2);
+  await until(() => thread.history === 'loaded');
+  expect(thread.items.map((item) => item.id)).toEqual(ids);
+  pupitre.stop();
+});
+
+// A transcript in its terminal: chat.history answers what the file holds now.
+function transcriptClient(messages: MethodResult<'chat.history'>['messages']) {
+  const listeners = new Map<string, ((payload: unknown) => void)[]>();
+  let reads = 0;
+  const client = {
+    request(method: string) {
+      if (method !== 'chat.history') return Promise.reject(new Error(method));
+      reads++;
+      return Promise.resolve({ messages: [...messages] });
+    },
+    on(event: string, listener: (payload: unknown) => void) {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      return () => {};
+    },
+    onClose() {},
+    close() {},
+    isClosed: false,
+  } as unknown as Client;
+  const emit = (event: EventName, payload: unknown) => {
+    for (const listener of listeners.get(event) ?? []) listener(payload);
+  };
+  return { client, emit, reads: () => reads };
+}
+
+async function settle(): Promise<void> {
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+}
+
+test('a followed transcript adds new entries on a timer and on its session changes', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const messages: MethodResult<'chat.history'>['messages'] = [
+    { id: 'h1', role: 'user', text: 'hello', at: null },
+  ];
+  const { client, emit, reads } = transcriptClient(messages);
+  const chat = createChat();
+  chat.attach(client);
+  const target = { session: 'term', agent: null };
+  await chat.open(target);
+  chat.follow(target);
+  const thread = chat.thread(target);
+
+  messages.push({ id: 'h2', role: 'assistant', text: 'hi', at: null });
+  await vi.advanceTimersByTimeAsync(FOLLOW_MS);
+  await settle();
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2']);
+
+  messages.push({ id: 'h3', role: 'user', text: 'more', at: null });
+  const change = { seq: 9, at: '', workspace: 'w', id: 'term', op: 'update', payload: null };
+  emit('changes', { changes: [{ ...change, session: 'other', entity: 'session' }] });
+  await settle();
+  expect(thread.items).toHaveLength(2);
+  emit('changes', { changes: [{ ...change, session: 'term', entity: 'session' }] });
+  await settle();
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2', 'h3']);
+
+  messages.push({ id: 'h4', role: 'assistant', text: 'done', at: null });
+  const before = reads();
+  emit('changes', { changes: [{ ...change, session: 'term', entity: 'session' }] });
+  emit('turn.changed', { session: 'term', turn: null });
+  await settle();
+  expect(reads()).toBe(before + 1);
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+
+  chat.follow(null);
+  const count = reads();
+  await vi.advanceTimersByTimeAsync(FOLLOW_MS * 3);
+  expect(reads()).toBe(count);
 });

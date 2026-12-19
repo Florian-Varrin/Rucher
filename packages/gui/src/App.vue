@@ -64,7 +64,10 @@ onMounted(() => {
   window.addEventListener('keydown', onKey);
   void pupitre.start();
 });
-onUnmounted(() => window.removeEventListener('keydown', onKey));
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKey);
+  pupitre.stop();
+});
 </script>
 
 <template>
@@ -199,7 +202,8 @@ body,
 [data-state='open'] {
   color: green;
 }
-[data-state='closed'] {
+[data-state='closed'],
+[data-state='reconnecting'] {
   color: var(--danger);
 }
 .error {

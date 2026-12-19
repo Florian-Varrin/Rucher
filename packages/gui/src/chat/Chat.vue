@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
 import type { Launcher } from '../launch/store.ts';
 import type { Pupitre, Target } from '../pupitre/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
@@ -87,6 +87,12 @@ watch(
   },
   { immediate: true },
 );
+watch(
+  () => (interactive.value && target.value ? threadKey(target.value) : null),
+  () => props.chat.follow(interactive.value ? target.value : null),
+  { immediate: true },
+);
+onUnmounted(() => props.chat.follow(null));
 
 function waitingOn(tool: ToolCall): boolean {
   const input = JSON.stringify(tool.input);

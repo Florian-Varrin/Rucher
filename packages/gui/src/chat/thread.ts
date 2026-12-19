@@ -193,6 +193,41 @@ export function splitContext(text: string): { lines: string[]; text: string } | 
   return { lines: match[1]!.split('\n'), text: text.slice(match[0].length) };
 }
 
+// Each entry's items, keyed by role and text as the live stream shows them.
+function historyItems(
+  messages: MethodResult<'chat.history'>['messages'],
+): { key: string; items: ThreadItem[] }[] {
+  return messages.map((entry) => {
+    const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
+    const text = split ? split.text : entry.text;
+    const key = `${entry.role}\n${text}`;
+    if (entry.kind === 'event') return { key, items: [{ kind: 'event', id: entry.id, text }] };
+    return {
+      key,
+      items: [
+        ...(split
+          ? [
+              {
+                kind: 'context',
+                id: `context-${entry.id}`,
+                lines: split.lines,
+                via: 'prompt',
+              } as const,
+            ]
+          : []),
+        {
+          kind: 'message',
+          id: entry.id,
+          role: entry.role,
+          text,
+          streaming: false,
+          reasoning: null,
+        },
+      ],
+    };
+  });
+}
+
 // History comes from the harness transcript, under other ids than the live stream: a live message
 // already there is dropped from the history's tail.
 export function loadHistory(
@@ -205,31 +240,10 @@ export function loadHistory(
       .filter((item): item is MessageItem => item.kind === 'message')
       .map((item) => `${item.role}\n${item.text}`),
   );
-  const parsed = messages.map((entry) => {
-    const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
-    return { entry, text: split ? split.text : entry.text, context: split?.lines ?? null };
-  });
-  let keep = parsed.length;
-  while (keep > 0 && seen.has(`${parsed[keep - 1]!.entry.role}\n${parsed[keep - 1]!.text}`)) keep--;
-  thread.items = [
-    ...parsed.slice(0, keep).flatMap(({ entry, text, context }): ThreadItem[] => {
-      if (entry.kind === 'event') return [{ kind: 'event', id: entry.id, text }];
-      return [
-        ...(context
-          ? [{ kind: 'context', id: `context-${entry.id}`, lines: context, via: 'prompt' } as const]
-          : []),
-        {
-          kind: 'message',
-          id: entry.id,
-          role: entry.role,
-          text,
-          streaming: false,
-          reasoning: null,
-        },
-      ];
-    }),
-    ...live,
-  ];
+  const entries = historyItems(messages);
+  let keep = entries.length;
+  while (keep > 0 && seen.has(entries[keep - 1]!.key)) keep--;
+  thread.items = [...entries.slice(0, keep).flatMap((entry) => entry.items), ...live];
   thread.history = 'loaded';
 }
 
@@ -244,6 +258,18 @@ export function appendHistoryEvents(
     thread.items.push({ kind: 'event', id: entry.id, text: entry.text });
     seen.add(entry.id);
   }
+}
+
+// A transcript read again: only the entries not shown yet are added.
+export function appendHistory(
+  thread: Thread,
+  messages: MethodResult<'chat.history'>['messages'],
+): void {
+  const known = new Set(thread.items.map((item) => item.id));
+  const added = historyItems(messages)
+    .flatMap((entry) => entry.items)
+    .filter((item) => !known.has(item.id));
+  if (added.length > 0) thread.items.push(...added);
 }
 
 // What the messages view keeps: the text of each message.

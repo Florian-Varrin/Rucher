@@ -3,6 +3,7 @@ import { activityLine } from '../src/chat/activity.ts';
 import {
   addContext,
   addUserMessage,
+  appendHistory,
   appendHistoryEvents,
   applyEvent,
   endTurn,
@@ -145,6 +146,25 @@ test('events from the history stay out of the messages view and out of the conte
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'message']);
   thread.mode = 'full';
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'event', 'message']);
+});
+
+test('a transcript read again adds only the entries it did not show', () => {
+  const thread = newThread('full');
+  const first = [
+    { id: 'h1', role: 'user' as const, text: 'hello', at: null },
+    { id: 'h2', role: 'assistant' as const, text: 'hi', at: null },
+  ];
+  loadHistory(thread, first);
+  const shown = thread.items[0];
+  appendHistory(thread, first);
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2']);
+  appendHistory(thread, [
+    ...first.slice(1),
+    { id: 'h3', role: 'user', text: '<rucher-context>\nline\n</rucher-context>\n\nnext', at: null },
+    { id: 'h4', role: 'assistant', text: 'again', at: null },
+  ]);
+  expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2', 'context-h3', 'h3', 'h4']);
+  expect(thread.items[0]).toBe(shown);
 });
 
 test('tool lines and activity read in a few words', () => {
