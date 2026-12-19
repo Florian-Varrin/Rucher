@@ -1,6 +1,6 @@
 # Overview
 
-Rucher is a set of components and workflows for multi-agent development with coding agents. Claude Code is the only supported harness today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
+Rucher is a set of components and workflows for multi-agent development with coding agents. Claude Code is the only harness the server can run today. The core idea: work can be parallel, review stays sequential; the human handles agents' results one at a time. See `README.md` and `docs/manifesto.md` (principles).
 
 ## Parts
 
@@ -20,6 +20,8 @@ Rucher is a set of components and workflows for multi-agent development with cod
 | Workspaces (definition + run directory)                                                                         | `packages/core/src/workspace`, `packages/carnet/src/workspace/model.ts`                                   | `docs/workspaces.md`, `docs/reference/files-and-env.md`    |
 | System: paths, processes (PID plus start stamp), git, commands, editor, folders                                 | `packages/system`                                                                                         | `ai/common/architecture.md`                                |
 | Server protocol: JSON-RPC 2.0 over NDJSON, client and schemas, `RucherError`                                    | `packages/protocol`                                                                                       | `packages/protocol/README.md`                              |
+| Server: sessions of interface `rucher`, runners, HTTP MCP                                                       | `packages/server`                                                                                         | `docs/server.md`                                           |
+| GUI: Vue client over the protocol                                                                               | `packages/gui`                                                                                            | `packages/gui/README.md`                                   |
 | Sessions and attach                                                                                             | `packages/carnet/src/sessions.ts`, `packages/core/src/attach.ts`                                          | `docs/sessions.md`                                         |
 | Briefs and reference documents                                                                                  | `packages/core/src/brief.ts`, `packages/carnet/src/references.ts`, `packages/core/src/documents.ts`       | `docs/references.md`                                       |
 | Status pane and status line                                                                                     | `packages/carnet/src/status/view.ts`, `packages/render/src/status`, `packages/cli/src/commands/status.ts` | `docs/status-pane.md`                                      |

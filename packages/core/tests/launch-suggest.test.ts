@@ -187,6 +187,6 @@ test('the kinds and workflows reads match the protocol', () => {
   ]);
   const feature = workflowsShowData(carnet.workflows(), 'feature');
   parses(WorkflowsShowResultSchema, feature);
-  expect(feature.workflow.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
+  expect(feature.workflow?.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
   expect(() => workflowsShowData(carnet.workflows(), 'nope')).toThrow(/No workflow named nope/);
 });

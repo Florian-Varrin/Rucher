@@ -35,6 +35,8 @@
         }
       ],
       "file": null,
+      "raw": null,
+      "valid": true,
       "sources": {
         "abbr": "plan",
         "mode": "plan",

@@ -1,6 +1,7 @@
 import {
   checkDefinitions,
   customizeDefinition,
+  deleteDefinition,
   type DefinitionCategory,
   type DefinitionDraft,
   type EditableLayer,
@@ -18,10 +19,12 @@ export function definitionHandlers(env: NodeJS.ProcessEnv) {
     check: (params: { workspace?: string; draft?: DefinitionDraft }) => ({
       problems: checkDefinitions(env, owner(params.workspace), category, params.draft),
     }),
-    save: ({ workspace, ...draft }: DraftParams) =>
-      saveDefinition(env, owner(workspace), category, draft),
+    save: ({ workspace, raw, ...draft }: DraftParams & { raw?: string }) =>
+      saveDefinition(env, owner(workspace), category, draft, raw),
     customize: (params: { workspace?: string; name: string; layer: EditableLayer; as?: string }) =>
       customizeDefinition(env, owner(params.workspace), category, params),
+    delete: (params: { workspace?: string; name: string }) =>
+      deleteDefinition(env, owner(params.workspace), category, params.name),
   });
   const kinds = handlers('kinds');
   const workflows = handlers('workflows');
@@ -29,8 +32,10 @@ export function definitionHandlers(env: NodeJS.ProcessEnv) {
     'kinds.check': kinds.check,
     'kinds.save': kinds.save,
     'kinds.customize': kinds.customize,
+    'kinds.delete': kinds.delete,
     'workflows.check': workflows.check,
     'workflows.save': workflows.save,
     'workflows.customize': workflows.customize,
+    'workflows.delete': workflows.delete,
   };
 }

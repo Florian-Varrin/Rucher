@@ -106,6 +106,8 @@ import {
   pendingMainContext,
   recordDecision,
   type RecordDecisionInput,
+  setAgentDeferred,
+  setAgentEffort,
   setAgentHarnessRef,
   setHumanAnswer,
 } from '@rucher/carnet';
@@ -189,6 +191,7 @@ import {
 } from './actions/agents.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
+import { type Brief, buildBrief } from './brief.ts';
 import {
   create,
   type CreateAgentInput,
@@ -434,6 +437,10 @@ export class Carnet {
       this.write(() => create(this, session, parseAction('agent.create', input))),
     setHarnessRef: (id: number, harnessRef: string) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
+    setEffort: (id: number, effort: string | null) =>
+      this.write(() => setAgentEffort(this.ctx, id, effort)),
+    setDeferred: (id: number, deferred: boolean) =>
+      this.write(() => setAgentDeferred(this.ctx, id, deferred)),
     attach: (id: number, attachments: readonly Attachment[]) =>
       this.write(() => addAttachments(this.ctx, id, attachments)),
     start: (session: string, input: StartAgentInput) =>
@@ -666,6 +673,11 @@ export class Carnet {
   // The first read of a brief is the "brief received" action: logged once, with what it held.
   brief(session: string, name: string): BriefResult {
     return this.write(() => receiveBrief(this, this.ctx, session, name));
+  }
+
+  // What the agent was given, without marking the brief received.
+  loaded(session: string, name: string): Brief {
+    return buildBrief(this.ctx, this.agents.require(session, name).id);
   }
 
   readonly search = {

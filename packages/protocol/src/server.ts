@@ -90,6 +90,13 @@ export const ChatHistoryParamsSchema = z.object({
 });
 export const ChatHistoryResultSchema = z.object({ messages: z.array(ChatMessageSchema) });
 
+export const ChatCompactParamsSchema = z.object({
+  session,
+  target: ChatTargetSchema,
+  focus: z.string().min(1).optional(),
+});
+export const ChatCompactResultSchema = z.object({ compacted: z.boolean() });
+
 export const PermissionResolveParamsSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(['allow', 'deny']),
@@ -101,6 +108,14 @@ export const PermissionResolveParamsSchema = z.object({
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
 
 export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });
+
+export const QueueReorderParamsSchema = z.object({
+  session,
+  agents: z.array(z.string().min(1)).min(1),
+});
+export const QueueReorderResultSchema = z.object({
+  agents: z.array(z.string()),
+});
 
 // Events carry the session they belong to; chat events also the runner's message ids.
 const fromSession = { session };

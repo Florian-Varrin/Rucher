@@ -324,7 +324,14 @@ onMounted(() => {
             class="code"
             :style="{ marginLeft: `${block.indent}ch` }"
             >{{ block.text }}</pre>
-          <p v-else class="text">{{ block.text }}</p>
+          <component
+            :is="block.ordered ? 'ol' : 'ul'"
+            v-else-if="block.type === 'list'"
+            class="text"
+          >
+            <li v-for="(item, at) in block.items" :key="at">{{ item }}</li>
+          </component>
+          <p v-else-if="block.type === 'text'" class="text">{{ block.text }}</p>
         </template>
       </div>
       <template v-else-if="state.summary.plan">

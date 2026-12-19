@@ -1,0 +1,22 @@
+{
+  "method": "chat.compact",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "method": "chat.compact",
+    "params": {
+      "session": "cache",
+      "target": {
+        "to": "main"
+      },
+      "focus": "the cache design"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 19,
+    "result": {
+      "compacted": true
+    }
+  }
+}

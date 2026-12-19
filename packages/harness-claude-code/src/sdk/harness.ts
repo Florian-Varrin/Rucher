@@ -547,6 +547,11 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   close(): Promise<void> {
+    for (const [id, { resolve }] of this.pending) {
+      this.pending.delete(id);
+      resolve({ behavior: 'deny', message: 'Closed' });
+      this.output.push({ type: 'permission-cancelled', id });
+    }
     this.input.close();
     this.query.close();
     return Promise.resolve();

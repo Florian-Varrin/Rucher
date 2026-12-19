@@ -60,6 +60,22 @@ function agentActivity(session: string, agent: string): string | null {
   );
 }
 
+async function resume(session: string): Promise<void> {
+  try {
+    await props.pupitre.resumeSession(session);
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
+async function close(session: string): Promise<void> {
+  try {
+    await props.pupitre.closeSession(session);
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
 function isSelected(session: string, agent: string | null): boolean {
   return state.selected?.session === session && state.selected.agent === agent;
 }
@@ -205,6 +221,31 @@ function key(
                 session.view?.turn ? TURN_MARKS[session.view.turn].emoji : ''
               }}</span>
               <span class="name">{{ session.title }}</span>
+              <span class="attach" data-testid="tree-attach">{{
+                session.attached ?? 'detached'
+              }}</span>
+              <button
+                v-if="session.served && session.attached == null"
+                type="button"
+                class="session-action"
+                tabindex="-1"
+                :data-testid="`resume-session-${session.name}`"
+                :aria-label="`Resume ${session.title}`"
+                @click.stop="resume(session.id)"
+              >
+                Resume
+              </button>
+              <button
+                v-if="session.served"
+                type="button"
+                class="session-action"
+                tabindex="-1"
+                :data-testid="`close-session-${session.name}`"
+                :aria-label="`Close ${session.title}`"
+                @click.stop="close(session.id)"
+              >
+                Close
+              </button>
               <span
                 v-if="session.view?.waiting.length"
                 class="badge"
@@ -338,6 +379,19 @@ ul {
   font-family: var(--mono);
   font-size: 0.8em;
   color: var(--muted);
+}
+.attach {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.session-action {
+  font: inherit;
+  font-size: 0.7rem;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
 }
 .badge {
   margin-left: auto;

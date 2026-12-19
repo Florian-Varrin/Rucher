@@ -162,7 +162,15 @@ export class FakeRunner implements Runner {
     return Promise.resolve();
   }
 
+  compact(focus?: string): Promise<void> {
+    return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
+  }
+
   async close(): Promise<void> {
+    for (const id of this.pending.keys()) {
+      this.pending.delete(id);
+      this.output.push({ type: 'permission-cancelled', id });
+    }
     this.closed = true;
     const mcp = this.mcp;
     this.mcp = undefined;
@@ -219,7 +227,7 @@ export function fakeHarness(): FakeHarness {
       subagents: false,
       images: false,
       cost: false,
-      compact: false,
+      compact: true,
       reasoning: true,
       setCompactAt: false,
       effort: () => ['low', 'medium', 'high'],

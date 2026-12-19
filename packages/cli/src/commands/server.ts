@@ -178,15 +178,33 @@ export async function serverChat(
     `session ${summary.name ?? session.slice(0, 8)} (${summary.workspace}): /quit to leave, the session stays open in the server\n`,
   );
   const say = chatPrinter(io);
-  const permissions: string[] = [];
+  const permissions: {
+    id: string;
+    tool: string;
+    input: unknown;
+    agent?: string | undefined;
+  }[] = [];
   const asked = (permission: {
     id: string;
     tool: string;
     input: unknown;
     agent?: string | undefined;
   }) => {
-    if (permissions.includes(permission.id)) return;
-    permissions.push(permission.id);
+    if (permissions.some((item) => item.id === permission.id)) return;
+    permissions.push(permission);
+    if (permission.tool === 'AskUserQuestion') {
+      const questions = (permission.input as { questions?: { question?: string }[] } | null)
+        ?.questions;
+      say.line(permission.agent, 'AskUserQuestion:');
+      for (const question of questions ?? []) {
+        if (question.question) say.line(permission.agent, `  ${question.question}`);
+      }
+      say.line(
+        permission.agent,
+        'Answer in the GUI, or type n to skip. Allow without answers is refused.',
+      );
+      return;
+    }
     say.line(
       permission.agent,
       `allow ${permission.tool} ${JSON.stringify(permission.input)}? (y/n)`,
@@ -212,7 +230,7 @@ export async function serverChat(
   });
   // Answered elsewhere, or settled by an interrupt: the next line is no longer its answer.
   client.on('permission.resolved', (event) => {
-    const index = permissions.indexOf(event.id);
+    const index = permissions.findIndex((item) => item.id === event.id);
     if (event.session !== session || index === -1) return;
     permissions.splice(index, 1);
     say.line(event.agent, `[permission ${event.decision === 'allow' ? 'allowed' : 'denied'}]`);
@@ -257,8 +275,13 @@ export async function serverChat(
     }
     const pending = permissions.shift();
     if (pending) {
+      if (pending.tool === 'AskUserQuestion' && /^y(es)?$/i.test(text)) {
+        permissions.unshift(pending);
+        say.line(pending.agent, 'AskUserQuestion needs answers: use the GUI, or type n to skip.');
+        continue;
+      }
       const decision = /^y(es)?$/i.test(text) ? 'allow' : 'deny';
-      await client.request('permission.resolve', { id: pending, decision });
+      await client.request('permission.resolve', { id: pending.id, decision });
       continue;
     }
     const message = await targetOf(text);

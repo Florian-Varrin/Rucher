@@ -111,8 +111,26 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
 
     <p v-if="state.notice" class="notice" role="status" data-testid="notice">{{ state.notice }}</p>
 
+    <label v-if="state.raw != null && !state.draft" class="body-label">
+      File
+      <textarea v-model="state.raw" rows="16" data-testid="definition-raw" @input="changed" />
+    </label>
+    <div v-if="state.raw != null && !state.draft" class="actions">
+      <button type="button" data-testid="draft-save" :disabled="state.busy" @click="editors.save()">
+        Save
+      </button>
+      <button
+        type="button"
+        data-testid="draft-delete"
+        :disabled="state.busy"
+        @click="editors.remove()"
+      >
+        Delete
+      </button>
+    </div>
+
     <!-- Read-only: a built-in. -->
-    <template v-if="state.shown && !state.draft">
+    <template v-if="state.shown && state.shown.valid !== false && !state.draft">
       <dl v-if="shownKind" class="resolved" data-testid="resolved">
         <template v-for="key in KIND_ROWS" :key="key">
           <dt>{{ key }}</dt>
@@ -214,6 +232,15 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
         <button type="submit" data-testid="draft-save" :disabled="state.busy || !nameValid">
           Save
         </button>
+        <button
+          v-if="!state.draft.isNew"
+          type="button"
+          data-testid="draft-delete"
+          :disabled="state.busy"
+          @click="editors.remove()"
+        >
+          Delete
+        </button>
         <span v-if="state.problems?.length === 0" class="ok" role="status" data-testid="check-ok">
           No problem
         </span>
@@ -292,6 +319,23 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
         </span>
       </form>
     </details>
+
+    <button
+      v-if="
+        state.shown &&
+        state.shown.valid === false &&
+        layer &&
+        layer !== 'built-in' &&
+        !state.draft &&
+        state.raw == null
+      "
+      type="button"
+      data-testid="definition-delete"
+      :disabled="state.busy"
+      @click="editors.remove()"
+    >
+      Delete
+    </button>
 
     <p v-if="!state.selected && !state.draft" class="muted empty">
       Pick a {{ noun }}, or create one.

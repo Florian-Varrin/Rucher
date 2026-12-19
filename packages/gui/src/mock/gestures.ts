@@ -74,6 +74,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     harness: 'claude-code',
     activity: 'waiting',
     permissions: [{ id: 'perm-impl', tool: 'Bash', input: { command: 'pnpm test' } }],
+    compact: true,
   });
   state.runners[0]!.permissions.push({
     id: 'perm-ask',
@@ -255,6 +256,17 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
 
   return (method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
+      case 'agent.context': {
+        const agent = agentNamed(params.agent);
+        return {
+          name: agent.name,
+          kind: agent.kind,
+          context: 'cold',
+          task: agent.name,
+          mission: `${agent.name}.`,
+          attachments: [],
+        };
+      }
       case 'agent.report': {
         const agent = params.agent
           ? agentNamed(params.agent)

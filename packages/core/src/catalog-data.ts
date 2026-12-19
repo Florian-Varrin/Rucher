@@ -14,6 +14,7 @@ import {
   type WorkflowRegistry,
   workflowSnapshot,
 } from '@rucher/config';
+import { readFile } from '@rucher/system';
 import type * as z from 'zod/v4';
 
 // The kinds and workflows a workspace resolves, as the protocol's reads return them.
@@ -32,9 +33,13 @@ function definitionRow(registry: Registry, name: string) {
   };
 }
 
-function fileOf(resolved: Resolved<unknown>) {
-  const own = resolved.chain[0]!;
-  if (own.layer === 'built-in') return null;
+function fileOf(own: {
+  layer: string;
+  extends?: string | undefined;
+  value?: unknown;
+  body: string;
+}) {
+  if (own.layer === 'built-in' || own.value === undefined) return null;
   return {
     extends: own.extends ?? null,
     fields: { ...(own.value as Record<string, unknown>) },
@@ -48,6 +53,15 @@ function chainOf(resolved: Resolved<unknown>) {
     layer: definition.layer,
     path: definition.path ?? null,
   }));
+}
+
+function rawOf(path: string | null | undefined): string | null {
+  if (!path) return null;
+  try {
+    return readFile(path);
+  } catch {
+    return null;
+  }
 }
 
 export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResultSchema> {
@@ -76,12 +90,34 @@ const KIND_FIELDS = [
   'then',
 ] as const satisfies readonly (keyof KindFields)[];
 
+const KIND_SOURCE_KEYS = [...KIND_FIELDS, 'contract'] as const;
+
+function emptySources(): Record<(typeof KIND_SOURCE_KEYS)[number], string | null> {
+  return Object.fromEntries(KIND_SOURCE_KEYS.map((key) => [key, null])) as Record<
+    (typeof KIND_SOURCE_KEYS)[number],
+    string | null
+  >;
+}
+
 export function kindsShowData(
   kinds: KindRegistry,
   name: string,
 ): z.infer<typeof KindsShowResultSchema> {
+  const resolved = kinds.resolved.get(name);
+  if (!resolved) {
+    const top = kinds.top.get(name);
+    if (!top) requireKind(kinds, name);
+    return {
+      kind: null,
+      path: top?.path ?? null,
+      chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
+      sources: emptySources(),
+      file: top ? fileOf(top) : null,
+      raw: rawOf(top?.path),
+      valid: false,
+    };
+  }
   const kind = requireKind(kinds, name);
-  const resolved = kinds.resolved.get(name)!;
   const setBy = (key: keyof KindFields) =>
     resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
   const sources = Object.fromEntries(KIND_FIELDS.map((key) => [key, setBy(key)])) as Record<
@@ -96,7 +132,9 @@ export function kindsShowData(
       ...sources,
       contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
     },
-    file: fileOf(resolved),
+    file: fileOf(resolved.chain[0]!),
+    raw: rawOf(resolved.path),
+    valid: true,
   };
 }
 
@@ -118,12 +156,26 @@ export function workflowsShowData(
   workflows: WorkflowRegistry,
   name: string,
 ): z.infer<typeof WorkflowsShowResultSchema> {
+  const resolved = workflows.resolved.get(name);
+  if (!resolved) {
+    const top = workflows.top.get(name);
+    if (!top) requireWorkflow(workflows, name);
+    return {
+      workflow: null,
+      path: top?.path ?? null,
+      chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
+      file: top ? fileOf(top) : null,
+      raw: rawOf(top?.path),
+      valid: false,
+    };
+  }
   const workflow = requireWorkflow(workflows, name);
-  const resolved = workflows.resolved.get(name)!;
   return {
     workflow,
     path: resolved.path ?? null,
     chain: chainOf(resolved),
-    file: fileOf(resolved),
+    file: fileOf(resolved.chain[0]!),
+    raw: rawOf(resolved.path),
+    valid: true,
   };
 }

@@ -195,6 +195,7 @@ test('the triage card decides, routes, launches the planned agent and sends back
   await client.request('agent.create', {
     ...launchParams(session, 'cache-check', planned[0]!),
     worktree: false,
+    mission: 'Fix finding 2 of cache-check.',
   });
   listed = await client.request('findings.list', { ...target, all: true });
   expect(plannedAgents(listed.findings)).toEqual([]);

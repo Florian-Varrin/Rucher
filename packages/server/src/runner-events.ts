@@ -139,7 +139,15 @@ export class Permissions {
 
   // A runner that stopped answers nothing more.
   forget(runner: Runner): void {
-    for (const [id, held] of this.held) if (held.runner === runner) this.held.delete(id);
+    for (const [id, held] of this.held) {
+      if (held.runner !== runner) continue;
+      this.held.delete(id);
+      this.emit('permission.resolved', {
+        ...from(held.session, held.agent?.name),
+        id,
+        decision: 'deny',
+      });
+    }
   }
 }
 

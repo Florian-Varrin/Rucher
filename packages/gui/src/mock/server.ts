@@ -16,6 +16,7 @@ import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { typ
 import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
 import configShow from '@rucher/protocol/fixtures/config.show.json' with { type: 'json' };
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
+import kindsShow from '@rucher/protocol/fixtures/kinds.show.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
 import refList from '@rucher/protocol/fixtures/ref.list.json' with { type: 'json' };
 import serverStatus from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
@@ -23,6 +24,7 @@ import sessionCreate from '@rucher/protocol/fixtures/session.create.json' with {
 import sessionList from '@rucher/protocol/fixtures/session.list.json' with { type: 'json' };
 import snapshot from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with { type: 'json' };
+import workflowsShow from '@rucher/protocol/fixtures/workflows.show.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 
@@ -247,6 +249,75 @@ export function serveMock(
           : { messages: [] };
       case 'session.list':
         return { sessions };
+      case 'session.resume': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.attachedTo = { kind: 'server' };
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'session.close': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        session.attachedTo = null;
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
+      case 'chat.compact':
+        return { compacted: true };
+      case 'queue.reorder': {
+        const view = state.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((item) => item.id === params.session);
+        if (!view) throw new Error(`No session ${String(params.session)}`);
+        const names = params.agents as string[];
+        view.waiting = names.flatMap((name) => view.waiting.filter((agent) => agent.name === name));
+        queueMicrotask(() => changed(view.id));
+        return { agents: view.waiting.map((agent) => agent.name) };
+      }
+      case 'kinds.show': {
+        const name = String(params.name);
+        if (name === kindsShow.response.result.kind?.name) return kindsShow.response.result;
+        const row = kindsList.response.result.kinds.find((item) => item.name === name);
+        if (!row) throw new Error(`No kind ${name}`);
+        return {
+          ...kindsShow.response.result,
+          kind: { ...kindsShow.response.result.kind, name, abbr: row.abbr, mode: row.mode },
+          chain: [{ name, layer: row.layer, path: row.path }],
+        };
+      }
+      case 'workflows.show': {
+        const name = String(params.name);
+        if (name === workflowsShow.response.result.workflow?.name) {
+          return workflowsShow.response.result;
+        }
+        throw new Error(`No workflow ${name}`);
+      }
+      case 'kinds.check':
+      case 'workflows.check':
+        return { problems: [] };
+      case 'kinds.save':
+      case 'workflows.save':
+      case 'kinds.customize':
+      case 'workflows.customize': {
+        const name =
+          typeof params.name === 'string'
+            ? params.name
+            : typeof params.as === 'string'
+              ? params.as
+              : 'copy';
+        return {
+          name,
+          layer: (params.layer as 'user' | 'workspace') ?? 'user',
+          path: `/tmp/${name}.md`,
+          created: true,
+        };
+      }
+      case 'kinds.delete':
+      case 'workflows.delete': {
+        const name = typeof params.name === 'string' ? params.name : 'definition';
+        return { name, layer: 'user', path: `/tmp/${name}.md` };
+      }
       case 'session.create': {
         const name = typeof params.name === 'string' ? params.name : null;
         if (name && sessions.some((session) => session.name === name)) {
@@ -357,6 +428,7 @@ function withAgent(state: Snapshot): Snapshot {
     harness: 'claude-code',
     activity: 'idle',
     permissions: [],
+    compact: true,
   });
   return state;
 }

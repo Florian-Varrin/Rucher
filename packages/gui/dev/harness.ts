@@ -225,8 +225,14 @@ class ScriptedRunner implements Runner {
     return Promise.resolve();
   }
 
+  compact(focus?: string): Promise<void> {
+    return this.send({ text: focus ? `/compact ${focus}` : '/compact' });
+  }
+
   close(): Promise<void> {
     for (const timer of this.timers) clearTimeout(timer);
+    for (const id of this.pending.keys()) this.output.push({ type: 'permission-cancelled', id });
+    this.pending.clear();
     this.output.close();
     return Promise.resolve();
   }
@@ -258,7 +264,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       subagents: false,
       images: false,
       cost: false,
-      compact: false,
+      compact: true,
       reasoning: true,
       setCompactAt: false,
       effort: () => [],

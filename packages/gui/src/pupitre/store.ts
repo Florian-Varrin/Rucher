@@ -30,6 +30,8 @@ export interface PupitreState {
   // the runner, which the snapshot does not.
   contexts: Record<string, ContextGaugeView>;
   selected: Target | null;
+  compact: boolean;
+  harnesses: string[];
 }
 
 export interface PupitreOptions {
@@ -39,11 +41,15 @@ export interface PupitreOptions {
 
 export interface Pupitre {
   readonly state: PupitreState;
+  readonly platform: Platform;
   start(): Promise<void>;
   select(target: Target): void;
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
   createSession(workspace: string, name?: string): Promise<SessionSummary>;
+  resumeSession(session: string): Promise<void>;
+  closeSession(session: string): Promise<void>;
+  pinWaiting(session: string, agents: string[]): Promise<void>;
   // answers: AskUserQuestion's, by question text.
   resolvePermission(
     id: string,
@@ -69,8 +75,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     activities: {},
     contexts: {},
     selected: null,
+    compact: false,
+    harnesses: [],
   });
   let client: Client | undefined;
+  let waitingSeen = new Set<string>();
+  let waitingReady = false;
 
   function coalesced(read: () => Promise<void>): () => Promise<void> {
     let running: Promise<void> | undefined;
@@ -94,6 +104,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
 
   const refresh = coalesced(async () => {
     state.snapshot = await client!.request('state.snapshot', {});
+    notifyWaiting();
   });
   const refreshSessions = coalesced(async () => {
     state.sessions = (await client!.request('session.list', {})).sessions;
@@ -110,8 +121,33 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     state.error = (error as Error).message;
   }
 
+  function waitingKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const workspace of state.snapshot?.workspaces ?? []) {
+      for (const session of workspace.sessions) {
+        for (const agent of session.waiting) keys.add(`${session.id}/${agent.name}`);
+      }
+    }
+    return keys;
+  }
+
+  function notifyWaiting(): void {
+    const now = waitingKeys();
+    if (waitingReady) {
+      for (const key of now) {
+        if (!waitingSeen.has(key)) {
+          const agent = key.slice(key.indexOf('/') + 1);
+          platform.notify('Waiting on you', agent);
+        }
+      }
+    }
+    waitingSeen = now;
+    waitingReady = true;
+  }
+
   return {
     state,
+    platform,
     async start() {
       try {
         client = createClient(await platform.connect());
@@ -121,6 +157,14 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
         await handshake(client, { name: 'rucher-gui' });
         options.attach?.(client);
         await Promise.all([refresh(), refreshSessions()]);
+        try {
+          const status = await client.request('server.status', {});
+          state.compact = status.compact === true;
+          state.harnesses = status.harnesses ?? [];
+        } catch {
+          state.compact = false;
+          state.harnesses = [];
+        }
         client.on('changes', ({ changes }) => {
           void refresh().catch(fail);
           if (changes.some((change) => change.entity === 'session')) {
@@ -148,6 +192,10 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     },
     select(target) {
       state.selected = target;
+      const summary = state.sessions.find((session) => session.id === target.session);
+      if (summary?.mode === 'server' && summary.attachedTo == null) {
+        void this.resumeSession(target.session).catch(fail);
+      }
     },
     async createSession(workspace, name) {
       if (!client) throw new Error('Not connected to a Rucher server');
@@ -160,17 +208,28 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       state.selected = { session: session.id, agent: null };
       return session;
     },
+    async resumeSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.resume', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async closeSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.close', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async pinWaiting(session, agents) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('queue.reorder', { session, agents });
+      await refresh();
+    },
     async resolvePermission(id, decision, answers) {
-      try {
-        await client!.request('permission.resolve', {
-          id,
-          decision,
-          ...(answers ? { answers } : {}),
-        });
-        await refresh();
-      } catch (error) {
-        fail(error);
-      }
+      await client!.request('permission.resolve', {
+        id,
+        decision,
+        ...(answers ? { answers } : {}),
+      });
+      await refresh();
     },
     async request(method, params) {
       if (!client) throw new Error('Not connected to a Rucher server');

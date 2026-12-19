@@ -158,6 +158,9 @@ export interface Agent {
   stepIndex: number | null;
   // Why its environment stopped it, while it waits blocked.
   blockedCause: string | null;
+  effort: string | null;
+  // A fork waiting for its main's turn; kept across a server restart.
+  deferred: boolean;
 }
 
 export interface StartAgentInput {
@@ -237,6 +240,8 @@ export interface AgentRow {
   workflow_run: number | null;
   step_index: number | null;
   blocked_cause: string | null;
+  effort: string | null;
+  deferred: number;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -274,6 +279,8 @@ export function toAgent(row: AgentRow): Agent {
     workflowRun: row.workflow_run === null ? null : Number(row.workflow_run),
     stepIndex: row.step_index === null ? null : Number(row.step_index),
     blockedCause: row.blocked_cause,
+    effort: row.effort ?? null,
+    deferred: row.deferred === 1,
   };
 }
 
@@ -588,6 +595,18 @@ function checkSandbox(
 export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string): Agent {
   agentById(ctx, id);
   ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
+  return agentById(ctx, id);
+}
+
+export function setAgentEffort(ctx: Ctx, id: number, effort: string | null): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET effort = ? WHERE id = ?').run(effort, id);
+  return agentById(ctx, id);
+}
+
+export function setAgentDeferred(ctx: Ctx, id: number, deferred: boolean): Agent {
+  agentById(ctx, id);
+  ctx.db.prepare('UPDATE agents SET deferred = ? WHERE id = ?').run(deferred ? 1 : 0, id);
   return agentById(ctx, id);
 }
 

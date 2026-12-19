@@ -24,7 +24,9 @@ import {
   type LaunchSuggestInput,
   listWorkspaces,
   loadWorkspace,
+  modifiedContext,
   openCarnetStore,
+  promotedContext,
   questionsData,
   queueForMain,
   resolvedConfig,
@@ -234,6 +236,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logPath: log.path,
       mcp: mcp ? { url: mcp.url } : null,
       harness: options.harnessStatus ?? null,
+      compact: runners.compactAvailable(),
+      harnesses: runners.harnesses(),
     }),
     'server.stop': (params: { force?: boolean }) => {
       if (runners.size > 0 && !params.force) return { stopping: false, runners: runners.size };
@@ -310,10 +314,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
       interrupted: await runners.interrupt(params.session, params.target),
     }),
+    'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
+      compacted: await runners.compact(params.session, params.target, params.focus),
+    }),
     'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
       const { carnet, session } = runners.resolve(params.session);
       const limit = params.limit ?? 50;
-      if (session.mode !== 'server') return { messages: [] };
       let messages: Awaited<ReturnType<HistoryReader>> = [];
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
@@ -335,12 +341,33 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : carnet.status.session(session).agents,
       };
     },
+    'agent.context': (params: { session: string; agent: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const brief = carnet.loaded(session.id, params.agent);
+      return {
+        name: brief.name,
+        kind: brief.kind,
+        context: brief.context,
+        task: brief.task,
+        mission: brief.mission,
+        attachments: brief.parts
+          .filter((part) => part.type !== 'workplace' && part.type !== 'target')
+          .map((part) => ({
+            type: part.type,
+            title: part.title,
+            bytes: part.bytes ?? null,
+            missing: part.missing === true,
+          })),
+      };
+    },
     'agent.report': (params: { session: string; agent?: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
     'agent.create': async (params: MethodParams<'agent.create'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      const forkUnavailable = runners.forkUnavailable(session);
+      const cold = params.mode === 'cold' || forkUnavailable !== null;
       const result = carnet.agents.create(session.id, {
         name: params.name,
         task: params.task,
@@ -350,8 +377,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         target: params.target,
         baseCommit: params.baseCommit,
         worktree: params.worktree,
-        cold: params.mode === 'cold' || undefined,
-        fork: params.mode === 'fork' || undefined,
+        cold: cold || undefined,
+        fork: !cold && params.mode === 'fork' ? true : undefined,
         model: params.model,
         harness: params.harness,
         mission: params.mission,
@@ -372,7 +399,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(result.step ? { step: runStepData(result.step) } : {}),
       };
     },
-    'agent.promote': async (params: MethodParams<'agent.promote'>) => {
+    'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
         kind: params.kind,
@@ -385,6 +412,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         deliver: params.deliver,
         repo: params.repo,
       });
+      tellMain(connection, carnet, session.id, [promotedContext(result.agent, result.cold)]);
       await carryOut(result.effects);
       return { agent: carnet.status.agent(result.agent), mode: result.cold ? 'cold' : 'fork' };
     },
@@ -406,9 +434,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { part: result.part, lineCount: result.lineCount, text: result.text };
     },
-    'agent.modify': async (params: { session: string; agent: string; text: string }) => {
+    'agent.modify': async (
+      params: { session: string; agent: string; text: string },
+      connection,
+    ) => {
       const { carnet, session } = runners.resolve(params.session);
       const result = carnet.agents.modify(session.id, params.agent, params.text);
+      tellMain(connection, carnet, session.id, [modifiedContext(result.agent, params.text)]);
       await carryOut(result.effects);
       return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
     },
@@ -421,6 +453,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
+    },
+    'queue.reorder': (params: { session: string; agents: string[] }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const pinned = carnet.agents
+        .reorderQueue(session.id, params.agents)
+        .filter((agent) => agent.queueOrder !== null)
+        .sort((left, right) => left.queueOrder! - right.queueOrder!);
+      return { agents: pinned.map((agent) => agent.name) };
     },
     'questions.answer': (
       params: {
@@ -468,10 +508,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const mainTokens =
         session.mode === 'server' ? runners.context(session.id)?.tokens : undefined;
       return carnet.suggestLaunch(session.id, input, {
-        forkUnavailable:
-          harness.capabilities.fork && harness.fork
-            ? null
-            : `the ${harness.id} harness cannot fork`,
+        forkUnavailable: runners.forkUnavailable(session),
         mainTokens,
         efforts: (model) => harness.capabilities.effort(model),
       });
@@ -646,7 +683,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
     });
-    mcp = await startMcpListener(store, tokens, (line) => log.write(line), runners.runtime);
+    mcp = await startMcpListener(
+      store,
+      tokens,
+      (line) => log.write(line),
+      runners.runtime,
+      () => relay.poll((event, payload) => broadcast(event, payload, false)),
+    );
     net = createServer(accept);
     mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
     // The socket only gets 0600 once bound: a private folder covers the moment before.

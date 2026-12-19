@@ -151,6 +151,10 @@ export function endTurn(thread: Thread): void {
   }
 }
 
+export function removeItem(thread: Thread, id: string): void {
+  thread.items = thread.items.filter((item) => item.id !== id);
+}
+
 export function addUserMessage(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'message', id, role: 'user', text, streaming: false, reasoning: null });
 }

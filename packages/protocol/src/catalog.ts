@@ -60,13 +60,16 @@ const KIND_FIELDS = [
 ] as const;
 
 export const KindsShowResultSchema = z.object({
-  kind: KindDefinitionSchema,
+  kind: KindDefinitionSchema.nullable(),
   path,
   // The definition first, then each base it extends.
-  chain: z.array(ChainLinkSchema).min(1),
+  chain: z.array(ChainLinkSchema),
   // The definition of the chain each field comes from; null when none sets it.
   sources: z.record(z.enum(KIND_FIELDS), z.string().nullable()),
   file: DefinitionFileSchema,
+  // The file as written, so an unparsable definition can still be read.
+  raw: z.string().nullable().optional(),
+  valid: z.boolean().optional(),
 });
 
 export const WorkflowRowSchema = z.object({
@@ -76,10 +79,12 @@ export const WorkflowRowSchema = z.object({
 export const WorkflowsListResultSchema = z.object({ workflows: z.array(WorkflowRowSchema) });
 
 export const WorkflowsShowResultSchema = z.object({
-  workflow: WorkflowDefinitionSchema,
+  workflow: WorkflowDefinitionSchema.nullable(),
   path,
-  chain: z.array(ChainLinkSchema).min(1),
+  chain: z.array(ChainLinkSchema),
   file: DefinitionFileSchema,
+  raw: z.string().nullable().optional(),
+  valid: z.boolean().optional(),
 });
 
 // The editors write the user or the workspace layer; built-ins are read-only.
@@ -115,8 +120,12 @@ export const DefinitionCheckResultSchema = z.object({
   problems: z.array(DefinitionProblemSchema),
 });
 
-// Refused with the problems when the draft does not check.
-export const DefinitionSaveParamsSchema = DefinitionDraftSchema.extend({ workspace });
+// Refused with the problems when the draft does not check. `raw` writes the file as typed, so an
+// unparsable definition can be fixed in the editor.
+export const DefinitionSaveParamsSchema = DefinitionDraftSchema.extend({
+  workspace,
+  raw: z.string().optional(),
+});
 
 // By default the version that masks it under the same name, extending it; with `as`, a copy.
 export const DefinitionCustomizeParamsSchema = z.object({
@@ -131,4 +140,10 @@ export const DefinitionSaveResultSchema = z.object({
   layer: EditableLayerSchema,
   path: z.string(),
   created: z.boolean(),
+});
+
+export const DefinitionDeleteResultSchema = z.object({
+  name,
+  layer: EditableLayerSchema,
+  path: z.string(),
 });

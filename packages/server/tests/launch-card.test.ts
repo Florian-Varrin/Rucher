@@ -105,6 +105,53 @@ test('launch.suggest fills the card without the main, and says why a fork is not
   await Promise.all(stops.splice(0).map((stop) => stop()));
   const { client: other } = await boot(fakeHarness());
   expect(await other.request('launch.suggest', { session: SESSION, kind: 'plan' })).toMatchObject({
+    mode: 'cold',
+    forkUnavailable: 'the main has no conversation yet',
+    mission: 'You are a plan agent.',
+  });
+});
+
+test('a fresh session stores a launch as cold, and a fork after the main has spoken', async () => {
+  const { client } = await boot(fakeHarness());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'fresh',
+    kind: 'active',
+  });
+  expect(
+    await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
+  ).toMatchObject({
+    mode: 'cold',
+    forkUnavailable: 'the main has no conversation yet',
+  });
+  await expect(
+    client.request('agent.create', {
+      session: session.id,
+      name: 'ttl',
+      task: 'Plan the ttl',
+      kind: 'plan',
+      mode: 'fork',
+    }),
+  ).rejects.toMatchObject({ data: { code: 'MISSION_REQUIRED' } });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Plan the ttl',
+    kind: 'plan',
+    mode: 'fork',
+    mission: 'Plan the ttl.',
+  });
+  expect(created.mode).toBe('cold');
+  expect(created.agent).toMatchObject({ name: 'ttl', kind: 'plan' });
+
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'hello',
+  });
+  expect(
+    await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
+  ).toMatchObject({
     mode: 'fork',
     forkUnavailable: null,
     mission: null,

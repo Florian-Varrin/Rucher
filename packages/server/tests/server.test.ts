@@ -160,6 +160,14 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   const { sessions } = await client.request('session.list', { workspace: 'shop' });
   expect(sessions.map((item) => [item.name, item.attachedTo?.kind])).toEqual([['cache', 'server']]);
 
+  const compacted = await client.request('chat.compact', {
+    session: 'cache',
+    target: { to: 'main' },
+    focus: 'the cache',
+  });
+  expect(compacted).toEqual({ compacted: true });
+  expect(runner.sent.at(-1)?.text).toBe('/compact the cache');
+
   const closed = await client.request('session.close', { session: 'cache' });
   expect(closed.session).toMatchObject({ status: 'idle', attachedTo: null });
   expect(runner.closed).toBe(true);
@@ -295,6 +303,7 @@ test('subscribers get the changes feed and the events derived from it', async ()
       harness: 'claude-code',
       activity: expect.any(String),
       permissions: [expect.objectContaining({ tool: 'Bash' })],
+      compact: true,
     },
   ]);
   const late = await connect(server);
@@ -618,6 +627,56 @@ test('a failed reopen keeps an existing session that has no conversation yet', a
   store.close();
 });
 
+test('an agent on a closed session reopens its main, and starts even when the main cannot', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'detached',
+    kind: 'active',
+  });
+  await client.request('session.close', { session: 'detached' });
+  const attached = async () =>
+    (await client.request('session.list', { workspace: 'shop' })).sessions.find(
+      (item) => item.id === session.id,
+    )?.attachedTo;
+  expect(await attached()).toBeNull();
+  const create = (name: string) =>
+    client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind: 'research',
+      mode: 'cold',
+      mission: `${name}.`,
+    });
+  const agentRunner = (id: number) =>
+    harness.runners.find((runner) => runner.opts.agent?.id === id && !runner.closed);
+  const first = (await create('first')).agent.id;
+  await vi.waitFor(async () => expect(await attached()).toMatchObject({ kind: 'server' }));
+  expect(agentRunner(first)).toBeDefined();
+
+  await client.request('session.close', { session: 'detached' });
+  const start = harness.start.bind(harness);
+  const resume = harness.resume.bind(harness);
+  const refuseMain = (opts: { agent?: unknown }) => {
+    if (opts.agent === undefined) throw new Error('main gone');
+  };
+  harness.start = (opts) => (refuseMain(opts), start(opts));
+  harness.resume = (id, opts) => (refuseMain(opts), resume(id, opts));
+  const second = (await create('second')).agent.id;
+  await vi.waitFor(() => expect(agentRunner(second)).toBeDefined());
+  expect(await attached()).toBeNull();
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'first' },
+    text: 'again',
+  });
+  await vi.waitFor(() => expect(agentRunner(first)).toBeDefined());
+  const log = readFileSync(join(env.RUCHER_HOME!, 'state', 'server.log'), 'utf8');
+  expect(log.match(/did not reopen: .*main gone/g)).toHaveLength(2);
+});
+
 test('a runner that never stops is released once the close times out', async () => {
   const { server, harness } = await boot(0, 20, 50);
   const client = await connect(server);
@@ -631,4 +690,147 @@ test('a runner that never stops is released once the close times out', async () 
   const reply = next(client, 'chat.message');
   await client.request('chat.send', { session: 'stuck', target: { to: 'main' }, text: 'back' });
   expect((await reply).text).toBe('echo: back');
+});
+
+test('chat.compact reaches the main, an agent and all, and refuses a thread', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'compact',
+    kind: 'active',
+  });
+  await client.request('chat.send', { session: 'compact', target: { to: 'main' }, text: 'hi' });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const agent = harness.runners.find((runner) => runner.opts.agent?.id === created.agent.id)!;
+  expect(
+    await client.request('chat.compact', {
+      session: 'compact',
+      target: { to: 'agent', name: 'look' },
+      focus: 'the cache',
+    }),
+  ).toEqual({ compacted: true });
+  expect(agent.sent.at(-1)?.text).toBe('/compact the cache');
+  expect(
+    await client.request('chat.compact', { session: 'compact', target: { to: 'all' } }),
+  ).toEqual({ compacted: true });
+  expect(harness.runners[0]!.sent.at(-1)?.text).toBe('/compact');
+  await expect(
+    client.request('chat.compact', { session: 'compact', target: { to: 'thread', id: 1 } }),
+  ).rejects.toBeInstanceOf(ProtocolError);
+  harness.capabilities.compact = false;
+  await expect(
+    client.request('chat.compact', { session: 'compact', target: { to: 'main' } }),
+  ).rejects.toBeInstanceOf(ProtocolError);
+});
+
+test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'queue',
+    kind: 'active',
+  });
+  const report = (name: string) => {
+    const path = join(env.RUCHER_HOME!, `${name}.md`);
+    writeFileSync(path, '## For the main\n\n- done\n');
+    return path;
+  };
+  for (const name of ['look', 'scan']) {
+    await client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind: 'research',
+      mode: 'cold',
+      mission: `${name}.`,
+    });
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: `call agent_done ${JSON.stringify({ name, report_path: report(name) })}`,
+    });
+  }
+  await vi.waitFor(async () => {
+    const view = (await client.request('state.snapshot', {})).workspaces[0]!.sessions[0]!;
+    expect(view.waiting.map((agent) => agent.name).sort()).toEqual(['look', 'scan']);
+  });
+  expect(
+    await client.request('queue.reorder', { session: session.id, agents: ['scan', 'look'] }),
+  ).toEqual({ agents: ['scan', 'look'] });
+  const context = await client.request('agent.context', { session: session.id, agent: 'look' });
+  expect(context).toMatchObject({ name: 'look', kind: 'research', mission: 'look.' });
+  expect(context.attachments.every((part) => part.type !== 'workplace')).toBe(true);
+
+  await client.request('kinds.save', {
+    layer: 'user',
+    name: 'checker',
+    fields: {
+      abbr: 'ck',
+      mode: 'fork',
+      access: 'read-only',
+      produces: ['report'],
+      supervisor: ['read'],
+      then: ['inject'],
+    },
+    body: 'Check the docs.',
+  });
+  expect(await client.request('kinds.delete', { name: 'checker' })).toMatchObject({
+    name: 'checker',
+    layer: 'user',
+  });
+  await client.request('workflows.save', {
+    layer: 'user',
+    name: 'short',
+    extends: 'feature',
+    fields: {},
+    body: '',
+  });
+  expect(await client.request('workflows.delete', { name: 'short' })).toMatchObject({
+    name: 'short',
+    layer: 'user',
+  });
+});
+
+test('closing a session denies a pending permission, and an MCP write pokes the feed', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'poke',
+    kind: 'active',
+  });
+  await client.request('state.subscribe', { since: 0 });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: 'poke',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  await asked;
+  const resolved = next(client, 'permission.resolved');
+  await client.request('session.close', { session: 'poke' });
+  expect(await resolved).toMatchObject({ decision: 'deny' });
+
+  await client.request('session.resume', { session: 'poke' });
+  const { url, token } = harness.runners.at(-1)!.opts.mcp;
+  const mcp = new McpClient({ name: 'test', version: '0.0.0' });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  );
+  const changed = next(client, 'changes');
+  await mcp.callTool({ name: 'table_set', arguments: { text: 'Poked' } });
+  await changed;
+  await mcp.close();
+  expect(session.id).toBeTruthy();
 });

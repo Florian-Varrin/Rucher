@@ -12,6 +12,9 @@ defineProps<{
   // The session runs in the server, so its gestures go through it.
   served: boolean;
   context?: ContextGaugeText | undefined;
+  harness?: string | undefined;
+  model?: string | null | undefined;
+  workflow?: string | undefined;
 }>();
 const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
 </script>
@@ -23,6 +26,10 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
       <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
       <span class="kind">[{{ agent.abbr }}]</span>
       <strong>{{ agent.name }}</strong>
+      <span v-if="harness || model" class="run">{{
+        [harness, model].filter(Boolean).join('/')
+      }}</span>
+      <span v-if="workflow" class="run">{{ workflow }}</span>
       <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
       <span
         v-if="context"
@@ -96,6 +103,11 @@ li {
 .kind {
   font-family: var(--mono);
   font-size: 0.8em;
+  color: var(--muted);
+}
+.run {
+  font-family: var(--mono);
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .action {

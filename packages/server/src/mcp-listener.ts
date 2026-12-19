@@ -40,11 +40,13 @@ export async function startMcpListener(
   tokens: Tokens,
   log: (line: string) => void,
   runtime?: AgentRuntime,
+  afterTool?: () => void,
 ): Promise<McpListener> {
   const handler = createHttpHandler({
     carnetOf: (session) => store.forSession(session),
     identify: (token) => tokens.identify(token),
     runtime,
+    afterTool: afterTool ? () => afterTool() : undefined,
     onerror: (error) => log(`mcp: ${error.message}`),
   });
   const server = createServer((request, out) => {

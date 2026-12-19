@@ -20,7 +20,7 @@ import {
   workflowSnapshot,
 } from '@rucher/config';
 import { type DefinitionLayer, RucherError } from '@rucher/protocol';
-import { rucherPaths, writeFileAtomic } from '@rucher/system';
+import { removeFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 
 export type DefinitionCategory = 'kinds' | 'workflows';
 export type EditableLayer = Exclude<DefinitionLayer, 'built-in'>;
@@ -45,6 +45,12 @@ export interface SavedDefinition {
   layer: EditableLayer;
   path: string;
   created: boolean;
+}
+
+export interface DeletedDefinition {
+  name: string;
+  layer: EditableLayer;
+  path: string;
 }
 
 const NOUN = { kinds: 'kind', workflows: 'workflow' } as const;
@@ -173,7 +179,9 @@ export function saveDefinition(
   workspace: DefinitionOwner | null,
   category: DefinitionCategory,
   draft: DefinitionDraft,
+  raw?: string,
 ): SavedDefinition {
+  if (raw !== undefined) return saveRaw(env, workspace, category, draft, raw);
   const file = draftFile(env, workspace, category, draft);
   const problems = draftProblems(env, workspace, category, file);
   if (problems.length) {
@@ -184,6 +192,31 @@ export function saveDefinition(
   }
   writeFileAtomic(file.path, file.source);
   return { name: draft.name, layer: draft.layer, path: file.path, created: file.created };
+}
+
+function saveRaw(
+  env: NodeJS.ProcessEnv,
+  workspace: DefinitionOwner | null,
+  category: DefinitionCategory,
+  draft: DefinitionDraft,
+  raw: string,
+): SavedDefinition {
+  const current: Layered<unknown> = registries(env, workspace, category)[category];
+  const existing = current.all.find(
+    (definition) => definition.layer === draft.layer && definition.name === draft.name,
+  );
+  const path =
+    existing?.path ??
+    join(layerDirectory(env, workspace, category, draft.layer), `${draft.name}.md`);
+  const problems = draftProblems(env, workspace, category, { path, source: raw });
+  if (problems.length) {
+    throw new RucherError(
+      CODE[category],
+      `${NOUN[category]} ${draft.name} not saved: ${problems.map(problemText).join('; ')}`,
+    );
+  }
+  writeFileAtomic(path, raw);
+  return { name: draft.name, layer: draft.layer, path, created: existing === undefined };
 }
 
 /**
@@ -249,4 +282,29 @@ export function customizeDefinition(
     fields: { ...resolved.value },
     body: kindSnapshot(resolved).contract,
   });
+}
+
+/** Removes the user or workspace file of that name; a built-in stays. */
+export function deleteDefinition(
+  env: NodeJS.ProcessEnv,
+  workspace: DefinitionOwner | null,
+  category: DefinitionCategory,
+  name: string,
+): DeletedDefinition {
+  const found = registries(env, workspace, category);
+  const registry: Layered<unknown> = found[category];
+  const layers: EditableLayer[] = workspace ? ['workspace', 'user'] : ['user'];
+  const definition = layers
+    .map((layer) =>
+      registry.all.find((item) => item.layer === layer && item.name === name && item.path),
+    )
+    .find((item) => item !== undefined);
+  if (!definition?.path) {
+    throw new RucherError(
+      CODE[category],
+      `No ${NOUN[category]} file named ${name} in the ${workspace ? 'workspace or user' : 'user'} layer`,
+    );
+  }
+  removeFile(definition.path);
+  return { name, layer: definition.layer as EditableLayer, path: definition.path };
 }

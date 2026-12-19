@@ -111,6 +111,14 @@ export class Runners {
       ...options,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
+      openMain: (session) => {
+        if (session.mode !== 'server' || this.live.has(session.id)) return;
+        try {
+          this.resume(session.id);
+        } catch (error) {
+          this.options.log(`session ${session.id} did not reopen: ${(error as Error).message}`);
+        }
+      },
     });
   }
 
@@ -172,6 +180,24 @@ export class Runners {
     this.agents.setEffort(agent, effort);
   }
 
+  // Why this session's main cannot be forked now; null when it can.
+  forkUnavailable(session: Session): string | null {
+    const { harness } = this.options;
+    if (!harness.capabilities.fork || !harness.fork) {
+      return `the ${harness.id} harness cannot fork`;
+    }
+    if (!this.mainState(session).conversed) return 'the main has no conversation yet';
+    return null;
+  }
+
+  compactAvailable(): boolean {
+    return this.options.harness.capabilities.compact;
+  }
+
+  harnesses(): HarnessId[] {
+    return [this.options.harness.id];
+  }
+
   ids(): string[] {
     return [...this.live.keys()];
   }
@@ -189,6 +215,7 @@ export class Runners {
         activity: live.activity,
         permissions: this.permissions.of(live.session, undefined),
         ...(live.context ? { context: live.context } : {}),
+        compact: this.compactAvailable() && typeof live.runner.compact === 'function',
       })),
       ...this.agents.info(),
     ];
@@ -310,6 +337,7 @@ export class Runners {
     this.options.changed();
     void this.consume(carnet, live);
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
+    if (!created) this.agents.resumeDeferred(session.id);
     return sessionSummary(attached);
   }
 
@@ -418,6 +446,7 @@ export class Runners {
     const live = this.live.get(session.id)!;
     refuseClosing(live, session);
     live.activity = 'working';
+    live.conversed = true;
     carnet.turn.start(session.id);
     this.options.changed();
     const context = this.mainContext(session.id, 'message');
@@ -442,6 +471,49 @@ export class Runners {
       case 'main':
         return this.interruptMain(session);
     }
+  }
+
+  async compact(
+    reference: string,
+    target: ChatTarget = { to: 'main' },
+    focus?: string,
+  ): Promise<boolean> {
+    if (!this.compactAvailable()) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `The ${this.options.harness.id} harness cannot compact`,
+      );
+    }
+    const { carnet, session } = this.resolve(reference);
+    switch (target.to) {
+      case 'agent':
+        return this.agents.compact(carnet.agents.require(session.id, target.name).id, focus);
+      case 'all': {
+        let compacted = this.live.has(session.id) && (await this.compactMain(session, focus));
+        for (const id of this.agents.working(session.id)) {
+          compacted = (await this.agents.compact(id, focus)) || compacted;
+        }
+        return compacted;
+      }
+      case 'thread':
+        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to compact');
+      case 'main':
+        return this.compactMain(session, focus);
+    }
+  }
+
+  private async compactMain(session: Session, focus?: string): Promise<boolean> {
+    if (!this.live.has(session.id)) this.resume(session.id);
+    const live = this.live.get(session.id)!;
+    refuseClosing(live, session);
+    if (!live.runner.compact) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `The ${this.options.harness.id} harness cannot compact`,
+      );
+    }
+    await live.runner.compact(focus);
+    return true;
   }
 
   private async interruptMain(session: Session): Promise<boolean> {

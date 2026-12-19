@@ -13,8 +13,11 @@ import {
 import {
   type ContextGauge,
   type ContextGaugeView,
+  EFFORTS,
   type Effort,
+  ERROR_CODES,
   type Harness,
+  ProtocolError,
   RucherError,
   type Runner,
   type RunnerEvent,
@@ -59,6 +62,7 @@ export interface AgentRunnersOptions {
   changed: () => void;
   log: (line: string) => void;
   main: (session: Session) => MainState;
+  openMain: (session: Session) => void;
   closeTimeoutMs?: number | undefined;
 }
 
@@ -97,6 +101,8 @@ export function stopRunningAgents(carnet: Carnet, session: string, note: string)
       const after = carnet.agents.turnEnded(agent.id);
       if (after) ended.push(after);
     } else carnet.agents.moveStatus(agent.id, 'running', note);
+    // A restart keeps deferred: the next resume starts the fork, since the main is idle.
+    if (agent.deferred && note !== STOPPED_BY_RESTART) carnet.agents.setDeferred(agent.id, false);
   }
   return ended;
 }
@@ -105,9 +111,8 @@ export function stopRunningAgents(carnet: Carnet, session: string, note: string)
 export class AgentRunners {
   private readonly live = new Map<number, AgentLive>();
   // Forks launched while their main was in a turn: they start from the whole turn once it ends.
+  // The deferred flag is on the agent row; the waiting messages stay in memory.
   private readonly deferred = new Map<number, { session: string; messages: string[] }>();
-  // An explicit effort from agent.create, which the agent row does not keep.
-  private readonly efforts = new Map<number, Effort>();
 
   constructor(private readonly options: AgentRunnersOptions) {}
 
@@ -123,6 +128,8 @@ export class AgentRunners {
       activity: live.activity,
       permissions: this.options.permissions.of(live.session, live.name),
       ...(live.context ? { context: live.context } : {}),
+      compact:
+        this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
     }));
   }
 
@@ -156,7 +163,15 @@ export class AgentRunners {
   }
 
   setEffort(id: number, effort: Effort | undefined): void {
-    if (effort) this.efforts.set(id, effort);
+    if (!effort) return;
+    const { carnet } = this.locate(id);
+    carnet.agents.setEffort(id, effort);
+  }
+
+  private effortOf(agent: Agent): Effort | undefined {
+    return agent.effort && (EFFORTS as readonly string[]).includes(agent.effort)
+      ? (agent.effort as Effort)
+      : undefined;
   }
 
   isLive(id: number): boolean {
@@ -216,10 +231,20 @@ export class AgentRunners {
     const fork = agent.context !== 'cold' && this.canFork(main);
     if (fork && this.options.main(main).working) {
       this.deferred.set(agent.id, { session: agent.session, messages });
+      carnet.agents.setDeferred(agent.id, true);
       this.options.log(`agent ${agent.name} starts when the main's turn ends`);
       return;
     }
+    if (agent.deferred) carnet.agents.setDeferred(agent.id, false);
     await this.start(carnet, agent, main, fork ? 'fork' : 'cold', messages);
+  }
+
+  /** After a restart, a deferred fork starts when its session is opened: the main is idle. */
+  resumeDeferred(session: string): void {
+    const carnet = this.options.store.forSession(session);
+    for (const agent of carnet.agents.list(session)) {
+      if (agent.status === 'running' && agent.deferred) void this.launch(agent.id);
+    }
   }
 
   /** The main's turn ended, or its runner stopped: the forks waiting for it start. */
@@ -249,10 +274,11 @@ export class AgentRunners {
         `${agent.name} runs on ${agent.harness}, this server on ${harness.id}`,
       );
     }
+    this.options.openMain(main);
     const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
     const prepared = prepareAgentStart(carnet, agent, main, { cold });
     const token = tokens.mint({ session: agent.session, agent: agent.id });
-    const effort = this.efforts.get(agent.id);
+    const effort = this.effortOf(agent);
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
     const opts: StartOpts = {
@@ -349,9 +375,29 @@ export class AgentRunners {
     });
   }
 
+  async compact(id: number, focus?: string): Promise<boolean> {
+    const live = this.live.get(id);
+    if (!live || live.closing) {
+      throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, `Agent ${id} is not running`);
+    }
+    if (!live.runner.compact) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `The ${this.options.harness.id} harness cannot compact`,
+      );
+    }
+    await live.runner.compact(focus);
+    return true;
+  }
+
   async close(id: number): Promise<void> {
     this.deferred.delete(id);
-    this.efforts.delete(id);
+    try {
+      const { carnet, agent } = this.locate(id);
+      if (agent.deferred) carnet.agents.setDeferred(id, false);
+    } catch {
+      // The row may already be gone.
+    }
     await this.stop(id);
   }
 
@@ -365,7 +411,13 @@ export class AgentRunners {
   /** Stops the session's agents; those still working wait for Modify to resume them. */
   async closeSession(carnet: Carnet, session: string): Promise<void> {
     for (const [id, waiting] of this.deferred) {
-      if (waiting.session === session) this.deferred.delete(id);
+      if (waiting.session !== session) continue;
+      this.deferred.delete(id);
+      try {
+        carnet.agents.setDeferred(id, false);
+      } catch {
+        // The row may already be gone.
+      }
     }
     const stopping = [...this.live.values()].filter((live) => live.session === session);
     await Promise.all(stopping.map((live) => this.stop(live.id)));

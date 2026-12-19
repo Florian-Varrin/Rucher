@@ -1,0 +1,21 @@
+{
+  "method": "workflows.delete",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "method": "workflows.delete",
+    "params": {
+      "workspace": "shop",
+      "name": "hotfix"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 61,
+    "result": {
+      "name": "hotfix",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/workflows/hotfix.md"
+    }
+  }
+}

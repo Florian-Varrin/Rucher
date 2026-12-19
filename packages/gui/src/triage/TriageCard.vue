@@ -29,6 +29,7 @@ interface Launched {
   // The workspace's repos, when the kind needs a worktree and the workspace has several.
   repos: string[];
   repo: string;
+  mission: string | null;
   error: string | null;
 }
 
@@ -136,7 +137,14 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
 // only a worktree in a workspace of several repos waits for the human to pick one.
 async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
   for (const planned of plannedAgents(findings)) {
-    const item = reactive<Launched>({ planned, state: 'failed', repos: [], repo: '', error: null });
+    const item = reactive<Launched>({
+      planned,
+      state: 'failed',
+      repos: [],
+      repo: '',
+      mission: null,
+      error: null,
+    });
     state.launched.push(item);
     try {
       const params = launchParams(props.session, props.agent, planned);
@@ -146,6 +154,8 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
         task: params.task,
         attachments: params.attachments,
       });
+      item.mission =
+        suggestion.mode === 'cold' ? (suggestion.mission ?? params.task ?? null) : null;
       if (suggestion.repos.length > 1) {
         Object.assign(item, { state: 'repo', repos: suggestion.repos, repo: suggestion.repos[0] });
         continue;
@@ -162,6 +172,7 @@ async function launch(item: Launched): Promise<void> {
     await props.pupitre.request('agent.create', {
       ...launchParams(props.session, props.agent, item.planned),
       ...(item.repo ? { repo: item.repo } : {}),
+      ...(item.mission ? { mission: item.mission } : {}),
     });
     Object.assign(item, { state: 'launched', error: null });
   } catch (error) {
@@ -179,6 +190,26 @@ async function ignore(): Promise<void> {
   const finding = current.value;
   if (finding && state.reason.trim()) {
     await decide([{ n: finding.n, decision: 'ignored', reason: state.reason.trim() }]);
+  }
+}
+
+function shortcut(event: KeyboardEvent): void {
+  if (state.ignoring || event.altKey || event.ctrlKey || event.metaKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
+  if (!current.value) return;
+  if (event.key === '1') {
+    event.preventDefault();
+    void decide([{ n: current.value.n, decision: 'fix' }]);
+  } else if (event.key === '2') {
+    event.preventDefault();
+    ignore();
+  } else if (event.key === '3') {
+    event.preventDefault();
+    void decide([{ n: current.value.n, decision: 'deferred' }]);
+  } else if (event.key === '4') {
+    event.preventDefault();
+    void discuss();
   }
 }
 
@@ -238,6 +269,7 @@ onMounted(() => {
     data-testid="triage-card"
     aria-labelledby="triage-title"
     @close="emit('close')"
+    @keydown="shortcut"
   >
     <header>
       <h2 id="triage-title">Findings of {{ agent }}</h2>

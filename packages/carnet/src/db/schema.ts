@@ -916,6 +916,10 @@ CREATE TABLE main_context (
 CREATE INDEX main_context_session ON main_context(session, id);
 CREATE INDEX main_context_agent ON main_context(agent_id);
 `,
+  `
+ALTER TABLE agents ADD COLUMN effort TEXT;
+ALTER TABLE agents ADD COLUMN deferred INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

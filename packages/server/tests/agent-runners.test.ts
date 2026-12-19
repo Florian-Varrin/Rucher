@@ -459,6 +459,88 @@ test('a harness that fails keeps the write and notes why; a closed session stops
   }
 });
 
+test('a deferred fork kept across a restart starts when its session is resumed', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const { agent } = carnet.agents.create(session.id, {
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  carnet.agents.setDeferred(agent.id, true);
+  store.close();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const held = openCarnetStore({ env });
+  try {
+    expect(held.forSession(session.id).agents.require(session.id, 'look')).toMatchObject({
+      status: 'running',
+      deferred: true,
+      note: 'stopped: server restarted',
+    });
+  } finally {
+    held.close();
+  }
+  await client.request('session.resume', { session: session.id });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the deferred fork');
+  const reopened = openCarnetStore({ env });
+  try {
+    expect(reopened.forSession(session.id).agents.require(session.id, 'look').deferred).toBe(false);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('an explicit effort is kept when the agent resumes after a restart', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const { agent } = carnet.agents.create(session.id, {
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  carnet.agents.setEffort(agent.id, 'high');
+  store.close();
+  const { harness, server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  await client.request('session.resume', { session: session.id });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the resumed agent');
+  expect(runnerOf(harness, agent.id)?.opts.effort).toBe('high');
+});
+
 test('agents a dead server left running wait with a note until Modify resumes them', async () => {
   const { root, env } = home();
   const store = openCarnetStore({ env });

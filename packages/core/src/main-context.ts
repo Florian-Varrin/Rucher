@@ -6,8 +6,10 @@ import {
   type EndedLine,
   type InjectedLine,
   type LaunchedLine,
-  renderMainContext,
+  type ModifiedLine,
+  type PromotedLine,
   type TriagedLine,
+  renderMainContext,
 } from '@rucher/render';
 import type { AnswerResult } from './actions/agents.ts';
 import type { DecideResult } from './actions/findings.ts';
@@ -51,6 +53,16 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
 export function injectedContext(result: InjectResult): EnqueueMainContextInput {
   const data: InjectedLine = { name: result.agent.name, part: result.part, text: result.text };
   return { kind: 'agent.injected', agentId: result.agent.id, data };
+}
+
+export function promotedContext(agent: Agent, cold: boolean): EnqueueMainContextInput {
+  const data: PromotedLine = { name: agent.name, kind: agent.kind, mode: cold ? 'cold' : 'fork' };
+  return { kind: 'agent.promoted', agentId: agent.id, data };
+}
+
+export function modifiedContext(agent: Agent, text: string): EnqueueMainContextInput {
+  const data: ModifiedLine = { name: agent.name, text };
+  return { kind: 'agent.modified', agentId: agent.id, data };
 }
 
 export function discussionContexts(discussions: readonly Discussion[]): EnqueueMainContextInput[] {

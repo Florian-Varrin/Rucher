@@ -21,6 +21,8 @@ export interface EditorsState {
   shown: Shown | null;
   // null when the selected definition is a built-in, shown read-only.
   draft: Draft | null;
+  // The file as written, when it cannot be parsed into a form.
+  raw: string | null;
   // null until checked; emptied by any change to the draft.
   problems: Problem[] | null;
   busy: boolean;
@@ -41,6 +43,7 @@ export interface Editors {
   changed(): void;
   check(): Promise<boolean>;
   save(): Promise<void>;
+  remove(): Promise<void>;
 }
 
 export function createEditors(): Editors {
@@ -53,12 +56,14 @@ export function createEditors(): Editors {
     selected: null,
     shown: null,
     draft: null,
+    raw: null,
     problems: null,
     busy: false,
     notice: null,
     error: null,
   });
   let client: Client | undefined;
+  let poll: ReturnType<typeof setInterval> | undefined;
 
   const scope = () => (state.workspace ? { workspace: state.workspace } : {});
 
@@ -87,6 +92,7 @@ export function createEditors(): Editors {
     state.selected = null;
     state.shown = null;
     state.draft = null;
+    state.raw = null;
     state.problems = null;
     state.notice = null;
   }
@@ -94,28 +100,25 @@ export function createEditors(): Editors {
   async function open(name: string): Promise<void> {
     clearSelection();
     state.selected = name;
-    const row = state.rows.find((item) => item.name === name);
-    if (row && !row.valid) {
-      // An invalid file cannot be read back: its problems, and a blank draft that replaces it.
-      const { problems } = await client!.request(`${state.category}.check`, scope());
-      state.problems = problems.filter(
-        (problem) => problem.path === row.path || problem.name === name,
-      );
-      if (row.layer !== 'built-in') {
-        state.draft = { ...newDraft(state.category, row.layer), name, isNew: false };
-      }
-      return;
-    }
     const shown =
       state.category === 'kinds'
         ? await client!.request('kinds.show', { ...scope(), name })
         : await client!.request('workflows.show', { ...scope(), name });
     state.shown = shown;
-    const layer = shown.chain[0]!.layer;
-    state.draft =
-      shown.file && layer !== 'built-in'
-        ? newDraft(state.category, layer, { name, ...shown.file })
-        : null;
+    const layer = shown.chain[0]?.layer;
+    if (shown.valid === false) {
+      const { problems } = await client!.request(`${state.category}.check`, scope());
+      state.problems = problems.filter(
+        (problem) => problem.path === shown.path || problem.name === name,
+      );
+    }
+    if (shown.file && layer && layer !== 'built-in') {
+      state.draft = newDraft(state.category, layer, { name, ...shown.file });
+      return;
+    }
+    if (shown.valid === false && shown.raw != null && layer && layer !== 'built-in') {
+      state.raw = shown.raw;
+    }
   }
 
   async function reload(name: string | null): Promise<void> {
@@ -143,9 +146,24 @@ export function createEditors(): Editors {
       state.open = true;
       state.workspace = workspace;
       await guarded(() => reload(state.selected));
+      if (typeof window !== 'undefined') {
+        clearInterval(poll);
+        poll = setInterval(() => {
+          if (!state.open || state.busy) return;
+          void guarded(async () => {
+            await list();
+            if (state.draft || state.raw != null) return;
+            if (state.selected && state.rows.some((row) => row.name === state.selected)) {
+              await open(state.selected);
+            }
+          });
+        }, 2000);
+        (poll as unknown as { unref?: () => void }).unref?.();
+      }
     },
     hide() {
       state.open = false;
+      clearInterval(poll);
     },
     async setCategory(category) {
       if (category === state.category) return;
@@ -191,6 +209,25 @@ export function createEditors(): Editors {
     // Checked first, so a refused draft shows its problems in the form, not as an error.
     async save() {
       await guarded(async () => {
+        if (state.raw != null && !state.draft) {
+          const shown = state.shown!;
+          const layer = shown.chain[0]!.layer as EditableLayer;
+          const params = {
+            ...scope(),
+            layer,
+            name: state.selected!,
+            fields: {},
+            body: '',
+            raw: state.raw,
+          };
+          const saved =
+            state.category === 'kinds'
+              ? await client!.request('kinds.save', params)
+              : await client!.request('workflows.save', params);
+          await reload(saved.name);
+          state.notice = `Saved ${saved.path}`;
+          return;
+        }
         if ((await check()).length > 0) return;
         const params = { ...scope(), ...draftParams(state.draft!) };
         const saved =
@@ -199,6 +236,18 @@ export function createEditors(): Editors {
             : await client!.request('workflows.save', params);
         await reload(saved.name);
         state.notice = `${saved.created ? 'Created' : 'Saved'} ${saved.path}`;
+      });
+    },
+    async remove() {
+      await guarded(async () => {
+        const name = state.selected!;
+        if (typeof confirm === 'function' && !confirm(`Delete ${name}?`)) return;
+        const deleted =
+          state.category === 'kinds'
+            ? await client!.request('kinds.delete', { ...scope(), name })
+            : await client!.request('workflows.delete', { ...scope(), name });
+        await reload(null);
+        state.notice = `Deleted ${deleted.path}`;
       });
     },
   };

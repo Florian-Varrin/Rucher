@@ -1,0 +1,21 @@
+{
+  "method": "kinds.delete",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "method": "kinds.delete",
+    "params": {
+      "workspace": "shop",
+      "name": "security-review"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 60,
+    "result": {
+      "name": "security-review",
+      "layer": "workspace",
+      "path": "/home/dev/.config/rucher/workspaces/shop/kinds/security-review.md"
+    }
+  }
+}

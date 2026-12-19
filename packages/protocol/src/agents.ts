@@ -227,6 +227,23 @@ export const AgentCreateResultSchema = z.object({
 export const AgentListParamsSchema = z.object({ session, all: z.boolean().optional() });
 export const AgentListResultSchema = z.object({ agents: z.array(AgentViewSchema) });
 
+export const AgentContextParamsSchema = z.object({ session, agent });
+export const AgentContextResultSchema = z.object({
+  name: agent,
+  kind: z.string(),
+  context: AgentModeSchema.nullable(),
+  task: z.string().nullable(),
+  mission: z.string().nullable(),
+  attachments: z.array(
+    z.object({
+      type: z.string(),
+      title: z.string(),
+      bytes: z.number().int().nonnegative().nullable(),
+      missing: z.boolean(),
+    }),
+  ),
+});
+
 // Without an agent, the first one waiting on the human.
 export const AgentReportParamsSchema = z.object({ session, agent: agent.optional() });
 export const AgentReportResultSchema = z.object({ summary: ReportSummarySchema.nullable() });

@@ -125,7 +125,7 @@ export function launchParams(
   };
 }
 
-// What the main is asked when findings are fixed in main: the client's triage is not queued for it.
+// What the main is asked when findings are fixed in main.
 export function inMainMessage(review: string, findings: readonly FindingData[]): string {
   const lines = findings.map((finding) => {
     const where = finding.location ? ` ${finding.location}` : '';

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
+import type { MethodResult } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import QuestionsCard from '../questions/QuestionsCard.vue';
@@ -15,6 +16,7 @@ import type { Pupitre } from './store.ts';
 
 const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher }>();
 const state = props.pupitre.state;
+const loaded = ref<MethodResult<'agent.context'> | null>(null);
 
 const workspaces = computed(() => treeOf(state));
 const sessions = computed(() => workspaces.value.flatMap((workspace) => workspace.sessions));
@@ -27,6 +29,61 @@ const current = computed(() =>
 const view = computed(() => current.value?.view ?? null);
 const main = computed(() => mainLine(view.value ?? { main: null, turn: null }));
 const runners = computed(() => state.snapshot?.runners ?? []);
+const summary = computed(() => state.sessions.find((item) => item.id === current.value?.id));
+const workflows = reactive<Record<string, string>>({});
+
+function runnerOfAgent(agent: string) {
+  return runners.value.find(
+    (runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent,
+  );
+}
+
+watch(
+  () => [state.selected?.session, state.selected?.agent] as const,
+  async ([session, agent]) => {
+    loaded.value = null;
+    if (!session || !agent) return;
+    try {
+      loaded.value = await props.pupitre.request('agent.context', { session, agent });
+    } catch {
+      loaded.value = null;
+    }
+  },
+);
+
+watch(
+  () => view.value?.agents.map((agent) => agent.name).join(',') ?? '',
+  async () => {
+    const session = current.value?.id;
+    if (!session) return;
+    for (const agent of view.value?.agents ?? []) {
+      try {
+        const { summary: report } = await props.pupitre.request('agent.report', {
+          session,
+          agent: agent.name,
+        });
+        const step = report?.step;
+        workflows[agent.name] = step
+          ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}`
+          : '';
+      } catch {
+        workflows[agent.name] = '';
+      }
+    }
+  },
+);
+
+async function pin(agent: string, delta: number): Promise<void> {
+  const session = current.value?.id;
+  const waiting = view.value?.waiting.map((item) => item.name) ?? [];
+  const at = waiting.indexOf(agent);
+  const next = at + delta;
+  if (!session || at < 0 || next < 0 || next >= waiting.length) return;
+  const order = [...waiting];
+  const [moved] = order.splice(at, 1);
+  order.splice(next, 0, moved!);
+  await props.pupitre.pinWaiting(session, order);
+}
 
 // The selected session's are resolved in place, on its main or agent; the other sessions' wait
 // here, since a pending permission holds its runner whichever session is on screen.
@@ -51,7 +108,7 @@ function gaugeOf(agent: string) {
 
 function permissionsOf(agent: string | null) {
   return runners.value
-    .filter((runner) => runner.session === current.value?.id && runner.agent === agent)
+    .filter((runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent)
     .flatMap((runner) => runner.permissions);
 }
 
@@ -61,7 +118,7 @@ const strays = computed(() => {
   return runners.value
     .filter(
       (runner) =>
-        runner.session === current.value?.id && runner.agent !== null && !listed.has(runner.agent),
+        runner.session === current.value?.id && runner.agent != null && !listed.has(runner.agent),
     )
     .flatMap((runner) =>
       runner.permissions.map((permission) => ({ permission, who: runner.agent! })),
@@ -146,6 +203,32 @@ async function askMain(session: string, text: string): Promise<void> {
         <p class="main" data-testid="main-line">
           <span aria-hidden="true">{{ main.emoji }}</span> {{ main.text }}
         </p>
+        <p v-if="summary" class="muted" data-testid="session-run">
+          {{ summary.harness ?? 'harness' }}{{ summary.model ? `/${summary.model}` : '' }}
+        </p>
+        <section
+          v-if="state.selected?.agent"
+          class="agent-context"
+          data-testid="agent-context"
+          aria-label="Agent context"
+        >
+          <p class="muted">
+            {{ state.selected.agent }}
+            · {{ view?.agents.find((item) => item.name === state.selected?.agent)?.kind }} ·
+            {{ view?.agents.find((item) => item.name === state.selected?.agent)?.status }}
+            <template v-if="view?.agents.find((item) => item.name === state.selected?.agent)?.note">
+              · {{ view?.agents.find((item) => item.name === state.selected?.agent)?.note }}
+            </template>
+          </p>
+          <p v-if="loaded?.mission" data-testid="agent-mission">{{ loaded.mission }}</p>
+          <p v-else-if="loaded?.task" class="muted">{{ loaded.task }}</p>
+          <ul v-if="loaded?.attachments.length" data-testid="agent-attachments">
+            <li v-for="(part, index) in loaded.attachments" :key="index">
+              {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
+              }}{{ part.missing ? ' · missing' : '' }}
+            </li>
+          </ul>
+        </section>
         <PermissionCard
           v-for="permission in permissionsOf(null)"
           :key="permission.id"
@@ -178,19 +261,40 @@ async function askMain(session: string, text: string): Promise<void> {
         </h3>
         <p v-if="!view?.waiting.length" class="muted">nothing</p>
         <ol v-else data-testid="waiting">
-          <AgentRow
-            v-for="agent in view.waiting"
-            :key="agent.id"
-            :pupitre="pupitre"
-            :agent="agent"
-            :permissions="permissionsOf(agent.name)"
-            :context="gaugeOf(agent.name)"
-            :served="current.served"
-            @open="open(agent)"
-            @answer="openCard('questions', agent.name)"
-            @triage="openCard('triage', agent.name)"
-            @next="openCard('report', agent.name)"
-          />
+          <template v-for="agent in view.waiting" :key="agent.id">
+            <AgentRow
+              :pupitre="pupitre"
+              :agent="agent"
+              :permissions="permissionsOf(agent.name)"
+              :context="gaugeOf(agent.name)"
+              :served="current.served"
+              :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+              :model="agent.model"
+              :workflow="workflows[agent.name] || undefined"
+              @open="open(agent)"
+              @answer="openCard('questions', agent.name)"
+              @triage="openCard('triage', agent.name)"
+              @next="openCard('report', agent.name)"
+            />
+            <div v-if="current.served" class="pin">
+              <button
+                type="button"
+                :data-testid="`pin-up-${agent.name}`"
+                :aria-label="`Move ${agent.name} up`"
+                @click="pin(agent.name, -1)"
+              >
+                Up
+              </button>
+              <button
+                type="button"
+                :data-testid="`pin-down-${agent.name}`"
+                :aria-label="`Move ${agent.name} down`"
+                @click="pin(agent.name, 1)"
+              >
+                Down
+              </button>
+            </div>
+          </template>
         </ol>
       </section>
 
@@ -205,6 +309,9 @@ async function askMain(session: string, text: string): Promise<void> {
             :permissions="permissionsOf(agent.name)"
             :context="gaugeOf(agent.name)"
             :served="current.served"
+            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+            :model="agent.model"
+            :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
           />
         </ul>
@@ -222,6 +329,9 @@ async function askMain(session: string, text: string): Promise<void> {
             :permissions="permissionsOf(agent.name)"
             :context="gaugeOf(agent.name)"
             :served="current.served"
+            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+            :model="agent.model"
+            :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
           />
         </ul>
@@ -327,6 +437,21 @@ ol {
   border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 0.85rem;
+}
+.pin {
+  display: flex;
+  gap: 0.3rem;
+  margin: 0 0 0.3rem 1.6rem;
+}
+.pin button {
+  font: inherit;
+  font-size: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--field);
+  color: inherit;
+  border-radius: 4px;
+  padding: 0 0.4rem;
+  cursor: pointer;
 }
 .legend {
   margin-top: auto;

@@ -36,6 +36,8 @@ export const AgentViewSchema = z.object({
   reportPath: z.string().nullable(),
   sandbox: z.string().nullable(),
   target: z.string().nullable(),
+  harness: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
@@ -111,13 +113,14 @@ export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 
 export const RunnerInfoSchema = z.object({
   session: z.string(),
-  // The agent it runs; null for the session's main.
-  agent: z.string().nullable(),
+  // The agent it runs; null for the session's main. Absent on an older server.
+  agent: z.string().nullable().optional(),
   harness: z.enum(HARNESS_IDS),
   activity: z.enum(['working', 'waiting', 'idle']),
   permissions: z.array(PendingPermissionSchema),
   // Unknown until the runner's first turn ends.
   context: ContextGaugeSchema.optional(),
+  compact: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

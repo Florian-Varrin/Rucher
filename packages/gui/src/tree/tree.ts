@@ -8,6 +8,7 @@ export interface TreeSession {
   title: string;
   // Only a server session's main takes messages here.
   served: boolean;
+  attached: 'server' | 'interactive' | null;
   view: SessionView | null;
 }
 
@@ -52,6 +53,7 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
       name: summary.name ?? summary.id.slice(0, 8),
       title: sessionTitle(summary),
       served: summary.mode === 'server',
+      attached: summary.attachedTo?.kind ?? null,
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -62,6 +64,7 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
       name: view.name ?? id.slice(0, 8),
       title: sessionTitle(view),
       served: view.interface === 'rucher',
+      attached: null,
       view,
     });
   }

@@ -51,6 +51,8 @@ export interface AgentView {
   reportPath: string | null;
   sandbox: string | null;
   target: string | null;
+  harness: string | null;
+  model: string | null;
 }
 
 export interface SessionView {
@@ -139,6 +141,8 @@ function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
     reportPath: agent.reportPath,
     sandbox: agent.sandbox,
     target: agent.target,
+    harness: agent.harness,
+    model: agent.model,
   };
 }
 

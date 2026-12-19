@@ -46,6 +46,17 @@ export interface AnsweredLine {
   status: string | null;
 }
 
+export interface PromotedLine {
+  name: string;
+  kind: string;
+  mode: string;
+}
+
+export interface ModifiedLine {
+  name: string;
+  text: string;
+}
+
 export interface ClosedLine {
   name: string;
   reason?: string | undefined;
@@ -131,6 +142,12 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'discussion.opened': (data: DiscussionLine, actor) => ({
     line: `discussion opened${by(actor)} on ${data.item} ${data.n}/${data.total}: the human continues it in this chat`,
+  }),
+  'agent.promoted': (data: PromotedLine, actor) => ({
+    line: `promoted${by(actor)} · ${data.kind} · ${data.mode}`,
+  }),
+  'agent.modified': (data: ModifiedLine, actor) => ({
+    line: `modified${by(actor)}${data.text ? ` · ${short(data.text, TASK_LIMIT)}` : ''}`,
   }),
   'questions.answered': answered,
   'agent.closed': (data: ClosedLine, actor) => ({

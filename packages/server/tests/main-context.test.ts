@@ -206,6 +206,35 @@ test('an inject and a discussion from a client are queued; a blocked end says wh
   expect(text).toContain('blocked: redis down · waits on the human');
 });
 
+test('a promote and a Modify from a client are queued for the main', async () => {
+  const { client, session, main, report } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await finish(client, session.id, 'look', { report_path: report('look') });
+  await client.request('agent.promote', {
+    session: session.id,
+    agent: 'look',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan it.',
+  });
+  await client.request('agent.modify', {
+    session: session.id,
+    agent: 'look',
+    text: 'Keep the cron.',
+  });
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  const text = main.sent[0]!.text;
+  expect(text).toContain('promoted by the human (gui) · plan · cold');
+  expect(text).toContain('modified by the human (gui) · Keep the cron.');
+});
+
 test('a line leaves the queue once, whatever the route, even across a server restart', async () => {
   const { client, session, channel, stop, root, env, main } = await boot();
   const create = (target: Client, name: string) =>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
+import Config from './config/Config.vue';
 import LaunchCard from './launch/LaunchCard.vue';
 import { createLauncher } from './launch/store.ts';
 import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
+import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
@@ -29,7 +31,40 @@ const pupitre = createPupitre(currentPlatform(), {
 });
 const layout = createLayout();
 const state = pupitre.state;
-onMounted(() => void pupitre.start());
+const paletteOpen = ref(false);
+const configOpen = ref(false);
+const workspace = computed(() => editorsWorkspace(state));
+const paletteActions = computed(() => [
+  {
+    id: 'launch',
+    label: 'Launch an agent',
+    run: () => document.querySelector<HTMLButtonElement>('[data-testid="launch-open"]')?.click(),
+  },
+  {
+    id: 'editors',
+    label: 'Kinds and workflows',
+    run: () => void editors.show(workspace.value),
+  },
+  { id: 'config', label: 'Config', run: () => (configOpen.value = true) },
+  {
+    id: 'compact',
+    label: 'Compact',
+    run: () => document.querySelector<HTMLButtonElement>('[data-testid="compact"]')?.click(),
+  },
+]);
+
+function onKey(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
+    event.preventDefault();
+    paletteOpen.value = !paletteOpen.value;
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKey);
+  void pupitre.start();
+});
+onUnmounted(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
@@ -46,6 +81,15 @@ onMounted(() => void pupitre.start());
       >
         Kinds and workflows
       </button>
+      <button
+        type="button"
+        class="open-editors"
+        data-testid="open-config"
+        :disabled="state.connection !== 'open'"
+        @click="configOpen = true"
+      >
+        Config
+      </button>
       <p role="status" data-testid="connection" :data-state="state.connection">
         {{ state.connection }}
       </p>
@@ -57,7 +101,7 @@ onMounted(() => void pupitre.start());
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
-        <Chat :pupitre="pupitre" :chat="chat" />
+        <Chat :pupitre="pupitre" :chat="chat" :launcher="launcher" :references="references" />
       </main>
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
@@ -68,6 +112,13 @@ onMounted(() => void pupitre.start());
       </div>
     </div>
     <Editors v-if="editors.state.open" :editors="editors" :pupitre="state" />
+    <Config
+      :pupitre="pupitre"
+      :open="configOpen"
+      :workspace="workspace"
+      @close="configOpen = false"
+    />
+    <Palette :open="paletteOpen" :actions="paletteActions" @close="paletteOpen = false" />
   </div>
 </template>
 

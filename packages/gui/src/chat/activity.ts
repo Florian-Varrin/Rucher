@@ -29,7 +29,7 @@ export function runnerOf(
   agent: string | null,
 ): RunnerInfo | undefined {
   return state.snapshot?.runners.find(
-    (runner) => runner.session === session && runner.agent === agent,
+    (runner) => runner.session === session && (runner.agent ?? null) === agent,
   );
 }
 

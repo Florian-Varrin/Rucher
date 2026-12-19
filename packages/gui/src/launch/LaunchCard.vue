@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { type AttachmentInput, EFFORTS, HARNESS_IDS } from '@rucher/protocol';
+import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import { treeOf } from '../tree/tree.ts';
@@ -256,7 +256,7 @@ function key(event: KeyboardEvent): void {
           <span>Harness</span>
           <select v-model="form.harness" data-testid="launch-harness" @change="launcher.changed()">
             <option :value="null">default ({{ suggestion?.harness }})</option>
-            <option v-for="id in HARNESS_IDS" :key="id" :value="id">{{ id }}</option>
+            <option v-for="id in pupitre.state.harnesses" :key="id" :value="id">{{ id }}</option>
           </select>
         </label>
         <label class="field">

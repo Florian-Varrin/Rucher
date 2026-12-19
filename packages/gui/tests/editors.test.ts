@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -140,6 +140,24 @@ test('a draft that does not check shows its problems and is not written', async 
   expect(state.selected).toBe('checker');
   expect(state.shown?.path).toMatch(/kinds\/checker\.md$/);
   expect(existsSync(state.shown!.path!)).toBe(true);
+});
+
+test('an invalid kind opens for editing, and a raw file can be saved once it checks', async () => {
+  const editors = await editorsOnServer();
+  const { state } = editors;
+  const folder = join(roots[0]!, 'config', 'kinds');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'broken.md'), '---\nname: broken\nabbr: [\n---\nNope.\n');
+  await editors.show(WORKSPACE);
+  await editors.select('broken');
+  expect(state.shown?.valid).toBe(false);
+  expect(state.raw).toContain('abbr: [');
+  expect(state.draft).toBeNull();
+  state.raw = `---\nname: broken\nabbr: br\nmode: fork\naccess: read-only\nproduces: [report]\nsupervisor: [read]\nthen: [inject]\n---\nBroken no more.\n`;
+  await editors.save();
+  expect(state.error).toBeNull();
+  expect(state.shown?.valid).toBe(true);
+  expect(state.draft).toMatchObject({ name: 'broken', kind: { abbr: 'br' } });
 });
 
 test('a workflow copied under another name is every step set, in the layer chosen', async () => {

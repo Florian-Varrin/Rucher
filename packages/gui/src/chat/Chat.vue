@@ -1,16 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
+import type { Launcher } from '../launch/store.ts';
 import type { Pupitre, Target } from '../pupitre/store.ts';
+import { carriesFiles, droppedPaths } from '../references/paths.ts';
+import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../pupitre/context.ts';
 import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
+import Markdown from './Markdown.vue';
 import { routeInput } from './route.ts';
 import { type Chat, threadKey } from './store.ts';
 import { formatDuration, type StreamMode, visibleItems } from './thread.ts';
+import { vimKey, type VimState } from './vim.ts';
 import ToolGroup from './ToolGroup.vue';
 import type { ToolCall } from './tools.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
+const props = defineProps<{
+  pupitre: Pupitre;
+  chat: Chat;
+  launcher: Launcher;
+  references: References;
+}>();
 const state = props.pupitre.state;
 
 const session = computed(() => {
@@ -31,6 +41,14 @@ const target = computed<Target | null>(() =>
 );
 const targetName = computed(() => agent.value?.name ?? 'the main');
 const served = computed(() => session.value?.served === true);
+const interactive = computed(() => session.value !== null && session.value.served !== true);
+const summary = computed(() =>
+  props.pupitre.state.sessions.find((item) => item.id === session.value?.id),
+);
+const detached = computed(() => served.value && summary.value?.attachedTo == null);
+const heldInteractive = computed(
+  () => interactive.value && summary.value?.attachedTo?.kind === 'interactive',
+);
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
@@ -50,14 +68,15 @@ const failed = computed(
 const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
 const working = computed(() =>
   (state.snapshot?.runners ?? []).flatMap((item) =>
-    item.session === session.value?.id && item.agent !== null ? [item.agent] : [],
+    item.session === session.value?.id && item.agent != null ? [item.agent] : [],
   ),
 );
 
 watch(
-  () => (served.value && target.value ? threadKey(target.value) : undefined),
+  () => (session.value && target.value ? threadKey(target.value) : undefined),
   (key) => {
     if (key && target.value) {
+      vim.insert = true;
       props.chat.thread(target.value);
       void props.chat.open(target.value);
     }
@@ -79,8 +98,18 @@ const gauge = computed(() => {
 });
 
 const draft = ref('');
+const drafts: string[] = [];
+const compactFocus = ref('');
+const editorNotice = ref<string | null>(null);
+const kinds = ref<string[]>([]);
+const kindsFor = ref<string | null>(null);
+const vim = reactive<VimState>({ insert: true });
+const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
+const composer = ref<HTMLTextAreaElement | null>(null);
 let stick = true;
+let editorChord = false;
+const canCompact = computed(() => served.value && runner.value?.compact === true);
 
 function onScroll(): void {
   const element = scroller.value;
@@ -101,9 +130,38 @@ watch(
   },
 );
 
+async function loadKinds(): Promise<void> {
+  const workspace = summary.value?.workspace ?? null;
+  if (kindsFor.value === workspace && kinds.value.length > 0) return;
+  try {
+    const listed = await props.pupitre.request('kinds.list', workspace ? { workspace } : {});
+    kinds.value = listed.kinds.filter((row) => row.valid).map((row) => row.name);
+    kindsFor.value = workspace;
+  } catch {
+    kinds.value = [];
+    kindsFor.value = workspace;
+  }
+}
+
 async function send(): Promise<void> {
-  if (!target.value) return;
-  const routed = routeInput(draft.value, target.value.agent, agentNames.value);
+  if (!target.value || !served.value) return;
+  await loadKinds();
+  const routed = routeInput(draft.value, target.value.agent, agentNames.value, kinds.value);
+  if ('type' in routed) {
+    if (routed.type === 'incomplete') {
+      routeNotice.value = 'Name the kind or workflow, then the task.';
+      return;
+    }
+    routeNotice.value = null;
+    draft.value = '';
+    const workspace = summary.value?.workspace ?? null;
+    await props.launcher.open(target.value.session, workspace, {
+      task: routed.instructions,
+      pick: routed.kind ?? '',
+    });
+    props.launcher.setName(routed.name);
+    return;
+  }
   if (!routed.text) return;
   draft.value = '';
   stick = true;
@@ -111,13 +169,73 @@ async function send(): Promise<void> {
 }
 
 function key(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && running.value && target.value) {
+    event.preventDefault();
+    void props.chat.interrupt(target.value);
+    return;
+  }
+  if (composer.value && vimKey(event, composer.value, vim)) {
+    draft.value = composer.value.value;
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void send();
-  } else if (event.key === 'Escape' && running.value && target.value) {
+  } else if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
-    void props.chat.interrupt(target.value);
+    if (draft.value) {
+      drafts.push(draft.value);
+      draft.value = '';
+    } else if (drafts.length > 0) {
+      draft.value = drafts.pop() ?? '';
+    }
+  } else if (event.key === 'x' && event.ctrlKey) {
+    event.preventDefault();
+    editorChord = true;
+  } else if (editorChord && event.key === 'e' && event.ctrlKey) {
+    event.preventDefault();
+    editorChord = false;
+    if (props.pupitre.platform.id === 'web') {
+      editorNotice.value = 'The editor opens in the desktop app.';
+    } else {
+      void props.pupitre.platform
+        .editText(draft.value)
+        .then((edited) => {
+          if (edited !== null) draft.value = edited;
+        })
+        .catch(() => undefined);
+    }
+  } else {
+    editorChord = false;
   }
+}
+
+async function compact(): Promise<void> {
+  if (!target.value) return;
+  const focus = compactFocus.value.trim();
+  compactFocus.value = '';
+  await props.chat.compact(target.value, focus || undefined);
+}
+
+async function resume(): Promise<void> {
+  if (!session.value) return;
+  await props.pupitre.resumeSession(session.value.id);
+}
+
+function drop(event: DragEvent): void {
+  if (!event.dataTransfer) return;
+  event.preventDefault();
+  const { paths, unnamed } = droppedPaths(event.dataTransfer);
+  if (paths.length > 0) void props.references.add(paths);
+  else if (unnamed > 0) {
+    props.references.fail(
+      'The browser gives no path for a dropped file: type its absolute path below.',
+    );
+  }
+}
+
+function over(event: DragEvent): void {
+  if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
 function setMode(mode: StreamMode): void {
@@ -168,10 +286,28 @@ function contextLabel(lines: string[]): string {
     </header>
 
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
-    <div v-else-if="!served" class="empty" data-testid="chat-interactive">
-      This session runs in its own terminal: its chat stays there.
-    </div>
+    <template v-else-if="interactive">
+      <p class="empty" data-testid="chat-interactive">
+        This session runs in its own terminal: the transcript is read-only here.
+        <template v-if="heldInteractive"> It is attached to that terminal.</template>
+        <template v-else>
+          Resume in Rucher is refused: a Claude Code session stays in its terminal.
+        </template>
+      </p>
+      <ol class="thread" role="log" data-testid="thread">
+        <li v-if="thread?.history === 'loading'" class="notice">Loading the history…</li>
+        <li v-for="item in items" :key="item.id" :class="item.kind">
+          <div v-if="item.kind === 'message' && item.text" class="bubble" :class="item.role">
+            {{ item.text }}
+          </div>
+        </li>
+      </ol>
+    </template>
     <template v-else>
+      <p v-if="detached" class="empty" data-testid="chat-detached">
+        This server session is detached.
+        <button type="button" data-testid="resume-session" @click="resume">Resume</button>
+      </p>
       <ol
         ref="scroller"
         class="thread"
@@ -198,14 +334,22 @@ function contextLabel(lines: string[]): string {
               <p>{{ item.reasoning.text }}</p>
             </details>
             <div
-              v-if="item.text"
-              class="bubble"
-              :class="[item.role, { streaming: item.streaming }]"
-              :data-role="item.role"
+              v-if="item.text && item.role === 'user'"
+              class="bubble user"
+              :class="{ streaming: item.streaming }"
+              data-role="user"
               data-testid="message"
             >
               {{ item.text }}
             </div>
+            <Markdown
+              v-else-if="item.text"
+              class="bubble markdown"
+              :class="{ streaming: item.streaming }"
+              data-role="assistant"
+              data-testid="message"
+              :text="item.text"
+            />
           </template>
           <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waitingOn" />
           <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
@@ -217,21 +361,47 @@ function contextLabel(lines: string[]): string {
           <p v-else role="alert">{{ item.text }}</p>
         </li>
       </ol>
+      <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
+        {{ editorNotice }}
+      </p>
+      <p v-if="routeNotice" class="notice" role="status" data-testid="route-notice">
+        {{ routeNotice }}
+      </p>
+      <p class="notice" data-testid="vim-mode">{{ vim.insert ? 'insert' : 'normal' }}</p>
       <p v-if="activity" class="activity" role="status" data-testid="activity">{{ activity }}</p>
       <p v-else-if="failed" class="activity failed" role="status" data-testid="activity">
         ⚠ turn failed
       </p>
-      <form class="composer" @submit.prevent="send">
+      <form class="composer" @submit.prevent="send" @dragover="over" @drop="drop">
         <textarea
+          ref="composer"
           v-model="draft"
           rows="3"
           :aria-label="`Message to ${targetName}`"
-          :placeholder="`Message ${targetName} · @agent or @all to route · Enter sends, Shift+Enter for a new line, Esc stops`"
+          :placeholder="`Message ${targetName} · @agent or @all to route · /agent to launch · Enter sends, Shift+Enter for a new line, Esc stops`"
           data-testid="composer"
-          :disabled="state.connection !== 'open'"
+          :disabled="state.connection !== 'open' || detached"
           @keydown="key"
         />
         <div class="actions">
+          <input
+            v-if="canCompact"
+            v-model="compactFocus"
+            class="focus"
+            data-testid="compact-focus"
+            placeholder="Compact focus"
+            aria-label="Optional compact focus"
+          />
+          <button
+            v-if="canCompact"
+            type="button"
+            data-testid="compact"
+            :aria-label="`Compact ${targetName}`"
+            :disabled="state.connection !== 'open' || detached"
+            @click="compact"
+          >
+            Compact
+          </button>
           <button
             v-if="running"
             type="button"
@@ -245,7 +415,7 @@ function contextLabel(lines: string[]): string {
             type="submit"
             data-testid="send"
             :aria-label="`Send to ${targetName}`"
-            :disabled="!draft.trim() || state.connection !== 'open'"
+            :disabled="!draft.trim() || state.connection !== 'open' || detached"
           >
             Send
           </button>
@@ -335,6 +505,26 @@ h2 {
   background: var(--selected);
   border-radius: 8px;
   padding: 0.4rem 0.7rem;
+}
+.markdown :deep(p) {
+  margin: 0.2rem 0;
+}
+.markdown :deep(pre) {
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.markdown :deep(code) {
+  font-family: var(--mono);
+}
+.focus {
+  font: inherit;
+  width: 8rem;
+  color: inherit;
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.2rem 0.4rem;
 }
 .bubble.streaming::after {
   content: '▍';

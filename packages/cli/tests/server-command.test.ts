@@ -147,6 +147,26 @@ test('chat creates a server session, talks to its main, answers a permission', a
   expect(harness.runners[1]?.opts.sessionId).toBe(harness.runners[0]?.id);
 });
 
+test('chat prints AskUserQuestion and refuses Allow without answers', async () => {
+  const { io, harness } = await boot();
+  const input = typed(io, [
+    ['use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}', 'AskUserQuestion:'],
+    ['y', 'needs answers'],
+    ['n', 'denied'],
+    ['/quit'],
+  ]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'ask', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('Keep the cron?');
+  expect(output).toContain('Allow without answers is refused');
+  expect(output).toContain('AskUserQuestion needs answers: use the GUI, or type n to skip.');
+  expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual([
+    'use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}',
+  ]);
+});
+
 test('chat drops a permission answered by another client, and keeps slash commands', async () => {
   const { io, server, harness } = await boot();
   const other = await connectOrSpawn({

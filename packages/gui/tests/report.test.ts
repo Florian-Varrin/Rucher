@@ -103,6 +103,7 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     openInEditor: () => Promise.resolve(),
+    editText: () => Promise.resolve(null),
     pickFile: () => Promise.resolve(null),
   };
 }
@@ -159,14 +160,14 @@ test('a plan reads as blocks, a fence nested in a list item kept as code', () =>
   expect(markdownBlocks(plan)).toEqual([
     { type: 'heading', level: 1, text: 'p: the plan as answered' },
     { type: 'heading', level: 2, text: 'Plan' },
-    { type: 'text', text: '1. Create it with:' },
+    { type: 'list', ordered: true, items: ['Create it with:'] },
     {
       type: 'code',
       lang: 'markdown',
       text: 'Requires Go.\n\nBuild with `go build`.',
       indent: 3,
     },
-    { type: 'text', text: '2. Check' },
+    { type: 'list', ordered: true, items: ['Check'] },
   ]);
   expect(markdownBlocks('```\nopen')).toEqual([
     { type: 'code', lang: '', text: 'open', indent: 0 },

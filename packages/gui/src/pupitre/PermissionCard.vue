@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import { toolDetail, toolTarget } from '../chat/tools.ts';
 import { ASK_USER_QUESTION, askAnswers, askedQuestions } from '../questions/questions.ts';
@@ -21,6 +21,16 @@ const summary = computed(
 const detail = computed(
   () => toolDetail(props.permission.input) ?? JSON.stringify(props.permission.input, null, 2),
 );
+const error = ref<string | null>(null);
+
+async function resolve(decision: 'allow' | 'deny', given?: Record<string, string>): Promise<void> {
+  error.value = null;
+  try {
+    await props.pupitre.resolvePermission(props.permission.id, decision, given);
+  } catch (caught) {
+    error.value = (caught as Error).message;
+  }
+}
 
 function toggle(question: string, label: string, multi: boolean): void {
   const current = picks[question] ?? [];
@@ -82,7 +92,7 @@ function picked(question: string, label: string): boolean {
           data-testid="ask-answer"
           :disabled="!answers"
           :aria-label="`Answer ${who}'s questions`"
-          @click="answers && pupitre.resolvePermission(permission.id, 'allow', answers)"
+          @click="answers && resolve('allow', answers)"
         >
           Answer
         </button>
@@ -90,7 +100,7 @@ function picked(question: string, label: string): boolean {
           type="button"
           data-testid="ask-skip"
           :aria-label="`Skip ${who}'s questions`"
-          @click="pupitre.resolvePermission(permission.id, 'deny')"
+          @click="resolve('deny')"
         >
           Skip
         </button>
@@ -109,7 +119,7 @@ function picked(question: string, label: string): boolean {
           class="primary"
           data-testid="permission-allow"
           :aria-label="`Allow ${who} ${permission.tool}: ${summary}`"
-          @click="pupitre.resolvePermission(permission.id, 'allow')"
+          @click="resolve('allow')"
         >
           Allow
         </button>
@@ -117,12 +127,15 @@ function picked(question: string, label: string): boolean {
           type="button"
           data-testid="permission-deny"
           :aria-label="`Deny ${who} ${permission.tool}: ${summary}`"
-          @click="pupitre.resolvePermission(permission.id, 'deny')"
+          @click="resolve('deny')"
         >
           Deny
         </button>
       </div>
     </template>
+    <p v-if="error" class="error" role="alert" :data-testid="`permission-error-${permission.id}`">
+      {{ error }}
+    </p>
   </div>
 </template>
 
@@ -196,6 +209,11 @@ legend {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.15rem 0.4rem;
+}
+.error {
+  margin: 0.3rem 0 0;
+  color: var(--danger);
+  font-size: 0.8rem;
 }
 .buttons {
   display: flex;

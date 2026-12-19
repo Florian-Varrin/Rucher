@@ -7,6 +7,8 @@ import {
   AgentCreateResultSchema,
   AgentInjectParamsSchema,
   AgentInjectResultSchema,
+  AgentContextParamsSchema,
+  AgentContextResultSchema,
   AgentListParamsSchema,
   AgentListResultSchema,
   AgentModifyParamsSchema,
@@ -36,6 +38,7 @@ import {
   DefinitionCheckResultSchema,
   DefinitionCustomizeParamsSchema,
   DefinitionParamsSchema,
+  DefinitionDeleteResultSchema,
   DefinitionSaveParamsSchema,
   DefinitionSaveResultSchema,
   DefinitionsParamsSchema,
@@ -46,6 +49,8 @@ import {
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
+  ChatCompactParamsSchema,
+  ChatCompactResultSchema,
   ChatHistoryParamsSchema,
   ChatHistoryResultSchema,
   ChatInterruptParamsSchema,
@@ -54,6 +59,8 @@ import {
   ChatSendResultSchema,
   ConfigShowParamsSchema,
   PermissionResolveParamsSchema,
+  QueueReorderParamsSchema,
+  QueueReorderResultSchema,
   PermissionResolveResultSchema,
   SessionCreateParamsSchema,
   SessionListParamsSchema,
@@ -108,6 +115,8 @@ export const ServerStatusResultSchema = z.object({
       warning: z.string().nullable(),
     })
     .nullable(),
+  compact: z.boolean().optional(),
+  harnesses: z.array(z.string().min(1)).optional(),
 });
 
 export const ServerStopParamsSchema = z.object({
@@ -143,15 +152,18 @@ export const METHODS = {
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'agent.create': finalMethod(AgentCreateParamsSchema, AgentCreateResultSchema),
   'agent.list': finalMethod(AgentListParamsSchema, AgentListResultSchema),
+  'agent.context': finalMethod(AgentContextParamsSchema, AgentContextResultSchema),
   'agent.report': finalMethod(AgentReportParamsSchema, AgentReportResultSchema),
   'agent.promote': finalMethod(AgentPromoteParamsSchema, AgentPromoteResultSchema),
   'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
+  'queue.reorder': finalMethod(QueueReorderParamsSchema, QueueReorderResultSchema),
 
   // One method for every target, so @agent needs nothing new.
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
+  'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
   'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),
   'chat.commands': draft('server step 3'),
 
@@ -171,11 +183,13 @@ export const METHODS = {
   'kinds.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
   'kinds.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
+  'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
   'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
   'workflows.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
   'workflows.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'workflows.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
+  'workflows.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'profiles.list': draft('config (P2)'),
   'profiles.show': draft('config (P2)'),
   'profiles.check': draft('config (P2)'),

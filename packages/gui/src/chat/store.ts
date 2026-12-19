@@ -6,6 +6,7 @@ import {
   addNotice,
   addUserMessage,
   applyEvent,
+  removeItem,
   type ChatEvent,
   endTurn,
   loadHistory,
@@ -30,6 +31,7 @@ export interface Chat {
   // From the open thread, to wherever the target sends it.
   send(from: Target, target: ChatTarget, text: string, recipients: Recipients): Promise<void>;
   interrupt(target: Target): Promise<void>;
+  compact(target: Target, focus?: string): Promise<void>;
   setMode(target: Target, mode: StreamMode): void;
 }
 
@@ -129,14 +131,22 @@ export function createChat(): Chat {
     async send(from, target, text, recipients) {
       if (!client) return;
       const reach = reached(from, target, recipients);
-      for (const each of reach) addUserMessage(thread(each), `sent-${++counter}`, text);
+      const optimistic: { target: Target; id: string }[] = [];
+      for (const each of reach) {
+        const id = `sent-${++counter}`;
+        addUserMessage(thread(each), id, text);
+        optimistic.push({ target: each, id });
+      }
       if (!reach.some((each) => threadKey(each) === threadKey(from))) {
         const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`;
-        addUserMessage(thread(from), `sent-${++counter}`, shown);
+        const id = `sent-${++counter}`;
+        addUserMessage(thread(from), id, shown);
+        optimistic.push({ target: from, id });
       }
       try {
         await client.request('chat.send', { session: from.session, target, text });
       } catch (error) {
+        for (const item of optimistic) removeItem(thread(item.target), item.id);
         failed(from, error);
       }
     },
@@ -145,6 +155,17 @@ export function createChat(): Chat {
         await client?.request('chat.interrupt', {
           session: target.session,
           target: chatTarget(target),
+        });
+      } catch (error) {
+        failed(target, error);
+      }
+    },
+    async compact(target, focus) {
+      try {
+        await client?.request('chat.compact', {
+          session: target.session,
+          target: chatTarget(target),
+          ...(focus ? { focus } : {}),
         });
       } catch (error) {
         failed(target, error);

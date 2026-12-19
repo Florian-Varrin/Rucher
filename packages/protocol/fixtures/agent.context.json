@@ -1,0 +1,31 @@
+{
+  "method": "agent.context",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "method": "agent.context",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-plan"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 32,
+    "result": {
+      "name": "redis-plan",
+      "kind": "plan",
+      "context": "cold",
+      "task": "Plan the Redis client",
+      "mission": "Plan the Redis client for shop-api.",
+      "attachments": [
+        {
+          "type": "reference",
+          "title": "Cache notes",
+          "bytes": 120,
+          "missing": false
+        }
+      ]
+    }
+  }
+}

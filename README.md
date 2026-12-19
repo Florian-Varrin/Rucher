@@ -11,6 +11,7 @@ Components and workflows for multi-agent development with coding agents. Claude 
 - **Sessions:** named, resumable Claude Code conversations, tracked in one SQLite database (Carnet).
 - **Agents:** research, plan, implement and review agents, launched and handled one at a time.
 - **A status pane** (`rucher status --watch`) and a line in Claude Code: what the main agent does, what waits on you, what runs.
+- **A GUI** over the Rucher server: the same tree, chat and pupitre, for a server session.
 - **Memory:** what a workspace learned, decided or ruled out, brought into its sessions.
 
 ## Status
@@ -38,6 +39,8 @@ packages/protocol             shared types and schemas (published)
 packages/carnet               SQLite schema and data access (published)
 packages/core                 the logic: actions, hooks, guard, launch, MCP tools
 packages/cli                  the rucher binary, bundling the private packages (published)
+packages/server               the Rucher server: sessions, runners, protocol
+packages/gui                  the graphical client over the server protocol
 packages/system, config, render, harness-claude-code, mcp   private packages
 plugins/claude-code           Claude Code plugin, shipped in the CLI: hooks, skills, cold agents, status line mod
 docs/                         the documentation; docs/workflow.md and docs/kinds/ are the sources of the Claude Code plugin's skills
