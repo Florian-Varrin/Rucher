@@ -13,7 +13,6 @@ import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
-import References from './references/References.vue';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
 import { createView } from './shell/view.ts';
@@ -109,7 +108,6 @@ onUnmounted(() => {
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
           <Pupitre :pupitre="pupitre" :chat="chat" :launcher="launcher" />
-          <References :pupitre="pupitre" :references="references" />
         </div>
       </div>
     </div>

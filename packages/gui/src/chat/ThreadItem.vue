@@ -7,6 +7,7 @@ import type { ToolCall } from './tools.ts';
 defineProps<{
   item: ThreadItem;
   mode: StreamMode;
+  label: string;
   waiting: (tool: ToolCall) => boolean;
 }>();
 
@@ -21,56 +22,77 @@ function contextLabel(lines: string[]): string {
 </script>
 
 <template>
-  <li :class="item.kind" :data-testid="`item-${item.kind}`">
-    <template v-if="item.kind === 'message'">
-      <details v-if="item.reasoning && mode === 'full'" class="reasoning" data-testid="reasoning">
-        <summary>{{ reasoningLabel(item.reasoning.durationMs) }}</summary>
-        <p>{{ item.reasoning.text }}</p>
+  <li class="row" :class="item.kind" :data-testid="`item-${item.kind}`">
+    <span class="gutter" aria-hidden="true">{{ label }}</span>
+    <div class="body">
+      <template v-if="item.kind === 'message'">
+        <details v-if="item.reasoning && mode === 'full'" class="reasoning" data-testid="reasoning">
+          <summary>{{ reasoningLabel(item.reasoning.durationMs) }}</summary>
+          <p>{{ item.reasoning.text }}</p>
+        </details>
+        <div
+          v-if="item.text && item.role === 'user'"
+          class="text user"
+          :class="{ streaming: item.streaming }"
+          data-role="user"
+          data-testid="message"
+        >
+          {{ item.text }}
+        </div>
+        <Markdown
+          v-else-if="item.text"
+          class="text markdown"
+          :class="{ streaming: item.streaming }"
+          data-role="assistant"
+          data-testid="message"
+          :text="item.text"
+        />
+      </template>
+      <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waiting" />
+      <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
+        <summary>{{ contextLabel(item.lines) }}</summary>
+        <ul>
+          <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
+        </ul>
       </details>
-      <div
-        v-if="item.text && item.role === 'user'"
-        class="bubble user"
-        :class="{ streaming: item.streaming }"
-        data-role="user"
-        data-testid="message"
-      >
+      <p v-else-if="item.kind === 'event'" class="event-line" data-testid="event">
         {{ item.text }}
-      </div>
-      <Markdown
-        v-else-if="item.text"
-        class="bubble markdown"
-        :class="{ streaming: item.streaming }"
-        data-role="assistant"
-        data-testid="message"
-        :text="item.text"
-      />
-    </template>
-    <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waiting" />
-    <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
-      <summary>{{ contextLabel(item.lines) }}</summary>
-      <ul>
-        <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
-      </ul>
-    </details>
-    <p v-else-if="item.kind === 'event'" class="event-line" data-testid="event">{{ item.text }}</p>
-    <p v-else role="alert">{{ item.text }}</p>
+      </p>
+      <p v-else role="alert">{{ item.text }}</p>
+    </div>
   </li>
 </template>
 
 <style scoped>
-.bubble {
+.row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: baseline;
+}
+.gutter {
+  text-align: right;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.body {
+  min-width: 0;
+}
+.message.user .gutter,
+.message:has(.user) .gutter {
+  color: var(--accent, #f59e0b);
+}
+.text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.45;
+  line-height: 1.5;
 }
-.bubble.user {
-  align-self: flex-end;
-  max-width: 80%;
-  margin-left: auto;
-  width: fit-content;
-  background: var(--selected);
-  border-radius: 8px;
-  padding: 0.4rem 0.7rem;
+.text.user {
+  color: var(--fg, #e6e6e3);
 }
 .markdown :deep(p) {
   margin: 0.2rem 0;
@@ -78,18 +100,22 @@ function contextLabel(lines: string[]): string {
 .markdown :deep(pre) {
   overflow: auto;
   font-family: var(--mono);
-  font-size: 0.85rem;
+  font-size: var(--fs, 12px);
+  background: var(--panel-2, #1c1d21);
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 4px;
+  padding: 6px 8px;
 }
 .markdown :deep(code) {
   font-family: var(--mono);
 }
-.bubble.streaming::after {
+.text.streaming::after {
   content: '▍';
-  color: var(--accent);
+  color: var(--accent, #f59e0b);
 }
 .reasoning {
-  font-size: 0.85rem;
-  color: var(--muted);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
   margin-bottom: 0.3rem;
 }
 .reasoning summary {
@@ -98,14 +124,14 @@ function contextLabel(lines: string[]): string {
 }
 .reasoning p {
   white-space: pre-wrap;
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--border, #2c2e34);
   margin: 0.3rem 0 0;
   padding-left: 0.6rem;
   font-style: italic;
 }
 .context {
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
 }
 .context summary {
   cursor: pointer;
@@ -114,16 +140,19 @@ function contextLabel(lines: string[]): string {
 .context ul {
   margin: 0.3rem 0 0;
   padding-left: 0.6rem;
-  border-left: 2px solid var(--border);
+  border-left: 2px solid var(--border, #2c2e34);
   list-style: none;
   font-family: var(--mono);
   white-space: pre-wrap;
 }
 .event-line {
   margin: 0;
-  font-size: 0.8rem;
-  color: var(--muted);
-  text-align: center;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
   overflow-wrap: anywhere;
+}
+[role='alert'] {
+  margin: 0;
+  color: var(--danger, #f87171);
 }
 </style>

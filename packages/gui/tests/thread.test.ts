@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { activityLine } from '../src/chat/activity.ts';
+import { gutterLabel } from '../src/chat/gutter.ts';
 import {
   addContext,
   addUserMessage,
@@ -229,4 +230,15 @@ test('the activity line reads the runner: its permission, its running call, its 
   expect(
     activityLine(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
   ).toBe('⏸ waits for your permission: Bash rm -rf dist');
+});
+
+test('the gutter names the role of each line', () => {
+  const message = (role: 'user' | 'assistant') =>
+    ({ kind: 'message', id: 'm', role, text: 't', streaming: false, reasoning: null }) as const;
+  expect(gutterLabel(message('user'), 'main', false, true)).toBe('›');
+  expect(gutterLabel(message('user'), 'plan-a', true, true)).toBe('#');
+  expect(gutterLabel(message('user'), 'plan-a', true, false)).toBe('›');
+  expect(gutterLabel(message('assistant'), 'plan-a', true, false)).toBe('plan-a');
+  expect(gutterLabel({ kind: 'event', id: 'e', text: 'x' }, 'main', false, false)).toBe('server');
+  expect(gutterLabel({ kind: 'notice', id: 'n', text: 'x' }, 'main', false, false)).toBe('!');
 });

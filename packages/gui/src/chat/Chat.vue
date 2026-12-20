@@ -9,9 +9,11 @@ import { contextGauge } from '../pupitre/context.ts';
 import { runTag } from '../pupitre/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
 import { routeInput } from './route.ts';
+import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import { type StreamMode, visibleItems } from './thread.ts';
 import { vimKey, type VimState } from './vim.ts';
+import ReferencesPanel from '../references/References.vue';
 import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 
@@ -39,7 +41,7 @@ const agent = computed(() => {
 const target = computed<Target | null>(() =>
   session.value ? { session: session.value.id, agent: agent.value?.name ?? null } : null,
 );
-const targetName = computed(() => agent.value?.name ?? 'the main');
+const targetName = computed(() => agent.value?.name ?? 'main');
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
 const summary = computed(() =>
@@ -260,42 +262,192 @@ function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
+type Popover = 'context' | 'references' | 'menu';
+const popover = ref<Popover | null>(null);
+
+function toggle(which: Popover): void {
+  confirmDrop.value = false;
+  popover.value = popover.value === which ? null : which;
+}
+
+function back(): void {
+  if (session.value) props.pupitre.select({ session: session.value.id, agent: null });
+}
+
+const briefId = computed(
+  () =>
+    thread.value?.items.find((item) => item.kind === 'message' && item.role === 'user')?.id ?? null,
+);
+
+function label(index: number): string {
+  const item = items.value[index]!;
+  return gutterLabel(item, targetName.value, agent.value !== null, item.id === briefId.value);
+}
+
+// A sent line waits when the last thing in the thread is still the human's.
+const queueNote = computed(() => {
+  if (!running.value) return null;
+  const last = items.value.at(-1);
+  const waiting = last?.kind === 'message' && last.role === 'user';
+  return waiting ? `queued (${targetName.value} working)` : `(${targetName.value} working)`;
+});
+
+function openPalette(): void {
+  popover.value = null;
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+}
+
+const confirmDrop = ref(false);
+
+async function dropAgent(): Promise<void> {
+  const current = target.value;
+  if (!current?.agent) return;
+  if (!confirmDrop.value) {
+    confirmDrop.value = true;
+    return;
+  }
+  confirmDrop.value = false;
+  popover.value = null;
+  try {
+    await props.pupitre.request('agent.close', { session: current.session, agent: current.agent });
+    back();
+  } catch (error) {
+    routeNotice.value = String((error as Error)?.message ?? error);
+  }
+}
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  () => {
+    popover.value = null;
+    confirmDrop.value = false;
+  },
+);
+
 function setMode(mode: StreamMode): void {
   if (target.value) props.chat.setMode(target.value, mode);
 }
 </script>
 
 <template>
-  <section class="chat" aria-labelledby="chat-title" data-testid="chat">
+  <section
+    class="chat"
+    aria-labelledby="chat-title"
+    data-testid="chat"
+    @keydown.esc="popover = null"
+  >
     <header>
+      <button v-if="agent" type="button" class="back" data-testid="chat-back" @click="back">
+        ← main
+      </button>
       <h2 id="chat-title">
         <template v-if="session">
-          {{ session.title }} <span class="target">› {{ agent ? agent.name : 'main' }}</span>
+          <span class="target">{{ targetName }}</span>
+          <span v-if="agent" class="kind">{{ agent.kind }}</span>
           <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
         </template>
         <template v-else>No session</template>
       </h2>
-      <span
-        v-if="served && gauge"
-        class="gauge"
-        :class="{ warn: gauge.warning }"
-        :title="gauge.warning ?? undefined"
-        data-testid="context-gauge"
-      >
-        {{ gauge.warning ? `${gauge.text} · ${gauge.warning}` : gauge.text }}
-      </span>
-      <div v-if="served && thread" class="modes" role="group" aria-label="Stream">
-        <span class="label" aria-hidden="true">Stream</span>
-        <button
-          v-for="mode in ['full', 'messages'] as const"
-          :key="mode"
-          type="button"
-          :aria-pressed="thread.mode === mode"
-          :data-testid="`stream-${mode}`"
-          @click="setMode(mode)"
-        >
-          {{ mode }}
-        </button>
+      <div v-if="session" class="head-tools">
+        <div v-if="served && thread" class="modes" role="group" aria-label="Stream">
+          <span class="label" aria-hidden="true">stream:</span>
+          <button
+            v-for="mode in ['messages', 'full'] as const"
+            :key="mode"
+            type="button"
+            :aria-pressed="thread.mode === mode"
+            :data-testid="`stream-${mode}`"
+            @click="setMode(mode)"
+          >
+            {{ mode }}
+          </button>
+        </div>
+        <div v-if="served && gauge" class="pop">
+          <button
+            type="button"
+            class="chip"
+            :class="{ warn: gauge.warning }"
+            :aria-expanded="popover === 'context'"
+            data-testid="context-gauge"
+            @click="toggle('context')"
+          >
+            context
+          </button>
+          <div v-if="popover === 'context'" class="popover" role="dialog" aria-label="Context">
+            <span :class="{ warn: gauge.warning }">{{ gauge.text }}</span>
+            <span v-if="gauge.warning" class="warn">{{ gauge.warning }}</span>
+          </div>
+        </div>
+        <div class="pop">
+          <button
+            type="button"
+            class="chip"
+            :aria-expanded="popover === 'references'"
+            data-testid="references-open"
+            @click="toggle('references')"
+          >
+            ref · {{ references.state.references.length }}
+          </button>
+          <div v-show="popover === 'references'" class="popover wide">
+            <ReferencesPanel :pupitre="pupitre" :references="references" />
+          </div>
+        </div>
+        <div class="pop">
+          <button
+            type="button"
+            class="chip"
+            aria-label="More"
+            :aria-expanded="popover === 'menu'"
+            data-testid="chat-menu"
+            @click="toggle('menu')"
+          >
+            ⋯
+          </button>
+          <div v-show="popover === 'menu'" class="popover menu" role="menu">
+            <button type="button" role="menuitem" @click="openPalette">
+              Command palette <kbd>ctrl+k</kbd>
+            </button>
+            <button
+              v-if="canCompact"
+              type="button"
+              role="menuitem"
+              data-testid="compact"
+              :aria-label="`Compact ${targetName}`"
+              :disabled="state.connection !== 'open' || detached"
+              @click="compact"
+            >
+              Compact
+            </button>
+            <input
+              v-if="canCompact"
+              v-model="compactFocus"
+              class="focus"
+              data-testid="compact-focus"
+              placeholder="Compact focus"
+              aria-label="Optional compact focus"
+            />
+            <button
+              v-if="running"
+              type="button"
+              role="menuitem"
+              data-testid="interrupt"
+              :aria-label="`Stop ${targetName}`"
+              @click="target && chat.interrupt(target)"
+            >
+              Stop <kbd>esc</kbd>
+            </button>
+            <button
+              v-if="agent"
+              type="button"
+              role="menuitem"
+              class="danger"
+              data-testid="drop-agent"
+              @click="dropAgent"
+            >
+              {{ confirmDrop ? 'Confirm: drop this agent' : 'Drop this agent' }}
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -309,12 +461,13 @@ function setMode(mode: StreamMode): void {
         </template>
       </p>
       <ol class="thread" role="log" data-testid="thread">
-        <li v-if="thread?.history === 'loading'" class="notice">Loading the history…</li>
+        <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
-          v-for="item in items"
+          v-for="(item, index) in items"
           :key="item.id"
           :item="item"
           :mode="mode"
+          :label="label(index)"
           :waiting="waitingOn"
         />
       </ol>
@@ -333,72 +486,52 @@ function setMode(mode: StreamMode): void {
         data-testid="thread"
         @scroll="onScroll"
       >
-        <li v-if="thread?.history === 'loading'" class="notice">Loading the history…</li>
+        <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
-          v-for="item in items"
+          v-for="(item, index) in items"
           :key="item.id"
           :item="item"
           :mode="mode"
+          :label="label(index)"
           :waiting="waitingOn"
         />
       </ol>
-      <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
+      <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
         {{ editorNotice }}
       </p>
-      <p v-if="routeNotice" class="notice" role="status" data-testid="route-notice">
+      <p v-if="routeNotice" class="hint" role="status" data-testid="route-notice">
         {{ routeNotice }}
       </p>
-      <p class="notice" data-testid="vim-mode">{{ vim.insert ? 'insert' : 'normal' }}</p>
-      <p v-if="activity" class="activity" role="status" data-testid="activity">{{ activity }}</p>
-      <p v-else-if="failed" class="activity failed" role="status" data-testid="activity">
-        ⚠ turn failed
+      <p class="queue" data-testid="queue">
+        <span class="arrow">→ {{ targetName }}</span>
+        <span v-if="queueNote"> · {{ queueNote }}</span>
+        <span v-if="activity" class="act" role="status" data-testid="activity">
+          · {{ activity }}</span
+        >
+        <span v-else-if="failed" class="act failed" role="status" data-testid="activity">
+          · ⚠ turn failed
+        </span>
       </p>
       <form class="composer" @submit.prevent="send" @dragover="over" @drop="drop">
         <textarea
           ref="composer"
           v-model="draft"
-          rows="3"
+          rows="2"
           :aria-label="`Message to ${targetName}`"
-          :placeholder="`Message ${targetName} · @agent or @all to route · /agent to launch · Enter sends, Shift+Enter for a new line, Esc stops`"
+          :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
           data-testid="composer"
           :disabled="state.connection !== 'open' || detached"
           @keydown="key"
         />
-        <div class="actions">
-          <input
-            v-if="canCompact"
-            v-model="compactFocus"
-            class="focus"
-            data-testid="compact-focus"
-            placeholder="Compact focus"
-            aria-label="Optional compact focus"
-          />
-          <button
-            v-if="canCompact"
-            type="button"
-            data-testid="compact"
-            :aria-label="`Compact ${targetName}`"
-            :disabled="state.connection !== 'open' || detached"
-            @click="compact"
-          >
-            Compact
-          </button>
-          <button
-            v-if="running"
-            type="button"
-            data-testid="interrupt"
-            :aria-label="`Stop ${targetName}`"
-            @click="target && chat.interrupt(target)"
-          >
-            Stop
-          </button>
+        <div class="foot">
+          <span class="vim" data-testid="vim-mode">{{ vim.insert ? 'INSERT' : 'NORMAL' }}</span>
           <button
             type="submit"
             data-testid="send"
             :aria-label="`Send to ${targetName}`"
             :disabled="!draft.trim() || state.connection !== 'open' || detached"
           >
-            Send
+            Send ↵
           </button>
         </div>
       </form>
@@ -407,148 +540,237 @@ function setMode(mode: StreamMode): void {
 </template>
 
 <style scoped>
-.gauge {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-.gauge.warn {
-  color: var(--warning);
-}
 .chat {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  font-size: var(--fs, 12px);
+  color: var(--fg, #e6e6e3);
 }
 header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid var(--border);
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border, #2c2e34);
+  background: var(--panel, #17181b);
 }
 h2 {
   margin: 0;
-  font-size: 1rem;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--fs-l, 13px);
+  font-weight: 600;
+  min-width: 0;
 }
 .target {
-  color: var(--muted);
-  font-weight: normal;
+  font-family: var(--mono);
 }
+.kind,
 .run {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s, 11px);
   font-weight: normal;
-  color: var(--muted);
+  color: var(--muted, #9c9c96);
+}
+.back {
+  all: unset;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--accent, #f59e0b);
+}
+.head-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .modes {
   display: flex;
-  gap: 0.25rem;
+  gap: 2px;
   align-items: center;
-  font-size: 0.8rem;
+  font-size: var(--fs-s, 11px);
 }
 .modes .label {
-  color: var(--muted);
-  margin-right: 0.25rem;
+  color: var(--muted, #9c9c96);
+  margin-right: 4px;
 }
-.modes button {
-  border: 1px solid var(--border);
+.modes button,
+.chip {
+  border: 1px solid var(--border, #2c2e34);
   background: none;
-  color: inherit;
+  color: var(--fg-2, #c9c9c4);
   border-radius: 4px;
-  padding: 0.1rem 0.5rem;
+  padding: 1px 7px;
+  font: inherit;
+  font-size: var(--fs-s, 11px);
   cursor: pointer;
 }
-.modes button[aria-pressed='true'] {
-  background: var(--selected);
-  border-color: var(--accent);
+.modes button[aria-pressed='true'],
+.chip[aria-expanded='true'] {
+  background: var(--panel-2, #1c1d21);
+  border-color: var(--accent, #f59e0b);
+  color: var(--fg, #e6e6e3);
+}
+.warn {
+  color: var(--accent, #f59e0b);
+}
+.pop {
+  position: relative;
+}
+.popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--panel-2, #1c1d21);
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 6px;
+  padding: 6px;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+.popover.wide {
+  width: 360px;
+  font-family: var(--sans);
+  padding: 0;
+}
+.menu button {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-family: var(--sans);
+  font-size: var(--fs, 12px);
+}
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--panel, #17181b);
+}
+.menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.menu .danger {
+  color: var(--danger, #f87171);
+}
+kbd {
+  font-family: var(--mono);
+  color: var(--muted, #9c9c96);
 }
 .empty {
   padding: 2rem 1rem;
-  color: var(--muted);
+  color: var(--muted, #9c9c96);
 }
 .thread {
   flex: 1;
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 1rem;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 8px;
+  background: var(--bg, #131417);
+}
+.loading {
+  color: var(--muted, #9c9c96);
 }
 .focus {
   font: inherit;
-  width: 8rem;
   color: inherit;
-  background: var(--field);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.2rem 0.4rem;
+  background: var(--bg, #131417);
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 4px;
+  padding: 2px 6px;
 }
-.notice {
-  color: var(--danger);
-  font-size: 0.85rem;
-}
-.notice p {
+.hint {
   margin: 0;
+  padding: 0 14px;
+  color: var(--danger, #f87171);
+  font-size: var(--fs-s, 11px);
 }
-.activity {
+.queue {
   margin: 0;
-  padding: 0.3rem 1rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-  border-top: 1px dashed var(--border);
+  padding: 4px 14px;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+  border-top: 1px solid var(--border, #2c2e34);
 }
-.activity.failed {
-  color: var(--danger);
+.queue .arrow {
+  color: var(--fg-2, #c9c9c4);
+}
+.queue .act.failed {
+  color: var(--danger, #f87171);
 }
 .composer {
-  display: flex;
-  gap: 0.5rem;
-  padding: 0.6rem 1rem 0.8rem;
-  border-top: 1px solid var(--border);
+  margin: 0 14px 12px;
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 6px;
+  background: var(--panel, #17181b);
+}
+.composer:focus-within {
+  border-color: var(--accent, #f59e0b);
 }
 textarea {
-  flex: 1;
-  resize: vertical;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
   font: inherit;
   color: inherit;
-  background: var(--field);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.4rem 0.6rem;
+  background: none;
+  border: none;
+  outline: none;
+  padding: 8px 10px 2px;
 }
-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-}
-.actions {
+.foot {
   display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
 }
-.actions button {
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 6px;
-  padding: 0.3rem 0.8rem;
+.vim {
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  letter-spacing: 0.06em;
+  color: var(--muted, #9c9c96);
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+.foot button {
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: none;
+  color: var(--fg-2, #c9c9c4);
+  border-radius: 4px;
+  padding: 2px 10px;
+  font: inherit;
   cursor: pointer;
 }
-.actions button[type='submit']:not(:disabled) {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+.foot button[type='submit']:not(:disabled) {
+  background: var(--accent, #f59e0b);
+  border-color: var(--accent, #f59e0b);
+  color: #1a1204;
 }
-.actions button:disabled {
+.foot button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent, #f59e0b);
   outline-offset: 1px;
 }
 </style>
