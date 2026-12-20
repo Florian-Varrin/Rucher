@@ -17,6 +17,9 @@ import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
 import { createView } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
+import { treeOf } from './tree/tree.ts';
+import { createWorkspaces } from './workspaces/store.ts';
+import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
 const chat = createChat();
 const launcher = createLauncher();
@@ -34,8 +37,20 @@ const layout = createLayout();
 const state = pupitre.state;
 const paletteOpen = ref(false);
 const view = createView();
-const workspace = computed(() => editorsWorkspace(state));
+const workspaces = createWorkspaces(pupitre);
+const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
+const sessionActions = computed(() =>
+  treeOf(state).flatMap((item) =>
+    item.sessions.map((session) => ({
+      id: `session-${session.id}`,
+      label: `${item.name} / ${session.name}`,
+      run: () => workspaces.reveal({ session: session.id, agent: null }),
+    })),
+  ),
+);
+const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const paletteActions = computed(() => [
+  ...sessionActions.value,
   {
     id: 'launch',
     label: 'Launch an agent',
@@ -67,6 +82,9 @@ watch(
   },
   { immediate: true },
 );
+watch(workspace, (name) => {
+  if (editors.state.open && editors.state.workspace !== name) void editors.setWorkspace(name);
+});
 watch(
   () => editors.state.open,
   (open) => {
@@ -88,6 +106,9 @@ onUnmounted(() => {
 <template>
   <div class="app">
     <TopBar :view="view.current" :connection="state.connection" @view="view.set">
+      <template #tabs>
+        <WorkspaceTabs :workspaces="workspaces" />
+      </template>
       <template #actions>
         <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
       </template>
@@ -96,9 +117,35 @@ onUnmounted(() => {
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
     </p>
-    <div v-show="view.current === 'sessions'" class="panels">
+    <div
+      v-if="view.current === 'sessions' && !workspaces.active.value && workspaces.state.loaded"
+      class="empty"
+      data-testid="no-workspace"
+    >
+      <p>No workspace open</p>
+      <ul v-if="workspaces.known.value.length > 0">
+        <li v-for="name in workspaces.known.value" :key="name">
+          <button
+            type="button"
+            :data-testid="`reopen-${name}`"
+            @click="
+              workspaces.open(name);
+              workspaces.activate(name);
+            "
+          >
+            {{ name }}
+          </button>
+        </li>
+      </ul>
+    </div>
+    <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
-        <Tree :pupitre="pupitre" :chat="chat" @palette="paletteOpen = true" />
+        <Tree
+          :pupitre="pupitre"
+          :chat="chat"
+          :workspace="workspaces.active.value ?? ''"
+          @palette="paletteOpen = true"
+        />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
@@ -107,7 +154,13 @@ onUnmounted(() => {
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
-          <Pupitre :pupitre="pupitre" :chat="chat" :launcher="launcher" />
+          <Pupitre
+            :pupitre="pupitre"
+            :chat="chat"
+            :launcher="launcher"
+            :workspace="workspaces.active.value ?? ''"
+            :reveal="revealed"
+          />
         </div>
       </div>
     </div>
@@ -262,6 +315,24 @@ dialog::backdrop {
 .center {
   flex: 1;
   min-width: 320px;
+}
+.empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: var(--fs);
+  text-align: center;
+}
+.empty ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.empty button {
+  padding: 4px 10px;
+  font-family: var(--mono);
 }
 .waiting {
   margin: auto;

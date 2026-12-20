@@ -1,6 +1,6 @@
 import { createSSRApp, nextTick, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import { createPupitre, type Pupitre } from '../src/pupitre/store.ts';
@@ -24,12 +24,18 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
   };
 }
 
-function mockPlatform(): Platform {
+function mockPlatform(calls: string[] = []): Platform {
   return {
     id: 'web',
     connect() {
       const [client, server] = memoryTransportPair();
       serveMock(server);
+      const send = client.send.bind(client);
+      client.send = (line) => {
+        const method = (JSON.parse(line) as { method?: string }).method;
+        if (method) calls.push(method);
+        return send(line);
+      };
       return Promise.resolve(client);
     },
     startServer: () => Promise.resolve(),
@@ -39,8 +45,8 @@ function mockPlatform(): Platform {
   };
 }
 
-async function setup(storage = memoryStorage()) {
-  const pupitre: Pupitre = createPupitre(mockPlatform());
+async function setup(storage = memoryStorage(), calls: string[] = []) {
+  const pupitre: Pupitre = createPupitre(mockPlatform(calls));
   await pupitre.start();
   const workspaces = createWorkspaces(pupitre, storage);
   await workspaces.refresh();
@@ -194,4 +200,76 @@ test('a refresh asked while another is pending never lets the older answer win',
   pending[1]!(['new']);
   await Promise.all([first, second]);
   expect(workspaces.state.listed).toEqual(['new']);
+});
+
+test('switching tabs moves the selection to the tab and brings back what it last selected', async () => {
+  const { workspaces, pupitre } = await setup();
+  const shop = pupitre.state.selected!;
+  workspaces.open('craft');
+  workspaces.activate('craft');
+  await nextTick();
+  expect(pupitre.state.selected).toEqual({ session: CRAFT, agent: null });
+  pupitre.select({ session: CRAFT, agent: 'lsp-plan' });
+  await nextTick();
+  workspaces.activate('shop');
+  await nextTick();
+  expect(pupitre.state.selected).toEqual(shop);
+  workspaces.activate('craft');
+  await nextTick();
+  expect(pupitre.state.selected).toEqual({ session: CRAFT, agent: 'lsp-plan' });
+  pupitre.stop();
+});
+
+test('following a tab never resumes a session, whatever the remembered or first session is', async () => {
+  const calls: string[] = [];
+  const { workspaces, pupitre } = await setup(memoryStorage(), calls);
+  const shop = pupitre.state.selected!.session;
+  workspaces.open('craft');
+  workspaces.activate('craft');
+  workspaces.remember('craft', { session: CRAFT, agent: 'lsp-plan' });
+  await nextTick();
+  for (const session of [CRAFT, shop]) await pupitre.closeSession(session);
+  await vi.waitFor(() => {
+    const detached = pupitre.state.sessions.filter((item) => [CRAFT, shop].includes(item.id));
+    expect(detached).toHaveLength(2);
+    expect(detached.every((item) => item.attachedTo == null)).toBe(true);
+  });
+  calls.length = 0;
+  workspaces.close('craft');
+  workspaces.open('craft');
+  workspaces.activate('craft');
+  workspaces.activate('shop');
+  workspaces.activate('craft');
+  await nextTick();
+  expect(workspaces.selection('craft')).toEqual({ session: CRAFT, agent: 'lsp-plan' });
+  expect(pupitre.state.selected).toEqual({ session: CRAFT, agent: 'lsp-plan' });
+  workspaces.state.selected = {};
+  workspaces.activate('shop');
+  await nextTick();
+  workspaces.activate('craft');
+  await nextTick();
+  expect(pupitre.state.selected).toEqual({ session: CRAFT, agent: null });
+  expect(calls.filter((method) => method.startsWith('session.resume'))).toEqual([]);
+  expect(
+    calls.filter((method) => !method.endsWith('.list') && method !== 'state.snapshot'),
+  ).toEqual([]);
+  pupitre.stop();
+});
+
+test('an archived session selected in the active tab stays selected and is remembered', async () => {
+  const { workspaces, pupitre } = await setup();
+  const archived = '00000000-0000-4000-8000-0000000000aa';
+  pupitre.state.sessions.push({
+    ...pupitre.state.sessions[0]!,
+    id: archived,
+    status: 'archived',
+    attachedTo: null,
+  });
+  pupitre.state.selected = { session: archived, agent: null };
+  await nextTick();
+  expect(workspaces.selection('shop')).toEqual({ session: archived, agent: null });
+  pupitre.state.sessions.push({ ...pupitre.state.sessions[0]!, id: 'other-1', status: 'idle' });
+  await nextTick();
+  expect(pupitre.state.selected).toEqual({ session: archived, agent: null });
+  pupitre.stop();
 });

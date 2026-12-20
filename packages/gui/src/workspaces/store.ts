@@ -1,5 +1,6 @@
 import { computed, reactive, watch } from 'vue';
 import type { Pupitre, Target } from '../pupitre/store.ts';
+import { treeOf } from '../tree/tree.ts';
 
 const KEY = 'rucher.gui.workspaces';
 
@@ -73,7 +74,8 @@ export function createWorkspaces(
   }
 
   function workspaceOf(session: string): string | undefined {
-    return pupitre.state.sessions.find((item) => item.id === session)?.workspace ?? undefined;
+    return treeOf(pupitre.state).find((item) => item.sessions.some((entry) => entry.id === session))
+      ?.name;
   }
 
   function remember(name: string, target: Target): void {
@@ -100,6 +102,34 @@ export function createWorkspaces(
     return (
       view.sessions.reduce((total, session) => total + session.waiting.length, 0) + permissions
     );
+  }
+
+  // An archived session is outside the tree: it belongs to the active tab when the sessions list
+  // says so, or when nothing knows it, since only the active tab's Archived group can select it.
+  function inView(name: string, session: string): boolean {
+    if (treeOf(pupitre.state).some((item) => item.sessions.some((entry) => entry.id === session))) {
+      return workspaceOf(session) === name;
+    }
+    const listed = pupitre.state.sessions.find((entry) => entry.id === session);
+    return listed ? listed.workspace === name : true;
+  }
+
+  // The chat never shows a workspace other than the active tab. It assigns the selection instead
+  // of selecting, which would resume a session without a user gesture.
+  function follow(): void {
+    const name = state.active;
+    if (!name) return;
+    const sessions = treeOf(pupitre.state).find((item) => item.name === name)?.sessions ?? [];
+    const selected = pupitre.state.selected;
+    if (selected && inView(name, selected.session)) return;
+    const remembered = state.selected[name];
+    if (remembered && sessions.some((session) => session.id === remembered.session)) {
+      pupitre.state.selected = { session: remembered.session, agent: remembered.agent };
+      return;
+    }
+    const first = sessions.find((session) => session.status === 'running') ?? sessions[0];
+    if (first) pupitre.state.selected = { session: first.id, agent: null };
+    else if (selected) pupitre.state.selected = null;
   }
 
   let running: Promise<void> | null = null;
@@ -160,6 +190,19 @@ export function createWorkspaces(
     },
   );
   watch([known, () => state.loaded, () => pupitre.state.sessions], reconcile, { immediate: true });
+  watch(
+    [() => state.active, () => treeOf(pupitre.state).map((item) => item.sessions.length)],
+    follow,
+    { immediate: true },
+  );
+  watch(
+    () => pupitre.state.selected,
+    (selected) => {
+      if (!selected || !state.active) return;
+      if (inView(state.active, selected.session)) remember(state.active, selected);
+    },
+    { immediate: true },
+  );
   watch(
     () => ({ open: state.open, active: state.active, selected: state.selected }),
     (value) => storage?.setItem(KEY, JSON.stringify(value)),

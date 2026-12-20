@@ -34,3 +34,20 @@ test('a hash change from outside moves the view until disposed', () => {
   target.dispatchEvent(new Event('hashchange'));
   expect(view.current).toBe('config');
 });
+
+test('the workspace tabs mount in the top bar tabs slot', async () => {
+  const { createSSRApp, h } = await import('vue');
+  const { renderToString } = await import('vue/server-renderer');
+  const { default: TopBar } = await import('../src/shell/TopBar.vue');
+  const app = createSSRApp({
+    render: () =>
+      h(
+        TopBar,
+        { view: 'sessions', connection: 'open' },
+        { tabs: () => h('span', { 'data-testid': 'tabs-content' }, 'x') },
+      ),
+  });
+  expect(await renderToString(app)).toMatch(
+    /id="tabs"[^>]*><!--\[--><span data-testid="tabs-content"/,
+  );
+});
