@@ -6,10 +6,11 @@ import {
   DELIVER_TARGETS,
   DELIVERABLES,
   KIND_TARGETS,
-  parseThen,
   SUPERVISOR_GESTURES,
+  THEN_PRIMITIVES,
 } from '@rucher/protocol';
 import { computed } from 'vue';
+import Pills from '../ui/Pills.vue';
 import { type KindForm, type KindKey, KIND_KEYS, kindFieldStart } from './draft.ts';
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const props = defineProps<{
   // The kind as it resolves now, and the definition each field comes from.
   resolved: Record<string, unknown> | null;
   sources: Record<string, string | null> | null;
+  kinds: string[];
 }>();
 const emit = defineEmits<{ changed: [] }>();
 
@@ -52,22 +54,36 @@ function inherited(key: KindKey): string {
   return source ? `${text} (from ${source})` : text;
 }
 
-function toggleIn<T>(values: T[], value: T, on: boolean): void {
-  const index = values.indexOf(value);
-  if (on && index === -1) values.push(value);
-  if (!on && index !== -1) values.splice(index, 1);
+const BARE_THEN = THEN_PRIMITIVES.filter((item) => item !== 'promote' && item !== 'spawn');
+const thenOptions = computed(() => {
+  const options = [...BARE_THEN, ...props.kinds.map((kind) => `promote ${kind}`)] as string[];
+  const extra = (props.form.then ?? []).filter((item) => !options.includes(item));
+  const spawns = props.kinds.flatMap((kind) => [`spawn ${kind}`, `spawn ${kind} with accepted`]);
+  return [...options, ...spawns, ...extra];
+});
+
+function setField(key: KindKey, value: string | string[]): void {
+  (props.form as Record<KindKey, unknown>)[key] = value;
+  emit('changed');
 }
 
-const thenText = computed({
-  get: () => props.form.then?.join('\n') ?? '',
-  set: (text: string) => {
-    props.form.then = text.split('\n');
-  },
-});
-const badThen = computed(() =>
-  (props.form.then ?? []).map((line) => line.trim()).filter((line) => line && !parseThen(line)),
-);
+function setShape(shape: string | string[]): void {
+  producesShape.value = shape as string;
+  emit('changed');
+}
 
+function setDeliver(key: 'level' | 'target', value: string | string[]): void {
+  (props.form.deliver as Record<string, unknown>)[key] = value;
+  emit('changed');
+}
+
+function setProduced(list: string | string[]): void {
+  (props.form.produces as { list: string[] }).list = list as string[];
+  emit('changed');
+}
+
+const SHAPES = ['fixed', 'declared', 'all'];
+const SHAPE_LABELS = { fixed: 'fixed', declared: 'declared among', all: 'declared, any' };
 const producesShape = computed({
   get: () => {
     const produces = props.form.produces;
@@ -84,169 +100,169 @@ const producesShape = computed({
 
 <template>
   <div class="fields" data-testid="kind-form">
-    <fieldset v-for="key in KIND_KEYS" :key="key" :data-testid="`field-${key}`">
-      <legend>
-        <label>
-          <input
-            type="checkbox"
-            :checked="form[key] !== undefined"
-            :aria-label="`Set ${LABELS[key]} in this file`"
-            :data-testid="`set-${key}`"
-            @change="toggle(key, ($event.target as HTMLInputElement).checked)"
-          />
-          {{ LABELS[key] }}
-        </label>
-      </legend>
-      <p v-if="form[key] === undefined" class="inherited" :data-testid="`inherited-${key}`">
-        {{ inherited(key) }}
-      </p>
-
-      <input
-        v-else-if="key === 'abbr'"
-        v-model="form.abbr"
-        aria-label="Tag"
-        data-testid="input-abbr"
-        placeholder="2 to 4 letters or digits"
-        size="6"
-      />
-
-      <select
-        v-else-if="key === 'mode'"
-        v-model="form.mode"
-        aria-label="Mode"
-        data-testid="input-mode"
-      >
-        <option v-for="mode in AGENT_MODES" :key="mode" :value="mode">{{ mode }}</option>
-      </select>
-
-      <div v-else-if="key === 'access' && form.access" class="choices">
-        <label v-for="access in ACCESSES" :key="access">
-          <input
-            type="checkbox"
-            :checked="form.access.includes(access)"
-            :data-testid="`access-${access}`"
-            @change="toggleIn(form.access, access, ($event.target as HTMLInputElement).checked)"
-          />
-          {{ access }}
-        </label>
-      </div>
-
-      <select
-        v-else-if="key === 'target'"
-        v-model="form.target"
-        aria-label="Target"
-        data-testid="input-target"
-      >
-        <option v-for="target in KIND_TARGETS" :key="target" :value="target">{{ target }}</option>
-      </select>
-
-      <div v-else-if="key === 'produces' && form.produces" class="choices">
-        <select v-model="producesShape" aria-label="Produces shape" data-testid="produces-shape">
-          <option value="fixed">fixed</option>
-          <option value="declared">declared by the agent, among</option>
-          <option value="all">declared by the agent, any</option>
-        </select>
-        <template v-if="!form.produces.all">
-          <label v-for="deliverable in DELIVERABLES" :key="deliverable">
-            <input
-              type="checkbox"
-              :checked="form.produces.list.includes(deliverable)"
-              :data-testid="`produces-${deliverable}`"
-              @change="
-                toggleIn(
-                  form.produces.list,
-                  deliverable,
-                  ($event.target as HTMLInputElement).checked,
-                )
-              "
-            />
-            {{ deliverable }}
-          </label>
-        </template>
-      </div>
-
-      <div v-else-if="key === 'supervisor' && form.supervisor" class="choices">
-        <label v-for="gesture in SUPERVISOR_GESTURES" :key="gesture">
-          <input
-            type="checkbox"
-            :checked="form.supervisor.includes(gesture)"
-            :data-testid="`supervisor-${gesture}`"
-            @change="
-              toggleIn(form.supervisor, gesture, ($event.target as HTMLInputElement).checked)
-            "
-          />
-          {{ gesture }}
-        </label>
-      </div>
-
-      <template v-else-if="key === 'then'">
-        <textarea
-          v-model="thenText"
-          aria-label="Then, one per line"
-          data-testid="input-then"
-          rows="3"
-          placeholder="promote implement&#10;inject"
+    <div v-for="key in KIND_KEYS" :key="key" class="field" :data-testid="`field-${key}`">
+      <label class="label">
+        <input
+          type="checkbox"
+          :checked="form[key] !== undefined"
+          :aria-label="`Set ${LABELS[key]} in this file`"
+          :data-testid="`set-${key}`"
+          @change="toggle(key, ($event.target as HTMLInputElement).checked)"
         />
-        <p v-if="badThen.length" class="hint" role="status" data-testid="then-hint">
-          Not a then: {{ badThen.join(', ') }}
+        {{ LABELS[key] }}
+      </label>
+      <div class="control">
+        <p v-if="form[key] === undefined" class="inherited" :data-testid="`inherited-${key}`">
+          {{ inherited(key) }}
         </p>
-      </template>
 
-      <div v-else-if="key === 'deliver' && form.deliver" class="choices">
-        <select v-model="form.deliver.level" aria-label="Deliver level" data-testid="deliver-level">
-          <option v-for="level in DELIVER_LEVELS" :key="level" :value="level">{{ level }}</option>
-        </select>
-        on
-        <select
-          v-model="form.deliver.target"
-          aria-label="Deliver target"
-          data-testid="deliver-target"
-        >
-          <option v-for="target in DELIVER_TARGETS" :key="target" :value="target">
-            {{ target }}
-          </option>
-        </select>
+        <input
+          v-else-if="key === 'abbr'"
+          v-model="form.abbr"
+          class="abbr"
+          aria-label="Tag"
+          data-testid="input-abbr"
+          placeholder="2 to 4 letters or digits"
+          size="6"
+        />
+
+        <Pills
+          v-else-if="key === 'mode'"
+          :model-value="form.mode"
+          label="Mode"
+          testid="mode"
+          :options="AGENT_MODES"
+          @update:model-value="setField('mode', $event)"
+        />
+
+        <Pills
+          v-else-if="key === 'access' && form.access"
+          :model-value="form.access"
+          label="Access"
+          testid="access"
+          multi
+          :options="ACCESSES"
+          @update:model-value="setField('access', $event)"
+        />
+
+        <Pills
+          v-else-if="key === 'target'"
+          :model-value="form.target"
+          label="Target"
+          testid="target"
+          :options="KIND_TARGETS"
+          @update:model-value="setField('target', $event)"
+        />
+
+        <template v-else-if="key === 'produces' && form.produces">
+          <Pills
+            :model-value="producesShape"
+            label="Produces shape"
+            testid="produces-shape"
+            :options="SHAPES"
+            :labels="SHAPE_LABELS"
+            @update:model-value="setShape"
+          />
+          <Pills
+            v-if="!form.produces.all"
+            :model-value="form.produces.list"
+            label="Produces"
+            testid="produces"
+            multi
+            :options="DELIVERABLES"
+            @update:model-value="setProduced"
+          />
+        </template>
+
+        <Pills
+          v-else-if="key === 'supervisor' && form.supervisor"
+          :model-value="form.supervisor"
+          label="Supervisor gestures"
+          testid="supervisor"
+          multi
+          ordered
+          :options="SUPERVISOR_GESTURES"
+          @update:model-value="setField('supervisor', $event)"
+        />
+
+        <Pills
+          v-else-if="key === 'then'"
+          :model-value="form.then"
+          label="Then"
+          testid="then"
+          multi
+          ordered
+          default-first
+          :options="thenOptions"
+          @update:model-value="setField('then', $event)"
+        />
+
+        <div v-else-if="key === 'deliver' && form.deliver" class="deliver">
+          <Pills
+            :model-value="form.deliver.level"
+            label="Deliver level"
+            testid="deliver-level"
+            :options="DELIVER_LEVELS"
+            @update:model-value="setDeliver('level', $event)"
+          />
+          <span class="on">on</span>
+          <Pills
+            :model-value="form.deliver.target"
+            label="Deliver target"
+            testid="deliver-target"
+            :options="DELIVER_TARGETS"
+            @update:model-value="setDeliver('target', $event)"
+          />
+        </div>
       </div>
-    </fieldset>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  gap: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-fieldset {
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.3rem 0.6rem 0.5rem;
+.field {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted, #9c9c96);
+  font-size: var(--fs, 12px);
+  padding-top: 4px;
+}
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
-legend {
-  font-size: 0.85rem;
-  padding: 0 0.2rem;
-}
 .inherited {
-  margin: 0.2rem 0 0;
-  color: var(--muted);
-  font-size: 0.85rem;
+  margin: 0;
+  padding-top: 4px;
+  color: var(--muted-2, #85857f);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-s, 11px);
 }
-.choices {
+.deliver {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.3rem 0.7rem;
+  gap: 8px;
 }
-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font-family: var(--mono);
+.on {
+  color: var(--muted, #9c9c96);
+  font-size: var(--fs-s, 11px);
 }
-.hint {
-  margin: 0.2rem 0 0;
-  color: var(--warning);
-  font-size: 0.8rem;
+.abbr {
+  width: 6rem;
 }
 </style>

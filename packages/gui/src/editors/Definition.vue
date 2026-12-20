@@ -6,9 +6,19 @@ import {
   type WorkflowDefinition,
 } from '@rucher/protocol';
 import { computed, ref, watch } from 'vue';
+import {
+  ACCESSES,
+  AGENT_MODES,
+  DELIVERABLES,
+  KIND_TARGETS,
+  SUPERVISOR_GESTURES,
+} from '@rucher/protocol';
 import type { EditableLayer } from './draft.ts';
+import Pills from '../ui/Pills.vue';
+import { chainText } from './chain.ts';
 import KindForm from './KindForm.vue';
 import type { Editors } from './store.ts';
+import StepCards from './StepCards.vue';
 import WorkflowForm from './WorkflowForm.vue';
 
 const props = defineProps<{ editors: Editors }>();
@@ -31,6 +41,8 @@ const layers = computed<EditableLayer[]>(() =>
 const names = computed(() => state.rows.map((row) => row.name));
 
 // Personalize: the masking version in a layer above, or a copy under another name in any.
+const customizeChoice = ref<boolean | null>(null);
+const customizeOpen = computed(() => customizeChoice.value ?? !state.draft);
 const copy = ref(false);
 const copyName = ref('');
 const customizeLayer = ref<EditableLayer>('user');
@@ -46,6 +58,7 @@ watch(
   () => {
     copy.value = maskLayers.value.length === 0;
     copyName.value = '';
+    customizeChoice.value = null;
   },
   { immediate: true },
 );
@@ -70,13 +83,52 @@ function changed(): void {
   props.editors.changed();
 }
 
-function fieldText(value: unknown): string {
-  if (value === undefined) return '—';
-  if (Array.isArray(value)) return value.join(', ');
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+const thenText = (items: readonly string[] | undefined): string => items?.join(' | ') ?? '';
+
+// What the kind resolves to as edited: the draft's fields, the inherited ones for what it leaves out.
+const view = computed(() => {
+  const form = state.draft?.kind;
+  const base = shownKind.value;
+  const produces = form?.produces
+    ? form.produces.all
+      ? 'any, declared by the agent'
+      : form.produces.declared
+        ? `declared among ${form.produces.list.join(', ')}`
+        : form.produces.list.join(', ')
+    : producesText(base?.produces);
+  return {
+    abbr: form?.abbr ?? base?.abbr,
+    mode: form?.mode ?? base?.mode,
+    produces,
+    supervisor: form?.supervisor ?? base?.supervisor ?? [],
+    then: form?.then ?? base?.then ?? [],
+  };
+});
+
+function producesShape(value: KindDefinition['produces'] | undefined): string {
+  if (!value || Array.isArray(value)) return 'fixed';
+  return value.declared === 'all' ? 'all' : 'declared';
 }
 
-const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor', 'then'] as const;
+function producesList(value: KindDefinition['produces'] | undefined): string[] {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  return value.declared === 'all' ? [] : value.declared;
+}
+
+const shownDeliver = computed(
+  () => (shownKind.value as { deliver?: { level: string; target: string } } | null)?.deliver,
+);
+
+function producesText(value: KindDefinition['produces'] | undefined): string {
+  if (!value) return '—';
+  if (Array.isArray(value)) return value.join(', ');
+  return value.declared === 'all'
+    ? 'any, declared by the agent'
+    : `declared among ${value.declared.join(', ')}`;
+}
+
+const displayName = computed(() => state.draft?.name || state.selected || '');
 </script>
 
 <template>
@@ -85,193 +137,36 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
     data-testid="definition"
     :aria-label="`${noun} ${state.selected ?? 'draft'}`"
   >
-    <header v-if="state.selected || state.draft">
-      <h3 data-testid="definition-name">
-        {{ state.draft?.isNew ? `New ${noun}` : state.selected }}
-      </h3>
-      <span v-if="layer" class="layer" :data-layer="layer" data-testid="definition-layer">
-        {{ layer }}
-      </span>
+    <div class="main">
+      <header v-if="state.selected || state.draft">
+        <h3 data-testid="definition-name">
+          {{ state.draft?.isNew ? `New ${noun}` : state.selected }}
+        </h3>
+        <span v-if="layer" class="layer" :data-layer="layer" data-testid="definition-layer">
+          {{ layer }}
+        </span>
+        <span class="spacer" />
+        <span v-if="layer === 'built-in'" class="muted">built-in · read-only</span>
+        <button
+          v-if="state.shown"
+          type="button"
+          class="primary"
+          :aria-expanded="customizeOpen"
+          data-testid="customize-toggle"
+          @click="customizeChoice = !customizeOpen"
+        >
+          Customize
+        </button>
+      </header>
       <code v-if="state.shown?.path" class="path" data-testid="definition-path">
         {{ state.shown.path }}
       </code>
-    </header>
 
-    <ol
-      v-if="state.shown && state.shown.chain.length > 1"
-      class="chain"
-      aria-label="Extends chain"
-      data-testid="chain"
-    >
-      <li v-for="(link, index) in state.shown.chain" :key="index">
-        {{ link.name }} <span class="layer" :data-layer="link.layer">{{ link.layer }}</span>
-        <code v-if="link.path" class="path">{{ link.path }}</code>
-      </li>
-    </ol>
-
-    <p v-if="state.notice" class="notice" role="status" data-testid="notice">{{ state.notice }}</p>
-
-    <label v-if="state.raw != null && !state.draft" class="body-label">
-      File
-      <textarea v-model="state.raw" rows="16" data-testid="definition-raw" @input="changed" />
-    </label>
-    <div v-if="state.raw != null && !state.draft" class="actions">
-      <button type="button" data-testid="draft-save" :disabled="state.busy" @click="editors.save()">
-        Save
-      </button>
-      <button
-        type="button"
-        data-testid="draft-delete"
-        :disabled="state.busy"
-        @click="editors.remove()"
-      >
-        Delete
-      </button>
-    </div>
-
-    <!-- Read-only: a built-in. -->
-    <template v-if="state.shown && state.shown.valid !== false && !state.draft">
-      <dl v-if="shownKind" class="resolved" data-testid="resolved">
-        <template v-for="key in KIND_ROWS" :key="key">
-          <dt>{{ key }}</dt>
-          <dd>{{ fieldText(shownKind[key]) }}</dd>
-        </template>
-      </dl>
-      <ol v-if="shownWorkflow" class="resolved-steps" data-testid="resolved">
-        <li v-for="(step, index) in shownWorkflow.steps" :key="index">
-          {{ step.via ? `${step.via} ${step.kind}` : step.kind }}
-          <span v-if="step.then" class="muted">then {{ step.then }}</span>
-          <span v-if="step.loop" class="muted">loop back {{ step.loop.back }}</span>
-        </li>
-      </ol>
-      <h4>{{ state.category === 'kinds' ? 'Contract' : 'Notes' }}</h4>
-      <pre class="body" data-testid="resolved-body">{{
-        shownKind?.contract ?? shownWorkflow?.notes ?? ''
-      }}</pre>
-    </template>
-
-    <!-- Editable: a user or workspace file, or a new one. -->
-    <form
-      v-if="state.draft"
-      class="draft"
-      data-testid="draft"
-      @input="changed"
-      @change="changed"
-      @submit.prevent="editors.save()"
-    >
-      <div class="identity">
-        <label>
-          Name
-          <input
-            v-model="state.draft.name"
-            :readonly="!state.draft.isNew"
-            data-testid="draft-name"
-            :aria-invalid="state.draft.name !== '' && !nameValid"
-            required
-          />
-        </label>
-        <label>
-          Layer
-          <select
-            v-model="state.draft.layer"
-            :disabled="!state.draft.isNew"
-            data-testid="draft-layer"
-          >
-            <option v-for="option in layers" :key="option" :value="option">{{ option }}</option>
-          </select>
-        </label>
-        <label>
-          Extends
-          <input
-            v-model="state.draft.extends"
-            list="editor-names"
-            data-testid="draft-extends"
-            placeholder="(none)"
-          />
-          <datalist id="editor-names">
-            <option v-for="name in names" :key="name" :value="name" />
-          </datalist>
-        </label>
-      </div>
-
-      <KindForm
-        v-if="state.draft.category === 'kinds'"
-        :form="state.draft.kind"
-        :resolved="shownKind"
-        :sources="sources"
-        @changed="changed"
-      />
-      <WorkflowForm
-        v-else
-        :form="state.draft.workflow"
-        :kinds="state.kindNames"
-        :resolved="shownWorkflow?.steps ?? null"
-        :extending="state.draft.extends.trim() !== ''"
-        @changed="changed"
-      />
-
-      <label class="body-label">
-        {{ state.category === 'kinds' ? 'Contract (markdown)' : 'Notes (markdown)' }}
-        <textarea
-          v-model="state.draft.body"
-          rows="10"
-          data-testid="draft-body"
-          :placeholder="state.draft.extends ? 'empty: the base\'s' : ''"
-        />
-      </label>
-
-      <div class="actions">
-        <button
-          type="button"
-          data-testid="draft-check"
-          :disabled="state.busy || !nameValid"
-          @click="editors.check()"
-        >
-          Check
-        </button>
-        <button type="submit" data-testid="draft-save" :disabled="state.busy || !nameValid">
-          Save
-        </button>
-        <button
-          v-if="!state.draft.isNew"
-          type="button"
-          data-testid="draft-delete"
-          :disabled="state.busy"
-          @click="editors.remove()"
-        >
-          Delete
-        </button>
-        <span v-if="state.problems?.length === 0" class="ok" role="status" data-testid="check-ok">
-          No problem
-        </span>
-      </div>
-    </form>
-
-    <section
-      v-if="state.problems?.length"
-      class="problems"
-      role="alert"
-      aria-label="Problems"
-      data-testid="problems"
-    >
-      <h4>Problems</h4>
-      <ul>
-        <li v-for="(problem, index) in state.problems" :key="index">
-          <code v-if="problem.path">{{ problem.path }}</code>
-          <span v-else>{{ problem.layer }} {{ problem.name }}</span
-          >:
-          {{ problem.message }}
-        </li>
-      </ul>
-    </section>
-
-    <!-- Offered on any definition: masked from a layer above, or copied. -->
-    <details v-if="state.shown" :open="!state.draft" class="customize-box">
-      <summary data-testid="customize-toggle">Personalize</summary>
       <form
+        v-if="state.shown && customizeOpen"
         class="customize"
         data-testid="customize"
-        aria-label="Personalize"
+        aria-label="Customize"
         @submit.prevent="customize"
       >
         <label>
@@ -295,7 +190,7 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
           in
           <select
             v-model="customizeLayer"
-            aria-label="Personalize in layer"
+            aria-label="Customize in layer"
             data-testid="customize-layer"
           >
             <option v-for="option in customizeLayers" :key="option" :value="option">
@@ -308,7 +203,7 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
           data-testid="customize-submit"
           :disabled="state.busy || (copy && !copyNameValid)"
         >
-          Personalize
+          Customize
         </button>
         <span class="muted">
           {{
@@ -318,154 +213,480 @@ const KIND_ROWS = ['abbr', 'mode', 'access', 'target', 'produces', 'supervisor',
           }}
         </span>
       </form>
-    </details>
 
-    <button
-      v-if="
-        state.shown &&
-        state.shown.valid === false &&
-        layer &&
-        layer !== 'built-in' &&
-        !state.draft &&
-        state.raw == null
-      "
-      type="button"
-      data-testid="definition-delete"
-      :disabled="state.busy"
-      @click="editors.remove()"
-    >
-      Delete
-    </button>
+      <ol
+        v-if="state.shown && state.shown.chain.length > 1"
+        class="chain"
+        aria-label="Extends chain"
+        data-testid="chain"
+      >
+        <li v-for="(link, index) in state.shown.chain" :key="index">
+          {{ link.name }} <span class="layer" :data-layer="link.layer">{{ link.layer }}</span>
+          <code v-if="link.path" class="path">{{ link.path }}</code>
+        </li>
+      </ol>
 
-    <p v-if="!state.selected && !state.draft" class="muted empty">
-      Pick a {{ noun }}, or create one.
-    </p>
+      <p v-if="state.notice" class="notice" role="status" data-testid="notice">
+        {{ state.notice }}
+      </p>
+
+      <label v-if="state.raw != null && !state.draft" class="block">
+        <span class="title">File</span>
+        <textarea v-model="state.raw" rows="16" data-testid="definition-raw" @input="changed" />
+      </label>
+      <div v-if="state.raw != null && !state.draft" class="actions">
+        <button
+          type="button"
+          class="primary"
+          data-testid="draft-save"
+          :disabled="state.busy"
+          @click="editors.save()"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          data-testid="draft-delete"
+          :disabled="state.busy"
+          @click="editors.remove()"
+        >
+          Delete
+        </button>
+      </div>
+
+      <!-- Read-only: a built-in. -->
+      <template v-if="state.shown && state.shown.valid !== false && !state.draft">
+        <template v-if="shownKind">
+          <h4>Frontmatter</h4>
+          <div class="resolved" data-testid="resolved">
+            <span class="key">name</span>
+            <span class="value">{{ shownKind.name }}</span>
+            <span class="key">abbr</span>
+            <span class="value">{{ shownKind.abbr }}</span>
+            <span class="key">mode</span>
+            <Pills :model-value="shownKind.mode" label="Mode" :options="AGENT_MODES" readonly />
+            <span class="key">access</span>
+            <Pills
+              :model-value="shownKind.access"
+              label="Access"
+              multi
+              :options="ACCESSES"
+              readonly
+            />
+            <span class="key">target</span>
+            <Pills
+              :model-value="shownKind.target"
+              label="Target"
+              :options="KIND_TARGETS"
+              readonly
+            />
+            <span class="key">produces</span>
+            <div class="stack">
+              <Pills
+                :model-value="producesShape(shownKind.produces)"
+                label="Produces shape"
+                :options="['fixed', 'declared', 'all']"
+                :labels="{ declared: 'declared among', all: 'declared, any' }"
+                readonly
+              />
+              <Pills
+                v-if="producesShape(shownKind.produces) !== 'all'"
+                :model-value="producesList(shownKind.produces)"
+                label="Produces"
+                multi
+                :options="DELIVERABLES"
+                readonly
+              />
+            </div>
+            <span class="key">supervisor</span>
+            <Pills
+              :model-value="shownKind.supervisor"
+              label="Supervisor gestures"
+              multi
+              ordered
+              :options="SUPERVISOR_GESTURES"
+              readonly
+            />
+            <span class="key">then</span>
+            <Pills
+              :model-value="shownKind.then"
+              label="Then"
+              multi
+              ordered
+              default-first
+              :options="shownKind.then ?? []"
+              readonly
+            />
+            <template v-if="shownDeliver">
+              <span class="key">deliver</span>
+              <span class="value">{{ shownDeliver.level }} on {{ shownDeliver.target }}</span>
+            </template>
+            <span class="key">file</span>
+            <span class="value muted">built-in (read-only)</span>
+          </div>
+        </template>
+        <template v-if="shownWorkflow">
+          <p class="chain-line">{{ chainText(shownWorkflow.steps) }}</p>
+          <h4>Steps</h4>
+          <StepCards
+            :steps="shownWorkflow.steps"
+            :kinds="state.kindNames"
+            :gestures="state.gestures"
+          />
+        </template>
+        <h4>{{ state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes' }}</h4>
+        <pre class="prompt" data-testid="resolved-body">{{
+          shownKind?.contract ?? shownWorkflow?.notes ?? ''
+        }}</pre>
+      </template>
+
+      <!-- Editable: a user or workspace file, or a new one. -->
+      <form
+        v-if="state.draft"
+        class="draft"
+        data-testid="draft"
+        @input="changed"
+        @change="changed"
+        @submit.prevent="editors.save()"
+      >
+        <h4>Frontmatter</h4>
+        <div class="identity">
+          <label class="key" for="draft-name">name</label>
+          <input
+            id="draft-name"
+            v-model="state.draft.name"
+            :readonly="!state.draft.isNew"
+            data-testid="draft-name"
+            :aria-invalid="state.draft.name !== '' && !nameValid"
+            required
+          />
+          <label class="key" for="draft-layer">layer</label>
+          <select
+            id="draft-layer"
+            v-model="state.draft.layer"
+            :disabled="!state.draft.isNew"
+            data-testid="draft-layer"
+          >
+            <option v-for="option in layers" :key="option" :value="option">{{ option }}</option>
+          </select>
+          <label class="key" for="draft-extends">extends</label>
+          <input
+            id="draft-extends"
+            v-model="state.draft.extends"
+            list="editor-names"
+            data-testid="draft-extends"
+            placeholder="(none)"
+          />
+          <datalist id="editor-names">
+            <option v-for="name in names" :key="name" :value="name" />
+          </datalist>
+        </div>
+
+        <KindForm
+          v-if="state.draft.category === 'kinds'"
+          :form="state.draft.kind"
+          :resolved="shownKind"
+          :sources="sources"
+          :kinds="state.kindNames"
+          @changed="changed"
+        />
+        <WorkflowForm
+          v-else
+          :form="state.draft.workflow"
+          :kinds="state.kindNames"
+          :resolved="shownWorkflow?.steps ?? null"
+          :extending="state.draft.extends.trim() !== ''"
+          :gestures="state.gestures"
+          @changed="changed"
+        />
+
+        <label class="block">
+          <span class="title">
+            {{ state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes (markdown)' }}
+          </span>
+          <textarea
+            v-model="state.draft.body"
+            rows="10"
+            data-testid="draft-body"
+            :placeholder="state.draft.extends ? 'empty: the base\'s' : ''"
+          />
+        </label>
+
+        <div class="actions">
+          <button
+            type="button"
+            data-testid="draft-check"
+            :disabled="state.busy || !nameValid"
+            @click="editors.check()"
+          >
+            Check
+          </button>
+          <button
+            type="submit"
+            class="primary"
+            data-testid="draft-save"
+            :disabled="state.busy || !nameValid"
+          >
+            Save
+          </button>
+          <button
+            v-if="!state.draft.isNew"
+            type="button"
+            data-testid="draft-delete"
+            :disabled="state.busy"
+            @click="editors.remove()"
+          >
+            Delete
+          </button>
+        </div>
+      </form>
+
+      <button
+        v-if="
+          state.shown &&
+          state.shown.valid === false &&
+          layer &&
+          layer !== 'built-in' &&
+          !state.draft &&
+          state.raw == null
+        "
+        type="button"
+        data-testid="definition-delete"
+        :disabled="state.busy"
+        @click="editors.remove()"
+      >
+        Delete
+      </button>
+
+      <p v-if="!state.selected && !state.draft" class="muted empty">
+        Pick a {{ noun }}, or create one.
+      </p>
+    </div>
+
+    <aside v-if="state.selected || state.draft" class="side">
+      <h4>Check ({{ noun === 'kind' ? 'rucher kinds check' : 'rucher workflows check' }})</h4>
+      <div
+        v-if="state.problems?.length"
+        class="box problems"
+        role="alert"
+        aria-label="Problems"
+        data-testid="problems"
+      >
+        <ul>
+          <li v-for="(problem, index) in state.problems" :key="index">
+            <code v-if="problem.path">{{ problem.path }}</code>
+            <span v-else>{{ problem.layer }} {{ problem.name }}</span
+            >:
+            {{ problem.message }}
+          </li>
+        </ul>
+      </div>
+      <div v-else-if="state.problems" class="box ok" role="status" data-testid="check-ok">
+        No problem
+      </div>
+      <div v-else class="box muted">
+        {{ state.draft ? 'Not checked yet: Check or Save runs it.' : 'Nothing to check.' }}
+      </div>
+
+      <template v-if="noun === 'kind' && (shownKind || state.draft)">
+        <h4>Rendering in the pupitre</h4>
+        <div class="box mono" data-testid="preview">
+          <div>[{{ view.abbr }}] {{ displayName }} · {{ view.mode }} · run from config</div>
+          <div v-if="view.supervisor.length" class="accent">
+            {{ view.supervisor.join(' · ') }}
+          </div>
+        </div>
+        <h4>Final action</h4>
+        <div class="box mono" data-testid="final-action">
+          <div>produces: {{ view.produces }}</div>
+          <div>supervisor: {{ view.supervisor.join(' → ') || '—' }}</div>
+          <div>then: {{ thenText(view.then) || '—' }}</div>
+          <div class="muted">always: later · modify · close</div>
+        </div>
+        <p class="muted small">
+          Backend and model come from the config or the launch card. A launched agent keeps a
+          snapshot of its type.
+        </p>
+      </template>
+    </aside>
   </section>
 </template>
 
 <style scoped>
 .definition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  gap: 24px;
+  padding: 18px 24px;
+  overflow-y: auto;
+  min-width: 0;
+}
+.main,
+.side {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
-  padding: 0.8rem 1rem;
-  overflow-y: auto;
+  gap: 12px;
   min-width: 0;
 }
 header {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 10px;
+}
+.spacer {
+  flex: 1;
 }
 h3 {
   margin: 0;
-  font-size: 1.05rem;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 18px;
 }
 h4 {
-  margin: 0.4rem 0 0;
-  font-size: 0.75rem;
+  margin: 6px 0 0;
+  font-size: var(--fs-s, 11px);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  letter-spacing: 0.06em;
+  color: var(--muted, #9c9c96);
 }
 .layer {
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
+  font-size: var(--fs-s, 11px);
+  font-family: var(--mono, ui-monospace, monospace);
+  border: 1px solid var(--border, #2c2e34);
   border-radius: 4px;
-  padding: 0 0.3rem;
-  color: var(--muted);
+  padding: 0 5px;
+  color: var(--muted, #9c9c96);
 }
 .layer[data-layer='user'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.layer[data-layer='workspace'] {
-  border-color: var(--warning);
-  color: var(--warning);
+  border-color: var(--accent, #f59e0b);
+  color: var(--accent, #f59e0b);
 }
 .path {
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted-2, #85857f);
   overflow-wrap: anywhere;
 }
 .chain {
   margin: 0;
   padding-left: 1.2rem;
-  font-size: 0.85rem;
+  font-size: var(--fs, 12px);
 }
-.resolved {
+.chain-line {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel, #17181b);
+  border: 1px solid var(--border, #2c2e34);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-l, 13px);
+}
+.resolved,
+.identity {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.2rem 1rem;
-  margin: 0;
+  grid-template-columns: 7.5rem 1fr;
+  gap: 10px 12px;
+  align-items: center;
 }
-dt {
-  color: var(--muted);
+.key {
+  color: var(--muted, #9c9c96);
+  font-size: var(--fs, 12px);
 }
-dd {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 0.85rem;
+.value {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-l, 13px);
 }
-.body {
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prompt,
+textarea {
   margin: 0;
-  padding: 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 8px;
+  background: var(--panel, #17181b);
+  color: var(--fg, #e6e6e3);
   white-space: pre-wrap;
-  font-family: var(--mono);
-  font-size: 0.85rem;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs, 12px);
+}
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.title {
+  font-size: var(--fs-s, 11px);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #9c9c96);
 }
 .customize,
-.identity,
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.8rem;
+  gap: 8px 12px;
 }
-.customize-box {
-  padding: 0.5rem 0.6rem;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
+.customize {
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong, #3a3c43);
+  border-radius: 8px;
 }
 .draft {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 12px;
 }
-.body-label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-textarea {
-  font-family: var(--mono);
-  font-size: 0.85rem;
+.primary {
+  background: var(--fg, #e6e6e3);
+  color: var(--bg, #131417);
+  border-color: var(--fg, #e6e6e3);
 }
 .muted {
-  color: var(--muted);
-  font-size: 0.85rem;
+  color: var(--muted, #9c9c96);
+  font-size: var(--fs, 12px);
 }
-.notice,
-.ok {
+.small {
+  font-size: var(--fs-s, 11px);
   margin: 0;
-  color: green;
-  font-size: 0.85rem;
+}
+.notice {
+  margin: 0;
+  color: #4ade80;
+  font-size: var(--fs, 12px);
+}
+.box {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 8px;
+  background: var(--panel, #17181b);
+  font-size: var(--fs, 12px);
+}
+.mono {
+  font-family: var(--mono, ui-monospace, monospace);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.accent {
+  color: var(--accent, #f59e0b);
+}
+.ok {
+  color: var(--fg-2, #c8c8c3);
 }
 .problems {
-  border: 1px solid var(--danger);
-  border-radius: 6px;
-  padding: 0.3rem 0.6rem;
+  border-color: var(--danger, #f87171);
 }
 .problems ul {
-  margin: 0.2rem 0;
+  margin: 0;
   padding-left: 1rem;
-  color: var(--danger);
+  color: var(--danger, #f87171);
 }
 [aria-invalid='true'] {
-  outline: 1px solid var(--danger);
+  outline: 1px solid var(--danger, #f87171);
 }
 .empty {
   margin: 2rem 0;
