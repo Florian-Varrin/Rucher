@@ -5,6 +5,7 @@ import { closesCenter, createCenter } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf } from './chat/activity.ts';
+import { logAgents } from './chat/agent-log.ts';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -16,7 +17,7 @@ import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { spawnAgent } from './pupitre/actions.ts';
+import { openAgent, spawnAgent } from './pupitre/actions.ts';
 import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
 import { createReferences } from './references/store.ts';
@@ -116,6 +117,23 @@ const panel = computed(
   () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
 );
 watch(
+  () => state.snapshot,
+  (after, before) => {
+    if (after) logAgents(chat, before ?? null, after);
+  },
+);
+
+// A closed agent's line has nothing left to open.
+function openLogged(name: string): void {
+  const session = state.selected?.session;
+  const found = treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session);
+  const agent = found?.view?.agents.find((item) => item.name === name);
+  if (session && agent) void openAgent(pupitre, center, session, agent, found!.served);
+}
+
+watch(
   () => [state.selected?.session, state.selected?.agent],
   () => {
     if (closesCenter(center.state.view, state.selected)) center.close();
@@ -208,6 +226,7 @@ onUnmounted(() => {
           :launcher="launcher"
           :references="references"
           @palette="paletteOpen = true"
+          @agent="openLogged"
         >
           <template #dock>
             <ReportDock

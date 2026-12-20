@@ -23,7 +23,7 @@ const props = defineProps<{
   launcher: Launcher;
   references: References;
 }>();
-const emit = defineEmits<{ palette: [] }>();
+const emit = defineEmits<{ palette: []; agent: [name: string] }>();
 const state = props.pupitre.state;
 
 const session = computed(() => {
@@ -542,6 +542,7 @@ function setMode(mode: StreamMode): void {
           :mode="mode"
           :label="label(index)"
           :waiting="waitingOn"
+          @agent="(name) => emit('agent', name)"
         />
         <li
           v-if="workRow"

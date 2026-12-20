@@ -1,7 +1,25 @@
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
+import type { Center } from '../center/center.ts';
+import { type AgentView, rowGesture } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Pupitre, Target } from './store.ts';
+
+// Selects the agent, then opens its pending gesture as its Waiting row does, once the selection
+// settled: a new selection closes the questions and triage cards.
+export async function openAgent(
+  pupitre: Pick<Pupitre, 'select'>,
+  center: Pick<Center, 'open'>,
+  session: string,
+  agent: AgentView,
+  served: boolean,
+): Promise<void> {
+  pupitre.select({ session, agent: agent.name });
+  const gesture = rowGesture(agent, served);
+  if (!gesture) return;
+  await nextTick();
+  center.open({ type: gesture, session, agent: agent.name });
+}
 
 export function reorderedQueue(waiting: string[], agent: string, delta: number): string[] | null {
   const at = waiting.indexOf(agent);

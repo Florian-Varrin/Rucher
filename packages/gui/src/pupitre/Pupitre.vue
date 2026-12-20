@@ -9,15 +9,8 @@ import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { createReorder, revealTarget, spawnAgent } from './actions.ts';
-import {
-  type AgentView,
-  mainLine,
-  rowGesture,
-  runTag,
-  sessionIcons,
-  strayPermissions,
-} from './status.ts';
+import { createReorder, openAgent, revealTarget, spawnAgent } from './actions.ts';
+import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
 import type { Pupitre, Target } from './store.ts';
 
 const props = defineProps<{
@@ -238,13 +231,10 @@ function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
 }
 
-// After the selection settles: a new selection closes the questions and triage cards.
-async function openWaiting(agent: AgentView): Promise<void> {
-  const gesture = rowGesture(agent, current.value?.served === true);
-  open(agent);
-  if (!gesture) return;
-  await nextTick();
-  openCard(gesture, agent.name);
+function openWaiting(agent: AgentView): void {
+  if (current.value) {
+    void openAgent(props.pupitre, center, current.value.id, agent, current.value.served);
+  }
 }
 
 function openCard(type: 'questions' | 'triage' | 'report', agent: string | null): void {
