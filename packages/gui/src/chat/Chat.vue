@@ -7,7 +7,7 @@ import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../pupitre/context.ts';
 import { runTag } from '../pupitre/status.ts';
-import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
+import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
@@ -125,6 +125,7 @@ function waitingOn(tool: ToolCall): boolean {
 }
 
 const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
+const workRow = computed(() => workingRow(thread.value, running.value, permissions.value[0]));
 const gauge = computed(() => {
   const found = target.value && contextOf(state, target.value.session, target.value.agent);
   return found ? contextGauge(found, !running.value) : undefined;
@@ -541,6 +542,15 @@ function setMode(mode: StreamMode): void {
           :label="label(index)"
           :waiting="waitingOn"
         />
+        <li
+          v-if="workRow"
+          class="working"
+          :class="{ waiting: workRow.waiting }"
+          data-testid="thread-working"
+        >
+          <span class="gutter">{{ targetName }}</span>
+          <span class="work">{{ workRow.text }}</span>
+        </li>
       </ol>
       <slot name="dock" />
       <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
@@ -748,6 +758,40 @@ kbd {
 }
 .loading {
   color: var(--muted, #9c9c96);
+}
+.working {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+}
+.working .gutter {
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working .work {
+  overflow-wrap: anywhere;
+}
+.working:not(.waiting) .work {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.working.waiting .work {
+  color: var(--accent, #f59e0b);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .working .work {
+    animation: none;
+  }
 }
 .focus {
   font: inherit;

@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { activityLine } from '../src/chat/activity.ts';
+import { activityLine, workingRow } from '../src/chat/activity.ts';
 import { gutterLabel } from '../src/chat/gutter.ts';
 import {
   addContext,
@@ -230,6 +230,27 @@ test('the activity line reads the runner: its permission, its running call, its 
   expect(
     activityLine(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
   ).toBe('⏸ waits for your permission: Bash rm -rf dist');
+});
+
+test('the working row closes the thread while the runner works, or waits on a permission', () => {
+  const thread = newThread('full');
+  expect(workingRow(thread, false, undefined)).toBeNull();
+  expect(workingRow(thread, true, undefined)).toEqual({ waiting: false, text: 'working…' });
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 't1',
+    name: 'Bash',
+    input: { command: 'pnpm test' },
+    status: 'started',
+  });
+  expect(workingRow(thread, true, undefined)).toEqual({
+    waiting: false,
+    text: 'working… runs pnpm test',
+  });
+  expect(
+    workingRow(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
+  ).toEqual({ waiting: true, text: 'waiting for permission: Bash rm -rf dist' });
 });
 
 test('the gutter names the role of each line', () => {

@@ -9,18 +9,38 @@ export function activityLine(
   running: boolean,
   permission: PendingPermission | undefined,
 ): string | null {
+  if (permission) return `⏸ waits for your permission: ${permissionLine(permission)}`;
+  if (!running) return null;
+  return `⏳ ${workLine(thread) ?? 'works'}`;
+}
+
+// The row closing the thread while its runner is at work.
+export function workingRow(
+  thread: Thread | undefined,
+  running: boolean,
+  permission: PendingPermission | undefined,
+): { waiting: boolean; text: string } | null {
   if (permission) {
-    const target = toolTarget(permission.input);
-    return `⏸ waits for your permission: ${permission.tool}${target ? ` ${target}` : ''}`;
+    return { waiting: true, text: `waiting for permission: ${permissionLine(permission)}` };
   }
   if (!running) return null;
+  const line = workLine(thread);
+  return { waiting: false, text: line ? `working… ${line}` : 'working…' };
+}
+
+function permissionLine(permission: PendingPermission): string {
+  const target = toolTarget(permission.input);
+  return `${permission.tool}${target ? ` ${target}` : ''}`;
+}
+
+function workLine(thread: Thread | undefined): string | null {
   const tool = thread && runningTool(thread);
-  if (tool) return `⏳ ${toolActivity(tool)}`;
+  if (tool) return toolActivity(tool);
   const last = thread?.items.at(-1);
   if (last?.kind === 'message' && last.role === 'assistant') {
-    return last.streaming ? '⏳ writes' : '⏳ thinks';
+    return last.streaming ? 'writes' : 'thinks';
   }
-  return '⏳ works';
+  return null;
 }
 
 export function runnerOf(
