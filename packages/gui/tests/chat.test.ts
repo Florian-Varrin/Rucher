@@ -174,36 +174,14 @@ test('/agent opens a launch instead of sending the line', () => {
   });
 });
 
-test('vim enters normal mode with Ctrl+[ and leaves Esc alone while inserting', async () => {
-  const { vimKey } = await import('../src/chat/vim.ts');
-  const field = { value: 'ab', selectionStart: 1, setSelectionRange() {}, dispatchEvent() {} };
-  const state = { insert: true };
-  const key = (init: KeyboardEventInit) =>
-    ({
-      preventDefault() {},
-      isComposing: false,
-      ctrlKey: false,
-      metaKey: false,
-      altKey: false,
-      ...init,
-    }) as KeyboardEvent;
-  expect(vimKey(key({ key: 'Escape' }), field as unknown as HTMLTextAreaElement, state)).toBe(
-    false,
-  );
-  expect(state.insert).toBe(true);
-  expect(
-    vimKey(key({ key: '[', ctrlKey: true }), field as unknown as HTMLTextAreaElement, state),
-  ).toBe(true);
-  expect(state.insert).toBe(false);
-  state.insert = true;
-  expect(
-    vimKey(
-      key({ key: 'Dead', code: 'BracketLeft', ctrlKey: true }),
-      field as unknown as HTMLTextAreaElement,
-      state,
-    ),
-  ).toBe(true);
-  expect(state.insert).toBe(false);
+test('Esc leaves vim modes first, then the composer; without vim it stops a working runner', async () => {
+  const { escapeAction } = await import('../src/chat/composer.ts');
+  expect(escapeAction({ mode: 'insert', pending: false }, false)).toBe('vim');
+  expect(escapeAction({ mode: 'visual', pending: false }, true)).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: true }, false)).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: false }, true)).toBe('leave');
+  expect(escapeAction(null, true)).toBe('interrupt');
+  expect(escapeAction(null, false)).toBe('leave');
 });
 
 test('a turn end reads history again and appends its new event lines', async () => {

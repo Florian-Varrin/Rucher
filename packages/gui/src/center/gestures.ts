@@ -7,7 +7,7 @@ import type { Center } from './center.ts';
 
 export function focusComposer(): Promise<void> {
   return nextTick().then(() =>
-    document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus(),
+    document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus(),
   );
 }
 

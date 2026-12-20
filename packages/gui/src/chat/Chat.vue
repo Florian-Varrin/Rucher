@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { Launcher } from '../launch/store.ts';
 import type { Pupitre, Target } from '../pupitre/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
@@ -12,7 +12,8 @@ import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import { type StreamMode, visibleItems } from './thread.ts';
-import { vimKey, type VimState } from './vim.ts';
+import Composer from './Composer.vue';
+import type { VimMode } from './composer.ts';
 import ReferencesPanel from '../references/References.vue';
 import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
@@ -89,12 +90,12 @@ const working = computed(() =>
   ),
 );
 
-const vim = reactive<VimState>({ insert: true });
+const composer = ref<InstanceType<typeof Composer> | null>(null);
+const vimMode = ref<VimMode>('insert');
 const VIM_KEY = 'rucher.gui.vim';
 const vimOn = ref(globalThis.localStorage?.getItem(VIM_KEY) === 'on');
 function toggleVim(): void {
   vimOn.value = !vimOn.value;
-  vim.insert = true;
   globalThis.localStorage?.setItem(VIM_KEY, vimOn.value ? 'on' : 'off');
   composer.value?.focus();
 }
@@ -103,7 +104,7 @@ watch(
   () => (session.value && target.value ? threadKey(target.value) : undefined),
   (key) => {
     if (key && target.value) {
-      vim.insert = true;
+      composer.value?.insertMode();
       props.chat.thread(target.value);
       void props.chat.open(target.value);
     }
@@ -139,7 +140,6 @@ const kinds = ref<string[]>([]);
 const kindsFor = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
-const composer = ref<HTMLTextAreaElement | null>(null);
 let stick = true;
 let editorChord = false;
 const canCompact = computed(() => served.value && runner.value?.compact === true);
@@ -203,19 +203,7 @@ async function send(): Promise<void> {
 }
 
 function key(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && running.value && target.value) {
-    event.preventDefault();
-    void props.chat.interrupt(target.value);
-    return;
-  }
-  if (vimOn.value && composer.value && vimKey(event, composer.value, vim)) {
-    draft.value = composer.value.value;
-    return;
-  }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    void send();
-  } else if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
+  if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     if (draft.value) {
       drafts.push(draft.value);
@@ -471,7 +459,7 @@ function setMode(mode: StreamMode): void {
               :aria-label="`Stop ${targetName}`"
               @click="target && chat.interrupt(target)"
             >
-              Stop <kbd>esc</kbd>
+              Stop <kbd v-if="!vimOn">esc</kbd>
             </button>
             <button
               v-if="agent && served"
@@ -572,14 +560,17 @@ function setMode(mode: StreamMode): void {
         </span>
       </p>
       <form class="composer" @submit.prevent="send" @dragover="over" @drop="drop">
-        <textarea
+        <Composer
           ref="composer"
           v-model="draft"
-          rows="2"
-          :aria-label="`Message to ${targetName}`"
+          :vim="vimOn"
+          :running="running"
+          :label="`Message to ${targetName}`"
           :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
-          data-testid="composer"
           :disabled="state.connection !== 'open' || detached"
+          @send="send"
+          @interrupt="target && chat.interrupt(target)"
+          @mode="vimMode = $event"
           @keydown="key"
         />
         <div class="foot">
@@ -589,14 +580,12 @@ function setMode(mode: StreamMode): void {
               class="vim-toggle"
               data-testid="vim-toggle"
               :aria-pressed="vimOn"
-              title="Vim motions: Ctrl+[ for normal mode"
+              title="Vim mode: Esc for normal mode, Esc again to leave the composer"
               @click="toggleVim"
             >
               vim
             </button>
-            <span v-if="vimOn" class="vim" data-testid="vim-mode">{{
-              vim.insert ? 'INSERT' : 'NORMAL'
-            }}</span>
+            <span v-if="vimOn" class="vim" data-testid="vim-mode">{{ vimMode.toUpperCase() }}</span>
           </span>
           <button
             type="submit"
@@ -831,18 +820,6 @@ kbd {
 }
 .composer:focus-within {
   border-color: var(--accent, #f59e0b);
-}
-textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  resize: none;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-  outline: none;
-  padding: 8px 10px 2px;
 }
 .foot {
   display: flex;

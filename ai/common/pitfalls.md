@@ -109,7 +109,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Tauri async commands run concurrently**, and concurrent invokes may reach Rust out of order: relay sends go through one queue (`platform/tauri.ts`) to keep the line order.
 - **`tokio::fs::File::write_all` returning does not mean the data is in the file**: `flush()` before handing the file to another process, or it may read it empty.
 - **`<dialog>.showModal()` does not focus a disabled button**: refocus the recommended choice once the busy flag clears.
-- **Ctrl+X in a textarea is the OS cut**: a chord on it swallows the cut, as the composer's Ctrl+X Ctrl+E still does (`chat/Chat.vue`); editor chords need a key the text field does not use.
+- **Ctrl+X in a textarea is the OS cut**: a chord on it swallows the cut, as the composer's Ctrl+X Ctrl+E still does (`chat/Chat.vue`); editor chords need a key the text field does not use. In vim's normal mode Ctrl+X is vim's decrement, so the chord only works in insert mode.
+- **The vim plugin sees keys before CodeMirror's keymaps**: a key the composer must decide on in every mode (Esc) goes in a `Prec.highest` DOM handler, ahead of `vim()` (`chat/Composer.vue`). The composer is a contenteditable `div`, not a `textarea`: code that recognizes a text field by tag name misses it.
 
 ## Git and releases
 
