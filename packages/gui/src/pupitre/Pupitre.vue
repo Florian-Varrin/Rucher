@@ -26,6 +26,8 @@ const props = defineProps<{
   launcher: Launcher;
   // The workspace in view; without it, the selected session's.
   workspace?: string | null | undefined;
+  // The workspaces open in tabs; without it, every workspace.
+  opened?: readonly string[] | undefined;
   reveal?: ((target: Target) => void) | undefined;
   center?: Center | undefined;
 }>();
@@ -168,27 +170,36 @@ function permissionsOfSession(session: string) {
     );
 }
 
-// A waiting session of another workspace is only a pointer: revealing it opens its tab.
+// A waiting session of another open workspace is only a pointer: revealing it opens its tab.
 const elsewhere = computed(() =>
-  workspaces.value.flatMap((workspace) =>
-    workspace.sessions
-      .filter((session) => session.id !== current.value?.id)
-      .map((session) => {
-        const permissions = permissionsOfSession(session.id);
-        return {
-          session,
-          local: workspace.name === active.value,
-          label:
-            workspace.name === active.value ? session.name : `${workspace.name} / ${session.name}`,
-          icons: sessionIcons(session.view, permissions.length),
-          permissions,
-        };
-      })
-      .filter(
-        (item) =>
-          item.local || item.permissions.length > 0 || (item.session.view?.waiting.length ?? 0) > 0,
-      ),
-  ),
+  workspaces.value
+    .filter(
+      (workspace) =>
+        !props.opened || workspace.name === active.value || props.opened.includes(workspace.name),
+    )
+    .flatMap((workspace) =>
+      workspace.sessions
+        .filter((session) => session.id !== current.value?.id)
+        .map((session) => {
+          const permissions = permissionsOfSession(session.id);
+          return {
+            session,
+            local: workspace.name === active.value,
+            label:
+              workspace.name === active.value
+                ? session.name
+                : `${workspace.name} / ${session.name}`,
+            icons: sessionIcons(session.view, permissions.length),
+            permissions,
+          };
+        })
+        .filter(
+          (item) =>
+            item.local ||
+            item.permissions.length > 0 ||
+            (item.session.view?.waiting.length ?? 0) > 0,
+        ),
+    ),
 );
 
 function gaugeOf(agent: string) {

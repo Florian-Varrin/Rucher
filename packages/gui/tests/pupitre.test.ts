@@ -243,7 +243,9 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   pupitre.stop();
 });
 
-async function renderPupitre(props: { workspace?: string | null; center?: Center } = {}) {
+async function renderPupitre(
+  props: { workspace?: string | null; opened?: string[]; center?: Center } = {},
+) {
   const pupitre = createPupitre(mockPlatform());
   await pupitre.start();
   const html = await renderToString(
@@ -421,4 +423,12 @@ test('the active workspace decides which waiting items show', async () => {
   expect(shop.html).toContain('data-testid="elsewhere-docs"');
   expect(docs.html).not.toContain('data-testid="permission-perm-3"');
   expect(docs.html).toMatch(/Elsewhere · \d+/);
+});
+
+test('Elsewhere leaves out the workspaces not open in tabs', async () => {
+  const open = await renderPupitre({ workspace: 'shop', opened: ['shop', 'shop-docs'] });
+  const closed = await renderPupitre({ workspace: 'shop', opened: ['shop'] });
+  expect(open.html).toContain('data-testid="elsewhere-docs"');
+  expect(closed.html).not.toContain('data-testid="elsewhere-docs"');
+  expect(closed.html).toMatch(/Elsewhere · 0/);
 });

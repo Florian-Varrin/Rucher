@@ -230,6 +230,7 @@ onUnmounted(() => {
             :chat="chat"
             :launcher="launcher"
             :workspace="workspaces.active.value ?? ''"
+            :opened="workspaces.opened.value"
             :reveal="revealed"
             :center="center"
           />
