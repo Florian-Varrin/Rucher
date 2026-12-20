@@ -39,3 +39,4 @@ dist-ssr
 # Local context and internal specs, never committed
 /dev/
 /CLAUDE.md
+/Kookfile
