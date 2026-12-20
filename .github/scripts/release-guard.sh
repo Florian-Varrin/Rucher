@@ -3,13 +3,13 @@
 #   synced      HEAD contains the last stable release commit of each package.
 #   version     each bumped package's version is above its last stable, and a beta is not a
 #               pre-release of a released version (expects RELEASE_CHANNEL, PROTOCOL_BUMPED, CARNET_BUMPED,
-#               CLI_BUMPED).
+#               CLI_BUMPED, GUI_BUMPED).
 #   changesets  no pending changeset was already consumed by a stable release.
 #   bundled     what ships inside the cli changed since its last release only with a changeset naming
 #               it (expects CLI_BUMPED).
 set -euo pipefail
 
-PACKAGES="protocol carnet cli"
+PACKAGES="protocol carnet cli gui"
 BUNDLED_PATHS=(packages/system packages/config packages/core packages/render packages/harness-claude-code
   packages/mcp packages/server plugins)
 
@@ -45,6 +45,7 @@ bumped() {
     protocol) [ "${PROTOCOL_BUMPED:-false}" = "true" ] ;;
     carnet) [ "${CARNET_BUMPED:-false}" = "true" ] ;;
     cli) [ "${CLI_BUMPED:-false}" = "true" ] ;;
+    gui) [ "${GUI_BUMPED:-false}" = "true" ] ;;
   esac
 }
 

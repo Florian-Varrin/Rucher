@@ -61,3 +61,14 @@ npm install -g @rucher/cli@beta     # back to stable: npm install -g @rucher/cli
 ```
 
 Restart your Claude Code sessions after each switch.
+
+## Desktop app (beta)
+
+Linux amd64 only. Download the `.deb` from a `gui-v<version>` GitHub Release (name the tag: a download with no tag takes the latest stable release, which fails while only betas exist) and install it:
+
+```sh
+gh release download gui-v<version> --repo <owner>/rucher -p '*.deb'
+sudo apt install ./rucher-desktop_<version>_amd64.deb
+```
+
+It starts the server through `rucher`, so install `@rucher/cli` too. When the app is opened from the desktop menu, it looks `rucher` up in your login shell if the PATH lacks it; otherwise set `RUCHER_CLI` in `~/.config/environment.d/rucher.conf`. Remove it with `sudo apt remove rucher-desktop`.

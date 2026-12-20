@@ -15,6 +15,7 @@
     "dev:real": "pnpm --workspace-root exec vp run --filter '@rucher/gui^...' build && node dev/real.ts",
     "desktop": "tauri dev",
     "desktop:build": "tauri build --no-bundle",
+    "desktop:deb": "tauri build --bundles deb",
     "desktop:test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "browser:install": "playwright-mcp install-browser chromium"
   },

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes protocol=, carnet= and cli=true|false to $GITHUB_OUTPUT from `changeset status`, and fails
+# Writes protocol=, carnet=, cli= and gui=true|false to $GITHUB_OUTPUT from `changeset status`, and fails
 # when code bundled into the cli changed since its last release without a changeset naming it.
 set -euo pipefail
 
@@ -33,12 +33,18 @@ released() {
 protocol=$(released @rucher/protocol packages/protocol/package.json)
 carnet=$(released @rucher/carnet packages/carnet/package.json)
 cli=$(released @rucher/cli packages/cli/package.json)
+# The GUI releases only when a pending changeset names it: changesets also bumps it as a dependent.
+gui=false
+if grep -lqs "^['\"]@rucher/gui['\"]:" .changeset/*.md ||
+  { [ "$branch" = "master" ] && in_pre_mode && jq -r .version packages/gui/package.json | grep -q -- '-'; }; then
+  gui=true
+fi
 
-# The private packages and the plugin ship inside the CLI and are never versioned.
+# The other private packages and the plugin ship inside the CLI; only the GUI has a release line.
 CLI_BUMPED=$cli bash "$(dirname "$0")/release-guard.sh" bundled
 rm -f changeset-status.json
 
-if [ "$protocol" != "true" ] && [ "$carnet" != "true" ] && [ "$cli" != "true" ]; then
+if [ "$protocol" != "true" ] && [ "$carnet" != "true" ] && [ "$cli" != "true" ] && [ "$gui" != "true" ]; then
   echo "::error::No pending changesets — nothing to release on $branch."
   exit 1
 fi
@@ -46,3 +52,4 @@ fi
 echo "protocol=$protocol" >> "$output"
 echo "carnet=$carnet" >> "$output"
 echo "cli=$cli" >> "$output"
+echo "gui=$gui" >> "$output"

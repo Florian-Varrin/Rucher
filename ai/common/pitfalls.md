@@ -113,6 +113,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Git and releases
 
+- The `.deb` is built on `ubuntu-22.04` so it installs on older glibc; dpkg reads `-` as a revision, so `build-deb` rewrites a beta version to `0.7.0~beta.1`.
 - **After a stable release, `master` must be merged back into `develop` and `staging`**, or staging keeps cutting betas of the released version; `release-guard.sh` fails on it. The production run does it (`back-merge.sh`); a conflicting branch, usually `staging`, is left to a human with a notice.
 - **pnpm packs a missing `files` entry silently**: the CLI's `plugin/` is a git-ignored copy, so the cli package's own build makes it (`vp pack` then `copy-plugin.ts`), since the publish jobs build that package alone; `pack-guard.sh` fails the publish when the packed plugin is missing or of another version. 0.6.0-beta.0 shipped without it.
 - **The release guard matches changesets by file name** against those a stable release consumed: never reuse a name a past release shipped.

@@ -1,6 +1,6 @@
 # @rucher/gui
 
-Rucher's graphical client: a Vue app over the server protocol (`@rucher/protocol`). Private, not shipped yet. Today it holds GUI v0 and the loop that lets coding agents run, drive and see the GUI in a browser.
+Rucher's graphical client: a Vue app over the server protocol (`@rucher/protocol`). Not on npm: it ships as a `.deb` on its own `gui-v` release line. Today it holds GUI v0 and the loop that lets coding agents run, drive and see the GUI in a browser.
 
 ## Layout
 
@@ -36,7 +36,7 @@ pnpm --filter @rucher/gui desktop
 It runs the Tauri shell in dev against the server that `rucher server start` gives. Needs Rust and the WebKitGTK system libraries.
 
 - `RUCHER_CLI` sets the CLI to run (an executable and its arguments, default `rucher` from `PATH`). Quotes keep a path with spaces together. Point it at the repo's built CLI with an absolute path (`node <repo>/packages/cli/dist/cli.mjs`), and set `RUCHER_HOME` to work on a temporary home.
-- `desktop:build` builds a local binary without an installer; `desktop:test` runs the Rust tests.
+- `desktop:deb` builds the `.deb` (needs the Tauri Linux system packages); `desktop:build` builds a local binary without an installer; `desktop:test` runs the Rust tests.
 - Ctrl+X Ctrl+E: `RUCHER_EDITOR` runs a graphical editor directly (`code --wait`); otherwise `$VISUAL` or `$EDITOR` runs in a terminal (`$TERMINAL`, or the first one found).
 
 ## Dev loop

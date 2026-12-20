@@ -130,6 +130,7 @@ Choices that hold today, with their reason. A decision that changes is edited he
 ## Releases
 
 - **Protocol, carnet and cli published; the other packages bundled; the plugin inside the CLI.** `system`, `config`, `core`, `render`, `harness-claude-code`, `mcp` and `server` are private and bundled into `@rucher/cli` (`noExternal` in its `vite.config.ts`), so they are never versioned; a change to them or to `plugins/` needs a changeset naming `@rucher/cli`: `detect-changes.sh` (through `release-guard.sh bundled`) diffs their paths, package READMEs aside, against the last `cli-v*` tag and fails when files changed and no pending changeset names the cli (it never relies on `changeset status` listing private packages). The release workflow publishes `@rucher/protocol` first, then `@rucher/carnet` and `@rucher/cli`. Betas from `staging`, stable from `master`, work on `develop` (`CONTRIBUTING.md`).
+- **The desktop app has its own `gui-v` release line**, released only when a changeset names `@rucher/gui` (the other private packages stay unreleased, so changesets' dependent bumps are undone in `version.sh`). A GUI-only change thus has a fitting changeset. `build-deb` runs before the tag and blocks the release; the `.deb` goes on a GitHub Release.
 
 ## Configuration
 
