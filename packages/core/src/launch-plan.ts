@@ -1,6 +1,8 @@
 import { RucherError } from '@rucher/protocol';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
 import type { Carnet } from './carnet.ts';
 import type { Mode } from '@rucher/protocol';
 import {
@@ -371,6 +373,55 @@ export function prepareServerResume(
   sessionDirectory(session);
   const files = sessionFiles(session);
   return serverStart(workspace, session, env, files?.hasConversation(session, env) ?? false);
+}
+
+export interface TakeOverOptions {
+  // The harness the server runs: the session's conversation must be one it can resume.
+  harness: string;
+  env: NodeJS.ProcessEnv;
+  probe?: ProcessProbe | undefined;
+}
+
+// A detached terminal session moves to the server for good: same conversation, now the server's.
+export function prepareServerTakeOver(
+  carnet: Carnet,
+  session: Session,
+  options: TakeOverOptions,
+): ServerStart {
+  if (interfaceById(session.interface).mode === 'server') {
+    return prepareServerResume(carnet, session, options.env);
+  }
+  const label = sessionLabel(session);
+  const resume = withWorkspace(`rucher resume ${label}`, session.workspace);
+  if (session.harness !== options.harness) {
+    throw new RucherError(
+      'INTERFACE_MISMATCH',
+      `Session ${label} runs on ${session.harness ?? 'another harness'}, not ${options.harness}, the harness of the Rucher server`,
+      resume,
+    );
+  }
+  const probe = options.probe ?? localProcesses(options.env);
+  checkDetached(session, probe);
+  if (!session.attachedTo && session.harnessPid !== null && probe.alive(session.harnessPid)) {
+    throw new RucherError(
+      'ATTACHED',
+      `Session ${label} is still open in process ${session.harnessPid}`,
+      'quit it there first',
+    );
+  }
+  const workspace = sessionWorkspace(carnet, session, options.env);
+  if (!workspace) {
+    throw new RucherError('NO_WORKSPACE', `Session ${label} has no workspace`);
+  }
+  if (session.cwd && resolve(session.cwd) !== resolve(workspace.runDirectory)) {
+    throw new RucherError(
+      'INTERFACE_MISMATCH',
+      `Session ${label} runs in ${session.cwd}; the server runs sessions in the workspace's run directory`,
+      resume,
+    );
+  }
+  const moved = carnet.sessions.setInterface(session.id, 'rucher', options.harness);
+  return prepareServerResume(carnet, moved, options.env);
 }
 
 export function launchStarted(carnet: Carnet, plan: LaunchPlan): void {

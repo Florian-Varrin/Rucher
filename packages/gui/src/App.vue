@@ -47,13 +47,15 @@ const view = createView();
 const workspaces = createWorkspaces(pupitre);
 const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
 const sessionActions = computed(() =>
-  treeOf(state).flatMap((item) =>
-    item.sessions.map((session) => ({
-      id: `session-${session.id}`,
-      label: `${item.name} / ${session.name}`,
-      run: () => workspaces.reveal({ session: session.id, agent: null }),
-    })),
-  ),
+  treeOf(state)
+    .filter((item) => workspaces.opened.value.includes(item.name))
+    .flatMap((item) =>
+      item.sessions.map((session) => ({
+        id: `session-${session.id}`,
+        label: `${item.name} / ${session.name}`,
+        run: () => workspaces.reveal({ session: session.id, agent: null }),
+      })),
+    ),
 );
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const selectedServed = computed(
@@ -95,6 +97,9 @@ function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
     event.preventDefault();
     paletteOpen.value = !paletteOpen.value;
+  } else if (event.ctrlKey && event.key === 'Tab') {
+    event.preventDefault();
+    workspaces.cycle(event.shiftKey ? -1 : 1);
   }
 }
 
@@ -278,10 +283,12 @@ onUnmounted(() => {
   --field: #0e0f11;
   --sans: Inter, system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --fs-xs: 10px;
-  --fs-s: 11px;
-  --fs: 12px;
-  --fs-l: 13px;
+  --fs-xs: 11px;
+  --fs-s: 12px;
+  --fs: 13px;
+  --fs-l: 14px;
+  --fs-xl: 16px;
+  line-height: 1.45;
   font-family: var(--sans);
   font-size: var(--fs-l);
   background: var(--bg);

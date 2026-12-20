@@ -89,6 +89,16 @@ const working = computed(() =>
   ),
 );
 
+const vim = reactive<VimState>({ insert: true });
+const VIM_KEY = 'rucher.gui.vim';
+const vimOn = ref(globalThis.localStorage?.getItem(VIM_KEY) === 'on');
+function toggleVim(): void {
+  vimOn.value = !vimOn.value;
+  vim.insert = true;
+  globalThis.localStorage?.setItem(VIM_KEY, vimOn.value ? 'on' : 'off');
+  composer.value?.focus();
+}
+
 watch(
   () => (session.value && target.value ? threadKey(target.value) : undefined),
   (key) => {
@@ -126,7 +136,6 @@ const compactFocus = ref('');
 const editorNotice = ref<string | null>(null);
 const kinds = ref<string[]>([]);
 const kindsFor = ref<string | null>(null);
-const vim = reactive<VimState>({ insert: true });
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
 const composer = ref<HTMLTextAreaElement | null>(null);
@@ -197,7 +206,7 @@ function key(event: KeyboardEvent): void {
     void props.chat.interrupt(target.value);
     return;
   }
-  if (composer.value && vimKey(event, composer.value, vim)) {
+  if (vimOn.value && composer.value && vimKey(event, composer.value, vim)) {
     draft.value = composer.value.value;
     return;
   }
@@ -245,6 +254,31 @@ async function compact(): Promise<void> {
 async function resume(): Promise<void> {
   if (!session.value) return;
   await props.pupitre.resumeSession(session.value.id);
+}
+
+const confirmTakeOver = ref(false);
+const takeOverError = ref<string | null>(null);
+watch(
+  () => session.value?.id,
+  () => {
+    confirmTakeOver.value = false;
+    takeOverError.value = null;
+  },
+);
+
+async function takeOver(): Promise<void> {
+  if (!session.value) return;
+  if (!confirmTakeOver.value) {
+    confirmTakeOver.value = true;
+    return;
+  }
+  confirmTakeOver.value = false;
+  try {
+    await props.pupitre.resumeSession(session.value.id, { takeOver: true });
+    takeOverError.value = null;
+  } catch (error) {
+    takeOverError.value = (error as Error).message;
+  }
 }
 
 function drop(event: DragEvent): void {
@@ -457,9 +491,20 @@ function setMode(mode: StreamMode): void {
       <p class="empty" data-testid="chat-interactive">
         This session runs in its own terminal: the transcript is read-only here.
         <template v-if="heldInteractive"> It is attached to that terminal.</template>
-        <template v-else>
-          Resume in Rucher is refused: a Claude Code session stays in its terminal.
+        <template v-else-if="state.connection === 'open'">
+          It is detached: the server can take it over, for good.
+          <button
+            type="button"
+            data-testid="take-over-session"
+            @click="takeOver"
+            @blur="confirmTakeOver = false"
+          >
+            {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach to the server' }}
+          </button>
         </template>
+      </p>
+      <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
+        {{ takeOverError }}
       </p>
       <ol class="thread" role="log" data-testid="thread">
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
@@ -526,7 +571,21 @@ function setMode(mode: StreamMode): void {
           @keydown="key"
         />
         <div class="foot">
-          <span class="vim" data-testid="vim-mode">{{ vim.insert ? 'INSERT' : 'NORMAL' }}</span>
+          <span class="modes">
+            <button
+              type="button"
+              class="vim-toggle"
+              data-testid="vim-toggle"
+              :aria-pressed="vimOn"
+              title="Vim motions: Ctrl+[ for normal mode"
+              @click="toggleVim"
+            >
+              vim
+            </button>
+            <span v-if="vimOn" class="vim" data-testid="vim-mode">{{
+              vim.insert ? 'INSERT' : 'NORMAL'
+            }}</span>
+          </span>
           <button
             type="submit"
             data-testid="send"
@@ -680,10 +739,11 @@ kbd {
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 14px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  font-size: var(--fs-l, 13px);
   background: var(--bg, #131417);
 }
 .loading {
@@ -752,6 +812,22 @@ textarea {
   border: 1px solid var(--border, #2c2e34);
   border-radius: 3px;
   padding: 0 5px;
+}
+.modes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.foot .vim-toggle {
+  padding: 0 6px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  color: var(--muted, #9c9c96);
+  border-color: var(--border, #2c2e34);
+}
+.foot .vim-toggle[aria-pressed='true'] {
+  color: var(--fg, #e6e6e3);
+  border-color: var(--accent, #f59e0b);
 }
 .foot button {
   border: 1px solid var(--border-strong, #3a3c43);

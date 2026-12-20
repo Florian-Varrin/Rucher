@@ -9,6 +9,7 @@ import {
   type MainContextVia,
   prepareServerNew,
   prepareServerResume,
+  prepareServerTakeOver,
   serverPermissionRule,
   type ServerStart,
   type Session,
@@ -258,14 +259,21 @@ export class Runners {
     return this.start(carnet, start, true);
   }
 
-  resume(reference: string): SessionSummary {
+  // takeOver moves a detached terminal session to the server first.
+  resume(reference: string, options: { takeOver?: boolean | undefined } = {}): SessionSummary {
     const { carnet, session } = this.resolve(reference);
     const live = this.live.get(session.id);
     if (live) {
       refuseClosing(live, session);
       return sessionSummary(session);
     }
-    return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
+    const start = options.takeOver
+      ? prepareServerTakeOver(carnet, session, {
+          harness: this.options.harness.id,
+          env: this.options.env,
+        })
+      : prepareServerResume(carnet, session, this.options.env);
+    return this.start(carnet, start, false);
   }
 
   // created: the row was made for this start, so a failure leaves nothing behind.

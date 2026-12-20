@@ -1,4 +1,4 @@
-import { RucherError } from '@rucher/protocol';
+import { type InterfaceId, RucherError } from '@rucher/protocol';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -142,6 +142,7 @@ import {
   attachSession,
   detachSession,
   setHarnessRef,
+  setSessionInterface,
   demoteSession,
   promoteSession,
   renameSession,
@@ -339,6 +340,8 @@ export class Carnet {
       }),
     setHarnessRef: (id: string, harnessRef: string) =>
       this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
+    setInterface: (id: string, iface: InterfaceId, harness: string | null) =>
+      this.write(() => setSessionInterface(this.ctx, id, iface, harness)),
     recordRun: (id: string, run: ObservedRun) =>
       this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.

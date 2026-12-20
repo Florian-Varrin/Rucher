@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { type Layout, PANELS, type Side, STEP } from './layout.ts';
+import { type Layout, type Side, STEP } from './layout.ts';
 
-const props = defineProps<{ layout: Layout; side: Side; label: string }>();
+const props = defineProps<{ layout: Layout; side: Side; label: string; testid?: string }>();
 
 // Moving right widens the left panel and narrows the right one.
 const direction = props.side === 'left' ? 1 : -1;
@@ -29,8 +29,8 @@ function key(event: KeyboardEvent): void {
   const moves: Record<string, number> = {
     ArrowLeft: width - direction * step,
     ArrowRight: width + direction * step,
-    Home: PANELS[props.side].min,
-    End: PANELS[props.side].max,
+    Home: props.layout.panels[props.side].min,
+    End: props.layout.panels[props.side].max,
   };
   const next = moves[event.key];
   if (next === undefined) return;
@@ -47,9 +47,9 @@ function key(event: KeyboardEvent): void {
     aria-orientation="vertical"
     :aria-label="label"
     :aria-valuenow="layout.widths[side]"
-    :aria-valuemin="PANELS[side].min"
-    :aria-valuemax="PANELS[side].max"
-    :data-testid="`splitter-${side}`"
+    :aria-valuemin="layout.panels[side].min"
+    :aria-valuemax="layout.panels[side].max"
+    :data-testid="testid ?? `splitter-${side}`"
     title="Drag or use the arrow keys; double-click resets"
     @pointerdown="down"
     @pointermove="move"

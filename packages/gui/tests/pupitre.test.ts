@@ -408,6 +408,12 @@ test('the pupitre lists Waiting, Waiting on agents, Running and Elsewhere', asyn
   expect(html).not.toContain('Waiting on supervisor');
 });
 
+test('Elsewhere starts open and folds from its title', async () => {
+  const { html } = await renderPupitre();
+  expect(html).toMatch(/data-testid="elsewhere-fold"[^>]*aria-expanded="true"/);
+  expect(html).toContain('data-testid="elsewhere"');
+});
+
 test('the active workspace decides which waiting items show', async () => {
   const shop = await renderPupitre({ workspace: 'shop' });
   const docs = await renderPupitre({ workspace: 'shop-docs' });

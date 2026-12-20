@@ -141,15 +141,16 @@ function picked(question: string, label: string): boolean {
 
 <style scoped>
 .permission {
-  border: 1px solid var(--warning);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warning);
   background: var(--panel-2);
   border-radius: 6px;
-  padding: 6px 8px;
-  margin: 4px 0 6px;
+  padding: 8px 10px;
+  margin: 4px 0 8px;
   font-size: var(--fs);
 }
 .ask {
-  border-color: var(--accent);
+  border-left-color: var(--accent);
 }
 .line {
   display: flex;

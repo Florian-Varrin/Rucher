@@ -209,6 +209,7 @@ export {
   prepareServerNew,
   type PrepareServerNewOptions,
   prepareServerResume,
+  prepareServerTakeOver,
   type ServerStart,
   type PreparedResume,
   type SystemAppend,

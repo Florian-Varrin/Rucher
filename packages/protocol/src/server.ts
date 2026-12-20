@@ -63,6 +63,11 @@ export const SessionCreateParamsSchema = z.object({
 
 export const SessionRefParamsSchema = z.object({ session });
 
+// takeOver: a detached session of a terminal interface on the server's harness moves to the server.
+export const SessionResumeParamsSchema = SessionRefParamsSchema.extend({
+  takeOver: z.boolean().optional(),
+});
+
 export const ChatTargetSchema = z.discriminatedUnion('to', [
   z.object({ to: z.literal('main') }),
   z.object({ to: z.literal('all') }),

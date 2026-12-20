@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
+import { CONFIG_KEY, CONFIG_PANELS, createLayout } from '../layout/layout.ts';
+import Splitter from '../layout/Splitter.vue';
 import type { Pupitre } from '../pupitre/store.ts';
 import Pills from '../ui/Pills.vue';
 
@@ -11,6 +13,7 @@ const props = defineProps<{
   page?: boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();
+const layout = createLayout(globalThis.localStorage, CONFIG_KEY, CONFIG_PANELS);
 const shown = ref<MethodResult<'config.show'> | null>(null);
 const error = ref<string | null>(null);
 const scope = ref<string | null>(props.workspace);
@@ -122,7 +125,7 @@ const sourceOf = (key: string): string =>
       :role="page ? undefined : 'dialog'"
       aria-labelledby="config-title"
     >
-      <aside class="scopes">
+      <aside class="scopes" :style="{ width: `${layout.widths.left}px` }">
         <h3>Scope</h3>
         <button
           type="button"
@@ -168,6 +171,12 @@ const sourceOf = (key: string): string =>
         </button>
         <p class="muted small">Dimmed sections are not available yet.</p>
       </aside>
+      <Splitter
+        :layout="layout"
+        side="left"
+        label="Resize the scopes"
+        testid="config-splitter-left"
+      />
 
       <div class="content">
         <header>
@@ -246,7 +255,13 @@ const sourceOf = (key: string): string =>
         </template>
       </div>
 
-      <aside class="file">
+      <Splitter
+        :layout="layout"
+        side="right"
+        label="Resize the file panel"
+        testid="config-splitter-right"
+      />
+      <aside class="file" :style="{ width: `${layout.widths.right}px` }">
         <h3>File</h3>
         <pre data-testid="config-file">{{
           written.length ? jsonOf(written) : '// nothing written at this level'
@@ -282,8 +297,7 @@ const sourceOf = (key: string): string =>
 }
 .config {
   flex: 1;
-  display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr) 19rem;
+  display: flex;
   min-height: 0;
   min-width: 0;
   background: var(--bg, #131417);
@@ -298,16 +312,13 @@ const sourceOf = (key: string): string =>
 }
 .scopes,
 .file {
+  flex: none;
   padding: 16px 10px;
   overflow-y: auto;
 }
-.scopes {
-  border-right: 1px solid var(--border, #2c2e34);
-}
-.file {
-  border-left: 1px solid var(--border, #2c2e34);
-}
 .content {
+  flex: 1;
+  min-width: 0;
   padding: 18px 24px;
   overflow-y: auto;
   display: flex;

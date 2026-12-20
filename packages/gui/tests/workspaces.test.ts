@@ -88,6 +88,20 @@ test('closing the active tab activates its neighbour', async () => {
   pupitre.stop();
 });
 
+test('cycling moves through the open tabs and wraps around', async () => {
+  const { workspaces, pupitre } = await setup();
+  workspaces.cycle(1);
+  expect(workspaces.active.value).toBe('shop');
+  workspaces.open('shop-docs');
+  workspaces.cycle(1);
+  expect(workspaces.active.value).toBe('shop-docs');
+  workspaces.cycle(1);
+  expect(workspaces.active.value).toBe('shop');
+  workspaces.cycle(-1);
+  expect(workspaces.active.value).toBe('shop-docs');
+  pupitre.stop();
+});
+
 test('the open tabs, the active one and the selections survive a restart', async () => {
   const storage = memoryStorage();
   const first = await setup(storage);

@@ -577,9 +577,11 @@ ul {
 }
 .row {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
-  padding: 3px 10px;
+  padding: 5px 12px;
+  border-radius: 5px;
+  margin: 0 6px;
   cursor: pointer;
   white-space: nowrap;
   color: var(--fg-2, #c8c8c3);
@@ -592,7 +594,7 @@ ul {
   color: var(--fg, #e6e6e3);
 }
 .group {
-  padding-top: 8px;
+  padding-top: 12px;
   text-transform: uppercase;
   font-size: var(--fs-xs, 10px);
   letter-spacing: 0.06em;
@@ -643,18 +645,20 @@ ul {
   gap: 6px;
 }
 .row:hover .actions,
-.row.selected .actions,
 .row:focus-within .actions {
   display: inline-flex;
 }
 .session-action {
   font: inherit;
-  font-size: var(--fs-xs, 10px);
+  font-size: var(--fs-s, 11px);
   border: none;
   background: none;
-  color: var(--accent, #f59e0b);
+  color: var(--muted, #9c9c96);
   cursor: pointer;
   padding: 0;
+}
+.session-action:hover {
+  color: var(--accent, #f59e0b);
 }
 .badge {
   min-width: 1.4em;

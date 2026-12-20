@@ -55,6 +55,13 @@ const workflows = reactive<Record<string, string>>({});
 const list = ref<HTMLElement | null>(null);
 let workflowAsk = 0;
 
+const ELSEWHERE_KEY = 'rucher.gui.elsewhere';
+const elsewhereOpen = ref(globalThis.localStorage?.getItem(ELSEWHERE_KEY) !== 'folded');
+function toggleElsewhere(): void {
+  elsewhereOpen.value = !elsewhereOpen.value;
+  globalThis.localStorage?.setItem(ELSEWHERE_KEY, elsewhereOpen.value ? 'open' : 'folded');
+}
+
 function runnerOfAgent(agent: string) {
   return runners.value.find(
     (runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent,
@@ -405,32 +412,44 @@ async function newAgent(): Promise<void> {
 
     <section aria-labelledby="elsewhere-title">
       <h3 id="elsewhere-title">
-        <span data-testid="elsewhere-title">Elsewhere · {{ elsewhere.length }}</span>
+        <button
+          type="button"
+          class="fold"
+          data-testid="elsewhere-fold"
+          :aria-expanded="elsewhereOpen"
+          aria-controls="elsewhere-list"
+          @click="toggleElsewhere"
+        >
+          <span data-testid="elsewhere-title">Elsewhere · {{ elsewhere.length }}</span>
+          <span aria-hidden="true">{{ elsewhereOpen ? '▾' : '▸' }}</span>
+        </button>
       </h3>
-      <p v-if="elsewhere.length === 0" class="muted">nothing</p>
-      <ul v-else data-testid="elsewhere">
-        <li v-for="item in elsewhere" :key="item.session.id">
-          <button
-            type="button"
-            class="there"
-            :data-testid="`elsewhere-${item.session.name}`"
-            :aria-label="`Show ${item.label}`"
-            @click="revealTarget(props.pupitre, props.reveal, item.session.id)"
-          >
-            <span class="name">{{ item.label }}</span>
-            <span class="icons" aria-hidden="true">{{ item.icons }}</span>
-          </button>
-          <template v-if="item.local">
-            <PermissionCard
-              v-for="entry in item.permissions"
-              :key="entry.permission.id"
-              :pupitre="pupitre"
-              :permission="entry.permission"
-              :who="`${item.label} › ${entry.who}`"
-            />
-          </template>
-        </li>
-      </ul>
+      <template v-if="elsewhereOpen">
+        <p v-if="elsewhere.length === 0" class="muted">nothing</p>
+        <ul v-else id="elsewhere-list" data-testid="elsewhere">
+          <li v-for="item in elsewhere" :key="item.session.id">
+            <button
+              type="button"
+              class="there"
+              :data-testid="`elsewhere-${item.session.name}`"
+              :aria-label="`Show ${item.label}`"
+              @click="revealTarget(props.pupitre, props.reveal, item.session.id)"
+            >
+              <span class="name">{{ item.label }}</span>
+              <span class="icons" aria-hidden="true">{{ item.icons }}</span>
+            </button>
+            <template v-if="item.local">
+              <PermissionCard
+                v-for="entry in item.permissions"
+                :key="entry.permission.id"
+                :pupitre="pupitre"
+                :permission="entry.permission"
+                :who="`${item.label} › ${entry.who}`"
+              />
+            </template>
+          </li>
+        </ul>
+      </template>
     </section>
   </aside>
 </template>
@@ -473,6 +492,19 @@ h3 {
 .tools {
   display: flex;
   gap: 4px;
+}
+.fold {
+  all: unset;
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  cursor: pointer;
+}
+.fold:hover {
+  color: var(--fg-2);
+}
+.fold:focus-visible {
+  outline: 2px solid var(--accent);
 }
 .tool {
   font: inherit;

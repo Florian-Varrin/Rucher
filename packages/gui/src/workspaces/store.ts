@@ -66,6 +66,14 @@ export function createWorkspaces(
     if (state.open.includes(name)) state.active = name;
   }
 
+  // The next or previous open tab, wrapping around.
+  function cycle(step: 1 | -1): void {
+    const count = state.open.length;
+    if (count < 2) return;
+    const index = state.active ? state.open.indexOf(state.active) : -1;
+    state.active = state.open[(index + step + count) % count]!;
+  }
+
   function close(name: string): void {
     const index = state.open.indexOf(name);
     if (index < 0) return;
@@ -218,6 +226,7 @@ export function createWorkspaces(
     open,
     close,
     activate,
+    cycle,
     remember,
     reveal,
     badge,

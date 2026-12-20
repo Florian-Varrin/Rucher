@@ -1,3 +1,5 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   type Client,
@@ -7,6 +9,9 @@ import {
   type Transport,
 } from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
+import ChatView from '../src/chat/Chat.vue';
+import { createLauncher } from '../src/launch/store.ts';
+import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
 import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
@@ -326,4 +331,24 @@ test('a followed transcript adds new entries on a timer and on its session chang
   const count = reads();
   await vi.advanceTimersByTimeAsync(FOLLOW_MS * 3);
   expect(reads()).toBe(count);
+});
+
+test('vim motions are off until the composer toggle turns them on', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const session = treeOf(pupitre.state)[0]!.sessions.find((item) => item.served)!;
+  pupitre.select({ session: session.id, agent: null });
+  const html = await renderToString(
+    createSSRApp(ChatView, {
+      pupitre,
+      chat: createChat(),
+      launcher: createLauncher(),
+      references: createReferences(),
+    }),
+  );
+  pupitre.stop();
+  expect(html).toMatch(
+    /data-testid="vim-toggle"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="vim-toggle"/,
+  );
+  expect(html).not.toContain('data-testid="vim-mode"');
 });

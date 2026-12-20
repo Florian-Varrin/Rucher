@@ -51,7 +51,8 @@ export interface Pupitre {
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
   createSession(workspace: string, name?: string): Promise<SessionSummary>;
-  resumeSession(session: string): Promise<void>;
+  // takeOver: a detached terminal session moves to the server for good.
+  resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
   pinWaiting(session: string, agents: string[]): Promise<void>;
   // answers: AskUserQuestion's, by question text.
@@ -315,9 +316,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       state.selected = { session: session.id, agent: null };
       return session;
     },
-    async resumeSession(session) {
+    async resumeSession(session, options = {}) {
       if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.resume', { session });
+      await client.request('session.resume', {
+        session,
+        ...(options.takeOver ? { takeOver: true } : {}),
+      });
       await Promise.all([refresh(), refreshSessions()]);
     },
     async closeSession(session) {

@@ -89,7 +89,7 @@ function contextLabel(lines: string[]): string {
 .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 .text.user {
   color: var(--fg, #e6e6e3);

@@ -580,6 +580,20 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
   return requireSession(ctx, id);
 }
 
+// The session moves to another interface for good: its mode follows, and so does its harness.
+export function setSessionInterface(
+  ctx: Ctx,
+  id: string,
+  iface: InterfaceId,
+  harness: string | null,
+): Session {
+  requireSession(ctx, id);
+  ctx.db
+    .prepare('UPDATE sessions SET interface = ?, mode = ?, harness = ? WHERE id = ?')
+    .run(iface, modeOf(iface), harness, id);
+  return requireSession(ctx, id);
+}
+
 export function setHarnessRef(ctx: Ctx, id: string, harnessRef: string): Session {
   requireSession(ctx, id);
   ctx.db.prepare('UPDATE sessions SET harness_ref = ? WHERE id = ?').run(harnessRef, id);

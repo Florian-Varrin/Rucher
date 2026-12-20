@@ -107,7 +107,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: []; move: [de
 
 <style scoped>
 li {
-  padding: 3px 0;
+  padding: 2px 0;
 }
 .agent {
   all: unset;
@@ -116,9 +116,9 @@ li {
   gap: 8px;
   align-items: flex-start;
   width: 100%;
-  padding: 2px 4px;
+  padding: 5px 6px;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 .agent:hover {
   background: var(--hover);
@@ -132,6 +132,7 @@ li {
 .text {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
   flex: 1;
 }
@@ -164,28 +165,29 @@ li {
   color: var(--warning);
 }
 .note {
-  margin: 0 0 0 28px;
+  margin: 0 0 0 30px;
   font-size: var(--fs-s);
   font-style: italic;
   color: var(--muted);
 }
 .gestures {
   display: flex;
-  gap: 6px;
-  margin: 3px 0 0 28px;
+  gap: 2px;
+  margin: 0 0 2px 24px;
 }
 .gestures button {
   font: inherit;
   font-size: var(--fs-s);
-  border: 1px solid var(--border-strong);
+  border: none;
   background: transparent;
-  color: var(--fg-2);
+  color: var(--accent);
   border-radius: 4px;
-  padding: 0 8px;
+  padding: 1px 6px;
   cursor: pointer;
 }
 .gestures button:hover {
-  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--fg);
 }
 .gestures button:focus-visible {
   outline: 2px solid var(--accent);

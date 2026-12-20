@@ -446,6 +446,54 @@ test('held sessions refuse other holders; resume refuses another interface; rest
   store.close();
 });
 
+test('takeOver moves a detached terminal session to the server, in its run directory only', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const runDirectory = carnet.requireWorkspace().runDirectory;
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000a',
+    kind: 'active',
+    name: 'term',
+    cwd: runDirectory,
+  });
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000b',
+    kind: 'active',
+    name: 'elsewhere',
+    cwd: env.RUCHER_HOME!,
+  });
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000c',
+    kind: 'active',
+    name: 'open',
+    cwd: runDirectory,
+  });
+  carnet.sessions.attach(
+    'c1a2b3c4-0000-4000-8000-00000000000c',
+    interactiveHolder(process.pid, new Date().toISOString()),
+  );
+
+  await expect(client.request('session.resume', { session: 'term' })).rejects.toMatchObject({
+    data: { code: 'INTERFACE_MISMATCH' },
+  });
+  const { session } = await client.request('session.resume', { session: 'term', takeOver: true });
+  expect(session).toMatchObject({ name: 'term', interface: 'rucher', mode: 'server' });
+  expect(harness.runners.at(-1)?.opts.sessionId).toBe('c1a2b3c4-0000-4000-8000-00000000000a');
+
+  await expect(
+    client.request('session.resume', { session: 'elsewhere', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'INTERFACE_MISMATCH' } });
+  await expect(
+    client.request('session.resume', { session: 'open', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'ATTACHED' } });
+  expect(carnet.sessions.require('c1a2b3c4-0000-4000-8000-00000000000c').interface).toBe(
+    'claude-code',
+  );
+  store.close();
+});
+
 test('a restarted server resumes a session under its harness id', async () => {
   const { server, env } = await boot();
   const client = await connect(server);

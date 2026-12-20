@@ -1,6 +1,13 @@
 import { nextTick } from 'vue';
 import { expect, test } from 'vite-plus/test';
-import { clamp, createLayout, PANELS, readWidths } from '../src/layout/layout.ts';
+import {
+  clamp,
+  CONFIG_KEY,
+  CONFIG_PANELS,
+  createLayout,
+  PANELS,
+  readWidths,
+} from '../src/layout/layout.ts';
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const values = new Map(Object.entries(initial));
@@ -35,4 +42,19 @@ test('a resize is kept for the next opening, and a reset goes back to the defaul
   layout.reset('left');
   await nextTick();
   expect(createLayout(storage).widths.left).toBe(PANELS.left.initial);
+});
+
+test('the config page keeps its own widths, apart from the sessions view', async () => {
+  const storage = memoryStorage();
+  const config = createLayout(storage, CONFIG_KEY, CONFIG_PANELS);
+  expect(config.widths).toEqual({
+    left: CONFIG_PANELS.left.initial,
+    right: CONFIG_PANELS.right.initial,
+  });
+  config.resize('right', 10_000);
+  await nextTick();
+  expect(createLayout(storage, CONFIG_KEY, CONFIG_PANELS).widths.right).toBe(
+    CONFIG_PANELS.right.max,
+  );
+  expect(createLayout(storage).widths.right).toBe(PANELS.right.initial);
 });

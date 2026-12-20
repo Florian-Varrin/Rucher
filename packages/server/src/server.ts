@@ -303,8 +303,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.create': (params: Parameters<Runners['create']>[0]) => ({
       session: runners.create(params),
     }),
-    'session.resume': (params: { session: string }) => ({
-      session: runners.resume(params.session),
+    'session.resume': (params: { session: string; takeOver?: boolean }) => ({
+      session: runners.resume(params.session, { takeOver: params.takeOver }),
     }),
     'session.close': async (params: { session: string }) => ({
       session: await runners.close(params.session),

@@ -66,6 +66,7 @@ import {
   SessionListParamsSchema,
   SessionListResultSchema,
   SessionRefParamsSchema,
+  SessionResumeParamsSchema,
   StateSnapshotParamsSchema,
   StateSnapshotResultSchema,
   StateSubscribeParamsSchema,
@@ -146,7 +147,7 @@ export const METHODS = {
   'workspace.list': finalMethod(empty, WorkspaceListResultSchema),
   'session.list': finalMethod(SessionListParamsSchema, SessionListResultSchema),
   'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
-  'session.resume': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
