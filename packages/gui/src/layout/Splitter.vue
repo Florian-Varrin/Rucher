@@ -63,7 +63,7 @@ function key(event: KeyboardEvent): void {
 <style scoped>
 .splitter {
   flex: none;
-  width: 6px;
+  width: 5px;
   cursor: col-resize;
   background: var(--border);
   background-clip: content-box;

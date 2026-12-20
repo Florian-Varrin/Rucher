@@ -28,6 +28,7 @@ export const AgentViewSchema = z.object({
     findings: z.object({ pending: count, blocking: count, deferred: count }).optional(),
   }),
   blockedOn: z.string().nullable(),
+  awaiting: z.string().nullable().optional(),
   blocked: z.boolean(),
   blockedCause: z.string().nullable(),
   note: z.string().nullable(),
@@ -94,6 +95,7 @@ export const SessionSummarySchema = z.object({
   model: z.string().nullable(),
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
+  lastActiveAt: z.string().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 

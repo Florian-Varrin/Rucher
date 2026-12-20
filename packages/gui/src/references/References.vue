@@ -72,7 +72,7 @@ onBeforeUnmount(() => {
     aria-labelledby="references-title"
     data-testid="references"
   >
-    <h3 id="references-title">Reference documents</h3>
+    <h3 id="references-title">References</h3>
     <p v-if="dragging" class="drop" data-testid="references-drop">
       Drop to attach to every agent of this session
     </p>
@@ -116,20 +116,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .references {
-  padding: 0.4rem 1rem 0.8rem;
-  border-top: 1px solid var(--border);
-  font-size: 0.85rem;
+  padding: 8px 10px 10px;
+  font-size: var(--fs, 12px);
+  color: var(--fg, #e6e6e3);
 }
 .references.dragging {
-  outline: 2px dashed var(--accent);
+  outline: 2px dashed var(--accent, #f59e0b);
   outline-offset: -4px;
 }
 h3 {
-  margin: 0.4rem 0;
-  font-size: 0.75rem;
+  margin: 0 0 6px;
+  font-size: var(--fs-xs, 10px);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  letter-spacing: 0.06em;
+  color: var(--muted, #9c9c96);
 }
 ul {
   list-style: none;
@@ -139,8 +139,8 @@ ul {
 li {
   display: flex;
   align-items: baseline;
-  gap: 0.4rem;
-  padding: 0.15rem 0;
+  gap: 6px;
+  padding: 2px 0;
 }
 .title {
   flex: 1;
@@ -148,41 +148,43 @@ li {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
 }
 .muted {
-  color: var(--muted);
+  color: var(--muted, #9c9c96);
 }
 .missing {
-  color: var(--danger);
+  color: var(--danger, #f87171);
 }
 .empty,
 .drop {
   margin: 0;
 }
 .drop {
-  color: var(--accent);
+  color: var(--accent, #f59e0b);
 }
 .add {
   display: flex;
-  gap: 0.4rem;
-  margin-top: 0.4rem;
+  gap: 6px;
+  margin-top: 6px;
 }
 .add input {
   flex: 1;
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: var(--field);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.25rem 0.5rem;
+  background: var(--bg, #131417);
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 4px;
+  padding: 2px 6px;
 }
 .add button {
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 6px;
-  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: none;
+  color: var(--fg-2, #c9c9c4);
+  border-radius: 4px;
+  padding: 2px 8px;
   cursor: pointer;
 }
 .add button:disabled {
@@ -192,18 +194,18 @@ li {
 .link {
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent, #f59e0b);
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: var(--fs-s, 11px);
 }
 .error {
-  margin: 0.3rem 0 0;
-  color: var(--danger);
+  margin: 6px 0 0;
+  color: var(--danger, #f87171);
   white-space: pre-wrap;
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent, #f59e0b);
   outline-offset: 1px;
 }
 </style>

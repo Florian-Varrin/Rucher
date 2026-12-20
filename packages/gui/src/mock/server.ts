@@ -38,13 +38,33 @@ const RUNNING_AGENT = agentList.response.result.agents.find(
   (agent) => agent.status === 'running',
 ) as AgentView;
 
+const DOCS_WORKSPACE = {
+  name: 'shop-docs',
+  runDirectory: '/home/dev/.local/share/rucher/workspaces/shop-docs',
+  repos: ['shop-docs'],
+};
+const DOCS_SESSION: Session = {
+  id: '7a1d3c52-0e44-4b8f-a6c9-2f5b9d10e7a3',
+  name: 'docs',
+  workspace: 'shop-docs',
+  kind: 'active',
+  status: 'idle',
+  interface: 'rucher',
+  mode: 'server',
+  harness: 'claude-code',
+  model: 'opus',
+  attachedTo: { kind: 'server' },
+};
+
 const CANNED: Partial<Record<MethodName, unknown>> = {
   'chat.history': chatHistory.response.result,
   'config.show': configShow.response.result,
   'kinds.list': kindsList.response.result,
   'server.status': serverStatus.response.result,
   'workflows.list': workflowsList.response.result,
-  'workspace.list': workspaceList.response.result,
+  'workspace.list': {
+    workspaces: [...workspaceList.response.result.workspaces, DOCS_WORKSPACE],
+  },
 };
 
 // The fixture's card, resolved again for the kind or workflow and the mode asked.
@@ -132,14 +152,17 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 // references and the gestures of `gestures.ts`.
 export function serveMock(
   transport: Transport,
-  state: Snapshot = withAgent(structuredClone(snapshot.response.result) as Snapshot),
+  state: Snapshot = withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot)),
   stepMs = 150,
 ): void {
   const emit = (method: string, params: Record<string, unknown>) =>
     transport.send(encodeLine(notification(method, params)));
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let turns = 0;
-  const sessions = structuredClone(sessionList.response.result.sessions) as Session[];
+  const sessions = [
+    ...structuredClone(sessionList.response.result.sessions),
+    structuredClone(DOCS_SESSION),
+  ] as Session[];
   const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
     (reference) => reference.scope === 'session',
   );
@@ -248,7 +271,12 @@ export function serveMock(
           ? CANNED['chat.history']
           : { messages: [] };
       case 'session.list':
-        return { sessions };
+        return {
+          sessions:
+            typeof params.workspace === 'string'
+              ? sessions.filter((session) => session.workspace === params.workspace)
+              : sessions,
+        };
       case 'session.resume': {
         const session = sessions.find((item) => item.id === params.session);
         if (!session) throw new Error(`No session ${String(params.session)}`);
@@ -429,6 +457,39 @@ function withAgent(state: Snapshot): Snapshot {
     activity: 'idle',
     permissions: [],
     compact: true,
+  });
+  return state;
+}
+
+// A second workspace with an idle session and one agent waiting on the supervisor.
+function withDocs(state: Snapshot): Snapshot {
+  const [template] = agentList.response.result.agents;
+  const waiting = {
+    ...structuredClone(template),
+    id: 31,
+    name: 'docs-plan',
+    reportPath: '/home/dev/.local/share/rucher/workspaces/shop-docs/reports/docs-plan-31.md',
+    note: '2 questions on the protocol',
+  } as AgentView;
+  state.workspaces.push({
+    at: state.at,
+    workspace: DOCS_WORKSPACE.name,
+    sessions: [
+      {
+        id: DOCS_SESSION.id,
+        name: DOCS_SESSION.name,
+        kind: 'active',
+        status: 'idle',
+        interface: 'rucher',
+        turn: null,
+        main: null,
+        agents: [waiting],
+        waiting: [waiting],
+        blocked: [],
+        running: [],
+      },
+    ],
+    kinds: [],
   });
   return state;
 }

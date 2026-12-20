@@ -126,7 +126,6 @@ test('Carnet reads and writes a database migrated from v19', () => {
   const view = carnet.status.session(session);
   expect(view.waiting.map((line) => line.name).sort()).toEqual([
     'audit',
-    'cache-impl',
     'cache-impl-check',
     'ttl',
   ]);

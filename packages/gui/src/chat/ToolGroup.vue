@@ -89,7 +89,7 @@ const opens = computed(
 <style scoped>
 .tools {
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--muted, #9c9c96);
 }
 .head {
   all: unset;
@@ -119,10 +119,10 @@ code {
   font-size: 0.75rem;
 }
 .failed {
-  color: var(--danger);
+  color: var(--danger, #f87171);
 }
 .waiting {
-  color: var(--warning);
+  color: var(--accent, #f59e0b);
 }
 ul {
   list-style: none;

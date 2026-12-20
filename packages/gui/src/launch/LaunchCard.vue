@@ -26,7 +26,7 @@ const canLaunch = computed(
 );
 
 const dialog = ref<HTMLDialogElement | null>(null);
-const taskField = ref<HTMLInputElement | null>(null);
+const taskField = ref<HTMLTextAreaElement | null>(null);
 const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
@@ -122,10 +122,27 @@ async function askMain(): Promise<void> {
 }
 
 async function edit(): Promise<void> {
-  state.editing = true;
+  state.editing = !state.editing;
+  if (!state.editing) return;
   await nextTick();
   firstOption.value?.focus();
 }
+
+function layerMark(layer: string): string {
+  return `·${layer === 'user' ? 'u' : layer === 'workspace' ? 'w' : layer.charAt(0)}`;
+}
+
+const pickedSteps = computed(() => {
+  const row = state.workflows.find((item) => item.name === form.pick);
+  return row ? (row.steps ?? []).join(' › ') : '';
+});
+
+function pick(name: string): void {
+  form.pick = name;
+  props.launcher.changed();
+}
+
+defineExpose({ open });
 
 function typing(target: EventTarget | null): boolean {
   return (
@@ -169,7 +186,7 @@ function key(event: KeyboardEvent): void {
     :title="canLaunch ? undefined : 'Agents run in a server session'"
     @click="open"
   >
-    Launch an agent
+    + agent
   </button>
   <dialog
     ref="dialog"
@@ -183,45 +200,71 @@ function key(event: KeyboardEvent): void {
   >
     <form v-if="state.session" @submit.prevent="launch">
       <h2 id="launch-title">
-        Launch an agent <span class="muted">› {{ sessionTitle }}</span>
+        New agent <span class="muted">› {{ sessionTitle }}</span>
       </h2>
 
-      <label class="field">
-        <span>Task</span>
-        <input
-          ref="taskField"
-          :value="form.task"
-          data-testid="launch-task"
-          placeholder="What the agent does"
-          @input="launcher.setTask(($event.target as HTMLInputElement).value)"
-        />
-      </label>
-      <label class="field">
-        <span>Kind or workflow</span>
-        <select v-model="form.pick" data-testid="launch-kind" @change="launcher.changed()">
-          <option value="" disabled>Pick one</option>
-          <optgroup label="Kinds">
-            <option v-for="row in state.kinds" :key="`k-${row.name}`" :value="row.name">
-              {{ row.name }}{{ row.layer === 'built-in' ? '' : ` (${row.layer})` }}
-            </option>
-          </optgroup>
-          <optgroup v-if="state.workflows.length > 0" label="Workflows">
-            <option v-for="row in state.workflows" :key="`w-${row.name}`" :value="row.name">
-              {{ row.name }}: {{ (row.steps ?? []).join(' › ') }}
-            </option>
-          </optgroup>
-        </select>
-      </label>
+      <div class="pills" role="group" aria-label="Kind or workflow" data-testid="launch-kind">
+        <button
+          v-for="row in state.kinds"
+          :key="`k-${row.name}`"
+          type="button"
+          class="pill"
+          :aria-pressed="form.pick === row.name"
+          :title="row.layer === 'built-in' ? undefined : row.layer"
+          :data-testid="`launch-kind-${row.name}`"
+          @click="pick(row.name)"
+        >
+          {{ row.name
+          }}<small v-if="row.layer !== 'built-in'" class="layer">{{ layerMark(row.layer) }}</small>
+        </button>
+        <template v-if="state.workflows.length > 0">
+          <span class="sep" aria-hidden="true"></span>
+          <button
+            v-for="row in state.workflows"
+            :key="`w-${row.name}`"
+            type="button"
+            class="pill workflow"
+            :aria-pressed="form.pick === row.name"
+            :title="(row.steps ?? []).join(' › ')"
+            :data-testid="`launch-kind-${row.name}`"
+            @click="pick(row.name)"
+          >
+            {{ row.name }}
+          </button>
+        </template>
+      </div>
+      <p v-if="pickedSteps" class="muted steps" data-testid="launch-steps">{{ pickedSteps }}</p>
       <p v-if="form.target" class="hint" data-testid="launch-target">On {{ form.target }}</p>
+
+      <textarea
+        ref="taskField"
+        class="task"
+        rows="4"
+        :value="form.task"
+        data-testid="launch-task"
+        aria-label="Instruction"
+        placeholder="What the agent does"
+        @input="launcher.setTask(($event.target as HTMLTextAreaElement).value)"
+      />
 
       <p v-if="summary" class="summary" data-testid="launch-summary">
         <code>{{ summary }}</code>
-        <span class="muted">⏎ launch{{ state.editing ? '' : ' · e edit' }}</span>
       </p>
       <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
         The main's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
         suggested.
       </p>
+
+      <button
+        type="button"
+        class="fold"
+        data-testid="launch-edit"
+        aria-keyshortcuts="e"
+        :aria-expanded="state.editing"
+        @click="edit"
+      >
+        {{ state.editing ? '▾' : '▸' }} options
+      </button>
 
       <fieldset v-if="state.editing" class="options" data-testid="launch-options">
         <legend>Options</legend>
@@ -234,8 +277,8 @@ function key(event: KeyboardEvent): void {
             @input="launcher.setName(($event.target as HTMLInputElement).value)"
           />
         </label>
-        <div class="field" role="radiogroup" aria-label="Mode">
-          <span>Mode</span>
+        <div class="field" role="radiogroup" aria-label="Context">
+          <span>Context</span>
           <label v-for="mode in ['fork', 'cold'] as const" :key="mode" class="inline">
             <input
               type="radio"
@@ -342,17 +385,9 @@ function key(event: KeyboardEvent): void {
       </p>
 
       <div class="buttons">
-        <button
-          v-if="!state.editing"
-          type="button"
-          class="edit"
-          data-testid="launch-edit"
-          aria-keyshortcuts="e"
-          @click="edit"
-        >
-          Edit options
+        <button type="button" data-testid="launch-cancel" @click="launcher.close()">
+          Cancel <kbd>esc</kbd>
         </button>
-        <button type="button" data-testid="launch-cancel" @click="launcher.close()">Cancel</button>
         <button
           v-if="cold && suggestion?.askMain"
           type="button"
@@ -368,7 +403,7 @@ function key(event: KeyboardEvent): void {
           data-testid="launch-submit"
           :disabled="problem !== null || state.busy"
         >
-          Launch
+          Launch <kbd>ctrl+⏎</kbd>
         </button>
       </div>
     </form>
@@ -377,12 +412,13 @@ function key(event: KeyboardEvent): void {
 
 <style scoped>
 .open {
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 6px;
-  padding: 0.15rem 0.7rem;
-  font-size: 0.8rem;
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: var(--panel-2, #1c1d21);
+  color: var(--fg-2, #e6e6e3);
+  font-family: var(--mono, ui-monospace, monospace);
+  border-radius: 4px;
+  padding: 0.15rem 0.6rem;
+  font-size: var(--fs-s, 11px);
   cursor: pointer;
 }
 .open:disabled {
@@ -390,16 +426,18 @@ function key(event: KeyboardEvent): void {
   cursor: default;
 }
 .card {
-  width: min(40rem, 92vw);
+  width: min(42rem, 92vw);
   max-height: 90vh;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--panel, #17181b);
+  color: var(--fg-2, #e6e6e3);
+  font-family: var(--sans, Inter, system-ui, sans-serif);
+  font-size: var(--fs, 12px);
   padding: 1rem 1.2rem;
 }
 .card::backdrop {
-  background: rgb(0 0 0 / 0.35);
+  background: rgb(0 0 0 / 0.6);
 }
 form {
   display: flex;
@@ -408,11 +446,69 @@ form {
 }
 h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-l, 13px);
+  font-weight: 600;
 }
 .muted {
-  color: var(--muted);
+  color: var(--muted-2, #9c9c96);
   font-weight: normal;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.layer {
+  margin-left: 0.15rem;
+  opacity: 0.6;
+}
+.steps {
+  margin: 0;
+  font-family: var(--mono, ui-monospace, monospace);
+}
+.sep {
+  width: 1px;
+  height: 1rem;
+  background: var(--border-strong, #3a3c43);
+  margin: 0 0.2rem;
+}
+.pill {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted-2, #9c9c96);
+  background: transparent;
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 999px;
+  padding: 0.1rem 0.6rem;
+  cursor: pointer;
+}
+.pill[aria-pressed='true'] {
+  color: var(--accent, #f59e0b);
+  border-color: var(--accent, #f59e0b);
+  background: rgb(245 158 11 / 0.12);
+}
+.task {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--fs-l, 13px);
+  color: inherit;
+  background: var(--panel-2, #1c1d21);
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+}
+.fold {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  color: var(--muted-2, #9c9c96);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-s, 11px);
+  padding: 0;
+  cursor: pointer;
 }
 .field {
   display: flex;
@@ -422,8 +518,7 @@ h2 {
 .field > span:first-child {
   flex: none;
   width: 8.5rem;
-  color: var(--muted);
-  font-size: 0.85rem;
+  color: var(--muted-2, #9c9c96);
 }
 .field input:not([type]),
 .field select,
@@ -433,8 +528,8 @@ h2 {
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: var(--field);
-  border: 1px solid var(--border);
+  background: var(--panel-2, #1c1d21);
+  border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
   padding: 0.3rem 0.5rem;
 }
@@ -451,49 +546,45 @@ h2 {
   margin-right: 0.8rem;
 }
 .summary {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
   margin: 0;
   padding: 0.4rem 0.6rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
-  font-size: 0.85rem;
+  background: var(--bg, #131417);
+  color: var(--fg-2, #e6e6e3);
 }
 .summary code {
-  font-family: var(--mono);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-s, 11px);
   overflow-wrap: anywhere;
 }
 .hint {
   margin: 0;
-  font-size: 0.85rem;
-  color: var(--warning);
+  color: var(--accent, #f59e0b);
 }
 .source {
   margin: -0.3rem 0 0 9.1rem;
-  font-size: 0.8rem;
+  font-size: var(--fs-s, 11px);
 }
 fieldset {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   margin: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
   padding: 0.5rem 0.8rem 0.7rem;
 }
 legend {
-  color: var(--muted);
-  font-size: 0.85rem;
+  color: var(--muted-2, #9c9c96);
 }
 .docs {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 0.85rem;
 }
 .docs code {
-  font-family: var(--mono);
+  font-family: var(--mono, ui-monospace, monospace);
   overflow-wrap: anywhere;
 }
 .doc {
@@ -502,11 +593,10 @@ legend {
 }
 .error {
   margin: 0;
-  color: var(--danger);
+  color: var(--danger, #f87171);
 }
 p[role='status'] {
   margin: 0;
-  font-size: 0.85rem;
 }
 .buttons {
   display: flex;
@@ -515,20 +605,24 @@ p[role='status'] {
 }
 .buttons button,
 .doc button {
-  border: 1px solid var(--border);
-  background: var(--field);
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: var(--panel-2, #1c1d21);
   color: inherit;
+  font: inherit;
   border-radius: 6px;
   padding: 0.3rem 0.8rem;
   cursor: pointer;
 }
-.buttons .edit {
-  margin-right: auto;
+kbd {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-xs, 10px);
+  opacity: 0.7;
+  margin-left: 0.3rem;
 }
 .buttons .primary:not(:disabled) {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: var(--accent, #f59e0b);
+  color: #1a1203;
+  border-color: var(--accent, #f59e0b);
 }
 .buttons button:disabled {
   opacity: 0.5;
@@ -537,15 +631,15 @@ p[role='status'] {
 .link {
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent, #f59e0b);
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: var(--fs-s, 11px);
 }
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent, #f59e0b);
   outline-offset: 1px;
 }
 </style>

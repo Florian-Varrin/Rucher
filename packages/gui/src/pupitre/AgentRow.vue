@@ -16,34 +16,57 @@ defineProps<{
   model?: string | null | undefined;
   effort?: string | null | undefined;
   workflow?: string | undefined;
+  reordering?: boolean | undefined;
 }>();
-const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
+const emit = defineEmits<{ open: []; answer: []; triage: []; next: []; move: [delta: number] }>();
 </script>
 
 <template>
   <li :data-testid="`agent-${agent.name}`" :data-status="agent.status">
     <button type="button" class="agent" :aria-label="`Open ${agent.name}`" @click="emit('open')">
-      <span v-if="agent.pinned" aria-label="pinned">📌</span>
-      <span aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-      <span class="kind">[{{ agent.abbr }}]</span>
-      <strong>{{ agent.name }}</strong>
-      <span v-if="runTag({ harness, model, effort })" class="run">{{
-        runTag({ harness, model, effort })
-      }}</span>
-      <span v-if="workflow" class="run">{{ workflow }}</span>
-      <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
-      <span
-        v-if="context"
-        class="context"
-        :class="{ warn: context.warning }"
-        :title="context.warning ?? undefined"
-        :data-testid="`context-${agent.name}`"
-        >{{ context.text }}</span
-      >
+      <span class="icon" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
+      <span class="text">
+        <span class="line">
+          <span v-if="agent.pinned" aria-label="pinned">📌</span>
+          <strong class="name">{{ agent.name }}</strong>
+          <span class="kind">[{{ agent.abbr }}]</span>
+          <span v-if="runTag({ harness, model, effort })" class="run">{{
+            runTag({ harness, model, effort })
+          }}</span>
+          <span v-if="workflow" class="run">{{ workflow }}</span>
+          <span
+            v-if="context"
+            class="context"
+            :class="{ warn: context.warning }"
+            :title="context.warning ?? undefined"
+            :data-testid="`context-${agent.name}`"
+            >{{ context.text }}</span
+          >
+        </span>
+        <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
+      </span>
     </button>
     <p v-if="context?.warning" class="note warn">{{ context.warning }}</p>
     <p v-if="agent.note" class="note">{{ agent.note }}</p>
-    <div v-if="served && !agent.blocked" class="gestures">
+    <div v-if="reordering" class="gestures">
+      <button
+        type="button"
+        :data-testid="`pin-up-${agent.name}`"
+        :aria-label="`Move ${agent.name} up`"
+        @click="emit('move', -1)"
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        :data-testid="`pin-down-${agent.name}`"
+        :aria-label="`Move ${agent.name} down`"
+        @click="emit('move', 1)"
+      >
+        ↓
+      </button>
+    </div>
+    <div v-else-if="served && !agent.blocked" class="gestures">
       <button
         v-if="gesturesOf(agent).answer"
         type="button"
@@ -51,7 +74,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
         :aria-label="`Answer ${agent.name}'s questions`"
         @click="emit('answer')"
       >
-        Answer
+        answer
       </button>
       <button
         v-if="gesturesOf(agent).triage"
@@ -60,7 +83,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
         :aria-label="`Triage ${agent.name}'s findings`"
         @click="emit('triage')"
       >
-        Triage
+        triage
       </button>
       <button
         v-if="agent.status !== 'running'"
@@ -69,7 +92,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
         :aria-label="`Next action of ${agent.name}`"
         @click="emit('next')"
       >
-        Next
+        next
       </button>
     </div>
     <PermissionCard
@@ -84,14 +107,16 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: [] }>();
 
 <style scoped>
 li {
-  padding: 0.15rem 0;
+  padding: 3px 0;
 }
 .agent {
   all: unset;
+  box-sizing: border-box;
   display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
+  gap: 8px;
+  align-items: flex-start;
   width: 100%;
+  padding: 2px 4px;
   cursor: pointer;
   border-radius: 4px;
 }
@@ -101,54 +126,66 @@ li {
 .agent:focus-visible {
   outline: 2px solid var(--accent);
 }
-.kind {
-  font-family: var(--mono);
-  font-size: 0.8em;
-  color: var(--muted);
+.icon {
+  flex: none;
 }
-.run {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--muted);
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
-.action {
+.line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.name {
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--fg);
+}
+.kind,
+.run,
+.context {
+  font-family: var(--mono);
+  font-size: var(--fs-s);
   color: var(--muted);
-  margin-left: auto;
-  font-size: 0.85rem;
 }
 .context {
   margin-left: auto;
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--muted);
 }
-.action ~ .context {
-  margin-left: 0;
+.action {
+  color: var(--muted);
+  font-size: var(--fs-s);
 }
 .context.warn,
 .note.warn {
   color: var(--warning);
 }
 .note {
-  margin: 0 0 0 1.6rem;
-  font-size: 0.8rem;
+  margin: 0 0 0 28px;
+  font-size: var(--fs-s);
   font-style: italic;
   color: var(--muted);
 }
 .gestures {
   display: flex;
-  gap: 0.4rem;
-  margin: 0.2rem 0 0 1.6rem;
+  gap: 6px;
+  margin: 3px 0 0 28px;
 }
 .gestures button {
   font: inherit;
-  border: 1px solid var(--accent);
-  background: var(--field);
-  color: inherit;
+  font-size: var(--fs-s);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-2);
   border-radius: 4px;
-  padding: 0.05rem 0.6rem;
-  font-size: 0.8rem;
+  padding: 0 8px;
   cursor: pointer;
+}
+.gestures button:hover {
+  border-color: var(--accent);
 }
 .gestures button:focus-visible {
   outline: 2px solid var(--accent);

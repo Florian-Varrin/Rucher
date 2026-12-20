@@ -52,7 +52,7 @@ function key(event: KeyboardEvent): void {
         v-model="query"
         data-testid="palette-query"
         aria-label="Filter actions"
-        placeholder="Launch, editors, config…"
+        placeholder="Find an action…"
       />
       <ul>
         <li v-for="action in filtered" :key="action.id">
@@ -69,45 +69,51 @@ function key(event: KeyboardEvent): void {
 .backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / 0.35);
+  background: rgb(0 0 0 / 0.55);
   display: flex;
   justify-content: center;
   padding-top: 12vh;
   z-index: 20;
 }
 .palette {
-  width: min(28rem, 92vw);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  width: min(32rem, 92vw);
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 0.6rem;
+  padding: 8px;
   height: fit-content;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+  font-size: var(--fs-l);
 }
 input {
   width: 100%;
   box-sizing: border-box;
   font: inherit;
   color: inherit;
-  background: var(--field);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 0.4rem 0.6rem;
+  padding: 7px 10px;
 }
 ul {
   list-style: none;
-  margin: 0.4rem 0 0;
+  margin: 6px 0 0;
   padding: 0;
 }
 button {
   all: unset;
   display: block;
   width: 100%;
-  padding: 0.35rem 0.5rem;
+  box-sizing: border-box;
+  padding: 6px 10px;
   border-radius: 4px;
+  color: var(--fg-2);
+  font-size: var(--fs);
   cursor: pointer;
 }
 button:hover,
 button:focus-visible {
   background: var(--selected);
+  color: var(--fg);
 }
 </style>

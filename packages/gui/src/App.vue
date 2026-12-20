@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import CenterView from './center/CenterView.vue';
+import { closesCenter, createCenter } from './center/center.ts';
+import { focusComposer } from './center/gestures.ts';
+import ReportDock from './center/ReportDock.vue';
+import { runnerOf } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -11,11 +16,16 @@ import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
+import { spawnAgent } from './pupitre/actions.ts';
 import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
-import References from './references/References.vue';
 import { createReferences } from './references/store.ts';
+import TopBar from './shell/TopBar.vue';
+import { createView } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
+import { treeOf } from './tree/tree.ts';
+import { createWorkspaces } from './workspaces/store.ts';
+import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
 const chat = createChat();
 const launcher = createLauncher();
@@ -29,29 +39,57 @@ const pupitre = createPupitre(currentPlatform(), {
     editors.attach(client);
   },
 });
+const center = createCenter();
 const layout = createLayout();
 const state = pupitre.state;
 const paletteOpen = ref(false);
-const configOpen = ref(false);
-const workspace = computed(() => editorsWorkspace(state));
-const paletteActions = computed(() => [
-  {
-    id: 'launch',
-    label: 'Launch an agent',
-    run: () => document.querySelector<HTMLButtonElement>('[data-testid="launch-open"]')?.click(),
-  },
-  {
-    id: 'editors',
-    label: 'Kinds and workflows',
-    run: () => void editors.show(workspace.value),
-  },
-  { id: 'config', label: 'Config', run: () => (configOpen.value = true) },
-  {
-    id: 'compact',
-    label: 'Compact',
-    run: () => document.querySelector<HTMLButtonElement>('[data-testid="compact"]')?.click(),
-  },
-]);
+const view = createView();
+const workspaces = createWorkspaces(pupitre);
+const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
+const sessionActions = computed(() =>
+  treeOf(state).flatMap((item) =>
+    item.sessions.map((session) => ({
+      id: `session-${session.id}`,
+      label: `${item.name} / ${session.name}`,
+      run: () => workspaces.reveal({ session: session.id, agent: null }),
+    })),
+  ),
+);
+const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
+const selectedServed = computed(
+  () =>
+    treeOf(state)
+      .flatMap((item) => item.sessions)
+      .find((item) => item.id === state.selected?.session)?.served === true,
+);
+const paletteActions = computed(() => {
+  const selected = state.selected;
+  const served = selected && selectedServed.value ? selected : null;
+  return [
+    ...sessionActions.value,
+    ...(served
+      ? [
+          {
+            id: 'launch',
+            label: 'Launch an agent',
+            run: () => void spawnAgent(pupitre, launcher, served.session, {}),
+          },
+        ]
+      : []),
+    { id: 'sessions', label: 'Sessions', run: () => view.set('sessions') },
+    { id: 'editors', label: 'Types & workflows', run: () => view.set('editors') },
+    { id: 'config', label: 'Config', run: () => view.set('config') },
+    ...(served && runnerOf(state, served.session, served.agent)?.compact === true
+      ? [
+          {
+            id: 'compact',
+            label: 'Compact',
+            run: () => void chat.compact({ session: served.session, agent: served.agent }),
+          },
+        ]
+      : []),
+  ];
+});
 
 function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
@@ -60,69 +98,158 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
+watch(
+  () => [view.current, state.connection] as const,
+  ([current, connection]) => {
+    if (current === 'editors') {
+      if (connection === 'open' && !editors.state.open) void editors.show(workspace.value);
+    } else if (editors.state.open) editors.hide();
+  },
+  { immediate: true },
+);
+const panel = computed(
+  () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
+);
+watch(
+  () => [state.selected?.session, state.selected?.agent],
+  () => {
+    if (closesCenter(center.state.view, state.selected)) center.close();
+  },
+);
+watch(
+  () => center.state.view.type,
+  (type, before) => {
+    if (type === 'chat' && before !== 'chat') void focusComposer();
+  },
+);
+watch(workspace, (name) => {
+  if (editors.state.open && editors.state.workspace !== name) void editors.setWorkspace(name);
+});
+watch(
+  () => editors.state.open,
+  (open) => {
+    if (!open && view.current === 'editors') view.set('sessions');
+  },
+);
+
 onMounted(() => {
   window.addEventListener('keydown', onKey);
   void pupitre.start();
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey);
+  view.dispose();
   pupitre.stop();
 });
 </script>
 
 <template>
   <div class="app">
-    <header class="bar">
-      <h1>Rucher</h1>
-      <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
-      <button
-        type="button"
-        class="open-editors"
-        data-testid="open-editors"
-        :disabled="state.connection !== 'open'"
-        @click="editors.show(editorsWorkspace(state))"
-      >
-        Kinds and workflows
-      </button>
-      <button
-        type="button"
-        class="open-editors"
-        data-testid="open-config"
-        :disabled="state.connection !== 'open'"
-        @click="configOpen = true"
-      >
-        Config
-      </button>
-      <p role="status" data-testid="connection" :data-state="state.connection">
-        {{ state.connection }}
-      </p>
-    </header>
+    <TopBar :view="view.current" :connection="state.connection" @view="view.set">
+      <template #tabs>
+        <WorkspaceTabs :workspaces="workspaces" />
+      </template>
+      <template #actions>
+        <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
+      </template>
+    </TopBar>
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
     </p>
-    <div class="panels">
+    <div
+      v-if="view.current === 'sessions' && !workspaces.active.value && workspaces.state.loaded"
+      class="empty"
+      data-testid="no-workspace"
+    >
+      <p>No workspace open</p>
+      <ul v-if="workspaces.known.value.length > 0">
+        <li v-for="name in workspaces.known.value" :key="name">
+          <button
+            type="button"
+            :data-testid="`reopen-${name}`"
+            @click="
+              workspaces.open(name);
+              workspaces.activate(name);
+            "
+          >
+            {{ name }}
+          </button>
+        </li>
+      </ul>
+    </div>
+    <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
-        <Tree :pupitre="pupitre" :chat="chat" />
+        <Tree
+          :pupitre="pupitre"
+          :chat="chat"
+          :workspace="workspaces.active.value ?? ''"
+          @palette="paletteOpen = true"
+        />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
-        <Chat :pupitre="pupitre" :chat="chat" :launcher="launcher" :references="references" />
+        <CenterView
+          v-if="panel"
+          :pupitre="pupitre"
+          :chat="chat"
+          :launcher="launcher"
+          :center="center"
+        />
+        <Chat
+          v-show="!panel"
+          :pupitre="pupitre"
+          :chat="chat"
+          :launcher="launcher"
+          :references="references"
+          @palette="paletteOpen = true"
+        >
+          <template #dock>
+            <ReportDock
+              v-if="center.state.view.type === 'report'"
+              :pupitre="pupitre"
+              :chat="chat"
+              :launcher="launcher"
+              :center="center"
+              :session="center.state.view.session"
+              :agent="center.state.view.agent"
+            />
+          </template>
+        </Chat>
       </main>
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
-          <Pupitre :pupitre="pupitre" :chat="chat" :launcher="launcher" />
-          <References :pupitre="pupitre" :references="references" />
+          <Pupitre
+            :pupitre="pupitre"
+            :chat="chat"
+            :launcher="launcher"
+            :workspace="workspaces.active.value ?? ''"
+            :reveal="revealed"
+            :center="center"
+          />
         </div>
       </div>
     </div>
-    <Editors v-if="editors.state.open" :editors="editors" :pupitre="state" />
+    <p
+      v-if="view.current !== 'sessions' && state.connection !== 'open'"
+      class="waiting"
+      data-testid="view-waiting"
+    >
+      Waiting for the server…
+    </p>
+    <Editors
+      v-if="view.current === 'editors' && editors.state.open"
+      page
+      :editors="editors"
+      :pupitre="state"
+    />
     <Config
+      page
       :pupitre="pupitre"
-      :open="configOpen"
+      :open="view.current === 'config' && state.connection === 'open'"
       :workspace="workspace"
-      @close="configOpen = false"
+      @close="view.set('sessions')"
     />
     <Palette :open="paletteOpen" :actions="paletteActions" @close="paletteOpen = false" />
   </div>
@@ -130,44 +257,88 @@ onUnmounted(() => {
 
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: #fbfbfa;
-  --fg: #1f2328;
-  --muted: #6a737d;
-  --border: #d9dcdf;
-  --hover: #eef0f2;
-  --selected: #e3ecf7;
-  --field: #ffffff;
-  --accent: #3b6fb6;
-  --on-accent: #ffffff;
-  --danger: #c0392b;
-  --warning: #b7791f;
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-family: system-ui, sans-serif;
-  font-size: 14px;
+  color-scheme: dark;
+  --bg: #0e0f11;
+  --panel: #131417;
+  --panel-2: #17181b;
+  --panel-3: #1c1d21;
+  --border: #2c2e34;
+  --border-strong: #3a3c43;
+  --fg: #e6e6e3;
+  --fg-2: #c9c9c4;
+  --muted: #9c9c96;
+  --muted-2: #85857f;
+  --accent: #f59e0b;
+  --on-accent: #1a1204;
+  --danger: #f87171;
+  --warning: #f59e0b;
+  --ok: #4ade80;
+  --hover: #1c1d21;
+  --selected: #23242a;
+  --field: #0e0f11;
+  --sans: Inter, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --fs-xs: 10px;
+  --fs-s: 11px;
+  --fs: 12px;
+  --fs-l: 13px;
+  font-family: var(--sans);
+  font-size: var(--fs-l);
   background: var(--bg);
   color: var(--fg);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1c1d1f;
-    --fg: #e6e6e6;
-    --muted: #9198a1;
-    --border: #3a3d41;
-    --hover: #2a2c2f;
-    --selected: #24344a;
-    --field: #232527;
-    --accent: #6c9bd8;
-    --on-accent: #10161e;
-    --danger: #e5675a;
-    --warning: #d9a441;
-  }
 }
 html,
 body,
 #app {
   height: 100%;
   margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--panel-3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input,
+select,
+textarea {
+  background: var(--field);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-2);
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+::selection {
+  background: rgb(245 158 11 / 0.3);
+}
+dialog {
+  color: inherit;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+* {
+  scrollbar-color: var(--border-strong) transparent;
 }
 </style>
 
@@ -177,43 +348,17 @@ body,
   flex-direction: column;
   height: 100%;
 }
-.bar {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.3rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-.bar h1 {
-  margin: 0;
-  margin-right: auto;
-  font-size: 0.95rem;
-}
-.bar p {
-  margin: 0;
-  margin-left: auto;
-  font-size: 0.8rem;
-}
-.open-editors {
-  margin-left: 1rem;
-  font-size: 0.8rem;
-}
-[data-state='open'] {
-  color: green;
-}
-[data-state='closed'],
-[data-state='reconnecting'] {
-  color: var(--danger);
-}
 .error {
   margin: 0;
   padding: 0.3rem 1rem;
   color: var(--danger);
+  font-size: var(--fs);
 }
 .warning {
   margin: 0;
   padding: 0.3rem 1rem;
+  color: var(--warning);
+  font-size: var(--fs);
 }
 .panels {
   flex: 1;
@@ -237,5 +382,28 @@ body,
 .center {
   flex: 1;
   min-width: 320px;
+}
+.empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: var(--fs);
+  text-align: center;
+}
+.empty ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.empty button {
+  padding: 4px 10px;
+  font-family: var(--mono);
+}
+.waiting {
+  margin: auto;
+  color: var(--muted);
+  font-size: var(--fs);
 }
 </style>

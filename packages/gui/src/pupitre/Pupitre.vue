@@ -1,31 +1,45 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
+import { type Center, type CenterView, createCenter } from '../center/center.ts';
 import type { Chat } from '../chat/store.ts';
-import type { Launcher, LaunchPreset } from '../launch/store.ts';
-import QuestionsCard from '../questions/QuestionsCard.vue';
-import ReportCard from '../report/ReportCard.vue';
+import type { Launcher } from '../launch/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import TriageCard from '../triage/TriageCard.vue';
 import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { type AgentView, LEGEND, mainLine, runTag } from './status.ts';
-import type { Pupitre } from './store.ts';
+import { createReorder, revealTarget, spawnAgent } from './actions.ts';
+import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
+import type { Pupitre, Target } from './store.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher }>();
+const props = defineProps<{
+  pupitre: Pupitre;
+  chat: Chat;
+  launcher: Launcher;
+  // The workspace in view; without it, the selected session's.
+  workspace?: string | null | undefined;
+  reveal?: ((target: Target) => void) | undefined;
+  center?: Center | undefined;
+}>();
 const state = props.pupitre.state;
+const center = props.center ?? createCenter();
 const loaded = ref<MethodResult<'agent.context'> | null>(null);
 
 const workspaces = computed(() => treeOf(state));
 const sessions = computed(() => workspaces.value.flatMap((workspace) => workspace.sessions));
-const titles = computed(
-  () => new Map(sessions.value.map((session) => [session.id, session.title])),
+const selectedWorkspace = computed(
+  () =>
+    workspaces.value.find((workspace) =>
+      workspace.sessions.some((session) => session.id === state.selected?.session),
+    )?.name,
 );
-const current = computed(() =>
-  sessions.value.find((session) => session.id === state.selected?.session),
-);
+const active = computed(() => props.workspace ?? selectedWorkspace.value ?? null);
+const current = computed(() => {
+  const session = sessions.value.find((item) => item.id === state.selected?.session);
+  const owner = workspaces.value.find((workspace) => workspace.sessions.includes(session!));
+  return session && (active.value === null || owner?.name === active.value) ? session : undefined;
+});
 const view = computed(() => current.value?.view ?? null);
 const main = computed(() => mainLine(view.value ?? { main: null, turn: null }));
 const runners = computed(() => state.snapshot?.runners ?? []);
@@ -38,6 +52,8 @@ const mainRun = computed(() =>
   }),
 );
 const workflows = reactive<Record<string, string>>({});
+const list = ref<HTMLElement | null>(null);
+let workflowAsk = 0;
 
 function runnerOfAgent(agent: string) {
   return runners.value.find(
@@ -59,52 +75,106 @@ watch(
 );
 
 watch(
-  () => view.value?.agents.map((agent) => agent.name).join(',') ?? '',
-  async () => {
-    const session = current.value?.id;
-    if (!session) return;
-    for (const agent of view.value?.agents ?? []) {
-      try {
-        const { summary: report } = await props.pupitre.request('agent.report', {
-          session,
-          agent: agent.name,
-        });
-        const step = report?.step;
-        workflows[agent.name] = step
-          ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}`
-          : '';
-      } catch {
-        workflows[agent.name] = '';
-      }
+  () =>
+    [
+      current.value?.id ?? '',
+      view.value?.agents.map((agent) => `${agent.name}:${agent.status}`).join(',') ?? '',
+    ] as const,
+  async ([session]) => {
+    const ask = ++workflowAsk;
+    if (!session) {
+      for (const key of Object.keys(workflows)) delete workflows[key];
+      return;
     }
+    const agents = view.value?.agents ?? [];
+    const entries = await Promise.all(
+      agents.map(async (agent) => {
+        try {
+          const { summary: report } = await props.pupitre.request('agent.report', {
+            session,
+            agent: agent.name,
+          });
+          const step = report?.step;
+          return [
+            agent.name,
+            step ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}` : '',
+          ] as const;
+        } catch {
+          return [agent.name, ''] as const;
+        }
+      }),
+    );
+    if (ask !== workflowAsk || current.value?.id !== session) return;
+    for (const key of Object.keys(workflows)) delete workflows[key];
+    for (const [name, label] of entries) workflows[name] = label;
   },
 );
 
+watch(
+  () => [current.value?.id, (view.value?.waiting.length ?? 0) > 1] as const,
+  ([, reorderable]) => {
+    if (!reorderable) reorder.active.value = false;
+  },
+);
+watch(
+  () => current.value?.id,
+  () => (reorder.active.value = false),
+);
+
+const reorder = createReorder(props.pupitre, () =>
+  current.value
+    ? { session: current.value.id, waiting: view.value?.waiting.map((item) => item.name) ?? [] }
+    : null,
+);
+const reordering = reorder.active;
+
 async function pin(agent: string, delta: number): Promise<void> {
-  const session = current.value?.id;
-  const waiting = view.value?.waiting.map((item) => item.name) ?? [];
-  const at = waiting.indexOf(agent);
-  const next = at + delta;
-  if (!session || at < 0 || next < 0 || next >= waiting.length) return;
-  const order = [...waiting];
-  const [moved] = order.splice(at, 1);
-  order.splice(next, 0, moved!);
-  await props.pupitre.pinWaiting(session, order);
+  if (!(await reorder.move(agent, delta))) return;
+  await nextTick();
+  list.value?.querySelector<HTMLElement>(`[data-testid="agent-${agent}"] .agent`)?.focus();
 }
 
-// The selected session's are resolved in place, on its main or agent; the other sessions' wait
-// here, since a pending permission holds its runner whichever session is on screen.
-const elsewhere = computed(() =>
-  runners.value
-    .filter((runner) => runner.session !== current.value?.id)
+function reorderKey(event: KeyboardEvent, agent: string): void {
+  if (!reorder.active.value) return;
+  if (reorder.key(event.key, agent)) {
+    event.preventDefault();
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      void nextTick().then(() =>
+        list.value?.querySelector<HTMLElement>(`[data-testid="agent-${agent}"] .agent`)?.focus(),
+      );
+    }
+  }
+}
+
+function permissionsOfSession(session: string) {
+  return runners.value
+    .filter((runner) => runner.session === session)
     .flatMap((runner) =>
-      runner.permissions.map((permission) => ({
-        permission,
-        who: [titles.value.get(runner.session) ?? runner.session, runner.agent ?? 'main'].join(
-          ' › ',
-        ),
-      })),
-    ),
+      runner.permissions.map((permission) => ({ permission, who: runner.agent ?? 'main' })),
+    );
+}
+
+// A waiting session of another workspace is only a pointer: revealing it opens its tab.
+const elsewhere = computed(() =>
+  workspaces.value.flatMap((workspace) =>
+    workspace.sessions
+      .filter((session) => session.id !== current.value?.id)
+      .map((session) => {
+        const permissions = permissionsOfSession(session.id);
+        return {
+          session,
+          local: workspace.name === active.value,
+          label:
+            workspace.name === active.value ? session.name : `${workspace.name} / ${session.name}`,
+          icons: sessionIcons(session.view, permissions.length),
+          permissions,
+        };
+      })
+      .filter(
+        (item) =>
+          item.local || item.permissions.length > 0 || (item.session.view?.waiting.length ?? 0) > 0,
+      ),
+  ),
 );
 
 function gaugeOf(agent: string) {
@@ -119,68 +189,46 @@ function permissionsOf(agent: string | null) {
     .flatMap((runner) => runner.permissions);
 }
 
-// A permission of an agent the status view does not list (closed, or not in Carnet yet).
-const strays = computed(() => {
-  const listed = new Set((view.value?.agents ?? []).map((agent) => agent.name));
-  return runners.value
-    .filter(
-      (runner) =>
-        runner.session === current.value?.id && runner.agent != null && !listed.has(runner.agent),
-    )
-    .flatMap((runner) =>
-      runner.permissions.map((permission) => ({ permission, who: runner.agent! })),
-    );
-});
+// The permissions of agents no list shows (closed, or not in Carnet yet): the Waiting section is the
+// only place left to resolve them.
+const strays = computed(() =>
+  strayPermissions(
+    runners.value,
+    current.value?.id,
+    [
+      ...(view.value?.waiting ?? []),
+      ...(view.value?.blocked ?? []),
+      ...(view.value?.running ?? []),
+    ].map((agent) => agent.name),
+  ),
+);
 
-type Card =
-  | { type: 'questions' | 'triage'; session: string; agent: string }
-  // agent null: the first one waiting.
-  | { type: 'report'; session: string; agent: string | null };
-const card = ref<Card | null>(null);
-const notice = ref<string | null>(null);
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-const NOTICE_MS = 6000;
-
-function finished(line: string): void {
-  card.value = null;
-  notice.value = line;
-  clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => (notice.value = null), NOTICE_MS);
-}
+const mainPermissions = computed(() => permissionsOf(null));
+const waitingCount = computed(
+  () => mainPermissions.value.length + strays.value.length + (view.value?.waiting.length ?? 0),
+);
+const canLaunch = computed(() => current.value?.served === true && state.connection === 'open');
 
 function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
 }
 
-function openCard(type: Card['type'], agent: string | null): void {
-  if (current.value) card.value = { type, session: current.value.id, agent } as Card;
+function openCard(type: 'questions' | 'triage' | 'report', agent: string | null): void {
+  if (!current.value) return;
+  const session = current.value.id;
+  if (type === 'report') {
+    // The report is read beside its agent's chat.
+    const target = agent ?? view.value?.waiting[0]?.name ?? null;
+    if (target) props.pupitre.select({ session, agent: target });
+    center.open({ type, session, agent: target });
+    return;
+  }
+  center.open({ type, session, agent } as CenterView);
 }
 
-async function spawn(session: string, preset: LaunchPreset): Promise<void> {
-  card.value = null;
-  const workspace = workspaces.value.find((item) =>
-    item.sessions.some((candidate) => candidate.id === session),
-  );
-  const agents = sessions.value.find((item) => item.id === session)?.view?.agents ?? [];
-  await props.launcher.open(
-    session,
-    workspace?.name || null,
-    preset,
-    agents.map((agent) => agent.name),
-  );
-}
-
-// A discussion goes on in the main's chat: the server tells the main which item is open.
-async function toMain(session: string): Promise<void> {
-  card.value = null;
-  props.pupitre.select({ session, agent: null });
-  await nextTick();
-  document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
-}
-
-async function askMain(session: string, text: string): Promise<void> {
-  await props.chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-  await toMain(session);
+async function newAgent(): Promise<void> {
+  center.close();
+  await spawnAgent(props.pupitre, props.launcher, current.value!.id, {});
 }
 </script>
 
@@ -191,22 +239,13 @@ async function askMain(session: string, text: string): Promise<void> {
       <span class="session" data-testid="pupitre-session">{{ current?.title ?? '' }}</span>
     </header>
 
-    <section v-if="elsewhere.length > 0" aria-labelledby="permissions-title" class="permissions">
-      <h3 id="permissions-title">Other sessions' permissions</h3>
-      <PermissionCard
-        v-for="item in elsewhere"
-        :key="item.permission.id"
-        :pupitre="pupitre"
-        :permission="item.permission"
-        :who="item.who"
-      />
-    </section>
-
-    <p v-if="notice" class="notice" role="status" data-testid="pupitre-notice">{{ notice }}</p>
+    <p v-if="center.state.notice" class="notice" role="status" data-testid="pupitre-notice">
+      {{ center.state.notice }}
+    </p>
 
     <template v-if="current">
       <section aria-labelledby="main-title">
-        <h3 id="main-title">Main</h3>
+        <h3 id="main-title"><span>Main</span></h3>
         <p class="main" data-testid="main-line">
           <span aria-hidden="true">{{ main.emoji }}</span> {{ main.text }}
         </p>
@@ -234,8 +273,45 @@ async function askMain(session: string, text: string): Promise<void> {
             </li>
           </ul>
         </section>
+      </section>
+
+      <section aria-labelledby="waiting-title">
+        <h3 id="waiting-title">
+          <span data-testid="waiting-title">Waiting · {{ waitingCount }}</span>
+          <span class="tools">
+            <button
+              v-if="current.served && (view?.waiting.length ?? 0) > 1"
+              type="button"
+              class="tool"
+              data-testid="reorder"
+              :aria-pressed="reordering"
+              @click="reorder.toggle()"
+            >
+              ⇅ reorder
+            </button>
+            <button
+              v-if="current.served && view?.waiting.length"
+              type="button"
+              class="tool"
+              data-testid="next-first"
+              aria-label="Next action of the first agent waiting"
+              @click="openCard('report', null)"
+            >
+              next
+            </button>
+            <button
+              type="button"
+              class="tool"
+              data-testid="new-agent"
+              :disabled="!canLaunch"
+              @click="newAgent"
+            >
+              + agent
+            </button>
+          </span>
+        </h3>
         <PermissionCard
-          v-for="permission in permissionsOf(null)"
+          v-for="permission in mainPermissions"
           :key="permission.id"
           :pupitre="pupitre"
           :permission="permission"
@@ -248,65 +324,39 @@ async function askMain(session: string, text: string): Promise<void> {
           :permission="item.permission"
           :who="item.who"
         />
-      </section>
-
-      <section aria-labelledby="waiting-title">
-        <h3 id="waiting-title" class="waiting-title">
-          Waiting on supervisor
-          <button
-            v-if="current.served && view?.waiting.length"
-            type="button"
-            class="next"
-            data-testid="next-first"
-            aria-label="Next action of the first agent waiting"
-            @click="openCard('report', null)"
-          >
-            Next
-          </button>
-        </h3>
-        <p v-if="!view?.waiting.length" class="muted">nothing</p>
-        <ol v-else data-testid="waiting">
-          <template v-for="agent in view.waiting" :key="agent.id">
-            <AgentRow
-              :pupitre="pupitre"
-              :agent="agent"
-              :permissions="permissionsOf(agent.name)"
-              :context="gaugeOf(agent.name)"
-              :served="current.served"
-              :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
-              :model="agent.model"
-              :effort="agent.effort"
-              :workflow="workflows[agent.name] || undefined"
-              @open="open(agent)"
-              @answer="openCard('questions', agent.name)"
-              @triage="openCard('triage', agent.name)"
-              @next="openCard('report', agent.name)"
-            />
-            <div v-if="current.served" class="pin">
-              <button
-                type="button"
-                :data-testid="`pin-up-${agent.name}`"
-                :aria-label="`Move ${agent.name} up`"
-                @click="pin(agent.name, -1)"
-              >
-                Up
-              </button>
-              <button
-                type="button"
-                :data-testid="`pin-down-${agent.name}`"
-                :aria-label="`Move ${agent.name} down`"
-                @click="pin(agent.name, 1)"
-              >
-                Down
-              </button>
-            </div>
-          </template>
+        <p v-if="waitingCount === 0" class="muted">nothing</p>
+        <p v-if="reordering" class="muted hint" role="status">
+          ↑ ↓ move the focused agent · Enter or Esc done
+        </p>
+        <ol v-if="view?.waiting.length" ref="list" data-testid="waiting" :class="{ reordering }">
+          <AgentRow
+            v-for="agent in view.waiting"
+            :key="agent.id"
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
+            :served="current.served"
+            :reordering="reordering"
+            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+            :model="agent.model"
+            :effort="agent.effort"
+            :workflow="workflows[agent.name] || undefined"
+            @open="open(agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
+            @move="(delta) => pin(agent.name, delta)"
+            @keydown="(event: KeyboardEvent) => reorderKey(event, agent.name)"
+          />
         </ol>
       </section>
 
       <section v-if="view?.blocked.length" aria-labelledby="blocked-title">
-        <h3 id="blocked-title">Waiting on agents</h3>
-        <ul data-testid="blocked">
+        <h3 id="blocked-title">
+          <span data-testid="blocked-title">Waiting on agents · {{ view.blocked.length }}</span>
+        </h3>
+        <ol data-testid="blocked">
           <AgentRow
             v-for="agent in view.blocked"
             :key="agent.id"
@@ -320,14 +370,18 @@ async function askMain(session: string, text: string): Promise<void> {
             :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
           />
-        </ul>
+        </ol>
       </section>
 
-      <section aria-labelledby="running-title">
-        <h3 id="running-title">Running</h3>
-        <p v-if="!view?.running.length" class="muted">nothing</p>
-        <ul v-else data-testid="running">
+      <section v-if="view?.running.length" aria-labelledby="running-title">
+        <h3 id="running-title">
+          <span data-testid="running-title">Running · {{ view.running.length }}</span>
+        </h3>
+        <ol data-testid="running">
           <AgentRow
             v-for="agent in view.running"
             :key="agent.id"
@@ -341,45 +395,43 @@ async function askMain(session: string, text: string): Promise<void> {
             :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
             @open="open(agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
           />
-        </ul>
+        </ol>
       </section>
     </template>
 
-    <footer class="legend" data-testid="legend">{{ LEGEND }}</footer>
-
-    <QuestionsCard
-      v-if="card?.type === 'questions'"
-      :key="`questions-${card.agent}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="card = null"
-      @discuss="toMain(card.session)"
-    />
-    <TriageCard
-      v-if="card?.type === 'triage'"
-      :key="`triage-${card.agent}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="card = null"
-      @discuss="toMain(card.session)"
-      @in-main="(text) => card && askMain(card.session, text)"
-    />
-    <ReportCard
-      v-if="card?.type === 'report'"
-      :key="`report-${card.agent ?? ''}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="card = null"
-      @done="finished"
-      @answer="(agent) => card && (card = { type: 'questions', session: card.session, agent })"
-      @triage="(agent) => card && (card = { type: 'triage', session: card.session, agent })"
-      @spawn="(preset) => card && spawn(card.session, preset)"
-      @in-main="(text) => card && askMain(card.session, text)"
-    />
+    <section aria-labelledby="elsewhere-title">
+      <h3 id="elsewhere-title">
+        <span data-testid="elsewhere-title">Elsewhere · {{ elsewhere.length }}</span>
+      </h3>
+      <p v-if="elsewhere.length === 0" class="muted">nothing</p>
+      <ul v-else data-testid="elsewhere">
+        <li v-for="item in elsewhere" :key="item.session.id">
+          <button
+            type="button"
+            class="there"
+            :data-testid="`elsewhere-${item.session.name}`"
+            :aria-label="`Show ${item.label}`"
+            @click="revealTarget(props.pupitre, props.reveal, item.session.id)"
+          >
+            <span class="name">{{ item.label }}</span>
+            <span class="icons" aria-hidden="true">{{ item.icons }}</span>
+          </button>
+          <template v-if="item.local">
+            <PermissionCard
+              v-for="entry in item.permissions"
+              :key="entry.permission.id"
+              :pupitre="pupitre"
+              :permission="entry.permission"
+              :who="`${item.label} › ${entry.who}`"
+            />
+          </template>
+        </li>
+      </ul>
+    </section>
   </aside>
 </template>
 
@@ -389,42 +441,64 @@ async function askMain(session: string, text: string): Promise<void> {
   flex-direction: column;
   height: 100%;
   overflow-y: auto;
-  padding: 0 1rem;
+  padding: 0 12px 12px;
+  font-size: var(--fs);
 }
 header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.6rem 0;
+  gap: 8px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
 h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-l);
+  font-weight: 600;
 }
 h3 {
-  margin: 1rem 0 0.4rem;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-}
-.waiting-title {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 6px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted-2);
 }
-.next {
+.tools {
+  display: flex;
+  gap: 4px;
+}
+.tool {
   font: inherit;
-  text-transform: none;
+  font-family: var(--sans);
+  font-size: var(--fs-s);
   letter-spacing: normal;
-  border: 1px solid var(--accent);
-  background: var(--field);
-  color: var(--fg);
+  text-transform: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg-2);
   border-radius: 4px;
-  padding: 0 0.5rem;
+  padding: 1px 6px;
   cursor: pointer;
+}
+.tool:hover:not(:disabled),
+.tool[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tool:focus-visible,
+.there:focus-visible {
+  outline: 2px solid var(--accent);
 }
 ul,
 ol {
@@ -436,35 +510,41 @@ ol {
 .session {
   color: var(--muted);
 }
+.hint {
+  margin: 0 0 4px;
+  font-size: var(--fs-s);
+}
 .main {
   margin: 0;
 }
 .notice {
-  margin: 0.6rem 0 0;
-  padding: 0.3rem 0.6rem;
+  margin: 8px 0 0;
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-size: 0.85rem;
 }
-.pin {
+.there {
+  all: unset;
+  box-sizing: border-box;
   display: flex;
-  gap: 0.3rem;
-  margin: 0 0 0.3rem 1.6rem;
-}
-.pin button {
-  font: inherit;
-  font-size: 0.75rem;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 4px;
   border-radius: 4px;
-  padding: 0 0.4rem;
   cursor: pointer;
 }
-.legend {
-  margin-top: auto;
-  padding: 1rem 0 0.6rem;
-  font-size: 0.7rem;
+.there:hover {
+  background: var(--hover);
+}
+.name {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.icons {
+  flex: none;
   color: var(--muted);
 }
 </style>

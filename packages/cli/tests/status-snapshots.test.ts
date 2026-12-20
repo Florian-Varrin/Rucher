@@ -29,7 +29,7 @@ function fixture() {
     { severity: 'blocking', location: 'route.ts:12', text: 'no auth' },
   ]);
   finish('webhook-qa');
-  carnet.agents.reorderQueue(SESSION, ['webhook']);
+  carnet.agents.reorderQueue(SESSION, ['cache']);
   carnet.table.set(SESSION, { text: 'Step 1 — applying', status: 'apply' });
   carnet.turn.wait(SESSION);
   carnet.sessions.ensure(OTHER);

@@ -9,6 +9,9 @@ export interface TreeSession {
   // Only a server session's main takes messages here.
   served: boolean;
   attached: 'server' | 'interactive' | null;
+  status: SessionSummary['status'];
+  temp: boolean;
+  lastActiveAt: string | null;
   view: SessionView | null;
 }
 
@@ -54,6 +57,9 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
       title: sessionTitle(summary),
       served: summary.mode === 'server',
       attached: summary.attachedTo?.kind ?? null,
+      status: summary.status,
+      temp: summary.kind === 'temp',
+      lastActiveAt: summary.lastActiveAt ?? null,
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -65,8 +71,106 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
       title: sessionTitle(view),
       served: view.interface === 'rucher',
       attached: null,
+      status: view.status,
+      temp: view.kind === 'temp',
+      lastActiveAt: null,
       view,
     });
   }
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
+}
+
+export interface SessionGroups {
+  running: TreeSession[];
+  idle: TreeSession[];
+}
+
+export function groupSessions(sessions: TreeSession[], filter: string): SessionGroups {
+  const needle = filter.trim().toLowerCase();
+  const kept = needle
+    ? sessions.filter((session) => session.name.toLowerCase().includes(needle))
+    : sessions;
+  return {
+    running: kept.filter((session) => session.status === 'running'),
+    idle: kept.filter((session) => session.status !== 'running'),
+  };
+}
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+// HH:MM for today, else DD.MM.
+export function timeLabel(iso: string | null, now: Date = new Date()): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return '';
+  const today = at.toDateString() === now.toDateString();
+  return today
+    ? `${pad(at.getHours())}:${pad(at.getMinutes())}`
+    : `${pad(at.getDate())}.${pad(at.getMonth() + 1)}`;
+}
+
+export function workspaceChoice(wanted: string | undefined, tree: TreeWorkspace[]): string {
+  return wanted ?? tree[0]?.name ?? '';
+}
+
+export async function loadArchivedSessions(
+  request: (
+    method: 'session.list',
+    params: { workspace: string; all: boolean },
+  ) => Promise<{ sessions: SessionSummary[] }>,
+  workspace: string,
+): Promise<TreeSession[]> {
+  const { sessions } = await request('session.list', { workspace, all: true });
+  return archivedSessions(sessions);
+}
+
+// The archived rows of a `session.list { all: true }` answer, as tree rows.
+export function archivedSessions(sessions: SessionSummary[]): TreeSession[] {
+  return sessions
+    .filter((summary) => summary.status === 'archived')
+    .map((summary) => ({
+      id: summary.id,
+      name: summary.name ?? summary.id.slice(0, 8),
+      title: sessionTitle(summary),
+      served: false,
+      attached: null,
+      status: summary.status,
+      temp: summary.kind === 'temp',
+      lastActiveAt: summary.lastActiveAt ?? null,
+      view: null,
+    }));
+}
+
+const GROUPS_KEY = 'rucher.gui.tree';
+
+export type GroupName = 'running' | 'idle' | 'archived';
+
+// Open state by `workspace/group`; a group never touched follows `isOpen`'s default.
+export function readGroups(storage: Pick<Storage, 'getItem'> | undefined): Record<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(storage?.getItem(GROUPS_KEY) ?? 'null');
+    return saved && typeof saved === 'object' && !Array.isArray(saved)
+      ? (saved as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeGroups(
+  storage: Pick<Storage, 'setItem'> | undefined,
+  groups: Record<string, boolean>,
+): void {
+  try {
+    storage?.setItem(GROUPS_KEY, JSON.stringify(groups));
+  } catch {
+    // Without storage, the groups fall back to their defaults next time.
+  }
+}
+
+export function isOpen(
+  groups: Record<string, boolean>,
+  workspace: string,
+  group: GroupName,
+): boolean {
+  return groups[`${workspace}/${group}`] ?? group !== 'archived';
 }

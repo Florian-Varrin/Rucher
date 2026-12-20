@@ -17,6 +17,8 @@ export interface EditorsState {
   rows: Row[];
   // The kinds the workspace resolves, for a workflow's steps and an extends.
   kindNames: string[];
+  // The supervisor gestures of the kinds a workflow's steps use, as text, by kind.
+  gestures: Record<string, string>;
   selected: string | null;
   shown: Shown | null;
   // null when the selected definition is a built-in, shown read-only.
@@ -53,6 +55,7 @@ export function createEditors(): Editors {
     workspace: null,
     rows: [],
     kindNames: [],
+    gestures: {},
     selected: null,
     shown: null,
     draft: null,
@@ -64,6 +67,7 @@ export function createEditors(): Editors {
   });
   let client: Client | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
+  let gestureAsk = 0;
 
   const scope = () => (state.workspace ? { workspace: state.workspace } : {});
 
@@ -86,6 +90,31 @@ export function createEditors(): Editors {
       state.category === 'kinds'
         ? kinds
         : (await client!.request('workflows.list', scope())).workflows;
+  }
+
+  async function loadGestures(): Promise<void> {
+    if (state.category !== 'workflows') return;
+    const ask = ++gestureAsk;
+    const workspace = state.workspace;
+    const known = new Set(state.kindNames);
+    const steps = [
+      ...(state.shown && 'workflow' in state.shown ? (state.shown.workflow?.steps ?? []) : []),
+      ...(state.draft?.workflow.steps ?? []),
+    ];
+    const missing = [...new Set(steps.flatMap((step) => step.kind ?? []))].filter(
+      (name) => known.has(name) && state.gestures[name] === undefined,
+    );
+    await Promise.all(
+      missing.map(async (name) => {
+        try {
+          const shown = await client!.request('kinds.show', { ...scope(), name });
+          if (ask !== gestureAsk || state.workspace !== workspace) return;
+          state.gestures[name] = shown.kind?.supervisor?.join(' → ') ?? '';
+        } catch {
+          // A kind still being typed is not cached: a later create can fill it.
+        }
+      }),
+    );
   }
 
   function clearSelection(): void {
@@ -114,11 +143,10 @@ export function createEditors(): Editors {
     }
     if (shown.file && layer && layer !== 'built-in') {
       state.draft = newDraft(state.category, layer, { name, ...shown.file });
-      return;
-    }
-    if (shown.valid === false && shown.raw != null && layer && layer !== 'built-in') {
+    } else if (shown.valid === false && shown.raw != null && layer && layer !== 'built-in') {
       state.raw = shown.raw;
     }
+    await loadGestures();
   }
 
   async function reload(name: string | null): Promise<void> {
@@ -144,6 +172,10 @@ export function createEditors(): Editors {
     },
     async show(workspace) {
       state.open = true;
+      if (state.workspace !== workspace) {
+        gestureAsk++;
+        state.gestures = {};
+      }
       state.workspace = workspace;
       await guarded(() => reload(state.selected));
       if (typeof window !== 'undefined') {
@@ -168,11 +200,15 @@ export function createEditors(): Editors {
     async setCategory(category) {
       if (category === state.category) return;
       state.category = category;
+      gestureAsk++;
+      state.gestures = {};
       clearSelection();
       await guarded(list);
     },
     async setWorkspace(workspace) {
       state.workspace = workspace;
+      gestureAsk++;
+      state.gestures = {};
       await guarded(() => reload(state.selected));
     },
     async select(name) {
@@ -198,6 +234,7 @@ export function createEditors(): Editors {
     changed() {
       state.problems = null;
       state.notice = null;
+      void loadGestures();
     },
     async check() {
       let clean = false;

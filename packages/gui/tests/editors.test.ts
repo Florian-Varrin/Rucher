@@ -14,6 +14,7 @@ import {
   newDraft,
   workflowFields,
 } from '../src/editors/draft.ts';
+import { chainText } from '../src/editors/chain.ts';
 import { createEditors } from '../src/editors/store.ts';
 
 let server: RunningServer | undefined;
@@ -175,4 +176,23 @@ test('a workflow copied under another name is every step set, in the layer chose
     'review',
   ]);
   expect(state.kindNames).toContain('implement');
+});
+
+test('a workflow shows its chain on one line, and the gestures of its kinds', async () => {
+  expect(
+    chainText([
+      { kind: 'research' },
+      { kind: 'plan', via: 'promote' },
+      { kind: 'review', then: 'inject' },
+    ]),
+  ).toBe('research → plan → review then inject');
+
+  const editors = await editorsOnServer();
+  const { state } = editors;
+  await editors.setCategory('workflows');
+  await editors.select('feature');
+  expect(state.gestures.plan).toBe('question → plan');
+  expect(Object.keys(state.gestures)).toEqual(
+    expect.arrayContaining(['plan', 'implement', 'review']),
+  );
 });

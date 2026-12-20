@@ -221,6 +221,8 @@ export interface NextStepsInput {
   discussions: readonly Discussion[];
   // A loop step's agent waits while the one it sent work back to is open.
   blockedOnOpen: boolean;
+  // The open review of this agent: its triage comes first.
+  awaitingReview?: string | undefined;
   openQuestions: number;
   // Findings to decide this round.
   toDecide: number;
@@ -326,6 +328,9 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
       '{{cause}}',
       agent.blockedCause ?? 'no cause',
     );
+  }
+  if (input.awaitingReview) {
+    return `Waiting on its review ${input.awaitingReview}: triage that first, then this agent comes back with its own next steps. Nothing to do here until then.`;
   }
   const parts: string[] = [];
   const discussed = input.discussions.map(discussionLabel);

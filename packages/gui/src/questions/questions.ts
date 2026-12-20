@@ -95,3 +95,12 @@ export function askAnswers(
   }
   return answers;
 }
+
+// `a` takes the recommended answer, digits pick by position.
+export function optionForKey(
+  key: string,
+  options: readonly QuestionOption[],
+): QuestionOption | undefined {
+  if (key === 'a') return options.find((option) => option.recommended);
+  return options[Number(key) - 1];
+}

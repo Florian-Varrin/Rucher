@@ -1,49 +1,122 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { statusEmoji, TURN_MARKS } from '../pupitre/status.ts';
+import { agentAction, mainLine, statusEmoji } from '../pupitre/status.ts';
 import type { Pupitre } from '../pupitre/store.ts';
-import { treeOf } from './tree.ts';
+import {
+  type GroupName,
+  groupSessions,
+  isOpen,
+  loadArchivedSessions,
+  readGroups,
+  timeLabel,
+  treeOf,
+  workspaceChoice,
+  type TreeSession,
+  writeGroups,
+} from './tree.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat }>();
+const props = defineProps<{ pupitre: Pupitre; chat: Chat; workspace?: string }>();
+const emit = defineEmits<{ palette: [] }>();
 const state = props.pupitre.state;
 
-const workspaces = computed(() => treeOf(state));
-const collapsed = reactive(new Set<string>());
+const GROUPS: { name: GroupName; label: string }[] = [
+  { name: 'running', label: 'Running' },
+  { name: 'idle', label: 'Idle' },
+  { name: 'archived', label: 'Archived' },
+];
+
+const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
+const sessions = computed(
+  () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
+);
+const filter = ref('');
+const grouped = computed(() => groupSessions(sessions.value, filter.value));
 const root = ref<HTMLElement | null>(null);
 
-// The workspace whose "New session" form is open.
+const groups = reactive(readGroups(globalThis.localStorage));
+const folded = reactive(new Set<string>());
+const archived = reactive({ loaded: false, sessions: [] as TreeSession[] });
+
+const archivedShown = computed(() => groupSessions(archived.sessions, filter.value).idle);
+
+function rowsOf(group: GroupName): TreeSession[] {
+  return group === 'archived' ? archivedShown.value : grouped.value[group];
+}
+
+function countOf(group: GroupName): string {
+  if (group === 'archived' && !archived.loaded) return '';
+  return ` (${rowsOf(group).length})`;
+}
+
+function groupOpen(group: GroupName): boolean {
+  return isOpen(groups, workspaceName.value, group);
+}
+
+let archivedRequest = 0;
+
+async function loadArchived(): Promise<void> {
+  const workspace = workspaceName.value;
+  if (!workspace || state.connection !== 'open') return;
+  const token = ++archivedRequest;
+  try {
+    const rows = await loadArchivedSessions(props.pupitre.request, workspace);
+    if (token !== archivedRequest) return;
+    archived.sessions = rows;
+    archived.loaded = true;
+  } catch (error) {
+    if (token === archivedRequest) state.error = (error as Error).message;
+  }
+}
+
+function toggleGroup(group: GroupName, open?: boolean): void {
+  const next = open ?? !groupOpen(group);
+  groups[`${workspaceName.value}/${group}`] = next;
+  writeGroups(globalThis.localStorage, { ...groups });
+  if (group === 'archived' && next) void loadArchived();
+}
+
+watch(
+  [workspaceName, () => state.connection],
+  () => {
+    archivedRequest++;
+    archived.loaded = false;
+    archived.sessions = [];
+    if (groupOpen('archived')) void loadArchived();
+  },
+  { immediate: true },
+);
+
 const creating = reactive({
-  workspace: null as string | null,
+  open: false,
   name: '',
   busy: false,
   error: null as string | null,
 });
 
-function openNew(workspace: string): void {
-  Object.assign(creating, { workspace, name: '', busy: false, error: null });
-  collapsed.delete(workspace);
+function openNew(): void {
+  Object.assign(creating, { open: true, name: '', busy: false, error: null });
   void nextTick(() =>
-    root.value?.querySelector<HTMLInputElement>('[data-testid="new-session-name"]')?.focus(),
+    root.value
+      ?.closest('nav')
+      ?.querySelector<HTMLInputElement>('[data-testid="new-session-name"]')
+      ?.focus(),
   );
 }
 
 function closeNew(): void {
-  const workspace = creating.workspace;
-  creating.workspace = null;
-  if (workspace) {
-    root.value?.querySelector<HTMLElement>(`[data-testid="tree-workspace-${workspace}"]`)?.focus();
-  }
+  creating.open = false;
+  root.value?.querySelector<HTMLElement>('[role="treeitem"]')?.focus();
 }
 
 async function createSession(): Promise<void> {
-  if (!creating.workspace || creating.busy) return;
+  if (creating.busy || !workspaceName.value) return;
   creating.busy = true;
   creating.error = null;
   try {
-    await props.pupitre.createSession(creating.workspace, creating.name.trim() || undefined);
-    creating.workspace = null;
+    await props.pupitre.createSession(workspaceName.value, creating.name.trim() || undefined);
+    creating.open = false;
   } catch (error) {
     creating.error = (error as Error).message;
   } finally {
@@ -68,7 +141,15 @@ async function resume(session: string): Promise<void> {
   }
 }
 
+// Closing stops the session's agents: the first press asks, the second closes.
+const confirmClose = ref<string | null>(null);
+
 async function close(session: string): Promise<void> {
+  if (confirmClose.value !== session) {
+    confirmClose.value = session;
+    return;
+  }
+  confirmClose.value = null;
   try {
     await props.pupitre.closeSession(session);
   } catch (error) {
@@ -80,16 +161,53 @@ function isSelected(session: string, agent: string | null): boolean {
   return state.selected?.session === session && state.selected.agent === agent;
 }
 
-function toggle(key: string, open?: boolean): void {
-  const shouldOpen = open ?? collapsed.has(key);
-  if (shouldOpen) collapsed.delete(key);
-  else collapsed.add(key);
+function inSession(session: string): boolean {
+  return state.selected?.session === session;
 }
 
-// One tab stop for the whole tree: the selected item, or the first one.
-function tabIndex(session: string | null, agent: string | null): 0 | -1 {
-  if (state.selected) return session !== null && isSelected(session, agent) ? 0 : -1;
-  return session === null && workspaces.value[0] ? 0 : -1;
+function hasChildren(session: TreeSession): boolean {
+  return session.served || session.view !== null;
+}
+
+function showChildren(session: TreeSession): boolean {
+  return hasChildren(session) && inSession(session.id) && !folded.has(session.id);
+}
+
+function toggleSession(session: TreeSession, open?: boolean): void {
+  const shouldOpen = open ?? folded.has(session.id);
+  if (shouldOpen) folded.delete(session.id);
+  else folded.add(session.id);
+}
+
+function selectSession(session: TreeSession): void {
+  folded.delete(session.id);
+  props.pupitre.select({ session: session.id, agent: null });
+}
+
+function mainText(session: TreeSession): string {
+  return mainLine(session.view ?? { main: null, turn: null }).text;
+}
+
+// One tab stop for the whole tree: the selected item, or the first group.
+const selectedRendered = computed(() => {
+  const target = state.selected;
+  if (!target) return false;
+  return GROUPS.some(
+    (group) =>
+      groupOpen(group.name) &&
+      rowsOf(group.name).some(
+        (session) =>
+          session.id === target.session &&
+          (target.agent === null ||
+            (showChildren(session) &&
+              session.view?.agents.some((agent) => agent.name === target.agent))),
+      ),
+  );
+});
+
+function tabIndex(session: string | null, agent: string | null, first = false): 0 | -1 {
+  if (selectedRendered.value) return session !== null && isSelected(session, agent) ? 0 : -1;
+  return first ? 0 : -1;
 }
 
 function items(): HTMLElement[] {
@@ -100,13 +218,14 @@ function items(): HTMLElement[] {
 
 function key(
   event: KeyboardEvent,
-  group: string | null,
+  toggle: ((open?: boolean) => void) | null,
   select?: () => void,
-  create?: () => void,
+  session?: TreeSession,
 ): void {
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
+  if (event.key !== 'c') confirmClose.value = null;
   switch (event.key) {
     case 'ArrowDown':
       focus(current + 1);
@@ -121,19 +240,26 @@ function key(
       focus(all.length - 1);
       break;
     case 'ArrowRight':
-      if (group) toggle(group, true);
+      toggle?.(true);
       break;
     case 'ArrowLeft':
-      if (group) toggle(group, false);
+      toggle?.(false);
       break;
     case 'Enter':
     case ' ':
       if (select) select();
-      else if (group) toggle(group);
+      else toggle?.();
       break;
     case 'n':
-      if (!create) return;
-      create();
+      openNew();
+      break;
+    case 'r':
+      if (session?.served && session.attached == null) void resume(session.id);
+      else return;
+      break;
+    case 'c':
+      if (session?.served) void close(session.id);
+      else return;
       break;
     default:
       return;
@@ -144,119 +270,172 @@ function key(
 </script>
 
 <template>
-  <nav class="tree" aria-label="Workspaces" data-testid="tree">
-    <ul ref="root" role="tree" aria-label="Workspaces, sessions and agents">
+  <nav class="tree" aria-label="Sessions" data-testid="tree">
+    <div class="top">
+      <button type="button" class="find" data-testid="tree-find" @click="emit('palette')">
+        <span>find a session…</span><kbd>ctrl+k</kbd>
+      </button>
+      <div class="tools">
+        <input
+          v-model="filter"
+          type="search"
+          placeholder="filter"
+          aria-label="Filter sessions by name"
+          data-testid="tree-filter"
+        />
+        <button
+          type="button"
+          class="new"
+          :aria-label="`New session in ${workspaceName}`"
+          title="New session (n)"
+          :data-testid="`new-session-${workspaceName}`"
+          :disabled="pupitre.state.connection !== 'open' || !workspaceName"
+          @click="openNew"
+        >
+          + session
+        </button>
+      </div>
+      <form
+        v-if="creating.open"
+        class="new-session"
+        :aria-label="`New session in ${workspaceName}`"
+        data-testid="new-session-form"
+        @submit.prevent="createSession"
+        @keydown.esc.stop.prevent="closeNew"
+      >
+        <input
+          v-model="creating.name"
+          type="text"
+          placeholder="Name (optional)"
+          aria-label="Session name, optional"
+          data-testid="new-session-name"
+          :disabled="creating.busy"
+        />
+        <button type="submit" data-testid="new-session-create" :disabled="creating.busy">
+          Create
+        </button>
+        <button type="button" data-testid="new-session-cancel" @click="closeNew">Cancel</button>
+        <p v-if="creating.error" class="error" role="alert" data-testid="new-session-error">
+          {{ creating.error }}
+        </p>
+      </form>
+    </div>
+    <ul ref="root" role="tree" aria-label="Sessions and agents">
       <li
-        v-for="workspace in workspaces"
-        :key="workspace.name"
+        v-for="(group, index) in GROUPS"
+        :key="group.name"
         role="treeitem"
         aria-level="1"
-        :aria-expanded="!collapsed.has(workspace.name)"
-        :aria-label="`Workspace ${workspace.name}`"
-        :tabindex="tabIndex(null, null)"
-        :data-testid="`tree-workspace-${workspace.name}`"
+        :aria-expanded="groupOpen(group.name)"
+        :aria-label="`${group.label} sessions`"
+        :tabindex="tabIndex(null, null, index === 0)"
+        :data-testid="`tree-group-${group.name}`"
         aria-keyshortcuts="n"
-        @keydown.self="key($event, workspace.name, undefined, () => openNew(workspace.name))"
+        @keydown.self="key($event, (open) => toggleGroup(group.name, open))"
       >
-        <div class="row workspace" @click="toggle(workspace.name)">
-          <span class="name">{{ workspace.name }}</span>
-          <button
-            type="button"
-            class="new"
-            tabindex="-1"
-            :aria-label="`New session in ${workspace.name}`"
-            title="New session (n)"
-            :data-testid="`new-session-${workspace.name}`"
-            :disabled="pupitre.state.connection !== 'open'"
-            @click.stop="openNew(workspace.name)"
-          >
-            +
-          </button>
+        <div class="row group" @click="toggleGroup(group.name)">
+          <span class="chevron" aria-hidden="true">{{ groupOpen(group.name) ? '▾' : '▸' }}</span>
+          <span class="label">{{ group.label }}{{ countOf(group.name) }}</span>
         </div>
-        <form
-          v-if="creating.workspace === workspace.name"
-          class="new-session"
-          :aria-label="`New session in ${workspace.name}`"
-          data-testid="new-session-form"
-          @submit.prevent="createSession"
-          @keydown.esc.stop.prevent="closeNew"
-        >
-          <input
-            v-model="creating.name"
-            type="text"
-            placeholder="Name (optional)"
-            aria-label="Session name, optional"
-            data-testid="new-session-name"
-            :disabled="creating.busy"
-          />
-          <button type="submit" data-testid="new-session-create" :disabled="creating.busy">
-            Create
-          </button>
-          <button type="button" data-testid="new-session-cancel" @click="closeNew">Cancel</button>
-          <p v-if="creating.error" class="error" role="alert" data-testid="new-session-error">
-            {{ creating.error }}
-          </p>
-        </form>
-        <ul v-show="!collapsed.has(workspace.name)" role="group">
+        <ul v-show="groupOpen(group.name)" role="group">
           <li
-            v-for="session in workspace.sessions"
+            v-for="session in rowsOf(group.name)"
             :key="session.id"
             role="treeitem"
             aria-level="2"
-            :aria-expanded="session.view?.agents.length ? !collapsed.has(session.id) : undefined"
+            :aria-expanded="hasChildren(session) ? showChildren(session) : undefined"
             :aria-selected="isSelected(session.id, null)"
             :aria-label="`Session ${session.title}`"
             :tabindex="tabIndex(session.id, null)"
             :data-testid="`tree-session-${session.name}`"
+            aria-keyshortcuts="r c"
             @keydown.self="
-              key($event, session.id, () => pupitre.select({ session: session.id, agent: null }))
+              key(
+                $event,
+                (open) => toggleSession(session, open),
+                () => selectSession(session),
+                session,
+              )
             "
           >
             <div
               class="row session"
-              :class="{ selected: isSelected(session.id, null) }"
-              @click="pupitre.select({ session: session.id, agent: null })"
+              :class="{ selected: inSession(session.id) }"
+              @click="selectSession(session)"
             >
-              <span class="mark" aria-hidden="true">{{
-                session.view?.turn ? TURN_MARKS[session.view.turn].emoji : ''
-              }}</span>
+              <span
+                class="dot"
+                :class="session.status"
+                :title="session.attached ?? 'detached'"
+                data-testid="tree-attach"
+                aria-hidden="true"
+              ></span>
               <span class="name">{{ session.title }}</span>
-              <span class="attach" data-testid="tree-attach">{{
-                session.attached ?? 'detached'
+              <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
+              <span class="actions">
+                <button
+                  v-if="session.served && session.attached == null"
+                  type="button"
+                  class="session-action"
+                  tabindex="-1"
+                  :data-testid="`resume-session-${session.name}`"
+                  :aria-label="`Resume ${session.title}`"
+                  @click.stop="resume(session.id)"
+                >
+                  Resume
+                </button>
+                <button
+                  v-if="session.served"
+                  type="button"
+                  class="session-action"
+                  tabindex="-1"
+                  :data-testid="`close-session-${session.name}`"
+                  :aria-label="
+                    confirmClose === session.id
+                      ? `Close ${session.title} and stop its agents?`
+                      : `Close ${session.title}`
+                  "
+                  @click.stop="close(session.id)"
+                  @blur="confirmClose = null"
+                >
+                  {{ confirmClose === session.id ? 'Close and stop its agents?' : 'Close' }}
+                </button>
+              </span>
+              <span class="time" data-testid="tree-time">{{
+                timeLabel(session.lastActiveAt)
               }}</span>
-              <button
-                v-if="session.served && session.attached == null"
-                type="button"
-                class="session-action"
-                tabindex="-1"
-                :data-testid="`resume-session-${session.name}`"
-                :aria-label="`Resume ${session.title}`"
-                @click.stop="resume(session.id)"
-              >
-                Resume
-              </button>
-              <button
-                v-if="session.served"
-                type="button"
-                class="session-action"
-                tabindex="-1"
-                :data-testid="`close-session-${session.name}`"
-                :aria-label="`Close ${session.title}`"
-                @click.stop="close(session.id)"
-              >
-                Close
-              </button>
               <span
                 v-if="session.view?.waiting.length"
                 class="badge"
                 :aria-label="`${session.view.waiting.length} waiting on supervisor`"
                 data-testid="tree-waiting"
-                >{{ session.view.waiting.length }}</span
+                >{{ session.view.waiting.length }} !</span
               >
             </div>
-            <ul v-if="session.view?.agents.length" v-show="!collapsed.has(session.id)" role="group">
+            <ul v-if="showChildren(session)" role="group">
               <li
-                v-for="agent in session.view.agents"
+                role="treeitem"
+                aria-level="3"
+                aria-label="Main"
+                :aria-selected="isSelected(session.id, null)"
+                :tabindex="-1"
+                :data-testid="`tree-main-${session.name}`"
+                @keydown.self="key($event, null, () => selectSession(session))"
+              >
+                <div
+                  class="row agent"
+                  :class="{ selected: isSelected(session.id, null) }"
+                  @click="selectSession(session)"
+                >
+                  <span class="mark" aria-hidden="true">⚙</span>
+                  <span class="name mono">main</span>
+                </div>
+                <div class="activity" data-testid="tree-main-activity">
+                  {{ mainText(session) }}
+                </div>
+              </li>
+              <li
+                v-for="agent in session.view?.agents ?? []"
                 :key="agent.id"
                 role="treeitem"
                 aria-level="3"
@@ -277,8 +456,10 @@ function key(
                   @click="pupitre.select({ session: session.id, agent: agent.name })"
                 >
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-                  <span class="kind">[{{ agent.abbr }}]</span>
-                  <span class="name">{{ agent.name }}</span>
+                  <span class="name mono">{{ agent.name }}</span>
+                  <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
+                    agentAction(agent)
+                  }}</span>
                 </div>
                 <div
                   v-if="agent.status === 'running' && agentActivity(session.id, agent.name)"
@@ -286,6 +467,9 @@ function key(
                   data-testid="tree-activity"
                 >
                   {{ agentActivity(session.id, agent.name) }}
+                </div>
+                <div v-if="agent.note" class="activity" data-testid="tree-note">
+                  {{ agent.note }}
                 </div>
               </li>
             </ul>
@@ -300,62 +484,71 @@ function key(
 .tree {
   height: 100%;
   overflow: auto;
-  padding: 0.5rem 0;
+  background: var(--panel, #131417);
+  font-size: var(--fs, 12px);
 }
-ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-[role='group'] {
-  padding-left: 0.9rem;
-}
-[role='treeitem']:focus-visible {
-  outline: none;
-}
-[role='treeitem']:focus-visible > .row {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.row {
+.top {
   display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
-  padding: 0.2rem 0.75rem;
-  cursor: pointer;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border, #2c2e34);
+}
+.find {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #2c2e34);
   border-radius: 4px;
-  white-space: nowrap;
+  background: var(--panel-2, #17181b);
+  color: var(--muted, #9c9c96);
+  cursor: pointer;
 }
-.row:hover {
-  background: var(--hover);
+.find:hover {
+  border-color: var(--border-strong, #3a3c43);
 }
-.row.selected {
-  background: var(--selected);
+kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  color: var(--muted-2, #85857f);
 }
-.workspace {
-  font-weight: 600;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+.tools {
+  display: flex;
+  gap: 6px;
+}
+.tools input {
+  flex: 1;
+  min-width: 0;
+}
+input,
+.new-session button {
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #2c2e34);
+  border-radius: 4px;
+  background: var(--panel-2, #17181b);
+  color: var(--fg, #e6e6e3);
 }
 .new {
-  margin-left: auto;
-  padding: 0 0.4rem;
-  border: none;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 4px;
   background: none;
-  color: inherit;
-  font-size: 0.9rem;
+  color: var(--accent, #f59e0b);
   cursor: pointer;
+  white-space: nowrap;
 }
-.new:hover {
-  color: var(--fg);
+.new:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .new-session {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  padding: 0.2rem 0.75rem 0.4rem 1.65rem;
+  gap: 4px;
 }
 .new-session input {
   flex: 1;
@@ -364,48 +557,133 @@ ul {
 .new-session .error {
   flex-basis: 100%;
   margin: 0;
-  font-size: 0.8rem;
-  color: var(--danger);
+  font-size: var(--fs-s, 11px);
+  color: var(--danger, #f87171);
 }
-.mark {
-  width: 1.2em;
-  flex: none;
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+[role='tree'] {
+  padding: 4px 0;
+}
+[role='treeitem']:focus-visible {
+  outline: none;
+}
+[role='treeitem']:focus-visible > .row {
+  outline: 1px solid var(--accent, #f59e0b);
+  outline-offset: -1px;
+}
+.row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--fg-2, #c8c8c3);
+}
+.row:hover {
+  background: var(--panel-2, #17181b);
+}
+.row.selected {
+  background: var(--panel-2, #1c1d21);
+  color: var(--fg, #e6e6e3);
+}
+.group {
+  padding-top: 8px;
+  text-transform: uppercase;
+  font-size: var(--fs-xs, 10px);
+  letter-spacing: 0.06em;
+  color: var(--muted, #9c9c96);
+}
+.chevron {
+  width: 1em;
+}
+.session .name,
+.mono {
+  font-family: var(--mono);
 }
 .name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kind {
-  font-family: var(--mono);
-  font-size: 0.8em;
-  color: var(--muted);
+.dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted-2, #85857f);
 }
-.attach {
-  font-size: 0.7rem;
-  color: var(--muted);
+.dot.running {
+  background: var(--accent, #f59e0b);
+}
+.dot.archived {
+  background: none;
+  border: 1px solid var(--muted-2, #85857f);
+}
+.tmp {
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  padding: 0 4px;
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 3px;
+  color: var(--muted, #9c9c96);
+}
+.time {
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  color: var(--muted-2, #85857f);
+}
+.actions {
+  display: none;
+  gap: 6px;
+}
+.row:hover .actions,
+.row.selected .actions,
+.row:focus-within .actions {
+  display: inline-flex;
 }
 .session-action {
   font: inherit;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs, 10px);
   border: none;
   background: none;
-  color: var(--accent);
+  color: var(--accent, #f59e0b);
   cursor: pointer;
   padding: 0;
 }
 .badge {
-  margin-left: auto;
   min-width: 1.4em;
+  padding: 0 5px;
   text-align: center;
   border-radius: 1em;
-  font-size: 0.75rem;
-  background: var(--accent);
-  color: var(--on-accent);
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  background: var(--accent, #f59e0b);
+  color: #0e0f11;
+}
+[role='group'] [role='group'] {
+  padding-left: 14px;
+}
+.mark {
+  width: 1.2em;
+  flex: none;
+  text-align: center;
+}
+.hold {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
 }
 .activity {
-  padding: 0 0.75rem 0.2rem 2.4rem;
-  font-size: 0.8rem;
-  color: var(--muted);
+  padding: 0 10px 3px 38px;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
