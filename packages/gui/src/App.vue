@@ -21,7 +21,7 @@ import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
-import { createView } from './shell/view.ts';
+import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
@@ -97,7 +97,7 @@ function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
     event.preventDefault();
     paletteOpen.value = !paletteOpen.value;
-  } else if (event.ctrlKey && event.key === 'Tab') {
+  } else if (event.ctrlKey && event.key === 'Tab' && showsWorkspaceTabs(view.current)) {
     event.preventDefault();
     workspaces.cycle(event.shiftKey ? -1 : 1);
   }
@@ -152,7 +152,7 @@ onUnmounted(() => {
   <div class="app">
     <TopBar :view="view.current" :connection="state.connection" @view="view.set">
       <template #tabs>
-        <WorkspaceTabs :workspaces="workspaces" />
+        <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
       </template>
       <template #actions>
         <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />

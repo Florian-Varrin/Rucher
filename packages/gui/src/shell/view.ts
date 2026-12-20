@@ -4,6 +4,9 @@ export type View = 'sessions' | 'editors' | 'config';
 
 export const VIEWS: readonly View[] = ['sessions', 'editors', 'config'];
 
+// Types & workflows and Config pick their scope themselves: the workspace tabs serve Sessions only.
+export const showsWorkspaceTabs = (view: View): boolean => view === 'sessions';
+
 export interface ViewState {
   readonly current: View;
   set(view: View): void;

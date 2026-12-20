@@ -185,7 +185,7 @@ function setStep(step: StepForm, key: 'kind' | 'via' | 'mode', value: string | s
               </template>
             </div>
             <p v-if="step.kind && gestures[step.kind]" class="note">
-              human gesture before the next step: {{ gestures[step.kind] }}
+              supervisor gesture before the next step: {{ gestures[step.kind] }}
             </p>
           </div>
           <span class="buttons">

@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { createView } from '../src/shell/view.ts';
+import { createView, showsWorkspaceTabs } from '../src/shell/view.ts';
 
 function fakeWindow(hash = ''): Window {
   const target = new EventTarget();
@@ -50,4 +50,10 @@ test('the workspace tabs mount in the top bar tabs slot', async () => {
   expect(await renderToString(app)).toMatch(
     /id="tabs"[^>]*><!--\[--><span data-testid="tabs-content"/,
   );
+});
+
+test('the workspace tabs show on the Sessions view only', () => {
+  expect(showsWorkspaceTabs('sessions')).toBe(true);
+  expect(showsWorkspaceTabs('editors')).toBe(false);
+  expect(showsWorkspaceTabs('config')).toBe(false);
 });
