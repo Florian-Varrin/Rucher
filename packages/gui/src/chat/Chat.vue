@@ -23,6 +23,7 @@ const props = defineProps<{
   launcher: Launcher;
   references: References;
 }>();
+const emit = defineEmits<{ palette: [] }>();
 const state = props.pupitre.state;
 
 const session = computed(() => {
@@ -294,14 +295,14 @@ const queueNote = computed(() => {
 
 function openPalette(): void {
   popover.value = null;
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+  emit('palette');
 }
 
 const confirmDrop = ref(false);
 
 async function dropAgent(): Promise<void> {
   const current = target.value;
-  if (!current?.agent) return;
+  if (!current?.agent || !served.value) return;
   if (!confirmDrop.value) {
     confirmDrop.value = true;
     return;
@@ -437,7 +438,7 @@ function setMode(mode: StreamMode): void {
               Stop <kbd>esc</kbd>
             </button>
             <button
-              v-if="agent"
+              v-if="agent && served"
               type="button"
               role="menuitem"
               class="danger"

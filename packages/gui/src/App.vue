@@ -4,6 +4,7 @@ import CenterView from './center/CenterView.vue';
 import { closesCenter, createCenter } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
+import { runnerOf } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -15,6 +16,7 @@ import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
+import { spawnAgent } from './pupitre/actions.ts';
 import Pupitre from './pupitre/Pupitre.vue';
 import { createPupitre } from './pupitre/store.ts';
 import { createReferences } from './references/store.ts';
@@ -54,22 +56,40 @@ const sessionActions = computed(() =>
   ),
 );
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
-const paletteActions = computed(() => [
-  ...sessionActions.value,
-  {
-    id: 'launch',
-    label: 'Launch an agent',
-    run: () => document.querySelector<HTMLButtonElement>('[data-testid="launch-open"]')?.click(),
-  },
-  { id: 'sessions', label: 'Sessions', run: () => view.set('sessions') },
-  { id: 'editors', label: 'Types & workflows', run: () => view.set('editors') },
-  { id: 'config', label: 'Config', run: () => view.set('config') },
-  {
-    id: 'compact',
-    label: 'Compact',
-    run: () => document.querySelector<HTMLButtonElement>('[data-testid="compact"]')?.click(),
-  },
-]);
+const selectedServed = computed(
+  () =>
+    treeOf(state)
+      .flatMap((item) => item.sessions)
+      .find((item) => item.id === state.selected?.session)?.served === true,
+);
+const paletteActions = computed(() => {
+  const selected = state.selected;
+  const served = selected && selectedServed.value ? selected : null;
+  return [
+    ...sessionActions.value,
+    ...(served
+      ? [
+          {
+            id: 'launch',
+            label: 'Launch an agent',
+            run: () => void spawnAgent(pupitre, launcher, served.session, {}),
+          },
+        ]
+      : []),
+    { id: 'sessions', label: 'Sessions', run: () => view.set('sessions') },
+    { id: 'editors', label: 'Types & workflows', run: () => view.set('editors') },
+    { id: 'config', label: 'Config', run: () => view.set('config') },
+    ...(served && runnerOf(state, served.session, served.agent)?.compact === true
+      ? [
+          {
+            id: 'compact',
+            label: 'Compact',
+            run: () => void chat.compact({ session: served.session, agent: served.agent }),
+          },
+        ]
+      : []),
+  ];
+});
 
 function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
@@ -182,6 +202,7 @@ onUnmounted(() => {
           :chat="chat"
           :launcher="launcher"
           :references="references"
+          @palette="paletteOpen = true"
         >
           <template #dock>
             <ReportDock

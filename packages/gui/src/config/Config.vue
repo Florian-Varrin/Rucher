@@ -20,8 +20,8 @@ watch(
   (workspace) => (scope.value = workspace),
 );
 
-const AUTONOMY = ['off', 'assist', 'auto', 'bot', 'bot-prudent'];
-const SECTIONS = ['Providers', 'Notifications', 'Backends', 'Workspace', 'Server & remote'];
+const AUTONOMY = ['off', 'assist', 'auto', 'bot'];
+const SECTIONS = ['Providers', 'Notifications', 'Harnesses', 'Workspace', 'Server & remote'];
 
 const workspaces = computed(() =>
   (props.pupitre.state.snapshot?.workspaces ?? []).flatMap((view) =>
@@ -74,8 +74,8 @@ function text(value: unknown): string {
   return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
 }
 
-// The keys are dotted paths: `run.default` is `default` under `run`.
-function yaml(entries: [string, unknown][]): string {
+// The keys are dotted paths: `run.default` is `default` under `run`. Config files are JSON.
+function jsonOf(entries: [string, unknown][]): string {
   const tree: Record<string, unknown> = {};
   for (const [key, value] of entries) {
     const path = key.split('.');
@@ -84,20 +84,7 @@ function yaml(entries: [string, unknown][]): string {
     for (const part of path) node = (node[part] ??= {}) as Record<string, unknown>;
     node[last] = value;
   }
-  const lines: string[] = [];
-  const walk = (node: Record<string, unknown>, depth: number): void => {
-    for (const [key, value] of Object.entries(node)) {
-      const pad = '  '.repeat(depth);
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        lines.push(`${pad}${key}:`);
-        walk(value as Record<string, unknown>, depth + 1);
-      } else {
-        lines.push(`${pad}${key}: ${text(value)}`);
-      }
-    }
-  };
-  walk(tree, 0);
-  return lines.join('\n');
+  return JSON.stringify(tree, null, 2);
 }
 
 const value = (key: string): string | undefined => {
@@ -110,6 +97,14 @@ const runKinds = computed(() =>
   ),
 );
 const autonomy = computed(() => value('autonomy'));
+const autonomyOptions = computed(() => {
+  const names = new Set(AUTONOMY);
+  if (autonomy.value) names.add(autonomy.value);
+  for (const source of Object.values(shown.value?.sources ?? {})) {
+    if (source.origin.startsWith('profile ')) names.add(source.origin.slice('profile '.length));
+  }
+  return [...names];
+});
 const sourceOf = (key: string): string =>
   `${shown.value?.sources[key]?.level} · ${shown.value?.sources[key]?.origin}`;
 </script>
@@ -216,14 +211,7 @@ const sourceOf = (key: string): string =>
           <section class="setting">
             <div class="name">Autonomy<small>autonomy</small></div>
             <div class="controls">
-              <Pills
-                :model-value="autonomy"
-                label="Autonomy"
-                :options="
-                  autonomy && !AUTONOMY.includes(autonomy) ? [...AUTONOMY, autonomy] : AUTONOMY
-                "
-                readonly
-              />
+              <Pills :model-value="autonomy" label="Autonomy" :options="autonomyOptions" readonly />
               <p class="muted small">
                 {{ autonomy ? sourceOf('autonomy') : 'not available yet' }}
               </p>
@@ -261,11 +249,11 @@ const sourceOf = (key: string): string =>
       <aside class="file">
         <h3>File</h3>
         <pre data-testid="config-file">{{
-          yaml(written) || '# nothing written at this level'
+          written.length ? jsonOf(written) : '// nothing written at this level'
         }}</pre>
         <template v-for="[origin, entries] in profiles" :key="origin">
           <p class="muted small">from {{ origin }}</p>
-          <pre>{{ yaml(entries) }}</pre>
+          <pre>{{ jsonOf(entries) }}</pre>
         </template>
         <p class="muted small">
           Only what is written at this level appears. The rest comes from the defaults, the profiles

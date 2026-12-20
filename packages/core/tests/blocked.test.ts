@@ -137,6 +137,41 @@ test('a stale blocked_on does not hide the open review', () => {
   expect(nextThen(carnet, SESSION, carnet.agents.require(SESSION, 'theme-vue'))).toEqual([]);
 });
 
+test('a review blocked by its environment still holds its target', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  carnet.agents.update(SESSION, 'theme-check', { status: 'blocked' });
+  expect(view().blocked.map((line) => [line.name, agentAction(line)])).toContainEqual([
+    'theme-vue',
+    '→ theme-check',
+  ]);
+});
+
+test('after a loop send-back, the target on apply stays free until the reviewer resumes', () => {
+  const { carnet, view } = fixture();
+  carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });
+  carnet.agents.start(SESSION, {
+    name: 'theme-check',
+    task: 't',
+    kind: 'review',
+    target: 'theme-vue',
+  });
+  carnet.agents.update(SESSION, 'theme-check', { status: 'review', blockedOn: 'theme-vue' });
+  expect(view().waiting.map((line) => line.name)).toContain('theme-vue');
+  expect(view().blocked.map((line) => line.name)).toEqual(['theme-check']);
+  carnet.agents.update(SESSION, 'theme-check', { status: 'running', blockedOn: null });
+  expect(view().blocked.map((line) => [line.name, agentAction(line)])).toContainEqual([
+    'theme-vue',
+    '→ theme-check',
+  ]);
+});
+
 test('a review whose open findings are all deferred does not hold its target', () => {
   const { carnet, view } = fixture();
   carnet.agents.finish(SESSION, 'theme-vue', { reportPath: 'v.md', hasQuestions: false });

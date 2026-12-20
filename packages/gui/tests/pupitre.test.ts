@@ -68,7 +68,7 @@ test('a new session is created active in its workspace, listed and selected', as
   await pupitre.start();
   const session = await pupitre.createSession('shop', 'ttl');
   expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
-  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'lsp-proto', 'ttl']);
+  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'docs', 'ttl']);
   expect(pupitre.state.selected).toEqual({ session: session.id, agent: null });
 
   const unnamed = await pupitre.createSession('shop');
@@ -276,7 +276,7 @@ test('session icons: the turn mark then each distinct waiting status', () => {
   expect(sessionIcons({ turn: 'working', waiting })).toBe('⚙️ 👀 ❓');
 });
 
-test('a permission of a running agent is listed in Waiting', async () => {
+test('a permission of a running agent shows once, under its Running row', async () => {
   const pupitre = createPupitre(mockPlatform());
   await pupitre.start();
   const runner = pupitre.state.snapshot!.runners[0]!;
@@ -294,11 +294,30 @@ test('a permission of a running agent is listed in Waiting', async () => {
     createSSRApp(PupitreView, { pupitre, chat: createChat(), launcher: createLauncher() }),
   );
   pupitre.stop();
-  expect(html).toContain('data-testid="permission-perm-run"');
-  expect(html).toMatch(/Waiting · \d+/);
+  expect(html.split('data-testid="permission-perm-run"')).toHaveLength(2);
+  const runningList = html.slice(html.indexOf('data-testid="running"'));
+  expect(runningList).toContain('data-testid="permission-perm-run"');
 });
 
-test('stray permissions cover every agent outside the waiting list', () => {
+test('an agent held by a review shows under Waiting on agents with the review', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const [held] = sessionView.waiting;
+  sessionView.waiting = sessionView.waiting.slice(1);
+  sessionView.blocked = [
+    { ...held!, blocked: true, blockedOn: 'held-review', awaiting: 'held-review' } as never,
+  ];
+  const html = await renderToString(
+    createSSRApp(PupitreView, { pupitre, chat: createChat(), launcher: createLauncher() }),
+  );
+  pupitre.stop();
+  const blocked = html.slice(html.indexOf('data-testid="blocked"'));
+  expect(blocked).toContain(`data-testid="agent-${held!.name}"`);
+  expect(blocked).toContain('→ held-review');
+});
+
+test('stray permissions cover every agent outside the given lists', () => {
   const permission = { id: 'p', tool: 'Bash', input: {} };
   const runners = [
     { session: 's', agent: null, permissions: [permission] },
@@ -379,22 +398,21 @@ test('+ agent opens the launcher on the session, with its workspace and taken na
   ]);
 });
 
-test('the pupitre lists Waiting and Elsewhere, and drops Running, Waiting on agents and the legend', async () => {
+test('the pupitre lists Waiting, Waiting on agents, Running and Elsewhere', async () => {
   const { html } = await renderPupitre();
   expect(html).toMatch(/data-testid="waiting-title"[^>]*>Waiting · \d+/);
   expect(html).toMatch(/data-testid="elsewhere-title"[^>]*>Elsewhere · \d+/);
   expect(html).toContain('data-testid="new-agent"');
-  expect(html).not.toContain('data-testid="running"');
-  expect(html).not.toContain('data-testid="blocked"');
+  expect(html).toContain('data-testid="running"');
   expect(html).not.toContain('data-testid="legend"');
   expect(html).not.toContain('Waiting on supervisor');
 });
 
 test('the active workspace decides which waiting items show', async () => {
   const shop = await renderPupitre({ workspace: 'shop' });
-  const craft = await renderPupitre({ workspace: 'craft' });
+  const docs = await renderPupitre({ workspace: 'shop-docs' });
   expect(shop.html).toContain('data-testid="permission-perm-3"');
-  expect(shop.html).toContain('data-testid="elsewhere-lsp-proto"');
-  expect(craft.html).not.toContain('data-testid="permission-perm-3"');
-  expect(craft.html).toMatch(/Elsewhere · \d+/);
+  expect(shop.html).toContain('data-testid="elsewhere-docs"');
+  expect(docs.html).not.toContain('data-testid="permission-perm-3"');
+  expect(docs.html).toMatch(/Elsewhere · \d+/);
 });

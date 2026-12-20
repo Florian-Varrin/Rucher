@@ -257,7 +257,7 @@ async function finishInjected(closeIt: boolean, message: string | null): Promise
 }
 
 function shortcut(event: KeyboardEvent): void {
-  if (closesPanel(event.key)) {
+  if (closesPanel(event)) {
     emit('close');
     return;
   }

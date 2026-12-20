@@ -8,7 +8,11 @@ export type CenterView =
 
 const NOTICE_MS = 6000;
 
-export const closesPanel = (key: string): boolean => key === 'Escape';
+export function closesPanel(event: KeyboardEvent): boolean {
+  if (event.key !== 'Escape') return false;
+  const target = event.target as HTMLElement | null;
+  return target?.tagName !== 'TEXTAREA' && target?.tagName !== 'INPUT';
+}
 
 // A report is read beside its agent's chat, so selecting that agent keeps it; any other selection leaves.
 export function closesCenter(

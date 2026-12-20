@@ -10,7 +10,11 @@ in_pre_mode() {
   [ -f .changeset/pre.json ] && [ "$(jq -r .mode .changeset/pre.json)" = "pre" ]
 }
 
-pnpm changeset status --output=changeset-status.json || true
+if [ -n "${CHANGESET_STATUS:-}" ]; then
+  cp "$CHANGESET_STATUS" changeset-status.json
+else
+  pnpm changeset status --output=changeset-status.json || true
+fi
 
 if [ ! -s changeset-status.json ] && ! { [ "$branch" = "master" ] && in_pre_mode; }; then
   echo "::error::No changeset status output — nothing to release on $branch."
@@ -30,18 +34,30 @@ released() {
   fi
 }
 
+# The GUI releases only when a pending changeset names it. A dependent bump lists the GUI with an
+# empty changesets array: that is not a GUI release.
+gui_released() {
+  if [ -s changeset-status.json ] &&
+    jq -e 'any(.releases[]; .name == "@rucher/gui" and ((.changesets // []) | length > 0))' \
+      changeset-status.json >/dev/null; then
+    echo true
+  elif [ "$branch" = "master" ] && in_pre_mode &&
+    jq -r .version packages/gui/package.json | grep -q -- '-'; then
+    echo true
+  else
+    echo false
+  fi
+}
+
 protocol=$(released @rucher/protocol packages/protocol/package.json)
 carnet=$(released @rucher/carnet packages/carnet/package.json)
 cli=$(released @rucher/cli packages/cli/package.json)
-# The GUI releases only when a pending changeset names it: changesets also bumps it as a dependent.
-gui=false
-if grep -lqs "^['\"]@rucher/gui['\"]:" .changeset/*.md ||
-  { [ "$branch" = "master" ] && in_pre_mode && jq -r .version packages/gui/package.json | grep -q -- '-'; }; then
-  gui=true
-fi
+gui=$(gui_released)
 
 # The other private packages and the plugin ship inside the CLI; only the GUI has a release line.
-CLI_BUMPED=$cli bash "$(dirname "$0")/release-guard.sh" bundled
+if [ "${DETECT_CHANGES_SKIP_BUNDLED:-}" != 1 ]; then
+  CLI_BUMPED=$cli bash "$(dirname "$0")/release-guard.sh" bundled
+fi
 rm -f changeset-status.json
 
 if [ "$protocol" != "true" ] && [ "$carnet" != "true" ] && [ "$cli" != "true" ] && [ "$gui" != "true" ]; then

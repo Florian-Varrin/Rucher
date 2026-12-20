@@ -67,6 +67,7 @@ export function createEditors(): Editors {
   });
   let client: Client | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
+  let gestureAsk = 0;
 
   const scope = () => (state.workspace ? { workspace: state.workspace } : {});
 
@@ -93,20 +94,27 @@ export function createEditors(): Editors {
 
   async function loadGestures(): Promise<void> {
     if (state.category !== 'workflows') return;
+    const ask = ++gestureAsk;
+    const workspace = state.workspace;
+    const known = new Set(state.kindNames);
     const steps = [
       ...(state.shown && 'workflow' in state.shown ? (state.shown.workflow?.steps ?? []) : []),
       ...(state.draft?.workflow.steps ?? []),
     ];
-    const missing = new Set(steps.flatMap((step) => step.kind ?? []));
-    for (const name of missing) {
-      if (state.gestures[name] !== undefined) continue;
-      try {
-        const shown = await client!.request('kinds.show', { ...scope(), name });
-        state.gestures[name] = shown.kind?.supervisor?.join(' → ') ?? '';
-      } catch {
-        state.gestures[name] = '';
-      }
-    }
+    const missing = [...new Set(steps.flatMap((step) => step.kind ?? []))].filter(
+      (name) => known.has(name) && state.gestures[name] === undefined,
+    );
+    await Promise.all(
+      missing.map(async (name) => {
+        try {
+          const shown = await client!.request('kinds.show', { ...scope(), name });
+          if (ask !== gestureAsk || state.workspace !== workspace) return;
+          state.gestures[name] = shown.kind?.supervisor?.join(' → ') ?? '';
+        } catch {
+          // A kind still being typed is not cached: a later create can fill it.
+        }
+      }),
+    );
   }
 
   function clearSelection(): void {
@@ -164,7 +172,10 @@ export function createEditors(): Editors {
     },
     async show(workspace) {
       state.open = true;
-      if (state.workspace !== workspace) state.gestures = {};
+      if (state.workspace !== workspace) {
+        gestureAsk++;
+        state.gestures = {};
+      }
       state.workspace = workspace;
       await guarded(() => reload(state.selected));
       if (typeof window !== 'undefined') {
@@ -189,12 +200,14 @@ export function createEditors(): Editors {
     async setCategory(category) {
       if (category === state.category) return;
       state.category = category;
+      gestureAsk++;
       state.gestures = {};
       clearSelection();
       await guarded(list);
     },
     async setWorkspace(workspace) {
       state.workspace = workspace;
+      gestureAsk++;
       state.gestures = {};
       await guarded(() => reload(state.selected));
     },

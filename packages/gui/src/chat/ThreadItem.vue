@@ -23,7 +23,7 @@ function contextLabel(lines: string[]): string {
 
 <template>
   <li class="row" :class="item.kind" :data-testid="`item-${item.kind}`">
-    <span class="gutter" aria-hidden="true">{{ label }}</span>
+    <span class="gutter">{{ label }}</span>
     <div class="body">
       <template v-if="item.kind === 'message'">
         <details v-if="item.reasoning && mode === 'full'" class="reasoning" data-testid="reasoning">

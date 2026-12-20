@@ -296,7 +296,7 @@ function key(event: KeyboardEvent): void {
           >
         </div>
         <label class="field">
-          <span>Backend</span>
+          <span>Harness</span>
           <select v-model="form.harness" data-testid="launch-harness" @change="launcher.changed()">
             <option :value="null">default ({{ suggestion?.harness }})</option>
             <option v-for="id in pupitre.state.harnesses" :key="id" :value="id">{{ id }}</option>

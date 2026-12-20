@@ -93,8 +93,14 @@ test('the report renders as a dock under the chat, folded until asked', async ()
 });
 
 test('Escape closes a panel, any other key does not', () => {
-  expect(closesPanel('Escape')).toBe(true);
-  expect(closesPanel('a')).toBe(false);
+  expect(closesPanel({ key: 'Escape', target: null } as KeyboardEvent)).toBe(true);
+  expect(closesPanel({ key: 'a', target: null } as KeyboardEvent)).toBe(false);
+  expect(
+    closesPanel({ key: 'Escape', target: { tagName: 'TEXTAREA' } } as unknown as KeyboardEvent),
+  ).toBe(false);
+  expect(
+    closesPanel({ key: 'Escape', target: { tagName: 'INPUT' } } as unknown as KeyboardEvent),
+  ).toBe(false);
 });
 
 test('a selection change closes the panels, but a report stays on its own agent', () => {

@@ -53,6 +53,7 @@ const mainRun = computed(() =>
 );
 const workflows = reactive<Record<string, string>>({});
 const list = ref<HTMLElement | null>(null);
+let workflowAsk = 0;
 
 function runnerOfAgent(agent: string) {
   return runners.value.find(
@@ -74,24 +75,38 @@ watch(
 );
 
 watch(
-  () => view.value?.agents.map((agent) => agent.name).join(',') ?? '',
-  async () => {
-    const session = current.value?.id;
-    if (!session) return;
-    for (const agent of view.value?.agents ?? []) {
-      try {
-        const { summary: report } = await props.pupitre.request('agent.report', {
-          session,
-          agent: agent.name,
-        });
-        const step = report?.step;
-        workflows[agent.name] = step
-          ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}`
-          : '';
-      } catch {
-        workflows[agent.name] = '';
-      }
+  () =>
+    [
+      current.value?.id ?? '',
+      view.value?.agents.map((agent) => `${agent.name}:${agent.status}`).join(',') ?? '',
+    ] as const,
+  async ([session]) => {
+    const ask = ++workflowAsk;
+    if (!session) {
+      for (const key of Object.keys(workflows)) delete workflows[key];
+      return;
     }
+    const agents = view.value?.agents ?? [];
+    const entries = await Promise.all(
+      agents.map(async (agent) => {
+        try {
+          const { summary: report } = await props.pupitre.request('agent.report', {
+            session,
+            agent: agent.name,
+          });
+          const step = report?.step;
+          return [
+            agent.name,
+            step ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}` : '',
+          ] as const;
+        } catch {
+          return [agent.name, ''] as const;
+        }
+      }),
+    );
+    if (ask !== workflowAsk || current.value?.id !== session) return;
+    for (const key of Object.keys(workflows)) delete workflows[key];
+    for (const [name, label] of entries) workflows[name] = label;
   },
 );
 
@@ -174,13 +189,17 @@ function permissionsOf(agent: string | null) {
     .flatMap((runner) => runner.permissions);
 }
 
-// The permissions of agents the waiting list does not hold (running, blocked, closed, or not in
-// Carnet yet): the Waiting section is the only place left to resolve them.
+// The permissions of agents no list shows (closed, or not in Carnet yet): the Waiting section is the
+// only place left to resolve them.
 const strays = computed(() =>
   strayPermissions(
     runners.value,
     current.value?.id,
-    (view.value?.waiting ?? []).map((agent) => agent.name),
+    [
+      ...(view.value?.waiting ?? []),
+      ...(view.value?.blocked ?? []),
+      ...(view.value?.running ?? []),
+    ].map((agent) => agent.name),
   ),
 );
 
@@ -329,6 +348,56 @@ async function newAgent(): Promise<void> {
             @next="openCard('report', agent.name)"
             @move="(delta) => pin(agent.name, delta)"
             @keydown="(event: KeyboardEvent) => reorderKey(event, agent.name)"
+          />
+        </ol>
+      </section>
+
+      <section v-if="view?.blocked.length" aria-labelledby="blocked-title">
+        <h3 id="blocked-title">
+          <span data-testid="blocked-title">Waiting on agents · {{ view.blocked.length }}</span>
+        </h3>
+        <ol data-testid="blocked">
+          <AgentRow
+            v-for="agent in view.blocked"
+            :key="agent.id"
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
+            :served="current.served"
+            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+            :model="agent.model"
+            :effort="agent.effort"
+            :workflow="workflows[agent.name] || undefined"
+            @open="open(agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
+          />
+        </ol>
+      </section>
+
+      <section v-if="view?.running.length" aria-labelledby="running-title">
+        <h3 id="running-title">
+          <span data-testid="running-title">Running · {{ view.running.length }}</span>
+        </h3>
+        <ol data-testid="running">
+          <AgentRow
+            v-for="agent in view.running"
+            :key="agent.id"
+            :pupitre="pupitre"
+            :agent="agent"
+            :permissions="permissionsOf(agent.name)"
+            :context="gaugeOf(agent.name)"
+            :served="current.served"
+            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
+            :model="agent.model"
+            :effort="agent.effort"
+            :workflow="workflows[agent.name] || undefined"
+            @open="open(agent)"
+            @answer="openCard('questions', agent.name)"
+            @triage="openCard('triage', agent.name)"
+            @next="openCard('report', agent.name)"
           />
         </ol>
       </section>

@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { mainLine, statusEmoji } from '../pupitre/status.ts';
+import { agentAction, mainLine, statusEmoji } from '../pupitre/status.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import {
   type GroupName,
@@ -141,7 +141,15 @@ async function resume(session: string): Promise<void> {
   }
 }
 
+// Closing stops the session's agents: the first press asks, the second closes.
+const confirmClose = ref<string | null>(null);
+
 async function close(session: string): Promise<void> {
+  if (confirmClose.value !== session) {
+    confirmClose.value = session;
+    return;
+  }
+  confirmClose.value = null;
   try {
     await props.pupitre.closeSession(session);
   } catch (error) {
@@ -212,10 +220,12 @@ function key(
   event: KeyboardEvent,
   toggle: ((open?: boolean) => void) | null,
   select?: () => void,
+  session?: TreeSession,
 ): void {
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
+  if (event.key !== 'c') confirmClose.value = null;
   switch (event.key) {
     case 'ArrowDown':
       focus(current + 1);
@@ -242,6 +252,14 @@ function key(
       break;
     case 'n':
       openNew();
+      break;
+    case 'r':
+      if (session?.served && session.attached == null) void resume(session.id);
+      else return;
+      break;
+    case 'c':
+      if (session?.served) void close(session.id);
+      else return;
       break;
     default:
       return;
@@ -330,11 +348,13 @@ function key(
             :aria-label="`Session ${session.title}`"
             :tabindex="tabIndex(session.id, null)"
             :data-testid="`tree-session-${session.name}`"
+            aria-keyshortcuts="r c"
             @keydown.self="
               key(
                 $event,
                 (open) => toggleSession(session, open),
                 () => selectSession(session),
+                session,
               )
             "
           >
@@ -370,10 +390,15 @@ function key(
                   class="session-action"
                   tabindex="-1"
                   :data-testid="`close-session-${session.name}`"
-                  :aria-label="`Close ${session.title}`"
+                  :aria-label="
+                    confirmClose === session.id
+                      ? `Close ${session.title} and stop its agents?`
+                      : `Close ${session.title}`
+                  "
                   @click.stop="close(session.id)"
+                  @blur="confirmClose = null"
                 >
-                  Close
+                  {{ confirmClose === session.id ? 'Close and stop its agents?' : 'Close' }}
                 </button>
               </span>
               <span class="time" data-testid="tree-time">{{
@@ -432,6 +457,9 @@ function key(
                 >
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
                   <span class="name mono">{{ agent.name }}</span>
+                  <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
+                    agentAction(agent)
+                  }}</span>
                 </div>
                 <div
                   v-if="agent.status === 'running' && agentActivity(session.id, agent.name)"
@@ -645,6 +673,12 @@ ul {
   width: 1.2em;
   flex: none;
   text-align: center;
+}
+.hold {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
 }
 .activity {
   padding: 0 10px 3px 38px;

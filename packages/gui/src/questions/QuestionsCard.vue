@@ -105,7 +105,7 @@ async function discuss(): Promise<void> {
 }
 
 function shortcut(event: KeyboardEvent): void {
-  if (closesPanel(event.key)) {
+  if (closesPanel(event)) {
     emit('close');
     return;
   }

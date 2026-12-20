@@ -32,6 +32,9 @@ jobs:
       - name: Release guard tests
         run: bash .github/scripts/release-guard.test.sh
 
+      - name: Detect-changes tests
+        run: bash .github/scripts/detect-changes.test.sh
+
       - name: Back-merge tests
         run: bash .github/scripts/back-merge.test.sh
 

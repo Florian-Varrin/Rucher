@@ -77,6 +77,7 @@ function onKey(event: KeyboardEvent, name: string): void {
           :data-testid="`workspace-tab-${name}`"
           :aria-selected="name === workspaces.active.value"
           :tabindex="name === workspaces.active.value ? 0 : -1"
+          aria-keyshortcuts="Delete"
           @click="workspaces.activate(name)"
           @keydown="onKey($event, name)"
         >
@@ -89,7 +90,8 @@ function onKey(event: KeyboardEvent, name: string): void {
           type="button"
           class="close"
           tabindex="-1"
-          :aria-label="`Close ${name}`"
+          aria-hidden="true"
+          :title="`Close ${name} (Delete)`"
           :data-testid="`workspace-close-${name}`"
           @click="workspaces.close(name)"
         >

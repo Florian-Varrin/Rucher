@@ -7,4 +7,4 @@ export function chainText(steps: readonly WorkflowStep[]): string {
   return last ? `${kinds} then ${last}` : kinds;
 }
 
-export const VIA_NOTES = { promote: 'same agent', spawn: 'new cold agent' } as const;
+export const VIA_NOTES = { promote: 'same agent', spawn: 'new agent' } as const;

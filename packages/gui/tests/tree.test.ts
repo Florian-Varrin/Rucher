@@ -1,5 +1,12 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
-import type { SessionSummary } from '@rucher/protocol';
+import { memoryTransportPair, type SessionSummary } from '@rucher/protocol';
+import { createChat } from '../src/chat/store.ts';
+import { serveMock } from '../src/mock/server.ts';
+import type { Platform } from '../src/platform/index.ts';
+import { createPupitre } from '../src/pupitre/store.ts';
+import TreeView from '../src/tree/Tree.vue';
 import {
   archivedSessions,
   groupSessions,
@@ -94,7 +101,7 @@ test('archived starts collapsed and each group keeps its state in storage', () =
   const saved = readGroups(storage);
   expect(isOpen(saved, 'shop', 'archived')).toBe(true);
   expect(isOpen(saved, 'shop', 'idle')).toBe(false);
-  expect(isOpen(saved, 'craft', 'archived')).toBe(false);
+  expect(isOpen(saved, 'shop-docs', 'archived')).toBe(false);
   values.set('rucher.gui.tree', '[1');
   expect(readGroups(storage)).toEqual({});
 });
@@ -102,9 +109,9 @@ test('archived starts collapsed and each group keeps its state in storage', () =
 test('the workspace is the prop, else the first one', () => {
   const tree = [
     { name: 'shop', sessions: [] },
-    { name: 'craft', sessions: [] },
+    { name: 'shop-docs', sessions: [] },
   ];
-  expect(workspaceChoice('craft', tree)).toBe('craft');
+  expect(workspaceChoice('shop-docs', tree)).toBe('shop-docs');
   expect(workspaceChoice(undefined, tree)).toBe('shop');
   expect(workspaceChoice(undefined, [])).toBe('');
 });
@@ -117,4 +124,34 @@ test('the archived loader asks for the full list of the workspace and keeps the 
   }, 'shop');
   expect(calls).toEqual([['session.list', { workspace: 'shop', all: true }]]);
   expect(rows.map((item) => item.name)).toEqual(['old']);
+});
+
+function mockPlatform(): Platform {
+  return {
+    id: 'web',
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server);
+      return Promise.resolve(client);
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+    editText: () => Promise.resolve(null),
+    pickFile: () => Promise.resolve(null),
+  };
+}
+
+test('an agent held by a review shows its review in the tree', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = sessionView.agents[0]!;
+  Object.assign(agent, { blocked: true, blockedOn: 'held-review', awaiting: 'held-review' });
+  pupitre.select({ session: sessionView.id, agent: null });
+  const html = await renderToString(
+    createSSRApp(TreeView, { pupitre, chat: createChat(), workspace: 'shop' }),
+  );
+  pupitre.stop();
+  const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
+  expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
 });
