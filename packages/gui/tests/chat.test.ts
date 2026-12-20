@@ -162,7 +162,16 @@ test('/agent opens a launch instead of sending the line', () => {
     name: 'cache',
     instructions: 'add a cache',
   });
-  expect(routeInput('/agent', null, [], ['implement'])).toMatchObject({ type: 'incomplete' });
+  expect(routeInput('/agent', null, [], ['implement'])).toEqual({
+    type: 'incomplete',
+    command: 'agent',
+    missing: 'name',
+  });
+  expect(routeInput('/agent implement cache', null, [], ['implement'])).toMatchObject({
+    type: 'incomplete',
+    kind: 'implement',
+    name: 'cache',
+  });
 });
 
 test('vim enters normal mode with Ctrl+[ and leaves Esc alone while inserting', async () => {

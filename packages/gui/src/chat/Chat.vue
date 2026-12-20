@@ -181,18 +181,19 @@ async function send(): Promise<void> {
   await loadKinds();
   const routed = routeInput(draft.value, target.value.agent, agentNames.value, kinds.value);
   if ('type' in routed) {
-    if (routed.type === 'incomplete') {
-      routeNotice.value = 'Name the kind or workflow, then the task.';
-      return;
-    }
     routeNotice.value = null;
     draft.value = '';
     const workspace = summary.value?.workspace ?? null;
-    await props.launcher.open(target.value.session, workspace, {
-      task: routed.instructions,
-      pick: routed.kind ?? '',
-    });
-    props.launcher.setName(routed.name);
+    await props.launcher.open(
+      target.value.session,
+      workspace,
+      {
+        task: routed.type === 'agent' ? routed.instructions : '',
+        pick: routed.kind ?? '',
+      },
+      agentNames.value,
+    );
+    props.launcher.setName(routed.name ?? '');
     return;
   }
   if (!routed.text) return;
