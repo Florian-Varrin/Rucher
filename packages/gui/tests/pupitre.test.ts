@@ -55,7 +55,7 @@ test('a new session is created active in its workspace, listed and selected', as
   await pupitre.start();
   const session = await pupitre.createSession('shop', 'ttl');
   expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
-  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'ttl']);
+  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'lsp-proto', 'ttl']);
   expect(pupitre.state.selected).toEqual({ session: session.id, agent: null });
 
   const unnamed = await pupitre.createSession('shop');
