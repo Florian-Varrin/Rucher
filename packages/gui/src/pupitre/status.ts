@@ -1,3 +1,4 @@
+import type { PendingPermission } from '@rucher/protocol';
 import type { Snapshot } from './store.ts';
 
 // The interactive mode's status words (`@rucher/render`'s status lines), on the same data, so both
@@ -22,9 +23,6 @@ export const TURN_MARKS: Record<Turn, { emoji: string; label: string }> = {
   waiting: { emoji: '⏸', label: 'waiting on supervisor' },
   failed: { emoji: '⚠', label: 'turn failed' },
 };
-
-export const LEGEND =
-  '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running';
 
 // `@rucher/render`'s runTag.
 const HARNESS_SHORT: Record<string, string> = { 'claude-code': 'cc', 'grok-build': 'gb' };
@@ -99,4 +97,45 @@ export function mainLine(view: Pick<SessionView, 'main' | 'turn'>): {
 export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean } {
   const answer = (agent.detail.questions ?? 0) > 0;
   return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
+}
+
+// A session in the Elsewhere list: ⏸ when a permission holds it, its turn mark, then one icon per
+// distinct status of its waiting agents.
+export function sessionIcons(
+  view: Pick<SessionView, 'turn' | 'waiting'> | null,
+  permissions = 0,
+): string {
+  const icons = permissions > 0 ? [TURN_MARKS.waiting.emoji] : [];
+  for (const mark of view?.turn ? [TURN_MARKS[view.turn].emoji] : []) {
+    if (!icons.includes(mark)) icons.push(mark);
+  }
+  for (const agent of view?.waiting ?? []) {
+    const icon = statusEmoji(agent.status);
+    if (icon && !icons.includes(icon)) icons.push(icon);
+  }
+  return icons.join(' ');
+}
+
+export interface StrayPermission {
+  permission: PendingPermission;
+  who: string;
+}
+
+export function strayPermissions(
+  runners: readonly {
+    session: string;
+    agent?: string | null | undefined;
+    permissions: PendingPermission[];
+  }[],
+  session: string | undefined,
+  waiting: readonly string[],
+): StrayPermission[] {
+  return runners
+    .filter(
+      (runner) =>
+        runner.session === session && runner.agent != null && !waiting.includes(runner.agent),
+    )
+    .flatMap((runner) =>
+      runner.permissions.map((permission) => ({ permission, who: runner.agent! })),
+    );
 }

@@ -1,0 +1,72 @@
+import { ref } from 'vue';
+import type { Launcher, LaunchPreset } from '../launch/store.ts';
+import type { Pupitre, Target } from './store.ts';
+
+export function reorderedQueue(waiting: string[], agent: string, delta: number): string[] | null {
+  const at = waiting.indexOf(agent);
+  const next = at + delta;
+  if (at < 0 || next < 0 || next >= waiting.length) return null;
+  const order = [...waiting];
+  const [moved] = order.splice(at, 1);
+  order.splice(next, 0, moved!);
+  return order;
+}
+
+// A keyboard reorder mode over the waiting queue: arrows move the focused agent, Enter or Esc leave.
+export function createReorder(
+  pupitre: Pick<Pupitre, 'pinWaiting'>,
+  queue: () => { session: string; waiting: string[] } | null,
+) {
+  const active = ref(false);
+
+  async function move(agent: string, delta: number): Promise<boolean> {
+    const current = queue();
+    const order = current && reorderedQueue(current.waiting, agent, delta);
+    if (!current || !order) return false;
+    try {
+      await pupitre.pinWaiting(current.session, order);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Returns whether the key was taken, so the caller stops its default.
+  function key(name: string, agent: string): boolean {
+    if (!active.value) return false;
+    if (name === 'ArrowUp' || name === 'ArrowDown') {
+      void move(agent, name === 'ArrowUp' ? -1 : 1);
+      return true;
+    }
+    if (name === 'Escape' || name === 'Enter') {
+      active.value = false;
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    active,
+    toggle: () => (active.value = !active.value),
+    move,
+    key,
+  };
+}
+
+export function revealTarget(
+  pupitre: Pick<Pupitre, 'select'>,
+  reveal: ((target: Target) => void) | undefined,
+  session: string,
+): void {
+  (reveal ?? pupitre.select)({ session, agent: null });
+}
+
+export function launchAgent(
+  launcher: Pick<Launcher, 'open'>,
+  session: string,
+  workspace: string | null,
+  taken: string[],
+  preset: LaunchPreset = {},
+): Promise<unknown> {
+  return launcher.open(session, workspace || null, preset, taken);
+}

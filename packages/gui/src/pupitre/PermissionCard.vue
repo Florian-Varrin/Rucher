@@ -142,9 +142,11 @@ function picked(question: string, label: string): boolean {
 <style scoped>
 .permission {
   border: 1px solid var(--warning);
+  background: var(--panel-2);
   border-radius: 6px;
-  padding: 0.4rem 0.6rem;
-  margin: 0.3rem 0 0.4rem;
+  padding: 6px 8px;
+  margin: 4px 0 6px;
+  font-size: var(--fs);
 }
 .ask {
   border-color: var(--accent);
@@ -152,7 +154,7 @@ function picked(question: string, label: string): boolean {
 .line {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: 3px;
 }
 .who,
 .muted {
@@ -160,11 +162,13 @@ function picked(question: string, label: string): boolean {
 }
 .who {
   margin: 0;
-  font-size: 0.8rem;
+  font-family: var(--mono);
+  font-size: var(--fs-s);
 }
 code,
 pre {
   font-family: var(--mono);
+  font-size: var(--fs-s);
   overflow-wrap: anywhere;
 }
 pre {
@@ -174,11 +178,11 @@ pre {
   overflow-y: auto;
   background: var(--field);
   border-radius: 4px;
-  padding: 0.2rem 0.4rem;
+  padding: 3px 6px;
 }
 fieldset {
   border: none;
-  margin: 0.3rem 0 0;
+  margin: 4px 0 0;
   padding: 0;
 }
 legend {
@@ -187,50 +191,52 @@ legend {
 }
 .tag {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   font-weight: normal;
   color: var(--muted);
-  margin-right: 0.3rem;
+  margin-right: 4px;
 }
 .option {
   display: flex;
-  gap: 0.4rem;
+  gap: 6px;
   align-items: baseline;
-  margin-top: 0.2rem;
+  margin-top: 3px;
   cursor: pointer;
 }
 .other {
   width: 100%;
   box-sizing: border-box;
-  margin-top: 0.3rem;
+  margin-top: 4px;
   font: inherit;
   background: var(--field);
   color: inherit;
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 0.15rem 0.4rem;
+  padding: 2px 6px;
 }
 .error {
-  margin: 0.3rem 0 0;
+  margin: 4px 0 0;
   color: var(--danger);
-  font-size: 0.8rem;
+  font-size: var(--fs-s);
 }
 .buttons {
   display: flex;
-  gap: 0.4rem;
-  margin-top: 0.4rem;
+  gap: 6px;
+  margin-top: 6px;
 }
 .buttons button {
   font: inherit;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
+  font-size: var(--fs-s);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-2);
   border-radius: 4px;
-  padding: 0.15rem 0.7rem;
+  padding: 1px 10px;
   cursor: pointer;
 }
 .buttons .primary {
   border-color: var(--accent);
+  color: var(--fg);
 }
 button:focus-visible,
 input:focus-visible {

@@ -1,3 +1,5 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   createClient,
@@ -10,6 +12,17 @@ import {
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
+import { type Center, createCenter } from '../src/center/center.ts';
+import { createChat } from '../src/chat/store.ts';
+import { createLauncher } from '../src/launch/store.ts';
+import PupitreView from '../src/pupitre/Pupitre.vue';
+import {
+  createReorder,
+  launchAgent,
+  reorderedQueue,
+  revealTarget,
+} from '../src/pupitre/actions.ts';
+import { sessionIcons, strayPermissions } from '../src/pupitre/status.ts';
 import { createPupitre, HEARTBEAT_MS } from '../src/pupitre/store.ts';
 
 function mockPlatform(): Platform {
@@ -228,4 +241,160 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   expect(snapshots()).toBe(before + 1);
   expect(pupitre.state.snapshot!.seq).toBe(seq + 1);
   pupitre.stop();
+});
+
+async function renderPupitre(props: { workspace?: string | null; center?: Center } = {}) {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const html = await renderToString(
+    createSSRApp(PupitreView, {
+      pupitre,
+      chat: createChat(),
+      launcher: createLauncher(),
+      ...props,
+    }),
+  );
+  pupitre.stop();
+  return { html, pupitre };
+}
+
+test('the center holds one view and goes back to the chat', () => {
+  const center = createCenter();
+  expect(center.state.view).toEqual({ type: 'chat' });
+  center.open({ type: 'questions', session: 's1', agent: 'plan' });
+  expect(center.state.view).toEqual({ type: 'questions', session: 's1', agent: 'plan' });
+  center.open({ type: 'report', session: 's1', agent: null });
+  expect(center.state.view).toEqual({ type: 'report', session: 's1', agent: null });
+  center.close();
+  expect(center.state.view).toEqual({ type: 'chat' });
+});
+
+test('session icons: the turn mark then each distinct waiting status', () => {
+  expect(sessionIcons(null)).toBe('');
+  expect(sessionIcons({ turn: null, waiting: [] })).toBe('');
+  const waiting = [{ status: 'review' }, { status: 'answer' }, { status: 'review' }] as never;
+  expect(sessionIcons({ turn: 'working', waiting })).toBe('⚙️ 👀 ❓');
+});
+
+test('a permission of a running agent is listed in Waiting', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const runner = pupitre.state.snapshot!.runners[0]!;
+  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const running = sessionView.agents.find((agent) => agent.status === 'running')!;
+  expect(sessionView.waiting.map((agent) => agent.name)).not.toContain(running.name);
+  runner.permissions = [];
+  const held = { id: 'perm-run', tool: 'Bash', input: { command: 'ls' } };
+  pupitre.state.snapshot!.runners.push({
+    ...runner,
+    agent: running.name,
+    permissions: [held],
+  } as never);
+  const html = await renderToString(
+    createSSRApp(PupitreView, { pupitre, chat: createChat(), launcher: createLauncher() }),
+  );
+  pupitre.stop();
+  expect(html).toContain('data-testid="permission-perm-run"');
+  expect(html).toMatch(/Waiting · \d+/);
+});
+
+test('stray permissions cover every agent outside the waiting list', () => {
+  const permission = { id: 'p', tool: 'Bash', input: {} };
+  const runners = [
+    { session: 's', agent: null, permissions: [permission] },
+    { session: 's', agent: 'run', permissions: [permission] },
+    { session: 's', agent: 'wait', permissions: [permission] },
+    { session: 'other', agent: 'run', permissions: [permission] },
+  ] as never;
+  expect(strayPermissions(runners, 's', ['wait']).map((item) => item.who)).toEqual(['run']);
+});
+
+test('session icons start with the permission mark', () => {
+  expect(sessionIcons(null, 1)).toBe('⏸');
+  expect(sessionIcons({ turn: 'waiting', waiting: [] }, 2)).toBe('⏸');
+  expect(sessionIcons({ turn: 'working', waiting: [] }, 1)).toBe('⏸ ⚙️');
+});
+
+test('reordering moves an agent within the queue', () => {
+  expect(reorderedQueue(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
+  expect(reorderedQueue(['a', 'b', 'c'], 'b', 1)).toEqual(['a', 'c', 'b']);
+  expect(reorderedQueue(['a', 'b'], 'a', -1)).toBeNull();
+  expect(reorderedQueue(['a', 'b'], 'b', 1)).toBeNull();
+  expect(reorderedQueue(['a', 'b'], 'z', 1)).toBeNull();
+});
+
+test('the reorder mode toggles, moves on arrows through pinWaiting and leaves on Enter or Esc', async () => {
+  const pinned: [string, string[]][] = [];
+  const reorder = createReorder(
+    { pinWaiting: (session, agents) => (pinned.push([session, agents]), Promise.resolve()) },
+    () => ({ session: 's1', waiting: ['a', 'b', 'c'] }),
+  );
+  expect(reorder.key('ArrowDown', 'a')).toBe(false);
+  reorder.toggle();
+  expect(reorder.active.value).toBe(true);
+  expect(reorder.key('ArrowDown', 'a')).toBe(true);
+  expect(reorder.key('ArrowUp', 'c')).toBe(true);
+  expect(reorder.key('x', 'c')).toBe(false);
+  await flush();
+  expect(pinned).toEqual([
+    ['s1', ['b', 'a', 'c']],
+    ['s1', ['a', 'c', 'b']],
+  ]);
+  expect(reorder.key('Enter', 'a')).toBe(true);
+  expect(reorder.active.value).toBe(false);
+  reorder.toggle();
+  expect(reorder.key('Escape', 'a')).toBe(true);
+  expect(reorder.active.value).toBe(false);
+});
+
+test('a rejected reorder is swallowed and reports no move', async () => {
+  const reorder = createReorder({ pinWaiting: () => Promise.reject(new Error('refused')) }, () => ({
+    session: 's1',
+    waiting: ['a', 'b'],
+  }));
+  expect(await reorder.move('a', 1)).toBe(false);
+  reorder.toggle();
+  expect(reorder.key('ArrowDown', 'a')).toBe(true);
+  await flush();
+});
+
+test('an Elsewhere click reveals the target, or selects it without a reveal', () => {
+  const revealed: unknown[] = [];
+  const selected: unknown[] = [];
+  const pupitre = { select: (target: unknown) => selected.push(target) };
+  revealTarget(pupitre, (target) => revealed.push(target), 's2');
+  expect(revealed).toEqual([{ session: 's2', agent: null }]);
+  revealTarget(pupitre, undefined, 's3');
+  expect(selected).toEqual([{ session: 's3', agent: null }]);
+});
+
+test('+ agent opens the launcher on the session, with its workspace and taken names', async () => {
+  const calls: unknown[][] = [];
+  const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
+  await launchAgent(launcher as never, 's1', '', ['plan']);
+  await launchAgent(launcher as never, 's1', 'shop', []);
+  expect(calls).toEqual([
+    ['s1', null, {}, ['plan']],
+    ['s1', 'shop', {}, []],
+  ]);
+});
+
+test('the pupitre lists Waiting and Elsewhere, and drops Running, Waiting on agents and the legend', async () => {
+  const { html } = await renderPupitre();
+  expect(html).toMatch(/data-testid="waiting-title"[^>]*>Waiting · \d+/);
+  expect(html).toMatch(/data-testid="elsewhere-title"[^>]*>Elsewhere · \d+/);
+  expect(html).toContain('data-testid="new-agent"');
+  expect(html).not.toContain('data-testid="running"');
+  expect(html).not.toContain('data-testid="blocked"');
+  expect(html).not.toContain('data-testid="legend"');
+  expect(html).not.toContain('Waiting on supervisor');
+});
+
+test('the active workspace decides which waiting items show', async () => {
+  const shop = await renderPupitre({ workspace: 'shop' });
+  const craft = await renderPupitre({ workspace: 'craft' });
+  expect(shop.html).toContain('data-testid="permission-perm-3"');
+  expect(shop.html).toContain('data-testid="elsewhere-lsp-proto"');
+  expect(craft.html).not.toContain('data-testid="permission-perm-3"');
+  expect(craft.html).toMatch(/Elsewhere · \d+/);
 });
