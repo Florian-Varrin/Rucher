@@ -163,6 +163,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
 
   const { sessions } = await client.request('session.list', { workspace: 'shop' });
   expect(sessions.map((item) => [item.name, item.attachedTo?.kind])).toEqual([['cache', 'server']]);
+  expect(sessions[0]!.lastActiveAt).toEqual(expect.any(String));
 
   const compacted = await client.request('chat.compact', {
     session: 'cache',

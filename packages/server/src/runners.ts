@@ -81,6 +81,7 @@ export function sessionSummary(session: Session): SessionSummary {
     model: session.model,
     effort: isEffort(session.effort) ? session.effort : null,
     attachedTo: session.attachedTo,
+    lastActiveAt: session.lastActiveAt,
   };
 }
 

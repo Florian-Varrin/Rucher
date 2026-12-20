@@ -99,7 +99,7 @@ onUnmounted(() => {
     </p>
     <div v-show="view.current === 'sessions'" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
-        <Tree :pupitre="pupitre" :chat="chat" />
+        <Tree :pupitre="pupitre" :chat="chat" @palette="paletteOpen = true" />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">

@@ -94,6 +94,7 @@ export const SessionSummarySchema = z.object({
   model: z.string().nullable(),
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
+  lastActiveAt: z.string().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
