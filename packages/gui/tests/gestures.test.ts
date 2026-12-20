@@ -2,7 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import { type FindingData, memoryTransportPair, type QuestionData } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { gesturesOf } from '../src/pupitre/status.ts';
+import { gesturesOf, rowGesture } from '../src/pupitre/status.ts';
 import { createPupitre } from '../src/pupitre/store.ts';
 import {
   askAnswers,
@@ -172,6 +172,13 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   const agent = (name: string) => view().agents.find((item) => item.name === name)!;
   expect(gesturesOf(agent('redis-plan'))).toEqual({ answer: true, triage: false });
   expect(gesturesOf(agent('redis-review'))).toEqual({ answer: false, triage: true });
+  expect(rowGesture(agent('redis-plan'), true)).toBe('questions');
+  expect(rowGesture(agent('redis-review'), true)).toBe('triage');
+  const quiet = { ...agent('redis-plan'), detail: {} };
+  expect(rowGesture(quiet, true)).toBe('report');
+  expect(rowGesture(quiet, false)).toBeNull();
+  expect(rowGesture({ ...quiet, blocked: true }, true)).toBeNull();
+  expect(rowGesture({ ...quiet, status: 'running' }, true)).toBeNull();
   expect(
     pupitre.state.snapshot!.runners.map((runner) => [
       runner.agent,

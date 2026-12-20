@@ -10,7 +10,14 @@ import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
 import { createReorder, revealTarget, spawnAgent } from './actions.ts';
-import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
+import {
+  type AgentView,
+  mainLine,
+  rowGesture,
+  runTag,
+  sessionIcons,
+  strayPermissions,
+} from './status.ts';
 import type { Pupitre, Target } from './store.ts';
 
 const props = defineProps<{
@@ -220,6 +227,15 @@ function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
 }
 
+// After the selection settles: a new selection closes the questions and triage cards.
+async function openWaiting(agent: AgentView): Promise<void> {
+  const gesture = rowGesture(agent, current.value?.served === true);
+  open(agent);
+  if (!gesture) return;
+  await nextTick();
+  openCard(gesture, agent.name);
+}
+
 function openCard(type: 'questions' | 'triage' | 'report', agent: string | null): void {
   if (!current.value) return;
   const session = current.value.id;
@@ -349,7 +365,7 @@ async function newAgent(): Promise<void> {
             :model="agent.model"
             :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
-            @open="open(agent)"
+            @open="openWaiting(agent)"
             @answer="openCard('questions', agent.name)"
             @triage="openCard('triage', agent.name)"
             @next="openCard('report', agent.name)"

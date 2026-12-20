@@ -99,6 +99,17 @@ export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean
   return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
 }
 
+// What a Waiting row opens: the first of its gesture buttons, or its chat when it shows none.
+export function rowGesture(
+  agent: AgentView,
+  served: boolean,
+): 'questions' | 'triage' | 'report' | null {
+  if (!served || agent.blocked || agent.status === 'running') return null;
+  const gestures = gesturesOf(agent);
+  if (gestures.answer) return 'questions';
+  return gestures.triage ? 'triage' : 'report';
+}
+
 // A session in the Elsewhere list: ⏸ when a permission holds it, its turn mark, then one icon per
 // distinct status of its waiting agents.
 export function sessionIcons(
