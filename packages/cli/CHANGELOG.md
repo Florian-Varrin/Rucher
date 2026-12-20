@@ -1,5 +1,19 @@
 # @rucher/cli
 
+## 0.7.0-beta.1
+
+### Minor Changes
+
+- 0062b2b: The GUI preview takes a dark layout: a top bar with workspace tabs, one workspace in view at a time, opened and closed at will; a sessions sidebar grouped into running, idle and archived, with a filter and last activity times; a chat with a role gutter, header popovers and the references; a pupitre split into Waiting and Elsewhere; questions and triage in the center pane and the report as a dock under the agent's chat; a launch card with kind pills; Types & workflows and Config as full pages. A session summary carries its `lastActiveAt`.
+- 0062b2b: An agent waiting on apply while one of its reviews is open shows under "Waiting on agents" as `-> <review>` until that review is triaged or dropped, in `rucher status`, the statusline, the digest, `agent_list` and the GUI pupitre; its report offers no Apply meanwhile. A review sent back to its target, or whose open findings are all deferred, does not hold it. The agent view carries the review as `awaiting`.
+
+### Patch Changes
+
+- Updated dependencies [0062b2b]
+- Updated dependencies [0062b2b]
+  - @rucher/protocol@0.4.0-beta.1
+  - @rucher/carnet@0.7.0-beta.1
+
 ## 0.7.0-beta.0
 
 ### Minor Changes
