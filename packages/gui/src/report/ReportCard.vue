@@ -601,7 +601,6 @@ onMounted(() => {
 
 <style scoped>
 .card.dock {
-  max-width: none;
   max-height: 55%;
   overflow-y: auto;
   flex: none;
@@ -630,7 +629,6 @@ onMounted(() => {
   width: auto;
 }
 .card {
-  max-width: 48rem;
   padding: 16px 20px;
   font-size: var(--fs);
 }

@@ -518,7 +518,6 @@ onMounted(() => {
 
 <style scoped>
 .card {
-  max-width: 48rem;
   padding: 16px 20px;
   font-size: var(--fs);
 }
