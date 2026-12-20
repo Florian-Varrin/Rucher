@@ -137,6 +137,9 @@ test('pass 2 routes: the recommended one, decisions and the planned agents', () 
   });
   expect(spawnName(finding(1, { location: 'src/Session Store.ts:40' }))).toBe('fix-session-store');
   expect(spawnName(finding(7))).toBe('fix-7');
+  const kinds = new Set(['plan', 'impl']);
+  expect(spawnName(finding(2, { location: 'src/launch-plan.ts:9' }), kinds)).toBe('fix-launch');
+  expect(spawnName(finding(3, { location: 'plan.ts' }), kinds)).toBe('fix-3');
   const spawned = { decision: 'spawned' as const, spawnName: 'guard', spawnKind: 'plan' };
   expect(
     plannedAgents([

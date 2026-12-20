@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { kindWords } from '../launch/launch.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import {
   type Decision,
@@ -53,6 +54,7 @@ const state = reactive({
   launched: [] as Launched[],
   askedMain: false,
   picked: null as number | null,
+  kindWords: new Set<string>(),
 });
 
 const deciding = computed(() => toDecide(state.findings, state.discussing));
@@ -73,7 +75,7 @@ function recommended(finding: FindingData): string | undefined {
 
 function defaultChoice(finding: FindingData): RouteChoice {
   const route = recommended(finding) ?? IN_MAIN;
-  return isAgentRoute(route) ? { route, name: spawnName(finding) } : { route };
+  return isAgentRoute(route) ? { route, name: spawnName(finding, state.kindWords) } : { route };
 }
 
 function choiceOf(finding: FindingData): RouteChoice {
@@ -95,6 +97,18 @@ async function focusFirst(): Promise<void> {
   root.value
     ?.querySelector<HTMLElement>('button.recommended, [data-testid="triage-close"]')
     ?.focus();
+}
+
+async function loadKinds(): Promise<void> {
+  const workspace = props.pupitre.state.sessions.find(
+    (item) => item.id === props.session,
+  )?.workspace;
+  try {
+    const listed = await props.pupitre.request('kinds.list', workspace ? { workspace } : {});
+    state.kindWords = kindWords(listed.kinds);
+  } catch {
+    state.kindWords = new Set();
+  }
 }
 
 async function load(): Promise<void> {
@@ -238,8 +252,13 @@ async function discuss(): Promise<void> {
   if (finding && (await decide([{ n: finding.n, decision: 'discuss' }]))) emit('discuss');
 }
 
-function acceptAll(): Promise<DecideResultData | null> {
-  return decide(routing.value.map((finding) => routeDecision(finding.n, defaultChoice(finding))));
+// A refused route (a name Carnet will not take) opens the per-finding choice, where names edit.
+async function acceptAll(): Promise<DecideResultData | null> {
+  const result = await decide(
+    routing.value.map((finding) => routeDecision(finding.n, defaultChoice(finding))),
+  );
+  if (!result && state.error) choosePerFinding();
+  return result;
 }
 
 function recordRoutes(): Promise<DecideResultData | null> {
@@ -257,7 +276,7 @@ const routesValid = computed(() =>
 function setRoute(finding: FindingData, route: string): void {
   const choice = (state.choices[finding.n] ??= defaultChoice(finding));
   choice.route = route;
-  if (isAgentRoute(route)) choice.name ||= spawnName(finding);
+  if (isAgentRoute(route)) choice.name ||= spawnName(finding, state.kindWords);
 }
 
 function askMain(): void {
@@ -280,7 +299,7 @@ function outcomeText(result: DecideResultData): string {
 }
 
 onMounted(() => {
-  void load().then(focusFirst);
+  void Promise.all([loadKinds(), load()]).then(focusFirst);
 });
 </script>
 
