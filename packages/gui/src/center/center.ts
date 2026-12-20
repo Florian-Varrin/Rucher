@@ -6,8 +6,28 @@ export type CenterView =
   // agent null: the first one waiting.
   | { type: 'report'; session: string; agent: string | null };
 
+const NOTICE_MS = 6000;
+
+export const closesPanel = (key: string): boolean => key === 'Escape';
+
+// A report is read beside its agent's chat, so selecting that agent keeps it; any other selection leaves.
+export function closesCenter(
+  view: CenterView,
+  selected: { session: string; agent: string | null } | null | undefined,
+): boolean {
+  if (view.type === 'chat') return false;
+  if (view.type === 'report' && selected) {
+    return selected.session !== view.session || selected.agent !== view.agent;
+  }
+  return true;
+}
+
 export function createCenter() {
-  const state = reactive<{ view: CenterView }>({ view: { type: 'chat' } });
+  const state = reactive<{ view: CenterView; notice: string | null }>({
+    view: { type: 'chat' },
+    notice: null,
+  });
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   return {
     state,
     open(view: CenterView): void {
@@ -15,6 +35,13 @@ export function createCenter() {
     },
     close(): void {
       state.view = { type: 'chat' };
+    },
+    // A gesture carried out: the panel gives way to the line.
+    finish(line: string): void {
+      state.view = { type: 'chat' };
+      state.notice = line;
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => (state.notice = null), NOTICE_MS);
     },
   };
 }

@@ -496,6 +496,7 @@ function setMode(mode: StreamMode): void {
           :waiting="waitingOn"
         />
       </ol>
+      <slot name="dock" />
       <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
         {{ editorNotice }}
       </p>

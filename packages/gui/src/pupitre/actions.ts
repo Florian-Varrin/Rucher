@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { treeOf } from '../tree/tree.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Pupitre, Target } from './store.ts';
 
@@ -69,4 +70,23 @@ export function launchAgent(
   preset: LaunchPreset = {},
 ): Promise<unknown> {
   return launcher.open(session, workspace || null, preset, taken);
+}
+
+export function spawnAgent(
+  pupitre: Pick<Pupitre, 'state'>,
+  launcher: Pick<Launcher, 'open'>,
+  session: string,
+  preset: LaunchPreset,
+): Promise<unknown> {
+  const owner = treeOf(pupitre.state).find((item) =>
+    item.sessions.some((candidate) => candidate.id === session),
+  );
+  const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];
+  return launchAgent(
+    launcher,
+    session,
+    owner?.name ?? null,
+    agents.map((agent) => agent.name),
+    preset,
+  );
 }

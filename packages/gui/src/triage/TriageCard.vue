@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
+import { closesPanel } from '../center/center.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import {
   type Decision,
   IGNORE,
   IN_MAIN,
+  currentFinding,
   inMainMessage,
   isAgentRoute,
   launchParams,
@@ -33,7 +35,7 @@ interface Launched {
   error: string | null;
 }
 
-const dialog = ref<HTMLDialogElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 const reasonField = ref<HTMLInputElement | null>(null);
 const state = reactive({
   findings: [] as FindingData[],
@@ -50,15 +52,20 @@ const state = reactive({
   result: null as DecideResultData | null,
   launched: [] as Launched[],
   askedMain: false,
+  picked: null as number | null,
 });
 
 const deciding = computed(() => toDecide(state.findings, state.discussing));
-const current = computed(() => deciding.value[0]);
+const current = computed(() => currentFinding(deciding.value, state.picked));
 const routing = computed(() => (deciding.value.length === 0 ? toRoute(state.findings) : []));
 const ended = computed(() => state.result !== null && state.result.outcome !== 'pending');
 const fixedInMain = computed(() =>
   ended.value ? state.findings.filter((finding) => finding.decision === 'fixed') : [],
 );
+
+function isDeciding(finding: FindingData): boolean {
+  return deciding.value.some((item) => item.n === finding.n);
+}
 
 function recommended(finding: FindingData): string | undefined {
   return recommendedRoute(state.routes, finding, state.inRun);
@@ -85,7 +92,7 @@ function routeLabel(choice: RouteChoice): string {
 // Back on the recommended choice after each step, for the keyboard.
 async function focusFirst(): Promise<void> {
   await nextTick();
-  dialog.value
+  root.value
     ?.querySelector<HTMLElement>('button.recommended, [data-testid="triage-close"]')
     ?.focus();
 }
@@ -120,6 +127,7 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
     state.result = result;
     state.ignoring = false;
     state.reason = '';
+    state.picked = null;
     state.error = null;
     await load();
     if (result.outcome !== 'pending') await launchPlanned(result.findings);
@@ -193,7 +201,19 @@ async function ignore(): Promise<void> {
   }
 }
 
+function select(finding: FindingData): void {
+  if (finding.n === current.value?.n || !isDeciding(finding)) return;
+  state.picked = finding.n;
+  state.ignoring = false;
+  state.reason = '';
+  void focusFirst();
+}
+
 function shortcut(event: KeyboardEvent): void {
+  if (closesPanel(event.key)) {
+    emit('close');
+    return;
+  }
   if (state.ignoring || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
@@ -260,27 +280,18 @@ function outcomeText(result: DecideResultData): string {
 }
 
 onMounted(() => {
-  dialog.value?.showModal();
   void load().then(focusFirst);
 });
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
+  <section
+    ref="root"
     class="card"
     data-testid="triage-card"
-    aria-labelledby="triage-title"
-    @close="emit('close')"
+    :aria-label="`Findings of ${agent}`"
     @keydown="shortcut"
   >
-    <header>
-      <h2 id="triage-title">Findings of {{ agent }}</h2>
-      <button type="button" class="close" aria-label="Close the triage" @click="dialog?.close()">
-        ✕
-      </button>
-    </header>
-
     <p v-if="state.error" class="error" role="alert" data-testid="triage-error">
       {{ state.error }}
     </p>
@@ -323,58 +334,99 @@ onMounted(() => {
           {{ state.askedMain ? 'Sent to the main' : 'Ask the main to fix them' }}
         </button>
       </p>
-      <button type="button" data-testid="triage-close" @click="dialog?.close()">Close</button>
+      <button type="button" data-testid="triage-close" @click="emit('close')">Close</button>
     </section>
 
     <template v-else-if="current">
       <p class="pass">Pass 1, what</p>
-      <article class="finding" data-testid="triage-finding" :data-n="current.n">
-        <p class="header">
-          R {{ current.n }}/{{ current.total }} · {{ current.severity.replace('_', ' ') }}
-          <span v-if="current.decision === 'deferred'"> · deferred earlier</span>
-          <span v-if="state.discussing.includes(current.n)" class="badge"> · 💬 discussing</span>
-        </p>
-        <p v-if="current.location" class="location">{{ current.location }}</p>
-        <p class="text">{{ current.text }}</p>
-        <p v-if="current.fix" class="fix">Proposed fix: {{ current.fix }}</p>
-      </article>
-      <div class="actions" role="group" aria-label="Decision">
-        <button
-          type="button"
-          class="recommended"
-          data-testid="triage-fix"
-          :disabled="state.busy"
-          @click="decide([{ n: current.n, decision: 'fix' }])"
+      <ol class="blocks" aria-label="Findings">
+        <li
+          v-for="finding in state.findings"
+          :key="finding.n"
+          :class="['block', { current: finding.n === current.n, decided: !isDeciding(finding) }]"
         >
-          Fix (Recommended)
-          <span class="muted">· route: {{ recommended(current) ?? 'none' }}</span>
-        </button>
-        <button type="button" data-testid="triage-ignore" :disabled="state.busy" @click="ignore">
-          Ignore
-        </button>
-        <button
-          type="button"
-          data-testid="triage-later"
-          :disabled="state.busy"
-          @click="decide([{ n: current.n, decision: 'deferred' }])"
-        >
-          Later
-        </button>
-        <button type="button" data-testid="triage-discuss" :disabled="state.busy" @click="discuss">
-          Discuss with the main
-        </button>
-      </div>
-      <form v-if="state.ignoring" class="reason" @submit.prevent="ignore">
-        <input
-          ref="reasonField"
-          v-model="state.reason"
-          aria-label="Why ignore it"
-          placeholder="Short reason · Enter records it"
-          data-testid="triage-reason"
-        />
-        <button type="submit" :disabled="state.busy || !state.reason.trim()">Ignore it</button>
-      </form>
-      <p class="muted left">{{ deciding.length }} to decide, then the routes.</p>
+          <article
+            :data-testid="finding.n === current.n ? 'triage-finding' : undefined"
+            :data-n="finding.n"
+            :tabindex="finding.n !== current.n && isDeciding(finding) ? 0 : undefined"
+            @click="select(finding)"
+            @keydown.enter.self="select(finding)"
+          >
+            <p class="header">
+              <span :class="['severity', finding.severity]">{{
+                finding.severity.replace('_', ' ')
+              }}</span>
+              R {{ finding.n }}/{{ finding.total }}
+              <span v-if="finding.n === current.n && current.decision === 'deferred'">
+                · deferred earlier</span
+              >
+              <span v-if="state.discussing.includes(finding.n)" class="badge">
+                · 💬 discussing</span
+              >
+              <span v-if="!isDeciding(finding) && finding.decision" class="badge">
+                · {{ finding.decision }}</span
+              >
+            </p>
+            <p v-if="finding.location" class="location">{{ finding.location }}</p>
+            <p class="text">{{ finding.text }}</p>
+            <p v-if="finding.fix" class="fix">Proposed fix: {{ finding.fix }}</p>
+          </article>
+          <template v-if="finding.n === current.n">
+            <div class="actions" role="group" aria-label="Decision">
+              <button
+                type="button"
+                class="recommended"
+                data-testid="triage-fix"
+                :disabled="state.busy"
+                @click="decide([{ n: current.n, decision: 'fix' }])"
+              >
+                Fix (Recommended)
+                <span class="muted">· route: {{ recommended(current) ?? 'none' }}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="triage-ignore"
+                :disabled="state.busy"
+                @click="ignore"
+              >
+                Ignore
+              </button>
+              <button
+                type="button"
+                data-testid="triage-later"
+                :disabled="state.busy"
+                @click="decide([{ n: current.n, decision: 'deferred' }])"
+              >
+                Later
+              </button>
+              <button
+                type="button"
+                data-testid="triage-discuss"
+                :disabled="state.busy"
+                @click="discuss"
+              >
+                Discuss with the main
+              </button>
+            </div>
+            <form v-if="state.ignoring" class="reason" @submit.prevent="ignore">
+              <input
+                ref="reasonField"
+                v-model="state.reason"
+                aria-label="Why ignore it"
+                placeholder="Short reason · Enter records it"
+                data-testid="triage-reason"
+              />
+              <button type="submit" :disabled="state.busy || !state.reason.trim()">
+                Ignore it
+              </button>
+            </form>
+          </template>
+        </li>
+      </ol>
+      <p class="muted left" data-testid="triage-summary">
+        {{ state.findings.length - deciding.length }}/{{ state.findings.length }} decided ·
+        {{ deciding.length }} to decide, then the routes.
+      </p>
     </template>
 
     <template v-else-if="routing.length > 0">
@@ -459,104 +511,107 @@ onMounted(() => {
 
     <div v-else-if="state.loaded" class="done" data-testid="triage-empty">
       <p>Nothing left to decide or route.</p>
-      <button type="button" @click="dialog?.close()">Close</button>
+      <button type="button" @click="emit('close')">Close</button>
     </div>
-  </dialog>
+  </section>
 </template>
 
 <style scoped>
 .card {
-  width: min(40rem, 92vw);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
-  padding: 0.8rem 1rem 1rem;
-}
-.card::backdrop {
-  background: rgb(0 0 0 / 35%);
-}
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
-h2 {
-  margin: 0;
-  font-size: 1rem;
-}
-.close {
-  all: unset;
-  cursor: pointer;
-  color: var(--muted);
-  padding: 0 0.3rem;
+  max-width: 48rem;
+  padding: 16px 20px;
+  font-size: var(--fs);
 }
 .pass {
-  margin: 0.8rem 0 0.3rem;
-  font-size: 0.75rem;
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  letter-spacing: 0.08em;
+  color: var(--muted-2);
 }
-.finding p {
-  margin: 0.2rem 0;
+.blocks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.block {
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.block.current {
+  border-color: var(--accent);
+}
+.block:not(.current):not(.decided) {
+  cursor: pointer;
+}
+.block.decided {
+  opacity: 0.55;
+}
+.block p,
+.routes p {
+  margin: 2px 0;
 }
 .header {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   color: var(--muted);
+}
+.severity {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  text-transform: uppercase;
+  font-size: var(--fs-xs);
+}
+.severity.blocking {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.severity.to_fix {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .location {
   font-family: var(--mono);
-  font-size: 0.85rem;
+  color: var(--fg-2);
 }
 .text {
-  font-weight: 600;
+  font-size: var(--fs-l);
 }
 .fix,
 .muted {
   color: var(--muted);
 }
 .left {
-  font-size: 0.8rem;
-  margin: 0.6rem 0 0;
+  margin: 10px 0 0;
 }
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.7rem;
+  gap: 6px;
+  margin-top: 8px;
 }
 button {
-  font: inherit;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 4px;
-  padding: 0.25rem 0.7rem;
-  cursor: pointer;
+  padding: 3px 10px;
+  background: var(--panel-2);
 }
 button.recommended {
   border-color: var(--accent);
 }
-button:focus-visible,
-select:focus-visible,
-input:focus-visible {
-  outline: 2px solid var(--accent);
-}
 .reason {
   display: flex;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
+  gap: 6px;
+  margin-top: 8px;
 }
 input,
 select {
-  font: inherit;
-  background: var(--field);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.2rem 0.4rem;
+  padding: 3px 6px;
 }
 .reason input {
   flex: 1;
@@ -567,24 +622,27 @@ select {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 8px;
 }
-.routes p {
-  margin: 0;
+.routes li {
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
 .choose {
   display: flex;
-  gap: 0.4rem;
-  margin-top: 0.2rem;
+  gap: 6px;
+  margin-top: 4px;
 }
 .repo {
   display: inline-flex;
-  gap: 0.4rem;
+  gap: 6px;
   align-items: baseline;
 }
 .launched {
-  margin: 0.4rem 0;
-  padding-left: 1.2rem;
+  margin: 6px 0;
+  padding-left: 18px;
 }
 .error {
   color: var(--danger);

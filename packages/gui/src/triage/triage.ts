@@ -38,6 +38,14 @@ export function toDecide(
     );
 }
 
+// The block the human clicked while it is still to decide, else the first.
+export function currentFinding(
+  deciding: readonly FindingData[],
+  picked: number | null,
+): FindingData | undefined {
+  return deciding.find((finding) => finding.n === picked) ?? deciding[0];
+}
+
 export function toRoute(findings: readonly FindingData[]): FindingData[] {
   return findings.filter((finding) => finding.decision === 'fix');
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
+import { closesPanel } from '../center/center.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import { runTag, statusEmoji } from '../pupitre/status.ts';
 import { markdownBlocks } from './markdown.ts';
@@ -17,7 +18,13 @@ import {
 } from './next.ts';
 
 // agent null: the first agent waiting on the human, as /rucher:next without a name.
-const props = defineProps<{ pupitre: Pupitre; session: string; agent: string | null }>();
+const props = defineProps<{
+  pupitre: Pupitre;
+  session: string;
+  agent: string | null;
+  // Under the agent's chat: the report folds away until asked for.
+  dock?: boolean;
+}>();
 const emit = defineEmits<{
   close: [];
   // A gesture carried out: the card gives way to the line, so nothing under it stays covered.
@@ -41,7 +48,7 @@ interface Done {
   line: string;
 }
 
-const dialog = ref<HTMLDialogElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 const state = reactive({
   summary: null as ReportSummaryData | null,
   loaded: false,
@@ -60,6 +67,7 @@ const state = reactive({
   },
 });
 
+const expanded = ref(!props.dock);
 const name = computed(() => state.summary?.agent.name ?? props.agent);
 const options = computed(() => (state.summary ? nextOptions(state.summary) : []));
 // Its own title repeats the card's.
@@ -72,7 +80,7 @@ const planBlocks = computed(() => {
 
 async function focusFirst(): Promise<void> {
   await nextTick();
-  dialog.value
+  root.value
     ?.querySelector<HTMLElement>('button.recommended, [data-autofocus], .done button')
     ?.focus();
 }
@@ -189,7 +197,7 @@ async function pick(option: NextOption): Promise<void> {
       emit('triage', agent);
       return;
     case 'later':
-      dialog.value?.close();
+      emit('close');
       return;
     case 'close':
       return close(
@@ -235,7 +243,7 @@ function sendModify(): Promise<void> | undefined {
 async function finishInjected(closeIt: boolean, message: string | null): Promise<void> {
   if (!message) {
     if (closeIt) await close(INJECTED_NOTE);
-    else dialog.value?.close();
+    else emit('close');
     return;
   }
   if (closeIt) {
@@ -249,6 +257,10 @@ async function finishInjected(closeIt: boolean, message: string | null): Promise
 }
 
 function shortcut(event: KeyboardEvent): void {
+  if (closesPanel(event.key)) {
+    emit('close');
+    return;
+  }
   if (state.step.type !== 'options' || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
@@ -260,22 +272,33 @@ function shortcut(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  dialog.value?.showModal();
   void load().then(focusFirst);
 });
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="card"
+  <section
+    ref="root"
+    :class="['card', { dock }]"
     data-testid="report-card"
     aria-labelledby="report-title"
-    @close="emit('close')"
     @keydown="shortcut"
   >
     <header>
-      <h2 id="report-title">
+      <h2 v-if="dock" id="report-title" class="dock-title">
+        Report read? Next:
+        <button
+          v-if="state.summary"
+          type="button"
+          class="toggle"
+          data-testid="report-full"
+          :aria-expanded="expanded"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? 'hide the report' : 'full report' }}
+        </button>
+      </h2>
+      <h2 v-else id="report-title">
         <template v-if="state.summary">
           <span aria-hidden="true">{{ statusEmoji(state.summary.agent.status) }}</span>
           {{ state.summary.agent.name }}
@@ -288,9 +311,6 @@ onMounted(() => {
         </template>
         <template v-else>Next action{{ agent ? ` of ${agent}` : '' }}</template>
       </h2>
-      <button type="button" class="close" aria-label="Close the report" @click="dialog?.close()">
-        ✕
-      </button>
     </header>
 
     <p v-if="state.error" class="error" role="alert" data-testid="report-error">
@@ -301,7 +321,7 @@ onMounted(() => {
       No agent waits on you.
     </p>
 
-    <section v-if="state.summary" class="summary" data-testid="report-summary">
+    <section v-if="state.summary && expanded" class="summary" data-testid="report-summary">
       <p v-if="state.summary.step" class="muted" data-testid="report-step">
         Workflow {{ state.summary.step.run.name }} (run {{ state.summary.step.run.id }}): step
         {{ state.summary.step.index + 1 }}/{{ state.summary.step.run.steps.length }}
@@ -574,23 +594,45 @@ onMounted(() => {
     </div>
 
     <div v-if="state.loaded && !state.summary" class="done">
-      <button type="button" @click="dialog?.close()">Close</button>
+      <button type="button" @click="emit('close')">Close</button>
     </div>
-  </dialog>
+  </section>
 </template>
 
 <style scoped>
-.card {
-  width: min(40rem, 92vw);
-  max-height: 88vh;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
-  padding: 0.8rem 1rem 1rem;
+.card.dock {
+  max-width: none;
+  max-height: 55%;
+  overflow-y: auto;
+  flex: none;
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border-top: 1px solid var(--border-strong);
 }
-.card::backdrop {
-  background: rgb(0 0 0 / 35%);
+.dock-title {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.toggle {
+  padding: 1px 8px;
+  font-size: var(--fs-s);
+  background: transparent;
+}
+.dock .options {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.dock .options button {
+  width: auto;
+}
+.card {
+  max-width: 48rem;
+  padding: 16px 20px;
+  font-size: var(--fs);
 }
 header {
   display: flex;
@@ -599,14 +641,15 @@ header {
 }
 h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-l);
 }
 h3 {
-  margin: 0.7rem 0 0.2rem;
-  font-size: 0.75rem;
+  margin: 12px 0 4px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--muted);
+  letter-spacing: 0.08em;
+  color: var(--muted-2);
 }
 .muted {
   color: var(--muted);
@@ -614,15 +657,9 @@ h3 {
 }
 .run {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   font-weight: normal;
   color: var(--muted);
-}
-.close {
-  all: unset;
-  cursor: pointer;
-  color: var(--muted);
-  padding: 0 0.3rem;
 }
 pre {
   margin: 0;

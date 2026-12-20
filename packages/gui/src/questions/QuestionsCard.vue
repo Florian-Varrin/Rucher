@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { QuestionData } from '@rucher/protocol';
+import { closesPanel } from '../center/center.ts';
 import type { Pupitre } from '../pupitre/store.ts';
 import {
   DISCUSS,
   LATER,
   nextQuestion,
+  optionForKey,
   questionHeader,
   type QuestionOption,
   questionOptions,
@@ -14,7 +16,7 @@ import {
 const props = defineProps<{ pupitre: Pupitre; session: string; agent: string }>();
 const emit = defineEmits<{ close: []; discuss: [] }>();
 
-const dialog = ref<HTMLDialogElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 const freeField = ref<HTMLTextAreaElement | null>(null);
 const state = reactive({
   questions: [] as QuestionData[],
@@ -32,12 +34,13 @@ const state = reactive({
 const current = computed(() => nextQuestion(state.questions, state.discussing, state.putOff));
 const options = computed(() => (current.value ? questionOptions(current.value) : []));
 const open = computed(() => state.questions.filter((question) => question.answer === null));
+const recommendedOption = computed(() => options.value.find((option) => option.recommended));
 const offersFree = computed(() => options.value.some((option) => option.answer === null));
 
 // Back on the recommended choice after each step, for the keyboard.
 async function focusFirst(): Promise<void> {
   await nextTick();
-  dialog.value?.querySelector<HTMLElement>('button.recommended, .done button')?.focus();
+  root.value?.querySelector<HTMLElement>('button.recommended, .done button')?.focus();
 }
 
 async function load(): Promise<void> {
@@ -102,11 +105,14 @@ async function discuss(): Promise<void> {
 }
 
 function shortcut(event: KeyboardEvent): void {
+  if (closesPanel(event.key)) {
+    emit('close');
+    return;
+  }
   if (state.free || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
-  const index = Number(event.key) - 1;
-  const option = options.value[index];
+  const option = optionForKey(event.key, options.value);
   if (option) {
     event.preventDefault();
     void pick(option);
@@ -114,27 +120,18 @@ function shortcut(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  dialog.value?.showModal();
   void load().then(focusFirst);
 });
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
+  <section
+    ref="root"
     class="card"
     data-testid="questions-card"
-    aria-labelledby="questions-title"
-    @close="emit('close')"
+    :aria-label="`Questions of ${agent}`"
     @keydown="shortcut"
   >
-    <header>
-      <h2 id="questions-title">Questions of {{ agent }}</h2>
-      <button type="button" class="close" aria-label="Close the questions" @click="dialog?.close()">
-        ✕
-      </button>
-    </header>
-
     <p v-if="state.error" class="error" role="alert" data-testid="questions-error">
       {{ state.error }}
     </p>
@@ -160,9 +157,23 @@ onMounted(() => {
             @click="pick(option)"
           >
             <kbd aria-hidden="true">{{ index + 1 }}</kbd> {{ option.label }}
+            <span v-if="option.recommended" class="reco">reco</span>
           </button>
         </li>
       </ol>
+
+      <p v-if="recommendedOption" class="take">
+        <button
+          type="button"
+          class="recommended"
+          data-testid="question-take-reco"
+          aria-keyshortcuts="a"
+          :disabled="state.busy"
+          @click="pick(recommendedOption)"
+        >
+          take the reco (a)
+        </button>
+      </p>
 
       <form class="free" @submit.prevent="answerFreely">
         <textarea
@@ -211,119 +222,96 @@ onMounted(() => {
         Every question answered{{ state.status ? `: ${agent} moves to ${state.status}` : '' }}.
       </p>
       <p v-else>{{ open.length }} put off for later: {{ agent }} keeps waiting on them.</p>
-      <button type="button" data-testid="questions-close" @click="dialog?.close()">Close</button>
+      <button type="button" data-testid="questions-close" @click="emit('close')">Close</button>
     </div>
-  </dialog>
+  </section>
 </template>
 
 <style scoped>
 .card {
-  width: min(36rem, 90vw);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
-  padding: 0.8rem 1rem 1rem;
-}
-.card::backdrop {
-  background: rgb(0 0 0 / 35%);
-}
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
-h2 {
-  margin: 0;
-  font-size: 1rem;
-}
-.close {
-  all: unset;
-  cursor: pointer;
-  color: var(--muted);
-  padding: 0 0.3rem;
+  max-width: 44rem;
+  padding: 16px 20px;
+  font-size: var(--fs);
 }
 .header {
-  margin: 0.8rem 0 0.2rem;
-  font-size: 0.75rem;
-  color: var(--muted);
+  margin: 0 0 4px;
   font-family: var(--mono);
+  font-size: var(--fs-s);
+  color: var(--muted);
 }
 .badge {
-  margin-left: 0.5rem;
+  margin-left: 8px;
 }
 .text {
   margin: 0;
+  font-size: var(--fs-l);
   font-weight: 600;
 }
 .context {
-  margin: 0.3rem 0 0;
+  margin: 6px 0 0;
   color: var(--muted);
 }
 .options {
   list-style: none;
-  margin: 0.8rem 0 0;
+  margin: 12px 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 4px;
 }
 .options button {
-  font: inherit;
   width: 100%;
   text-align: left;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 6px;
-  padding: 0.35rem 0.6rem;
-  cursor: pointer;
+  background: var(--panel-2);
+  border-radius: 4px;
+  padding: 6px 10px;
 }
 .options button:hover {
   background: var(--hover);
 }
-.options button.recommended {
+.options button.recommended,
+.take button {
   border-color: var(--accent);
+}
+.reco {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--accent);
+}
+.take {
+  margin: 8px 0 0;
+}
+.take button,
+.actions button,
+.done button {
+  padding: 3px 10px;
+  background: var(--panel-2);
 }
 kbd {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   color: var(--muted);
-  margin-right: 0.3rem;
+  margin-right: 4px;
 }
 .free textarea {
   width: 100%;
   box-sizing: border-box;
-  margin-top: 0.6rem;
-  font: inherit;
-  background: var(--field);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.4rem;
+  margin-top: 8px;
+  padding: 6px;
 }
 .actions {
   display: flex;
-  gap: 0.4rem;
-  margin-top: 0.6rem;
-}
-.actions button,
-.done button {
-  font: inherit;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: inherit;
-  border-radius: 4px;
-  padding: 0.2rem 0.7rem;
-  cursor: pointer;
-}
-button:focus-visible {
-  outline: 2px solid var(--accent);
+  gap: 6px;
+  margin-top: 8px;
 }
 .error {
   color: var(--danger);
 }
 .done p {
-  margin: 0.8rem 0;
+  margin: 12px 0;
 }
 </style>

@@ -3,16 +3,13 @@ import { computed, nextTick, reactive, ref, watch } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
 import { type Center, type CenterView, createCenter } from '../center/center.ts';
 import type { Chat } from '../chat/store.ts';
-import type { Launcher, LaunchPreset } from '../launch/store.ts';
-import QuestionsCard from '../questions/QuestionsCard.vue';
-import ReportCard from '../report/ReportCard.vue';
+import type { Launcher } from '../launch/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import TriageCard from '../triage/TriageCard.vue';
 import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { createReorder, launchAgent, revealTarget } from './actions.ts';
+import { createReorder, revealTarget, spawnAgent } from './actions.ts';
 import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
 import type { Pupitre, Target } from './store.ts';
 
@@ -193,58 +190,26 @@ const waitingCount = computed(
 );
 const canLaunch = computed(() => current.value?.served === true && state.connection === 'open');
 
-const card = computed(() => (center.state.view.type === 'chat' ? null : center.state.view));
-const notice = ref<string | null>(null);
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-const NOTICE_MS = 6000;
-
-function finished(line: string): void {
-  center.close();
-  notice.value = line;
-  clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => (notice.value = null), NOTICE_MS);
-}
-
 function open(agent: AgentView): void {
   if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
 }
 
 function openCard(type: 'questions' | 'triage' | 'report', agent: string | null): void {
-  if (current.value) {
-    center.open({ type, session: current.value.id, agent } as CenterView);
+  if (!current.value) return;
+  const session = current.value.id;
+  if (type === 'report') {
+    // The report is read beside its agent's chat.
+    const target = agent ?? view.value?.waiting[0]?.name ?? null;
+    if (target) props.pupitre.select({ session, agent: target });
+    center.open({ type, session, agent: target });
+    return;
   }
+  center.open({ type, session, agent } as CenterView);
 }
 
-async function spawn(session: string, preset: LaunchPreset): Promise<void> {
+async function newAgent(): Promise<void> {
   center.close();
-  const workspace = workspaces.value.find((item) =>
-    item.sessions.some((candidate) => candidate.id === session),
-  );
-  const agents = sessions.value.find((item) => item.id === session)?.view?.agents ?? [];
-  await launchAgent(
-    props.launcher,
-    session,
-    workspace?.name ?? null,
-    agents.map((agent) => agent.name),
-    preset,
-  );
-}
-
-function newAgent(): Promise<void> {
-  return spawn(current.value!.id, {});
-}
-
-// A discussion goes on in the main's chat: the server tells the main which item is open.
-async function toMain(session: string): Promise<void> {
-  center.close();
-  props.pupitre.select({ session, agent: null });
-  await nextTick();
-  document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
-}
-
-async function askMain(session: string, text: string): Promise<void> {
-  await props.chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-  await toMain(session);
+  await spawnAgent(props.pupitre, props.launcher, current.value!.id, {});
 }
 </script>
 
@@ -255,7 +220,9 @@ async function askMain(session: string, text: string): Promise<void> {
       <span class="session" data-testid="pupitre-session">{{ current?.title ?? '' }}</span>
     </header>
 
-    <p v-if="notice" class="notice" role="status" data-testid="pupitre-notice">{{ notice }}</p>
+    <p v-if="center.state.notice" class="notice" role="status" data-testid="pupitre-notice">
+      {{ center.state.notice }}
+    </p>
 
     <template v-if="current">
       <section aria-labelledby="main-title">
@@ -396,39 +363,6 @@ async function askMain(session: string, text: string): Promise<void> {
         </li>
       </ul>
     </section>
-
-    <QuestionsCard
-      v-if="card?.type === 'questions'"
-      :key="`questions-${card.agent}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="center.close()"
-      @discuss="toMain(card.session)"
-    />
-    <TriageCard
-      v-if="card?.type === 'triage'"
-      :key="`triage-${card.agent}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="center.close()"
-      @discuss="toMain(card.session)"
-      @in-main="(text) => card && askMain(card.session, text)"
-    />
-    <ReportCard
-      v-if="card?.type === 'report'"
-      :key="`report-${card.agent ?? ''}`"
-      :pupitre="pupitre"
-      :session="card.session"
-      :agent="card.agent"
-      @close="center.close()"
-      @done="finished"
-      @answer="(agent) => card && center.open({ type: 'questions', session: card.session, agent })"
-      @triage="(agent) => card && center.open({ type: 'triage', session: card.session, agent })"
-      @spawn="(preset) => card && spawn(card.session, preset)"
-      @in-main="(text) => card && askMain(card.session, text)"
-    />
   </aside>
 </template>
 

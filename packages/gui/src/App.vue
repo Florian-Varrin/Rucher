@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import CenterView from './center/CenterView.vue';
+import { closesCenter, createCenter } from './center/center.ts';
+import { focusComposer } from './center/gestures.ts';
+import ReportDock from './center/ReportDock.vue';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -33,6 +37,7 @@ const pupitre = createPupitre(currentPlatform(), {
     editors.attach(client);
   },
 });
+const center = createCenter();
 const layout = createLayout();
 const state = pupitre.state;
 const paletteOpen = ref(false);
@@ -81,6 +86,21 @@ watch(
     } else if (editors.state.open) editors.hide();
   },
   { immediate: true },
+);
+const panel = computed(
+  () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
+);
+watch(
+  () => [state.selected?.session, state.selected?.agent],
+  () => {
+    if (closesCenter(center.state.view, state.selected)) center.close();
+  },
+);
+watch(
+  () => center.state.view.type,
+  (type, before) => {
+    if (type === 'chat' && before !== 'chat') void focusComposer();
+  },
 );
 watch(workspace, (name) => {
   if (editors.state.open && editors.state.workspace !== name) void editors.setWorkspace(name);
@@ -149,7 +169,32 @@ onUnmounted(() => {
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
-        <Chat :pupitre="pupitre" :chat="chat" :launcher="launcher" :references="references" />
+        <CenterView
+          v-if="panel"
+          :pupitre="pupitre"
+          :chat="chat"
+          :launcher="launcher"
+          :center="center"
+        />
+        <Chat
+          v-show="!panel"
+          :pupitre="pupitre"
+          :chat="chat"
+          :launcher="launcher"
+          :references="references"
+        >
+          <template #dock>
+            <ReportDock
+              v-if="center.state.view.type === 'report'"
+              :pupitre="pupitre"
+              :chat="chat"
+              :launcher="launcher"
+              :center="center"
+              :session="center.state.view.session"
+              :agent="center.state.view.agent"
+            />
+          </template>
+        </Chat>
       </main>
       <Splitter :layout="layout" side="right" label="Resize the pupitre" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
@@ -160,6 +205,7 @@ onUnmounted(() => {
             :launcher="launcher"
             :workspace="workspaces.active.value ?? ''"
             :reveal="revealed"
+            :center="center"
           />
         </div>
       </div>
