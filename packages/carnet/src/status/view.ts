@@ -1,6 +1,6 @@
 import { kindDefOf } from '@rucher/protocol';
 import { type Agent, listAgents } from '../agents.ts';
-import { actionWord, deliverOf, gestureWord } from '../end-steps.ts';
+import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
@@ -35,6 +35,8 @@ export interface AgentView {
   kind: string;
   abbr: string;
   status: AgentStatus;
+  // The open review whose triage comes before this agent's own next action.
+  awaiting: string | null;
   // The gesture the agent ends on, whatever its status.
   gesture: string;
   // The human's next action on it.
@@ -124,7 +126,38 @@ function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
   };
 }
 
-function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
+interface OpenAgents {
+  names: ReadonlySet<string>;
+  // Target name → the open review of it, until its triage closes it.
+  reviews: ReadonlyMap<string, string>;
+}
+
+function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
+  const reviews = new Map<string, string>();
+  for (const agent of agents) {
+    // A review sent back to its target waits on it: the target's next action is its own again.
+    const sentBack = agent.blockedOn !== null && agent.blockedOn === agent.target;
+    if (
+      !agent.target ||
+      sentBack ||
+      reviews.has(agent.target) ||
+      !gesturesOf(agent).includes('triage')
+    ) {
+      continue;
+    }
+    // Deferring every finding is the human's choice to move on.
+    const pending = listFindings(ctx, agent.session, agent.name, 'open');
+    const allDeferred =
+      pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
+    if (!allDeferred) reviews.set(agent.target, agent.name);
+  }
+  return { names: new Set(agents.map((agent) => agent.name)), reviews };
+}
+
+function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
+  const blocker = agent.blockedOn !== null && open.names.has(agent.blockedOn);
+  // The next action is the review's triage, not this agent's own: it comes back once the review closes.
+  const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const action = actionWord(agent, committed);
   return {
@@ -136,9 +169,10 @@ function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),
-    blockedOn: agent.blockedOn,
+    blockedOn: awaited ?? agent.blockedOn,
+    awaiting: awaited ?? null,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
-    blocked: agent.blockedOn !== null && open.has(agent.blockedOn),
+    blocked: blocker || awaited !== undefined,
     blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
@@ -152,13 +186,9 @@ function toView(ctx: Ctx, agent: Agent, open: ReadonlySet<string>): AgentView {
   };
 }
 
-function openNames(agents: readonly Agent[]): Set<string> {
-  return new Set(agents.map((agent) => agent.name));
-}
-
 /** One agent, open or closed. */
 export function agentView(ctx: Ctx, agent: Agent): AgentView {
-  return toView(ctx, agent, openNames(listAgents(ctx, agent.session)));
+  return toView(ctx, agent, openAgents(ctx, listAgents(ctx, agent.session)));
 }
 
 function rankOf(view: AgentView): number {
@@ -201,7 +231,7 @@ interface Built {
 
 function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Built {
   const all = listAgents(ctx, session.id);
-  const open = openNames(all);
+  const open = openAgents(ctx, all);
   const entries = all
     .filter((agent) => !kind || agent.kind === kind)
     .map((agent) => ({ agent, view: toView(ctx, agent, open) }));

@@ -262,8 +262,9 @@ test('feature runs from plan to review, a human gesture between each step', asyn
     agentId: carnet.agents.require(SESSION, 'cart-check').id,
   });
   const afterSpawn = (await call('agent_report', { name: 'cart' })).text;
-  expect(afterSpawn).toContain('**Apply (Recommended):**');
+  expect(afterSpawn).toContain('Waiting on its review cart-check');
   expect(afterSpawn).not.toContain('Spawn review');
+  expect(afterSpawn).not.toContain('**Apply');
 
   await call('agent_done', {
     name: 'cart-check',

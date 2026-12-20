@@ -80,6 +80,9 @@ export function nextOptions(summary: ReportSummaryData): NextOption[] {
   if (agent.status === 'test') {
     return recommendFirst([option('commit', 'Commit'), option('later', 'Not yet')]);
   }
+  if (agent.awaiting) {
+    return recommendFirst([option('later', `Waiting on ${agent.awaiting}`)]);
+  }
   const lead: NextOption[] = [];
   if ((summary.questions?.open ?? 0) > 0) lead.push(option('answer', 'Answer the questions'));
   else if ((agent.detail.findings?.pending ?? 0) > 0) {

@@ -425,7 +425,12 @@ test('the report card reads a summary with its then steps, and its gestures reac
   expect([promoted.agent.kind, promoted.agent.status]).toEqual(['plan', 'running']);
 
   const apply = await client.request('agent.report', { session, agent: 'redis-client' });
-  expect(nextOptions(apply.summary!)[0]).toMatchObject({ type: 'apply', recommended: true });
+  // cache-check, still open, reviews it: apply waits for the triage.
+  expect(nextOptions(apply.summary!)[0]).toMatchObject({
+    type: 'later',
+    label: 'Waiting on cache-check',
+    recommended: true,
+  });
   const dropped = await client.request('agent.close', {
     session,
     agent: 'redis-client',

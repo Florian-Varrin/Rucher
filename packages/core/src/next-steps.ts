@@ -81,9 +81,11 @@ function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStep
     step?.current && step.loop && agent.blockedOn && !blockedOnOpen
       ? applicableThen(agent, thenContext(carnet, session, agent, { ...step, backTo: agent }))
       : undefined;
+  const view = carnet.status.agent(agent);
   return {
     agent,
     step,
+    awaitingReview: view.awaiting ?? undefined,
     discussions: carnet.discussions.openOf(agent.id),
     blockedOnOpen,
     openQuestions: carnet.questions.list(session, agent.name, true).length,
@@ -109,6 +111,7 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
 export function nextThen(carnet: Carnet, session: string, agent: Agent): string[] {
   if (['closed', 'running', 'blocked'].includes(agent.status)) return [];
   const input = nextStepsInput(carnet, session, agent);
+  if (input.awaitingReview) return [];
   const { step } = input;
   if (step?.current && step.loop && agent.blockedOn) {
     if (input.blockedOnOpen) return [];

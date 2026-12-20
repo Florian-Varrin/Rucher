@@ -172,3 +172,13 @@ test('a plan reads as blocks, a fence nested in a list item kept as code', () =>
     { type: 'code', lang: '', text: 'open', indent: 0 },
   ]);
 });
+
+test('an agent waiting on its review offers only Later, naming the review', () => {
+  const held = summary(
+    { questions: undefined },
+    { status: 'apply', blocked: true, blockedOn: 'cart-check', awaiting: 'cart-check' },
+  );
+  expect(nextOptions(held).map((option) => [option.type, option.label])).toEqual([
+    ['later', 'Waiting on cart-check'],
+  ]);
+});
