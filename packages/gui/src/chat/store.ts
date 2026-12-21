@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { ChatTarget, Client, MethodResult } from '@rucher/protocol';
+import type { ChatImage, ChatTarget, Client, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import {
   addContext,
@@ -34,7 +34,13 @@ export interface Chat {
   // A read-only transcript has no live stream: it is read again while shown. null stops.
   follow(target: Target | null): void;
   // From the open thread, to wherever the target sends it.
-  send(from: Target, target: ChatTarget, text: string, recipients: Recipients): Promise<void>;
+  send(
+    from: Target,
+    target: ChatTarget,
+    text: string,
+    recipients: Recipients,
+    images?: ChatImage[],
+  ): Promise<boolean>;
   interrupt(target: Target): Promise<void>;
   compact(target: Target, focus?: string): Promise<void>;
   setMode(target: Target, mode: StreamMode): void;
@@ -221,27 +227,34 @@ export function createChat(): Chat {
         if (typeof document === 'undefined' || !document.hidden) pull(target);
       }, FOLLOW_MS);
     },
-    async send(from, target, text, recipients) {
-      if (!client) return;
+    async send(from, target, text, recipients, images = []) {
+      if (!client) return true;
       const reach = reached(from, target, recipients);
       const optimistic: { target: Target; id: string }[] = [];
       for (const each of reach) {
         const id = `sent-${++counter}`;
-        addUserMessage(thread(each), id, text);
+        addUserMessage(thread(each), id, text, images);
         optimistic.push({ target: each, id });
       }
       if (!reach.some((each) => threadKey(each) === threadKey(from))) {
-        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`;
+        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`.trimEnd();
         const id = `sent-${++counter}`;
-        addUserMessage(thread(from), id, shown);
+        addUserMessage(thread(from), id, shown, images);
         optimistic.push({ target: from, id });
       }
       try {
-        await client.request('chat.send', { session: from.session, target, text });
+        await client.request('chat.send', {
+          session: from.session,
+          target,
+          text,
+          ...(images.length > 0 ? { images } : {}),
+        });
       } catch (error) {
         for (const item of optimistic) removeItem(thread(item.target), item.id);
         failed(from, error);
+        return true;
       }
+      return false;
     },
     async interrupt(target) {
       try {

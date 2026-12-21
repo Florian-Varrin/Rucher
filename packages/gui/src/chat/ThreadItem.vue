@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { imageUrl } from './images.ts';
 import { formatDuration, type StreamMode, type ThreadItem } from './thread.ts';
 import Markdown from './Markdown.vue';
 import ToolGroup from './ToolGroup.vue';
@@ -31,6 +32,14 @@ function contextLabel(lines: string[]): string {
           <summary>{{ reasoningLabel(item.reasoning.durationMs) }}</summary>
           <p>{{ item.reasoning.text }}</p>
         </details>
+        <div v-if="item.images" class="images" data-testid="message-images">
+          <img
+            v-for="(image, index) in item.images"
+            :key="index"
+            :src="imageUrl(image)"
+            alt="attached image"
+          />
+        </div>
         <div
           v-if="item.text && item.role === 'user'"
           class="text user"
@@ -100,6 +109,18 @@ function contextLabel(lines: string[]): string {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.55;
+}
+.images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.images img {
+  max-width: 160px;
+  max-height: 120px;
+  border-radius: 4px;
+  border: 1px solid var(--border, #2a2b30);
 }
 .text.user {
   color: var(--fg, #e6e6e3);

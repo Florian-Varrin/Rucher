@@ -1,4 +1,4 @@
-import type { EventPayload, MethodResult } from '@rucher/protocol';
+import type { ChatImage, EventPayload, MethodResult } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -14,6 +14,8 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
+  // Only on a line the human just sent: history shows an [image] marker in the text.
+  images?: ChatImage[];
 }
 
 // Consecutive calls, shown as one line.
@@ -171,8 +173,21 @@ export function removeItem(thread: Thread, id: string): void {
   thread.items = thread.items.filter((item) => item.id !== id);
 }
 
-export function addUserMessage(thread: Thread, id: string, text: string): void {
-  thread.items.push({ kind: 'message', id, role: 'user', text, streaming: false, reasoning: null });
+export function addUserMessage(
+  thread: Thread,
+  id: string,
+  text: string,
+  images: ChatImage[] = [],
+): void {
+  thread.items.push({
+    kind: 'message',
+    id,
+    role: 'user',
+    text,
+    streaming: false,
+    reasoning: null,
+    ...(images.length > 0 ? { images } : {}),
+  });
 }
 
 export function addAgentLine(

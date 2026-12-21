@@ -10,6 +10,15 @@ import { contextGauge, statusLine } from '../desk/context.ts';
 import { runTag, sessionState } from '../desk/status.ts';
 import { activityLine, contextOf, runnerOf, targetRuns, workingRow } from './activity.ts';
 import { createFollow } from './follow.ts';
+import {
+  clipboardImages,
+  imageProblem,
+  imageUrl,
+  mergeImages,
+  type PendingImage,
+  readImage,
+  toChatImages,
+} from './images.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
@@ -145,6 +154,12 @@ const status = computed(() => {
 });
 
 const draft = ref('');
+const images = ref<PendingImage[]>([]);
+const imageNotice = ref<string | null>(null);
+let imageCounter = 0;
+// Bumped when the pending images are emptied: a read begun before it is dropped.
+let epoch = 0;
+const reading: { bytes: number }[] = [];
 const drafts: string[] = [];
 const compactFocus = ref('');
 const editorNotice = ref<string | null>(null);
@@ -238,8 +253,92 @@ async function loadKinds(): Promise<void> {
   }
 }
 
+const imagesAccepted = computed(() => runner.value?.images === true);
+
+async function paste(event: ClipboardEvent): Promise<void> {
+  if (event.clipboardData?.getData('text/plain')) return;
+  const files = clipboardImages(event.clipboardData);
+  if (files.length === 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!imagesAccepted.value) {
+    imageNotice.value = `${targetName.value} cannot take images.`;
+    return;
+  }
+  imageNotice.value = null;
+  const era = epoch;
+  for (const file of files) {
+    const problem = imageProblem([...images.value, ...reading], file);
+    if (problem) {
+      imageNotice.value = problem;
+      return;
+    }
+    const slot = { bytes: file.size };
+    reading.push(slot);
+    try {
+      const data = await readImage(file);
+      if (era !== epoch) return;
+      const late = imageProblem(images.value, file);
+      if (late) {
+        imageNotice.value = late;
+        return;
+      }
+      images.value.push({
+        id: `image-${++imageCounter}`,
+        mediaType: file.type as PendingImage['mediaType'],
+        data,
+        bytes: file.size,
+      });
+    } catch (error) {
+      if (era === epoch) imageNotice.value = (error as Error).message;
+      return;
+    } finally {
+      reading.splice(reading.indexOf(slot), 1);
+    }
+  }
+}
+
+function removeImage(id: string): void {
+  images.value = images.value.filter((image) => image.id !== id);
+  imageNotice.value = null;
+}
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  () => {
+    epoch++;
+    images.value = [];
+    imageNotice.value = null;
+  },
+);
+
+function restoreImages(pending: PendingImage[]): void {
+  const { kept, dropped } = mergeImages(pending, images.value);
+  images.value = kept;
+  if (dropped > 0)
+    imageNotice.value = `${dropped} image(s) pasted meanwhile were left out: limits.`;
+}
+
 async function send(): Promise<void> {
   if (!target.value || !served.value) return;
+  if (!draft.value.trim() && images.value.length > 0) {
+    follow.reset();
+    const pending = images.value;
+    const attached = toChatImages(pending);
+    draft.value = '';
+    images.value = [];
+    imageNotice.value = null;
+    const to =
+      target.value.agent === null
+        ? { to: 'main' as const }
+        : { to: 'agent' as const, name: target.value.agent };
+    const sent = target.value;
+    const failed = await props.chat.send(sent, to, '', { working: working.value }, attached);
+    if (failed && target.value && threadKey(target.value) === threadKey(sent)) {
+      restoreImages(pending);
+    }
+    return;
+  }
   await loadKinds();
   const routed = routeInput(draft.value, target.value.agent, agentNames.value, kinds.value);
   if ('type' in routed) {
@@ -258,10 +357,26 @@ async function send(): Promise<void> {
     props.launcher.setName(routed.name ?? '');
     return;
   }
-  if (!routed.text) return;
+  if (!routed.text && images.value.length === 0) return;
+  const text = draft.value;
   draft.value = '';
   follow.reset();
-  await props.chat.send(target.value, routed.target, routed.text, { working: working.value });
+  const pending = images.value;
+  const attached = toChatImages(pending);
+  images.value = [];
+  imageNotice.value = null;
+  const sent = target.value;
+  const failed = await props.chat.send(
+    sent,
+    routed.target,
+    routed.text,
+    { working: working.value },
+    attached,
+  );
+  if (failed && target.value && threadKey(target.value) === threadKey(sent)) {
+    if (!draft.value) draft.value = text;
+    restoreImages(pending);
+  }
 }
 
 function key(event: KeyboardEvent): void {
@@ -660,7 +775,29 @@ function setMode(mode: StreamMode): void {
           · ⚠ turn failed
         </span>
       </p>
-      <form class="composer" @submit.prevent="send" @dragover="over" @drop="drop">
+      <p v-if="imageNotice" class="hint" role="status" data-testid="image-notice">
+        {{ imageNotice }}
+      </p>
+      <form
+        class="composer"
+        @submit.prevent="send"
+        @dragover="over"
+        @drop="drop"
+        @paste.capture="paste"
+      >
+        <ul v-if="images.length > 0" class="chips" data-testid="image-chips">
+          <li v-for="image in images" :key="image.id" class="chip">
+            <img :src="imageUrl(image)" alt="pasted image" />
+            <button
+              type="button"
+              aria-label="Remove image"
+              data-testid="image-remove"
+              @click="removeImage(image.id)"
+            >
+              ×
+            </button>
+          </li>
+        </ul>
         <Composer
           ref="composer"
           v-model="draft"
@@ -702,7 +839,9 @@ function setMode(mode: StreamMode): void {
               type="submit"
               data-testid="send"
               :aria-label="`Send to ${targetName}`"
-              :disabled="!draft.trim() || state.connection !== 'open' || locked"
+              :disabled="
+                (!draft.trim() && images.length === 0) || state.connection !== 'open' || locked
+              "
             >
               Send ↵
             </button>
@@ -959,6 +1098,39 @@ kbd {
 }
 .composer:focus-within {
   border-color: var(--accent, #f59e0b);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px 0;
+  list-style: none;
+}
+.chip {
+  position: relative;
+}
+.chip img {
+  display: block;
+  height: 48px;
+  max-width: 96px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong, #3a3c43);
+}
+.chip button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  line-height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: var(--panel, #17181b);
+  color: inherit;
+  cursor: pointer;
 }
 .foot {
   display: flex;
