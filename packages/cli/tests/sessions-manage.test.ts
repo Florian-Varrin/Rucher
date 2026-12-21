@@ -153,6 +153,21 @@ test('clean skips a session that is not idle and reports it', () => {
   expect(io.output.join('')).not.toContain('archived shop-spike');
 });
 
+test('clean skips an aged session whose process still runs and reports it', () => {
+  const { root, clock, carnet, session } = shop();
+  carnet.sessions.upsertFromHook(
+    { session_id: 'live', cwd: root, source: 'startup' },
+    { processId: process.pid },
+  );
+  carnet.sessions.setStatus('live', 'running');
+  session('kept', 'active', 'shop-auth');
+  passDays(carnet, clock, 'kept', 10);
+  const io = makeIo();
+  sessionsClean(carnet, io, { isAlive: () => true });
+  expect(carnet.sessions.require('live').archivedAt).toBeNull();
+  expect(io.output.join('')).toContain(': its process still runs\n');
+});
+
 test('archive refuses a session that is not idle', () => {
   const { carnet, session } = shop();
   session('a1', 'active', 'shop-auth');

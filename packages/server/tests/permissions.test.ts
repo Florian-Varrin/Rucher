@@ -118,6 +118,33 @@ test("an agent's edit in its worktree is asked like any other: no rule allows it
   expect(decisions(agent.id)).toEqual([]);
 });
 
+test('a pending permission makes the session waiting in the snapshot and in the list', async () => {
+  const { client, session } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'expiry',
+    task: 'Make carts expire',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Make carts expire.',
+  });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'expiry' },
+    text: 'ask pnpm add ioredis',
+  });
+  await asked;
+  const { workspaces } = await client.request('state.snapshot', {});
+  const viewed = workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((s) => s.id === session.id);
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  const listed = sessions.find((s) => s.id === session.id);
+  expect(viewed?.activity).toBe('waiting');
+  expect(listed?.activity).toBe('waiting');
+});
+
 test("a Bash call goes to the clients and the human's answer is journaled", async () => {
   const { client, session, decisions } = await boot();
   const asked = next(client, 'permission.requested');

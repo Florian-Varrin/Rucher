@@ -184,7 +184,7 @@ rucher sessions move shop-auth --to shop --merge     # when shop already has the
 
 Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, and archived sessions with no agent events. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
 
-Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age: it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
+Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age (never one whose process still runs): it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
 
 ```bash
 rucher sessions clean --dry-run          # what would be archived

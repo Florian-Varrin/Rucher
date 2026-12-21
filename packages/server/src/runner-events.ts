@@ -85,6 +85,10 @@ export class Permissions {
     return [...this.held.values()].some((held) => held.session === session);
   }
 
+  sessions(): Set<string> {
+    return new Set([...this.held.values()].map((held) => held.session));
+  }
+
   request(
     runner: Runner,
     session: string,

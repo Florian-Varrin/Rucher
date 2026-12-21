@@ -387,7 +387,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
   return rows.map(toSession);
 }
 
-// Stamps the date and closes the agents: no idle check, for the sweep and for callers that made it.
+// Stamps the date and closes the agents, with no idle check.
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
   closeAgentsWhere(ctx.db, 'session = ?', [id], at);

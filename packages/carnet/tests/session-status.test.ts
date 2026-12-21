@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vite-plus/test';
 import {
+  agedSessions,
+  listSessions,
   type Ctx,
   createSession,
   demoteSession,
@@ -192,4 +194,15 @@ test('an agent named on the Main line does not make an ended session wait', () =
   insertAgent(ctx, { name: 'cache', status: 'review', kind: 'plan' });
   setTable(ctx, 'a', { text: 'cache: reading the report' });
   expect(sessionState(ctx, session).activity).toBe('idle');
+});
+
+test('the age sweep skips a session whose process is still live', () => {
+  const { ctx, at } = setup();
+  const ended = newSession(ctx, 't', 'temp');
+  createSession(ctx, { id: 'live', kind: 'temp', name: null, cwd: '/x' });
+  newSession(ctx, 'o');
+  for (const day of [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) activeOn(ctx, at, 'o', day);
+  const aged = agedSessions(ctx, listSessions(ctx, { includeTemp: true })).map((s) => s.id);
+  expect(aged).toContain(ended.id);
+  expect(aged).not.toContain('live');
 });

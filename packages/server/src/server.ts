@@ -252,8 +252,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ? [params.workspace]
         : listWorkspaces(env).map((workspace) => workspace.name);
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
+      const overlays = runners.overlays();
       return store!.read(() => {
-        const workspaces = names.map((name) => store!.workspace(name).status.view({ all: true }));
+        const workspaces = names.map((name) =>
+          store!.workspace(name).status.view({ all: true, overlays }),
+        );
         relay.poll((event, payload) => broadcast(event, payload, false));
         return {
           at: new Date().toISOString(),

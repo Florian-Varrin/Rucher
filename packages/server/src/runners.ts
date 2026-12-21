@@ -626,6 +626,10 @@ export class Runners {
     return sessions.map((session) => sessionSummary(session, states.get(session.id)!));
   }
 
+  overlays(): Map<string, { permissionPending: boolean }> {
+    return new Map([...this.permissions.sessions()].map((id) => [id, { permissionPending: true }]));
+  }
+
   summarize(carnet: Carnet, session: Session): SessionSummary {
     return this.summaries(carnet, [session])[0]!;
   }

@@ -219,7 +219,7 @@ function issueText(issue: z.core.$ZodIssue): string {
   return path ? `${path}: ${issue.message}` : issue.message;
 }
 
-// Tool permissions belong to the harness now: these keys are dropped on load, with a warning.
+// Tool permissions belong to the harness: these keys are dropped on load, with a warning.
 export const OBSOLETE_KEYS = ['autonomy.gestures.permission', 'decide.decisions.permission'];
 
 function nested(value: unknown, path: readonly string[]): boolean {

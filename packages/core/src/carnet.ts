@@ -41,13 +41,13 @@ import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } fr
 import { handedOn, type RunStart } from './workflow-steps.ts';
 import { addReference, getReference, listReferences, removeReference } from '@rucher/carnet';
 import { DISK_DOCUMENTS } from './documents.ts';
-import { checkDetached, localProcesses, type ProcessProbe } from './attach.ts';
+import { checkDetached, localProcesses, type ProcessProbe, sessionLive } from './attach.ts';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import { type Ctx, nowIso } from '@rucher/carnet';
 import { type AgentStatus } from '@rucher/carnet';
 import { sanitizeNote } from '@rucher/carnet';
 import { MEMORY_DB, openDatabase } from '@rucher/carnet';
-import { databasePath, rucherPaths } from '@rucher/system';
+import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   hasAgentEvent,
@@ -275,6 +275,11 @@ export class Carnet {
     return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
   }
 
+  private processLive(session: Session): boolean {
+    if (session.status !== 'running' && session.attachedTo === null) return false;
+    return sessionLive(session, processAlive, localProcesses(this.env));
+  }
+
   ageThresholds(): AgeThresholds {
     const { values } = resolvedConfig(this.env, this.workspace, {
       strict: false,
@@ -412,8 +417,22 @@ export class Carnet {
       overlays?: ReadonlyMap<string, ActivityOverlay>,
     ): Map<string, SessionState> =>
       sessionStates(this.ctx, sessions, this.ageThresholds(), overlays),
+    // A session is live while its holder or harness process runs, not while its row says so.
     aged: (): Session[] =>
-      agedSessions(this.ctx, listSessions(this.ctx, { includeTemp: true }), this.ageThresholds()),
+      agedSessions(
+        this.ctx,
+        listSessions(this.ctx, { includeTemp: true }),
+        this.ageThresholds(),
+        (session) => this.processLive(session),
+      ),
+    // Aged sessions left alone because their process still runs.
+    agedLive: (): Session[] =>
+      agedSessions(
+        this.ctx,
+        listSessions(this.ctx, { includeTemp: true }),
+        this.ageThresholds(),
+        () => false,
+      ).filter((session) => this.processLive(session)),
     // Stamps archived_at and closes the agents of idle sessions whose age reached archived.
     sweepAged: (): Session[] =>
       this.write(() => {

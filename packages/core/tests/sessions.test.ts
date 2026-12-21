@@ -2,6 +2,7 @@ import { RucherError } from '@rucher/protocol';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import {
   Carnet,
   MEMORY_DB,
@@ -249,4 +250,29 @@ test('sweepAged archives an idle session past its archive age and keeps a workin
   expect(carnet.sessions.require('old').archivedAt).not.toBeNull();
   expect(carnet.sessions.require('busy').archivedAt).toBeNull();
   expect(carnet.sessions.sweepAged()).toEqual([]);
+});
+
+test('sweepAged archives a session whose harness process died and keeps a live one', () => {
+  const clock = { time: Date.parse('2026-11-01T10:00:00.000Z') };
+  const root = tempDirectory();
+  const carnet = new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), {
+    now: () => new Date(clock.time),
+    env: { RUCHER_HOME: tempDirectory('rucher-home-') },
+  });
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+  for (const [id, processId] of [
+    ['dead', deadPid],
+    ['live', process.pid],
+  ] as const) {
+    carnet.sessions.upsertFromHook({ session_id: id, cwd: root, source: 'startup' }, { processId });
+    carnet.sessions.setStatus(id, 'running');
+  }
+  carnet.sessions.create({ id: 'other', kind: 'active', name: 'main', cwd: root });
+  for (let day = 0; day < 10; day++) {
+    clock.time += 86_400_000;
+    carnet.events.log('other', { type: 'session.resumed' });
+  }
+  expect(carnet.sessions.agedLive().map((session) => session.id)).toEqual(['live']);
+  expect(carnet.sessions.sweepAged().map((session) => session.id)).toEqual(['dead']);
+  expect(carnet.sessions.require('live').archivedAt).toBeNull();
 });

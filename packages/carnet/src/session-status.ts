@@ -21,9 +21,9 @@ export const DEFAULT_AGE_THRESHOLDS: AgeThresholds = {
 export interface ActivityOverlay {
   // A pending permission only the server knows.
   permissionPending?: boolean | undefined;
-  // Known by a caller that already built the agent views.
+  // Skips the agent query when set.
   agentWaiting?: boolean | undefined;
-  // The caller is this session's own main: its running turn is not work to wait for.
+  // The session's own main asks: its running turn is not work.
   ownTurn?: boolean | undefined;
 }
 
@@ -137,14 +137,20 @@ export function sessionStates(
   );
 }
 
-// Idle sessions whose age reached the archive threshold and are not yet stamped.
+export function rawLive(session: Session): boolean {
+  return session.status === 'running' || session.attachedTo !== null;
+}
+
+// Sessions whose age reached the archive threshold, not yet stamped and not live.
 export function agedSessions(
   ctx: Ctx,
   sessions: readonly Session[],
   thresholds: AgeThresholds = DEFAULT_AGE_THRESHOLDS,
+  isLive: (session: Session) => boolean = rawLive,
 ): Session[] {
   const states = sessionStates(ctx, sessions, thresholds);
   return sessions.filter(
-    (session) => session.archivedAt === null && states.get(session.id)?.age === 'archived',
+    (session) =>
+      session.archivedAt === null && states.get(session.id)?.age === 'archived' && !isLive(session),
   );
 }

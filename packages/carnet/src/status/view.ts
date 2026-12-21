@@ -7,6 +7,7 @@ import { listFindings } from '../findings.ts';
 import { listQuestions } from '../questions.ts';
 import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
 import {
+  type ActivityOverlay,
   type AgeThresholds,
   DEFAULT_AGE_THRESHOLDS,
   type SessionActivity,
@@ -96,6 +97,7 @@ export interface StatusViewOptions {
   // Every session of the workspace with something to show.
   all?: boolean | undefined;
   kind?: string | undefined;
+  overlays?: ReadonlyMap<string, ActivityOverlay> | undefined;
 }
 
 // A test ties the main repo up, so it comes first; then what resumes a fork; then new main-repo work;
@@ -255,6 +257,7 @@ function buildSession(
   kind: string | undefined,
   thresholds: AgeThresholds = DEFAULT_AGE_THRESHOLDS,
   days?: readonly string[],
+  overlay: ActivityOverlay = {},
 ): Built {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, all);
@@ -272,6 +275,7 @@ function buildSession(
     session,
     thresholds,
     {
+      ...overlay,
       agentWaiting: kind ? hasWaitingAgent(ctx, session) : waiting.length > 0,
     },
     days,
@@ -329,7 +333,16 @@ export function statusView(ctx: Ctx, options: StatusViewOptions = {}): StatusVie
   const days = activeDays(ctx);
   const sessions = rows
     .filter((session) => session !== undefined)
-    .map((session) => buildSession(ctx, session, options.kind, options.thresholds, days))
+    .map((session) =>
+      buildSession(
+        ctx,
+        session,
+        options.kind,
+        options.thresholds,
+        days,
+        options.overlays?.get(session.id),
+      ),
+    )
     .filter((built) => !options.all || built.shown)
     .map((built) => built.view);
   return {

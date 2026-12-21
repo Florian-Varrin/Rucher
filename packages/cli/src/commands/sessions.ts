@@ -205,7 +205,9 @@ export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}
     }
   }
   const aged = carnet.sessions.aged();
-  if (aged.length === 0) io.stdout('no session reached the archive age\n');
+  const live = carnet.sessions.agedLive();
+  if (aged.length === 0 && live.length === 0) io.stdout('no session reached the archive age\n');
+  for (const session of live) io.stdout(`skipped ${label(session)}: its process still runs\n`);
   for (const session of aged) {
     if (options.dryRun) {
       io.stdout(
