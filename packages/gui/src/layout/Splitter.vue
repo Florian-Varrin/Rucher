@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { type Layout, type Side, STEP } from './layout.ts';
+import { type Layout, lockSelection, type Side, STEP } from './layout.ts';
 
 const props = defineProps<{ layout: Layout; side: Side; label: string; testid?: string }>();
 
@@ -7,10 +7,16 @@ const props = defineProps<{ layout: Layout; side: Side; label: string; testid?: 
 const direction = props.side === 'left' ? 1 : -1;
 
 let origin: { x: number; width: number } | null = null;
+let unlock: (() => void) | null = null;
 
 function down(event: PointerEvent): void {
   if (event.button !== 0) return;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  event.preventDefault();
+  const target = event.currentTarget as HTMLElement;
+  target.setPointerCapture(event.pointerId);
+  target.focus();
+  unlock?.();
+  unlock = lockSelection(document.body.style);
   origin = { x: event.clientX, width: props.layout.widths[props.side] };
 }
 
@@ -21,6 +27,8 @@ function move(event: PointerEvent): void {
 
 function up(): void {
   origin = null;
+  unlock?.();
+  unlock = null;
 }
 
 function key(event: KeyboardEvent): void {
@@ -55,6 +63,7 @@ function key(event: KeyboardEvent): void {
     @pointermove="move"
     @pointerup="up"
     @pointercancel="up"
+    @lostpointercapture="up"
     @dblclick="layout.reset(side)"
     @keydown="key"
   />

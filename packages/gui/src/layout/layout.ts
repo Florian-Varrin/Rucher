@@ -21,6 +21,25 @@ export const CONFIG_PANELS: Panels = {
 };
 
 export const STEP = 16;
+
+type DragStyle = Pick<CSSStyleDeclaration, 'userSelect' | 'webkitUserSelect' | 'cursor'>;
+
+export function lockSelection(style: DragStyle): () => void {
+  const saved = {
+    userSelect: style.userSelect,
+    webkitUserSelect: style.webkitUserSelect,
+    cursor: style.cursor,
+  };
+  style.userSelect = 'none';
+  style.webkitUserSelect = 'none';
+  style.cursor = 'col-resize';
+  return () => {
+    style.userSelect = saved.userSelect;
+    style.webkitUserSelect = saved.webkitUserSelect;
+    style.cursor = saved.cursor;
+  };
+}
+
 const KEY = 'rucher.gui.layout';
 export const CONFIG_KEY = 'rucher.gui.config-layout';
 

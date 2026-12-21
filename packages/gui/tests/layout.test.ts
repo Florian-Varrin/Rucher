@@ -5,6 +5,7 @@ import {
   CONFIG_KEY,
   CONFIG_PANELS,
   createLayout,
+  lockSelection,
   PANELS,
   readWidths,
 } from '../src/layout/layout.ts';
@@ -57,4 +58,12 @@ test('the config page keeps its own widths, apart from the sessions view', async
     CONFIG_PANELS.right.max,
   );
   expect(createLayout(storage).widths.right).toBe(PANELS.right.initial);
+});
+
+test('lockSelection disables selection during a drag and restores the previous style', () => {
+  const style = { userSelect: 'text', webkitUserSelect: '', cursor: 'pointer' };
+  const restore = lockSelection(style);
+  expect(style).toEqual({ userSelect: 'none', webkitUserSelect: 'none', cursor: 'col-resize' });
+  restore();
+  expect(style).toEqual({ userSelect: 'text', webkitUserSelect: '', cursor: 'pointer' });
 });
