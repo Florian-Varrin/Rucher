@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import type { MethodResult } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk, Target } from '../desk/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
@@ -8,6 +9,7 @@ import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../desk/context.ts';
 import { runTag } from '../desk/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
+import { createFollow } from './follow.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
@@ -140,14 +142,64 @@ const kinds = ref<string[]>([]);
 const kindsFor = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
-let stick = true;
+const follow = createFollow();
+let observer: ResizeObserver | undefined;
+let mutations: MutationObserver | undefined;
 let editorChord = false;
 const canCompact = computed(() => served.value && runner.value?.compact === true);
 
 function onScroll(): void {
-  const element = scroller.value;
-  if (element) stick = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+  if (scroller.value) follow.scrolled(scroller.value);
 }
+
+function toBottom(): void {
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+}
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  async () => {
+    follow.reset();
+    await nextTick();
+    toBottom();
+  },
+);
+watch(
+  () => thread.value?.history,
+  async (history, before) => {
+    if (before !== 'loading' || history === 'loading') return;
+    await nextTick();
+    requestAnimationFrame(() => {
+      if (follow.follows()) toBottom();
+    });
+  },
+);
+watch(
+  scroller,
+  (element) => {
+    observer?.disconnect();
+    mutations?.disconnect();
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const sized = new ResizeObserver(() => {
+      if (follow.follows()) toBottom();
+    });
+    const watchChildren = (): void => {
+      sized.disconnect();
+      sized.observe(element);
+      for (const child of Array.from(element.children)) sized.observe(child);
+    };
+    watchChildren();
+    mutations = new MutationObserver(watchChildren);
+    mutations.observe(element, { childList: true });
+    observer = sized;
+    toBottom();
+  },
+  { flush: 'post' },
+);
+onUnmounted(() => {
+  observer?.disconnect();
+  mutations?.disconnect();
+});
 
 watch(
   () => [
@@ -157,9 +209,9 @@ watch(
     JSON.stringify(items.value.at(-1)),
   ],
   async () => {
-    if (!stick) return;
+    if (!follow.follows()) return;
     await nextTick();
-    scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+    toBottom();
   },
 );
 
@@ -198,7 +250,7 @@ async function send(): Promise<void> {
   }
   if (!routed.text) return;
   draft.value = '';
-  stick = true;
+  follow.reset();
   await props.chat.send(target.value, routed.target, routed.text, { working: working.value });
 }
 
@@ -287,8 +339,28 @@ function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
-type Popover = 'context' | 'references' | 'menu';
+type Popover = 'context' | 'brief' | 'references' | 'menu';
 const popover = ref<Popover | null>(null);
+const brief = ref<MethodResult<'agent.context'> | null>(null);
+
+watch(
+  () => (state.selected?.agent ? [state.selected.session, state.selected.agent] : null),
+  async (selected) => {
+    brief.value = null;
+    if (!selected) return;
+    try {
+      const loaded = await props.desk.request('agent.context', {
+        session: selected[0]!,
+        agent: selected[1]!,
+      });
+      const current = state.selected;
+      if (current?.session === selected[0] && current?.agent === selected[1]) brief.value = loaded;
+    } catch {
+      brief.value = null;
+    }
+  },
+  { immediate: true },
+);
 
 function toggle(which: Popover): void {
   confirmDrop.value = false;
@@ -403,6 +475,33 @@ function setMode(mode: StreamMode): void {
             <span v-if="gauge.warning" class="warn">{{ gauge.warning }}</span>
           </div>
         </div>
+        <div v-if="agent" class="pop">
+          <button
+            type="button"
+            class="chip"
+            :aria-expanded="popover === 'brief'"
+            data-testid="agent-brief"
+            @click="toggle('brief')"
+          >
+            brief
+          </button>
+          <div
+            v-if="popover === 'brief'"
+            class="popover wide brief"
+            role="dialog"
+            aria-label="Agent brief"
+          >
+            <p v-if="brief?.mission" data-testid="agent-mission">{{ brief.mission }}</p>
+            <p v-else-if="brief?.task" data-testid="agent-mission">{{ brief.task }}</p>
+            <p v-else class="muted">No brief.</p>
+            <ul v-if="brief?.attachments.length" data-testid="agent-attachments">
+              <li v-for="(part, index) in brief.attachments" :key="index">
+                {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
+                }}{{ part.missing ? ' · missing' : '' }}
+              </li>
+            </ul>
+          </div>
+        </div>
         <div class="pop">
           <button
             type="button"
@@ -496,7 +595,7 @@ function setMode(mode: StreamMode): void {
       <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
         {{ takeOverError }}
       </p>
-      <ol class="thread" role="log" data-testid="thread">
+      <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
           v-for="(item, index) in items"
@@ -704,6 +803,25 @@ h2 {
   width: 360px;
   font-family: var(--sans);
   padding: 0;
+}
+.brief {
+  gap: 6px;
+  padding: 8px;
+  font-family: var(--sans);
+  font-size: var(--fs, 12px);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.brief p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.brief ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.brief .muted {
+  color: var(--muted, #9c9c96);
 }
 .menu button {
   all: unset;
