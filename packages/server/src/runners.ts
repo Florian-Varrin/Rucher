@@ -47,6 +47,8 @@ import type { Tokens } from './tokens.ts';
 export type { Emit } from './runner-events.ts';
 
 interface Live {
+  // The mode asked of the harness; the one it runs comes with its first run event.
+  permissionMode: string;
   session: string;
   runner: Runner;
   token: string;
@@ -345,6 +347,7 @@ export class Runners {
       );
     }
     const live: Live = {
+      permissionMode: opts.permissionMode,
       session: session.id,
       runner,
       token,
@@ -394,6 +397,11 @@ export class Runners {
             this.options.log(`session ${session} compacted (${event.trigger})`);
             break;
           case 'run':
+            if (event.permissionMode && event.permissionMode !== live.permissionMode) {
+              this.options.log(
+                `session ${session}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
+              );
+            }
             if (carnet.sessions.recordRun(session, { model: event.model, keepModel: true })) {
               this.options.changed();
             }
