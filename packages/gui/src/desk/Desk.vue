@@ -1,22 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
-import type { MethodResult } from '@rucher/protocol';
-import { type Center, type CenterView, createCenter } from '../center/center.ts';
-import type { Chat } from '../chat/store.ts';
-import type { Launcher } from '../launch/store.ts';
+import { computed, nextTick, ref, watch } from 'vue';
+import { type Center, createCenter } from '../center/center.ts';
 import { treeOf } from '../tree/tree.ts';
 import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { createReorder, openAgent, revealTarget, spawnAgent } from './actions.ts';
-import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
+import { createReorder, openGesture, revealTarget } from './actions.ts';
+import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
+import type { AgentView } from './status.ts';
 import type { Desk, Target } from './store.ts';
+import { workflowsOf } from './workflows.ts';
 
 const props = defineProps<{
   desk: Desk;
-  chat: Chat;
-  launcher: Launcher;
   // The workspace in view; without it, the selected session's.
   workspace?: string | null | undefined;
   // The workspaces open in tabs; without it, every workspace.
@@ -26,7 +23,6 @@ const props = defineProps<{
 }>();
 const state = props.desk.state;
 const center = props.center ?? createCenter();
-const loaded = ref<MethodResult<'agent.context'> | null>(null);
 
 const workspaces = computed(() => treeOf(state));
 const sessions = computed(() => workspaces.value.flatMap((workspace) => workspace.sessions));
@@ -43,19 +39,9 @@ const current = computed(() => {
   return session && (active.value === null || owner?.name === active.value) ? session : undefined;
 });
 const view = computed(() => current.value?.view ?? null);
-const main = computed(() => mainLine(view.value ?? { main: null, turn: null }));
 const runners = computed(() => state.snapshot?.runners ?? []);
-const summary = computed(() => state.sessions.find((item) => item.id === current.value?.id));
-const mainRun = computed(() =>
-  runTag({
-    harness: view.value?.harness ?? summary.value?.harness,
-    model: view.value?.model ?? summary.value?.model,
-    effort: view.value?.effort ?? summary.value?.effort,
-  }),
-);
-const workflows = reactive<Record<string, string>>({});
+const workflows = workflowsOf(props.desk);
 const list = ref<HTMLElement | null>(null);
-let workflowAsk = 0;
 
 const ELSEWHERE_KEY = 'rucher.gui.elsewhere';
 const elsewhereOpen = ref(globalThis.localStorage?.getItem(ELSEWHERE_KEY) !== 'folded');
@@ -69,55 +55,6 @@ function runnerOfAgent(agent: string) {
     (runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent,
   );
 }
-
-watch(
-  () => [state.selected?.session, state.selected?.agent] as const,
-  async ([session, agent]) => {
-    loaded.value = null;
-    if (!session || !agent) return;
-    try {
-      loaded.value = await props.desk.request('agent.context', { session, agent });
-    } catch {
-      loaded.value = null;
-    }
-  },
-);
-
-watch(
-  () =>
-    [
-      current.value?.id ?? '',
-      view.value?.agents.map((agent) => `${agent.name}:${agent.status}`).join(',') ?? '',
-    ] as const,
-  async ([session]) => {
-    const ask = ++workflowAsk;
-    if (!session) {
-      for (const key of Object.keys(workflows)) delete workflows[key];
-      return;
-    }
-    const agents = view.value?.agents ?? [];
-    const entries = await Promise.all(
-      agents.map(async (agent) => {
-        try {
-          const { summary: report } = await props.desk.request('agent.report', {
-            session,
-            agent: agent.name,
-          });
-          const step = report?.step;
-          return [
-            agent.name,
-            step ? `${step.run.name} ${step.index + 1}/${step.run.steps.length}` : '',
-          ] as const;
-        } catch {
-          return [agent.name, ''] as const;
-        }
-      }),
-    );
-    if (ask !== workflowAsk || current.value?.id !== session) return;
-    for (const key of Object.keys(workflows)) delete workflows[key];
-    for (const [name, label] of entries) workflows[name] = label;
-  },
-);
 
 watch(
   () => [current.value?.id, (view.value?.waiting.length ?? 0) > 1] as const,
@@ -163,7 +100,8 @@ function permissionsOfSession(session: string) {
     );
 }
 
-// A waiting session of another open workspace is only a pointer: revealing it opens its tab.
+// Only a session with something to do shows: a waiting session of another open workspace is a
+// pointer, revealing it opens its tab.
 const elsewhere = computed(() =>
   workspaces.value
     .filter(
@@ -188,9 +126,9 @@ const elsewhere = computed(() =>
         })
         .filter(
           (item) =>
-            item.local ||
             item.permissions.length > 0 ||
-            (item.session.view?.waiting.length ?? 0) > 0,
+            (item.session.view?.waiting.length ?? 0) > 0 ||
+            mainWaits(item.session.view),
         ),
     ),
 );
@@ -207,52 +145,33 @@ function permissionsOf(agent: string | null) {
     .flatMap((runner) => runner.permissions);
 }
 
-// The permissions of agents no list shows (closed, or not in Carnet yet): the Waiting section is the
-// only place left to resolve them.
+// The permissions of agents the Waiting list does not show (running, blocked, closed or not in
+// Carnet yet): a thing to do wherever its agent stands.
 const strays = computed(() =>
   strayPermissions(
     runners.value,
     current.value?.id,
-    [
-      ...(view.value?.waiting ?? []),
-      ...(view.value?.blocked ?? []),
-      ...(view.value?.running ?? []),
-    ].map((agent) => agent.name),
+    (view.value?.waiting ?? []).map((agent) => agent.name),
   ),
 );
 
 const mainPermissions = computed(() => permissionsOf(null));
+const mainTurn = computed(() => (mainWaits(view.value) ? TURN_MARKS[view.value.turn] : null));
 const waitingCount = computed(
-  () => mainPermissions.value.length + strays.value.length + (view.value?.waiting.length ?? 0),
+  () =>
+    (mainTurn.value ? 1 : 0) +
+    mainPermissions.value.length +
+    strays.value.length +
+    (view.value?.waiting.length ?? 0),
 );
-const canLaunch = computed(() => current.value?.served === true && state.connection === 'open');
 
-function open(agent: AgentView): void {
-  if (current.value) props.desk.select({ session: current.value.id, agent: agent.name });
+function selectMain(): void {
+  if (current.value) props.desk.select({ session: current.value.id, agent: null });
 }
 
-function openWaiting(agent: AgentView): void {
-  if (current.value) {
-    void openAgent(props.desk, center, current.value.id, agent, current.value.served);
-  }
-}
-
-function openCard(type: 'questions' | 'triage' | 'report', agent: string | null): void {
+function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): void {
   if (!current.value) return;
-  const session = current.value.id;
-  if (type === 'report') {
-    // The report is read beside its agent's chat.
-    const target = agent ?? view.value?.waiting[0]?.name ?? null;
-    if (target) props.desk.select({ session, agent: target });
-    center.open({ type, session, agent: target });
-    return;
-  }
-  center.open({ type, session, agent } as CenterView);
-}
-
-async function newAgent(): Promise<void> {
-  center.close();
-  await spawnAgent(props.desk, props.launcher, current.value!.id, {});
+  void openGesture(props.desk, center, current.value.id, agent, current.value.served, gesture);
 }
 </script>
 
@@ -268,37 +187,6 @@ async function newAgent(): Promise<void> {
     </p>
 
     <template v-if="current">
-      <section aria-labelledby="main-title">
-        <h3 id="main-title"><span>Main</span></h3>
-        <p class="main" data-testid="main-line">
-          <span aria-hidden="true">{{ main.emoji }}</span> {{ main.text }}
-        </p>
-        <p v-if="mainRun" class="muted" data-testid="session-run">{{ mainRun }}</p>
-        <section
-          v-if="state.selected?.agent"
-          class="agent-context"
-          data-testid="agent-context"
-          aria-label="Agent context"
-        >
-          <p class="muted">
-            {{ state.selected.agent }}
-            · {{ view?.agents.find((item) => item.name === state.selected?.agent)?.kind }} ·
-            {{ view?.agents.find((item) => item.name === state.selected?.agent)?.status }}
-            <template v-if="view?.agents.find((item) => item.name === state.selected?.agent)?.note">
-              · {{ view?.agents.find((item) => item.name === state.selected?.agent)?.note }}
-            </template>
-          </p>
-          <p v-if="loaded?.mission" data-testid="agent-mission">{{ loaded.mission }}</p>
-          <p v-else-if="loaded?.task" class="muted">{{ loaded.task }}</p>
-          <ul v-if="loaded?.attachments.length" data-testid="agent-attachments">
-            <li v-for="(part, index) in loaded.attachments" :key="index">
-              {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
-              }}{{ part.missing ? ' · missing' : '' }}
-            </li>
-          </ul>
-        </section>
-      </section>
-
       <section aria-labelledby="waiting-title">
         <h3 id="waiting-title">
           <span data-testid="waiting-title">Waiting · {{ waitingCount }}</span>
@@ -319,21 +207,21 @@ async function newAgent(): Promise<void> {
               class="tool"
               data-testid="next-first"
               aria-label="Next action of the first agent waiting"
-              @click="openCard('report', null)"
+              @click="act(view.waiting[0]!, 'report')"
             >
               next
             </button>
-            <button
-              type="button"
-              class="tool"
-              data-testid="new-agent"
-              :disabled="!canLaunch"
-              @click="newAgent"
-            >
-              + agent
-            </button>
           </span>
         </h3>
+        <button
+          v-if="mainTurn"
+          type="button"
+          class="main-wait"
+          data-testid="main-waiting"
+          @click="selectMain"
+        >
+          <span aria-hidden="true">{{ mainTurn.emoji }}</span> main · {{ mainTurn.label }}
+        </button>
         <PermissionCard
           v-for="permission in mainPermissions"
           :key="permission.id"
@@ -366,62 +254,12 @@ async function newAgent(): Promise<void> {
             :model="agent.model"
             :effort="agent.effort"
             :workflow="workflows[agent.name] || undefined"
-            @open="openWaiting(agent)"
-            @answer="openCard('questions', agent.name)"
-            @triage="openCard('triage', agent.name)"
-            @next="openCard('report', agent.name)"
+            @act="act(agent)"
+            @answer="act(agent, 'questions')"
+            @triage="act(agent, 'triage')"
+            @next="act(agent, 'report')"
             @move="(delta) => pin(agent.name, delta)"
             @keydown="(event: KeyboardEvent) => reorderKey(event, agent.name)"
-          />
-        </ol>
-      </section>
-
-      <section v-if="view?.blocked.length" aria-labelledby="blocked-title">
-        <h3 id="blocked-title">
-          <span data-testid="blocked-title">Waiting on agents · {{ view.blocked.length }}</span>
-        </h3>
-        <ol data-testid="blocked">
-          <AgentRow
-            v-for="agent in view.blocked"
-            :key="agent.id"
-            :desk="desk"
-            :agent="agent"
-            :permissions="permissionsOf(agent.name)"
-            :context="gaugeOf(agent.name)"
-            :served="current.served"
-            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
-            :model="agent.model"
-            :effort="agent.effort"
-            :workflow="workflows[agent.name] || undefined"
-            @open="open(agent)"
-            @answer="openCard('questions', agent.name)"
-            @triage="openCard('triage', agent.name)"
-            @next="openCard('report', agent.name)"
-          />
-        </ol>
-      </section>
-
-      <section v-if="view?.running.length" aria-labelledby="running-title">
-        <h3 id="running-title">
-          <span data-testid="running-title">Running · {{ view.running.length }}</span>
-        </h3>
-        <ol data-testid="running">
-          <AgentRow
-            v-for="agent in view.running"
-            :key="agent.id"
-            :desk="desk"
-            :agent="agent"
-            :permissions="permissionsOf(agent.name)"
-            :context="gaugeOf(agent.name)"
-            :served="current.served"
-            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
-            :model="agent.model"
-            :effort="agent.effort"
-            :workflow="workflows[agent.name] || undefined"
-            @open="open(agent)"
-            @answer="openCard('questions', agent.name)"
-            @triage="openCard('triage', agent.name)"
-            @next="openCard('report', agent.name)"
           />
         </ol>
       </section>
@@ -563,8 +401,20 @@ ol {
   margin: 0 0 4px;
   font-size: var(--fs-s);
 }
-.main {
-  margin: 0;
+.main-wait {
+  all: unset;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.main-wait:hover {
+  background: var(--hover);
+}
+.main-wait:focus-visible {
+  outline: 2px solid var(--accent);
 }
 .notice {
   margin: 8px 0 0;

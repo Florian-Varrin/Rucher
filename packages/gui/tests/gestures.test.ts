@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import { type FindingData, memoryTransportPair, type QuestionData } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
+import { openGesture } from '../src/desk/actions.ts';
 import { gesturesOf, rowGesture } from '../src/desk/status.ts';
 import { createDesk } from '../src/desk/store.ts';
 import {
@@ -228,4 +229,30 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   expect(view().agents.map((item) => item.name)).not.toContain('redis-review');
+});
+
+test('a gesture opens in the main: the main is selected, never the agent', async () => {
+  const selected: unknown[] = [];
+  const opened: unknown[] = [];
+  const desk = { select: (target: unknown) => selected.push(target) };
+  const center = { open: (view: unknown) => opened.push(view) };
+  const agent = (detail: object, patch: object = {}) =>
+    ({ name: 'plan', status: 'review', blocked: false, detail, ...patch }) as never;
+
+  await openGesture(desk, center, 's1', agent({ questions: 2 }), true);
+  await openGesture(desk, center, 's1', agent({ findings: { pending: 1 } }), true);
+  await openGesture(desk, center, 's1', agent({}), true);
+  await openGesture(desk, center, 's1', agent({ questions: 2 }), true, 'report');
+  expect(selected).toEqual(Array(4).fill({ session: 's1', agent: null }));
+  expect(opened).toEqual([
+    { type: 'questions', session: 's1', agent: 'plan' },
+    { type: 'triage', session: 's1', agent: 'plan' },
+    { type: 'report', session: 's1', agent: 'plan' },
+    { type: 'report', session: 's1', agent: 'plan' },
+  ]);
+
+  await openGesture(desk, center, 's1', agent({}, { status: 'running' }), true);
+  await openGesture(desk, center, 's1', agent({}), false);
+  expect(selected).toHaveLength(4);
+  expect(opened).toHaveLength(4);
 });

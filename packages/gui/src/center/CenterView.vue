@@ -14,7 +14,6 @@ const view = computed(() => props.center.state.view);
 const card = computed(() =>
   view.value.type === 'questions' || view.value.type === 'triage' ? view.value : null,
 );
-const back = computed(() => props.desk.state.selected?.agent ?? 'main');
 const sessionName = computed(
   () => props.desk.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
 );
@@ -24,7 +23,7 @@ const sessionName = computed(
   <section v-if="card" class="center-view" data-testid="center-view">
     <header>
       <button type="button" class="back" data-testid="center-back" @click="center.close()">
-        ← {{ back }}
+        ← main
       </button>
       <h2 data-testid="center-title">
         {{ card.type }}<template v-if="card.agent"> · {{ card.agent }}</template>

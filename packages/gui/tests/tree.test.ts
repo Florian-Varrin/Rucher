@@ -9,8 +9,10 @@ import { createDesk } from '../src/desk/store.ts';
 import TreeView from '../src/tree/Tree.vue';
 import {
   archivedSessions,
+  agentMeta,
   groupSessions,
   isOpen,
+  mainRunTag,
   loadArchivedSessions,
   readGroups,
   timeLabel,
@@ -154,4 +156,48 @@ test('an agent held by a review shows its review in the tree', async () => {
   desk.stop();
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
+});
+
+test('the main row carries the session run tag and the agent rows their second line', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  Object.assign(sessionView, { harness: 'claude-code', model: 'claude-opus-4', effort: 'high' });
+  Object.assign(sessionView.agents[0]!, {
+    status: 'running',
+    origin: 'redis-plan',
+    harness: 'claude-code',
+    model: 'claude-sonnet-4',
+    effort: null,
+  });
+  desk.select({ session: sessionView.id, agent: null });
+  const html = await renderToString(
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+  );
+  desk.stop();
+  expect(html).toMatch(/data-testid="tree-main-run"[^>]*>\s*cc·opus-4·high/);
+  const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
+  expect(row.slice(0, row.indexOf('</li>'))).toMatch(
+    /data-testid="tree-meta"[^>]*>\s*cc·sonnet-4 · from redis-plan/,
+  );
+});
+
+test('an agent meta line joins the run tag, the workflow step and a running agent origin', () => {
+  const agent = {
+    status: 'running',
+    blocked: false,
+    origin: 'plan',
+    harness: null,
+    model: 'claude-sonnet-4',
+    effort: 'low',
+  } as never;
+  expect(agentMeta(agent, 'ship 2/5', 'claude-code')).toBe(
+    'cc·sonnet-4·low · ship 2/5 · from plan',
+  );
+  expect(agentMeta({ ...(agent as object), status: 'review' } as never, undefined, null)).toBe(
+    'sonnet-4·low',
+  );
+  expect(agentMeta({ status: 'review', blocked: false } as never, undefined, undefined)).toBe('');
+  expect(mainRunTag(null, undefined)).toBeNull();
+  expect(mainRunTag(null, { harness: 'grok-build', model: null } as never)).toBe('gb');
 });

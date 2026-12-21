@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
 import CenterView from '../src/center/CenterView.vue';
 import ReportDock from '../src/center/ReportDock.vue';
-import { closesCenter, closesPanel, createCenter } from '../src/center/center.ts';
+import { closesCenter, closesPanel, createCenter, dockedReport } from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -103,8 +103,9 @@ test('Escape closes a panel, any other key does not', () => {
   ).toBe(false);
 });
 
-test('a selection change closes the panels, but a report stays on its own agent', () => {
+test('a selection change closes the panels, but a report stays under the main', () => {
   const report = { type: 'report', session: 's1', agent: 'plan' } as const;
+  const first = { type: 'report', session: 's1', agent: null } as const;
   expect(closesCenter({ type: 'chat' }, { session: 's2', agent: null })).toBe(false);
   expect(closesCenter({ type: 'questions', session: 's1', agent: 'plan' }, null)).toBe(true);
   expect(
@@ -113,9 +114,11 @@ test('a selection change closes the panels, but a report stays on its own agent'
       { session: 's1', agent: 'plan' },
     ),
   ).toBe(true);
-  expect(closesCenter(report, { session: 's1', agent: 'plan' })).toBe(false);
-  expect(closesCenter(report, { session: 's1', agent: null })).toBe(true);
-  expect(closesCenter(report, { session: 's2', agent: 'plan' })).toBe(true);
+  expect(closesCenter(report, { session: 's1', agent: null })).toBe(false);
+  expect(closesCenter(first, { session: 's1', agent: null })).toBe(false);
+  expect(closesCenter(report, { session: 's1', agent: 'plan' })).toBe(true);
+  expect(closesCenter(report, { session: 's2', agent: null })).toBe(true);
+  expect(closesCenter(report, null)).toBe(true);
 });
 
 test('a report switches to questions or triage inside the center and back to the chat', () => {
@@ -153,4 +156,13 @@ test('a clicked finding becomes the current one while it is still to decide', ()
   expect(currentFinding(findings, 3)?.n).toBe(3);
   expect(currentFinding(findings, 9)?.n).toBe(1);
   expect(currentFinding([], 3)).toBeUndefined();
+});
+
+test('the report docks only under the main of its session', () => {
+  const report = { type: 'report', session: 's1', agent: 'plan' } as const;
+  expect(dockedReport(report, { session: 's1', agent: null })).toBe(report);
+  expect(dockedReport(report, { session: 's1', agent: 'plan' })).toBeNull();
+  expect(dockedReport(report, { session: 's2', agent: null })).toBeNull();
+  expect(dockedReport({ type: 'chat' }, { session: 's1', agent: null })).toBeNull();
+  expect(dockedReport(report, null)).toBeNull();
 });

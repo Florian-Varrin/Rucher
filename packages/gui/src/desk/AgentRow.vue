@@ -2,7 +2,14 @@
 import type { PendingPermission } from '@rucher/protocol';
 import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { agentAction, type AgentView, gesturesOf, runTag, statusEmoji } from './status.ts';
+import {
+  agentAction,
+  type AgentView,
+  gesturesOf,
+  rowGesture,
+  runTag,
+  statusEmoji,
+} from './status.ts';
 import type { Desk } from './store.ts';
 
 defineProps<{
@@ -18,12 +25,12 @@ defineProps<{
   workflow?: string | undefined;
   reordering?: boolean | undefined;
 }>();
-const emit = defineEmits<{ open: []; answer: []; triage: []; next: []; move: [delta: number] }>();
+const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [delta: number] }>();
 </script>
 
 <template>
   <li :data-testid="`agent-${agent.name}`" :data-status="agent.status">
-    <button type="button" class="agent" :aria-label="`Open ${agent.name}`" @click="emit('open')">
+    <button type="button" class="agent" :aria-label="`Act on ${agent.name}`" @click="emit('act')">
       <span class="icon" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
       <span class="text">
         <span class="line">
@@ -86,7 +93,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: []; move: [de
         triage
       </button>
       <button
-        v-if="agent.status !== 'running'"
+        v-if="rowGesture(agent, served)"
         type="button"
         :data-testid="`next-${agent.name}`"
         :aria-label="`Next action of ${agent.name}`"

@@ -5,18 +5,19 @@ import { treeOf } from '../tree/tree.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
-// Selects the agent, then opens its pending gesture as its Waiting row does, once the selection
-// settled: a new selection closes the questions and triage cards.
-export async function openAgent(
+// Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
+// the card opens once the selection settled, since a new selection closes the questions and triage
+// cards.
+export async function openGesture(
   desk: Pick<Desk, 'select'>,
   center: Pick<Center, 'open'>,
   session: string,
   agent: AgentView,
   served: boolean,
+  gesture: 'questions' | 'triage' | 'report' | null = rowGesture(agent, served),
 ): Promise<void> {
-  desk.select({ session, agent: agent.name });
-  const gesture = rowGesture(agent, served);
   if (!gesture) return;
+  desk.select({ session, agent: null });
   await nextTick();
   center.open({ type: gesture, session, agent: agent.name });
 }

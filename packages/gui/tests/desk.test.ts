@@ -14,12 +14,10 @@ import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { type Center, createCenter } from '../src/center/center.ts';
-import { createChat } from '../src/chat/store.ts';
-import { createLauncher } from '../src/launch/store.ts';
 import PermissionCard from '../src/desk/PermissionCard.vue';
 import DeskView from '../src/desk/Desk.vue';
 import { createReorder, launchAgent, reorderedQueue, revealTarget } from '../src/desk/actions.ts';
-import { sessionIcons, strayPermissions } from '../src/desk/status.ts';
+import { mainWaits, sessionIcons, strayPermissions } from '../src/desk/status.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
 
 function mockPlatform(): Platform {
@@ -295,8 +293,6 @@ async function renderDesk(
   const html = await renderToString(
     createSSRApp(DeskView, {
       desk,
-      chat: createChat(),
-      launcher: createLauncher(),
       ...props,
     }),
   );
@@ -322,7 +318,7 @@ test('session icons: the turn mark then each distinct waiting status', () => {
   expect(sessionIcons({ turn: 'working', waiting })).toBe('⚙️ 👀 ❓');
 });
 
-test('a permission of a running agent shows once, under its Running row', async () => {
+test('a permission of a running agent shows once, in Waiting under its agent name', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const runner = desk.state.snapshot!.runners[0]!;
@@ -336,16 +332,15 @@ test('a permission of a running agent shows once, under its Running row', async 
     agent: running.name,
     permissions: [held],
   } as never);
-  const html = await renderToString(
-    createSSRApp(DeskView, { desk, chat: createChat(), launcher: createLauncher() }),
-  );
+  const html = await renderToString(createSSRApp(DeskView, { desk }));
   desk.stop();
   expect(html.split('data-testid="permission-perm-run"')).toHaveLength(2);
-  const runningList = html.slice(html.indexOf('data-testid="running"'));
-  expect(runningList).toContain('data-testid="permission-perm-run"');
+  expect(html).not.toContain('data-testid="running"');
+  const card = html.slice(html.indexOf('data-testid="permission-perm-run"'));
+  expect(card.slice(0, card.indexOf('</div>'))).toContain(running.name);
 });
 
-test('an agent held by a review shows under Waiting on agents with the review', async () => {
+test('an agent held by a review is not on the Desk', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
@@ -354,13 +349,52 @@ test('an agent held by a review shows under Waiting on agents with the review', 
   sessionView.blocked = [
     { ...held!, blocked: true, blockedOn: 'held-review', awaiting: 'held-review' } as never,
   ];
-  const html = await renderToString(
-    createSSRApp(DeskView, { desk, chat: createChat(), launcher: createLauncher() }),
-  );
+  const html = await renderToString(createSSRApp(DeskView, { desk }));
   desk.stop();
-  const blocked = html.slice(html.indexOf('data-testid="blocked"'));
-  expect(blocked).toContain(`data-testid="agent-${held!.name}"`);
-  expect(blocked).toContain('→ held-review');
+  expect(html).not.toContain(`data-testid="agent-${held!.name}"`);
+  expect(html).not.toContain(`data-testid="next-${held!.name}"`);
+  expect(html).not.toContain('data-testid="blocked"');
+});
+
+test('an apply agent the Main line is about has no row and no next on the Desk', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const [done] = sessionView.waiting;
+  sessionView.waiting = sessionView.waiting.slice(1);
+  sessionView.agents = sessionView.agents.map((agent) =>
+    agent.name === done!.name ? ({ ...agent, status: 'apply' } as never) : agent,
+  );
+  sessionView.main = {
+    ...sessionView.main!,
+    text: `${done!.name}: applying the patch`,
+  };
+  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  desk.stop();
+  expect(html).not.toContain(`data-testid="agent-${done!.name}"`);
+  expect(html).not.toContain(`data-testid="next-${done!.name}"`);
+  expect(html).not.toContain('data-testid="running"');
+});
+
+test('a main waiting on the supervisor or failed is a Waiting row, and counts in Elsewhere', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  sessionView.turn = 'waiting';
+  const waiting = await renderToString(createSSRApp(DeskView, { desk }));
+  expect(waiting).toContain('data-testid="main-waiting"');
+  expect(waiting).toContain('main · waiting on supervisor');
+  sessionView.turn = 'failed';
+  const failed = await renderToString(createSSRApp(DeskView, { desk }));
+  expect(failed).toContain('main · turn failed');
+  sessionView.turn = 'working';
+  const working = await renderToString(createSSRApp(DeskView, { desk }));
+  expect(working).not.toContain('data-testid="main-waiting"');
+  expect(mainWaits({ turn: 'waiting' })).toBe(true);
+  expect(mainWaits({ turn: 'failed' })).toBe(true);
+  expect(mainWaits({ turn: 'working' })).toBe(false);
+  expect(mainWaits(null)).toBe(false);
+  desk.stop();
 });
 
 test('stray permissions cover every agent outside the given lists', () => {
@@ -433,7 +467,7 @@ test('an Elsewhere click reveals the target, or selects it without a reveal', ()
   expect(selected).toEqual([{ session: 's3', agent: null }]);
 });
 
-test('+ agent opens the launcher on the session, with its workspace and taken names', async () => {
+test('the launcher opens on the session, with its workspace and taken names', async () => {
   const calls: unknown[][] = [];
   const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
   await launchAgent(launcher as never, 's1', '', ['plan']);
@@ -444,14 +478,39 @@ test('+ agent opens the launcher on the session, with its workspace and taken na
   ]);
 });
 
-test('the desk lists Waiting, Waiting on agents, Running and Elsewhere', async () => {
+test('the desk lists Waiting and Elsewhere only', async () => {
   const { html } = await renderDesk();
   expect(html).toMatch(/data-testid="waiting-title"[^>]*>Waiting · \d+/);
   expect(html).toMatch(/data-testid="elsewhere-title"[^>]*>Elsewhere · \d+/);
-  expect(html).toContain('data-testid="new-agent"');
-  expect(html).toContain('data-testid="running"');
-  expect(html).not.toContain('data-testid="legend"');
-  expect(html).not.toContain('Waiting on supervisor');
+  for (const gone of ['new-agent', 'running', 'blocked', 'main-line', 'agent-context', 'legend']) {
+    expect(html).not.toContain(`data-testid="${gone}"`);
+  }
+  expect(html).not.toContain('Waiting on agents');
+});
+
+test('Elsewhere leaves out a session with nothing to do', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const docs = desk.state
+    .snapshot!.workspaces.flatMap((workspace) => workspace.sessions)
+    .find((session) => session.name === 'docs')!;
+  desk.select({ session: desk.state.sessions[0]!.id, agent: null });
+  const shop = await renderToString(
+    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
+  );
+  expect(shop).toContain('data-testid="elsewhere-docs"');
+  docs.waiting = [];
+  docs.turn = null;
+  const idle = await renderToString(
+    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
+  );
+  expect(idle).not.toContain('data-testid="elsewhere-docs"');
+  docs.turn = 'waiting';
+  const asking = await renderToString(
+    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
+  );
+  expect(asking).toContain('data-testid="elsewhere-docs"');
+  desk.stop();
 });
 
 test('Elsewhere starts open and folds from its title', async () => {

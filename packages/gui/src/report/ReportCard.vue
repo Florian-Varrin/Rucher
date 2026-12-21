@@ -22,7 +22,7 @@ const props = defineProps<{
   desk: Desk;
   session: string;
   agent: string | null;
-  // Under the agent's chat: the report folds away until asked for.
+  // Under the main's chat: the report folds away until asked for.
   dock?: boolean;
 }>();
 const emit = defineEmits<{
@@ -291,7 +291,7 @@ onMounted(() => {
   >
     <header>
       <h2 v-if="dock" id="report-title" class="dock-title">
-        Report read? Next:
+        <template v-if="name">{{ name }} · </template>Report read? Next:
         <button
           v-if="state.summary"
           type="button"

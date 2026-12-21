@@ -4,10 +4,13 @@ import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { agentAction, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
+import { workflowsOf } from '../desk/workflows.ts';
 import {
   type GroupName,
+  agentMeta,
   groupSessions,
   isOpen,
+  mainRunTag,
   loadArchivedSessions,
   readGroups,
   timeLabel,
@@ -20,6 +23,7 @@ import {
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [] }>();
 const state = props.desk.state;
+const workflows = workflowsOf(props.desk);
 
 const GROUPS: { name: GroupName; label: string }[] = [
   { name: 'running', label: 'Running' },
@@ -186,6 +190,13 @@ function selectSession(session: TreeSession): void {
 
 function mainText(session: TreeSession): string {
   return mainLine(session.view ?? { main: null, turn: null }).text;
+}
+
+function mainRun(session: TreeSession): string | null {
+  return mainRunTag(
+    session.view,
+    state.sessions.find((item) => item.id === session.id),
+  );
 }
 
 // One tab stop for the whole tree: the selected item, or the first group.
@@ -430,6 +441,9 @@ function key(
                   <span class="mark" aria-hidden="true">⚙</span>
                   <span class="name mono">main</span>
                 </div>
+                <div v-if="mainRun(session)" class="activity" data-testid="tree-main-run">
+                  {{ mainRun(session) }}
+                </div>
                 <div class="activity" data-testid="tree-main-activity">
                   {{ mainText(session) }}
                 </div>
@@ -458,6 +472,25 @@ function key(
                   <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
                     agentAction(agent)
                   }}</span>
+                </div>
+                <div
+                  v-if="
+                    agentMeta(
+                      agent,
+                      workflows[agent.name],
+                      runnerOf(state, session.id, agent.name)?.harness,
+                    )
+                  "
+                  class="activity"
+                  data-testid="tree-meta"
+                >
+                  {{
+                    agentMeta(
+                      agent,
+                      workflows[agent.name],
+                      runnerOf(state, session.id, agent.name)?.harness,
+                    )
+                  }}
                 </div>
                 <div
                   v-if="agent.status === 'running' && agentActivity(session.id, agent.name)"

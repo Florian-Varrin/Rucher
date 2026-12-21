@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
-import { closesCenter, createCenter } from './center/center.ts';
+import { closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf } from './chat/activity.ts';
@@ -17,7 +17,7 @@ import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openAgent, spawnAgent } from './desk/actions.ts';
+import { openGesture, spawnAgent } from './desk/actions.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
@@ -113,6 +113,7 @@ watch(
   },
   { immediate: true },
 );
+const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(
   () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
 );
@@ -130,7 +131,7 @@ function openLogged(name: string): void {
     .flatMap((item) => item.sessions)
     .find((item) => item.id === session);
   const agent = found?.view?.agents.find((item) => item.name === name);
-  if (session && agent) void openAgent(desk, center, session, agent, found!.served);
+  if (session && agent) void openGesture(desk, center, session, agent, found!.served);
 }
 
 watch(
@@ -224,13 +225,13 @@ onUnmounted(() => {
         >
           <template #dock>
             <ReportDock
-              v-if="center.state.view.type === 'report'"
+              v-if="docked"
               :desk="desk"
               :chat="chat"
               :launcher="launcher"
               :center="center"
-              :session="center.state.view.session"
-              :agent="center.state.view.agent"
+              :session="docked.session"
+              :agent="docked.agent"
             />
           </template>
         </Chat>
@@ -240,8 +241,6 @@ onUnmounted(() => {
         <div class="side">
           <Desk
             :desk="desk"
-            :chat="chat"
-            :launcher="launcher"
             :workspace="workspaces.active.value ?? ''"
             :opened="workspaces.opened.value"
             :reveal="revealed"

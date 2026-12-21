@@ -1,5 +1,5 @@
 import { DEFAULT_INTERFACE, type SessionSummary } from '@rucher/protocol';
-import type { SessionView } from '../desk/status.ts';
+import { type AgentView, agentAction, runTag, type SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 
 export interface TreeSession {
@@ -78,6 +78,37 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
     });
   }
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
+}
+
+// The run tag of the session's main: the status view first, else the session list.
+export function mainRunTag(
+  view: Pick<SessionView, 'harness' | 'model' | 'effort'> | null,
+  summary: Pick<SessionSummary, 'harness' | 'model' | 'effort'> | undefined,
+): string | null {
+  return runTag({
+    harness: view?.harness ?? summary?.harness,
+    model: view?.model ?? summary?.model,
+    effort: view?.effort ?? summary?.effort,
+  });
+}
+
+// The agent row's second line: its run tag, its workflow step and, running, where it comes from.
+export function agentMeta(
+  agent: AgentView,
+  workflow: string | undefined,
+  harness: string | null | undefined,
+): string {
+  return [
+    runTag({
+      harness: agent.harness ?? harness,
+      model: agent.model,
+      effort: agent.effort,
+    }),
+    workflow,
+    agent.status === 'running' && !agent.blocked ? agentAction(agent) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export interface SessionGroups {
