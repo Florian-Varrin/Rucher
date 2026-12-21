@@ -20,6 +20,7 @@ import {
   findingsData,
   injectedContext,
   kindsListData,
+  launchFixes,
   kindsShowData,
   launchProposalView,
   launchedContext,
@@ -575,6 +576,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const agent = carnet.agents.later(session.id, params.agent, params.after);
       return { agent: carnet.status.agent(agent) };
     },
+    'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { label: _label, recommended: _recommended, ...pick } = params.option;
+      const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+      tellMain(connection, carnet, session.id, result.contexts);
+      await carryOut(result.effects);
+      if (result.toMain) await runners.send(params.session, { text: result.toMain });
+      return {
+        done: result.done,
+        ...(result.open ? { open: result.open } : {}),
+        ...(result.proposal ? { proposal: result.proposal } : {}),
+      };
+    },
     'queue.reorder': (params: { session: string; agents: string[] }) => {
       const { carnet, session } = runners.resolve(params.session);
       const pinned = carnet.agents
@@ -608,12 +625,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.decisions,
         params.override === true,
       );
+      const fixes = launchFixes(carnet, session.id, result, params.decisions, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
       tellMain(connection, carnet, session.id, [
         ...triagedContexts(result),
         ...discussionContexts(result.discussing),
+        ...fixes.contexts,
       ]);
-      await carryOut(result.effects);
-      return decideResultData(carnet, result);
+      await carryOut([...result.effects, ...fixes.effects]);
+      if (fixes.inMain) await runners.send(params.session, { text: fixes.inMain });
+      return decideResultData(carnet, result, fixes);
     },
     'discussion.open': (
       params: { session: string; agent: string; item: DiscussionItem; n: number },

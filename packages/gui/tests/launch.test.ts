@@ -257,6 +257,7 @@ test('a ready proposal fills the form, and the launch carries the proposal', () 
     status: 'ready' as const,
     request: { instruction: 'Audit the TTLs. Then report.' },
     label: 'Audit the TTLs.',
+    problem: null,
     fields: {
       name: 'ttl-audit',
       task: 'Audit the TTLs',

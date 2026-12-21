@@ -83,6 +83,7 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
   },
   later: {
     option: `- **Later:** nothing. The agent stays waiting.`,
+    after: `- **Later, after {{agent}}:** \`agent_step later_after\` with \`after: {{agent}}\`. The agent waits until {{agent}} has handed in or closed, then comes back first.`,
   },
   modify: {
     option: `- **Modify** (the question's free text): \`agent_step answered\` with \`next: running\`, then \`SendMessage\` the human's changes to the fork. It revises its work and finishes again, possibly with new questions.`,

@@ -271,7 +271,7 @@ export interface PromoteResult {
 }
 
 // A cold agent has no conversation to resume as a fork.
-function promotionIsCold(
+export function promotionIsCold(
   current: Agent,
   input: PromoteInput,
   kindDef: KindDefinition | undefined,

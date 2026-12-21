@@ -17,6 +17,8 @@ export interface LaunchProposal {
   request: LaunchRequest;
   // Null until the main has prepared it.
   fields: LaunchProposalFields | null;
+  // Why the server did not launch it, when it made the proposal.
+  problem: string | null;
   agentId: number | null;
   createdAt: string;
 }
@@ -27,6 +29,7 @@ interface LaunchProposalRow {
   status: LaunchProposalStatus;
   request: string;
   fields: string | null;
+  problem: string | null;
   agent_id: number | null;
   created_at: string;
 }
@@ -43,6 +46,7 @@ function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
     status: row.status,
     request,
     fields,
+    problem: row.problem,
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     createdAt: row.created_at,
   };
@@ -106,11 +110,11 @@ function setStatus(
   ctx: Ctx,
   proposal: LaunchProposal,
   status: LaunchProposalStatus,
-  extra: { fields?: LaunchProposalFields; agentId?: number } = {},
+  extra: { fields?: LaunchProposalFields; agentId?: number; problem?: string } = {},
 ): LaunchProposal {
   ctx.db
     .prepare(
-      `UPDATE launch_proposals SET status = ?, fields = ?, agent_id = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE launch_proposals SET status = ?, fields = ?, agent_id = ?, problem = ?, updated_at = ? WHERE id = ?`,
     )
     .run(
       status,
@@ -120,6 +124,7 @@ function setStatus(
           ? JSON.stringify(proposal.fields)
           : null,
       extra.agentId ?? proposal.agentId,
+      extra.problem ?? proposal.problem,
       nowIso(ctx),
       proposal.id,
     );
@@ -143,8 +148,12 @@ export function readyLaunchProposal(
   session: string,
   id: number,
   fields: LaunchProposalFields,
+  problem?: string,
 ): LaunchProposal {
-  return setStatus(ctx, requireOpen(ctx, session, id), 'ready', { fields });
+  return setStatus(ctx, requireOpen(ctx, session, id), 'ready', {
+    fields,
+    ...(problem ? { problem } : {}),
+  });
 }
 
 export function dismissLaunchProposal(ctx: Ctx, session: string, id: number): LaunchProposal {

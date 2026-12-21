@@ -183,6 +183,8 @@ function optionsBlock(
     rest.unshift(...first.splice(QUESTION_OPTIONS - 1));
   }
   const offWorkflow = workflowStep !== undefined && !back;
+  const after = part('later', 'after', server) ?? '';
+  rest.push(...(input.running ?? []).map((agent) => fill(after, { agent })));
   const modify = part('modify', 'option', server) ?? '';
   return [...optionPages(first, rest, offWorkflow, server), modify, ...steps].filter(Boolean);
 }
@@ -241,6 +243,8 @@ export interface NextStepsInput {
   // It kept findings to fix once promoted to this kind.
   promoteTo?: string | undefined;
   worktreeKinds: readonly string[];
+  // The other agents at work: a Later can wait on each.
+  running?: readonly string[] | undefined;
   delivery?: Delivery | undefined;
   // The server runs the agents: no launch call and no SendMessage for the main to make.
   server?: boolean | undefined;

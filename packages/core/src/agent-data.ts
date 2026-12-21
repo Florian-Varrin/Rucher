@@ -7,6 +7,7 @@ import type {
 } from '@rucher/protocol';
 import type { RunStep } from '@rucher/render';
 import type { AnswerResult } from './actions/agents.ts';
+import { type FixOutcome, NO_FIXES } from './actions/fixes.ts';
 import type { DecideResult } from './actions/findings.ts';
 import type { Carnet } from './carnet.ts';
 import { questionOptions } from './question-options.ts';
@@ -102,10 +103,16 @@ export function answerResultData(carnet: Carnet, result: AnswerResult): AnswerRe
   };
 }
 
-export function decideResultData(carnet: Carnet, result: DecideResult): DecideResultData {
+export function decideResultData(
+  carnet: Carnet,
+  result: DecideResult,
+  fixes: Pick<FixOutcome, 'launched' | 'proposals'> = NO_FIXES,
+): DecideResultData {
   const { step, ...rest } = result;
   return {
     ...rest,
+    launched: fixes.launched,
+    proposals: fixes.proposals,
     agent: carnet.status.agent(result.agent),
     discussing: result.discussing.map((discussion) => discussion.n),
     sent: result.sent.map((finding) => finding.n),

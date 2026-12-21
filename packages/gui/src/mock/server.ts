@@ -619,6 +619,7 @@ export function serveMock(
           request,
           label: request.instruction.split(/(?<=[.!?])\s/)[0]!,
           fields: null,
+          problem: null,
           createdAt: new Date().toISOString(),
         });
         queueMicrotask(() => changed(view.id, 'launch_proposal', String(id)));

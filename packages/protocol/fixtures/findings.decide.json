@@ -122,7 +122,9 @@
           "rounds": 2,
           "used": 0
         }
-      }
+      },
+      "launched": ["fix-session"],
+      "proposals": []
     }
   }
 }

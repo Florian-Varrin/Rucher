@@ -4,6 +4,8 @@ import {
   AgentCloseParamsSchema,
   AgentCloseResultSchema,
   AgentLaterParamsSchema,
+  AgentNextParamsSchema,
+  AgentNextResultSchema,
   AgentLaterResultSchema,
   AgentCreateParamsSchema,
   AgentCreateResultSchema,
@@ -177,6 +179,7 @@ export const METHODS = {
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
   'agent.later': finalMethod(AgentLaterParamsSchema, AgentLaterResultSchema),
+  'agent.next': finalMethod(AgentNextParamsSchema, AgentNextResultSchema),
   'queue.reorder': finalMethod(QueueReorderParamsSchema, QueueReorderResultSchema),
 
   // One method for every target, so @agent needs nothing new.

@@ -66,6 +66,12 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'agent.modify': { action: 'agents.modify', tool: 'agent_modify' },
   'agent.close': { action: 'agents.drop', tool: 'agent_drop' },
   'agent.later': { action: 'agents.later', tool: 'agent_step' },
+  'agent.next': {
+    action: 'agents.next',
+    tool: null,
+    reason:
+      "The supervisor's pick among a waiting agent's options; a main takes the same steps with its own tools, as agent_report's next: text says",
+  },
   'queue.reorder': { action: 'agents.reorderQueue', tool: 'queue_reorder' },
   'chat.send': { action: 'runners.send', tool: null, reason: "The human's message to the main" },
   'chat.interrupt': { action: 'runners.interrupt', tool: null, reason: HUMAN },

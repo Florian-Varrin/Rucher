@@ -78,7 +78,7 @@ test('Config holds every next step and contract, generated from docs/actions and
     deliver: ['keep', 'option', 'commit', 'steps', 'push', 'pr'],
     discuss: ['discuss'],
     inject: ['option', 'steps', 'route'],
-    later: ['option'],
+    later: ['option', 'after'],
     modify: ['option', 'option_server'],
     more: ['option', 'page'],
     plan: ['ask'],

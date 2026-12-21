@@ -84,6 +84,7 @@ export interface LaunchProposalView {
   status: 'requested' | 'ready';
   request: LaunchProposal['request'];
   fields: LaunchProposal['fields'];
+  problem: string | null;
   createdAt: string;
 }
 
@@ -358,6 +359,7 @@ export function launchProposalView(proposal: LaunchProposal): LaunchProposalView
     status: proposal.status === 'ready' ? 'ready' : 'requested',
     request: proposal.request,
     fields: proposal.fields,
+    problem: proposal.problem,
     createdAt: proposal.createdAt,
   };
 }

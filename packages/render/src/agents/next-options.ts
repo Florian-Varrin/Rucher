@@ -1,0 +1,90 @@
+import type { NextType } from '@rucher/protocol';
+
+// The wording of what a waiting agent offers the supervisor, and of what the server then says on
+// the supervisor's behalf to the main.
+
+const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+export interface OptionLabelInput {
+  kind?: string | undefined;
+  target?: string | undefined;
+  after?: string | undefined;
+  round?: { used: number; rounds: number } | undefined;
+  // Later on an applied agent that is only waiting for a commit.
+  notYet?: boolean | undefined;
+}
+
+export function optionLabel(type: NextType, input: OptionLabelInput = {}): string {
+  const round = input.round ? ` (round ${input.round.used + 1} of ${input.round.rounds})` : '';
+  switch (type) {
+    case 'answer':
+      return 'Answer the questions';
+    case 'triage':
+      return 'Triage the findings';
+    case 'resume':
+      return 'Resume';
+    case 'apply':
+      return 'Apply';
+    case 'commit':
+      return 'Commit';
+    case 'inject':
+      return 'Inject';
+    case 'summarize':
+      return 'Inject and summarize';
+    case 'promote':
+      return `${capitalized(input.kind ?? '')} next`;
+    case 'spawn':
+      return `Spawn ${input.kind ?? ''}`;
+    case 'send-back':
+      return `Send back to ${input.target}${round}`;
+    case 'back':
+      return `Back to ${input.target}${input.round ? ` (round ${input.round.used} of ${input.round.rounds})` : ''}`;
+    case 'close':
+      return 'Close';
+    case 'later':
+      return input.notYet ? 'Not yet' : 'Later';
+    case 'later-after':
+      return `Later, after ${input.after}`;
+  }
+}
+
+export function applyMessage(agent: string): string {
+  return `Apply ${agent}.`;
+}
+
+export function commitMessage(agent: string): string {
+  return `${agent} is tested: commit it.`;
+}
+
+export function summarizeMessage(agent: string, part: string): string {
+  return `Summarize what ${agent} handed in (${part}), just injected, in at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now mine, with a recommendation.`;
+}
+
+export const INJECTED_NOTE = 'injected';
+
+export function injectedLine(agent: string, lineCount: number): string {
+  return `${agent} injected (${lineCount} line${lineCount === 1 ? '' : 's'}).`;
+}
+
+interface FixedFinding {
+  n: number;
+  severity: string;
+  location: string | null;
+  text: string;
+  fix: string | null;
+}
+
+/** What the main is asked when the supervisor has findings fixed in main. */
+export function inMainMessage(review: string, findings: readonly FixedFinding[]): string {
+  const lines = findings.map((finding) => {
+    const where = finding.location ? ` ${finding.location}` : '';
+    const fix = finding.fix ? ` (fix: ${finding.fix})` : '';
+    return `${finding.n}. [${finding.severity}]${where}: ${finding.text}${fix}`;
+  });
+  return [`Fix in main, one at a time, these findings of ${review}:`, ...lines].join('\n');
+}
+
+/** The task of an agent launched to fix findings of a review. */
+export function fixTask(review: string, numbers: readonly number[]): string {
+  return `Fix finding${numbers.length === 1 ? '' : 's'} ${numbers.join(', ')} of ${review}`;
+}

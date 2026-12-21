@@ -1055,6 +1055,8 @@ BEGIN
   WHERE session = NEW.session AND later = 'after' AND later_after = NEW.name;
 END;
 `,
+  // Why a proposal the server made was not launched, for the supervisor to read.
+  `ALTER TABLE launch_proposals ADD COLUMN problem TEXT;`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

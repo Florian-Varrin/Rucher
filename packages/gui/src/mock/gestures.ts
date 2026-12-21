@@ -219,6 +219,8 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       deferred,
       sent: sent.map((finding) => finding.n),
       outcome,
+      launched: [],
+      proposals: [],
       ...(note ? { note } : {}),
     };
   }
@@ -230,7 +232,11 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
   }
 
   function summary(agent: AgentView): ReportSummaryData {
-    const base = { agent, reportPath: agent.reportPath ?? `${REPORTS}/${agent.name}.md` };
+    const base = {
+      agent,
+      reportPath: agent.reportPath ?? `${REPORTS}/${agent.name}.md`,
+      options: [],
+    };
     switch (agent.name) {
       case PLAN: {
         const open = questions.filter((question) => question.answer === null).length;

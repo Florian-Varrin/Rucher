@@ -114,6 +114,8 @@ export const LaunchProposalViewSchema = z.object({
   // The request's instruction as one line, for a client to list it.
   label: z.string(),
   fields: LaunchProposalFieldsSchema.nullable(),
+  // Why the server did not launch it itself; for the supervisor to read, never part of the task.
+  problem: z.string().nullable(),
   createdAt: z.string(),
 });
 export type LaunchProposalView = z.infer<typeof LaunchProposalViewSchema>;

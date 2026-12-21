@@ -106,6 +106,10 @@ function nextStepsInput(
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     promoteTo: keptToPromote(carnet, session, agent),
     worktreeKinds: worktreeKinds(carnet),
+    running: carnet.agents
+      .list(session)
+      .filter((other) => other.status === 'running' && other.name !== agent.name)
+      .map((other) => other.name),
     delivery: held ? undefined : delivery(carnet, agent),
     server: runsAgents(carnet, session),
   };

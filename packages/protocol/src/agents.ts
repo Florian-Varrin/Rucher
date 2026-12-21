@@ -151,6 +151,42 @@ export type RunStepData = z.infer<typeof RunStepSchema>;
 
 const lines = z.array(z.string());
 
+export const NEXT_TYPES = [
+  'answer',
+  'triage',
+  'resume',
+  'apply',
+  'commit',
+  'inject',
+  'summarize',
+  'promote',
+  'spawn',
+  'send-back',
+  'back',
+  'close',
+  'later',
+  'later-after',
+] as const;
+export type NextType = (typeof NEXT_TYPES)[number];
+
+// One next action of a waiting agent, picked back with agent.next.
+export const NextOptionSchema = z.object({
+  type: z.enum(NEXT_TYPES),
+  label: z.string(),
+  recommended: z.boolean(),
+  // promote, spawn: the kind it continues as or starts.
+  kind: z.string().optional(),
+  // spawn: the workflow run whose next step it takes.
+  workflowRun: z.number().int().positive().optional(),
+  // send-back: the agent the work goes back to; back: the agent the loop resumes.
+  target: z.string().optional(),
+  // later-after: the running agent the item waits on.
+  after: z.string().optional(),
+  // send-back, back: the round of the loop this gesture is, out of its rounds.
+  round: z.object({ used: count, rounds: count }).optional(),
+});
+export type NextOptionData = z.infer<typeof NextOptionSchema>;
+
 // The facts of a report preview: excerpts of the sections each contract requires, and state.
 export const ReportSummarySchema = z.object({
   agent: AgentViewSchema,
@@ -183,6 +219,8 @@ export const ReportSummarySchema = z.object({
   recommendedThen: RecommendedThenSchema.optional(),
   // The then steps its next action offers, the one it leads with first.
   then: z.array(z.string()).optional(),
+  // What the supervisor can do next on it, the recommended one first.
+  options: z.array(NextOptionSchema),
   // The report's opening, when it holds none of the contract sections.
   excerpt: lines.optional(),
   // Why its environment stopped it, and what it tried.
@@ -302,6 +340,26 @@ export const AgentLaterParamsSchema = z.object({
 });
 export const AgentLaterResultSchema = z.object({ agent: AgentViewSchema });
 
+// Carries out one of the agent's next options. The supervisor's own words go in `text`: what a
+// send-back or a modification says. A promotion may also carry how it starts.
+export const AgentNextParamsSchema = z.object({
+  session,
+  agent,
+  option: NextOptionSchema.partial({ label: true, recommended: true }).extend({
+    mode: AgentModeSchema.optional(),
+    mission: z.string().optional(),
+    repo: z.string().min(1).optional(),
+  }),
+  text: z.string().optional(),
+});
+export const AgentNextResultSchema = z.object({
+  // What was done, as a line.
+  done: z.string(),
+  // The supervisor goes on in a view: answers, triage, a launch proposal or a promotion's form.
+  open: z.enum(['questions', 'triage', 'proposal', 'promote']).optional(),
+  proposal: z.number().int().positive().optional(),
+});
+
 const discussing = z.array(itemNumber);
 
 export const DISCUSSION_ITEMS = ['finding', 'question'] as const;
@@ -417,6 +475,10 @@ export const DecideResultSchema = z.object({
   // The closing note, when the reviewer closed.
   note: z.string().optional(),
   step: RunStepSchema.optional(),
+  // A server session launches the agents the round routed to: their names, then the launch
+  // proposals made for those that need the supervisor's choice.
+  launched: z.array(z.string()),
+  proposals: z.array(z.number().int().positive()),
 });
 export type DecideResultData = z.infer<typeof DecideResultSchema>;
 

@@ -266,6 +266,7 @@ import {
   type PromoteResult,
 } from './actions/launch.ts';
 import { inject, type InjectInput, type InjectResult } from './actions/report.ts';
+import { nextAction, type NextOutcome, type NextPick } from './actions/next.ts';
 import type { ReportSummary } from '@rucher/render';
 import { summarizeReport } from './kinds.ts';
 import {
@@ -659,6 +660,14 @@ export class Carnet {
     // The promotion, its run's advance and the kept report, as one.
     promoteWith: (session: string, name: string, input: PromoteInput): PromoteResult =>
       this.write(() => promote(this, session, name, parseAction('agent.promote', input))),
+    // What the supervisor picked among the agent's options, carried out.
+    next: (
+      session: string,
+      name: string,
+      pick: NextPick,
+      text: string | undefined,
+      host: LaunchHost,
+    ): NextOutcome => this.write(() => nextAction(this, session, name, pick, text, host)),
     // A read: the report preview and the next steps.
     summary: (session: string, name: string): ReportSummary => summarizeReport(this, session, name),
     inject: (session: string, name: string, input: InjectInput = {}): InjectResult =>
@@ -824,8 +833,8 @@ export class Carnet {
     // The main's gesture: checks the fields, then keeps the proposal ready for the human.
     prepare: (session: string, id: number, fields: LaunchProposalFields, host?: LaunchHost) =>
       this.write(() => prepareProposal(this, session, id, fields, host)),
-    ready: (session: string, id: number, fields: LaunchProposalFields) =>
-      this.write(() => readyLaunchProposal(this.ctx, session, id, fields)),
+    ready: (session: string, id: number, fields: LaunchProposalFields, problem?: string) =>
+      this.write(() => readyLaunchProposal(this.ctx, session, id, fields, problem)),
     launched: (session: string, id: number, agentId: number) =>
       this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
     dismiss: (session: string, id: number) =>

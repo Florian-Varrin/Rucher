@@ -1,6 +1,6 @@
 import { rucherPaths } from '@rucher/system';
 import type { EnrichedAgentView } from './status/view.ts';
-import { RucherError } from '@rucher/protocol';
+import { type NextOptionData, RucherError } from '@rucher/protocol';
 import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
 import { deliverablesOf, shortId } from '@rucher/carnet';
 import { agentTag } from '@rucher/render';
@@ -23,6 +23,7 @@ import type { Carnet } from './carnet.ts';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
 import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
+import { nextOptions } from './next-options.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
@@ -200,7 +201,10 @@ function topLevelItems(text: string | undefined, max: number): string[] {
   );
 }
 
-export type EnrichedReportSummary = ReportSummary & { agent: EnrichedAgentView };
+export type EnrichedReportSummary = ReportSummary & {
+  agent: EnrichedAgentView;
+  options: NextOptionData[];
+};
 
 export function summarizeReport(
   carnet: Carnet,
@@ -220,6 +224,7 @@ export function summarizeReport(
     step: runStepOf(carnet, agent),
     recommendedThen: agent.recommendedThen ?? undefined,
     next: nextSteps(carnet, session, agent),
+    options: nextOptions(carnet, session, agent),
   };
   const then = nextThen(carnet, session, agent);
   if (then.length > 0) summary.then = then;

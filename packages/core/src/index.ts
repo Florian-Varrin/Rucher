@@ -254,6 +254,8 @@ export {
   runsAgents,
 } from './agent-runtime.ts';
 export { type ProposalInput, threadView } from './actions/discussions.ts';
+export { type FixOutcome, launchFixes } from './actions/fixes.ts';
+export { type NextOutcome, type NextPick } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
