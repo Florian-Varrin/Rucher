@@ -200,12 +200,25 @@ export interface PreparedResume {
   notices: string[];
 }
 
+// Resolves the age first, so every entry point refuses the same sessions.
+function refuseArchived(carnet: Carnet, current: Session): void {
+  carnet.sessions.sweepAged();
+  const session = carnet.sessions.require(current.id);
+  if (session.archivedAt === null) return;
+  throw new RucherError(
+    'SESSION_ARCHIVED',
+    `Session ${sessionLabel(session)} is archived: it was cleaned and cannot be resumed`,
+    withWorkspace('rucher sessions --all', session.workspace),
+  );
+}
+
 export function prepareResume(
   carnet: Carnet,
   session: Session,
   env: NodeJS.ProcessEnv,
   options: { model?: string | undefined; injection: RucherInjection },
 ): PreparedResume {
+  refuseArchived(carnet, session);
   const workspace = prepareSession(carnet, session, env);
   const cwd = sessionDirectory(session);
   const systemAppend = appendPromptFile(workspace, session, env);
@@ -358,6 +371,7 @@ export function prepareServerResume(
   session: Session,
   env: NodeJS.ProcessEnv,
 ): ServerStart {
+  refuseArchived(carnet, session);
   if (interfaceById(session.interface).mode !== 'server') {
     const label = sessionLabel(session);
     throw new RucherError(

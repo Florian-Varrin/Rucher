@@ -35,6 +35,7 @@ import {
 } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
 import { handedOn, type RunStart } from './workflow-steps.ts';
@@ -150,7 +151,13 @@ import {
   promoteSession,
   renameSession,
   resetDeadSessions,
-  staleTempSessions,
+  agedSessions,
+  archiveSessionRow,
+  sessionStates,
+  type ActivityOverlay,
+  type AgeThresholds,
+  type SessionState,
+  DEFAULT_AGE_THRESHOLDS,
   sessionByHarnessProcess,
   sessionByName,
   touchSession,
@@ -268,6 +275,22 @@ export class Carnet {
     return loadWorkflows(kinds, rucherPaths(this.env).config, this.workspace);
   }
 
+  ageThresholds(): AgeThresholds {
+    const { values } = resolvedConfig(this.env, this.workspace, {
+      strict: false,
+      profiles: false,
+    });
+    const pick = (kind: 'named' | 'tmp') => {
+      const fallback = DEFAULT_AGE_THRESHOLDS[kind];
+      const read = (name: keyof typeof fallback) => {
+        const value = values.get(`sessions.age.${kind}.${name}`);
+        return typeof value === 'number' ? value : fallback[name];
+      };
+      return { past: read('past'), dormant: read('dormant'), archived: read('archived') };
+    };
+    return { named: pick('named'), tmp: pick('tmp') };
+  }
+
   suggestLaunch(session: string, input: LaunchSuggestInput, host: LaunchHost): LaunchSuggestion {
     return suggestLaunch(this, session, input, host);
   }
@@ -309,15 +332,24 @@ export class Carnet {
       this.write(() => adoptTitle(this.ctx, id, title)),
     list: (options?: ListSessionsOptions) => listSessions(this.ctx, options),
     // Purge also deletes the session's transcript files and their search rows.
-    drop: (id: string, options: { purge?: boolean | undefined } = {}) =>
+    drop: (
+      id: string,
+      options: { purge?: boolean | undefined; overlay?: ActivityOverlay | undefined } = {},
+    ) =>
       this.write(() => {
-        const session = dropSession(this.ctx, id);
+        const session = dropSession(this.ctx, id, options.overlay);
         this.releaseClosedSandboxes(id);
         if (!options.purge) return { ...session, transcripts: [] };
+        return { ...session, transcripts: this.sessions.purgeTranscripts(id) };
+      }),
+    // Deletes the transcript files of a session and its conversation from the search index.
+    purgeTranscripts: (id: string): string[] =>
+      this.write(() => {
+        const session = requireSession(this.ctx, id);
         forgetTranscript(this.ctx, id);
         const transcripts = sessionFiles(session)?.transcriptFiles(session, this.env) ?? [];
         for (const file of transcripts) rmSync(file, { recursive: true, force: true });
-        return { ...session, transcripts };
+        return transcripts;
       }),
     // Deletes the row, so its name is free again.
     discard: (id: string) => this.write(() => discardSession(this.ctx, id)),
@@ -374,8 +406,24 @@ export class Carnet {
     rename: (id: string, name: string) => this.write(() => renameSession(this.ctx, id, name)),
     promote: (id: string, name?: string) => this.write(() => promoteSession(this.ctx, id, name)),
     demote: (id: string) => this.write(() => demoteSession(this.ctx, id)),
-    staleTemp: (olderThanMilliseconds: number) =>
-      staleTempSessions(this.ctx, olderThanMilliseconds),
+    // Activity and age of each session; thresholds come from `sessions.age`.
+    states: (
+      sessions: readonly Session[],
+      overlays?: ReadonlyMap<string, ActivityOverlay>,
+    ): Map<string, SessionState> =>
+      sessionStates(this.ctx, sessions, this.ageThresholds(), overlays),
+    aged: (): Session[] =>
+      agedSessions(this.ctx, listSessions(this.ctx, { includeTemp: true }), this.ageThresholds()),
+    // Stamps archived_at and closes the agents of idle sessions whose age reached archived.
+    sweepAged: (): Session[] =>
+      this.write(() => {
+        const aged = this.sessions.aged();
+        for (const session of aged) {
+          archiveSessionRow(this.ctx, session.id);
+          this.releaseClosedSandboxes(session.id);
+        }
+        return aged;
+      }),
     resetDead: (isAlive: (processId: number) => boolean) =>
       this.write(() => resetDeadSessions(this.ctx, isAlive)),
     move: (id: string, targetWorkspace: string, options?: MoveOptions) =>
@@ -748,8 +796,10 @@ export class Carnet {
   };
 
   readonly status = {
-    view: (options: StatusViewOptions) => statusView(this.ctx, options),
-    session: (session: Session, kind?: string) => sessionView(this.ctx, session, kind),
+    view: (options: StatusViewOptions) =>
+      statusView(this.ctx, { ...options, thresholds: options.thresholds ?? this.ageThresholds() }),
+    session: (session: Session, kind?: string) =>
+      sessionView(this.ctx, session, kind, this.ageThresholds()),
     agent: (agent: Agent) => agentView(this.ctx, agent),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),

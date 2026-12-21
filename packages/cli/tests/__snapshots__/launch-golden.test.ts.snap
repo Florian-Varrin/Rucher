@@ -185,8 +185,6 @@ This is the Rucher session <short-1> (temp) of the shop workspace.
 
 exports[`launch commands, env, notices and prompt files stay byte-identical > notices 1`] = `
 "no conversation yet for <short-1>: starting it
-warning: session <id-1> is archived
-no conversation yet for <short-1>: starting it
 "
 `;
 
@@ -230,45 +228,6 @@ Rucher rules:
 - Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
 
 This is the Rucher session shop-auth (active) of the shop workspace.
-"
-`;
-
-exports[`launch commands, env, notices and prompt files stay byte-identical > resume archived 1`] = `
-"{
-  "command": "claude",
-  "args": [
-    "--session-id",
-    "<id-1>",
-    "--append-system-prompt-file",
-    "<RUCHER_HOME>/state/prompts/<id-1>.md",
-    "--add-dir",
-    "<api>",
-    "--plugin-dir",
-    "<repository>/plugins/claude-code",
-    "--mcp-config",
-    "{\\"mcpServers\\":{\\"rucher\\":{\\"command\\":\\"<node>\\",\\"args\\":[\\"<repository>/packages/cli/dist/cli.mjs\\",\\"mcp\\"],\\"env\\":{}}}}"
-  ],
-  "cwd": "<root>",
-  "env": {
-    "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "RUCHER_PROMPT_VERSION": "731533e298bd",
-    "RUCHER_SESSION_ID": "<id-1>",
-    "RUCHER_SESSION_NAME": "",
-    "RUCHER_WS": "shop"
-  }
-}
---- prompt ---
-Rucher rules:
-- Agents work in parallel; the human handles their results one at a time, in the order they choose.
-- The human decides: only they launch agents and ask for a report or its next action. Agents propose.
-- Agent statuses, the Main line and the journal live in Carnet: update them through its tools before and after each piece of work, so the human's pane stays true. Status files and status updates in the chat duplicate it.
-- When an agent finishes, say only "<name> finished, report ready", and leave its report and final message alone until the human asks for them or its next action (/rucher:next), even when answering about something else: the human picks what to handle and when.
-- Agents follow their kind's contract: a report in a file ending with Learnings, agent_done as their last tool action, then one line that carries no results. The main sorts their Learnings at the end of a step.
-- Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files. None overrides a kind's contract: its access, deliverable and final action.
-- The rucher skill holds the workflow: load it to launch agents or handle their results.
-- Only the human applies, tests and commits an agent's work. Agents do not commit, push or stash.
-
-This is the Rucher session <short-1> (temp) of the shop workspace.
 "
 `;
 

@@ -307,6 +307,7 @@ export type {
 } from './actions/agents.ts';
 export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
 export type { BriefResult } from './actions/brief.ts';
+export { archiveSession, type ArchiveSessionOptions } from './actions/sessions.ts';
 export type {
   CreateAgentInput,
   CreateResult,

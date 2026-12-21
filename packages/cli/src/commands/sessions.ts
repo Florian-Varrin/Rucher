@@ -1,3 +1,4 @@
+import { RucherError } from '@rucher/protocol';
 import { processAlive } from '@rucher/system';
 import {
   type Carnet,
@@ -9,7 +10,9 @@ import {
   type MoveOptions,
   repoPathFor,
   type Session,
+  archiveSession,
   gitCleanup,
+  type SessionState,
   shortId,
 } from '@rucher/core';
 import { paint } from '../color.ts';
@@ -29,12 +32,13 @@ function lastActive(at: string, now: Date): string {
     : date.toISOString().slice(0, 10);
 }
 
-function row(carnet: Carnet, session: Session, now: Date): string[] {
+function row(carnet: Carnet, session: Session, state: SessionState, now: Date): string[] {
   const open = carnet.agents.list(session.id).length;
   return [
     session.name ?? session.id.slice(0, 8),
     session.kind,
-    session.archivedAt !== null ? 'archived' : session.status,
+    state.activity,
+    state.age,
     repoPathFor(carnet.workspace, session.cwd) ?? session.repo ?? '',
     lastActive(session.lastActiveAt, now),
     open ? `${open} agent${open > 1 ? 's' : ''}` : '',
@@ -44,17 +48,22 @@ function row(carnet: Carnet, session: Session, now: Date): string[] {
 
 export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = {}): void {
   const colors = paint(io);
-  const sessions = carnet.sessions.list({
-    includeTemp: options.all,
-    includeArchived: options.all,
+  const listed = carnet.sessions.list({ includeTemp: true, includeArchived: options.all });
+  const states = carnet.sessions.states(listed);
+  const sessions = listed.filter((session) => {
+    const age = states.get(session.id)?.age;
+    return options.all || (age !== 'dormant' && age !== 'archived');
   });
   if (sessions.length === 0) {
-    const hint = options.all ? '' : ' (temp and archived ones are hidden, use --all)';
+    const hint = options.all ? '' : ' (dormant and archived ones are hidden, use --all)';
     io.stdout(`${colors.dim(`no active session yet${hint}`)}\n`);
     return;
   }
   const now = options.now ?? new Date();
-  const rows = sessions.map((session) => ({ session, cells: row(carnet, session, now) }));
+  const rows = sessions.map((session) => ({
+    session,
+    cells: row(carnet, session, states.get(session.id)!, now),
+  }));
   const widths = rows.reduce<number[]>(
     (current, { cells }) =>
       cells.map((cell, column) => Math.max(current[column] ?? 0, cell.length)),
@@ -65,7 +74,7 @@ export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = 
       const padded = column < cells.length - 1 ? cell.padEnd(widths[column] ?? 0) : cell;
       if (column === 0) return colors.bold(padded);
       if (column === 1 && session.kind === 'temp') return colors.dim(padded);
-      if (column === 2 && session.archivedAt !== null) return colors.dim(padded);
+      if (column === 3 && session.archivedAt !== null) return colors.dim(padded);
       return padded;
     });
     return styled.join('  ').trimEnd();
@@ -158,42 +167,31 @@ function droppedLines(dropped: { transcripts: string[] }, purge: boolean | undef
   return dropped.transcripts.map((file) => `  deleted ${file}\n`).join('');
 }
 
-export interface DropOptions {
+export interface ArchiveOptions {
   purge?: boolean | undefined;
 }
 
-export function sessionsDrop(
+export function sessionsArchive(
   carnet: Carnet,
   reference: string,
   io: Io,
-  options: DropOptions = {},
+  options: ArchiveOptions = {},
 ): void {
   const session = findSession(carnet, reference);
   if (options.purge && session.status === 'running') {
     throw new CliError(
       `Session ${label(session)} is running`,
-      'drop it with --purge once it has ended',
+      'archive it with --purge once it has ended',
     );
   }
-  const dropped = carnet.sessions.drop(session.id, { purge: options.purge });
-  io.stdout(`archived ${label(session)}\n${droppedLines(dropped, options.purge)}`);
-}
-
-const UNIT_MILLISECONDS: Readonly<Record<string, number>> = {
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-};
-
-export function parseDuration(value: string): number {
-  const match = /^(\d+(?:\.\d+)?)([mhd]?)$/.exec(value.trim());
-  if (!match)
-    throw new CliError(`Invalid duration "${value}"`, 'use a number of days, or 30m, 12h, 7d');
-  return Number(match[1]) * (UNIT_MILLISECONDS[match[2] || 'd'] ?? 0);
+  const archived = archiveSession(carnet, session.id, {
+    purge: options.purge,
+    report: (line) => io.stdout(`${line}\n`),
+  });
+  io.stdout(`archived ${label(session)}\n${droppedLines(archived, options.purge)}`);
 }
 
 export interface CleanOptions {
-  olderThan?: string | undefined;
   purge?: boolean | undefined;
   dryRun?: boolean | undefined;
   force?: boolean | undefined;
@@ -201,25 +199,35 @@ export interface CleanOptions {
 }
 
 export function sessionsClean(carnet: Carnet, io: Io, options: CleanOptions = {}): void {
-  const olderThan = parseDuration(options.olderThan ?? '7d');
   if (!options.dryRun) {
     for (const session of carnet.sessions.resetDead(options.isAlive ?? processAlive)) {
       io.stdout(`${label(session)} was marked running but its process is gone: now idle\n`);
     }
   }
-  const stale = carnet.sessions.staleTemp(olderThan);
-  if (stale.length === 0) {
-    io.stdout(`no temp session idle for more than ${options.olderThan ?? '7d'}\n`);
-  }
-  for (const session of stale) {
+  const aged = carnet.sessions.aged();
+  if (aged.length === 0) io.stdout('no session reached the archive age\n');
+  for (const session of aged) {
     if (options.dryRun) {
       io.stdout(
         `would archive ${label(session)}${options.purge ? ' and delete its transcript' : ''}\n`,
       );
       continue;
     }
-    const dropped = carnet.sessions.drop(session.id, { purge: options.purge });
-    io.stdout(`archived ${label(session)}\n${droppedLines(dropped, options.purge)}`);
+    try {
+      const archived = carnet.sessions.drop(session.id, { purge: options.purge });
+      io.stdout(`archived ${label(session)}\n${droppedLines(archived, options.purge)}`);
+    } catch (error) {
+      if (!(error instanceof RucherError) || error.code !== 'SESSION_NOT_IDLE') throw error;
+      io.stdout(`skipped ${label(session)}: not idle\n`);
+    }
+  }
+  if (options.purge && !options.dryRun) {
+    const archived = carnet.sessions.list({ includeTemp: true, includeArchived: true });
+    for (const session of archived.filter((listed) => listed.archivedAt !== null)) {
+      const transcripts = carnet.sessions.purgeTranscripts(session.id);
+      if (transcripts.length === 0) continue;
+      io.stdout(`purged ${label(session)}\n${droppedLines({ transcripts }, true)}`);
+    }
   }
   gitCleanup(carnet, (line) => io.stdout(`${line}\n`), {
     force: options.force,

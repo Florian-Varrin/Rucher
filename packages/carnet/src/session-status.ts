@@ -23,6 +23,8 @@ export interface ActivityOverlay {
   permissionPending?: boolean | undefined;
   // Known by a caller that already built the agent views.
   agentWaiting?: boolean | undefined;
+  // The caller is this session's own main: its running turn is not work to wait for.
+  ownTurn?: boolean | undefined;
 }
 
 export interface SessionState {
@@ -75,7 +77,8 @@ export function sessionActivity(
   if (overlay.permissionPending || turn.turn === 'waiting') {
     return 'waiting';
   }
-  if (turn.turn === 'working' || hasRunningAgent(ctx, session.id)) return 'running';
+  if ((turn.turn === 'working' && !overlay.ownTurn) || hasRunningAgent(ctx, session.id))
+    return 'running';
   return 'idle';
 }
 

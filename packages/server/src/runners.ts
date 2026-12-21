@@ -1,4 +1,6 @@
 import {
+  archiveSession,
+  gitCleanup,
   type AgentRuntime,
   type Carnet,
   type CarnetStore,
@@ -14,6 +16,7 @@ import {
   type ServerStart,
   type Session,
   type SessionKind,
+  type SessionState,
   sessionFiles,
   takeMainContext,
 } from '@rucher/core';
@@ -75,14 +78,14 @@ export interface RunnersOptions {
   closeTimeoutMs?: number | undefined;
 }
 
-export function sessionSummary(session: Session): SessionSummary {
+export function sessionSummary(session: Session, state: SessionState): SessionSummary {
   return {
     id: session.id,
     name: session.name,
     workspace: session.workspace,
     kind: session.kind,
-    activity: session.status === 'running' ? 'running' : 'idle',
-    age: session.archivedAt === null ? 'recent' : 'archived',
+    activity: state.activity,
+    age: state.age,
     archivedAt: session.archivedAt,
     interface: session.interface as InterfaceId,
     mode: session.mode,
@@ -275,7 +278,7 @@ export class Runners {
     const live = this.live.get(session.id);
     if (live) {
       refuseClosing(live, session);
-      return sessionSummary(session);
+      return this.summarize(carnet, session);
     }
     if (!options.takeOver || interfaceById(session.interface).mode === 'server') {
       return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
@@ -367,7 +370,7 @@ export class Runners {
     void this.consume(carnet, live);
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
     if (!created) this.agents.resumeDeferred(session.id);
-    return sessionSummary(attached);
+    return this.summarize(carnet, attached);
   }
 
   private async consume(carnet: Carnet, live: Live): Promise<void> {
@@ -584,7 +587,7 @@ export class Runners {
     const live = this.live.get(session.id);
     if (!live) {
       await this.agents.closeSession(carnet, session.id);
-      return sessionSummary(carnet.sessions.require(session.id));
+      return this.summarize(carnet, carnet.sessions.require(session.id));
     }
     live.closing ??= (async () => {
       await this.agents.closeSession(carnet, session.id);
@@ -608,13 +611,50 @@ export class Runners {
       this.options.log(`session ${session.id} closed`);
       return this.release(carnet, live);
     })();
-    return sessionSummary(await live.closing);
+    return this.summarize(carnet, await live.closing);
   }
 
+  // A permission waiting on a runner is known to this server only.
+  summaries(carnet: Carnet, sessions: readonly Session[]): SessionSummary[] {
+    const overlays = new Map(
+      sessions.map((session) => [
+        session.id,
+        { permissionPending: this.permissions.pending(session.id) },
+      ]),
+    );
+    const states = carnet.sessions.states(sessions, overlays);
+    return sessions.map((session) => sessionSummary(session, states.get(session.id)!));
+  }
+
+  summarize(carnet: Carnet, session: Session): SessionSummary {
+    return this.summaries(carnet, [session])[0]!;
+  }
+
+  // A live session must be idle: its runner is closed first. One that is not live archives as is.
   async archive(reference: string, purge = false): Promise<SessionSummary> {
     const { carnet, session } = this.resolve(reference);
+    const live =
+      this.live.has(session.id) || session.status === 'running' || session.attachedTo !== null;
+    if (live) {
+      const overlay = { permissionPending: this.permissions.pending(session.id) };
+      const state = carnet.sessions.states([session], new Map([[session.id, overlay]]));
+      if (state.get(session.id)?.activity !== 'idle') {
+        throw new RucherError(
+          'SESSION_NOT_IDLE',
+          `Session ${session.name ?? session.id} is not idle: archive it once it is`,
+        );
+      }
+    }
     if (this.live.has(session.id)) await this.close(session.id);
-    return sessionSummary(carnet.sessions.drop(session.id, { purge }));
+    const archived = archiveSession(carnet, session.id, { purge });
+    setImmediate(() => {
+      try {
+        gitCleanup(carnet, (line) => this.options.log(line));
+      } catch (error) {
+        this.options.log(`git cleanup after archive failed: ${(error as Error).message}`);
+      }
+    });
+    return this.summarize(carnet, archived);
   }
 
   async closeAll(): Promise<void> {

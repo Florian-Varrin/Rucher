@@ -4,7 +4,7 @@ import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
-import { sessionActivity } from './session-status.ts';
+import { type ActivityOverlay, sessionActivity } from './session-status.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
 import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
@@ -397,10 +397,10 @@ export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)
   return requireSession(ctx, id);
 }
 
-export function dropSession(ctx: Ctx, id: string): Session {
+export function dropSession(ctx: Ctx, id: string, overlay: ActivityOverlay = {}): Session {
   const session = requireSession(ctx, id);
   const live = session.status === 'running' || session.attachedTo !== null;
-  if (live && sessionActivity(ctx, session) !== 'idle') {
+  if (live && sessionActivity(ctx, session, overlay) !== 'idle') {
     throw new RucherError(
       'SESSION_NOT_IDLE',
       `Session ${session.name ?? shortId(session.id)} is not idle: archive it once it is`,
@@ -559,19 +559,6 @@ export function demoteSession(ctx: Ctx, id: string): Session {
   }
   ctx.db.prepare("UPDATE sessions SET kind = 'temp' WHERE id = ?").run(id);
   return requireSession(ctx, id);
-}
-
-export function staleTempSessions(ctx: Ctx, olderThanMilliseconds: number): Session[] {
-  const before = new Date(ctx.now().getTime() - olderThanMilliseconds).toISOString();
-  const rows = ctx.db
-    .prepare(
-      `SELECT ${COLUMNS} FROM sessions
-       WHERE workspace = ? AND kind = 'temp' AND status = 'idle' AND archived_at IS NULL
-         AND last_active_at < ?
-       ORDER BY last_active_at ASC, rowid ASC`,
-    )
-    .all(ctx.workspace, before) as unknown as SessionRow[];
-  return rows.map(toSession);
 }
 
 export function resetDeadSessions(ctx: Ctx, isAlive: (processId: number) => boolean): Session[] {

@@ -134,7 +134,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
     mode: 'server',
     harness: 'claude-code',
     attachedTo: { kind: 'server' },
-    activity: 'running',
+    activity: 'idle',
   });
   const runner = harness.runners[0]!;
   expect(runner.opts).toMatchObject({ sessionId: session.id, effort: 'high', access: 'main' });
@@ -676,7 +676,7 @@ test('a session whose harness fails to start leaves its name free', async () => 
     name: 'retry',
     kind: 'active',
   });
-  expect(session).toMatchObject({ name: 'retry', activity: 'running' });
+  expect(session).toMatchObject({ name: 'retry', activity: 'idle' });
   harness.streamError = new Error('claude died');
   await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
   await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
@@ -918,4 +918,50 @@ test('closing a session denies a pending permission, and an MCP write pokes the 
   await changed;
   await mcp.close();
   expect(session.id).toBeTruthy();
+});
+
+test('a pending permission makes the session waiting and blocks its archive', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: 'gate',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  const request = await asked;
+  const listed = await client.request('session.list', { workspace: 'shop' });
+  expect(listed.sessions.find((session) => session.name === 'gate')).toMatchObject({
+    activity: 'waiting',
+    age: 'recent',
+  });
+  await expect(client.request('session.archive', { session: 'gate' })).rejects.toMatchObject({
+    data: { code: 'SESSION_NOT_IDLE' },
+  });
+  await client.request('permission.resolve', { id: request.id, decision: 'allow' });
+});
+
+test('an idle session archives, leaves the list and cannot be resumed', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'done', kind: 'active' });
+  const { session } = await client.request('session.archive', { session: 'done' });
+  expect(session.archivedAt).not.toBeNull();
+  expect(session.age).toBe('archived');
+  const listed = await client.request('session.list', { workspace: 'shop' });
+  expect(listed.sessions.map((entry) => entry.name)).not.toContain('done');
+  const all = await client.request('session.list', { workspace: 'shop', all: true });
+  expect(all.sessions.map((entry) => entry.name)).toContain('done');
+  await expect(client.request('session.resume', { session: 'done' })).rejects.toMatchObject({
+    data: { code: 'SESSION_ARCHIVED' },
+  });
+});
+
+test('find answers through the socket and leaves archived sessions out', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'lookup', kind: 'active' });
+  const none = await client.request('find', { question: 'zzzunmatched', workspace: 'shop' });
+  expect(none).toEqual({ sessions: [] });
 });

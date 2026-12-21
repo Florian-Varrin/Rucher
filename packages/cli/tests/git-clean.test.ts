@@ -239,7 +239,7 @@ test('--dry-run lists without removing', () => {
   expect(branches(api)).toContain('rucher/main/fix-ab12');
 });
 
-test('sessions clean cleans git after archiving, even with no stale session', () => {
+test('sessions clean cleans git after archiving, even with no aged session', () => {
   const { env, api, workspace, carnet } = setup();
   const done = worktree(api, workspace, 'fix-ab12');
   start(carnet, 'fix', done);
@@ -247,7 +247,7 @@ test('sessions clean cleans git after archiving, even with no stale session', ()
   const io = makeIo({ env });
   sessionsClean(carnet, io, { isAlive: () => true });
   expect(io.output.join('')).toBe(
-    `no temp session idle for more than 7d\nremoved rucher/main/fix-ab12 and its worktree ${done}\n`,
+    `no session reached the archive age\nremoved rucher/main/fix-ab12 and its worktree ${done}\n`,
   );
 });
 

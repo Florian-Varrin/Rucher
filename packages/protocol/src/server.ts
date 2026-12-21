@@ -70,12 +70,16 @@ export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
   purge: z.boolean().optional(),
 });
 
-export const FindParamsSchema = z.object({
-  question: z.string().min(1),
-  workspace: z.string().min(1).optional(),
-  all: z.boolean().optional(),
-  limit: z.number().int().positive().optional(),
-});
+export const FindParamsSchema = z
+  .object({
+    question: z.string().min(1),
+    workspace: z.string().min(1).optional(),
+    all: z.boolean().optional(),
+    limit: z.number().int().positive().optional(),
+  })
+  .refine((params) => params.workspace !== undefined || params.all === true, {
+    message: 'find needs a workspace or all',
+  });
 export const FindResultSchema = z.object({
   sessions: z.array(
     z.object({

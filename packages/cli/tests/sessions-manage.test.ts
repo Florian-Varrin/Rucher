@@ -5,10 +5,9 @@ import { Carnet, MEMORY_DB, openDatabase } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
 import { logOnce } from '../src/commands/log.ts';
 import {
-  parseDuration,
   sessionsClean,
   sessionsDemote,
-  sessionsDrop,
+  sessionsArchive,
   sessionsPromote,
   sessionsRename,
 } from '../src/commands/sessions.ts';
@@ -72,7 +71,7 @@ test('promote needs a name and an unpromoted session; demote keeps the name', ()
   expect(codeOf(() => sessionsDemote(carnet, 'shop-try', makeIo()))).toBe('SESSION_KIND_INVALID');
 });
 
-test('drop archives, and only --purge deletes the transcript', () => {
+test('archive archives, and only --purge deletes the transcript', () => {
   const { root, carnet, session } = shop();
   const config = tempDirectory('claude-config-');
   const project = join(config, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
@@ -82,12 +81,12 @@ test('drop archives, and only --purge deletes the transcript', () => {
   carnet.sessions.end('a1');
   const env = { CLAUDE_CONFIG_DIR: config };
 
-  sessionsDrop(carnet, 'shop-auth', makeIo({ env }));
+  sessionsArchive(carnet, 'shop-auth', makeIo({ env }));
   expect(carnet.sessions.require('a1').archivedAt).not.toBeNull();
   expect(existsSync(join(project, 'a1.jsonl'))).toBe(true);
 
   const io = makeIo({ env });
-  sessionsDrop(new Carnet(carnet.db, carnet.workspace, { env }), 'shop-auth', io, {
+  sessionsArchive(new Carnet(carnet.db, carnet.workspace, { env }), 'shop-auth', io, {
     purge: true,
   });
   expect(existsSync(join(project, 'a1.jsonl'))).toBe(false);
@@ -95,29 +94,71 @@ test('drop archives, and only --purge deletes the transcript', () => {
   expect(io.output.join('')).toContain(`deleted ${join(project, 'a1.jsonl')}`);
 });
 
-test('clean archives idle temp sessions past the delay, dry run first', () => {
+// Each call is one more active day of the workspace.
+function passDays(carnet: Carnet, clock: { time: number }, holder: string, days: number): void {
+  for (let day = 0; day < days; day++) {
+    clock.time += DAY;
+    carnet.events.log(holder, { type: 'session.resumed' });
+  }
+}
+
+test('clean --purge also deletes the transcript of a session already archived', () => {
+  const { root, carnet, session } = shop();
+  const config = tempDirectory('claude-config-');
+  const project = join(config, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, 'a1.jsonl'), '{}\n');
+  session('a1', 'active', 'shop-auth');
+  carnet.sessions.end('a1');
+  const owner = new Carnet(carnet.db, carnet.workspace, { env: { CLAUDE_CONFIG_DIR: config } });
+  sessionsArchive(owner, 'shop-auth', makeIo());
+  expect(existsSync(join(project, 'a1.jsonl'))).toBe(true);
+  sessionsClean(owner, makeIo(), { purge: true });
+  expect(existsSync(join(project, 'a1.jsonl'))).toBe(false);
+});
+
+test('clean archives sessions that reached the archive age, dry run first', () => {
   const { clock, carnet, session } = shop();
   session('old', 'temp', 'shop-spike');
   carnet.sessions.end('old');
   session('kept', 'active', 'shop-auth');
   carnet.sessions.end('kept');
-  clock.time += 3 * DAY;
+  passDays(carnet, clock, 'kept', 5);
   session('new', 'temp');
   carnet.sessions.end('new');
-  clock.time += 5 * DAY;
+  passDays(carnet, clock, 'kept', 5);
 
   const dry = makeIo();
-  sessionsClean(carnet, dry, { olderThan: '7d', dryRun: true });
+  sessionsClean(carnet, dry, { dryRun: true });
   expect(dry.output.join('')).toBe('would archive shop-spike\n');
-  expect(carnet.sessions.require('old').status).toBe('idle');
+  expect(carnet.sessions.require('old').archivedAt).toBeNull();
 
-  sessionsClean(carnet, makeIo(), { olderThan: '7d' });
+  sessionsClean(carnet, makeIo());
   expect(carnet.sessions.require('old').archivedAt).not.toBeNull();
-  expect(carnet.sessions.require('new').status).toBe('idle');
-  expect(carnet.sessions.require('kept').status).toBe('idle');
+  expect(carnet.sessions.require('new').archivedAt).toBeNull();
+  expect(carnet.sessions.require('kept').archivedAt).toBeNull();
+});
 
-  sessionsClean(carnet, makeIo(), { olderThan: '4d' });
-  expect(carnet.sessions.require('new').archivedAt).not.toBeNull();
+test('clean skips a session that is not idle and reports it', () => {
+  const { clock, carnet, session } = shop();
+  session('old', 'temp', 'shop-spike');
+  session('kept', 'active', 'shop-auth');
+  carnet.sessions.end('kept');
+  passDays(carnet, clock, 'kept', 10);
+  carnet.sessions.setStatus('old', 'running');
+  carnet.turn.start('old');
+  const io = makeIo();
+  sessionsClean(carnet, io, { isAlive: () => true });
+  expect(carnet.sessions.require('old').archivedAt).toBeNull();
+  expect(io.output.join('')).not.toContain('archived shop-spike');
+});
+
+test('archive refuses a session that is not idle', () => {
+  const { carnet, session } = shop();
+  session('a1', 'active', 'shop-auth');
+  carnet.sessions.setStatus('a1', 'running');
+  carnet.turn.start('a1');
+  expect(codeOf(() => sessionsArchive(carnet, 'shop-auth', makeIo()))).toBe('SESSION_NOT_IDLE');
 });
 
 test('clean resets running sessions whose harness process is gone', () => {
@@ -131,14 +172,6 @@ test('clean resets running sessions whose harness process is gone', () => {
   expect(carnet.sessions.require('alive').status).toBe('running');
   expect(carnet.sessions.require('gone').status).toBe('idle');
   expect(io.output.join('')).toContain('shop-cart was marked running but its process is gone');
-});
-
-test('durations accept minutes, hours and days', () => {
-  expect(parseDuration('30m')).toBe(30 * 60_000);
-  expect(parseDuration('12h')).toBe(12 * 3_600_000);
-  expect(parseDuration('7d')).toBe(7 * DAY);
-  expect(parseDuration('2')).toBe(2 * DAY);
-  expect(() => parseDuration('soon')).toThrowError(/Invalid duration/);
 });
 
 test('log --agents leaves out session lifecycle events', () => {

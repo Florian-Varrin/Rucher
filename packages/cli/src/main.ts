@@ -55,7 +55,7 @@ import { serverChat, serverRun, serverStart, serverStatus, serverStop } from './
 import {
   sessionsClean,
   sessionsDemote,
-  sessionsDrop,
+  sessionsArchive,
   sessionsMerge,
   sessionsMove,
   sessionsOnce,
@@ -313,7 +313,7 @@ const reportCommand = defineCommand({
 const sessionsListCommand = defineCommand({
   meta: { name: 'list', description: 'List the named sessions of the workspace' },
   args: {
-    all: { type: 'boolean', default: false, description: 'Include temp and archived sessions' },
+    all: { type: 'boolean', default: false, description: 'Include dormant and archived sessions' },
     ...workspaceArgument,
     ...colorArgument,
   },
@@ -407,14 +407,17 @@ const purgeArgument = {
   purge: { type: 'boolean', default: false, description: 'Also delete the harness transcript' },
 } as const;
 
-const sessionsDropCommand = defineCommand({
-  meta: { name: 'drop', description: 'Archive a session and close its agents' },
+const sessionsArchiveCommand = defineCommand({
+  meta: {
+    name: 'archive',
+    description: 'Archive an idle session: close its agents and clean its shipped branches',
+  },
   args: { session: sessionReference, ...purgeArgument, ...workspaceArgument },
   setup: askWorkspace,
   run({ args }) {
     const io = processIo();
     withCarnet(io, args.ws, (carnet) =>
-      sessionsDrop(carnet, args.session, io, { purge: args.purge }),
+      sessionsArchive(carnet, args.session, io, { purge: args.purge }),
     );
   },
 });
@@ -451,10 +454,9 @@ const sessionsCleanCommand = defineCommand({
   meta: {
     name: 'clean',
     description:
-      'Archive temp sessions idle for a while; reset running ones whose process is gone; remove applied agent branches',
+      'Archive sessions that reached the archive age; reset running ones whose process is gone; remove applied agent branches',
   },
   args: {
-    'older-than': { type: 'string', default: '7d', description: 'Idle time: 30m, 12h, 7d' },
     ...purgeArgument,
     force: {
       type: 'boolean',
@@ -473,7 +475,6 @@ const sessionsCleanCommand = defineCommand({
     const io = processIo();
     withCarnet(io, args.ws, (carnet) =>
       sessionsClean(carnet, io, {
-        olderThan: args['older-than'],
         purge: args.purge,
         force: args.force,
         dryRun: args['dry-run'],
@@ -494,7 +495,7 @@ const sessionsCommand = defineCommand({
     rename: sessionsRenameCommand,
     promote: sessionsPromoteCommand,
     demote: sessionsDemoteCommand,
-    drop: sessionsDropCommand,
+    archive: sessionsArchiveCommand,
     clean: sessionsCleanCommand,
   },
 });

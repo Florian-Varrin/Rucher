@@ -5,7 +5,8 @@
     "id": 71,
     "method": "find",
     "params": {
-      "question": "webhook retries"
+      "question": "webhook retries",
+      "workspace": "shop"
     }
   },
   "response": {

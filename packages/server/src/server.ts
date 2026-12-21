@@ -70,7 +70,7 @@ import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { Relay } from './relay.ts';
 import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
-import { Runners, sessionSummary } from './runners.ts';
+import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
 export interface HistoryReader {
@@ -293,20 +293,56 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ? [params.workspace]
         : listWorkspaces(env).map((workspace) => workspace.name);
       return {
-        sessions: names.flatMap((name) =>
-          store!
-            .workspace(name)
-            .sessions.list({ includeTemp: params.all, includeArchived: params.all })
-            .map(sessionSummary),
-        ),
+        sessions: names.flatMap((name) => {
+          const carnet = store!.workspace(name);
+          return runners.summaries(
+            carnet,
+            carnet.sessions.list({ includeTemp: true, includeArchived: params.all }),
+          );
+        }),
       };
     },
-    'session.create': (params: Parameters<Runners['create']>[0]) => ({
-      session: runners.create(params),
-    }),
-    'session.resume': (params: { session: string; takeOver?: boolean }) => ({
-      session: runners.resume(params.session, { takeOver: params.takeOver }),
-    }),
+    find: (params: { question: string; workspace?: string; all?: boolean; limit?: number }) => {
+      if (!params.workspace && !params.all) {
+        throw new ProtocolError(ERROR_CODES.INVALID_PARAMS, 'find needs a workspace, or all');
+      }
+      const scoped = !!params.workspace && !params.all;
+      const names = scoped
+        ? [params.workspace!]
+        : listWorkspaces(env).map((workspace) => workspace.name);
+      const found = names.flatMap((name) => {
+        const carnet = store!.workspace(name);
+        if (scoped) carnet.search.refresh();
+        const { sessions } = carnet.search.find(params.question, { limit: params.limit });
+        const summaries = runners.summaries(
+          carnet,
+          sessions.map((match) => match.session),
+        );
+        return sessions.map((match, index) => ({
+          score: match.score,
+          session: summaries[index]!,
+          hits: match.hits.map((hit) => ({
+            source: hit.source,
+            title: hit.title,
+            snippet: hit.snippet,
+            at: hit.at ?? match.session.lastActiveAt,
+          })),
+          partial: match.partial,
+        }));
+      });
+      found.sort((a, b) => b.score - a.score);
+      return {
+        sessions: found.slice(0, params.limit).map(({ score: _score, ...match }) => match),
+      };
+    },
+    'session.create': (params: Parameters<Runners['create']>[0]) => {
+      sweepAged([params.workspace]);
+      return { session: runners.create(params) };
+    },
+    'session.resume': (params: { session: string; takeOver?: boolean }) => {
+      sweepAged([runners.resolve(params.session).carnet.workspace!.name]);
+      return { session: runners.resume(params.session, { takeOver: params.takeOver }) };
+    },
     'session.close': async (params: { session: string }) => ({
       session: await runners.close(params.session),
     }),
@@ -660,6 +696,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     });
   }
 
+  function sweepAged(only?: readonly string[]): void {
+    const names = only ?? listWorkspaces(env).map((workspace) => workspace.name);
+    for (const name of names) {
+      try {
+        for (const session of store!.workspace(name).sessions.sweepAged()) {
+          log.write(`session ${session.id} archived by age`);
+        }
+      } catch (error) {
+        log.write(`workspace ${name} not swept: ${(error as Error).message}`);
+      }
+    }
+  }
+
   async function teardown(): Promise<void> {
     if (net) await new Promise<void>((resolve) => net!.close(() => resolve()));
     if (process.platform !== 'win32') rmSync(socketPath, { force: true });
@@ -682,6 +731,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
+    sweepAged();
     relay = new Relay(store);
     harness = options.harness(store, {
       context: (session, via) => runners.mainContext(session, via),

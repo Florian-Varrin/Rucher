@@ -80,6 +80,11 @@ export class Permissions {
       }));
   }
 
+  // Any held permission of the session, its agents included.
+  pending(session: string): boolean {
+    return [...this.held.values()].some((held) => held.session === session);
+  }
+
   request(
     runner: Runner,
     session: string,

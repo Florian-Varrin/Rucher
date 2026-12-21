@@ -227,3 +227,26 @@ test('sessions active in the same millisecond come newest first', () => {
     SESSION,
   ]);
 });
+
+test('sweepAged archives an idle session past its archive age and keeps a working one', () => {
+  const clock = { time: Date.parse('2026-11-01T10:00:00.000Z') };
+  const root = tempDirectory();
+  const carnet = new Carnet(openDatabase(MEMORY_DB), testWorkspace(root), {
+    now: () => new Date(clock.time),
+    env: { RUCHER_HOME: tempDirectory('rucher-home-') },
+  });
+  carnet.sessions.create({ id: 'old', kind: 'temp', name: 'spike', cwd: root });
+  carnet.sessions.end('old');
+  carnet.sessions.create({ id: 'busy', kind: 'temp', name: 'busy', cwd: root });
+  carnet.sessions.setStatus('busy', 'running');
+  carnet.turn.start('busy');
+  carnet.sessions.create({ id: 'other', kind: 'active', name: 'main', cwd: root });
+  for (let day = 0; day < 10; day++) {
+    clock.time += 86_400_000;
+    carnet.events.log('other', { type: 'session.resumed' });
+  }
+  expect(carnet.sessions.sweepAged().map((session) => session.id)).toEqual(['old']);
+  expect(carnet.sessions.require('old').archivedAt).not.toBeNull();
+  expect(carnet.sessions.require('busy').archivedAt).toBeNull();
+  expect(carnet.sessions.sweepAged()).toEqual([]);
+});

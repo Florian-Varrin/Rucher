@@ -44,9 +44,9 @@ The [Rucher server](../server.md) serves the same tools over streamable HTTP on 
 | Tool                  | Parameters                       | Effect                                                                                                                                                                                          |
 | --------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session_new`         | name, purpose?                   | names or renames the current session and makes it `active`; `SESSION_NAME_TAKEN` only when another session has the name; the result asks the human to `/rename` the Claude session the same way |
-| `session_list`        | include_temp?, include_archived? | sessions by last activity, with kind and status, the current one marked                                                                                                                         |
+| `session_list`        | include_temp?, include_archived? | sessions by last activity, with kind, activity and age, the current one marked                                                                                                                  |
 | `session_resume_info` | name?                            | status view, last events and the resume command (current session by default)                                                                                                                    |
-| `session_archive`     | name                             | by name, id or id prefix: status `archived`, agents closed and their sandboxes removed                                                                                                          |
+| `session_archive`     | name                             | by name, id or id prefix: archives an idle session (the main's own included; `SESSION_NOT_IDLE` otherwise), closes its agents and their sandboxes, removes its shipped agent branches           |
 
 **Journal**
 
@@ -57,10 +57,11 @@ The [Rucher server](../server.md) serves the same tools over streamable HTTP on 
 
 ## Session statuses
 
-| Field  | Values                        | Meaning                                                                         |
-| ------ | ----------------------------- | ------------------------------------------------------------------------------- |
-| kind   | `temp`, `active`              | whether the session is worth keeping; an `active` session always has a name     |
-| status | `idle`, `running`, `archived` | whether a Claude process is attached; `archived` = closed, hidden, journal kept |
+| Field    | Values                                  | Meaning                                                                                      |
+| -------- | --------------------------------------- | -------------------------------------------------------------------------------------------- |
+| kind     | `temp`, `active`                        | whether the session is worth keeping; an `active` session always has a name                  |
+| activity | `running`, `waiting`, `idle`            | computed: the main or an agent works, something waits on the supervisor, or neither          |
+| age      | `recent`, `past`, `dormant`, `archived` | computed while idle, in active days of the workspace; `archived` = closed, cannot be resumed |
 
 Session lifecycle events in the journal: `session.started`, `session.resumed`, `session.forked` (written by the `SessionStart` hook), `session.ended`. `log_event` only accepts agent events.
 
