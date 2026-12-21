@@ -1,9 +1,16 @@
 import { RucherError } from '@rucher/protocol';
 import { resolve } from 'node:path';
-import { git, SystemError } from '@rucher/system';
+import { type Agent, deliverOf } from '@rucher/carnet';
+import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
-import { worktreePlaceFor, worktreeRequired, worktreeCommandFor } from './worktree-name.ts';
+import { listWorktrees, type Worktree } from './git-clean.ts';
+import {
+  branchPrefix,
+  worktreePlaceFor,
+  worktreeRequired,
+  worktreeCommandFor,
+} from './worktree-name.ts';
 
 export interface AgentWorktree {
   path: string;
@@ -81,7 +88,46 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
   }
 }
 
+// Once its work is committed on the main checkout, its worktree holds nothing more: only a worktree
+// under the run directory, and a branch git sees as merged, go.
+export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
+  const workspace = carnet.workspace;
+  if (!workspace || !agent.worktree || deliverOf(agent)?.target !== 'main') return undefined;
+  const path = realPath(agent.worktree);
+  if (!strictlyInside(path, realPath(worktreesDirectory(workspace)))) return undefined;
+  const sharing = carnet.agents
+    .worktrees()
+    .filter((other) => other.open && realPath(other.worktree) === path)
+    .map((other) => other.name);
+  if (sharing.length) return `worktree kept: ${sharing.join(', ')} still works in it`;
+  for (const repo of workspace.repos) {
+    let tree: Worktree | undefined;
+    try {
+      tree = listWorktrees(repo.path).find((candidate) => realPath(candidate.path) === path);
+    } catch {
+      continue;
+    }
+    if (!tree) continue;
+    if (tree.locked) return 'worktree kept: locked';
+    try {
+      git(repo.path, ['worktree', 'remove', '--force', tree.path]);
+    } catch (error) {
+      return `worktree kept: ${(error as Error).message}`;
+    }
+    const branch = tree.branch;
+    if (!branch?.startsWith(branchPrefix(carnet.env, workspace))) return 'worktree removed';
+    try {
+      git(repo.path, ['branch', '-d', branch]);
+      return 'worktree and branch removed';
+    } catch {
+      return `worktree removed, branch ${branch} kept: not merged`;
+    }
+  }
+  return undefined;
+}
+
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
+  release: releaseAgentWorktree,
   needed: (definition) => definition.access[0] === 'worktree',
   check: (carnet, session, input) => {
     worktreeRepo(carnet, session, input.name, input.kind, input.repo);

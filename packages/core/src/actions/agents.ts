@@ -23,6 +23,7 @@ import { appendToReport, hasSection, readReport } from '../report.ts';
 import { type AgentStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
 import { runStepOf } from '../workflow-steps.ts';
+import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE, REVIEW_AGAIN_MESSAGE } from '@rucher/render';
@@ -315,6 +316,8 @@ export interface StepResult {
   step: AgentStep;
   status: AgentStatus;
   sandboxRemoved: boolean;
+  // Committed: what taking back its workspace did.
+  released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
   // Applying: reviews of the agent still open.
@@ -427,7 +430,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       }
       const closed = carnet.agents.drop(session, name, `committed ${commit}`);
       clearTableOf(carnet, session, name);
-      return result(closed, { commit });
+      return result(closed, { commit, released: WORKSPACE_PROVIDER.release(carnet, closed) });
     }
     case 'pushed': {
       requirePullRequest(carnet, agent, 'pushed');

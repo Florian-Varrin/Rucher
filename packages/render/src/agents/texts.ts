@@ -175,6 +175,7 @@ export interface StepTextInput {
   step: string;
   status: AgentStatus;
   sandboxRemoved: boolean;
+  released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
   untriaged: readonly string[];
@@ -196,7 +197,7 @@ export function stepText(result: StepTextInput): string {
     }
     case 'committed':
       return result.status === 'closed'
-        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}`
+        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}${result.released ? `, ${result.released}` : ''}`
         : `✅ ${agent.name} committed ${result.commit} · ${EMOJI[result.status]} next: push and open its PR`;
     case 'pr':
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;

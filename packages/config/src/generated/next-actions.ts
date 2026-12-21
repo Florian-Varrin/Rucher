@@ -23,11 +23,11 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 **A conflict you can't resolve:** revert the partial apply, then \`agent_step answered\` with \`next: running\` and the conflict and the new base as \`note\`: the server sends the note to the agent, which rebases and finishes again.`,
     now: `**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with \`AskUserQuestion\`:
 
-- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Test first:** \`agent_step applied\`: it moves to 🧪 test, and Commit comes once tested.`,
     commit: `**Tested:** the human has tested the applied work. Ask with \`AskUserQuestion\`:
 
-- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Not yet:** it stays on test.`,
   },
   blocked: {

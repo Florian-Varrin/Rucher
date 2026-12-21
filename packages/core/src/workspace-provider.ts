@@ -1,3 +1,4 @@
+import type { Agent } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Carnet } from './carnet.ts';
 
@@ -24,4 +25,6 @@ export interface WorkspaceProvider {
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;
   // Why an interactive launch needs one, and how the main makes it.
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
+  // Takes back the workspace of an agent closed on its committed work: what it did, if anything.
+  release(carnet: Carnet, agent: Agent): string | undefined;
 }
