@@ -41,7 +41,6 @@ import {
 } from './agents.ts';
 import {
   DefinitionCheckParamsSchema,
-  DefinitionCheckResultSchema,
   DefinitionCustomizeParamsSchema,
   DefinitionParamsSchema,
   DefinitionDeleteResultSchema,
@@ -49,8 +48,10 @@ import {
   DefinitionSaveResultSchema,
   DefinitionsParamsSchema,
   KindsListResultSchema,
+  KindsCheckResultSchema,
   KindsShowResultSchema,
   WorkflowsListResultSchema,
+  WorkflowsCheckResultSchema,
   WorkflowsShowResultSchema,
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
@@ -194,13 +195,13 @@ export const METHODS = {
 
   'kinds.list': finalMethod(DefinitionsParamsSchema, KindsListResultSchema),
   'kinds.show': finalMethod(DefinitionParamsSchema, KindsShowResultSchema),
-  'kinds.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
+  'kinds.check': finalMethod(DefinitionCheckParamsSchema, KindsCheckResultSchema),
   'kinds.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
   'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
-  'workflows.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
+  'workflows.check': finalMethod(DefinitionCheckParamsSchema, WorkflowsCheckResultSchema),
   'workflows.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'workflows.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'workflows.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),

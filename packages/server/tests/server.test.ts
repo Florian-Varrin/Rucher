@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
-import { type Client, type EventName, type EventPayload, ProtocolError } from '@rucher/protocol';
+import {
+  type Client,
+  type EventName,
+  type EventPayload,
+  KIND_DEFAULTS,
+  ProtocolError,
+  WORKFLOW_STEP_DEFAULTS,
+} from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
@@ -459,7 +466,42 @@ test('the editors check, save and customize kinds and workflows in their layers'
   });
   expect(saved).toMatchObject({ name: 'security-review', layer: 'workspace', created: true });
   expect(readFileSync(saved.path, 'utf8')).toContain('extends: review');
-  expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({ problems: [] });
+  expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({
+    problems: [],
+    resolved: null,
+  });
+  const valid = await client.request('kinds.check', {
+    workspace: 'shop',
+    draft: { ...draft, name: 'security-audit', fields: { abbr: 'sa' } },
+  });
+  expect(valid.problems).toEqual([]);
+  expect(valid.resolved).toMatchObject({
+    name: 'security-audit',
+    layer: 'workspace',
+    abbr: 'sa',
+    mode: 'cold',
+    contract: 'Review the worktree for security.',
+  });
+  const flowDraft = {
+    layer: 'workspace' as const,
+    name: 'two-reviews',
+    fields: { steps: [{ kind: 'review' }, { kind: 'review' }] },
+    body: '',
+  };
+  const flowCheck = await client.request('workflows.check', {
+    workspace: 'shop',
+    draft: flowDraft,
+  });
+  expect(flowCheck.problems).not.toEqual([]);
+  expect(flowCheck.resolved).toMatchObject({ name: 'two-reviews', steps: flowDraft.fields.steps });
+  expect(await client.request('workflows.check', { workspace: 'shop' })).toEqual({
+    problems: [],
+    resolved: null,
+  });
+  const shown = await client.request('kinds.show', { workspace: 'shop', name: 'review' });
+  expect(shown.defaults).toEqual(KIND_DEFAULTS);
+  const flow = await client.request('workflows.show', { workspace: 'shop', name: 'feature' });
+  expect(flow.defaults).toEqual(WORKFLOW_STEP_DEFAULTS);
 
   const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
   expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));

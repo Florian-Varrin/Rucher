@@ -192,7 +192,59 @@ export const KindDefinitionSchema = z.object({
 });
 export type KindDefinition = z.infer<typeof KindDefinitionSchema>;
 
+/** A kind merged with its bases but not yet valid: the required fields it does not set are absent. */
+export const KindDraftDefinitionSchema = KindDefinitionSchema.partial({
+  abbr: true,
+  mode: true,
+  access: true,
+  produces: true,
+});
+export type KindDraftDefinition = z.infer<typeof KindDraftDefinitionSchema>;
+
 export const WORKFLOW_VIAS = ['promote', 'spawn'] as const;
+
+// The value an editor starts a field from; only target and deliver are also what a definition
+// resolves to.
+export const KindDefaultsSchema = z.object({
+  abbr: z.string(),
+  mode: AgentModeSchema,
+  access: z.array(AccessSchema),
+  target: KindTargetSchema,
+  produces: ProducesSchema,
+  supervisor: z.array(SupervisorGestureSchema),
+  then: z.array(z.string()),
+  deliver: ResolvedDeliverSchema,
+});
+
+export const WorkflowDefaultsSchema = z.object({
+  via: z.enum(WORKFLOW_VIAS),
+  // What a step's loop starts as once the step has one.
+  loop: z.object({ back: ThenSchema }),
+});
+
+/**
+ * The value an editor starts a kind field from. Config requires most fields: only `target` and
+ * `deliver` are resolved defaults.
+ */
+export const KIND_DEFAULTS: z.infer<typeof KindDefaultsSchema> = {
+  abbr: '',
+  mode: 'fork',
+  access: ['read-only'],
+  target: 'none',
+  produces: ['report'],
+  supervisor: [],
+  then: [],
+  deliver: DEFAULT_DELIVER,
+};
+
+/**
+ * The value an editor starts a workflow step field from, and the loop a step starts with once it has
+ * one; config requires `via` on every step after the first.
+ */
+export const WORKFLOW_STEP_DEFAULTS: z.infer<typeof WorkflowDefaultsSchema> = {
+  via: 'spawn',
+  loop: { back: 'resume source' },
+};
 
 export const WorkflowStepSchema = z
   .object({
@@ -219,6 +271,15 @@ export const WorkflowFieldsSchema = z
   .object({ steps: z.array(WorkflowStepSchema.partial()).min(1).optional() })
   .strict();
 export type WorkflowFields = z.infer<typeof WorkflowFieldsSchema>;
+
+/** A workflow merged with its bases but not yet valid: its steps are as far as they are set. */
+export const WorkflowDraftDefinitionSchema = z.object({
+  name: definitionName,
+  layer: DefinitionLayerSchema,
+  steps: z.array(WorkflowStepSchema.partial()),
+  notes: z.string(),
+});
+export type WorkflowDraftDefinition = z.infer<typeof WorkflowDraftDefinitionSchema>;
 
 export const WorkflowDefinitionSchema = z.object({
   name: definitionName,

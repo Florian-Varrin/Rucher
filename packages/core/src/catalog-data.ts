@@ -1,9 +1,11 @@
 import {
+  KIND_DEFAULTS,
   type KindFields,
   type KindsListResultSchema,
   type KindsShowResultSchema,
   type WorkflowsListResultSchema,
   type WorkflowsShowResultSchema,
+  WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import {
   type KindRegistry,
@@ -109,6 +111,7 @@ export function kindsShowData(
     const top = kinds.top.get(name);
     if (!top) requireKind(kinds, name);
     return {
+      defaults: structuredClone(KIND_DEFAULTS),
       kind: null,
       path: top?.path ?? null,
       chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
@@ -126,6 +129,7 @@ export function kindsShowData(
     string | null
   >;
   return {
+    defaults: structuredClone(KIND_DEFAULTS),
     kind,
     path: resolved.path ?? null,
     chain: chainOf(resolved),
@@ -162,6 +166,7 @@ export function workflowsShowData(
     const top = workflows.top.get(name);
     if (!top) requireWorkflow(workflows, name);
     return {
+      defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
       workflow: null,
       path: top?.path ?? null,
       chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
@@ -172,6 +177,7 @@ export function workflowsShowData(
   }
   const workflow = requireWorkflow(workflows, name);
   return {
+    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
     workflow,
     path: resolved.path ?? null,
     chain: chainOf(resolved),

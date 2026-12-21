@@ -449,7 +449,7 @@ export function serveMock(
       }
       case 'kinds.check':
       case 'workflows.check':
-        return { problems: [] };
+        return { problems: [], resolved: null };
       case 'kinds.save':
       case 'workflows.save':
       case 'kinds.customize':

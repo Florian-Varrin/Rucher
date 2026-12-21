@@ -29,7 +29,20 @@
           "path": "/home/dev/.config/rucher/workspaces/shop/kinds/security-review.md",
           "message": "supervisor plan needs produces plan"
         }
-      ]
+      ],
+      "resolved": {
+        "name": "security-review",
+        "layer": "workspace",
+        "root": "review",
+        "abbr": "sr",
+        "mode": "cold",
+        "access": ["read-only"],
+        "target": "required",
+        "produces": ["findings"],
+        "supervisor": ["plan"],
+        "then": ["resume source", "none"],
+        "contract": "Review the worktree for security: injections, secrets, authorization."
+      }
     }
   }
 }

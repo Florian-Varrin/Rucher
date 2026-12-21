@@ -1,5 +1,5 @@
 import {
-  checkDefinitions,
+  checkDraft,
   customizeDefinition,
   deleteDefinition,
   type DefinitionCategory,
@@ -16,9 +16,8 @@ export function definitionHandlers(env: NodeJS.ProcessEnv) {
   const owner = (workspace: string | undefined) =>
     workspace ? loadWorkspace(workspace, env) : null;
   const handlers = (category: DefinitionCategory) => ({
-    check: (params: { workspace?: string; draft?: DefinitionDraft }) => ({
-      problems: checkDefinitions(env, owner(params.workspace), category, params.draft),
-    }),
+    check: (params: { workspace?: string; draft?: DefinitionDraft }) =>
+      checkDraft(env, owner(params.workspace), category, params.draft),
     save: ({ workspace, raw, ...draft }: DraftParams & { raw?: string }) =>
       saveDefinition(env, owner(workspace), category, draft, raw),
     customize: (params: { workspace?: string; name: string; layer: EditableLayer; as?: string }) =>

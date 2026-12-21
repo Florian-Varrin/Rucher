@@ -5,7 +5,9 @@ import {
   WorkflowDefinitionSchema,
   type WorkflowFields,
   WorkflowFieldsSchema,
+  WorkflowStepSchema,
   type WorkflowStep,
+  type WorkflowDraftDefinition,
 } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
 import { kindDirectories, type KindRegistry } from './kind-registry.ts';
@@ -37,6 +39,23 @@ function workflowFields(meta: Record<string, unknown>): WorkflowFields {
       .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ` : '') + issue.message)
       .join('; '),
   );
+}
+
+// A step keeps the fields that parse, so the steps after it keep their place.
+function workflowFieldsPartial(meta: Record<string, unknown>): WorkflowFields {
+  if (!Array.isArray(meta.steps)) return {};
+  const steps = meta.steps.map((step: unknown) => {
+    const fields: Record<string, unknown> = {};
+    if (step === null || typeof step !== 'object') return fields;
+    for (const [key, schema] of Object.entries(WorkflowStepSchema.shape)) {
+      const value = (step as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      const parsed = schema.safeParse(value);
+      if (parsed.success) fields[key] = parsed.data;
+    }
+    return fields;
+  });
+  return steps.length ? { steps } : {};
 }
 
 function builtIns(): { name: string; value: WorkflowFields; body: string }[] {
@@ -157,6 +176,7 @@ export function loadWorkflows(
     builtIns: builtIns(),
     directories: definitionDirectories(WORKFLOWS_DIRECTORY, userFolder, workspace),
     parse: (meta) => workflowFields(meta),
+    parsePartial: workflowFieldsPartial,
     merge: (base, child) => {
       const steps = mergeSteps(base.steps, child.steps);
       return steps ? { steps } : {};
@@ -183,6 +203,16 @@ export function workflowSnapshot(resolved: Resolved<WorkflowFields>): WorkflowDe
     steps: resolved.value.steps,
     notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
+}
+
+/** What a definition holds once merged with its bases, its steps as far as they are set. */
+export function workflowMerged(resolved: Resolved<WorkflowFields>): WorkflowDraftDefinition {
+  return {
+    name: resolved.name,
+    layer: resolved.layer,
+    steps: resolved.value.steps ?? [],
+    notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
+  };
 }
 
 export function findWorkflow(

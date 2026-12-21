@@ -370,7 +370,7 @@ export {
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
-  checkDefinitions,
+  checkDraft,
   customizeDefinition,
   deleteDefinition,
   type DefinitionCategory,
