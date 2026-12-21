@@ -129,6 +129,19 @@ function crossChecks(values: Map<string, unknown>): string[] {
       );
     }
   }
+  for (const kind of ['named', 'tmp']) {
+    const [past, dormant, archived] = ['past', 'dormant', 'archived'].map((name) =>
+      values.get(`sessions.age.${kind}.${name}`),
+    );
+    if (
+      typeof past === 'number' &&
+      typeof dormant === 'number' &&
+      typeof archived === 'number' &&
+      !(past < dormant && dormant < archived)
+    ) {
+      problems.push(`sessions.age.${kind}: past < dormant < archived is required`);
+    }
+  }
   return problems;
 }
 

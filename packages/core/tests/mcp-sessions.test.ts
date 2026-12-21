@@ -55,16 +55,16 @@ test('session_list hides temporary sessions unless asked and marks the current o
   expect(all.text.split('\n')).toEqual(['shop-auth [active, idle] (current)', 'temp [temp, idle]']);
 });
 
-test('session_drop closes a session by name, unknown names are tool errors', async () => {
+test('session_archive closes a session by name, unknown names are tool errors', async () => {
   carnet.sessions.ensure('other');
   carnet.sessions.name('other', 'shop-cart');
   carnet.agents.start('other', { name: 'banner', task: 't', kind: 'plan' });
-  expect((await call('session_drop', { name: 'shop-cart' })).text).toBe(
+  expect((await call('session_archive', { name: 'shop-cart' })).text).toBe(
     'Session shop-cart archived',
   );
-  expect(carnet.sessions.get('other')?.status).toBe('archived');
+  expect(carnet.sessions.get('other')?.archivedAt).not.toBeNull();
   expect(carnet.agents.list('other')).toEqual([]);
-  const unknown = await call('session_drop', { name: 'nope' });
+  const unknown = await call('session_archive', { name: 'nope' });
   expect(unknown.isError).toBe(true);
   expect(unknown.text).toContain('SESSION_NOT_FOUND');
 });

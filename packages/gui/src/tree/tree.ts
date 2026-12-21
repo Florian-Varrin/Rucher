@@ -9,10 +9,15 @@ export interface TreeSession {
   // Only a server session's main takes messages here.
   served: boolean;
   attached: 'server' | 'interactive' | null;
-  status: SessionSummary['status'];
+  status: 'running' | 'idle' | 'archived';
   temp: boolean;
   lastActiveAt: string | null;
   view: SessionView | null;
+}
+
+function rowStatus(item: Pick<SessionSummary, 'activity' | 'age'>): TreeSession['status'] {
+  if (item.age === 'archived') return 'archived';
+  return item.activity === 'idle' ? 'idle' : 'running';
 }
 
 export interface TreeWorkspace {
@@ -47,9 +52,7 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();
-  for (const summary of state.sessions.filter(
-    (item: SessionSummary) => item.status !== 'archived',
-  )) {
+  for (const summary of state.sessions.filter((item: SessionSummary) => item.age !== 'archived')) {
     listed.add(summary.id);
     add(summary.workspace ?? '', {
       id: summary.id,
@@ -57,7 +60,7 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       title: sessionTitle(summary),
       served: summary.mode === 'server',
       attached: summary.attachedTo?.kind ?? null,
-      status: summary.status,
+      status: rowStatus(summary),
       temp: summary.kind === 'temp',
       lastActiveAt: summary.lastActiveAt ?? null,
       view: views.get(summary.id)?.view ?? null,
@@ -71,7 +74,7 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       title: sessionTitle(view),
       served: view.interface === 'rucher',
       attached: null,
-      status: view.status,
+      status: rowStatus(view),
       temp: view.kind === 'temp',
       lastActiveAt: null,
       view,
@@ -157,14 +160,14 @@ export async function loadArchivedSessions(
 // The archived rows of a `session.list { all: true }` answer, as tree rows.
 export function archivedSessions(sessions: SessionSummary[]): TreeSession[] {
   return sessions
-    .filter((summary) => summary.status === 'archived')
+    .filter((summary) => summary.age === 'archived')
     .map((summary) => ({
       id: summary.id,
       name: summary.name ?? summary.id.slice(0, 8),
       title: sessionTitle(summary),
       served: false,
       attached: null,
-      status: summary.status,
+      status: rowStatus(summary),
       temp: summary.kind === 'temp',
       lastActiveAt: summary.lastActiveAt ?? null,
       view: null,

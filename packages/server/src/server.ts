@@ -310,6 +310,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.close': async (params: { session: string }) => ({
       session: await runners.close(params.session),
     }),
+    'session.archive': async (params: { session: string; purge?: boolean }) => ({
+      session: await runners.archive(params.session, params.purge),
+    }),
     'chat.send': async (params: { session: string; target: ChatTarget; text: string }) => ({
       accepted: await runners.send(params.session, params.text, params.target),
     }),

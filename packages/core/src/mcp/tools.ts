@@ -749,7 +749,7 @@ const sessionList = defineTool({
 });
 
 const sessionDrop = defineTool({
-  name: 'session_drop',
+  name: 'session_archive',
   access: 'write',
   caller: 'main',
   description: 'Main only, when asked. Archive a session and close its open agents.',

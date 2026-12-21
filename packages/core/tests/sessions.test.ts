@@ -95,7 +95,7 @@ test('dropping a session closes its agents', () => {
   carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root });
   carnet.agents.start(SESSION, { name: 'banner', task: 'do it', kind: 'plan' });
   carnet.sessions.drop(SESSION);
-  expect(carnet.sessions.get(SESSION)?.status).toBe('archived');
+  expect(carnet.sessions.get(SESSION)?.archivedAt).not.toBeNull();
   expect(carnet.agents.list(SESSION)).toEqual([]);
   expect(carnet.agents.list(SESSION, { includeClosed: true })[0]?.status).toBe('closed');
 });

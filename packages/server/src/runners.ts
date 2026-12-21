@@ -81,7 +81,9 @@ export function sessionSummary(session: Session): SessionSummary {
     name: session.name,
     workspace: session.workspace,
     kind: session.kind,
-    status: session.status,
+    activity: session.status === 'running' ? 'running' : 'idle',
+    age: session.archivedAt === null ? 'recent' : 'archived',
+    archivedAt: session.archivedAt,
     interface: session.interface as InterfaceId,
     mode: session.mode,
     harness:
@@ -607,6 +609,12 @@ export class Runners {
       return this.release(carnet, live);
     })();
     return sessionSummary(await live.closing);
+  }
+
+  async archive(reference: string, purge = false): Promise<SessionSummary> {
+    const { carnet, session } = this.resolve(reference);
+    if (this.live.has(session.id)) await this.close(session.id);
+    return sessionSummary(carnet.sessions.drop(session.id, { purge }));
   }
 
   async closeAll(): Promise<void> {

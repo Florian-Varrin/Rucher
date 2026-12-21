@@ -83,7 +83,7 @@ test('drop archives, and only --purge deletes the transcript', () => {
   const env = { CLAUDE_CONFIG_DIR: config };
 
   sessionsDrop(carnet, 'shop-auth', makeIo({ env }));
-  expect(carnet.sessions.require('a1').status).toBe('archived');
+  expect(carnet.sessions.require('a1').archivedAt).not.toBeNull();
   expect(existsSync(join(project, 'a1.jsonl'))).toBe(true);
 
   const io = makeIo({ env });
@@ -112,12 +112,12 @@ test('clean archives idle temp sessions past the delay, dry run first', () => {
   expect(carnet.sessions.require('old').status).toBe('idle');
 
   sessionsClean(carnet, makeIo(), { olderThan: '7d' });
-  expect(carnet.sessions.require('old').status).toBe('archived');
+  expect(carnet.sessions.require('old').archivedAt).not.toBeNull();
   expect(carnet.sessions.require('new').status).toBe('idle');
   expect(carnet.sessions.require('kept').status).toBe('idle');
 
   sessionsClean(carnet, makeIo(), { olderThan: '4d' });
-  expect(carnet.sessions.require('new').status).toBe('archived');
+  expect(carnet.sessions.require('new').archivedAt).not.toBeNull();
 });
 
 test('clean resets running sessions whose harness process is gone', () => {

@@ -46,7 +46,7 @@ The [Rucher server](../server.md) serves the same tools over streamable HTTP on 
 | `session_new`         | name, purpose?                   | names or renames the current session and makes it `active`; `SESSION_NAME_TAKEN` only when another session has the name; the result asks the human to `/rename` the Claude session the same way |
 | `session_list`        | include_temp?, include_archived? | sessions by last activity, with kind and status, the current one marked                                                                                                                         |
 | `session_resume_info` | name?                            | status view, last events and the resume command (current session by default)                                                                                                                    |
-| `session_drop`        | name                             | by name, id or id prefix: status `archived`, agents closed and their sandboxes removed                                                                                                          |
+| `session_archive`     | name                             | by name, id or id prefix: status `archived`, agents closed and their sandboxes removed                                                                                                          |
 
 **Journal**
 

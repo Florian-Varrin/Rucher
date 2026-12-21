@@ -28,7 +28,9 @@ function summary(name: string, patch: Partial<SessionSummary> = {}): SessionSumm
     name,
     workspace: 'shop',
     kind: 'active',
-    status: 'idle',
+    activity: 'idle',
+    age: 'recent',
+    archivedAt: null,
     interface: 'rucher',
     mode: 'server',
     harness: 'claude-code',
@@ -66,9 +68,9 @@ test('treeOf carries the status, the tmp marker and the last activity', () => {
   const [workspace] = treeOf({
     snapshot: null,
     sessions: [
-      summary('a', { status: 'running', lastActiveAt: '2026-05-21T09:41:00.000Z' }),
+      summary('a', { activity: 'running', lastActiveAt: '2026-05-21T09:41:00.000Z' }),
       summary('b', { kind: 'temp' }),
-      summary('gone', { status: 'archived' }),
+      summary('gone', { age: 'archived' }),
     ],
   });
   expect(workspace!.sessions.map((item) => [item.name, item.status, item.temp])).toEqual([
@@ -87,7 +89,7 @@ test('the time is HH:MM today and DD.MM otherwise', () => {
 });
 
 test('only archived sessions of a full list become archived rows', () => {
-  const rows = archivedSessions([summary('a'), summary('old', { status: 'archived' })]);
+  const rows = archivedSessions([summary('a'), summary('old', { age: 'archived' })]);
   expect(rows.map((item) => [item.name, item.status])).toEqual([['old', 'archived']]);
 });
 
@@ -122,7 +124,7 @@ test('the archived loader asks for the full list of the workspace and keeps the 
   const calls: unknown[] = [];
   const rows = await loadArchivedSessions(async (method, params) => {
     calls.push([method, params]);
-    return { sessions: [summary('a'), summary('old', { status: 'archived' })] };
+    return { sessions: [summary('a'), summary('old', { age: 'archived' })] };
   }, 'shop');
   expect(calls).toEqual([['session.list', { workspace: 'shop', all: true }]]);
   expect(rows.map((item) => item.name)).toEqual(['old']);

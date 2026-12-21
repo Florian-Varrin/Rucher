@@ -16,10 +16,10 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
     return Number(
       db
         .prepare(
-          `UPDATE sessions SET status = 'archived', last_active_at = ?
-           WHERE workspace = ? AND status != 'archived'`,
+          `UPDATE sessions SET archived_at = ?, last_active_at = ?
+           WHERE workspace = ? AND archived_at IS NULL`,
         )
-        .run(at, name).changes,
+        .run(at, at, name).changes,
     );
   });
 }
@@ -28,7 +28,7 @@ export function workspaceSessionCounts(db: DatabaseSync): Map<string, number> {
   const rows = db
     .prepare(
       `SELECT workspace, COUNT(*) AS count FROM sessions
-       WHERE status != 'archived' GROUP BY workspace`,
+       WHERE archived_at IS NULL GROUP BY workspace`,
     )
     .all() as { workspace: string; count: number }[];
   return new Map(rows.map((row) => [row.workspace, Number(row.count)]));

@@ -249,7 +249,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   function selectFirst(): void {
-    const sessions = state.sessions.filter((session) => session.status !== 'archived');
+    const sessions = state.sessions.filter((session) => session.age !== 'archived');
     const first = sessions.find((session) => session.mode === 'server') ?? sessions[0];
     if (first) state.selected = { session: first.id, agent: null };
   }

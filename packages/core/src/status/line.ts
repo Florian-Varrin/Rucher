@@ -21,7 +21,7 @@ export function writeStatusLine(
 ): void {
   const path = statusLinePath(sessionId, options.env);
   const session = carnet.sessions.get(sessionId);
-  if (!session || session.status === 'archived') {
+  if (!session || session.archivedAt !== null) {
     rmSync(path, { force: true });
     return;
   }

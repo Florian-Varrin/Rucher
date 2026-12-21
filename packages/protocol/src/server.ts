@@ -66,6 +66,33 @@ export const SessionCreateParamsSchema = z.object({
 
 export const SessionRefParamsSchema = z.object({ session });
 
+export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
+  purge: z.boolean().optional(),
+});
+
+export const FindParamsSchema = z.object({
+  question: z.string().min(1),
+  workspace: z.string().min(1).optional(),
+  all: z.boolean().optional(),
+  limit: z.number().int().positive().optional(),
+});
+export const FindResultSchema = z.object({
+  sessions: z.array(
+    z.object({
+      session: SessionSummarySchema,
+      hits: z.array(
+        z.object({
+          source: z.string(),
+          title: z.string(),
+          snippet: z.string(),
+          at: z.string(),
+        }),
+      ),
+      partial: z.boolean(),
+    }),
+  ),
+});
+
 // takeOver: a detached session of a terminal interface on the server's harness moves to the server.
 export const SessionResumeParamsSchema = SessionRefParamsSchema.extend({
   takeOver: z.boolean().optional(),

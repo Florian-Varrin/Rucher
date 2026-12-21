@@ -30,6 +30,12 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.create': { action: 'runners.create', tool: null, reason: HUMAN },
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
+  'session.archive': { action: 'runners.archive', tool: 'session_archive' },
+  find: {
+    action: 'search.find',
+    tool: null,
+    reason: 'Searching sessions is the human gesture; a main reads the index through its own tools',
+  },
   'launch.suggest': {
     action: 'suggestLaunch',
     tool: null,
@@ -88,7 +94,6 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_set: "The Main line is the main's own; clients read it from the changes feed",
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
   session_new: 'A client names a session at session.create',
-  session_drop: 'Archiving a session has no method yet',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:
     "Code domain until step 5: apply steps stay the main's until the server applies; a client asks the main",

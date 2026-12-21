@@ -366,3 +366,10 @@ test('the global file lives in the user config folder and may be missing', () =>
   writeFileSync(globalConfigPath(env), '{');
   expect(() => loadGlobalConfig(env)).toThrow(`${globalConfigPath(env)}: invalid JSON`);
 });
+
+test('sessions.age thresholds must grow, whichever level overrides one of them', () => {
+  const broken = resolveConfig({ global: parse({ sessions: { age: { named: { past: 12 } } } }) });
+  expect(broken.problems).toEqual(['sessions.age.named: past < dormant < archived is required']);
+  const valid = resolveConfig({ global: parse({ sessions: { age: { named: { past: 5 } } } }) });
+  expect(valid.problems).toEqual([]);
+});

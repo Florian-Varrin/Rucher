@@ -276,13 +276,13 @@ test('an archived session selected in the active tab stays selected and is remem
   desk.state.sessions.push({
     ...desk.state.sessions[0]!,
     id: archived,
-    status: 'archived',
+    age: 'archived',
     attachedTo: null,
   });
   desk.state.selected = { session: archived, agent: null };
   await nextTick();
   expect(workspaces.selection('shop')).toEqual({ session: archived, agent: null });
-  desk.state.sessions.push({ ...desk.state.sessions[0]!, id: 'other-1', status: 'idle' });
+  desk.state.sessions.push({ ...desk.state.sessions[0]!, id: 'other-1', activity: 'idle' });
   await nextTick();
   expect(desk.state.selected).toEqual({ session: archived, agent: null });
   desk.stop();

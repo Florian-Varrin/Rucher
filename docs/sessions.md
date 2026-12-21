@@ -147,7 +147,7 @@ Claude Code keeps a session's system prompt until the conversation is compacted,
 
 ## Drop it
 
-Ask Claude to drop a session (`session_drop`, by name, id or id prefix), or run `rucher sessions drop <session>`. It becomes `archived`: its open agents are closed, it leaves the lists and the default choice, and its journal stays. The current session can be dropped too. `--purge` also deletes the conversation transcript Claude Code keeps for it, and prints each deleted path; without `--purge` nothing is deleted.
+Ask Claude to drop a session (`session_archive`, by name, id or id prefix), or run `rucher sessions drop <session>`. It becomes `archived`: its open agents are closed, it leaves the lists and the default choice, and its journal stays. The current session can be dropped too. `--purge` also deletes the conversation transcript Claude Code keeps for it, and prints each deleted path; without `--purge` nothing is deleted.
 
 ## Repair a split session
 

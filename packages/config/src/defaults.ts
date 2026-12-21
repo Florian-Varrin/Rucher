@@ -11,6 +11,12 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   context: { coldAbove: 180_000, compactAbove: 80 },
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },
+  sessions: {
+    age: {
+      named: { past: 3, dormant: 10, archived: 60 },
+      tmp: { past: 1, dormant: 3, archived: 10 },
+    },
+  },
 };
 
 type GestureValue = 'auto' | 'human';

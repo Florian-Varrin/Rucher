@@ -34,7 +34,7 @@ function row(carnet: Carnet, session: Session, now: Date): string[] {
   return [
     session.name ?? session.id.slice(0, 8),
     session.kind,
-    session.status,
+    session.archivedAt !== null ? 'archived' : session.status,
     repoPathFor(carnet.workspace, session.cwd) ?? session.repo ?? '',
     lastActive(session.lastActiveAt, now),
     open ? `${open} agent${open > 1 ? 's' : ''}` : '',
@@ -65,7 +65,7 @@ export function sessionsOnce(carnet: Carnet, io: Io, options: SessionsOptions = 
       const padded = column < cells.length - 1 ? cell.padEnd(widths[column] ?? 0) : cell;
       if (column === 0) return colors.bold(padded);
       if (column === 1 && session.kind === 'temp') return colors.dim(padded);
-      if (column === 2 && session.status === 'archived') return colors.dim(padded);
+      if (column === 2 && session.archivedAt !== null) return colors.dim(padded);
       return padded;
     });
     return styled.join('  ').trimEnd();

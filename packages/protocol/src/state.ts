@@ -44,13 +44,18 @@ export const AgentViewSchema = z.object({
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
-export const SessionStatusSchema = z.enum(['running', 'idle', 'archived']);
+export const SessionActivitySchema = z.enum(['running', 'waiting', 'idle']);
+export type SessionActivity = z.infer<typeof SessionActivitySchema>;
+export const SessionAgeSchema = z.enum(['recent', 'past', 'dormant', 'archived']);
+export type SessionAge = z.infer<typeof SessionAgeSchema>;
 
 export const SessionViewSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
   kind: SessionKindSchema,
-  status: SessionStatusSchema,
+  activity: SessionActivitySchema,
+  age: SessionAgeSchema,
+  archivedAt: z.string().nullable(),
   interface: z.string(),
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -89,7 +94,9 @@ export const SessionSummarySchema = z.object({
   name: z.string().nullable(),
   workspace: z.string().nullable(),
   kind: SessionKindSchema,
-  status: SessionStatusSchema,
+  activity: SessionActivitySchema,
+  age: SessionAgeSchema,
+  archivedAt: z.string().nullable(),
   interface: InterfaceSchema,
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),

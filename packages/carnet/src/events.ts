@@ -23,6 +23,7 @@ export const SESSION_EVENT_TYPES = [
   'session.resumed',
   'session.ended',
   'session.forked',
+  'session.active',
 ] as const;
 
 export type AgentEventType = (typeof EVENT_TYPES)[number];
@@ -137,6 +138,7 @@ export function readEvents(
   { session, limit = 20, agentOnly = false, kind }: ReadEventsOptions,
 ): CarnetEvent[] {
   const filters = [
+    "AND type <> 'session.active'",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -167,4 +169,20 @@ export interface TranscriptUsage {
   // Tokens the model read on its first and last turn: what the agent started from and ended with.
   firstContext: number;
   lastContext: number;
+}
+
+// One marker per session and local day, so a day where only a main talked still counts as active.
+export function markActive(ctx: Ctx, session: string): void {
+  const at = nowIso(ctx);
+  ctx.db
+    .prepare(
+      `INSERT INTO events (session, at, type)
+       SELECT ?1, ?2, 'session.active'
+       WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1) AND NOT EXISTS (
+         SELECT 1 FROM events
+         WHERE session = ?1 AND type = 'session.active'
+           AND date(at, 'localtime') = date(?2, 'localtime')
+       )`,
+    )
+    .run(session, at);
 }

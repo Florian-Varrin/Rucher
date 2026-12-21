@@ -26,12 +26,12 @@ function rows(carnet: Carnet, sql: string): unknown[] {
   return carnet.db.prepare(sql).all();
 }
 
-test('session_drop gives the rows of rucher sessions drop', () => {
+test('session_archive gives the rows of rucher sessions drop', () => {
   const sessions = (carnet: Carnet) => rows(carnet, 'SELECT id, name, kind, status FROM sessions');
   const byTool = shop();
-  tool(byTool, 'session_drop', { name: 'shop-auth' });
+  tool(byTool, 'session_archive', { name: 'shop-auth' });
   const byCli = shop();
   sessionsDrop(byCli, 'shop-auth', makeIo());
   expect(sessions(byTool)).toEqual(sessions(byCli));
-  expect(byCli.sessions.require(SESSION).status).toBe('archived');
+  expect(byCli.sessions.require(SESSION).archivedAt).not.toBeNull();
 });

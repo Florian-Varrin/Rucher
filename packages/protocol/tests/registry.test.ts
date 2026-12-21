@@ -35,6 +35,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.create',
     'session.resume',
     'session.close',
+    'session.archive',
     'launch.suggest',
     'agent.create',
     'agent.list',
@@ -70,6 +71,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'ref.add',
     'ref.list',
     'ref.remove',
+    'find',
   ]);
 });
 

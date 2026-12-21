@@ -34,7 +34,11 @@ test('upgrades a version 6 database: kinds, statuses and the journal are carried
   const db = openDatabase(path);
   expect(schemaVersion(db)).toBe(migrations.length);
   expect(
-    db.prepare('SELECT id, name, kind, status, last_title FROM sessions ORDER BY id').all(),
+    db
+      .prepare(
+        "SELECT id, name, kind, CASE WHEN archived_at IS NULL THEN status ELSE 'archived' END AS status, last_title FROM sessions ORDER BY id",
+      )
+      .all(),
   ).toEqual([
     { id: 'a', name: 'shop-auth', kind: 'active', status: 'idle', last_title: 'shop-auth' },
     { id: 'd', name: 'shop-cart', kind: 'active', status: 'archived', last_title: 'shop-cart' },

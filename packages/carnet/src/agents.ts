@@ -25,7 +25,7 @@ import {
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
 import { addReference, getReference } from './references.ts';
-import { logEvent, type LogEventInput } from './events.ts';
+import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { endRunsOf } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
@@ -738,6 +738,7 @@ export function updateAgent(
       input.status,
       current.id,
     );
+  markActive(ctx, session);
   return agentById(ctx, current.id);
 }
 

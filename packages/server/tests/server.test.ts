@@ -134,7 +134,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
     mode: 'server',
     harness: 'claude-code',
     attachedTo: { kind: 'server' },
-    status: 'running',
+    activity: 'running',
   });
   const runner = harness.runners[0]!;
   expect(runner.opts).toMatchObject({ sessionId: session.id, effort: 'high', access: 'main' });
@@ -174,7 +174,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   expect(runner.sent.at(-1)?.text).toBe('/compact the cache');
 
   const closed = await client.request('session.close', { session: 'cache' });
-  expect(closed.session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect(closed.session).toMatchObject({ activity: 'idle', attachedTo: null });
   expect(runner.closed).toBe(true);
   const store = openCarnetStore({ env });
   expect(store.turn(session.id)).toBeNull();
@@ -625,7 +625,7 @@ test("a closing session refuses another client and ignores its runner's late eve
   ).rejects.toThrow(/is closing/);
   await expect(sender.request('session.resume', { session: 'shut' })).rejects.toThrow(/is closing/);
   open();
-  expect((await closing).session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect((await closing).session).toMatchObject({ activity: 'idle', attachedTo: null });
   expect(harness.runners).toHaveLength(1);
   const store = openCarnetStore({ env });
   expect(store.turn(session.id)).toBeNull();
@@ -676,7 +676,7 @@ test('a session whose harness fails to start leaves its name free', async () => 
     name: 'retry',
     kind: 'active',
   });
-  expect(session).toMatchObject({ name: 'retry', status: 'running' });
+  expect(session).toMatchObject({ name: 'retry', activity: 'running' });
   harness.streamError = new Error('claude died');
   await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
   await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
@@ -768,7 +768,7 @@ test('a runner that never stops is released once the close times out', async () 
   await client.request('session.create', { workspace: 'shop', name: 'stuck', kind: 'active' });
   harness.runners[0]!.closeGate = new Promise(() => {});
   expect((await client.request('session.close', { session: 'stuck' })).session).toMatchObject({
-    status: 'idle',
+    activity: 'idle',
     attachedTo: null,
   });
   expect((await client.request('server.status', {})).runners).toBe(0);

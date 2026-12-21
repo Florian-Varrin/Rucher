@@ -20,6 +20,7 @@ export * from './observed-run.ts';
 export * from './purge.ts';
 export * from './questions.ts';
 export * from './references.ts';
+export * from './session-status.ts';
 export * from './sessions.ts';
 export * from './status/model.ts';
 export * from './status/note.ts';
