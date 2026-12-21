@@ -219,6 +219,14 @@ test('the profile picks the mode, auto asks when the check is unavailable, bypas
   }
 });
 
+test('thinking is asked as a summary through the flag settings', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
+    showThinkingSummaries: true,
+  });
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
+});
+
 test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
   const dir = temp();
   const file = join(temp(), 'report.md');

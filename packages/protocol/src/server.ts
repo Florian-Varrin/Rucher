@@ -155,14 +155,45 @@ export const ChatMessageSchema = z.object({
   at: z.string().nullable(),
   // A line the harness injected (agent finished, slash command), not written by the human or the model.
   kind: z.literal('event').optional(),
+  // The model's summarized thinking before this entry, and how long it took.
+  reasoning: z.string().optional(),
+  reasoningMs: z.number().int().nonnegative().optional(),
+  // Tool calls the entry made, with the inputs trimmed to what a client shows.
+  tools: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        input: z.record(z.string(), z.string()),
+        status: z.enum(['started', 'done', 'failed']),
+        error: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
-export const ChatHistoryParamsSchema = z.object({
-  session,
-  agent: z.string().min(1).optional(),
-  limit: z.number().int().positive().optional(),
+export const ChatHistoryParamsSchema = z
+  .object({
+    session,
+    agent: z.string().min(1).optional(),
+    // The chunk size: 50 when omitted, at most 1000.
+    limit: z.number().int().positive().optional(),
+    // Entry ids: the entries just before it, or every one after it (up to 1000).
+    before: z.string().min(1).optional(),
+    after: z.string().min(1).optional(),
+  })
+  .refine((params) => params.before === undefined || params.after === undefined, {
+    message: 'before and after are exclusive',
+    path: ['after'],
+  });
+export const ChatHistoryResultSchema = z.object({
+  messages: z.array(ChatMessageSchema),
+  // Entries of the whole conversation before the first one returned, and in all.
+  start: z.number().int().nonnegative().optional(),
+  total: z.number().int().nonnegative().optional(),
+  // The cursor was not found: the answer is the newest chunk.
+  restarted: z.literal(true).optional(),
 });
-export const ChatHistoryResultSchema = z.object({ messages: z.array(ChatMessageSchema) });
 
 export const ChatCompactParamsSchema = z.object({
   session,

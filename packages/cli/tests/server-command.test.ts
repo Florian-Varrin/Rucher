@@ -34,7 +34,7 @@ async function boot(harnessStatus?: HarnessStatus, harness = fakeHarness()) {
     env: io.env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     pollMs: 20,
     idleMinutes: 0,
     ...(harnessStatus ? { harnessStatus } : {}),

@@ -75,13 +75,39 @@ import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
+export interface HistoryEntry {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  kind?: 'event';
+  reasoning?: string;
+  reasoningMs?: number;
+  tools?: {
+    id: string;
+    name: string;
+    input: Record<string, string>;
+    status: 'started' | 'done' | 'failed';
+    error?: string;
+  }[];
+}
+
+export interface HistoryPage {
+  messages: HistoryEntry[];
+  start: number;
+  total: number;
+  restarted?: true;
+}
+
 export interface HistoryReader {
   (
     session: string,
     cwd: string,
-    limit: number,
-  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string; kind?: 'event' }[]>;
+    query: { limit: number; afterMax?: number; before?: string; after?: string },
+  ): Promise<HistoryPage>;
 }
+
+const HISTORY_CHUNK = 50;
+const HISTORY_MAX = 1000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -370,19 +396,30 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
       compacted: await runners.compact(params.session, params.target, params.focus),
     }),
-    'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
+    'chat.history': async (params: {
+      session: string;
+      agent?: string;
+      limit?: number;
+      before?: string;
+      after?: string;
+    }) => {
       const { carnet, session } = runners.resolve(params.session);
-      const limit = params.limit ?? 50;
-      let messages: Awaited<ReturnType<HistoryReader>> = [];
+      const query = {
+        limit: Math.min(params.limit ?? HISTORY_CHUNK, HISTORY_MAX),
+        ...(params.after === undefined ? {} : { afterMax: HISTORY_MAX }),
+        ...(params.before === undefined ? {} : { before: params.before }),
+        ...(params.after === undefined ? {} : { after: params.after }),
+      };
+      let page: HistoryPage = { messages: [], start: 0, total: 0 };
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         if (agent.harnessRef) {
-          messages = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, limit);
+          page = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, query);
         }
       } else if (session.cwd) {
-        messages = await options.history(session.harnessRef ?? session.id, session.cwd, limit);
+        page = await options.history(session.harnessRef ?? session.id, session.cwd, query);
       }
-      return { messages: messages.map((message) => ({ ...message, at: null })) };
+      return { ...page, messages: page.messages.map((message) => ({ ...message, at: null })) };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);

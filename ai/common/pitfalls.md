@@ -59,6 +59,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
 - **An interactive MCP call carries no caller identity**: a fork and the main are the same to a tool; tell them apart by the call's own semantics (a progress `agent_update` with `running` is a fork's).
 - **`getSessionMessages` drops some meta records**: peer hand-backs (`origin.kind: 'peer'`, `<agent-message from=…>`) carry `isMeta: true`, so the SDK leaves them out and the history puts them back from the transcript (`withTranscriptEvents`, `harness-claude-code/src/sdk/history.ts`); classify hand-backs before any "drop meta" rule. It also returns `origin`, `is_meta`, `isCompactSummary` and `timestamp` that `SessionMessage` does not type; a compact summary has `isMeta: false`.
+- **`getSessionMessages` stops at the last compaction**: every `compact_boundary` has `parentUuid: null` and a `logicalParentUuid` into the previous segment, so the older part is walked from the transcript (`olderSegments`) and cached per file.
+- **A transcript holds one record per content block**: a textless assistant record is thinking or a tool call, not empty.
+- **The 5.5 models default to `display: omitted` for thinking**: without `showThinkingSummaries` the reasoning text arrives empty.
 - **Claude Code refuses to resume a session it still runs in the background** ("running in the background … claude attach"). `rucher resume` checks `claude agents --json` first and attaches instead; a launch that never ran must not go through `finishLaunch`, which marks the session ended.
 
 ## CLI and tests

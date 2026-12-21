@@ -46,7 +46,7 @@ async function boot(options: { autonomy?: string; modes?: string[] } = {}) {
     env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,

@@ -31,16 +31,24 @@ function home(): NodeJS.ProcessEnv {
   };
 }
 
+const seen: { limit: number; afterMax?: number; before?: string; after?: string }[] = [];
+
 function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
   return {
     env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: (session: string) =>
-      Promise.resolve([
-        { id: 'm1', role: 'user' as const, text: `history of ${session}` },
-        { id: 'm2', role: 'user' as const, text: 'Agent cache finished', kind: 'event' as const },
-      ]),
+    history: (session: string, _cwd: string, query: { limit: number; before?: string }) => {
+      seen.push(query);
+      return Promise.resolve({
+        messages: [
+          { id: 'm1', role: 'user' as const, text: `history of ${session}` },
+          { id: 'm2', role: 'user' as const, text: 'Agent cache finished', kind: 'event' as const },
+        ],
+        start: 4,
+        total: 6,
+      });
+    },
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
@@ -156,6 +164,16 @@ test('a created session runs its main: chat, turn, history, close', async () => 
     { id: 'm1', role: 'user', text: `history of ${session.id}`, at: null },
     { id: 'm2', role: 'user', text: 'Agent cache finished', kind: 'event', at: null },
   ]);
+  expect(history).toMatchObject({ start: 4, total: 6 });
+  expect(seen.at(-1)).toEqual({ limit: 50 });
+
+  await client.request('chat.history', { session: 'cache', limit: 5000, before: 'm2' });
+  expect(seen.at(-1)).toEqual({ limit: 1000, before: 'm2' });
+  await client.request('chat.history', { session: 'cache', limit: 10, after: 'm1' });
+  expect(seen.at(-1)).toEqual({ limit: 10, afterMax: 1000, after: 'm1' });
+  await expect(
+    client.request('chat.history', { session: 'cache', before: 'm2', after: 'm1' }),
+  ).rejects.toBeInstanceOf(ProtocolError);
 
   await expect(
     client.request('chat.send', { session: 'cache', target: { to: 'thread', id: 1 }, text: 'x' }),
@@ -374,6 +392,8 @@ test('agents, reports, questions and findings read through the socket, and answe
   expect(answered).toMatchObject({ answered: 1, open: 0, status: 'review' });
   expect(await client.request('chat.history', { session: id, agent: 'cache' })).toEqual({
     messages: [],
+    start: 0,
+    total: 0,
   });
 });
 

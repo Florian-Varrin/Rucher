@@ -67,7 +67,7 @@ async function seeded(): Promise<{ client: Client; sessions: Map<string, string>
     env,
     version: '0.0.0-test',
     harness: () => scriptedHarness(),
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     idleMinutes: 0,
   });
   await seedServerSession(env, server.socketPath, root);
@@ -344,7 +344,7 @@ test('the launch card starts a cold worktree agent on the seeded server', async 
     env,
     version: '0.0.0-test',
     harness: () => scriptedHarness(),
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     idleMinutes: 0,
   });
   await seedServerSession(env, server.socketPath, root);

@@ -235,38 +235,41 @@ export function splitContext(text: string): { lines: string[]; text: string } | 
 function historyItems(
   messages: MethodResult<'chat.history'>['messages'],
 ): { key: string; at: string | null; items: ThreadItem[] }[] {
-  return messages.map((entry) => {
-    const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
-    const text = split ? split.text : entry.text;
-    const key = `${entry.role}\n${text}`;
-    if (entry.kind === 'event') {
-      return { key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
-    }
-    return {
-      key,
-      at: entry.at,
-      items: [
-        ...(split
-          ? [
-              {
-                kind: 'context',
-                id: `context-${entry.id}`,
-                lines: split.lines,
-                via: 'prompt',
-              } as const,
-            ]
-          : []),
-        {
-          kind: 'message',
-          id: entry.id,
-          role: entry.role,
-          text,
-          streaming: false,
-          reasoning: null,
-        },
-      ],
-    };
-  });
+  return messages
+    .filter((entry) => entry.text !== '')
+    .map((entry) => {
+      const split =
+        entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
+      const text = split ? split.text : entry.text;
+      const key = `${entry.role}\n${text}`;
+      if (entry.kind === 'event') {
+        return { key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
+      }
+      return {
+        key,
+        at: entry.at,
+        items: [
+          ...(split
+            ? [
+                {
+                  kind: 'context',
+                  id: `context-${entry.id}`,
+                  lines: split.lines,
+                  via: 'prompt',
+                } as const,
+              ]
+            : []),
+          {
+            kind: 'message',
+            id: entry.id,
+            role: entry.role,
+            text,
+            streaming: false,
+            reasoning: null,
+          },
+        ],
+      };
+    });
 }
 
 // History comes from the harness transcript, under other ids than the live stream: a live message

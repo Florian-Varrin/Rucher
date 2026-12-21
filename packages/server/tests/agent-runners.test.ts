@@ -46,7 +46,11 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     version: '0.0.0-test',
     harness: () => harness,
     history: (ref: string, cwd: string) =>
-      Promise.resolve([{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}` }]),
+      Promise.resolve({
+        messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}` }],
+        start: 0,
+        total: 1,
+      }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,

@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -34,16 +33,17 @@ import type {
 import { RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
+import { ConversationCache } from './conversation.ts';
 import {
   type HistoryMessage,
+  type HistoryPage,
+  type HistoryQuery,
   type HistoryRecord,
-  historyEntry,
+  pageOf,
   textOf,
-  transcriptRecord,
-  withTranscriptEvents,
 } from './history.ts';
 
-export type { HistoryMessage };
+export type { HistoryMessage, HistoryPage, HistoryQuery };
 
 const SUBAGENTS =
   'Subagents, forks and background agents are not available here: the Rucher server runs the agents';
@@ -287,6 +287,8 @@ export function sessionOptions(
     // The flag tier: managed settings and CLAUDE_CODE_AUTO_COMPACT_WINDOW still win.
     settings: {
       enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
+      // The 5.5 models send their thinking omitted unless asked for a summary.
+      showThinkingSummaries: true,
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
       permissions: {
         allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
@@ -766,33 +768,17 @@ function transcriptPath(session: string, cwd: string): string | undefined {
   return undefined;
 }
 
-const DROPPED_ROW = /"isMeta":\s*true|"kind":\s*"peer"/;
-
-// Undefined when no row is of a kind the SDK drops, so there is nothing to merge.
-async function readTranscript(path: string): Promise<HistoryRecord[] | undefined> {
-  const text = await readFile(path, 'utf8');
-  if (!DROPPED_ROW.test(text)) return undefined;
-  return text.split('\n').flatMap((line) => {
-    try {
-      return transcriptRecord(JSON.parse(line) as unknown) ?? [];
-    } catch {
-      return [];
-    }
-  });
-}
+const conversations = new ConversationCache();
 
 export async function claudeHistory(
   session: string,
   cwd: string,
-  limit: number,
-): Promise<HistoryMessage[]> {
-  const messages = (await getSessionMessages(session, { dir: cwd })).filter(
-    (message) => message.parent_tool_use_id === null,
+  query: HistoryQuery,
+): Promise<HistoryPage> {
+  const entries = await conversations.entries(transcriptPath(session, cwd), async () =>
+    (await getSessionMessages(session, { dir: cwd }))
+      .filter((message) => message.parent_tool_use_id === null)
+      .map((message) => message as HistoryRecord),
   );
-  const path = transcriptPath(session, cwd);
-  const transcript = path ? await readTranscript(path) : undefined;
-  const records = transcript
-    ? withTranscriptEvents(messages as HistoryRecord[], transcript)
-    : (messages as HistoryRecord[]);
-  return records.flatMap((message) => historyEntry(message) ?? []).slice(-limit);
+  return pageOf(entries, query);
 }

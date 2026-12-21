@@ -1,7 +1,11 @@
 import { expect, test } from 'vite-plus/test';
 import {
+  type HistoryMessage,
   type HistoryRecord,
+  historyEntries,
   historyEntry,
+  olderSegments,
+  pageOf,
   transcriptRecord,
   withTranscriptEvents,
 } from '../src/sdk/history.ts';
@@ -211,4 +215,156 @@ test('a launch request after a rucher-context block, or with an image, is still 
       ]),
     ),
   ).toMatchObject({ text: 'Launch request 5: Plan the cache', kind: 'event' });
+});
+
+function row(value: Record<string, unknown>): HistoryRecord {
+  return transcriptRecord(value)!;
+}
+
+test('an assistant record keeps its thinking and tool calls, with the status from the results', () => {
+  const records = [
+    row({ type: 'user', uuid: 'u1', message: { content: 'go' } }),
+    row({
+      type: 'assistant',
+      uuid: 'a1',
+      message: { content: [{ type: 'thinking', thinking: 'Find the file first.' }] },
+    }),
+    row({
+      type: 'assistant',
+      uuid: 'a2',
+      message: {
+        content: [
+          { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.ts', offset: 3 } },
+          { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'x'.repeat(5000) } },
+          { type: 'tool_use', id: 't3', name: 'Grep', input: { pattern: 'p' } },
+        ],
+      },
+    }),
+    row({
+      type: 'user',
+      uuid: 'u2',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: 'ok' },
+          {
+            type: 'tool_result',
+            tool_use_id: 't2',
+            is_error: true,
+            content: [{ type: 'text', text: 'e'.repeat(900) }],
+          },
+        ],
+      },
+    }),
+  ];
+  const entries = historyEntries(records);
+  expect(entries).toHaveLength(3);
+  expect(entries[1]).toEqual({
+    id: 'a1',
+    role: 'assistant',
+    text: '',
+    reasoning: 'Find the file first.',
+  });
+  const tools = entries[2]!.tools!;
+  expect(tools[0]).toEqual({
+    id: 't1',
+    name: 'Read',
+    input: { file_path: 'a.ts' },
+    status: 'done',
+  });
+  expect(tools[1]).toMatchObject({ status: 'failed', error: 'e'.repeat(500) });
+  expect(tools[1]!.input.command).toHaveLength(2048);
+  expect(tools[2]!.status).toBe('started');
+});
+
+test('thinking without text and without a recorded duration has no duration, an empty one is dropped', () => {
+  expect(
+    entry({
+      type: 'assistant',
+      uuid: 'a1',
+      message: { content: [{ type: 'thinking', thinking: 'hm' }] },
+    }),
+  ).toEqual({ id: 'a1', role: 'assistant', text: '', reasoning: 'hm' });
+  expect(
+    entry({
+      type: 'assistant',
+      uuid: 'a2',
+      message: { content: [{ type: 'thinking', thinking: '' }] },
+    }),
+  ).toBeNull();
+});
+
+function chain(): HistoryRecord[] {
+  const text = (uuid: string, parentUuid: string | null, type: 'user' | 'assistant') =>
+    row({ type, uuid, parentUuid, message: { content: uuid } });
+  return [
+    text('u1', null, 'user'),
+    text('a1', 'u1', 'assistant'),
+    row({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: 'b1',
+      parentUuid: null,
+      logicalParentUuid: 'a1',
+    }),
+    row({
+      type: 'user',
+      uuid: 's1',
+      parentUuid: 'b1',
+      isCompactSummary: true,
+      message: { content: 'sum' },
+    }),
+    text('u2', 's1', 'user'),
+    text('a2', 'u2', 'assistant'),
+    row({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: 'b2',
+      parentUuid: null,
+      logicalParentUuid: 'a2',
+    }),
+    row({
+      type: 'user',
+      uuid: 's2',
+      parentUuid: 'b2',
+      isCompactSummary: true,
+      message: { content: 'sum' },
+    }),
+    text('u3', 's2', 'user'),
+  ];
+}
+
+test('the older part walks back across every compaction boundary, oldest first', () => {
+  const older = olderSegments(chain());
+  expect(older.map((record) => record.uuid)).toEqual(['u1', 'a1', 'b1', 's1', 'u2', 'a2']);
+  expect(historyEntries(older).map((message) => message.text)).toEqual([
+    'u1',
+    'a1',
+    'Conversation compacted',
+    'u2',
+    'a2',
+  ]);
+  expect(olderSegments(chain().slice(0, 2))).toEqual([]);
+});
+
+test('pages come from the end, before a cursor or after it, with the start and the total', () => {
+  const entries: HistoryMessage[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `m${index}`,
+    role: 'user',
+    text: `${index}`,
+  }));
+  const ids = (page: { messages: HistoryMessage[] }) => page.messages.map((message) => message.id);
+  const newest = pageOf(entries, { limit: 4 });
+  expect(ids(newest)).toEqual(['m6', 'm7', 'm8', 'm9']);
+  expect(newest).toMatchObject({ start: 6, total: 10 });
+  const before = pageOf(entries, { limit: 4, before: 'm6' });
+  expect(ids(before)).toEqual(['m2', 'm3', 'm4', 'm5']);
+  expect(before.start).toBe(2);
+  expect(ids(pageOf(entries, { limit: 4, before: 'm2' }))).toEqual(['m0', 'm1']);
+  expect(ids(pageOf(entries, { limit: 1, afterMax: 3, after: 'm4' }))).toEqual(['m5', 'm6', 'm7']);
+  expect(ids(pageOf(entries, { limit: 2, afterMax: 3, after: 'gone' }))).toEqual(['m8', 'm9']);
+  const after = pageOf(entries, { limit: 4, after: 'm7' });
+  expect(ids(after)).toEqual(['m8', 'm9']);
+  expect(after.start).toBe(8);
+  const lost = pageOf(entries, { limit: 4, before: 'gone' });
+  expect(lost).toMatchObject({ restarted: true, start: 6, total: 10 });
 });

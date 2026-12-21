@@ -43,7 +43,7 @@ async function editorsOnServer() {
     env,
     version: '0.0.0-test',
     harness: () => scriptedHarness(),
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     idleMinutes: 0,
   });
   client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });

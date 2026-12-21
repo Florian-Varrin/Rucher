@@ -287,6 +287,21 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
 }
 
 export function scriptedHistory(transcripts: Transcripts) {
-  return (session: string, _cwd: string, limit: number): Promise<TranscriptEntry[]> =>
-    Promise.resolve((transcripts.get(session) ?? []).slice(-limit));
+  return (
+    session: string,
+    _cwd: string,
+    query: { limit: number; afterMax?: number; before?: string; after?: string },
+  ): Promise<{ messages: TranscriptEntry[]; start: number; total: number }> => {
+    const entries = transcripts.get(session) ?? [];
+    const total = entries.length;
+    const cursor = entries.findIndex((entry) => entry.id === (query.before ?? query.after));
+    const end = query.before !== undefined && cursor >= 0 ? cursor : total;
+    const begin =
+      query.after !== undefined && cursor >= 0 ? cursor + 1 : Math.max(0, end - query.limit);
+    const messages = entries.slice(
+      begin,
+      query.after !== undefined ? begin + (query.afterMax ?? query.limit) : end,
+    );
+    return Promise.resolve({ messages, start: begin, total });
+  };
 }

@@ -38,7 +38,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
       channel = main;
       return harness;
     },
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,

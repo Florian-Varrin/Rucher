@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import type { RunnerEvent } from '@rucher/protocol';
-import { claudeCodeHarness, findClaudeCode } from '../src/sdk/index.ts';
+import { claudeCodeHarness, claudeHistory, findClaudeCode } from '../src/sdk/index.ts';
 
 // Runs the user's own Claude Code with their login: kept out of CI.
 test.skipIf(!process.env.RUCHER_LIVE_SDK)(
@@ -206,4 +206,35 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
     await asking.close();
   },
   240_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: a turn at high effort streams a non-empty thinking summary',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), effort: 'high', sessionId });
+    const events = await liveTurn(
+      main,
+      'A bat and a ball cost 1.10 in total, the bat costs 1.00 more than the ball. Work out the ball price step by step, then answer.',
+    );
+    const reasoning = events.filter((event) => event.type === 'reasoning');
+    expect(reasoning.map((event) => event.text).join('').length).toBeGreaterThan(0);
+    await main.close();
+    const { messages } = await claudeHistory(sessionId, cwd, { limit: 50 });
+    const thought = messages.find((message) => message.reasoning);
+    expect(thought?.reasoning?.length).toBeGreaterThan(0);
+    expect(thought?.reasoningMs).toBeGreaterThan(0);
+  },
+  180_000,
 );
