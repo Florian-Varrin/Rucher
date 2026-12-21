@@ -2,14 +2,7 @@
 import type { PendingPermission } from '@rucher/protocol';
 import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import {
-  agentAction,
-  type AgentView,
-  gesturesOf,
-  rowGesture,
-  runTag,
-  statusEmoji,
-} from './status.ts';
+import { agentAction, type AgentView, cardOf, runTag, statusEmoji } from './status.ts';
 import type { Desk } from './store.ts';
 
 defineProps<{
@@ -75,7 +68,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
     </div>
     <div v-else-if="served && !agent.blocked" class="gestures">
       <button
-        v-if="gesturesOf(agent).answer"
+        v-if="cardOf(agent) === 'questions'"
         type="button"
         :data-testid="`answer-${agent.name}`"
         :aria-label="`Answer ${agent.name}'s questions`"
@@ -84,7 +77,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
         answer
       </button>
       <button
-        v-if="gesturesOf(agent).triage"
+        v-if="cardOf(agent) === 'triage'"
         type="button"
         :data-testid="`triage-${agent.name}`"
         :aria-label="`Triage ${agent.name}'s findings`"
@@ -93,7 +86,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
         triage
       </button>
       <button
-        v-if="rowGesture(agent, served)"
+        v-if="cardOf(agent)"
         type="button"
         :data-testid="`next-${agent.name}`"
         :aria-label="`Next action of ${agent.name}`"

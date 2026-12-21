@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { MethodResult } from '@rucher/protocol';
+import { type MethodResult, PROFILES } from '@rucher/protocol';
 import { CONFIG_KEY, CONFIG_PANELS, createLayout } from '../layout/layout.ts';
 import Splitter from '../layout/Splitter.vue';
 import type { Desk } from '../desk/store.ts';
@@ -23,7 +23,6 @@ watch(
   (workspace) => (scope.value = workspace),
 );
 
-const AUTONOMY = ['off', 'assist', 'auto', 'bot'];
 const SECTIONS = ['Providers', 'Notifications', 'Harnesses', 'Workspace', 'Server & remote'];
 
 const workspaces = computed(() =>
@@ -45,7 +44,7 @@ watch(
     if (!isActive) return;
     error.value = null;
     try {
-      shown.value = await props.desk.request('config.show', workspace ? { workspace } : {});
+      shown.value = await props.desk.showConfig(workspace);
     } catch (caught) {
       shown.value = null;
       error.value = (caught as Error).message;
@@ -101,7 +100,7 @@ const runKinds = computed(() =>
 );
 const autonomy = computed(() => value('autonomy'));
 const autonomyOptions = computed(() => {
-  const names = new Set(AUTONOMY);
+  const names = new Set<string>(PROFILES);
   if (autonomy.value) names.add(autonomy.value);
   for (const source of Object.values(shown.value?.sources ?? {})) {
     if (source.origin.startsWith('profile ')) names.add(source.origin.slice('profile '.length));

@@ -21,7 +21,7 @@ import { currentPlatform } from './platform/index.ts';
 import { openGesture, openLaunchProposal, spawnAgent } from './desk/actions.ts';
 import { launchActions } from './launch/commands.ts';
 import { readyProposals } from './launch/launch.ts';
-import { rowGesture } from './desk/status.ts';
+import { cardOf } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
@@ -83,7 +83,7 @@ const dormantSessions = computed(() =>
 );
 
 async function findSessions(question: string, all: boolean) {
-  const result = await desk.request('find', {
+  const result = await desk.find({
     question,
     ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
   });
@@ -96,7 +96,8 @@ function openPalette(dormant = false): void {
 }
 
 function revealFound(session: string, resume: boolean): void {
-  workspaces.reveal({ session, agent: null }, resume);
+  workspaces.reveal({ session, agent: null });
+  if (resume) desk.resumeSession(session).catch(fail);
 }
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
@@ -114,7 +115,7 @@ const selectedThread = computed(() =>
 const pendingAgent = computed(
   () =>
     selectedSession.value?.view?.waiting.find(
-      (item) => item.name === state.selected?.agent && rowGesture(item, true),
+      (item) => item.name === state.selected?.agent && cardOf(item),
     ) ?? selectedSession.value?.view?.waiting[0],
 );
 const sessionsOfWorkspace = computed(() =>
@@ -217,14 +218,7 @@ const host: CommandHost = {
       return;
     }
     if (!session || !agent) return;
-    void openGesture(
-      desk,
-      center,
-      session.id,
-      agent,
-      session.served,
-      rowGesture(agent, true) ?? 'report',
-    );
+    void openGesture(desk, center, session.id, agent, session.served, cardOf(agent) ?? 'report');
   },
   toggleStream() {
     const target = state.selected;
@@ -242,7 +236,7 @@ const host: CommandHost = {
     const target = state.selected;
     if (!target?.agent) return;
     desk
-      .request('agent.close', { session: target.session, agent: target.agent })
+      .closeAgent(target.session, target.agent)
       .then(() => desk.select({ session: target.session, agent: null }))
       .catch(fail);
   },

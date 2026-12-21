@@ -83,7 +83,7 @@ test('revealing a dormant session shows it without resuming it', async () => {
   const workspaces = createWorkspaces(desk, undefined);
   await workspaces.refresh();
   const dormant = named(desk, 'legacy-import');
-  workspaces.reveal({ session: dormant.id, agent: null }, false);
+  workspaces.reveal({ session: dormant.id, agent: null });
   await nextTick();
   expect(desk.state.selected?.session).toBe(dormant.id);
   expect(named(desk, 'legacy-import').attachedTo).toBeNull();

@@ -3,7 +3,7 @@ import { type FindingData, memoryTransportPair, type QuestionData } from '@ruche
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { openGesture } from '../src/desk/actions.ts';
-import { gesturesOf, rowGesture } from '../src/desk/status.ts';
+import { cardOf } from '../src/desk/status.ts';
 import { createDesk } from '../src/desk/store.ts';
 import {
   askAnswers,
@@ -174,15 +174,12 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   await desk.start();
   const view = () => desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = (name: string) => view().agents.find((item) => item.name === name)!;
-  expect(gesturesOf(agent('redis-plan'))).toEqual({ answer: true, triage: false });
-  expect(gesturesOf(agent('redis-review'))).toEqual({ answer: false, triage: true });
-  expect(rowGesture(agent('redis-plan'), true)).toBe('questions');
-  expect(rowGesture(agent('redis-review'), true)).toBe('triage');
-  const quiet = { ...agent('redis-plan'), detail: {} };
-  expect(rowGesture(quiet, true)).toBe('report');
-  expect(rowGesture(quiet, false)).toBeNull();
-  expect(rowGesture({ ...quiet, blocked: true }, true)).toBeNull();
-  expect(rowGesture({ ...quiet, status: 'running' }, true)).toBeNull();
+  expect(cardOf(agent('redis-plan'))).toBe('questions');
+  expect(cardOf(agent('redis-review'))).toBe('triage');
+  const quiet = { ...agent('redis-plan'), status: 'review', action: 'validate' };
+  expect(cardOf(quiet)).toBe('report');
+  expect(cardOf({ ...quiet, blocked: true })).toBeNull();
+  expect(cardOf({ ...quiet, status: 'running' })).toBeNull();
   expect(
     desk.state.snapshot!.runners.map((runner) => [
       runner.agent,
@@ -236,13 +233,13 @@ test('a gesture opens in the main: the main is selected, never the agent', async
   const opened: unknown[] = [];
   const desk = { select: (target: unknown) => selected.push(target) };
   const center = { open: (view: unknown) => opened.push(view) };
-  const agent = (detail: object, patch: object = {}) =>
-    ({ name: 'plan', status: 'review', blocked: false, detail, ...patch }) as never;
+  const agent = (patch: object = {}) =>
+    ({ name: 'plan', status: 'review', action: 'validate', blocked: false, ...patch }) as never;
 
-  await openGesture(desk, center, 's1', agent({ questions: 2 }), true);
-  await openGesture(desk, center, 's1', agent({ findings: { pending: 1 } }), true);
-  await openGesture(desk, center, 's1', agent({}), true);
-  await openGesture(desk, center, 's1', agent({ questions: 2 }), true, 'report');
+  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true);
+  await openGesture(desk, center, 's1', agent({ action: 'triage' }), true);
+  await openGesture(desk, center, 's1', agent(), true);
+  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true, 'report');
   expect(selected).toEqual(Array(4).fill({ session: 's1', agent: null }));
   expect(opened).toEqual([
     { type: 'questions', session: 's1', agent: 'plan' },
@@ -251,8 +248,16 @@ test('a gesture opens in the main: the main is selected, never the agent', async
     { type: 'report', session: 's1', agent: 'plan' },
   ]);
 
-  await openGesture(desk, center, 's1', agent({}, { status: 'running' }), true);
-  await openGesture(desk, center, 's1', agent({}), false);
+  await openGesture(desk, center, 's1', agent({ status: 'running' }), true);
+  await openGesture(desk, center, 's1', agent(), false);
   expect(selected).toHaveLength(4);
   expect(opened).toHaveLength(4);
+});
+
+test('a discussing agent opens what is still to decide', () => {
+  const discussing = (detail: object) =>
+    ({ status: 'discussing', action: 'discuss', blocked: false, detail }) as never;
+  expect(cardOf(discussing({ questions: 1 }))).toBe('questions');
+  expect(cardOf(discussing({ findings: { pending: 2 } }))).toBe('triage');
+  expect(cardOf(discussing({}))).toBe('report');
 });

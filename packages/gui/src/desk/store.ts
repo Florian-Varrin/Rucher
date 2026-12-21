@@ -61,7 +61,8 @@ export interface Desk {
   // Connects, and connects again with backoff whenever the connection is lost, until stop.
   start(): Promise<void>;
   stop(): void;
-  select(target: Target): void;
+  // Only shows the target: resuming a detached session is its own gesture.
+  select(target: Target | null): void;
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
   createSession(workspace: string, name?: string): Promise<SessionSummary>;
@@ -71,8 +72,13 @@ export interface Desk {
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
   pinWaiting(session: string, agents: string[]): Promise<void>;
-  // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the permission's
-  // sessionGrants list, until the runner ends.
+  find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
+  closeAgent(session: string, agent: string): Promise<void>;
+  agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
+  dismissProposal(session: string, proposal: number): Promise<void>;
+  showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
+  // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the
+  // permission's sessionGrants list, until the runner ends.
   resolvePermission(
     id: string,
     decision: 'allow' | 'deny',
@@ -440,10 +446,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     select(target) {
       state.selected = target;
-      const summary = state.sessions.find((session) => session.id === target.session);
-      if (summary?.mode === 'server' && summary.attachedTo == null) {
-        void this.resumeSession(target.session).catch(fail);
-      }
     },
     async createSession(workspace, name) {
       if (!client) throw new Error('Not connected to a Rucher server');
@@ -479,6 +481,21 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('queue.reorder', { session, agents });
       await refresh();
+    },
+    async find(params) {
+      return connected().request('find', params);
+    },
+    async closeAgent(session, agent) {
+      await connected().request('agent.close', { session, agent });
+    },
+    async agentContext(session, agent) {
+      return connected().request('agent.context', { session, agent });
+    },
+    async dismissProposal(session, proposal) {
+      await connected().request('launch.dismiss', { session, proposal });
+    },
+    async showConfig(workspace) {
+      return connected().request('config.show', workspace ? { workspace } : {});
     },
     async resolvePermission(id, decision, answers, scope) {
       await connected().request('permission.resolve', {

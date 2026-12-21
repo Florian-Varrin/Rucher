@@ -577,3 +577,17 @@ test('a ready launch proposal waits on the human, a requested one is only a line
   expect(html).toContain('main preparing · Bench it.');
   expect(html).toContain('data-testid="launch-proposal-requested-4"');
 });
+
+test('selecting a detached server session never resumes it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const detached = desk.state.sessions.find(
+    (item) => item.mode === 'server' && item.attachedTo == null,
+  );
+  expect(detached).toBeDefined();
+  desk.select({ session: detached!.id, agent: null });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(desk.state.selected?.session).toBe(detached!.id);
+  expect(desk.state.sessions.find((item) => item.id === detached!.id)?.attachedTo).toBeNull();
+  desk.stop();
+});

@@ -642,3 +642,34 @@ test('a rewritten history keeps the live turn, and a stale older load leaves the
   await stale;
   expect(thread.older).toBe('idle');
 });
+
+test('submit sends a message, and opens the launcher on a /agent input', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const main = { session: desk.state.selected!.session, agent: null };
+  const opened: unknown[] = [];
+  const launcher = {
+    open: (...args: unknown[]) => Promise.resolve(void opened.push(args)),
+    setName: (name: string) => void opened.push(name),
+  };
+  let cleared = 0;
+  const submission = {
+    agents: [],
+    workspace: 'shop',
+    working: [],
+    images: [],
+    launcher,
+    beforeSend: () => void cleared++,
+  };
+  expect(await chat.submit(main, '   ', submission)).toBe('empty');
+  expect(cleared).toBe(0);
+  expect(await chat.submit(main, 'add a test', submission)).toBe('sent');
+  expect(cleared).toBe(1);
+  expect(await chat.submit(main, '/agent implement cache fix the cache', submission)).toBe(
+    'launched',
+  );
+  expect(cleared).toBe(1);
+  expect(opened).toHaveLength(2);
+  desk.stop();
+});

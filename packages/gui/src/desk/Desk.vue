@@ -9,7 +9,7 @@ import PermissionCard from './PermissionCard.vue';
 import { readyProposals, readyLine, requestedProposals, requestedLine } from '../launch/launch.ts';
 import { createReorder, openGesture, revealTarget } from './actions.ts';
 import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
-import type { AgentView } from './status.ts';
+import type { AgentView, Card } from './status.ts';
 import type { Desk, Target } from './store.ts';
 import { workflowsOf } from './workflows.ts';
 
@@ -180,7 +180,7 @@ const emit = defineEmits<{ proposal: [id: number] }>();
 async function dismissProposal(id: number): Promise<void> {
   if (!current.value) return;
   try {
-    await props.desk.request('launch.dismiss', { session: current.value.id, proposal: id });
+    await props.desk.dismissProposal(current.value.id, id);
   } catch (error) {
     state.error = (error as Error).message;
   }
@@ -189,14 +189,14 @@ async function dismissProposal(id: number): Promise<void> {
 function next(): void {
   const proposal = ready.value[0];
   if (proposal) emit('proposal', proposal.id);
-  else if (view.value?.waiting[0]) act(view.value.waiting[0], 'report');
+  else if (view.value?.waiting[0]) act(view.value.waiting[0]);
 }
 
 function selectMain(): void {
   if (current.value) props.desk.select({ session: current.value.id, agent: null });
 }
 
-function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): void {
+function act(agent: AgentView, gesture?: Card): void {
   if (!current.value) return;
   void openGesture(props.desk, center, current.value.id, agent, current.value.served, gesture);
 }

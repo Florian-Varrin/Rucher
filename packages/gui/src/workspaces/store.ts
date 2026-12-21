@@ -90,16 +90,14 @@ export function createWorkspaces(
     state.selected[name] = { session: target.session, agent: target.agent };
   }
 
-  // resume: false only shows the session, as a dormant one found by search, without bringing it back.
-  function reveal(target: Target, resume = true): void {
+  function reveal(target: Target): void {
     const name = workspaceOf(target.session);
     if (name) {
       open(name);
       state.active = name;
       remember(name, target);
     }
-    if (resume) desk.select(target);
-    else desk.state.selected = { session: target.session, agent: target.agent };
+    desk.select(target);
   }
 
   function badge(name: string): number {
@@ -124,8 +122,7 @@ export function createWorkspaces(
     return listed ? listed.workspace === name : true;
   }
 
-  // The chat never shows a workspace other than the active tab. It assigns the selection instead
-  // of selecting, which would resume a session without a user gesture.
+  // The chat never shows a workspace other than the active tab.
   function follow(): void {
     const name = state.active;
     if (!name) return;
@@ -134,13 +131,13 @@ export function createWorkspaces(
     if (selected && inView(name, selected.session)) return;
     const remembered = state.selected[name];
     if (remembered && sessions.some((session) => session.id === remembered.session)) {
-      desk.state.selected = { session: remembered.session, agent: remembered.agent };
+      desk.select({ session: remembered.session, agent: remembered.agent });
       return;
     }
     const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
     const first = shown.find((session) => session.activity !== 'idle') ?? shown[0];
-    if (first) desk.state.selected = { session: first.id, agent: null };
-    else if (selected) desk.state.selected = null;
+    if (first) desk.select({ session: first.id, agent: null });
+    else if (selected) desk.select(null);
   }
 
   let running: Promise<void> | null = null;

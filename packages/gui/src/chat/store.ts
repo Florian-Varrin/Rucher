@@ -1,6 +1,8 @@
 import { reactive } from 'vue';
 import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
+import type { Launcher } from '../launch/store.ts';
+import { routeInput } from './route.ts';
 import {
   addContext,
   addNotice,
@@ -29,6 +31,17 @@ export interface Recipients {
   working: readonly string[];
 }
 
+export interface Submission {
+  agents: readonly string[];
+  workspace: string | null;
+  working: readonly string[];
+  images: ChatImage[];
+  launcher: Pick<Launcher, 'open' | 'setName'>;
+  beforeSend(): void;
+}
+
+export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed';
+
 export interface Chat {
   // By threadKey: the main's under its session id.
   threads: Record<string, Thread>;
@@ -48,6 +61,10 @@ export interface Chat {
     recipients: Recipients,
     images?: ChatImage[],
   ): Promise<boolean>;
+  // What the human typed in a thread: `/kind` opens the launcher, anything else is sent. 'empty':
+  // nothing to send. `beforeSend` runs once the input is known to go out, to clear what it came
+  // from.
+  submit(from: Target, input: string, submission: Submission): Promise<SubmitResult>;
   interrupt(target: Target): Promise<void>;
   compact(target: Target, focus?: string): Promise<void>;
   setMode(target: Target, mode: StreamMode): void;
@@ -86,6 +103,24 @@ export function createChat(): Chat {
 
   function failed(target: Target, error: unknown): void {
     addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
+  }
+
+  // The valid kinds of a workspace, kept until the workspace changes.
+  let kindsCache: { workspace: string | null; names: string[] } | undefined;
+
+  async function kindsOf(workspace: string | null): Promise<string[]> {
+    if (kindsCache && kindsCache.workspace === workspace && kindsCache.names.length > 0) {
+      return kindsCache.names;
+    }
+    let names: string[] = [];
+    try {
+      const listed = await client?.request('kinds.list', workspace ? { workspace } : {});
+      names = listed?.kinds.filter((row) => row.valid).map((row) => row.name) ?? [];
+    } catch {
+      names = [];
+    }
+    kindsCache = { workspace, names };
+    return names;
   }
 
   function reached(from: Target, target: ChatTarget, recipients: Recipients): Target[] {
@@ -183,7 +218,7 @@ export function createChat(): Chat {
     }
   }
 
-  return {
+  const chat: Chat = {
     threads,
     attach: (connected) => {
       const reconnected = client !== undefined;
@@ -305,6 +340,31 @@ export function createChat(): Chat {
       }
       return false;
     },
+    async submit(from, input, submission) {
+      const { workspace, launcher } = submission;
+      const kinds = await kindsOf(workspace);
+      const routed = routeInput(input, from.agent, submission.agents, kinds);
+      if ('type' in routed) {
+        await launcher.open(
+          from.session,
+          workspace,
+          { task: routed.type === 'agent' ? routed.instructions : '', pick: routed.kind ?? '' },
+          submission.agents,
+        );
+        launcher.setName(routed.name ?? '');
+        return 'launched';
+      }
+      if (!routed.text && submission.images.length === 0) return 'empty';
+      submission.beforeSend();
+      const failed = await chat.send(
+        from,
+        routed.target,
+        routed.text,
+        { working: submission.working },
+        submission.images,
+      );
+      return failed ? 'failed' : 'sent';
+    },
     async interrupt(target) {
       try {
         await client?.request('chat.interrupt', {
@@ -330,4 +390,5 @@ export function createChat(): Chat {
       thread(target).mode = mode;
     },
   };
+  return chat;
 }

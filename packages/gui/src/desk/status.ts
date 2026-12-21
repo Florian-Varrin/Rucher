@@ -99,21 +99,18 @@ export function mainLine(view: Pick<SessionView, 'main' | 'turn'>): {
   return { emoji: mark.emoji, text: main ? `${main.text} (${mark.label})` : mark.label };
 }
 
-// The cards an agent opens: its open questions come before any other gesture, as in interactive mode.
-export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean } {
-  const answer = (agent.detail.questions ?? 0) > 0;
-  return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
-}
+export type Card = 'questions' | 'triage' | 'report';
 
-// What a Waiting row opens: the first of its gesture buttons, or nothing when it shows none.
-export function rowGesture(
-  agent: AgentView,
-  served: boolean,
-): 'questions' | 'triage' | 'report' | null {
-  if (!served || agent.blocked || agent.status === 'running') return null;
-  const gestures = gesturesOf(agent);
-  if (gestures.answer) return 'questions';
-  return gestures.triage ? 'triage' : 'report';
+// The card a waiting agent opens, from the action the server computed; none while it works or is
+// blocked. A discussing agent opens what is still to decide.
+export function cardOf(agent: AgentView): Card | null {
+  if (agent.blocked || agent.status === 'running') return null;
+  if (agent.status === 'answer') return 'questions';
+  if (agent.action === 'discuss') {
+    if ((agent.detail.questions ?? 0) > 0) return 'questions';
+    return (agent.detail.findings?.pending ?? 0) > 0 ? 'triage' : 'report';
+  }
+  return agent.action === 'triage' ? 'triage' : 'report';
 }
 
 // Whether the main waits for the supervisor in its chat: its turn waits or failed.

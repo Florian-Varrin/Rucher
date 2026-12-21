@@ -26,7 +26,6 @@ import {
   readImage,
   toChatImages,
 } from './images.ts';
-import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import {
@@ -179,8 +178,6 @@ const reading: { bytes: number }[] = [];
 const drafts: string[] = [];
 const compactFocus = ref('');
 const editorNotice = ref<string | null>(null);
-const kinds = ref<string[]>([]);
-const kindsFor = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
 const spacer = ref<HTMLElement | null>(null);
@@ -353,19 +350,6 @@ watch(
   },
 );
 
-async function loadKinds(): Promise<void> {
-  const workspace = summary.value?.workspace ?? null;
-  if (kindsFor.value === workspace && kinds.value.length > 0) return;
-  try {
-    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
-    kinds.value = listed.kinds.filter((row) => row.valid).map((row) => row.name);
-    kindsFor.value = workspace;
-  } catch {
-    kinds.value = [];
-    kindsFor.value = workspace;
-  }
-}
-
 const imagesAccepted = computed(() =>
   target.value ? harnessImages(state, target.value.session, target.value.agent) : false,
 );
@@ -457,41 +441,26 @@ async function send(): Promise<void> {
     }
     return;
   }
-  await loadKinds();
-  const routed = routeInput(draft.value, target.value.agent, agentNames.value, kinds.value);
-  if ('type' in routed) {
+  const text = draft.value;
+  const pending = images.value;
+  const sent = target.value;
+  const result = await props.chat.submit(sent, text, {
+    agents: agentNames.value,
+    workspace: summary.value?.workspace ?? null,
+    working: working.value,
+    images: toChatImages(pending),
+    launcher: props.launcher,
+    beforeSend() {
+      draft.value = '';
+      follow.reset();
+      images.value = [];
+      imageNotice.value = null;
+    },
+  });
+  if (result === 'launched') {
     routeNotice.value = null;
     draft.value = '';
-    const workspace = summary.value?.workspace ?? null;
-    await props.launcher.open(
-      target.value.session,
-      workspace,
-      {
-        task: routed.type === 'agent' ? routed.instructions : '',
-        pick: routed.kind ?? '',
-      },
-      agentNames.value,
-    );
-    props.launcher.setName(routed.name ?? '');
-    return;
-  }
-  if (!routed.text && images.value.length === 0) return;
-  const text = draft.value;
-  draft.value = '';
-  follow.reset();
-  const pending = images.value;
-  const attached = toChatImages(pending);
-  images.value = [];
-  imageNotice.value = null;
-  const sent = target.value;
-  const failed = await props.chat.send(
-    sent,
-    routed.target,
-    routed.text,
-    { working: working.value },
-    attached,
-  );
-  if (failed && target.value && threadKey(target.value) === threadKey(sent)) {
+  } else if (result === 'failed' && target.value && threadKey(target.value) === threadKey(sent)) {
     if (!draft.value) draft.value = text;
     restoreImages(pending);
   }
@@ -592,10 +561,7 @@ watch(
     brief.value = null;
     if (!selected) return;
     try {
-      const loaded = await props.desk.request('agent.context', {
-        session: selected[0]!,
-        agent: selected[1]!,
-      });
+      const loaded = await props.desk.agentContext(selected[0]!, selected[1]!);
       const current = state.selected;
       if (current?.session === selected[0] && current?.agent === selected[1]) brief.value = loaded;
     } catch {
@@ -655,7 +621,7 @@ async function dropAgent(): Promise<void> {
   confirmDrop.value = false;
   popover.value = null;
   try {
-    await props.desk.request('agent.close', { session: current.session, agent: current.agent });
+    await props.desk.closeAgent(current.session, current.agent);
     back();
   } catch (error) {
     routeNotice.value = String((error as Error)?.message ?? error);

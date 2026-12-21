@@ -1,6 +1,6 @@
 import { nextTick, ref } from 'vue';
 import type { Center } from '../center/center.ts';
-import { type AgentView, rowGesture } from './status.ts';
+import { type AgentView, type Card, cardOf } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { LaunchProposalView } from '@rucher/protocol';
 import { takenNames } from '../launch/launch.ts';
@@ -16,7 +16,7 @@ export async function openGesture(
   session: string,
   agent: AgentView,
   served: boolean,
-  gesture: 'questions' | 'triage' | 'report' | null = rowGesture(agent, served),
+  gesture: Card | null = served ? cardOf(agent) : null,
 ): Promise<void> {
   if (!gesture) return;
   desk.select({ session, agent: null });
