@@ -6,7 +6,7 @@ import type { Desk, Target } from '../desk/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { contextGauge } from '../desk/context.ts';
+import { contextGauge, statusLine } from '../desk/context.ts';
 import { runTag, sessionState } from '../desk/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
 import { createFollow } from './follow.ts';
@@ -52,13 +52,9 @@ const summary = computed(() =>
   props.desk.state.sessions.find((item) => item.id === session.value?.id),
 );
 const run = computed(() => {
-  if (agent.value) return runTag(agent.value);
+  if (agent.value) return runTag({ harness: agent.value.harness });
   const view = session.value?.view;
-  return runTag({
-    harness: view?.harness ?? summary.value?.harness,
-    model: view?.model ?? summary.value?.model,
-    effort: view?.effort ?? summary.value?.effort,
-  });
+  return runTag({ harness: view?.harness ?? summary.value?.harness });
 });
 const archived = computed(() => session.value?.age === 'archived');
 const dormant = computed(() => session.value?.age === 'dormant');
@@ -134,9 +130,19 @@ function waitingOn(tool: ToolCall): boolean {
 
 const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
 const workRow = computed(() => workingRow(thread.value, running.value, permissions.value[0]));
-const gauge = computed(() => {
-  const found = target.value && contextOf(state, target.value.session, target.value.agent);
-  return found ? contextGauge(found, !running.value) : undefined;
+const gauge = computed(
+  () => (target.value && contextOf(state, target.value.session, target.value.agent)) || undefined,
+);
+const compactWarning = computed(() =>
+  gauge.value ? contextGauge(gauge.value, !running.value).warning : null,
+);
+const status = computed(() => {
+  const view = session.value?.view;
+  return statusLine({
+    model: agent.value ? agent.value.model : (view?.model ?? summary.value?.model),
+    effort: agent.value ? agent.value.effort : (view?.effort ?? summary.value?.effort),
+    gauge: gauge.value,
+  });
 });
 
 const draft = ref('');
@@ -344,7 +350,7 @@ function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
-type Popover = 'context' | 'brief' | 'references' | 'menu';
+type Popover = 'brief' | 'references' | 'menu';
 const popover = ref<Popover | null>(null);
 const brief = ref<MethodResult<'agent.context'> | null>(null);
 
@@ -466,22 +472,6 @@ function setMode(mode: StreamMode): void {
           >
             {{ mode }}
           </button>
-        </div>
-        <div v-if="served && gauge" class="pop">
-          <button
-            type="button"
-            class="chip"
-            :class="{ warn: gauge.warning }"
-            :aria-expanded="popover === 'context'"
-            data-testid="context-gauge"
-            @click="toggle('context')"
-          >
-            context
-          </button>
-          <div v-if="popover === 'context'" class="popover" role="dialog" aria-label="Context">
-            <span :class="{ warn: gauge.warning }">{{ gauge.text }}</span>
-            <span v-if="gauge.warning" class="warn">{{ gauge.warning }}</span>
-          </div>
         </div>
         <div v-if="agent" class="pop">
           <button
@@ -662,6 +652,10 @@ function setMode(mode: StreamMode): void {
       </p>
       <p class="queue" data-testid="queue">
         <span class="arrow">→ {{ targetName }}</span>
+        <span v-if="status" data-testid="status-line"> · {{ status }}</span>
+        <span v-if="compactWarning" class="warn" data-testid="compact-warning">
+          · {{ compactWarning }}</span
+        >
         <span v-if="queueNote"> · {{ queueNote }}</span>
         <span v-if="activity" class="act" role="status" data-testid="activity">
           · {{ activity }}</span

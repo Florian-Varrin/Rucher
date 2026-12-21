@@ -33,9 +33,13 @@ export interface RunParts {
   effort?: string | null | undefined;
 }
 
+export function shortModel(model: string): string {
+  return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
+}
+
 export function runTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_SHORT[run.harness] ?? run.harness);
-  const model = run.model && run.model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
+  const model = run.model && shortModel(run.model);
   const parts = [harness, model, run.effort].filter(Boolean);
   return parts.length > 0 ? parts.join('·') : null;
 }

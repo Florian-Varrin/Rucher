@@ -17,7 +17,7 @@ import { routeInput } from '../src/chat/route.ts';
 import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { contextGauge } from '../src/desk/context.ts';
+import { contextGauge, statusLine } from '../src/desk/context.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 
@@ -116,6 +116,20 @@ test('the context gauge reads against the threshold, and suggests compaction onl
   expect(
     contextGauge({ tokens: 90_000, autoCompact: false, compactSuggested: false }, true),
   ).toEqual({ text: 'ctx 90k', warning: null });
+});
+
+test('the status line joins the model, the context against its total and the effort', () => {
+  const gauge = { tokens: 100_000, window: 1_000_000, autoCompact: false, compactSuggested: false };
+  expect(statusLine({ model: 'claude-opus-4-20250514', effort: 'high', gauge })).toBe(
+    'opus-4 · ctx 100k/1.0M (10%) · effort high',
+  );
+  expect(statusLine({ gauge: { ...gauge, window: undefined, compactAt: 200_000 } })).toBe(
+    'ctx 100k/200k (50%)',
+  );
+  expect(statusLine({ model: 'opus', gauge: { ...gauge, window: undefined } })).toBe(
+    'opus · ctx 100k',
+  );
+  expect(statusLine({ effort: 'low' })).toBe('effort low');
 });
 
 test("an agent's thread streams apart from the main's, and @all reaches both", async () => {

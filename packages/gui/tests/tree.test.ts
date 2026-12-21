@@ -189,10 +189,19 @@ test('the main row carries the session run tag and the agent rows their second l
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
   desk.stop();
-  expect(html).toMatch(/data-testid="tree-main-run"[^>]*>\s*cc·opus-4·high/);
+  const text = (fragment: string) =>
+    fragment
+      .replace(/<!--.*?-->/g, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ');
+  const main = html.slice(html.indexOf('data-testid="tree-main-details"'));
+  expect(main).toMatch(/data-testid="tree-main-run"[^>]*>cc·opus-4·high/);
+  expect(text(main.slice(0, main.indexOf('</div>')))).toContain('cc·opus-4·high · ');
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
-  expect(row.slice(0, row.indexOf('</li>'))).toMatch(
-    /data-testid="tree-meta"[^>]*>\s*cc·sonnet-4 · from redis-plan/,
+  const details = row.slice(row.indexOf('data-testid="tree-details"'), row.indexOf('</li>'));
+  expect(details).toMatch(/data-testid="tree-meta"[^>]*>cc·sonnet-4 · from redis-plan</);
+  expect(text(details.slice(0, details.indexOf('</span></div>')))).toContain(
+    'cc·sonnet-4 · from redis-plan',
   );
 });
 
