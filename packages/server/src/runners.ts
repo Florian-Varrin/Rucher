@@ -18,6 +18,7 @@ import {
   type Session,
   type SessionKind,
   type SessionState,
+  sessionExtras,
   sessionFiles,
   takeMainContext,
 } from '@rucher/core';
@@ -81,8 +82,13 @@ export interface RunnersOptions {
   closeTimeoutMs?: number | undefined;
 }
 
-export function sessionSummary(session: Session, state: SessionState): SessionSummary {
+export function sessionSummary(
+  session: Session,
+  state: SessionState,
+  extras: Pick<SessionSummary, 'title' | 'waitingCount' | 'can'>,
+): SessionSummary {
   return {
+    ...extras,
     id: session.id,
     name: session.name,
     workspace: session.workspace,
@@ -659,14 +665,27 @@ export class Runners {
 
   // A permission waiting on a runner is known to this server only.
   summaries(carnet: Carnet, sessions: readonly Session[]): SessionSummary[] {
+    const waiting = new Map(
+      sessions.map((session) => [session.id, carnet.status.waitingCount(session)]),
+    );
     const overlays = new Map(
       sessions.map((session) => [
         session.id,
-        { permissionPending: this.permissions.pending(session.id) },
+        {
+          permissionPending: this.permissions.pending(session.id),
+          agentWaiting: waiting.get(session.id)! > 0,
+        },
       ]),
     );
     const states = carnet.sessions.states(sessions, overlays);
-    return sessions.map((session) => sessionSummary(session, states.get(session.id)!));
+    const capabilities = { compact: this.compactAvailable() };
+    return sessions.map((session) => {
+      const state = states.get(session.id)!;
+      return sessionSummary(session, state, {
+        ...sessionExtras(session, state, capabilities),
+        waitingCount: waiting.get(session.id)!,
+      });
+    });
   }
 
   overlays(): Map<string, { permissionPending: boolean }> {

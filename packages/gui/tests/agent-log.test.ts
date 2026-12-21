@@ -24,6 +24,9 @@ function agent(name: string, fields: Partial<AgentView> = {}): AgentView {
     reportPath: null,
     sandbox: null,
     target: null,
+    step: null,
+    actionText: null,
+    runTag: null,
     ...fields,
   };
 }

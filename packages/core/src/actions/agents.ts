@@ -1,4 +1,4 @@
-import { deliverText, RucherError } from '@rucher/protocol';
+import { deliverText, LATER, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
@@ -167,9 +167,6 @@ export function finishWith(
   for (const section of sections) appendToReport(kept, section);
   return { agent: finished, ignored };
 }
-
-// An answer that puts the question off rather than answering it.
-const LATER = 'later';
 
 export interface AnswerResult {
   agent: Agent;

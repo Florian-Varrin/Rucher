@@ -5,11 +5,13 @@ import type {
   ReportSummaryData,
   RunStepData,
 } from '@rucher/protocol';
-import type { ReportSummary, RunStep } from '@rucher/render';
+import type { RunStep } from '@rucher/render';
 import type { AnswerResult } from './actions/agents.ts';
 import type { DecideResult } from './actions/findings.ts';
 import type { Carnet } from './carnet.ts';
+import { questionOptions } from './question-options.ts';
 import {
+  type EnrichedReportSummary,
   findingsView,
   nextAgent,
   questionsView,
@@ -49,7 +51,7 @@ export function runStepData(step: RunStep): RunStepData {
   };
 }
 
-export function reportSummaryData(summary: ReportSummary): ReportSummaryData {
+export function reportSummaryData(summary: EnrichedReportSummary): ReportSummaryData {
   const { step, ...rest } = summary;
   return { ...rest, ...(step ? { step: runStepData(step) } : {}) };
 }
@@ -71,7 +73,10 @@ export function agentReportData(
 
 export function questionsData(carnet: Carnet, session: string, name: string, all = false) {
   const { questions, discussing } = questionsView(carnet, session, name, all);
-  return { questions, discussing };
+  return {
+    questions: questions.map((question) => ({ ...question, options: questionOptions(question) })),
+    discussing,
+  };
 }
 
 export function findingsData(

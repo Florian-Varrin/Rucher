@@ -60,6 +60,8 @@ export type FindingDecision = (typeof FINDING_DECISIONS)[number];
 
 // The decision or answer that opens a discussion instead of settling the item.
 export const DISCUSS = 'discuss';
+// The answer that puts a question off, leaving it open.
+export const LATER = 'later';
 
 const count = z.number().int().nonnegative();
 const itemNumber = z.number().int().min(1);
@@ -73,6 +75,14 @@ export type Produced = z.infer<typeof ProducedSchema>;
 export const RecommendedThenSchema = z.object({ then: ThenSchema, reason: z.string().min(1) });
 export type RecommendedThen = z.infer<typeof RecommendedThenSchema>;
 
+// One choice offered for a question: answer is what is recorded, null for a free answer.
+export const QuestionOptionSchema = z.object({
+  label: z.string(),
+  answer: z.string().nullable(),
+  recommended: z.boolean(),
+});
+export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
+
 export const QuestionSchema = z.object({
   n: itemNumber,
   total: count,
@@ -82,6 +92,8 @@ export const QuestionSchema = z.object({
   alternatives: z.array(z.string()),
   answer: z.string().nullable(),
   answeredAt: z.string().nullable(),
+  // The recommendation, the alternatives, then Later.
+  options: z.array(QuestionOptionSchema),
 });
 export type QuestionData = z.infer<typeof QuestionSchema>;
 

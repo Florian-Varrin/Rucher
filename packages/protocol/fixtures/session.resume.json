@@ -24,7 +24,19 @@
         "mode": "server",
         "harness": "claude-code",
         "model": "opus",
-        "attachedTo": { "kind": "server" }
+        "attachedTo": {
+          "kind": "server"
+        },
+        "title": "cache [rucher]",
+        "waitingCount": 0,
+        "can": {
+          "resume": false,
+          "takeOver": false,
+          "close": true,
+          "archive": false,
+          "message": true,
+          "compact": false
+        }
       }
     }
   }

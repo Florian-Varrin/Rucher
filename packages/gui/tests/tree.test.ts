@@ -34,6 +34,16 @@ function summary(name: string, patch: Partial<SessionSummary> = {}): SessionSumm
     harness: 'claude-code',
     model: null,
     attachedTo: null,
+    title: name,
+    waitingCount: 0,
+    can: {
+      resume: true,
+      takeOver: false,
+      close: false,
+      archive: true,
+      message: false,
+      compact: false,
+    },
     ...patch,
   };
 }

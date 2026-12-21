@@ -1,16 +1,19 @@
-import { kindDefOf } from '@rucher/protocol';
+import { type AgentRunStep, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import {
-  hasReadyLaunchProposal,
-  type LaunchProposal,
-  openLaunchProposals,
-} from '../launch-proposals.ts';
+import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
-import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
+import {
+  type AttachedTo,
+  getSession,
+  listSessions,
+  type Session,
+  type SessionKind,
+  type SessionStatus,
+} from '../sessions.ts';
 import {
   type ActivityOverlay,
   type AgeThresholds,
@@ -22,6 +25,7 @@ import {
 } from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
+import { getRun, type WorkflowRun } from '../workflow-runs.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface FindingCounts {
@@ -67,6 +71,7 @@ export interface AgentView {
   model: string | null;
   effort: string | null;
   context: string | null;
+  step: AgentRunStep | null;
 }
 
 export interface LaunchProposalView {
@@ -85,6 +90,12 @@ export interface SessionView {
   age: SessionAge;
   archivedAt: string | null;
   interface: string;
+  // The server or terminal process that runs it.
+  status: SessionStatus;
+  mode: Mode;
+  attachedTo: AttachedTo | null;
+  // What waits on the supervisor: the waiting agents and the launch proposals ready.
+  waitingCount: number;
   // The main agent's run.
   harness: string | null;
   model: string | null;
@@ -155,6 +166,7 @@ interface OpenAgents {
   names: ReadonlySet<string>;
   // Target name → the open review of it, until its triage closes it.
   reviews: ReadonlyMap<string, string>;
+  runs: Map<number, WorkflowRun | undefined>;
 }
 
 function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
@@ -176,10 +188,24 @@ function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
       pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
     if (!allDeferred) reviews.set(agent.target, agent.name);
   }
-  return { names: new Set(agents.map((agent) => agent.name)), reviews };
+  return { names: new Set(agents.map((agent) => agent.name)), reviews, runs: new Map() };
 }
 
-function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
+function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
+  if (agent.workflowRun === null || agent.stepIndex === null) return null;
+  if (!open.runs.has(agent.workflowRun))
+    open.runs.set(agent.workflowRun, getRun(ctx, agent.workflowRun));
+  const run = open.runs.get(agent.workflowRun);
+  if (!run) return null;
+  return {
+    run: run.id,
+    index: agent.stepIndex,
+    of: run.workflow.steps.length,
+    workflow: run.name,
+  };
+}
+
+function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
   const blocker = agent.blockedOn !== null && open.names.has(agent.blockedOn);
   // The next action is the review's triage, not this agent's own: it comes back once the review closes.
   const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
@@ -211,6 +237,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     model: agent.model,
     effort: agent.effort,
     context: agent.context,
+    step: withStep ? stepOf(ctx, agent, open) : null,
   };
 }
 
@@ -261,14 +288,23 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
   return isUserActionStatus(view.status) && !view.blocked && !tableIsAbout(main, view.name);
 }
 
-export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
+// One pass, with no workflow step: only the count is wanted.
+export function waitingCount(ctx: Ctx, session: Session): number {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, all);
   const main = getTable(ctx, session.id) ?? null;
-  return (
-    hasReadyLaunchProposal(ctx, session.id) ||
-    all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main))
+  const agents = all.filter((agent) =>
+    isWaitingOnSupervisor(toView(ctx, agent, open, false), main),
   );
+  return agents.length + readyProposalCount(openLaunchProposals(ctx, session.id));
+}
+
+function readyProposalCount(proposals: readonly LaunchProposal[]): number {
+  return proposals.filter((proposal) => proposal.status === 'ready').length;
+}
+
+export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
+  return waitingCount(ctx, session) > 0;
 }
 
 export function launchProposalView(proposal: LaunchProposal): LaunchProposalView {
@@ -301,16 +337,14 @@ function buildSession(
     .sort(compareWaiting)
     .map(({ view }) => view);
   const proposals = openLaunchProposals(ctx, session.id);
+  const waitingTotal = kind
+    ? waitingCount(ctx, session)
+    : waiting.length + readyProposalCount(proposals);
   const state = sessionState(
     ctx,
     session,
     thresholds,
-    {
-      ...overlay,
-      agentWaiting: kind
-        ? hasWaitingAgent(ctx, session)
-        : waiting.length > 0 || proposals.some((proposal) => proposal.status === 'ready'),
-    },
+    { ...overlay, agentWaiting: waitingTotal > 0 },
     days,
   );
   const agents = entries.map(({ view }) => view);
@@ -324,6 +358,10 @@ function buildSession(
       age: state.age,
       archivedAt: session.archivedAt,
       interface: session.interface,
+      status: session.status,
+      mode: session.mode,
+      attachedTo: session.attachedTo,
+      waitingCount: waitingTotal,
       harness: session.harness,
       model: session.model,
       effort: session.effort,

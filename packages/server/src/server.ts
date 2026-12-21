@@ -29,6 +29,8 @@ import {
   openCarnetStore,
   promotedContext,
   questionsData,
+  enrichAgent,
+  enrichStatusView,
   queueForMain,
   resolvedConfig,
   runStepData,
@@ -282,8 +284,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
       const overlays = runners.overlays();
       return store!.read(() => {
+        const capabilities = { compact: runners.compactAvailable() };
         const workspaces = names.map((name) =>
-          store!.workspace(name).status.view({ all: true, overlays }),
+          enrichStatusView(
+            store!.workspace(name).status.view({ all: true, overlays }),
+            capabilities,
+          ),
         );
         relay.poll((event, payload) => broadcast(event, payload, false));
         return {
@@ -428,7 +434,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ? carnet.agents
               .list(session.id, { includeClosed: true })
               .map((agent) => carnet.status.agent(agent))
-          : carnet.status.session(session).agents,
+          : carnet.status.session(session).agents.map(enrichAgent),
       };
     },
     'agent.context': (params: { session: string; agent: string }) => {

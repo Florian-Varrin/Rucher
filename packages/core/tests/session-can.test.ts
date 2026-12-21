@@ -1,0 +1,66 @@
+import { expect, test } from 'vite-plus/test';
+import { sessionCan } from '../src/index.ts';
+
+const base = {
+  mode: 'server',
+  attachedTo: null,
+  status: 'idle',
+  activity: 'idle',
+  age: 'recent',
+} as const;
+const server = { kind: 'server' } as const;
+const holder = { kind: 'interactive', pid: 1, pidStart: 'x', at: 'now' } as const;
+
+test('a server session no process holds can resume, not take a message', () => {
+  expect(sessionCan(base, { compact: true })).toEqual({
+    resume: true,
+    takeOver: false,
+    close: false,
+    archive: true,
+    message: false,
+    compact: false,
+  });
+});
+
+test('a session the server holds takes messages and closes; compact follows the harness', () => {
+  const held = { ...base, attachedTo: server, status: 'running', activity: 'running' } as const;
+  expect(sessionCan(held, { compact: true })).toMatchObject({
+    resume: false,
+    close: true,
+    archive: false,
+    message: true,
+    compact: true,
+  });
+  expect(sessionCan(held, { compact: false }).compact).toBe(false);
+});
+
+test('a detached terminal session can be taken over, a held one cannot', () => {
+  const terminal = { ...base, mode: 'interactive' } as const;
+  expect(sessionCan(terminal, { compact: true })).toMatchObject({
+    takeOver: true,
+    resume: false,
+    message: false,
+  });
+  expect(sessionCan({ ...terminal, attachedTo: holder }, { compact: true }).takeOver).toBe(false);
+});
+
+test('an archived session can do nothing', () => {
+  const archived = { ...base, age: 'archived' } as const;
+  expect(Object.values(sessionCan(archived, { compact: true }))).not.toContain(true);
+  expect(
+    Object.values(sessionCan({ ...archived, mode: 'interactive' }, { compact: true })),
+  ).not.toContain(true);
+});
+
+test('a detached session archives even with an agent waiting in it, a held one only when idle', () => {
+  const detachedWaiting = { ...base, activity: 'waiting' } as const;
+  expect(sessionCan(detachedWaiting, { compact: false }).archive).toBe(true);
+  const heldWaiting = {
+    ...base,
+    attachedTo: server,
+    status: 'running',
+    activity: 'waiting',
+  } as const;
+  expect(sessionCan(heldWaiting, { compact: false }).archive).toBe(false);
+  expect(sessionCan({ ...heldWaiting, activity: 'idle' }, { compact: false }).archive).toBe(true);
+});

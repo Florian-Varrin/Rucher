@@ -1,4 +1,5 @@
 import { rucherPaths } from '@rucher/system';
+import type { EnrichedAgentView } from './status/view.ts';
 import { RucherError } from '@rucher/protocol';
 import type { AnswerInput, Agent, Discussion, Finding, Question, Session } from '@rucher/carnet';
 import { deliverablesOf, shortId } from '@rucher/carnet';
@@ -199,7 +200,13 @@ function topLevelItems(text: string | undefined, max: number): string[] {
   );
 }
 
-export function summarizeReport(carnet: Carnet, session: string, name: string): ReportSummary {
+export type EnrichedReportSummary = ReportSummary & { agent: EnrichedAgentView };
+
+export function summarizeReport(
+  carnet: Carnet,
+  session: string,
+  name: string,
+): EnrichedReportSummary {
   const agent = requireAgent(carnet, session, name);
   const report = readReport(agent.reportPath);
   if (report === undefined || !agent.reportPath) {
@@ -207,7 +214,7 @@ export function summarizeReport(carnet: Carnet, session: string, name: string): 
   }
   const section = (...names: string[]) => extractSection(report, names);
   const handed = deliverablesOf(agent);
-  const summary: ReportSummary = {
+  const summary: EnrichedReportSummary = {
     agent: carnet.status.agent(agent),
     reportPath: agent.reportPath,
     step: runStepOf(carnet, agent),

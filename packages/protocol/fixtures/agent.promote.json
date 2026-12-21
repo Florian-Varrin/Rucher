@@ -34,7 +34,10 @@
         "promotedFrom": "plan",
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
         "sandbox": null,
-        "target": null
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null
       },
       "mode": "fork"
     }

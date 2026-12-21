@@ -18,6 +18,16 @@ export const TableItemSchema = z.object({
   updatedAt: z.string(),
 });
 
+// An agent's place in its workflow run.
+export const AgentRunStepSchema = z.object({
+  run: z.number().int().positive(),
+  // Zero-based.
+  index: count,
+  of: count,
+  workflow: z.string(),
+});
+export type AgentRunStep = z.infer<typeof AgentRunStepSchema>;
+
 export const AgentViewSchema = z.object({
   id: z.number().int().positive(),
   name: z.string(),
@@ -45,6 +55,12 @@ export const AgentViewSchema = z.object({
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
   context: z.string().nullable().optional(),
+  // The workflow run it belongs to.
+  step: AgentRunStepSchema.nullable(),
+  // What the supervisor does next on it, or what it waits on, as a line.
+  actionText: z.string().nullable(),
+  // Its harness, context, model and effort, as a short tag.
+  runTag: z.string().nullable(),
 });
 
 // What the main prepares for a launch: the fields of agent.create, but for the proposal id.
@@ -93,6 +109,34 @@ export type SessionActivity = z.infer<typeof SessionActivitySchema>;
 export const SessionAgeSchema = z.enum(['recent', 'past', 'dormant', 'archived']);
 export type SessionAge = z.infer<typeof SessionAgeSchema>;
 
+// The process a session is attached to; an interactive holder is the harness process.
+export const AttachedToSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('server') }),
+    z.object({
+      kind: z.literal('interactive'),
+      pid: z.number().int().positive(),
+      pidStart: z.string(),
+      at: z.string(),
+    }),
+  ])
+  .nullable();
+
+// What a client may do with a session, from its mode, its holder and its age.
+export const SessionCanSchema = z.object({
+  // A server session no process holds.
+  resume: z.boolean(),
+  // A detached terminal session the server can take over for good.
+  takeOver: z.boolean(),
+  // The server holds it and its runners can close.
+  close: z.boolean(),
+  archive: z.boolean(),
+  // A message can be sent to its main.
+  message: z.boolean(),
+  compact: z.boolean(),
+});
+export type SessionCan = z.infer<typeof SessionCanSchema>;
+
 export const SessionViewSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
@@ -101,6 +145,14 @@ export const SessionViewSchema = z.object({
   age: SessionAgeSchema,
   archivedAt: z.string().nullable(),
   interface: z.string(),
+  // Whether its process runs.
+  status: z.enum(['running', 'idle']),
+  mode: ModeSchema,
+  attachedTo: AttachedToSchema,
+  title: z.string(),
+  // The agents waiting on the supervisor and the launch proposals ready for it.
+  waitingCount: count,
+  can: SessionCanSchema,
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
@@ -121,19 +173,6 @@ export const StatusViewSchema = z.object({
 });
 export type StatusViewData = z.infer<typeof StatusViewSchema>;
 
-// The process a session is attached to; an interactive holder is the harness process.
-export const AttachedToSchema = z
-  .discriminatedUnion('kind', [
-    z.object({ kind: z.literal('server') }),
-    z.object({
-      kind: z.literal('interactive'),
-      pid: z.number().int().positive(),
-      pidStart: z.string(),
-      at: z.string(),
-    }),
-  ])
-  .nullable();
-
 export const SessionSummarySchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
@@ -149,6 +188,9 @@ export const SessionSummarySchema = z.object({
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
   lastActiveAt: z.string().optional(),
+  title: z.string(),
+  waitingCount: count,
+  can: SessionCanSchema,
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 

@@ -22,7 +22,24 @@
           "recommendation": "ioredis",
           "alternatives": ["node-redis"],
           "answer": null,
-          "answeredAt": null
+          "answeredAt": null,
+          "options": [
+            {
+              "label": "ioredis",
+              "answer": "ioredis",
+              "recommended": true
+            },
+            {
+              "label": "node-redis",
+              "answer": "node-redis",
+              "recommended": false
+            },
+            {
+              "label": "Later",
+              "answer": "later",
+              "recommended": false
+            }
+          ]
         },
         {
           "n": 2,
@@ -32,7 +49,29 @@
           "recommendation": "300 seconds",
           "alternatives": ["60 seconds", "none"],
           "answer": null,
-          "answeredAt": null
+          "answeredAt": null,
+          "options": [
+            {
+              "label": "300 seconds",
+              "answer": "300 seconds",
+              "recommended": true
+            },
+            {
+              "label": "60 seconds",
+              "answer": "60 seconds",
+              "recommended": false
+            },
+            {
+              "label": "none",
+              "answer": "none",
+              "recommended": false
+            },
+            {
+              "label": "Later",
+              "answer": "later",
+              "recommended": false
+            }
+          ]
         }
       ],
       "discussing": []

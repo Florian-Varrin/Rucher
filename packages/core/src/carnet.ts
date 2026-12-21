@@ -181,7 +181,14 @@ import {
 } from '@rucher/carnet';
 import { sessionDigest } from '@rucher/render';
 import { renderSections, renderStatus } from '@rucher/render';
-import { agentView, sessionView, statusView, type StatusViewOptions } from '@rucher/carnet';
+import { enrichAgent } from './status/view.ts';
+import {
+  agentView,
+  sessionView,
+  statusView,
+  type StatusViewOptions,
+  waitingCount,
+} from '@rucher/carnet';
 import {
   byHarnessAgentId,
   confirmSubagent,
@@ -871,7 +878,8 @@ export class Carnet {
       statusView(this.ctx, { ...options, thresholds: options.thresholds ?? this.ageThresholds() }),
     session: (session: Session, kind?: string) =>
       sessionView(this.ctx, session, kind, this.ageThresholds()),
-    agent: (agent: Agent) => agentView(this.ctx, agent),
+    agent: (agent: Agent) => enrichAgent(agentView(this.ctx, agent)),
+    waitingCount: (session: Session) => waitingCount(this.ctx, session),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),
     digest: (session: Session) =>

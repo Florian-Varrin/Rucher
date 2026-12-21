@@ -32,6 +32,7 @@ function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
     alternatives: ['no'],
     answer: null,
     answeredAt: null,
+    options: [],
     ...patch,
   };
 }

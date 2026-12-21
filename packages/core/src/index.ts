@@ -298,6 +298,16 @@ export {
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
+export {
+  enrichAgent,
+  enrichStatusView,
+  type EnrichedAgentView,
+  type EnrichedSessionView,
+  type EnrichedStatusView,
+  sessionCan,
+  sessionExtras,
+  type ViewCapabilities,
+} from './status/view.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export type {
   AnswerResult,

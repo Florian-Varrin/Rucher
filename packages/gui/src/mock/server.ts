@@ -57,6 +57,16 @@ const DOCS_SESSION: Session = {
   harness: 'claude-code',
   model: 'opus',
   attachedTo: { kind: 'server' },
+  title: 'docs [rucher]',
+  waitingCount: 1,
+  can: {
+    resume: false,
+    takeOver: false,
+    close: true,
+    archive: true,
+    message: true,
+    compact: false,
+  },
 };
 
 // Idle sessions of the first workspace, one per age, to show every group; the task is what a
@@ -669,6 +679,12 @@ function withDocs(state: Snapshot): Snapshot {
         age: 'recent',
         archivedAt: null,
         interface: 'rucher',
+        status: 'idle',
+        mode: 'server',
+        attachedTo: { kind: 'server' },
+        title: DOCS_SESSION.title,
+        waitingCount: 1,
+        can: DOCS_SESSION.can,
         turn: null,
         main: null,
         agents: [waiting],

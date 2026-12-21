@@ -46,6 +46,9 @@ function agentView(name: string, kind: string, status: string, action: string): 
     harness: 'claude-code',
     model: kind === 'implement' ? 'claude-opus-4-5-20251101' : 'sonnet',
     effort: kind === 'implement' ? 'high' : null,
+    step: null,
+    actionText: null,
+    runTag: null,
   };
 }
 

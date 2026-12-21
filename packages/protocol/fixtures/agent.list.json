@@ -32,7 +32,10 @@
           "promotedFrom": null,
           "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
           "sandbox": null,
-          "target": null
+          "target": null,
+          "step": null,
+          "actionText": null,
+          "runTag": null
         },
         {
           "id": 13,
@@ -54,7 +57,10 @@
           "target": null,
           "harness": "claude-code",
           "model": "sonnet",
-          "effort": "high"
+          "effort": "high",
+          "step": null,
+          "actionText": null,
+          "runTag": null
         },
         {
           "id": 14,
@@ -79,7 +85,10 @@
           "promotedFrom": null,
           "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-review-14.md",
           "sandbox": null,
-          "target": "redis-client"
+          "target": "redis-client",
+          "step": null,
+          "actionText": null,
+          "runTag": null
         }
       ]
     }
