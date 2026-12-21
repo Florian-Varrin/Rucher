@@ -73,10 +73,10 @@ test('entries run across the compactions, and the older part is read again only 
   expect(first.map((entry) => entry.text)).toEqual([
     'u1',
     'a1',
-    'Conversation compacted',
+    'Chat context summarized',
     'u2',
     'a2',
-    'Conversation compacted',
+    'Chat context summarized',
     'u3',
   ]);
   expect(reads).toBe(1);

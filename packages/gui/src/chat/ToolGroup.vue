@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { failureDetail, failureText, type ToolCall, toolDetail, toolLine } from './tools.ts';
+import {
+  failureDetail,
+  failureText,
+  type ToolCall,
+  toolActivity,
+  toolDetail,
+  toolLine,
+  workSummary,
+} from './tools.ts';
 
 const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
 const open = ref(false);
@@ -35,12 +43,19 @@ const lines = computed<Line[]>(() =>
   }),
 );
 
-// The group's line: the last call, with what needs an eye (a failure, a pending gesture) kept.
-const head = computed(() => lines.value.at(-1)!);
-const failed = computed(() => lines.value.filter((line) => line.mark === '✗').length);
+// The group's line sums the calls up, and keeps what needs an eye: the call running, a failure, a
+// pending gesture.
+const summary = computed(() => workSummary(props.tools));
+const running = computed(() => {
+  const tool = props.tools.at(-1);
+  return tool?.status === 'started' && !props.waiting(tool) ? toolActivity(tool) : null;
+});
+const failed = computed(() => lines.value.filter((line) => line.mark === '✗'));
 const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸'));
 const opens = computed(
-  () => props.tools.length > 1 || head.value.detail !== null || head.value.error !== null,
+  () =>
+    props.tools.length > 1 ||
+    lines.value.some((line) => line.detail !== null || line.error !== null),
 );
 </script>
 
@@ -50,20 +65,18 @@ const opens = computed(
       type="button"
       class="head"
       :aria-expanded="opens ? open : undefined"
-      :aria-label="`${tools.length} tool calls, last: ${head.verb} ${head.target ?? ''}`"
+      :aria-label="`${tools.length} tool calls: ${summary}`"
       data-testid="tool-group-toggle"
       :disabled="!opens"
       @click="open = !open"
     >
       <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
-      <span class="verb">{{ head.verb }}</span>
-      <code v-if="head.target">{{ head.target }}</code>
-      <span v-if="head.mark === '…'" class="pending" aria-label="running">…</span>
-      <span v-if="tools.length > 1" class="count">+{{ tools.length - 1 }}</span>
-      <span v-if="failed > 0" class="failed" data-testid="tool-group-failed"
+      <span class="summary" data-testid="tool-group-summary">{{ summary }}</span>
+      <span v-if="running" class="pending" data-testid="tool-group-running">· {{ running }} …</span>
+      <span v-if="failed.length > 0" class="failed" data-testid="tool-group-failed"
         >✗
         {{
-          failed === 1 && head.mark === '✗' && head.failure ? head.failure : `${failed} failed`
+          failed.length === 1 && failed[0]!.failure ? failed[0]!.failure : `${failed.length} failed`
         }}</span
       >
       <span v-if="waitingLine" class="waiting" data-testid="tool-group-waiting"
@@ -115,8 +128,12 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.count {
-  font-size: 0.75rem;
+.summary {
+  flex: none;
+}
+.pending {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .failed {
   color: var(--danger, #f87171);

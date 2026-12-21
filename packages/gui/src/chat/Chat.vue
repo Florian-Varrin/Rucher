@@ -29,7 +29,16 @@ import {
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
-import { type StreamMode, visibleItems } from './thread.ts';
+import {
+  type Anchor,
+  chunkSize,
+  DEFAULT_ROW_PX,
+  holdAnchor,
+  rowPx,
+  spacerPx,
+  takeAnchor,
+} from './paging.ts';
+import { type StreamMode, type ViewItem, visibleItems, workItems } from './thread.ts';
 import Composer from './Composer.vue';
 import { vimStore } from '../ui/vim.ts';
 import type { VimMode } from './composer.ts';
@@ -87,9 +96,11 @@ const thread = computed(() =>
 );
 const mode = computed(() => thread.value?.mode ?? 'messages');
 // A read-only transcript has no stream toggle: it shows every line it holds.
-const items = computed(() => {
+const items = computed<ViewItem[]>(() => {
   if (!thread.value) return [];
-  return interactive.value ? thread.value.items : visibleItems(thread.value);
+  return interactive.value || thread.value.mode === 'full'
+    ? workItems(thread.value.items)
+    : visibleItems(thread.value);
 });
 const runner = computed(() =>
   target.value ? runnerOf(state, target.value.session, target.value.agent) : undefined,
@@ -172,7 +183,20 @@ const kinds = ref<string[]>([]);
 const kindsFor = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
+const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
+// What an entry weighs in pixels, from the rows shown: the spacer of the entries not loaded.
+const row = ref(DEFAULT_ROW_PX);
+const spacerHeight = computed(() => spacerPx(thread.value?.start ?? null, row.value));
+const spacerLabel = computed(() => {
+  const current = thread.value;
+  if (!current?.start) return '';
+  return current.total === null
+    ? `${current.start} earlier entries`
+    : `${current.total - current.start} of ${current.total} entries shown`;
+});
+const SPACER_MARGIN = 800;
+let paging: IntersectionObserver | undefined;
 let observer: ResizeObserver | undefined;
 let mutations: MutationObserver | undefined;
 let editorChord = false;
@@ -190,19 +214,100 @@ watch(
   () => (target.value ? threadKey(target.value) : null),
   async () => {
     follow.reset();
+    measuredFor = null;
+    row.value = DEFAULT_ROW_PX;
+    await nextTick();
+    measure();
     await nextTick();
     toBottom();
   },
 );
+function rows(): HTMLElement[] {
+  return scroller.value
+    ? Array.from(scroller.value.querySelectorAll<HTMLElement>(':scope > .row'))
+    : [];
+}
+
+function measure(): void {
+  const shown = rows();
+  if (shown.length === 0) return;
+  const height =
+    shown.at(-1)!.getBoundingClientRect().bottom - shown[0]!.getBoundingClientRect().top;
+  row.value = rowPx(height, thread.value?.loaded ?? 0);
+}
+
+// The first layout of a loaded thread sets the average; later ones wait for a chunk, so the
+// spacer does not move under a reader while rows stream in.
+let measuredFor: string | null = null;
+function measureOnce(): void {
+  const key = target.value ? threadKey(target.value) : null;
+  if (!key || measuredFor === key || thread.value?.history !== 'loaded') return;
+  if (rows().length === 0) return;
+  measuredFor = key;
+  measure();
+}
+
+function spacerNear(): boolean {
+  if (!scroller.value || !spacer.value) return false;
+  const view = scroller.value.getBoundingClientRect();
+  const box = spacer.value.getBoundingClientRect();
+  return box.bottom > view.top - SPACER_MARGIN && box.top < view.bottom + SPACER_MARGIN;
+}
+
+// The previous chunk, sized to how far the reader dragged into the spacer; while the spacer is
+// still near, the next one.
+async function older(): Promise<void> {
+  const element = scroller.value;
+  const current = target.value;
+  const key = current && threadKey(current);
+  const before = thread.value?.start;
+  if (!element || !current || !before || thread.value?.older === 'loading') return;
+  const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
+  let anchor: Anchor | null = null;
+  await props.chat.loadOlder(current, chunkSize(depth, row.value), () => {
+    anchor = takeAnchor(element, rows());
+  });
+  await nextTick();
+  measure();
+  await nextTick();
+  if (!target.value || threadKey(target.value) !== key || scroller.value !== element) return;
+  if (!follow.follows()) holdAnchor(element, anchor);
+  const start = thread.value?.start ?? 0;
+  if (start > 0 && start < before && spacerNear()) void older();
+}
+
 watch(
   () => thread.value?.history,
   async (history, before) => {
     if (before !== 'loading' || history === 'loading') return;
     await nextTick();
+    measure();
+    await nextTick();
     requestAnimationFrame(() => {
       if (follow.follows()) toBottom();
+      if (spacerNear()) void older();
     });
   },
+);
+watch(mode, async () => {
+  await nextTick();
+  measure();
+});
+watch(
+  spacer,
+  (element) => {
+    paging?.disconnect();
+    paging = undefined;
+    if (!element || !scroller.value || typeof IntersectionObserver === 'undefined') return;
+    paging = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void older();
+      },
+      { root: scroller.value, rootMargin: `${SPACER_MARGIN}px 0px` },
+    );
+    paging.observe(element);
+  },
+  { flush: 'post' },
 );
 watch(
   scroller,
@@ -211,6 +316,7 @@ watch(
     mutations?.disconnect();
     if (!element || typeof ResizeObserver === 'undefined') return;
     const sized = new ResizeObserver(() => {
+      measureOnce();
       if (follow.follows()) toBottom();
     });
     const watchChildren = (): void => {
@@ -222,6 +328,7 @@ watch(
     mutations = new MutationObserver(watchChildren);
     mutations.observe(element, { childList: true });
     observer = sized;
+    measure();
     toBottom();
   },
   { flush: 'post' },
@@ -229,6 +336,7 @@ watch(
 onUnmounted(() => {
   observer?.disconnect();
   mutations?.disconnect();
+  paging?.disconnect();
 });
 
 watch(
@@ -716,12 +824,23 @@ function setMode(mode: StreamMode): void {
         {{ takeOverError }}
       </p>
       <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
+        <li
+          v-if="(thread?.start ?? 0) > 0"
+          ref="spacer"
+          class="spacer"
+          :style="{ height: `${spacerHeight}px` }"
+          data-testid="thread-spacer"
+        >
+          <span class="sr">{{ spacerLabel }}</span>
+          <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
+            >Loading earlier messages…</span
+          >
+        </li>
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
           v-for="(item, index) in items"
           :key="item.id"
           :item="item"
-          :mode="mode"
           :label="label(index)"
           :waiting="waitingOn"
         />
@@ -742,12 +861,23 @@ function setMode(mode: StreamMode): void {
         data-testid="thread"
         @scroll="onScroll"
       >
+        <li
+          v-if="(thread?.start ?? 0) > 0"
+          ref="spacer"
+          class="spacer"
+          :style="{ height: `${spacerHeight}px` }"
+          data-testid="thread-spacer"
+        >
+          <span class="sr">{{ spacerLabel }}</span>
+          <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
+            >Loading earlier messages…</span
+          >
+        </li>
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
           v-for="(item, index) in items"
           :key="item.id"
           :item="item"
-          :mode="mode"
           :label="label(index)"
           :waiting="waitingOn"
           @agent="(name) => emit('agent', name)"
@@ -1037,6 +1167,27 @@ kbd {
 }
 .loading {
   color: var(--muted, #9c9c96);
+}
+.spacer {
+  flex: none;
+  position: relative;
+}
+.older {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .working {
   display: grid;

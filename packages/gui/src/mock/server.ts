@@ -27,6 +27,7 @@ import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with {
 import workflowsShow from '@rucher/protocol/fixtures/workflows.show.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
+import { longConversation, pageHistory } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
@@ -79,8 +80,16 @@ const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) => ({
 }));
 const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, task]));
 
+// The served session's main reads a long conversation, paged as the server does, ending with the
+// fixture's entries; its agents a shorter one.
+const MAIN_HISTORY = longConversation(
+  120,
+  'h',
+  chatHistory.response.result.messages as MethodResult<'chat.history'>['messages'],
+);
+const AGENT_HISTORY = longConversation(20, 'a');
+
 const CANNED: Partial<Record<MethodName, unknown>> = {
-  'chat.history': chatHistory.response.result,
   'config.show': configShow.response.result,
   'kinds.list': kindsList.response.result,
   'server.status': serverStatus.response.result,
@@ -126,39 +135,37 @@ function suggest(params: Record<string, unknown>): Suggestion {
 
 type Played = [method: string, params: Record<string, unknown>];
 
-// One scripted turn of a runner: reasoning, a read, a failing command, the reply in deltas, then
-// its context gauge, past the compaction suggestion from the third turn on.
+// One scripted turn of a runner, in two stretches of work around a note: thinking, a read and a
+// search, thinking again with the note, a failing command, thinking, the fix and the passing run,
+// then the reply in deltas and the context gauge, past the compaction suggestion from the third
+// turn on.
 function turn(from: Record<string, string>, text: string, n: number): Played[] {
   const id = `mock-${n}`;
   const reply = `Mocked reply to: ${text}`;
+  const call = (
+    tool: string,
+    name: string,
+    input: Record<string, string>,
+    outcome: { status: 'done' } | { status: 'failed'; output: string } = { status: 'done' },
+  ): Played[] => [
+    ['chat.tool', { ...from, id: `${id}-${tool}`, name, input, status: 'started' }],
+    ['chat.tool', { ...from, id: `${id}-${tool}`, name, input: null, ...outcome }],
+  ];
+  const thought = (messageId: string, thinking: string, durationMs: number): Played => [
+    'chat.reasoning',
+    { ...from, messageId, text: thinking, durationMs },
+  ];
+  const note = 'Two tests fail, fixing them.';
   return [
-    ['chat.reasoning', { ...from, messageId: id, text: 'Read the cache first.', durationMs: 2400 }],
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-t1`,
-        name: 'Read',
-        input: { file_path: 'src/cache.ts' },
-        status: 'started',
-      },
-    ],
-    ['chat.tool', { ...from, id: `${id}-t1`, name: 'Read', input: null, status: 'done' }],
-    [
-      'chat.tool',
-      { ...from, id: `${id}-t2`, name: 'Bash', input: { command: 'pnpm test' }, status: 'started' },
-    ],
-    [
-      'chat.tool',
-      {
-        ...from,
-        id: `${id}-t2`,
-        name: 'Bash',
-        input: null,
-        status: 'failed',
-        output: '2 tests failed',
-      },
-    ],
+    thought(`${id}-a`, 'Read the cache first.', 2400),
+    ...call('t1', 'Read', { file_path: 'src/cache.ts' }),
+    ...call('t2', 'Grep', { pattern: 'createClient' }),
+    thought(`${id}-n`, 'The search found the client: run the tests.', 1800),
+    ['chat.message', { ...from, messageId: `${id}-n`, role: 'assistant', text: note }],
+    ...call('t3', 'Bash', { command: 'pnpm test' }, { status: 'failed', output: '2 tests failed' }),
+    thought(`${id}-b`, 'Fix the client, then run the tests again.', 3100),
+    ...call('t4', 'Edit', { file_path: 'src/cache.ts' }),
+    ...call('t5', 'Bash', { command: 'pnpm test' }),
     ...reply
       .split(/(?<= )/)
       .map((word): Played => ['chat.delta', { ...from, messageId: `${id}-r`, text: word }]),
@@ -310,10 +317,14 @@ export function serveMock(
         });
         return { accepted: true };
       }
-      case 'chat.history':
-        return params.agent === undefined && params.session === sessions[0]!.id
-          ? CANNED['chat.history']
-          : { messages: [] };
+      case 'chat.history': {
+        if (params.session !== sessions[0]!.id) return { messages: [], start: 0, total: 0 };
+        return pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
+          ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
+          ...(typeof params.before === 'string' ? { before: params.before } : {}),
+          ...(typeof params.after === 'string' ? { after: params.after } : {}),
+        });
+      }
       case 'session.list':
         return {
           sessions: sessions.filter(

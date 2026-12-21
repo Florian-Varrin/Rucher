@@ -14,7 +14,9 @@ import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
-import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
+import { createChat, FOLLOW_MS, HISTORY_CHUNK } from '../src/chat/store.ts';
+import { loadHistory, workItems } from '../src/chat/thread.ts';
+import { longConversation, pageHistory } from '../src/mock/history.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { contextGauge, statusLine } from '../src/desk/context.ts';
@@ -58,31 +60,61 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   const main = { session, agent: null };
   await chat.open(main);
   const thread = chat.thread(main);
-  expect(
-    thread.items.map((item) => item.kind !== 'tools' && item.kind !== 'context' && item.text),
-  ).toEqual([
-    'Add a Redis client to shop-api',
-    'Done: client in src/cache.ts.',
-    'Agent cache-tests finished',
+  expect(thread.mode).toBe('full');
+  expect(thread.items.length).toBeGreaterThan(50);
+  expect(thread).toMatchObject({ history: 'loaded', loaded: HISTORY_CHUNK, newest: 'm5' });
+  expect(thread.start).toBe(thread.total! - HISTORY_CHUNK);
+  const tail = thread.items.slice(-5);
+  expect(tail.map((item) => item.kind)).toEqual([
+    'message',
+    'message',
+    'tools',
+    'message',
+    'event',
   ]);
-  expect(thread.items[2]).toMatchObject({ kind: 'event' });
+  expect(tail[1]).toMatchObject({ text: '', reasoning: { durationMs: 4000 } });
+  expect(tail[2]).toMatchObject({ tools: [{ name: 'Read' }, { name: 'Bash', status: 'failed' }] });
+  expect(tail[4]).toMatchObject({ text: 'Agent cache-tests finished' });
 
+  const before = thread.items.length;
   await chat.send(main, { to: 'main' }, 'add a test', { working: [] });
   await until(
     () =>
-      thread.items.length === 8 &&
+      thread.items.length === before + 9 &&
       desk.state.snapshot!.runners[0]!.activity === 'idle' &&
       desk.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
   );
-  const [, , , context, sent, reasoning, tools, reply] = thread.items;
-  expect(context).toMatchObject({ kind: 'context', via: 'prompt' });
-  expect(sent).toMatchObject({ role: 'user', text: 'add a test' });
-  expect(reasoning).toMatchObject({ reasoning: { durationMs: 2400 }, text: '' });
-  expect(tools?.kind === 'tools' && tools.tools.map((call) => [call.name, call.status])).toEqual([
-    ['Read', 'done'],
-    ['Bash', 'failed'],
+  expect(thread.items.slice(before).map((item) => item.kind)).toEqual([
+    'context',
+    'message',
+    'message',
+    'tools',
+    'message',
+    'tools',
+    'message',
+    'tools',
+    'message',
   ]);
-  expect(reply).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
+  const view = workItems(thread.items.slice(before));
+  expect(view[0]).toMatchObject({ kind: 'context', via: 'prompt' });
+  expect(view[1]).toMatchObject({ role: 'user', text: 'add a test' });
+  expect(view[2]).toMatchObject({
+    kind: 'work',
+    thoughts: [{ durationMs: 2400 }, { durationMs: 1800 }],
+    tools: [{ name: 'Read' }, { name: 'Grep' }],
+  });
+  expect(view[3]).toMatchObject({ text: 'Two tests fail, fixing them.' });
+  expect(view[4]).toMatchObject({
+    kind: 'work',
+    thoughts: [{ durationMs: 3100 }],
+    tools: [
+      { name: 'Bash', status: 'failed' },
+      { name: 'Edit', status: 'done' },
+      { name: 'Bash', status: 'done' },
+    ],
+  });
+  expect(view[5]).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
+  expect(view).toHaveLength(6);
   expect(contextOf(desk.state, session, null)).toMatchObject({
     tokens: 240_000,
     compactAt: 367_000,
@@ -368,4 +400,245 @@ test('the composer keymap leaves Alt+arrows to the app shortcuts', async () => {
   expect(kept.some((b) => b.key === 'ArrowUp')).toBe(true);
   expect(kept.some((b) => b.key === 'Alt-l' || b.mac === 'Ctrl-l')).toBe(false);
   expect(kept.some((b) => b.key === 'Escape')).toBe(false);
+});
+
+// A server paging a long conversation: the requests it got, and an answer held back on demand.
+function pagedClient(entries: MethodResult<'chat.history'>['messages']) {
+  const listeners = new Map<string, ((payload: unknown) => void)[]>();
+  const requests: Record<string, unknown>[] = [];
+  const hold: { release?: () => void } = {};
+  let held = false;
+  let rewritten = false;
+  const client = {
+    async request(method: string, params: Record<string, unknown>) {
+      if (method !== 'chat.history') throw new Error(method);
+      requests.push(params);
+      const page = pageHistory(rewritten ? entries.slice(0, -1) : entries, {
+        ...(params.limit === undefined ? {} : { limit: params.limit as number }),
+        ...(params.before === undefined ? {} : { before: params.before as string }),
+        ...(params.after === undefined ? {} : { after: params.after as string }),
+      });
+      if (held && params.before !== undefined) {
+        await new Promise<void>((resolve) => (hold.release = resolve));
+      }
+      return page;
+    },
+    on(event: string, listener: (payload: unknown) => void) {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+      return () => {};
+    },
+    onClose() {},
+    close() {},
+    isClosed: false,
+  } as unknown as Client;
+  const emit = (event: EventName, payload: unknown) => {
+    for (const listener of listeners.get(event) ?? []) listener(payload);
+  };
+  return {
+    client,
+    emit,
+    requests,
+    holdOlder: () => (held = true),
+    rewrite: () => (rewritten = true),
+    hold,
+  };
+}
+
+test('a thread opens on the newest chunk and loads the previous ones, one at a time', async () => {
+  const entries = longConversation(40, 'h');
+  const served = pagedClient(entries);
+  const chat = createChat();
+  chat.attach(served.client);
+  const target = { session: 's1', agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  expect(served.requests).toEqual([{ session: 's1', limit: HISTORY_CHUNK }]);
+  expect(thread).toMatchObject({
+    start: entries.length - HISTORY_CHUNK,
+    total: entries.length,
+    oldest: entries[entries.length - HISTORY_CHUNK]!.id,
+    newest: entries.at(-1)!.id,
+    loaded: HISTORY_CHUNK,
+  });
+  const first = thread.items[0];
+
+  served.holdOlder();
+  const loading = chat.loadOlder(target, 60);
+  await settle();
+  expect(thread.older).toBe('loading');
+  await chat.loadOlder(target, 60);
+  expect(served.requests.filter((request) => request.before !== undefined)).toHaveLength(1);
+  served.emit('chat.delta', { session: 's1', messageId: 'live', text: 'Streaming' });
+  served.hold.release!();
+  await loading;
+  expect(thread.older).toBe('idle');
+  expect(served.requests.at(-1)).toMatchObject({
+    before: entries[entries.length - HISTORY_CHUNK]!.id,
+    limit: 60,
+  });
+  expect(thread.start).toBe(entries.length - HISTORY_CHUNK - 60);
+  expect(thread.loaded).toBe(HISTORY_CHUNK + 60);
+  expect(thread.items.at(-1)).toMatchObject({ id: 'live', text: 'Streaming' });
+  expect(thread.items.indexOf(first!)).toBeGreaterThan(30);
+});
+
+test('a chunk landing for a thread that was read again meanwhile is dropped', async () => {
+  const served = pagedClient(longConversation(40, 'h'));
+  const chat = createChat();
+  chat.attach(served.client);
+  const target = { session: 's1', agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  served.holdOlder();
+  const loading = chat.loadOlder(target, 60);
+  await settle();
+  thread.oldest = 'elsewhere';
+  served.hold.release!();
+  await loading;
+  expect(thread.start).toBe(thread.total! - HISTORY_CHUNK);
+  expect(thread.older).toBe('idle');
+});
+
+test('refreshes ask after the newest entry, and a compaction pulls at once', async () => {
+  const entries = longConversation(40, 'h');
+  const served = pagedClient(entries);
+  const chat = createChat();
+  chat.attach(served.client);
+  const target = { session: 's1', agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  served.emit('turn.changed', { session: 's1', turn: null });
+  await settle();
+  expect(served.requests.at(-1)).toEqual({
+    session: 's1',
+    after: entries.at(-1)!.id,
+    limit: HISTORY_CHUNK,
+  });
+
+  entries.push({
+    id: 'compacted',
+    role: 'user',
+    text: 'Chat context summarized',
+    at: null,
+    kind: 'event',
+  });
+  const gauge = { session: 's1', autoCompact: true, compactSuggested: false };
+  served.emit('context', { ...gauge, tokens: 500 });
+  await settle();
+  expect(thread.items.at(-1)).not.toMatchObject({ text: 'Chat context summarized' });
+  served.emit('context', { ...gauge, tokens: 10 });
+  await settle();
+  expect(thread.items.at(-1)).toMatchObject({ kind: 'event', text: 'Chat context summarized' });
+  expect(thread).toMatchObject({ newest: 'compacted', total: entries.length });
+  const asked = served.requests.length;
+  served.emit('context', {
+    session: 's1',
+    agent: 'a',
+    tokens: 10,
+    autoCompact: true,
+    compactSuggested: false,
+  });
+  await settle();
+  expect(served.requests).toHaveLength(asked);
+});
+
+test('a history that was rewritten resets the thread to its newest chunk', async () => {
+  const entries = longConversation(40, 'h');
+  const served = pagedClient(entries);
+  const chat = createChat();
+  chat.attach(served.client);
+  const target = { session: 's1', agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  served.rewrite();
+  served.emit('turn.changed', { session: 's1', turn: null });
+  await settle();
+  expect(thread.history).toBe('loaded');
+  expect(thread.newest).toBe(entries.at(-2)!.id);
+  expect(thread.total).toBe(entries.length - 1);
+  expect(thread.loaded).toBe(HISTORY_CHUNK);
+});
+
+test('the main and the agents open in full', async () => {
+  const chat = createChat();
+  expect(chat.thread({ session: 's', agent: null }).mode).toBe('full');
+  expect(chat.thread({ session: 's', agent: 'a' }).mode).toBe('full');
+});
+
+test('the thread shows each stretch as a Thought row and an action row, and a spacer for the unloaded', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
+  desk.select({ session: session.id, agent: null });
+  const chat = createChat();
+  const thread = chat.thread({ session: session.id, agent: null });
+  const at = null;
+  loadHistory(thread, {
+    messages: [
+      { id: 'u1', role: 'user', text: 'fix it', at },
+      { id: 't1', role: 'assistant', text: '', at, reasoning: 'Look.', reasoningMs: 5000 },
+      {
+        id: 'c1',
+        role: 'assistant',
+        text: '',
+        at,
+        tools: [
+          { id: 'k1', name: 'Read', input: { file_path: '/a.ts' }, status: 'done' },
+          { id: 'k2', name: 'Edit', input: { file_path: '/a.ts' }, status: 'done' },
+          { id: 'k3', name: 'Grep', input: { pattern: 'x' }, status: 'failed', error: 'boom' },
+        ],
+      },
+      { id: 'a1', role: 'assistant', text: 'Done.', at },
+    ],
+    start: 40,
+    total: 44,
+  });
+  const render = () =>
+    renderToString(
+      createSSRApp(ChatView, {
+        desk,
+        chat,
+        launcher: createLauncher(),
+        references: createReferences(),
+      }),
+    );
+  const html = await render();
+  expect(html).toMatch(/data-testid="thought-summary"[^>]*>Thought 5s</);
+  expect(html).toMatch(/data-testid="tool-group-summary"[^>]*>Edited 1 file, 1 search</);
+  expect(html).toContain('✗ boom');
+  expect(html).not.toContain('data-testid="reasoning"');
+  expect(html).toMatch(/class="spacer" style="height:1600px;"/);
+  expect(html).toContain('4 of 44 entries shown');
+
+  thread.mode = 'messages';
+  const messages = await render();
+  expect(messages).not.toContain('data-testid="work"');
+  expect(messages).toContain('Done.');
+  desk.stop();
+});
+
+test('a rewritten history keeps the live turn, and a stale older load leaves the new one alone', async () => {
+  const entries = longConversation(40, 'h');
+  const served = pagedClient(entries);
+  const chat = createChat();
+  chat.attach(served.client);
+  const target = { session: 's1', agent: null };
+  await chat.open(target);
+  const thread = chat.thread(target);
+  served.emit('chat.delta', { session: 's1', messageId: 'live', text: 'Streaming' });
+  served.rewrite();
+  served.emit('turn.changed', { session: 's1', turn: null });
+  await settle();
+  expect(thread.items.at(-1)).toMatchObject({ id: 'live', text: 'Streaming' });
+  expect(thread.items.filter((item) => item.id === 'live')).toHaveLength(1);
+  expect(thread.total).toBe(entries.length - 1);
+
+  served.holdOlder();
+  const stale = chat.loadOlder(target, 60);
+  await settle();
+  thread.older = 'idle';
+  thread.oldest = 'elsewhere';
+  served.hold.release!();
+  await stale;
+  expect(thread.older).toBe('idle');
 });

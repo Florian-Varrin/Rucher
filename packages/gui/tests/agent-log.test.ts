@@ -100,10 +100,12 @@ test('the main thread logs from the second snapshot on, and history slots the li
   expect(threads.s1!.items).toMatchObject([
     { kind: 'agent', agent: 'ui-smoke', text: 'launched · plan' },
   ]);
-  loadHistory(threads.s1!, [
-    { id: 'h1', role: 'user', text: 'go', at: '2026-12-20T10:01:00.000Z' },
-    { id: 'h2', role: 'assistant', text: 'started', at: '2026-12-20T10:06:00.000Z' },
-  ]);
+  loadHistory(threads.s1!, {
+    messages: [
+      { id: 'h1', role: 'user', text: 'go', at: '2026-12-20T10:01:00.000Z' },
+      { id: 'h2', role: 'assistant', text: 'started', at: '2026-12-20T10:06:00.000Z' },
+    ],
+  });
   expect(threads.s1!.items.map((item) => item.id)).toEqual(['h1', expect.any(String), 'h2']);
   expect(threads.s1!.items[1]).toMatchObject({ kind: 'agent' });
 });

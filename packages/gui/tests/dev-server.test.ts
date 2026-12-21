@@ -274,6 +274,7 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
     'chat.tool Read:done',
     'chat.tool Grep:started',
     'chat.tool Grep:done',
+    'chat.reasoning',
     'chat.tool Bash:started',
     'chat.tool Bash:failed',
     'chat.tool Edit:started',
@@ -285,7 +286,18 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
   ]);
   expect(events.filter((event) => event === 'chat.delta').length).toBeGreaterThan(1);
   const { messages } = await client.request('chat.history', { session: session.id });
-  expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+  expect(messages.filter((message) => message.text).map((message) => message.role)).toEqual([
+    'user',
+    'assistant',
+  ]);
+  expect(messages.filter((message) => message.reasoning)).toHaveLength(2);
+  expect(messages.flatMap((message) => message.tools ?? []).map((tool) => tool.status)).toEqual([
+    'done',
+    'done',
+    'failed',
+    'done',
+    'done',
+  ]);
   await closed(client);
 });
 
@@ -332,7 +344,12 @@ test('an agent launched from a client runs its own thread, and its launch reache
   await answered;
   expect(replies[1]).toBe('echo: which one?');
   const thread = (await client.request('chat.history', { session, agent: 'cache-lib' })).messages;
-  expect(thread.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+  expect(thread.filter((message) => message.text).map((message) => message.role)).toEqual([
+    'user',
+    'assistant',
+    'user',
+    'assistant',
+  ]);
   await closed(client);
 });
 

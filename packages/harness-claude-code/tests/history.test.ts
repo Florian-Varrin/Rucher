@@ -95,7 +95,7 @@ test('an unknown injected origin still reads as an event, and a compact summary 
   });
   expect(
     entry(user('This session is being continued', { is_meta: true, isCompactSummary: true })),
-  ).toMatchObject({ text: 'Conversation compacted', kind: 'event' });
+  ).toMatchObject({ text: 'Chat context summarized', kind: 'event' });
 });
 
 test('assistant text is kept and an empty turn is dropped', () => {
@@ -339,7 +339,7 @@ test('the older part walks back across every compaction boundary, oldest first',
   expect(historyEntries(older).map((message) => message.text)).toEqual([
     'u1',
     'a1',
-    'Conversation compacted',
+    'Chat context summarized',
     'u2',
     'a2',
   ]);

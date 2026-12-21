@@ -6,6 +6,15 @@ export interface TranscriptEntry {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  reasoning?: string;
+  reasoningMs?: number;
+  tools?: {
+    id: string;
+    name: string;
+    input: Record<string, string>;
+    status: 'done' | 'failed';
+    error?: string;
+  }[];
 }
 
 // By conversation id, for chat.history.
@@ -34,7 +43,7 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 
 // A scripted main or agent, so the dev server needs no model. Each turn streams: reasoning, then the
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
-// first, one of them failing; one that starts with "ask " asks a permission for that command, as
+// first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
 // AskUserQuestion. The server's `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
@@ -97,20 +106,18 @@ class ScriptedRunner implements Runner {
     }
     const working = /^work\b/.test(said) || !this.briefed;
     this.briefed = true;
-    const steps: Step[] = [
-      {
-        wait: this.stepMs * 2,
-        event: {
-          type: 'reasoning',
-          messageId,
-          text: `The user wrote "${said.split('\n')[0]}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
-          durationMs: this.stepMs * 2,
-        },
-      },
-    ];
+    const steps: Step[] = this.think(
+      messageId,
+      `The user wrote "${said.split('\n')[0]}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
+    );
     if (working) {
       for (const [index, call] of WORK.entries()) {
         const id = `${messageId}-${index}`;
+        if (index === 2) {
+          steps.push(
+            ...this.think(`${messageId}-2`, 'The search found the client: run the tests.'),
+          );
+        }
         steps.push(
           {
             wait: this.stepMs,
@@ -127,6 +134,24 @@ class ScriptedRunner implements Runner {
               output: call.output,
             },
           },
+          {
+            wait: 0,
+            run: () =>
+              this.transcript.push({
+                id: randomUUID(),
+                role: 'assistant',
+                text: '',
+                tools: [
+                  {
+                    id,
+                    name: call.name,
+                    input: call.input,
+                    status: call.failed ? 'failed' : 'done',
+                    ...(call.failed ? { error: call.output } : {}),
+                  },
+                ],
+              }),
+          },
         );
       }
     }
@@ -135,6 +160,25 @@ class ScriptedRunner implements Runner {
       : `echo: ${said}`;
     this.play([...steps, ...this.reply(working ? randomUUID() : messageId, text)]);
     return Promise.resolve();
+  }
+
+  // The thinking arrives as an event and lands in the transcript as an entry of its own.
+  private think(messageId: string, text: string): Step[] {
+    const durationMs = this.stepMs * 2;
+    return [
+      { wait: durationMs, event: { type: 'reasoning', messageId, text, durationMs } },
+      {
+        wait: 0,
+        run: () =>
+          this.transcript.push({
+            id: randomUUID(),
+            role: 'assistant',
+            text: '',
+            reasoning: text,
+            reasoningMs: durationMs,
+          }),
+      },
+    ];
   }
 
   private ask(messageId: string, question: string): Promise<void> {

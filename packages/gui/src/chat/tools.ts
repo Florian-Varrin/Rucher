@@ -105,3 +105,77 @@ export function failureText(output: unknown): string | null {
   const line = failureDetail(output)?.split('\n')[0];
   return line ? shorten(line) : null;
 }
+
+const EDITS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+const SEGMENTS = 3;
+
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+// A stretch of calls in a few words: "Edited 3 files, explored 8 files, 7 searches +2". A file
+// counts once, as edited when it was also read; the segments come in order of first appearance.
+export function workSummary(tools: Pick<ToolCall, 'id' | 'name' | 'input'>[]): string {
+  const edited = new Set<string>();
+  const explored = new Set<string>();
+  const counts = new Map<string, number>();
+  const order: string[] = [];
+  const touch = (segment: string): void => {
+    if (!order.includes(segment)) order.push(segment);
+  };
+  for (const tool of tools) {
+    const path = pathOf(tool.input) ?? `#${tool.id}`;
+    if (EDITS.has(tool.name)) {
+      edited.add(path);
+      touch('edited');
+    } else if (tool.name === 'Read') {
+      explored.add(path);
+      touch('explored');
+    } else {
+      const segment =
+        tool.name === 'Grep' || tool.name === 'Glob'
+          ? 'searches'
+          : tool.name === 'Bash'
+            ? 'commands'
+            : tool.name === 'WebSearch'
+              ? 'web searches'
+              : tool.name === 'WebFetch'
+                ? 'pages'
+                : tool.name === 'Task' || tool.name === 'Agent'
+                  ? 'agents'
+                  : tool.name.startsWith('mcp__rucher__')
+                    ? 'carnet'
+                    : `used ${toolName(tool.name)}`;
+      touch(segment);
+      counts.set(segment, (counts.get(segment) ?? 0) + 1);
+    }
+  }
+  for (const path of edited) explored.delete(path);
+  const phrases = order.flatMap((segment): string[] => {
+    const n = counts.get(segment) ?? 0;
+    switch (segment) {
+      case 'edited':
+        return [`edited ${count(edited.size, 'file')}`];
+      case 'explored':
+        return explored.size > 0 ? [`explored ${count(explored.size, 'file')}`] : [];
+      case 'searches':
+        return [count(n, 'search', 'searches')];
+      case 'commands':
+        return [`ran ${count(n, 'command')}`];
+      case 'web searches':
+        return [count(n, 'web search', 'web searches')];
+      case 'pages':
+        return [`fetched ${count(n, 'page')}`];
+      case 'agents':
+        return [`started ${count(n, 'agent')}`];
+      case 'carnet':
+        return [count(n, 'Carnet call')];
+      default:
+        return [segment];
+    }
+  });
+  const shown = phrases.slice(0, SEGMENTS).join(', ');
+  const rest = phrases.length - SEGMENTS;
+  const line = rest > 0 ? `${shown} +${rest}` : shown;
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}

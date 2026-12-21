@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { ChatImage, ChatTarget, Client, MethodResult } from '@rucher/protocol';
+import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import {
   addContext,
@@ -12,12 +12,16 @@ import {
   endTurn,
   loadHistory,
   newThread,
+  prependHistory,
   removeItem,
+  resetThread,
+  restartThread,
   type StreamMode,
   type Thread,
 } from './thread.ts';
 
-const HISTORY_LIMIT = 200;
+// The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
+export const HISTORY_CHUNK = 100;
 export const FOLLOW_MS = 5000;
 
 export interface Recipients {
@@ -33,6 +37,9 @@ export interface Chat {
   open(target: Target): Promise<void>;
   // A read-only transcript has no live stream: it is read again while shown. null stops.
   follow(target: Target | null): void;
+  // The chunk of history before the oldest entry shown, `limit` entries; one at a time.
+  // `beforeApply` runs right before the chunk goes in, for what must be measured at that moment.
+  loadOlder(target: Target, limit: number, beforeApply?: () => void): Promise<void>;
   // From the open thread, to wherever the target sends it.
   send(
     from: Target,
@@ -64,9 +71,12 @@ export function createChat(): Chat {
   let followTimer: ReturnType<typeof setInterval> | undefined;
   // By threadKey: the history pull in flight, and whether another was asked meanwhile.
   const pulls = new Map<string, { again: boolean }>();
+  // By threadKey: the tokens of the last context gauge, and the older load in flight.
+  const gauges = new Map<string, number>();
+  const olders = new Map<string, symbol>();
 
   function thread(target: Target): Thread {
-    threads[threadKey(target)] ??= newThread(target.agent === null ? 'messages' : 'full');
+    threads[threadKey(target)] ??= newThread('full');
     return threads[threadKey(target)]!;
   }
 
@@ -95,13 +105,13 @@ export function createChat(): Chat {
   async function load(
     used: Client,
     target: Target,
-  ): Promise<MethodResult<'chat.history'>['messages']> {
-    const { messages } = await used.request('chat.history', {
+    query: Pick<MethodParams<'chat.history'>, 'limit' | 'before' | 'after'>,
+  ): Promise<MethodResult<'chat.history'>> {
+    return used.request('chat.history', {
       session: target.session,
       ...(target.agent === null ? {} : { agent: target.agent }),
-      limit: HISTORY_LIMIT,
+      ...query,
     });
-    return messages;
   }
 
   // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
@@ -124,15 +134,23 @@ export function createChat(): Chat {
             const used = client;
             if (!used || current.history !== 'loaded') break;
             const follows = followed !== null && threadKey(followed) === key;
-            let messages: MethodResult<'chat.history'>['messages'];
+            const after = current.newest;
+            let page: MethodResult<'chat.history'>;
             try {
-              messages = await load(used, target);
+              // A rewritten transcript answers with its newest chunk, as large as a first load.
+              page = await load(
+                used,
+                target,
+                after === null ? { limit: HISTORY_CHUNK } : { after, limit: HISTORY_CHUNK },
+              );
             } catch (error) {
               if (!follows && client === used && !used.isClosed) failed(target, error);
               break;
             }
-            if (follows) appendHistory(current, messages);
-            else appendHistoryEvents(current, messages);
+            if (current.newest !== after || current.history !== 'loaded') continue;
+            if (page.restarted) restartThread(current, page);
+            else if (follows) appendHistory(current, page);
+            else appendHistoryEvents(current, page);
           } while (entry.again);
         } finally {
           pulls.delete(key);
@@ -145,10 +163,7 @@ export function createChat(): Chat {
   function resetThreads(): void {
     for (const each of Object.values(threads)) {
       endTurn(each);
-      if (each.history === 'loaded') {
-        each.items = [];
-        each.history = 'none';
-      }
+      if (each.history === 'loaded') resetThread(each);
     }
   }
 
@@ -159,7 +174,7 @@ export function createChat(): Chat {
     if (!used || current.history !== 'none') return;
     current.history = 'loading';
     try {
-      loadHistory(current, await load(used, target));
+      loadHistory(current, await load(used, target, { limit: HISTORY_CHUNK }));
     } catch (error) {
       current.history = 'none';
       if (client !== used) {
@@ -206,6 +221,14 @@ export function createChat(): Chat {
           pull({ session: event.session, agent: null });
         }
       });
+      // A gauge reading below the last one follows a compaction, whose line the transcript holds.
+      client.on('context', (event) => {
+        const target = { session: event.session, agent: event.agent ?? null };
+        const key = threadKey(target);
+        const last = gauges.get(key);
+        gauges.set(key, event.tokens);
+        if (last !== undefined && event.tokens < last) pull(target);
+      });
       client.on('main.context', (event) => {
         addContext(
           thread({ session: event.session, agent: null }),
@@ -226,6 +249,32 @@ export function createChat(): Chat {
       followTimer = setInterval(() => {
         if (typeof document === 'undefined' || !document.hidden) pull(target);
       }, FOLLOW_MS);
+    },
+    async loadOlder(target, limit, beforeApply) {
+      const current = thread(target);
+      const used = client;
+      const before = current.oldest;
+      if (!used || current.history !== 'loaded' || current.older === 'loading') return;
+      if (before === null || !current.start) return;
+      const key = threadKey(target);
+      const token = Symbol('older');
+      olders.set(key, token);
+      current.older = 'loading';
+      try {
+        const page = await load(used, target, { limit, before });
+        if (current.history === 'loaded' && current.oldest === before) {
+          beforeApply?.();
+          if (page.restarted) restartThread(current, page);
+          else prependHistory(current, page);
+        }
+      } catch (error) {
+        if (client === used && !used.isClosed) failed(target, error);
+      } finally {
+        if (olders.get(key) === token) {
+          olders.delete(key);
+          current.older = 'idle';
+        }
+      }
     },
     async send(from, target, text, recipients, images = []) {
       if (!client) return true;

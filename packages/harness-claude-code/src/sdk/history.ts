@@ -121,7 +121,7 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
 
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
-  if (record.isCompactSummary) return { text: 'Conversation compacted', kind: 'event' };
+  if (record.isCompactSummary) return { text: 'Chat context summarized', kind: 'event' };
   const content = (record.message as { content?: unknown } | undefined)?.content;
   const text = textOf(content);
   const origin = record.origin?.kind;

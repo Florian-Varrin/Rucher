@@ -1,7 +1,7 @@
-import type { ThreadItem } from './thread.ts';
+import type { ViewItem } from './thread.ts';
 
 // The human's first line of an agent's thread is its brief.
-export function gutterLabel(item: ThreadItem, who: string, agent: boolean, brief: boolean): string {
+export function gutterLabel(item: ViewItem, who: string, agent: boolean, brief: boolean): string {
   switch (item.kind) {
     case 'message':
       if (item.role !== 'user') return who;
@@ -14,6 +14,7 @@ export function gutterLabel(item: ThreadItem, who: string, agent: boolean, brief
     case 'agent':
       return item.agent;
     case 'tools':
+    case 'work':
       return '';
   }
 }

@@ -115,6 +115,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Desktop shell and GUI
 
+- **WebKit (the Tauri webview on macOS and Linux) has no `overflow-anchor`**: a chunk of history prepended to the thread would move the reader, so `chat/paging.ts` adds the shift of the first visible row to `scrollTop` by hand.
 - **Tauri v2 `Channel::send` still succeeds after a page reload**: a failed send cannot detect a reloaded webview, so the relay closes the old page's connections on `PageLoadEvent::Started` (`src-tauri/src/lib.rs`). On Linux (webkitgtk) that event fires on WebKit's `Committed`, on the main thread: before the new page's scripts, after the old page's last IPC calls.
 - **Tauri async commands run concurrently**, and concurrent invokes may reach Rust out of order: relay sends go through one queue (`platform/tauri.ts`) to keep the line order.
 - **`tokio::fs::File::write_all` returning does not mean the data is in the file**: `flush()` before handing the file to another process, or it may read it empty.

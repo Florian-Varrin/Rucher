@@ -25,6 +25,7 @@ export function workingRow(
   }
   if (!running) return null;
   const line = workLine(thread);
+  if (line === 'thinking') return { waiting: false, text: 'thinking…' };
   return { waiting: false, text: line ? `working… ${line}` : 'working…' };
 }
 
@@ -34,13 +35,13 @@ function permissionLine(permission: PendingPermission): string {
 }
 
 function workLine(thread: Thread | undefined): string | null {
-  const tool = thread && runningTool(thread);
+  if (!thread) return null;
+  const tool = runningTool(thread);
   if (tool) return toolActivity(tool);
-  const last = thread?.items.at(-1);
-  if (last?.kind === 'message' && last.role === 'assistant') {
-    return last.streaming ? 'writes' : 'thinks';
-  }
-  return null;
+  const last = thread.items.at(-1);
+  return last?.kind === 'message' && last.role === 'assistant' && last.streaming
+    ? 'writes'
+    : 'thinking';
 }
 
 export function runnerOf(
