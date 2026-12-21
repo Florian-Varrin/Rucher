@@ -1,4 +1,4 @@
-import type { PendingPermission } from '@rucher/protocol';
+import type { PendingPermission, SessionActivity, SessionAge } from '@rucher/protocol';
 import type { Snapshot } from './store.ts';
 
 // The interactive mode's status words (`@rucher/render`'s status lines), on the same data, so both
@@ -123,6 +123,7 @@ export function mainWaits(
 export function sessionIcons(
   view: Pick<SessionView, 'turn' | 'waiting'> | null,
   permissions = 0,
+  activity?: SessionActivity,
 ): string {
   const icons = permissions > 0 ? [TURN_MARKS.waiting.emoji] : [];
   for (const mark of view?.turn ? [TURN_MARKS[view.turn].emoji] : []) {
@@ -132,7 +133,15 @@ export function sessionIcons(
     const icon = statusEmoji(agent.status);
     if (icon && !icons.includes(icon)) icons.push(icon);
   }
+  if (icons.length === 0 && activity === 'waiting') icons.push(TURN_MARKS.waiting.emoji);
   return icons.join(' ');
+}
+
+// A session's activity, and its age once it is neither running nor recent.
+export function sessionState(session: { activity: SessionActivity; age: SessionAge }): string {
+  return session.age === 'recent' || session.activity !== 'idle'
+    ? session.activity
+    : `${session.activity} · ${session.age}`;
 }
 
 export interface StrayPermission {

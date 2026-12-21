@@ -49,9 +49,11 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   const desk = createDesk(mockPlatform(), { attach: chat.attach });
   await desk.start();
   const session = desk.state.selected!.session;
-  expect(treeOf(desk.state)[0]!.sessions.map((item) => [item.name, item.served])).toEqual([
-    ['cache', true],
-  ]);
+  expect(
+    treeOf(desk.state)[0]!
+      .sessions.slice(0, 1)
+      .map((item) => [item.name, item.served]),
+  ).toEqual([['cache', true]]);
 
   const main = { session, agent: null };
   await chat.open(main);

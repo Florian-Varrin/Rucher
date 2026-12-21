@@ -90,14 +90,16 @@ export function createWorkspaces(
     state.selected[name] = { session: target.session, agent: target.agent };
   }
 
-  function reveal(target: Target): void {
+  // resume: false only shows the session, as a dormant one found by search, without bringing it back.
+  function reveal(target: Target, resume = true): void {
     const name = workspaceOf(target.session);
     if (name) {
       open(name);
       state.active = name;
       remember(name, target);
     }
-    desk.select(target);
+    if (resume) desk.select(target);
+    else desk.state.selected = { session: target.session, agent: target.agent };
   }
 
   function badge(name: string): number {
@@ -112,8 +114,8 @@ export function createWorkspaces(
     );
   }
 
-  // An archived session is outside the tree: it belongs to the active tab when the sessions list
-  // says so, or when nothing knows it, since only the active tab's Archived group can select it.
+  // A dormant or archived session is outside the tree unless selected: it belongs to the active tab
+  // when the sessions list says so, or when nothing knows it.
   function inView(name: string, session: string): boolean {
     if (treeOf(desk.state).some((item) => item.sessions.some((entry) => entry.id === session))) {
       return workspaceOf(session) === name;
@@ -135,7 +137,8 @@ export function createWorkspaces(
       desk.state.selected = { session: remembered.session, agent: remembered.agent };
       return;
     }
-    const first = sessions.find((session) => session.status === 'running') ?? sessions[0];
+    const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
+    const first = shown.find((session) => session.activity !== 'idle') ?? shown[0];
     if (first) desk.state.selected = { session: first.id, agent: null };
     else if (selected) desk.state.selected = null;
   }

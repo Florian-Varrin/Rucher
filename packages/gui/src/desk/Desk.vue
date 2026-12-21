@@ -120,16 +120,11 @@ const elsewhere = computed(() =>
               workspace.name === active.value
                 ? session.name
                 : `${workspace.name} / ${session.name}`,
-            icons: sessionIcons(session.view, permissions.length),
+            icons: sessionIcons(session.view, permissions.length, session.activity),
             permissions,
           };
         })
-        .filter(
-          (item) =>
-            item.permissions.length > 0 ||
-            (item.session.view?.waiting.length ?? 0) > 0 ||
-            mainWaits(item.session.view),
-        ),
+        .filter((item) => item.session.activity === 'waiting' || mainWaits(item.session.view)),
     ),
 );
 

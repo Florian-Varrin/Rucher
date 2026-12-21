@@ -85,7 +85,14 @@ test('a new session is created active in its workspace, listed and selected', as
   await desk.start();
   const session = await desk.createSession('shop', 'ttl');
   expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
-  expect(desk.state.sessions.map((item) => item.name)).toEqual(['cache', 'docs', 'ttl']);
+  expect(desk.state.sessions.map((item) => item.name)).toEqual([
+    'cache',
+    'docs',
+    'old-search',
+    'legacy-import',
+    'spike-cache',
+    'ttl',
+  ]);
   expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 
   const unnamed = await desk.createSession('shop');
@@ -499,12 +506,15 @@ test('Elsewhere leaves out a session with nothing to do', async () => {
     createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
   );
   expect(shop).toContain('data-testid="elsewhere-docs"');
+  const summary = desk.state.sessions.find((session) => session.name === 'docs')!;
+  summary.activity = 'idle';
   docs.waiting = [];
   docs.turn = null;
   const idle = await renderToString(
     createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
   );
   expect(idle).not.toContain('data-testid="elsewhere-docs"');
+  summary.activity = 'waiting';
   docs.turn = 'waiting';
   const asking = await renderToString(
     createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),

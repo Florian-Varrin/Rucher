@@ -14,6 +14,7 @@ import { createLauncher } from './launch/store.ts';
 import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
 import Palette from './palette/Palette.vue';
+import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
@@ -44,6 +45,7 @@ const center = createCenter();
 const layout = createLayout();
 const state = desk.state;
 const paletteOpen = ref(false);
+const dormantOnly = ref(false);
 const view = createView();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
@@ -51,13 +53,37 @@ const sessionActions = computed(() =>
   treeOf(state)
     .filter((item) => workspaces.opened.value.includes(item.name))
     .flatMap((item) =>
-      item.sessions.map((session) => ({
-        id: `session-${session.id}`,
-        label: `${item.name} / ${session.name}`,
-        run: () => workspaces.reveal({ session: session.id, agent: null }),
-      })),
+      item.sessions
+        .filter((session) => session.age === 'recent' || session.age === 'past')
+        .map((session) => ({
+          id: `session-${session.id}`,
+          label: `${item.name} / ${session.name}`,
+          run: () => workspaces.reveal({ session: session.id, agent: null }),
+        })),
     ),
 );
+const dormantSessions = computed(() =>
+  state.sessions
+    .filter((session) => session.age === 'dormant' && session.workspace === workspace.value)
+    .map((session) => foundSession(session)),
+);
+
+async function findSessions(question: string, all: boolean) {
+  const result = await desk.request('find', {
+    question,
+    ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
+  });
+  return foundSessions(result);
+}
+
+function openPalette(dormant = false): void {
+  dormantOnly.value = dormant;
+  paletteOpen.value = true;
+}
+
+function revealFound(session: string, resume: boolean): void {
+  workspaces.reveal({ session, agent: null }, resume);
+}
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const selectedServed = computed(
   () =>
@@ -97,7 +123,8 @@ const paletteActions = computed(() => {
 function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
     event.preventDefault();
-    paletteOpen.value = !paletteOpen.value;
+    if (paletteOpen.value) paletteOpen.value = false;
+    else openPalette();
   } else if (event.ctrlKey && event.key === 'Tab' && showsWorkspaceTabs(view.current)) {
     event.preventDefault();
     workspaces.cycle(event.shiftKey ? -1 : 1);
@@ -208,7 +235,7 @@ onUnmounted(() => {
           :desk="desk"
           :chat="chat"
           :workspace="workspaces.active.value ?? ''"
-          @palette="paletteOpen = true"
+          @palette="openPalette"
         />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
@@ -220,7 +247,7 @@ onUnmounted(() => {
           :chat="chat"
           :launcher="launcher"
           :references="references"
-          @palette="paletteOpen = true"
+          @palette="openPalette()"
           @agent="openLogged"
         >
           <template #dock>
@@ -269,7 +296,16 @@ onUnmounted(() => {
       :workspace="workspace"
       @close="view.set('sessions')"
     />
-    <Palette :open="paletteOpen" :actions="paletteActions" @close="paletteOpen = false" />
+    <Palette
+      :open="paletteOpen"
+      :actions="paletteActions"
+      :dormant="dormantSessions"
+      :dormant-only="dormantOnly"
+      :find="findSessions"
+      @close="paletteOpen = false"
+      @open="(session) => revealFound(session, false)"
+      @resume="(session) => revealFound(session, true)"
+    />
   </div>
 </template>
 

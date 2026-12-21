@@ -54,6 +54,8 @@ export interface Desk {
   // takeOver: a detached terminal session moves to the server for good.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
+  // Cleans an idle session for good: it leaves the lists and cannot be resumed.
+  archiveSession(session: string): Promise<void>;
   pinWaiting(session: string, agents: string[]): Promise<void>;
   // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the permission's
   // sessionGrants list, until the runner ends.
@@ -65,6 +67,18 @@ export interface Desk {
   ): Promise<void>;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+}
+
+// A busy session first, a server one first among equals; dormant and archived ones never.
+export function firstSession(sessions: SessionSummary[]): SessionSummary | undefined {
+  const open = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
+  const busy = open.filter((session) => session.activity !== 'idle');
+  return (
+    busy.find((session) => session.mode === 'server') ??
+    busy[0] ??
+    open.find((session) => session.mode === 'server') ??
+    open[0]
+  );
 }
 
 export function activityKey(session: string, agent: string | null): string {
@@ -135,14 +149,16 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   });
 
   function listen(current: Client): void {
-    current.on('changes', ({ changes }) => {
+    // Activity and age move with agents, permissions and the journal, not only with the session row.
+    current.on('changes', () => {
       void refresh().catch(fail);
-      if (changes.some((change) => change.entity === 'session')) {
-        void refreshSessions().catch(fail);
-      }
+      void refreshSessions().catch(fail);
     });
     for (const event of ['permission.requested', 'permission.resolved'] as const) {
-      current.on(event, () => void refresh().catch(fail));
+      current.on(event, () => {
+        void refresh().catch(fail);
+        void refreshSessions().catch(fail);
+      });
     }
     current.on('agent.status', (event) => {
       const key = activityKey(event.session, event.agent);
@@ -249,8 +265,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   function selectFirst(): void {
-    const sessions = state.sessions.filter((session) => session.age !== 'archived');
-    const first = sessions.find((session) => session.mode === 'server') ?? sessions[0];
+    const first = firstSession(state.sessions);
     if (first) state.selected = { session: first.id, agent: null };
   }
 
@@ -331,6 +346,12 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     async closeSession(session) {
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('session.close', { session });
+      await Promise.all([refresh(), refreshSessions()]);
+    },
+    async archiveSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.archive', { session });
+      if (state.selected?.session === session) state.selected = null;
       await Promise.all([refresh(), refreshSessions()]);
     },
     async pinWaiting(session, agents) {

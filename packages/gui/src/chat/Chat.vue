@@ -7,7 +7,7 @@ import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge } from '../desk/context.ts';
-import { runTag } from '../desk/status.ts';
+import { runTag, sessionState } from '../desk/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
 import { createFollow } from './follow.ts';
 import { routeInput } from './route.ts';
@@ -60,7 +60,12 @@ const run = computed(() => {
     effort: view?.effort ?? summary.value?.effort,
   });
 });
-const detached = computed(() => served.value && summary.value?.attachedTo == null);
+const archived = computed(() => session.value?.age === 'archived');
+const dormant = computed(() => session.value?.age === 'dormant');
+const detached = computed(
+  () => served.value && !archived.value && summary.value?.attachedTo == null,
+);
+const locked = computed(() => archived.value || detached.value);
 const heldInteractive = computed(
   () => interactive.value && summary.value?.attachedTo?.kind === 'interactive',
 );
@@ -442,6 +447,9 @@ function setMode(mode: StreamMode): void {
           <span class="target">{{ targetName }}</span>
           <span v-if="agent" class="kind">{{ agent.kind }}</span>
           <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
+          <span class="state" :class="session.activity" data-testid="chat-activity-state">{{
+            sessionState(session)
+          }}</span>
         </template>
         <template v-else>No session</template>
       </h2>
@@ -537,7 +545,7 @@ function setMode(mode: StreamMode): void {
               role="menuitem"
               data-testid="compact"
               :aria-label="`Compact ${targetName}`"
-              :disabled="state.connection !== 'open' || detached"
+              :disabled="state.connection !== 'open' || locked"
               @click="compact"
             >
               Compact
@@ -576,6 +584,9 @@ function setMode(mode: StreamMode): void {
     </header>
 
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
+    <p v-else-if="archived" class="empty" data-testid="chat-archived">
+      Archived: cleaned, cannot be resumed.
+    </p>
     <template v-else-if="interactive">
       <p class="empty" data-testid="chat-interactive">
         This session runs in its own terminal: the transcript is read-only here.
@@ -609,6 +620,7 @@ function setMode(mode: StreamMode): void {
     </template>
     <template v-else>
       <p v-if="detached" class="empty" data-testid="chat-detached">
+        <template v-if="dormant">Dormant: resuming brings it back. </template>
         This server session is detached.
         <button type="button" data-testid="resume-session" @click="resume">Resume</button>
       </p>
@@ -666,7 +678,7 @@ function setMode(mode: StreamMode): void {
           :running="running"
           :label="`Message to ${targetName}`"
           :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
-          :disabled="state.connection !== 'open' || detached"
+          :disabled="state.connection !== 'open' || locked"
           @send="send"
           @interrupt="target && chat.interrupt(target)"
           @mode="vimMode = $event"
@@ -690,7 +702,7 @@ function setMode(mode: StreamMode): void {
             type="submit"
             data-testid="send"
             :aria-label="`Send to ${targetName}`"
-            :disabled="!draft.trim() || state.connection !== 'open' || detached"
+            :disabled="!draft.trim() || state.connection !== 'open' || locked"
           >
             Send ↵
           </button>
@@ -730,6 +742,14 @@ h2 {
   font-family: var(--mono);
 }
 .kind,
+.state {
+  font-size: var(--fs-s, 11px);
+  font-weight: normal;
+  color: var(--muted, #9c9c96);
+}
+.state.waiting {
+  color: var(--warning, #f59e0b);
+}
 .run {
   font-family: var(--mono);
   font-size: var(--fs-s, 11px);

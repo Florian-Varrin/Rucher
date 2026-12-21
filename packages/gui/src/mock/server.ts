@@ -48,7 +48,7 @@ const DOCS_SESSION: Session = {
   name: 'docs',
   workspace: 'shop-docs',
   kind: 'active',
-  activity: 'idle',
+  activity: 'waiting',
   age: 'recent',
   archivedAt: null,
   interface: 'rucher',
@@ -57,6 +57,27 @@ const DOCS_SESSION: Session = {
   model: 'opus',
   attachedTo: { kind: 'server' },
 };
+
+// Idle sessions of the first workspace, one per age, to show every group; the task is what a
+// search finds in them.
+const AGED = [
+  ['old-search', 'past', 'search the catalog'],
+  ['legacy-import', 'dormant', 'import the legacy orders'],
+  ['spike-cache', 'dormant', 'cache spike'],
+  ['dead-end', 'archived', 'abandoned idea'],
+] as const;
+const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) => ({
+  ...structuredClone(DOCS_SESSION),
+  id: `00000000-0000-4000-8000-00000000010${index}`,
+  name,
+  workspace: 'shop',
+  activity: 'idle',
+  age,
+  archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
+  attachedTo: null,
+  lastActiveAt: `2026-05-0${index + 1}T09:00:00.000Z`,
+}));
+const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, task]));
 
 const CANNED: Partial<Record<MethodName, unknown>> = {
   'chat.history': chatHistory.response.result,
@@ -162,8 +183,11 @@ export function serveMock(
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let turns = 0;
   const sessions = [
-    ...structuredClone(sessionList.response.result.sessions),
+    ...(structuredClone(sessionList.response.result.sessions) as Session[]).map(
+      (session): Session => ({ ...session, activity: 'waiting' }),
+    ),
     structuredClone(DOCS_SESSION),
+    ...structuredClone(AGED_SESSIONS),
   ] as Session[];
   const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
     (reference) => reference.scope === 'session',
@@ -275,15 +299,54 @@ export function serveMock(
           : { messages: [] };
       case 'session.list':
         return {
-          sessions:
-            typeof params.workspace === 'string'
-              ? sessions.filter((session) => session.workspace === params.workspace)
-              : sessions,
+          sessions: sessions.filter(
+            (session) =>
+              (params.all === true || session.age !== 'archived') &&
+              (typeof params.workspace !== 'string' || session.workspace === params.workspace),
+          ),
         };
+      case 'find': {
+        const needle = String(params.question).toLowerCase();
+        return {
+          sessions: sessions
+            .filter(
+              (session) =>
+                session.age !== 'archived' &&
+                (params.all === true || session.workspace === params.workspace) &&
+                `${session.name} ${AGED_TASKS.get(session.name ?? '') ?? ''}`
+                  .toLowerCase()
+                  .includes(needle),
+            )
+            .map((session) => ({
+              session,
+              hits: [
+                {
+                  source: 'transcript',
+                  title: session.name ?? '',
+                  snippet: AGED_TASKS.get(session.name ?? '') ?? `session ${session.name}`,
+                  at: session.lastActiveAt ?? new Date().toISOString(),
+                },
+              ],
+              partial: false,
+            })),
+        };
+      }
+      case 'session.archive': {
+        const session = sessions.find((item) => item.id === params.session);
+        if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.activity !== 'idle') throw new Error(`Session ${session.name} is not idle`);
+        session.age = 'archived';
+        session.archivedAt = new Date().toISOString();
+        session.attachedTo = null;
+        queueMicrotask(() => changed(session.id));
+        return { session };
+      }
       case 'session.resume': {
         const session = sessions.find((item) => item.id === params.session);
         if (!session) throw new Error(`No session ${String(params.session)}`);
+        if (session.age === 'archived') throw new Error(`Session ${session.name} is archived`);
         session.attachedTo = { kind: 'server' };
+        if (session.age !== 'recent') session.age = 'recent';
         queueMicrotask(() => changed(session.id));
         return { session };
       }
@@ -360,6 +423,7 @@ export function serveMock(
           name,
           workspace: String(params.workspace),
           kind: params.kind as Session['kind'],
+          activity: 'idle',
         };
         sessions.push(session);
         queueMicrotask(() => changed(session.id));

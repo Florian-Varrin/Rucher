@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { agentAction, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import { workflowsOf } from '../desk/workflows.ts';
 import {
-  type GroupName,
   agentMeta,
   groupSessions,
   isOpen,
   mainRunTag,
-  loadArchivedSessions,
   readGroups,
   timeLabel,
   treeOf,
@@ -21,76 +19,47 @@ import {
 } from './tree.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
-const emit = defineEmits<{ palette: [] }>();
+const emit = defineEmits<{ palette: [dormant?: boolean] }>();
 const state = props.desk.state;
 const workflows = workflowsOf(props.desk);
-
-const GROUPS: { name: GroupName; label: string }[] = [
-  { name: 'running', label: 'Running' },
-  { name: 'idle', label: 'Idle' },
-  { name: 'archived', label: 'Archived' },
-];
 
 const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
 const sessions = computed(
   () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
 );
 const filter = ref('');
-const grouped = computed(() => groupSessions(sessions.value, filter.value));
+const grouped = computed(() =>
+  groupSessions(sessions.value, filter.value, state.selected?.session ?? null),
+);
 const root = ref<HTMLElement | null>(null);
 
 const groups = reactive(readGroups(globalThis.localStorage));
 const folded = reactive(new Set<string>());
-const archived = reactive({ loaded: false, sessions: [] as TreeSession[] });
 
-const archivedShown = computed(() => groupSessions(archived.sessions, filter.value).idle);
+type Entry =
+  | { type: 'session'; session: TreeSession; level: 1 | 2 }
+  | { type: 'past' }
+  | { type: 'dormant' };
 
-function rowsOf(group: GroupName): TreeSession[] {
-  return group === 'archived' ? archivedShown.value : grouped.value[group];
-}
+const pastOpen = computed(() => isOpen(groups, workspaceName.value, 'past'));
 
-function countOf(group: GroupName): string {
-  if (group === 'archived' && !archived.loaded) return '';
-  return ` (${rowsOf(group).length})`;
-}
+// A flat list: the past group is a header with its sessions one level below.
+const entries = computed<Entry[]>(() => {
+  const { recent, past, dormant } = grouped.value;
+  return [
+    ...recent.map((session): Entry => ({ type: 'session', session, level: 1 })),
+    ...(past.length > 0 ? [{ type: 'past' } as Entry] : []),
+    ...(pastOpen.value
+      ? past.map((session): Entry => ({ type: 'session', session, level: 2 }))
+      : []),
+    ...(dormant.length > 0 ? [{ type: 'dormant' } as Entry] : []),
+  ];
+});
 
-function groupOpen(group: GroupName): boolean {
-  return isOpen(groups, workspaceName.value, group);
-}
-
-let archivedRequest = 0;
-
-async function loadArchived(): Promise<void> {
-  const workspace = workspaceName.value;
-  if (!workspace || state.connection !== 'open') return;
-  const token = ++archivedRequest;
-  try {
-    const rows = await loadArchivedSessions(props.desk.request, workspace);
-    if (token !== archivedRequest) return;
-    archived.sessions = rows;
-    archived.loaded = true;
-  } catch (error) {
-    if (token === archivedRequest) state.error = (error as Error).message;
-  }
-}
-
-function toggleGroup(group: GroupName, open?: boolean): void {
-  const next = open ?? !groupOpen(group);
-  groups[`${workspaceName.value}/${group}`] = next;
+function togglePast(open?: boolean): void {
+  groups[`${workspaceName.value}/past`] = open ?? !pastOpen.value;
   writeGroups(globalThis.localStorage, { ...groups });
-  if (group === 'archived' && next) void loadArchived();
 }
-
-watch(
-  [workspaceName, () => state.connection],
-  () => {
-    archivedRequest++;
-    archived.loaded = false;
-    archived.sessions = [];
-    if (groupOpen('archived')) void loadArchived();
-  },
-  { immediate: true },
-);
 
 const creating = reactive({
   open: false,
@@ -161,6 +130,26 @@ async function close(session: string): Promise<void> {
   }
 }
 
+// Archiving cleans the session for good: the first press asks, the second archives.
+const confirmArchive = ref<string | null>(null);
+
+async function archive(session: string): Promise<void> {
+  if (confirmArchive.value !== session) {
+    confirmArchive.value = session;
+    return;
+  }
+  confirmArchive.value = null;
+  try {
+    await props.desk.archiveSession(session);
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
+function dotTitle(session: TreeSession): string {
+  return `${session.activity} · ${session.attached ?? 'detached'}`;
+}
+
 function isSelected(session: string, agent: string | null): boolean {
   return state.selected?.session === session && state.selected.agent === agent;
 }
@@ -199,20 +188,17 @@ function mainRun(session: TreeSession): string | null {
   );
 }
 
-// One tab stop for the whole tree: the selected item, or the first group.
+// One tab stop for the whole tree: the selected item, or the first row.
 const selectedRendered = computed(() => {
   const target = state.selected;
   if (!target) return false;
-  return GROUPS.some(
-    (group) =>
-      groupOpen(group.name) &&
-      rowsOf(group.name).some(
-        (session) =>
-          session.id === target.session &&
-          (target.agent === null ||
-            (showChildren(session) &&
-              session.view?.agents.some((agent) => agent.name === target.agent))),
-      ),
+  return entries.value.some(
+    (entry) =>
+      entry.type === 'session' &&
+      entry.session.id === target.session &&
+      (target.agent === null ||
+        (showChildren(entry.session) &&
+          entry.session.view?.agents.some((agent) => agent.name === target.agent))),
   );
 });
 
@@ -237,6 +223,7 @@ function key(
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
   if (event.key !== 'c') confirmClose.value = null;
+  if (event.key !== 'a') confirmArchive.value = null;
   switch (event.key) {
     case 'ArrowDown':
       focus(current + 1);
@@ -270,6 +257,10 @@ function key(
       break;
     case 'c':
       if (session?.served) void close(session.id);
+      else return;
+      break;
+    case 'a':
+      if (session?.activity === 'idle') void archive(session.id);
       else return;
       break;
     default:
@@ -332,34 +323,52 @@ function key(
       </form>
     </div>
     <ul ref="root" role="tree" aria-label="Sessions and agents">
-      <li
-        v-for="(group, index) in GROUPS"
-        :key="group.name"
-        role="treeitem"
-        aria-level="1"
-        :aria-expanded="groupOpen(group.name)"
-        :aria-label="`${group.label} sessions`"
-        :tabindex="tabIndex(null, null, index === 0)"
-        :data-testid="`tree-group-${group.name}`"
-        aria-keyshortcuts="n"
-        @keydown.self="key($event, (open) => toggleGroup(group.name, open))"
+      <template
+        v-for="entry in entries"
+        :key="entry.type === 'session' ? entry.session.id : entry.type"
       >
-        <div class="row group" @click="toggleGroup(group.name)">
-          <span class="chevron" aria-hidden="true">{{ groupOpen(group.name) ? '▾' : '▸' }}</span>
-          <span class="label">{{ group.label }}{{ countOf(group.name) }}</span>
-        </div>
-        <ul v-show="groupOpen(group.name)" role="group">
+        <li
+          v-if="entry.type === 'past'"
+          role="treeitem"
+          aria-level="1"
+          :aria-expanded="pastOpen"
+          aria-label="Past sessions"
+          :tabindex="tabIndex(null, null, entry === entries[0])"
+          data-testid="tree-group-past"
+          aria-keyshortcuts="n"
+          @keydown.self="key($event, togglePast)"
+        >
+          <div class="row group" @click="togglePast()">
+            <span class="chevron" aria-hidden="true">{{ pastOpen ? '▾' : '▸' }}</span>
+            <span class="label">Past ({{ grouped.past.length }})</span>
+          </div>
+        </li>
+        <li
+          v-else-if="entry.type === 'dormant'"
+          role="treeitem"
+          aria-level="1"
+          aria-label="Dormant sessions"
+          :tabindex="-1"
+          data-testid="tree-dormant"
+          @keydown.self="key($event, null, () => emit('palette', true))"
+        >
+          <div class="row group dormant" @click="emit('palette', true)">
+            <span class="label">{{ grouped.dormant.length }} dormant</span>
+          </div>
+        </li>
+        <template v-else>
           <li
-            v-for="session in rowsOf(group.name)"
+            v-for="session in [entry.session]"
             :key="session.id"
             role="treeitem"
-            aria-level="2"
+            :aria-level="entry.level"
+            :class="{ indented: entry.level === 2 }"
             :aria-expanded="hasChildren(session) ? showChildren(session) : undefined"
             :aria-selected="isSelected(session.id, null)"
             :aria-label="`Session ${session.title}`"
-            :tabindex="tabIndex(session.id, null)"
+            :tabindex="tabIndex(session.id, null, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
-            aria-keyshortcuts="r c"
+            aria-keyshortcuts="r c a"
             @keydown.self="
               key(
                 $event,
@@ -376,8 +385,8 @@ function key(
             >
               <span
                 class="dot"
-                :class="session.status"
-                :title="session.attached ?? 'detached'"
+                :class="session.activity"
+                :title="dotTitle(session)"
                 data-testid="tree-attach"
                 aria-hidden="true"
               ></span>
@@ -394,6 +403,24 @@ function key(
                   @click.stop="resume(session.id)"
                 >
                   Resume
+                </button>
+                <button
+                  v-if="session.activity === 'idle'"
+                  type="button"
+                  class="session-action"
+                  tabindex="-1"
+                  :data-testid="`archive-session-${session.name}`"
+                  :aria-label="
+                    confirmArchive === session.id
+                      ? `Archive ${session.title} and clean its worktrees?`
+                      : `Archive ${session.title}`
+                  "
+                  @click.stop="archive(session.id)"
+                  @blur="confirmArchive = null"
+                >
+                  {{
+                    confirmArchive === session.id ? 'Archive and clean its worktrees?' : 'Archive'
+                  }}
                 </button>
                 <button
                   v-if="session.served"
@@ -505,8 +532,8 @@ function key(
               </li>
             </ul>
           </li>
-        </ul>
-      </li>
+        </template>
+      </template>
     </ul>
   </nav>
 </template>
@@ -652,11 +679,17 @@ ul {
   background: var(--muted-2, #85857f);
 }
 .dot.running {
-  background: var(--accent, #f59e0b);
+  background: var(--ok, #4ade80);
 }
-.dot.archived {
-  background: none;
-  border: 1px solid var(--muted-2, #85857f);
+.dot.waiting {
+  background: var(--warning, #f59e0b);
+}
+.dormant {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.indented .row.session {
+  padding-left: 24px;
 }
 .tmp {
   font-family: var(--mono);
