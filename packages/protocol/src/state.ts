@@ -46,6 +46,12 @@ export const AgentViewSchema = z.object({
   blockedCause: z.string().nullable(),
   note: z.string().nullable(),
   pinned: z.boolean(),
+  // Put off to the end of the queue, or until an agent has handed in.
+  later: z.enum(['plain', 'after', 'recalled']).nullable(),
+  // The agent a Later waits on; the item comes back first once it has handed in or closed.
+  laterAfter: z.string().nullable(),
+  // Back from a Later after an agent: at the head of waiting on the supervisor.
+  recalled: z.boolean(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
   reportPath: z.string().nullable(),

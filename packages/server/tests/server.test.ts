@@ -908,6 +908,45 @@ test('chat.compact reaches the main, an agent and all, and refuses a thread', as
   ).rejects.toBeInstanceOf(ProtocolError);
 });
 
+test('agent.later puts a waiting agent off, and refuses an agent that is not running', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'later',
+    kind: 'active',
+  });
+  for (const name of ['look', 'scan']) {
+    await client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind: 'research',
+      mode: 'cold',
+      mission: `${name}.`,
+    });
+    const path = join(env.RUCHER_HOME!, `${name}.md`);
+    writeFileSync(path, '## For the main\n\n- done\n');
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: `call agent_done ${JSON.stringify({ name, report_path: path })}`,
+    });
+  }
+  const waiting = async () =>
+    (await client.request('state.snapshot', {})).workspaces[0]!.sessions[0]!.waiting.map(
+      (agent) => agent.name,
+    );
+  await vi.waitFor(async () => expect((await waiting()).sort()).toEqual(['look', 'scan']));
+  const first = (await waiting())[0]!;
+  const result = await client.request('agent.later', { session: session.id, agent: first });
+  expect(result.agent).toMatchObject({ name: first, later: 'plain', laterAfter: null });
+  expect((await waiting())[1]).toBe(first);
+  await expect(
+    client.request('agent.later', { session: session.id, agent: first, after: first }),
+  ).rejects.toBeInstanceOf(ProtocolError);
+});
+
 test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
   const { server, env } = await boot();
   const client = await connect(server);

@@ -184,6 +184,8 @@ export interface StepTextInput {
   commit?: string | undefined;
   link?: string | undefined;
   untriaged: readonly string[];
+  // Put off until this agent has handed in or closed.
+  laterAfter?: string | undefined;
   // A loop's round sent back: the agent before took it, with the message it was sent.
   sentBack?:
     | { target: string; round: { used: number; rounds: number }; message: string; server: boolean }
@@ -212,6 +214,10 @@ export function stepText(result: StepTextInput): string {
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
     case 'dropped':
       return `${agent.name} dropped, closed${removed}`;
+    case 'later':
+      return `${agent.name} put off to the end of the queue`;
+    case 'later_after':
+      return `${agent.name} put off until ${result.laterAfter} hands in or closes`;
     case 'sent_back': {
       const { sentBack } = result;
       if (!sentBack) return `logged ${step}`;

@@ -738,7 +738,7 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (a workflow loop's round: the agent hands its deliverable back to the agent before it; note = what you add).",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (a workflow loop's round: the agent hands its deliverable back to the agent before it; note = what you add), later (put a waiting agent off to the end of the queue), later_after (put it off until `after` has handed in or closed: it then comes back first).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
@@ -746,6 +746,7 @@ const agentStep = defineTool({
     link: z.string().optional(),
     note: z.string().optional().describe('Journal note; the reason for dropped'),
     next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Next status override, e.g. running'),
+    after: agentName.optional().describe('The running or blocked agent a later_after waits on'),
   }),
   run: (carnet, sessionId, args) => {
     const result = carnet.agents.step(sessionId, args);

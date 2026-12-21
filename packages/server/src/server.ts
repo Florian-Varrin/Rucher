@@ -567,6 +567,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
+    'agent.later': (params: { session: string; agent: string; after?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.later(session.id, params.agent, params.after);
+      return { agent: carnet.status.agent(agent) };
+    },
     'queue.reorder': (params: { session: string; agents: string[] }) => {
       const { carnet, session } = runners.resolve(params.session);
       const pinned = carnet.agents

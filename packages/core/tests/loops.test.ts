@@ -471,3 +471,17 @@ test('a loop step refuses a read-only target that is not the step before', async
   expect(started.isError).toBe(true);
   expect(started.text).toContain('worktree');
 });
+
+test('a held loop target put off until an agent keeps the loop hold in blockedOn', async () => {
+  await startPair();
+  await call('agent_start', { name: 'other', task: 't', kind: 'implement', worktree: '/wt/other' });
+  carnet.agents.update(SESSION, 'ring', { status: 'apply' });
+  carnet.agents.later(SESSION, 'ring', 'other');
+  expect(carnet.status.agent(agent('ring'))).toMatchObject({
+    blocked: true,
+    awaiting: 'ring-two',
+    blockedOn: 'ring-two',
+    later: 'after',
+    laterAfter: 'other',
+  });
+});

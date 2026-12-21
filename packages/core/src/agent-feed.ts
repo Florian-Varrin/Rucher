@@ -13,7 +13,7 @@ import { listWorkspaces } from './workspace/workspace.ts';
 export interface FeedAttention {
   session: string;
   agent: string;
-  reason: 'waiting';
+  reason: 'waiting' | 'recalled';
   title: string;
   body: string;
 }
@@ -137,11 +137,12 @@ export class AgentFeed {
     output.lines.push(...lines);
     for (const agent of view.waiting) {
       if (before.waiting.has(agent.name)) continue;
+      const reason = agent.recalled ? 'recalled' : 'waiting';
       output.attention.push({
         session: id,
         agent: agent.name,
-        reason: 'waiting',
-        ...attentionNotice('waiting', agent.name),
+        reason,
+        ...attentionNotice(reason, agent.name),
       });
     }
   }

@@ -27,6 +27,7 @@ import {
   successorName,
   type PromoteAgentInput,
   reorderQueue,
+  setAgentLater,
   moveAgentStatus,
   startAgent,
   type StartAgentInput,
@@ -240,6 +241,7 @@ import {
   modify,
   type ModifyResult,
   step,
+  laterAgent,
   type StepAgentInput,
   type StepResult,
 } from './actions/agents.ts';
@@ -625,6 +627,8 @@ export class Carnet {
       this.write(() => answer(this, session, name, parseAction('questions.answer', answers))),
     modify: (session: string, name: string, text: string): ModifyResult =>
       this.write(() => modify(this, session, name, parseAction('agent.modify', { text }).text)),
+    later: (session: string, name: string, after?: string) =>
+      this.write(() => laterAgent(this, session, name, after)),
     step: (session: string, input: StepAgentInput): StepResult =>
       this.write(() => step(this, session, parseAction('agent.step', input))),
     drop: (session: string, name: string, reason?: string) =>
@@ -664,6 +668,8 @@ export class Carnet {
     sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
     reorderQueue: (session: string, names: string[]) =>
       this.write(() => reorderQueue(this.ctx, session, names)),
+    setLater: (id: number, later: 'plain' | 'after', after: string | null = null) =>
+      this.write(() => setAgentLater(this.ctx, id, later, after)),
     byHarnessAgentId: (session: string, harnessAgentId: string) =>
       byHarnessAgentId(this.ctx, session, harnessAgentId),
     pairSubagent: (

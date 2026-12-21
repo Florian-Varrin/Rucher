@@ -61,6 +61,11 @@ export interface AgentView {
   blockedCause: string | null;
   note: string | null;
   pinned: boolean;
+  // Put off: to the end of the queue, or until `laterAfter` has handed in or closed.
+  later: 'plain' | 'after' | 'recalled' | null;
+  laterAfter: string | null;
+  // Its Later after an agent is over: it heads the queue.
+  recalled: boolean;
   promotedFrom: string | null;
   // The agent a cold promotion replaced, as "plan sso".
   origin?: string;
@@ -144,6 +149,8 @@ const ACTION_RANK: Record<string, number> = {
 const REST_RANK = Object.keys(ACTION_RANK).length;
 // The human already put these off once: they come back only when nothing else waits.
 const DEFERRED_RANK = REST_RANK + 1;
+// A plain Later goes after everything, even the deferred.
+const LATER_RANK = DEFERRED_RANK + 1;
 
 function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
   const questions = () => listQuestions(ctx, agent.session, agent.name, true).length;
@@ -229,6 +236,8 @@ function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
 }
 
 function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
+  const laterWaiting = agent.later === 'after';
+  const recalled = agent.later === 'recalled';
   const blocker = agent.blockedOn !== null && open.names.has(agent.blockedOn);
   // The next action is the review's triage, not this agent's own: it comes back once the review closes.
   const looper = open.held.get(agent.name);
@@ -249,13 +258,17 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),
-    blockedOn: awaited ?? agent.blockedOn,
+    // A blocker, a review or a loop comes before a Later: it is the hold that ends first.
+    blockedOn: awaited ?? (laterWaiting && !blocker ? agent.laterAfter : agent.blockedOn),
     awaiting: awaited ?? null,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
-    blocked: blocker || awaited !== undefined,
+    blocked: blocker || awaited !== undefined || laterWaiting,
     blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
+    later: agent.later,
+    laterAfter: agent.laterAfter,
+    recalled,
     promotedFrom: agent.promotedFrom,
     ...(origin ? { origin: `${origin.kind} ${origin.agent}` } : {}),
     reportPath: agent.reportPath,
@@ -275,6 +288,8 @@ export function agentView(ctx: Ctx, agent: Agent): AgentView {
 }
 
 function rankOf(view: AgentView): number {
+  if (view.recalled) return -1;
+  if (view.later === 'plain') return LATER_RANK;
   if (view.status === 'answer') return ACTION_RANK.answer as number;
   // A discussion keeps the rank of the gesture it interrupted.
   if (view.status === 'discussing') {

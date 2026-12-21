@@ -135,6 +135,9 @@ export interface Agent {
   worktree: string | null;
   sandbox: string | null;
   queueOrder: number | null;
+  // Put off: to the end of the queue, or until `laterAfter` has handed in or closed (then recalled).
+  later: 'plain' | 'after' | 'recalled' | null;
+  laterAfter: string | null;
   harnessAgentId: string | null;
   pendingStatus: AgentStatus | null;
   doneAt: string | null;
@@ -230,6 +233,8 @@ export interface AgentRow {
   worktree: string | null;
   sandbox: string | null;
   queue_order: number | null;
+  later: 'plain' | 'after' | 'recalled' | null;
+  later_after: string | null;
   harness_agent_id: string | null;
   pending_status: AgentStatus | null;
   done_at: string | null;
@@ -269,6 +274,8 @@ export function toAgent(row: AgentRow): Agent {
     worktree: row.worktree,
     sandbox: row.sandbox,
     queueOrder: row.queue_order,
+    later: row.later ?? null,
+    laterAfter: row.later_after ?? null,
     harnessAgentId: row.harness_agent_id,
     pendingStatus: row.pending_status,
     doneAt: row.done_at,
@@ -295,19 +302,21 @@ export function toAgent(row: AgentRow): Agent {
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
-// A pin and a waiting age belong to one status: both reset when it changes.
+// A pin, a Later and a waiting age belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
-    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END`;
+    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
+    later = CASE WHEN status = ${next} THEN later ELSE NULL END,
+    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next];
+  return [next, at, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
-const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL,
-  status_since = ?, updated_at = ?`;
+const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
+  later_after = NULL, blocked_on = NULL, status_since = ?, updated_at = ?`;
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -916,7 +925,8 @@ export function promoteAgent(
     .prepare(
       `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
+         later_after = NULL, status_since = ?, updated_at = ?,
          kind_def = ?, produced = NULL, recommended_then = NULL,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
@@ -1021,6 +1031,19 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
     own: row.own === 1,
     pr: row.pr === 1,
   }));
+}
+
+/** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
+export function setAgentLater(
+  ctx: Ctx,
+  id: number,
+  later: 'plain' | 'after',
+  after: string | null,
+): Agent {
+  ctx.db
+    .prepare('UPDATE agents SET later = ?, later_after = ?, updated_at = ? WHERE id = ?')
+    .run(later, after, nowIso(ctx), id);
+  return agentById(ctx, id);
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

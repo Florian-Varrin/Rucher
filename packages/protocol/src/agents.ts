@@ -291,6 +291,14 @@ export const AgentCloseResultSchema = z.object({
   sandboxRemoved: z.boolean(),
 });
 
+// Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed.
+export const AgentLaterParamsSchema = z.object({
+  session,
+  agent,
+  after: z.string().min(1).optional(),
+});
+export const AgentLaterResultSchema = z.object({ agent: AgentViewSchema });
+
 const discussing = z.array(itemNumber);
 
 export const DISCUSSION_ITEMS = ['finding', 'question'] as const;

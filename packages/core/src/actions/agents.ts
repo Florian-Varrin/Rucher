@@ -20,7 +20,7 @@ import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
-import { type AgentStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
+import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
 import { requireNotHeld, runStepOf } from '../workflow-steps.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
@@ -298,6 +298,8 @@ export const AGENT_STEPS = [
   'pr',
   'dropped',
   'sent_back',
+  'later',
+  'later_after',
 ] as const;
 export type AgentStep = (typeof AGENT_STEPS)[number];
 
@@ -308,6 +310,8 @@ export interface StepAgentInput {
   link?: string | undefined;
   note?: string | undefined;
   next?: OpenAgentStatus | undefined;
+  // The agent a later_after waits on.
+  after?: string | undefined;
 }
 
 export interface StepResult {
@@ -321,6 +325,8 @@ export interface StepResult {
   link?: string | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
+  // Later after an agent: the one it waits on.
+  laterAfter?: string | undefined;
   // Sent back: the round, and what the agent before is sent.
   sentBack?:
     | {
@@ -386,6 +392,29 @@ function stepEffects(
   return [{ type: 'wake', agent: agent.id, message }];
 }
 
+/** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
+export function laterAgent(carnet: Carnet, session: string, name: string, after?: string): Agent {
+  const agent = requireOpenAgent(carnet, session, name);
+  if (!isUserActionStatus(agent.status)) {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${name} is not waiting on the supervisor: only a waiting item is put off`,
+    );
+  }
+  if (after === undefined) return carnet.agents.setLater(agent.id, 'plain');
+  if (after === name) {
+    throw new RucherError('INVALID_INPUT', `${name} cannot wait on itself`);
+  }
+  const awaited = requireOpenAgent(carnet, session, after);
+  if (awaited.status !== 'running' && awaited.status !== 'blocked') {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${after} is ${awaited.status}, not running or blocked: there is nothing to wait for`,
+    );
+  }
+  return carnet.agents.setLater(agent.id, 'after', after);
+}
+
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
   const { name, commit, link, note } = input;
   const agent = requireOpenAgent(carnet, session, name);
@@ -411,6 +440,15 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       const sent = sendBackRound(carnet, session, name, note);
       const { agent: looper, effects, ...round } = sent;
       return result(looper, { sentBack: { ...round, server }, effects });
+    }
+    case 'later':
+    case 'later_after': {
+      if (input.step === 'later_after' && !input.after) {
+        throw new RucherError('INVALID_INPUT', 'The later_after step needs the agent to wait on');
+      }
+      const after = input.step === 'later_after' ? input.after : undefined;
+      const updated = laterAgent(carnet, session, name, after);
+      return result(updated, { laterAfter: after });
     }
     case 'applying': {
       if (agentAccess(agent) !== 'worktree') {

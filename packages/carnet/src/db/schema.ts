@@ -1043,6 +1043,18 @@ CREATE TABLE discussion_turns (
 );
 CREATE INDEX discussion_turns_discussion ON discussion_turns(discussion_id);
 `,
+  // Later: an item put off to the end of the queue, or until a given agent has handed in. The agent
+  // waited on releases its waiting items when it leaves running or blocked, or closes.
+  `
+ALTER TABLE agents ADD COLUMN later TEXT CHECK (later IN ('plain', 'after', 'recalled'));
+ALTER TABLE agents ADD COLUMN later_after TEXT;
+CREATE TRIGGER agents_later_release AFTER UPDATE OF status ON agents
+WHEN NEW.status NOT IN ('running', 'blocked')
+BEGIN
+  UPDATE agents SET later = 'recalled'
+  WHERE session = NEW.session AND later = 'after' AND later_after = NEW.name;
+END;
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

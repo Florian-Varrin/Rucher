@@ -3,6 +3,8 @@ import { ClientInfoSchema } from './actor.ts';
 import {
   AgentCloseParamsSchema,
   AgentCloseResultSchema,
+  AgentLaterParamsSchema,
+  AgentLaterResultSchema,
   AgentCreateParamsSchema,
   AgentCreateResultSchema,
   AgentInjectParamsSchema,
@@ -174,6 +176,7 @@ export const METHODS = {
   'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
+  'agent.later': finalMethod(AgentLaterParamsSchema, AgentLaterResultSchema),
   'queue.reorder': finalMethod(QueueReorderParamsSchema, QueueReorderResultSchema),
 
   // One method for every target, so @agent needs nothing new.

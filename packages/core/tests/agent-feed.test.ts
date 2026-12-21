@@ -91,3 +91,29 @@ test('nothing is read inside a transaction: the session waits for the next poll'
   carnet.db.exec('ROLLBACK');
   expect(feed.observe([], 600).lines.map((line) => line.text)).toEqual(['launched · implement']);
 });
+
+test('an agent put off until another hands in is told as recalled, not as waiting again', () => {
+  const { carnet, root, feed, change } = feedOf('2999-01-01T00:00:00.000Z');
+  serverSession(carnet, root);
+  carnet.agents.start(SESSION, { name: 'slow', task: 't', kind: 'implement' });
+  carnet.agents.start(SESSION, { name: 'asks', task: 't', kind: 'implement' });
+  const report = join(root, 'r.md');
+  writeFileSync(report, '# r\n');
+  carnet.agents.finish(SESSION, 'asks', { reportPath: report, hasQuestions: false });
+  carnet.agents.later(SESSION, 'asks', 'slow');
+  feed.observe([change('agent')], 0);
+  feed.observe([], 150);
+  carnet.agents.finish(SESSION, 'slow', { reportPath: report, hasQuestions: false });
+  feed.observe([change('agent')], 1_000);
+  const { attention } = feed.observe([], 1_150);
+  expect(attention.map((item) => `${item.agent} ${item.reason}`).sort()).toEqual([
+    'asks recalled',
+    'slow waiting',
+  ]);
+  carnet.agents.update(SESSION, 'slow', { status: 'running' });
+  feed.observe([change('agent')], 2_000);
+  expect(feed.observe([], 2_150).attention).toEqual([]);
+  carnet.agents.finish(SESSION, 'slow', { reportPath: report, hasQuestions: false });
+  feed.observe([change('agent')], 3_000);
+  expect(feed.observe([], 3_150).attention.map((item) => item.reason)).toEqual(['waiting']);
+});
