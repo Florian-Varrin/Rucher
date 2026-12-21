@@ -18,6 +18,10 @@ A workflow chains agent kinds and says what happens between two steps: it narrow
 
 `agent_start` takes a workflow name where it takes a kind (a workflow never shares a kind's name) and starts the first step, or the step `from` names: `--from implement` skips the plan. The result names the run and its step: `Workflow feature (run 3): step 1/3 plan, next implement (promote)`.
 
+### A chain, inline
+
+A launch from a client can fix its steps itself, with no workflow file: `agent.create` and `launch.suggest` take `then`, the steps after `kind`, each `{kind, via, loop?, mode?, run?}` (`loop` is `{rounds?, exhausted?}`, its `back` is `resume source`). The server runs it as a workflow named after its first kinds (`implement-review`, then `-plus<n>` past two), checked like any workflow, loops included, and stores it in `workflow_runs` as for a named one. `then` is refused with a workflow as `kind`, with `workflowRun` and with `from`; `launch.suggest` reports the refusal in `problems` and lists in `chains` the ones the kind's `then` offers (`implement → review`, `implement → review (loop)`), to launch as `then`. Its steps are fixed at launch: between two steps the server asks the supervisor for the step's gesture, as for any run, whether that is a person or an automation; the chain has no autonomy rule of its own.
+
 ## Format
 
 A markdown file whose YAML frontmatter holds the steps, and whose body is free notes:

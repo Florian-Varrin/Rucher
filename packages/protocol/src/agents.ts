@@ -1,6 +1,7 @@
 import * as z from 'zod/v4';
 import {
   AgentModeSchema,
+  ChainStepSchema,
   DeliverableSchema,
   DeliverInputSchema,
   ThenSchema,
@@ -216,6 +217,8 @@ export const AgentCreateParamsSchema = z.object({
   attachments: z.array(AttachmentInputSchema).optional(),
   // The workflow run whose next step this agent takes; its kind and mode come from the step.
   workflowRun: z.number().int().positive().optional(),
+  // The steps that follow `kind`, fixed now: an inline workflow. Not with a workflow or a run.
+  then: z.array(ChainStepSchema).optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
   ...launchFields,
@@ -449,6 +452,7 @@ export const LaunchSuggestParamsSchema = z.object({
   // A kind or a workflow; a workflow suggests its first step.
   kind: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
+  then: z.array(ChainStepSchema).optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
@@ -474,6 +478,8 @@ export const LaunchSuggestResultSchema = z.object({
   effort: EffortSchema.nullable(),
   // Where harness and model come from: the main's for a fork, else the config key and its level.
   runSource: z.string(),
+  // Chains the kind's then offers, to launch as `then`.
+  chains: z.array(z.object({ label: z.string(), then: z.array(ChainStepSchema) })),
   // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),
   mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),

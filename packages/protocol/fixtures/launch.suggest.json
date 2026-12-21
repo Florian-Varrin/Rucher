@@ -46,6 +46,7 @@
       "problems": [],
       "name": "add-redis-cache",
       "label": "Add a Redis cache to the product reads",
+      "chains": [],
       "targets": ["main", "redis-plan"],
       "attachable": [
         {

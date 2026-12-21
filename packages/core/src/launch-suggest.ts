@@ -26,7 +26,7 @@ import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
-import { handedOn, planRunStart } from './workflow-steps.ts';
+import { chainWorkflow, handedOn, planRunStart, suggestedChains } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from './domains.ts';
 
@@ -175,12 +175,15 @@ export function suggestLaunch(
   host: LaunchHost,
 ): LaunchSuggestion {
   const session = carnet.sessions.require(sessionId);
-  const runStart = planRunStart(carnet, session.id, input);
+  const problems: string[] = [];
+  const { then, ...plain } = input;
+  const chain = then?.length ? chainWorkflow(carnet, { ...plain, then }) : undefined;
+  if (chain) problems.push(...chain.problems);
+  const runStart = planRunStart(carnet, session.id, chain && !chain.workflow ? plain : input);
   const step = runStart?.workflow.steps[runStart.index];
   const kind = step?.kind ?? input.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const kindDef = carnet.kindDefinition(kind);
-  const problems: string[] = [];
   const attempt = <T>(run: () => T): T | undefined => {
     try {
       return run();
@@ -288,6 +291,7 @@ export function suggestLaunch(
     model,
     effort: input.effort ?? null,
     runSource,
+    chains: suggestedChains(carnet, kind),
     repos: needsWorkspace ? (carnet.workspace?.repos ?? []).map((repo) => repo.name) : [],
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,

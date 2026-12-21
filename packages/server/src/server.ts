@@ -60,6 +60,7 @@ import {
   METHODS,
   type MethodName,
   type MethodParams,
+  type ParsedMethodParams,
   notification,
   parseLine,
   PROTOCOL_VERSION,
@@ -464,7 +465,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
-    'agent.create': async (params: MethodParams<'agent.create'>, connection) => {
+    'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const forkUnavailable = runners.forkUnavailable(session);
       const stored =
@@ -479,6 +480,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         kind: params.kind,
         from: params.from,
         workflowRun: params.workflowRun,
+        then: params.then,
         target: params.target,
         baseCommit: params.baseCommit,
         worktree: params.worktree,
@@ -657,7 +659,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { session: reference, ...request } = params;
       return { proposal: await runners.request(reference, request) };
     },
-    'launch.prepare': (params: MethodParams<'launch.prepare'>) => {
+    'launch.prepare': (params: ParsedMethodParams<'launch.prepare'>) => {
       const { session: reference, proposal, ...fields } = params;
       const { carnet, session } = runners.resolve(reference);
       const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {

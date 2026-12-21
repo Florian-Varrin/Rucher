@@ -1,4 +1,4 @@
-import { type DeliverInput, RucherError } from '@rucher/protocol';
+import { type ChainStep, type DeliverInput, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
@@ -41,6 +41,8 @@ export interface CreateAgentInput {
   kind?: string | undefined;
   from?: string | undefined;
   workflowRun?: number | undefined;
+  // The steps after `kind`, an inline workflow.
+  then?: readonly ChainStep[] | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
   // False: a worktree kind the human allows to run without one.
@@ -93,6 +95,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     task: input.task || stored.task,
     kind: input.kind ?? stored.kind,
     workflowRun: input.workflowRun ?? stored.workflowRun,
+    then: input.then ?? stored.then,
     target: input.target ?? stored.target,
     harness: input.harness ?? stored.harness,
     model: input.model ?? stored.model,

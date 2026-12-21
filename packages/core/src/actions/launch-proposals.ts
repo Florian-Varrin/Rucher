@@ -83,6 +83,7 @@ export function prepareProposal(
     {
       kind: fields.kind,
       workflowRun: fields.workflowRun,
+      then: fields.then,
       mode: fields.mode,
       harness: fields.harness,
       model: fields.model,

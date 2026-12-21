@@ -1,4 +1,10 @@
-import type { Deliver, DeliverLevel, DeliverTarget, Mode } from '@rucher/protocol';
+import {
+  ChainStepSchema,
+  type Deliver,
+  type DeliverLevel,
+  type DeliverTarget,
+  type Mode,
+} from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { archiveSession } from '../actions/sessions.ts';
@@ -111,6 +117,12 @@ const launchFields = {
     .describe('A kind (research, plan, implement, review, free…) or a workflow'),
   from: z.string().min(1).optional().describe('--from: workflow step to start at'),
   workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+  then: z
+    .array(ChainStepSchema)
+    .optional()
+    .describe(
+      'With a kind (not a workflow): the steps after it, fixed now, as an inline workflow: {kind, via spawn|promote, loop?: {rounds?, exhausted?}, mode?, run?}',
+    ),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
@@ -141,6 +153,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     kind: args.kind,
     from: args.from,
     workflowRun: args.workflow_run,
+    then: args.then,
     target: args.target,
     baseCommit: args.base_commit,
     cold: args.cold,
@@ -228,6 +241,7 @@ const launchPrepare = defineTool({
     harness: z.enum(HARNESSES).optional(),
     effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
     repo,
+    then: launchFields.then,
     target: launchFields.target,
     mission: z
       .string()
@@ -248,6 +262,7 @@ const launchPrepare = defineTool({
         task: args.task,
         kind: args.kind,
         workflowRun: args.workflow_run,
+        then: args.then,
         target: args.target,
         mode: args.mode,
         model: args.model,

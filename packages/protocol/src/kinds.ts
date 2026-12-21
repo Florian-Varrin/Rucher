@@ -266,6 +266,22 @@ export const WorkflowStepSchema = z
   .strict();
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
+/** One step after the first of an inline chain: a workflow fixed at launch. */
+export const ChainStepSchema = z
+  .object({
+    kind: definitionName,
+    via: z.enum(WORKFLOW_VIAS),
+    mode: AgentModeSchema.optional(),
+    run: RunPairSchema.optional(),
+    // Loops with the step before, sending back by resume source.
+    loop: z
+      .object({ rounds: z.number().int().positive().optional(), exhausted: ThenSchema.optional() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type ChainStep = z.infer<typeof ChainStepSchema>;
+
 /** A workflow file's frontmatter without name and extends. Steps are partial: `extends` merges them by index. */
 export const WorkflowFieldsSchema = z
   .object({ steps: z.array(WorkflowStepSchema.partial()).min(1).optional() })
@@ -283,7 +299,8 @@ export type WorkflowDraftDefinition = z.infer<typeof WorkflowDraftDefinitionSche
 
 export const WorkflowDefinitionSchema = z.object({
   name: definitionName,
-  layer: DefinitionLayerSchema,
+  // inline: a chain fixed at launch, which no file defines.
+  layer: z.union([DefinitionLayerSchema, z.literal('inline')]),
   steps: z.array(WorkflowStepSchema).min(1),
   notes: z.string(),
 });

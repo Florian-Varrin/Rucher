@@ -89,7 +89,10 @@ function mergeSteps(
   return [...merged, ...child.slice(base.length)];
 }
 
-function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): string[] {
+export function workflowStepProblems(
+  steps: readonly WorkflowStep[],
+  kinds: KindRegistry,
+): string[] {
   const problems: string[] = [];
   // The step whose agent a promotion continues: its run is the agent's.
   let origin = 0;
@@ -186,7 +189,7 @@ export function loadWorkflows(
         step.kind === undefined ? [`step ${index + 1}: kind is required`] : [],
       );
       if (kindless.length) return [...clash, ...kindless];
-      return [...clash, ...stepProblems(fields.steps as WorkflowStep[], kinds)];
+      return [...clash, ...workflowStepProblems(fields.steps as WorkflowStep[], kinds)];
     },
   });
 }

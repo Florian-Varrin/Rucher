@@ -2,7 +2,7 @@ import * as z from 'zod/v4';
 import { AttachmentInputSchema } from './attachments.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
-import { AgentModeSchema, DeliverInputSchema } from './kinds.ts';
+import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -77,6 +77,7 @@ export const LaunchProposalFieldsSchema = z.object({
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
+  then: z.array(ChainStepSchema).optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),

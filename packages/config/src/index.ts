@@ -61,6 +61,7 @@ export {
   WORKFLOWS_DIRECTORY,
   workflowMerged,
   workflowSnapshot,
+  workflowStepProblems,
 } from './workflow-registry.ts';
 export {
   type Definition,

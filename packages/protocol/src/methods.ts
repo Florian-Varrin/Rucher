@@ -258,6 +258,10 @@ export type FinalMethodName = {
 export type MethodParams<M extends MethodName> =
   Methods[M] extends FinalMethod<infer P> ? z.input<P> : unknown;
 
+/** The params a handler gets: parsed, so a transformed field is in its output form. */
+export type ParsedMethodParams<M extends MethodName> =
+  Methods[M] extends FinalMethod<infer P> ? z.output<P> : unknown;
+
 export type MethodResult<M extends MethodName> =
   Methods[M] extends FinalMethod<z.ZodType, infer R> ? z.output<R> : unknown;
 
