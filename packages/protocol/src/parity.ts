@@ -1,6 +1,6 @@
 import type { FinalMethodName } from './methods.ts';
 
-// What a GUI does, a main does with a tool (parity): each final method names the action it calls
+// What a client does, a main does with a tool (parity): each final method names the action it calls
 // (a path on the Carnet facade, or `runners.<method>` on the server) and the MCP tool a server
 // main gets for it. A method with no tool says why.
 export interface ParityEntry {
@@ -11,7 +11,8 @@ export interface ParityEntry {
 
 const CLIENT = 'Client plumbing: a main has no use for it';
 const HUMAN = "The human's gesture on a session, never a main's";
-const KINDS = 'For the launch card; a main names a kind or a workflow and agent_create resolves it';
+const KINDS =
+  'For the launch proposal; a main names a kind or a workflow and agent_create resolves it';
 const EDITORS =
   "The editors' gesture; a main edits a definition file like any other, rucher kinds check checks it";
 
@@ -39,25 +40,25 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'launch.suggest': {
     action: 'suggestLaunch',
     tool: null,
-    reason: "The launch card's defaults; a main's agent_create resolves them as it launches",
+    reason: "The launch proposal's defaults; a main's agent_create resolves them as it launches",
   },
   'launch.request': {
     action: 'runners.request',
     tool: null,
-    reason: "The human's instruction to the main, which prepares the card",
+    reason: "The human's instruction to the main, which prepares the proposal",
   },
-  'launch.prepare': { action: 'launchCards.prepare', tool: 'launch_prepare' },
+  'launch.prepare': { action: 'launchProposals.prepare', tool: 'launch_prepare' },
   'launch.dismiss': {
-    action: 'launchCards.dismiss',
+    action: 'launchProposals.dismiss',
     tool: null,
-    reason: "The human's gesture on a card, never a main's",
+    reason: "The human's gesture on a proposal, never a main's",
   },
   'agent.create': { action: 'agents.create', tool: 'agent_create' },
   'agent.list': { action: 'status.session', tool: 'agent_list' },
   'agent.context': {
     action: 'loaded',
     tool: null,
-    reason: "The GUI's context panel; a main reads agent_brief",
+    reason: "A client's context panel; a main reads agent_brief",
   },
   'agent.report': { action: 'agents.summary', tool: 'agent_report' },
   'agent.promote': { action: 'agents.promoteWith', tool: 'agent_promote' },

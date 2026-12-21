@@ -105,7 +105,7 @@ test('v27 names the harness and the interface, and gives each session its mode',
     expect(names(db, 'index')).not.toContain(gone);
   expect(names(db, 'trigger')).toEqual(
     expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !name.startsWith('launch_cards_')),
+      CHANGE_TRIGGER_NAMES.filter((name) => !name.startsWith('launch_proposals_')),
     ),
   );
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);

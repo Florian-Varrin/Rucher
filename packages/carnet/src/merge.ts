@@ -62,28 +62,28 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
           .prepare(
             `SELECT name FROM agents WHERE session = ? AND status != 'closed'
              UNION
-             SELECT json_extract(card, '$.name') FROM launch_cards
+             SELECT json_extract(fields, '$.name') FROM launch_proposals
              WHERE session = ? AND status IN ('requested', 'ready')
-               AND card IS NOT NULL AND json_valid(card)`,
+               AND fields IS NOT NULL AND json_valid(fields)`,
           )
           .all(intoId, intoId) as { name: string | null }[]
       ).flatMap((row) => (row.name ? [row.name] : [])),
     );
     const moving = ctx.db
       .prepare(
-        `SELECT id, CASE WHEN json_valid(card) THEN json_extract(card, '$.name') END AS name
-         FROM launch_cards
+        `SELECT id, CASE WHEN json_valid(fields) THEN json_extract(fields, '$.name') END AS name
+         FROM launch_proposals
          WHERE session = ? AND status IN ('requested', 'ready')`,
       )
       .all(fromId) as { id: number; name: string | null }[];
-    for (const card of moving) {
-      if (card.name && held.has(card.name)) {
+    for (const proposal of moving) {
+      if (proposal.name && held.has(proposal.name)) {
         ctx.db
-          .prepare(`UPDATE launch_cards SET status = 'dismissed', updated_at = ? WHERE id = ?`)
-          .run(at, card.id);
-      } else if (card.name) held.add(card.name);
+          .prepare(`UPDATE launch_proposals SET status = 'dismissed', updated_at = ? WHERE id = ?`)
+          .run(at, proposal.id);
+      } else if (proposal.name) held.add(proposal.name);
     }
-    ctx.db.prepare('UPDATE launch_cards SET session = ? WHERE session = ?').run(intoId, fromId);
+    ctx.db.prepare('UPDATE launch_proposals SET session = ? WHERE session = ?').run(intoId, fromId);
     mergeReferences(ctx, fromId, intoId, at);
     const movedEvents = Number(
       ctx.db.prepare('UPDATE events SET session = ? WHERE session = ?').run(intoId, fromId).changes,

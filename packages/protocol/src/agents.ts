@@ -11,8 +11,8 @@ import { EffortSchema } from './server.ts';
 import { AttachmentInputSchema } from './attachments.ts';
 import {
   AgentViewSchema,
-  LaunchCardFieldsSchema,
-  LaunchCardViewSchema,
+  LaunchProposalFieldsSchema,
+  LaunchProposalViewSchema,
   LaunchRequestSchema,
 } from './state.ts';
 
@@ -194,8 +194,8 @@ export const AgentCreateParamsSchema = z.object({
   attachments: z.array(AttachmentInputSchema).optional(),
   // The workflow run whose next step this agent takes; its kind and mode come from the step.
   workflowRun: z.number().int().positive().optional(),
-  // The ready launch card this launch carries out; it is marked launched.
-  card: z.number().int().positive().optional(),
+  // The ready launch proposal this launch carries out; it is marked launched.
+  proposal: z.number().int().positive().optional(),
   ...launchFields,
 });
 export const AgentCreateResultSchema = z.object({
@@ -376,7 +376,7 @@ export const MainContextEventSchema = z.object({
   at: z.string(),
 });
 
-// The launch card's defaults, resolved as agent.create would, without starting anything.
+// The launch proposal's defaults, resolved as agent.create would, without starting anything.
 export const LaunchSuggestParamsSchema = z.object({
   session,
   // A kind or a workflow; a workflow suggests its first step.
@@ -408,7 +408,7 @@ export const LaunchSuggestResultSchema = z.object({
   // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),
   mainContext: z.object({ tokens: count, coldAbove: count.nullable() }).nullable(),
-  // The main's context is above context.coldAbove: the card suggests cold.
+  // The main's context is above context.coldAbove: the proposal suggests cold.
   suggestCold: z.boolean(),
   // Cold only: the task, the kind or step, and the attachments joined, for the human to edit.
   mission: z.string().nullable(),
@@ -422,19 +422,22 @@ export const LaunchSuggestResultSchema = z.object({
   problems: z.array(z.string()),
 });
 
-// The human asks the main to prepare a launch; the card comes back through the snapshot.
+// The human asks the main to prepare a launch; the proposal comes back through the snapshot.
 export const LaunchRequestParamsSchema = LaunchRequestSchema.extend({ session });
-export const LaunchRequestResultSchema = z.object({ card: z.number().int().positive() });
+export const LaunchRequestResultSchema = z.object({ proposal: z.number().int().positive() });
 
 // The twin of the main's launch_prepare tool.
-export const LaunchPrepareParamsSchema = LaunchCardFieldsSchema.extend({
+export const LaunchPrepareParamsSchema = LaunchProposalFieldsSchema.extend({
   session,
-  card: z.number().int().positive(),
+  proposal: z.number().int().positive(),
 });
-export const LaunchPrepareResultSchema = z.object({ card: LaunchCardViewSchema });
+export const LaunchPrepareResultSchema = z.object({ proposal: LaunchProposalViewSchema });
 
-export const LaunchDismissParamsSchema = z.object({ session, card: z.number().int().positive() });
-export const LaunchDismissResultSchema = z.object({ card: z.number().int().positive() });
+export const LaunchDismissParamsSchema = z.object({
+  session,
+  proposal: z.number().int().positive(),
+});
+export const LaunchDismissResultSchema = z.object({ proposal: z.number().int().positive() });
 
 export const ReferenceSchema = z.object({
   id: z.number().int().positive(),

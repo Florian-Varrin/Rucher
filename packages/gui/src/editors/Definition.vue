@@ -512,7 +512,7 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           <div class="muted">always: later · modify · close</div>
         </div>
         <p class="muted small">
-          Harness and model come from the config or the launch card. A launched agent keeps a
+          Harness and model come from the config or the launch proposal. A launched agent keeps a
           snapshot of its type.
         </p>
       </template>

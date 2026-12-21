@@ -21,7 +21,7 @@
     "jsonrpc": "2.0",
     "id": 70,
     "result": {
-      "card": 7
+      "proposal": 7
     }
   }
 }

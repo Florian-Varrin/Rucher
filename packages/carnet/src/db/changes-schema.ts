@@ -20,7 +20,7 @@ export const CHANGE_ENTITIES = [
   'question',
   'finding',
   'discussion',
-  'launch_card',
+  'launch_proposal',
 ] as const;
 
 export type ChangeEntity = (typeof CHANGE_ENTITIES)[number];
@@ -51,9 +51,9 @@ export const DISCUSSION_CHANGE_SOURCE: ChangeSource = {
   parent: AGENT_PARENT,
 };
 
-export const LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
-  table: 'launch_cards',
-  entity: 'launch_card',
+export const LAUNCH_PROPOSAL_CHANGE_SOURCE: ChangeSource = {
+  table: 'launch_proposals',
+  entity: 'launch_proposal',
   id: '{r}.id',
   session: '{r}.session',
   workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
@@ -63,7 +63,7 @@ export const LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
 const CHANGE_SOURCES: readonly ChangeSource[] = [
   ...V22_CHANGE_SOURCES.filter((source) => source.entity !== 'note'),
   DISCUSSION_CHANGE_SOURCE,
-  LAUNCH_CARD_CHANGE_SOURCE,
+  LAUNCH_PROPOSAL_CHANGE_SOURCE,
 ];
 
 const OPS = [

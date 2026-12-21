@@ -20,7 +20,7 @@ const FIXTURES = join(import.meta.dirname, '..', '..', 'protocol', 'fixtures');
 
 // `again`: the root of a server already stopped, so its Carnet is reopened as it was left.
 async function boot(harness = fakeHarness(), again?: string) {
-  const root = again ?? mkdtempSync(join(tmpdir(), 'rucher-launch-card-'));
+  const root = again ?? mkdtempSync(join(tmpdir(), 'rucher-launch-proposal-'));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
     HOME: root,
@@ -33,7 +33,7 @@ async function boot(harness = fakeHarness(), again?: string) {
     const store = openCarnetStore({ env });
     store
       .workspace('shop')
-      .sessions.create({ id: SESSION, kind: 'active', name: 'card', cwd: repo });
+      .sessions.create({ id: SESSION, kind: 'active', name: 'proposal', cwd: repo });
     store.close();
   }
   const server = await startServer({
@@ -87,7 +87,7 @@ test('the fixtures of the kinds and workflows reads run against the live handler
   });
 });
 
-test('launch.suggest fills the card without the main, and says why a fork is not there', async () => {
+test('launch.suggest fills the proposal without the main, and says why a fork is not there', async () => {
   const unforking = fakeHarness();
   unforking.capabilities = { ...unforking.capabilities, fork: false };
   delete unforking.fork;
@@ -106,7 +106,7 @@ test('launch.suggest fills the card without the main, and says why a fork is not
   expect(replayed.mission).toBe('Add a Redis cache to the product reads.');
   expect(replayed.name).toBe('add-redis-cache');
   expect(replayed.models).toEqual([{ id: 'fake', default: true }]);
-  const plan = await client.request('launch.suggest', { session: 'card', kind: 'plan' });
+  const plan = await client.request('launch.suggest', { session: 'proposal', kind: 'plan' });
   expect(plan).toMatchObject({ mode: 'cold', mission: '', repos: [] });
 
   await Promise.all(stops.splice(0).map((stop) => stop()));
@@ -169,7 +169,7 @@ test('references are added by absolute path, listed and removed', async () => {
   const { client, repo } = await boot();
   const doc = join(repo, 'cache.md');
   writeFileSync(doc, '# Cache design\n');
-  const { reference } = await client.request('ref.add', { session: 'card', path: doc });
+  const { reference } = await client.request('ref.add', { session: 'proposal', path: doc });
   expect(reference).toMatchObject({ scope: 'session', path: doc, title: 'Cache design' });
   expect(await client.request('ref.list', { session: SESSION })).toEqual({
     references: [reference],
@@ -192,43 +192,43 @@ type TestClient = Awaited<ReturnType<typeof boot>>['client'];
 async function serverSession(client: TestClient): Promise<string> {
   const { session } = await client.request('session.create', {
     workspace: 'shop',
-    name: 'cards',
+    name: 'proposals',
     kind: 'active',
   });
   return session.id;
 }
 
-async function cardsOf(client: TestClient, session: string) {
+async function proposalsOf(client: TestClient, session: string) {
   const snapshot = await client.request('state.snapshot', {});
   return snapshot.workspaces
     .flatMap((workspace) => workspace.sessions)
     .find((view) => view.id === session);
 }
 
-test('a launch request reaches the main, which readies a card the human launches', async () => {
+test('a launch request reaches the main, which readies a proposal the human launches', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);
   const SESSION = await serverSession(client);
-  const { card } = await client.request('launch.request', {
+  const { proposal } = await client.request('launch.request', {
     session: SESSION,
     instruction: 'Find where carts expire',
     kind: 'research',
   });
-  expect(card).toBe(1);
+  expect(proposal).toBe(1);
   const main = harness.runners[0]!;
   expect(main.sent[0]!.text).toContain('Launch request 1.');
   expect(main.sent[0]!.text).toContain('Kind: research, chosen by the human, keep it.');
-  let view = await cardsOf(client, SESSION);
-  expect(view?.cards).toMatchObject([{ id: 1, status: 'requested', card: null }]);
+  let view = await proposalsOf(client, SESSION);
+  expect(view?.proposals).toMatchObject([{ id: 1, status: 'requested', fields: null }]);
 
   await client.request('chat.send', {
     session: SESSION,
     target: { to: 'main' },
-    text: `call launch_prepare ${JSON.stringify({ card, name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
+    text: `call launch_prepare ${JSON.stringify({ proposal, name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
   });
   await vi.waitFor(async () => {
-    view = await cardsOf(client, SESSION);
-    expect(view?.cards[0]?.status).toBe('ready');
+    view = await proposalsOf(client, SESSION);
+    expect(view?.proposals[0]?.status).toBe('ready');
   });
   expect(view?.activity).toBe('waiting');
   expect(view?.agents).toEqual([]);
@@ -240,10 +240,10 @@ test('a launch request reaches the main, which readies a card the human launches
     kind: 'research',
     mode: 'cold',
     mission: 'Find where carts expire.',
-    card,
+    proposal,
   });
   expect(created.agent.name).toBe('expiry');
-  expect((await cardsOf(client, SESSION))?.cards ?? []).toEqual([]);
+  expect((await proposalsOf(client, SESSION))?.proposals ?? []).toEqual([]);
   await expect(
     client.request('agent.create', {
       session: SESSION,
@@ -252,16 +252,16 @@ test('a launch request reaches the main, which readies a card the human launches
       kind: 'research',
       mode: 'cold',
       mission: 'm',
-      card,
+      proposal,
     }),
-  ).rejects.toMatchObject({ data: { code: 'LAUNCH_CARD_NOT_READY' } });
+  ).rejects.toMatchObject({ data: { code: 'LAUNCH_PROPOSAL_NOT_READY' } });
 });
 
-test('agent.create with a card takes the stored cold mode when the client omits it', async () => {
+test('agent.create with a proposal takes the stored cold mode when the client omits it', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);
   const SESSION = await serverSession(client);
-  const { card } = await client.request('launch.request', {
+  const { proposal } = await client.request('launch.request', {
     session: SESSION,
     instruction: 'Find where carts expire',
     kind: 'research',
@@ -269,16 +269,16 @@ test('agent.create with a card takes the stored cold mode when the client omits 
   await client.request('chat.send', {
     session: SESSION,
     target: { to: 'main' },
-    text: `call launch_prepare ${JSON.stringify({ card, name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
+    text: `call launch_prepare ${JSON.stringify({ proposal, name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
   });
   await vi.waitFor(async () => {
-    expect((await cardsOf(client, SESSION))?.cards[0]?.status).toBe('ready');
+    expect((await proposalsOf(client, SESSION))?.proposals[0]?.status).toBe('ready');
   });
-  const created = await client.request('agent.create', { session: SESSION, card });
+  const created = await client.request('agent.create', { session: SESSION, proposal });
   expect(created).toMatchObject({ mode: 'cold', agent: { name: 'expiry', kind: 'research' } });
 });
 
-test('a launch request queues behind a main at work, and a dismissed card goes', async () => {
+test('a launch request queues behind a main at work, and a dismissed proposal goes', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);
   const SESSION = await serverSession(client);
@@ -287,7 +287,7 @@ test('a launch request queues behind a main at work, and a dismissed card goes',
     target: { to: 'main' },
     text: 'ask something',
   });
-  const { card } = await client.request('launch.request', {
+  const { proposal } = await client.request('launch.request', {
     session: SESSION,
     instruction: 'Plan the cache',
   });
@@ -297,28 +297,30 @@ test('a launch request queues behind a main at work, and a dismissed card goes',
   ]);
   const prepared = await client.request('launch.prepare', {
     session: SESSION,
-    card,
+    proposal,
     name: 'cache',
     task: 'Plan the cache',
     kind: 'plan',
     mode: 'cold',
     mission: 'Plan the cache.',
   });
-  expect(prepared.card).toMatchObject({ id: card, status: 'ready' });
+  expect(prepared.proposal).toMatchObject({ id: proposal, status: 'ready' });
   await expect(
     client.request('launch.prepare', {
       session: SESSION,
-      card,
+      proposal,
       name: 'cache',
       task: 't',
       kind: 'plan',
       mode: 'cold',
     }),
   ).rejects.toMatchObject({ data: { code: 'INVALID_INPUT' } });
-  await client.request('launch.dismiss', { session: SESSION, card });
-  expect((await cardsOf(client, SESSION))?.cards ?? []).toEqual([]);
-  await expect(client.request('launch.dismiss', { session: SESSION, card })).rejects.toMatchObject({
-    data: { code: 'LAUNCH_CARD_NOT_READY' },
+  await client.request('launch.dismiss', { session: SESSION, proposal });
+  expect((await proposalsOf(client, SESSION))?.proposals ?? []).toEqual([]);
+  await expect(
+    client.request('launch.dismiss', { session: SESSION, proposal }),
+  ).rejects.toMatchObject({
+    data: { code: 'LAUNCH_PROPOSAL_NOT_READY' },
   });
 });
 
@@ -339,14 +341,14 @@ test('a request shows in the main thread live, as an event line', async () => {
   expect(lines[0]).toMatch(/^Launch request 1: Find where carts expire and so on.*…$/);
 });
 
-test('closing a session drops its open cards, and a restart keeps a ready one', async () => {
+test('closing a session drops its open proposals, and a restart keeps a ready one', async () => {
   const first = await boot();
   const SESSION = await serverSession(first.client);
-  const prepare = (card: number) =>
+  const prepare = (proposal: number) =>
     first.client.request('launch.prepare', {
       session: SESSION,
-      card,
-      name: `cache-${card}`,
+      proposal,
+      name: `cache-${proposal}`,
       task: 'Plan the cache',
       kind: 'plan',
       mode: 'cold',
@@ -354,20 +356,20 @@ test('closing a session drops its open cards, and a restart keeps a ready one', 
     });
   const kept = (
     await first.client.request('launch.request', { session: SESSION, instruction: 'a' })
-  ).card;
+  ).proposal;
   await prepare(kept);
   const requested = (
     await first.client.request('launch.request', { session: SESSION, instruction: 'b' })
-  ).card;
+  ).proposal;
 
   first.client.close();
   await first.stop();
   const second = await boot(fakeHarness(), first.root);
-  expect((await cardsOf(second.client, SESSION))?.cards).toMatchObject([
+  expect((await proposalsOf(second.client, SESSION))?.proposals).toMatchObject([
     { id: kept, status: 'ready' },
     { id: requested, status: 'requested' },
   ]);
 
   await second.client.request('session.close', { session: SESSION });
-  expect((await cardsOf(second.client, SESSION))?.cards ?? []).toEqual([]);
+  expect((await proposalsOf(second.client, SESSION))?.proposals ?? []).toEqual([]);
 });

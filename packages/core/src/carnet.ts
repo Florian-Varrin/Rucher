@@ -1,6 +1,6 @@
 import {
   type InterfaceId,
-  type LaunchCardFields,
+  type LaunchProposalFields,
   type LaunchRequest,
   RucherError,
 } from '@rucher/protocol';
@@ -101,13 +101,13 @@ import { type MoveOptions, moveSession } from './move.ts';
 import {
   addLaunchRequest,
   archiveWorkspaceSessions,
-  dismissLaunchCard,
-  dismissOpenLaunchCards,
-  launchedLaunchCard,
-  openLaunchCards,
-  readyLaunchCard,
-  requireLaunchCard,
-  requireReadyLaunchCard,
+  dismissLaunchProposal,
+  dismissOpenLaunchProposals,
+  launchedLaunchProposal,
+  openLaunchProposals,
+  readyLaunchProposal,
+  requireLaunchProposal,
+  requireReadyLaunchProposal,
 } from '@rucher/carnet';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
@@ -242,7 +242,7 @@ import {
   suggestLaunch,
 } from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
-import { prepareCard, requestLaunchCard } from './actions/launch-cards.ts';
+import { prepareProposal, requestLaunchProposal } from './actions/launch-proposals.ts';
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -758,25 +758,27 @@ export class Carnet {
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
   };
 
-  readonly launchCards = {
-    require: (session: string, id: number) => requireLaunchCard(this.ctx, session, id),
-    requireReady: (session: string, id: number) => requireReadyLaunchCard(this.ctx, session, id),
-    open: (session: string) => openLaunchCards(this.ctx, session),
+  readonly launchProposals = {
+    require: (session: string, id: number) => requireLaunchProposal(this.ctx, session, id),
+    requireReady: (session: string, id: number) =>
+      requireReadyLaunchProposal(this.ctx, session, id),
+    open: (session: string) => openLaunchProposals(this.ctx, session),
     add: (session: string, request: LaunchRequest) =>
       this.write(() => addLaunchRequest(this.ctx, session, request)),
-    // Asks the main to prepare a card: the request is stored, its message returned.
+    // Asks the main to prepare a proposal: the request is stored, its message returned.
     request: (session: string, request: LaunchRequest) =>
-      this.write(() => requestLaunchCard(this, session, request)),
-    // The main's gesture: checks the fields, then keeps the card ready for the human.
-    prepare: (session: string, id: number, fields: LaunchCardFields, host?: LaunchHost) =>
-      this.write(() => prepareCard(this, session, id, fields, host)),
-    ready: (session: string, id: number, fields: LaunchCardFields) =>
-      this.write(() => readyLaunchCard(this.ctx, session, id, fields)),
+      this.write(() => requestLaunchProposal(this, session, request)),
+    // The main's gesture: checks the fields, then keeps the proposal ready for the human.
+    prepare: (session: string, id: number, fields: LaunchProposalFields, host?: LaunchHost) =>
+      this.write(() => prepareProposal(this, session, id, fields, host)),
+    ready: (session: string, id: number, fields: LaunchProposalFields) =>
+      this.write(() => readyLaunchProposal(this.ctx, session, id, fields)),
     launched: (session: string, id: number, agentId: number) =>
-      this.write(() => launchedLaunchCard(this.ctx, session, id, agentId)),
+      this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
     dismiss: (session: string, id: number) =>
-      this.write(() => dismissLaunchCard(this.ctx, session, id)),
-    dismissOpen: (session: string) => this.write(() => dismissOpenLaunchCards(this.ctx, session)),
+      this.write(() => dismissLaunchProposal(this.ctx, session, id)),
+    dismissOpen: (session: string) =>
+      this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
   };
 
   readonly references = {

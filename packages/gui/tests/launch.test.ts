@@ -8,15 +8,15 @@ import {
   emptyForm,
   freshName,
   type KindRow,
-  formFromCard,
+  formFromProposal,
   kindWords,
   launchOptions,
   launchProblem,
   moveActive,
   nameFromTask,
   plansKinds,
-  readyCards,
-  requestedCards,
+  readyProposals,
+  requestedProposals,
   requestedLine,
   requestParams,
   type Suggestion,
@@ -50,7 +50,7 @@ test('a name no open agent holds', () => {
   expect(freshName('', taken)).toBe('');
 });
 
-test('the card asks launch.suggest only once a kind or a workflow is picked', () => {
+test('the proposal asks launch.suggest only once a kind or a workflow is picked', () => {
   const form = { ...emptyForm(), task: ' Cache ' };
   expect(suggestParams(SESSION, form)).toBeNull();
   expect(suggestParams(SESSION, { ...form, pick: 'feature', effort: 'high' })).toEqual({
@@ -84,7 +84,7 @@ test('agent.create takes the suggested mode, and the mission only when cold', ()
   );
 });
 
-test('the card says what stops a launch', () => {
+test('the proposal says what stops a launch', () => {
   const form = { ...emptyForm(), task: 'Add a cache', name: 'cache', pick: 'implement' };
   expect(launchProblem({ ...form, task: '' }, suggestion)).toBe('Write the task');
   expect(launchProblem(form, null)).toBe('Pick a kind or a workflow');
@@ -93,7 +93,7 @@ test('the card says what stops a launch', () => {
   expect(launchProblem({ ...form, mission: 'm', repo: 'shop-api' }, suggestion)).toBeNull();
 });
 
-test('the summary reads as the interactive card', () => {
+test('the summary reads as the interactive proposal', () => {
   const form = { ...emptyForm(), name: 'cache' };
   expect(summaryLine(form, suggestion)).toBe(
     'cache · implement · cold · claude-code/opus · high · ctx main 212k',
@@ -150,7 +150,7 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
   expect(state.step).toBe('request');
   await launcher.direct();
-  expect(state.step).toBe('card');
+  expect(state.step).toBe('proposal');
   expect(state.form.label).toBe('Review the cache');
   expect(state.form.name).toBe('review-the-cache');
   expect(state.suggestion?.mode).toBe('cold');
@@ -175,11 +175,11 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   ]);
 });
 
-test('ask the main stores a launch request and closes the card', async () => {
+test('ask the main stores a launch request and closes the proposal', async () => {
   const { launcher } = await launcherOnMock();
   await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
-  const card = await launcher.ask();
-  expect(card).toBeGreaterThan(0);
+  const proposal = await launcher.ask();
+  expect(proposal).toBeGreaterThan(0);
   expect(launcher.state.session).toBeNull();
 });
 
@@ -191,7 +191,7 @@ test('a spawn from a finished agent names a fresh agent, not the one it works on
     { pick: 'review', workflowRun: 4, target: 'redis-client', spawn: true },
     ['redis-client'],
   );
-  expect(launcher.state.step).toBe('card');
+  expect(launcher.state.step).toBe('proposal');
   expect(launcher.state.form.pick).toBe('review');
   launcher.setTask('Review redis-client');
   expect(launcher.state.form.name).toBe('redis-client-2');
@@ -199,25 +199,25 @@ test('a spawn from a finished agent names a fresh agent, not the one it works on
   expect(launcher.state.form.name).toBe('the-redis-client');
 });
 
-test('the mock main prepares the requested card, and a dismissed card goes', async () => {
+test('the mock main prepares the requested proposal, and a dismissed proposal goes', async () => {
   const { rpc } = await launcherOnMock();
-  const { card } = await rpc.request('launch.request', {
+  const { proposal } = await rpc.request('launch.request', {
     session: SESSION,
     instruction: 'Audit the TTLs. Then report.',
     kind: 'research',
   });
-  const cardsNow = async () => {
+  const proposalsNow = async () => {
     const snapshot = await rpc.request('state.snapshot', {});
-    return snapshot.workspaces[0]!.sessions.find((view) => view.id === SESSION)!.cards;
+    return snapshot.workspaces[0]!.sessions.find((view) => view.id === SESSION)!.proposals;
   };
-  expect(await cardsNow()).toMatchObject([{ id: card, status: 'requested', card: null }]);
+  expect(await proposalsNow()).toMatchObject([{ id: proposal, status: 'requested', fields: null }]);
   await vi.waitFor(async () => {
-    expect(await cardsNow()).toMatchObject([
-      { id: card, status: 'ready', card: { task: 'Audit the TTLs.', kind: 'research' } },
+    expect(await proposalsNow()).toMatchObject([
+      { id: proposal, status: 'ready', fields: { task: 'Audit the TTLs.', kind: 'research' } },
     ]);
   });
-  await rpc.request('launch.dismiss', { session: SESSION, card });
-  expect(await cardsNow()).toEqual([]);
+  await rpc.request('launch.dismiss', { session: SESSION, proposal });
+  expect(await proposalsNow()).toEqual([]);
 });
 
 test('the task label is the first sentence, cut to a line', () => {
@@ -267,12 +267,12 @@ test('the request carries the instruction, the pick and the attachments', () => 
   expect(requestParams(SESSION, emptyForm())).toBeNull();
 });
 
-test('a ready card fills the form, and the launch carries the card', () => {
-  const card = {
+test('a ready proposal fills the form, and the launch carries the proposal', () => {
+  const proposal = {
     id: 7,
     status: 'ready' as const,
     request: { instruction: 'Audit the TTLs. Then report.' },
-    card: {
+    fields: {
       name: 'ttl-audit',
       task: 'Audit the TTLs',
       kind: 'research',
@@ -282,7 +282,7 @@ test('a ready card fills the form, and the launch carries the card', () => {
     },
     createdAt: '2026-01-01T00:00:00Z',
   };
-  const form = formFromCard(card);
+  const form = formFromProposal(proposal);
   expect(form).toMatchObject({
     task: 'Audit the TTLs. Then report.',
     label: 'Audit the TTLs',
@@ -298,14 +298,18 @@ test('a ready card fills the form, and the launch carries the card', () => {
     kind: 'research',
     model: 'opus',
     mission: 'Read the cache code.',
-    card: 7,
+    proposal: 7,
   });
-  expect(createParams(SESSION, form, suggestion)).not.toHaveProperty('card');
+  expect(createParams(SESSION, form, suggestion)).not.toHaveProperty('proposal');
   expect(
-    readyCards({ cards: [card, { ...card, id: 8, status: 'requested', card: null }] }),
+    readyProposals({
+      proposals: [proposal, { ...proposal, id: 8, status: 'requested', fields: null }],
+    }),
   ).toHaveLength(1);
-  expect(requestedCards({ cards: [{ ...card, status: 'requested', card: null }] })).toHaveLength(1);
-  expect(requestedLine({ ...card, status: 'requested', card: null })).toBe(
+  expect(
+    requestedProposals({ proposals: [{ ...proposal, status: 'requested', fields: null }] }),
+  ).toHaveLength(1);
+  expect(requestedLine({ ...proposal, status: 'requested', fields: null })).toBe(
     'main preparing · Audit the TTLs.',
   );
 });

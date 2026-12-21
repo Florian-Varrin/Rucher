@@ -6,7 +6,7 @@ import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import { readyCards, readyLine, requestedCards, requestedLine } from '../launch/launch.ts';
+import { readyProposals, readyLine, requestedProposals, requestedLine } from '../launch/launch.ts';
 import { createReorder, openGesture, revealTarget } from './actions.ts';
 import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
 import type { AgentView } from './status.ts';
@@ -154,8 +154,8 @@ const strays = computed(() =>
 
 const mainPermissions = computed(() => permissionsOf(null));
 const mainTurn = computed(() => (mainWaits(view.value) ? TURN_MARKS[view.value.turn] : null));
-const ready = computed(() => readyCards(view.value));
-const requested = computed(() => requestedCards(view.value));
+const ready = computed(() => readyProposals(view.value));
+const requested = computed(() => requestedProposals(view.value));
 const waitingCount = computed(
   () =>
     ready.value.length +
@@ -175,20 +175,20 @@ function focus(): void {
 
 defineExpose({ focus });
 
-const emit = defineEmits<{ card: [id: number] }>();
+const emit = defineEmits<{ proposal: [id: number] }>();
 
-async function dismissCard(id: number): Promise<void> {
+async function dismissProposal(id: number): Promise<void> {
   if (!current.value) return;
   try {
-    await props.desk.request('launch.dismiss', { session: current.value.id, card: id });
+    await props.desk.request('launch.dismiss', { session: current.value.id, proposal: id });
   } catch (error) {
     state.error = (error as Error).message;
   }
 }
 
 function next(): void {
-  const card = ready.value[0];
-  if (card) emit('card', card.id);
+  const proposal = ready.value[0];
+  if (proposal) emit('proposal', proposal.id);
   else if (view.value?.waiting[0]) act(view.value.waiting[0], 'report');
 }
 
@@ -241,27 +241,27 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
           </span>
         </h3>
         <button
-          v-for="card in ready"
-          :key="`card-${card.id}`"
+          v-for="proposal in ready"
+          :key="`proposal-${proposal.id}`"
           type="button"
           class="main-wait"
-          :data-testid="`launch-card-ready-${card.id}`"
-          @click="emit('card', card.id)"
+          :data-testid="`launch-proposal-ready-${proposal.id}`"
+          @click="emit('proposal', proposal.id)"
         >
-          <span aria-hidden="true">🚀</span> {{ readyLine(card) }}
+          <span aria-hidden="true">🚀</span> {{ readyLine(proposal) }}
         </button>
         <p
-          v-for="card in requested"
-          :key="`request-${card.id}`"
+          v-for="proposal in requested"
+          :key="`request-${proposal.id}`"
           class="muted requested"
-          :data-testid="`launch-card-requested-${card.id}`"
+          :data-testid="`launch-proposal-requested-${proposal.id}`"
         >
-          {{ requestedLine(card) }}
+          {{ requestedLine(proposal) }}
           <button
             type="button"
             class="tool"
-            :aria-label="`Dismiss launch request ${card.id}`"
-            @click="dismissCard(card.id)"
+            :aria-label="`Dismiss launch request ${proposal.id}`"
+            @click="dismissProposal(proposal.id)"
           >
             dismiss
           </button>

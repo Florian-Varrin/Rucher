@@ -14,7 +14,7 @@ export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: str
   return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
     db.prepare(
-      `UPDATE launch_cards SET status = 'dismissed', updated_at = ?
+      `UPDATE launch_proposals SET status = 'dismissed', updated_at = ?
        WHERE session IN (SELECT id FROM sessions WHERE workspace = ?)
          AND status IN ('requested', 'ready')`,
     ).run(at, name);

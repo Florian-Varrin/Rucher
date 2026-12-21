@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vite-plus/test';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
-import LaunchCard from '../src/launch/LaunchCard.vue';
+import LaunchProposal from '../src/launch/LaunchProposal.vue';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -26,9 +26,9 @@ function mockPlatform(): Platform {
   };
 }
 
-// No DOM here: the card is rendered on the server side, and its keys and clicks are
+// No DOM here: the proposal is rendered on the server side, and its keys and clicks are
 // played through the store calls they make.
-test('picking a kind asks launch.suggest, the card shows the line, and launching creates the agent', async () => {
+test('picking a kind asks launch.suggest, the proposal shows the line, and launching creates the agent', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const [client, server] = memoryTransportPair();
@@ -41,7 +41,7 @@ test('picking a kind asks launch.suggest, the card shows the line, and launching
 
   await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs' });
   const render = () =>
-    renderToString(createSSRApp(LaunchCard, { desk, chat: createChat(), launcher }));
+    renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
   let html = await render();
   expect(html).toContain('data-testid="launch-kind-research"');
   expect(html).toContain('data-testid="launch-selector"');
@@ -61,7 +61,7 @@ test('picking a kind asks launch.suggest, the card shows the line, and launching
   expect(result?.agent.kind).toBe('research');
 });
 
-test('asking the main shows a ready card that launches with its id', async () => {
+test('asking the main shows a ready proposal that launches with its id', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const [client, server] = memoryTransportPair();
@@ -80,29 +80,29 @@ test('asking the main shows a ready card that launches with its id', async () =>
     expect.objectContaining({ instruction: 'Audit the TTLs. Then report.', kind: 'research' }),
   );
 
-  const cards = async () =>
+  const proposals = async () =>
     (await rpc.request('state.snapshot', {})).workspaces
       .flatMap((workspace) => workspace.sessions)
-      .find((view) => view.id === SESSION)!.cards;
-  await vi.waitFor(async () => expect((await cards())[0]?.status).toBe('ready'));
-  const [card] = await cards();
+      .find((view) => view.id === SESSION)!.proposals;
+  await vi.waitFor(async () => expect((await proposals())[0]?.status).toBe('ready'));
+  const [proposal] = await proposals();
 
-  await launcher.openCard(SESSION, 'shop', card!, []);
-  expect(launcher.state.step).toBe('card');
-  expect(launcher.state.card).toBe(id);
+  await launcher.openProposal(SESSION, 'shop', proposal!, []);
+  expect(launcher.state.step).toBe('proposal');
+  expect(launcher.state.proposal).toBe(id);
   expect(launcher.state.form.label).toBe('Audit the TTLs.');
   expect(launcher.state.suggestion?.models.length).toBeGreaterThan(0);
   const html = await renderToString(
-    createSSRApp(LaunchCard, { desk, chat: createChat(), launcher }),
+    createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }),
   );
   expect(html).toContain('data-testid="launch-summary"');
   expect(html).toContain('data-testid="launch-dismiss"');
   expect(html).toContain('research · fork');
 
   const result = await launcher.launch();
-  expect(request).toHaveBeenCalledWith('agent.create', expect.objectContaining({ card: id }));
+  expect(request).toHaveBeenCalledWith('agent.create', expect.objectContaining({ proposal: id }));
   expect(result?.agent.kind).toBe('research');
-  expect(await cards()).toEqual([]);
+  expect(await proposals()).toEqual([]);
 });
 
 test('after launch direct the name and the suggestion arrive together', async () => {
@@ -123,7 +123,7 @@ test('after launch direct the name and the suggestion arrive together', async ()
   expect(launcher.problem()).toBeNull();
 });
 
-test('dismissing a ready card removes it, and a direct card has no dismiss', async () => {
+test('dismissing a ready proposal removes it, and a direct proposal has no dismiss', async () => {
   const [client, server] = memoryTransportPair();
   serveMock(server, undefined, 1);
   const rpc = createClient(client);
@@ -132,20 +132,20 @@ test('dismissing a ready card removes it, and a direct card has no dismiss', asy
   launcher.attach(rpc);
   await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
   await launcher.direct();
-  expect(launcher.state.card).toBeNull();
+  expect(launcher.state.proposal).toBeNull();
   expect(await launcher.dismiss()).toBe(false);
   launcher.back();
   expect(launcher.state.step).toBe('request');
 
   const id = await launcher.ask();
-  const cards = async () =>
+  const proposals = async () =>
     (await rpc.request('state.snapshot', {})).workspaces
       .flatMap((workspace) => workspace.sessions)
-      .find((view) => view.id === SESSION)!.cards;
-  await vi.waitFor(async () => expect((await cards())[0]?.status).toBe('ready'));
+      .find((view) => view.id === SESSION)!.proposals;
+  await vi.waitFor(async () => expect((await proposals())[0]?.status).toBe('ready'));
   await launcher.open(SESSION, 'shop', {});
-  await launcher.openCard(SESSION, 'shop', (await cards())[0]!, []);
-  expect(launcher.state.card).toBe(id);
+  await launcher.openProposal(SESSION, 'shop', (await proposals())[0]!, []);
+  expect(launcher.state.proposal).toBe(id);
   expect(await launcher.dismiss()).toBe(true);
-  expect(await cards()).toEqual([]);
+  expect(await proposals()).toEqual([]);
 });

@@ -6,14 +6,14 @@
     "method": "launch.dismiss",
     "params": {
       "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
-      "card": 7
+      "proposal": 7
     }
   },
   "response": {
     "jsonrpc": "2.0",
     "id": 72,
     "result": {
-      "card": 7
+      "proposal": 7
     }
   }
 }

@@ -134,15 +134,15 @@ test('the feature workflow runs from plan to review through the protocol alone',
     return done;
   };
 
-  const card = await client.request('launch.suggest', {
+  const proposal = await client.request('launch.suggest', {
     session: session.id,
     kind: 'feature',
     mode: 'cold',
     task: 'Expire carts after a day',
   });
-  expect(card).toMatchObject({ kind: 'plan', workflow: 'feature', stepIndex: 0 });
-  expect(card.mission).toContain('Step 1 of the feature workflow');
-  expect(card.name).toBe('expire-carts-day');
+  expect(proposal).toMatchObject({ kind: 'plan', workflow: 'feature', stepIndex: 0 });
+  expect(proposal.mission).toContain('Step 1 of the feature workflow');
+  expect(proposal.name).toBe('expire-carts-day');
 
   const created = await client.request('agent.create', {
     session: session.id,
@@ -150,7 +150,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
     task: 'Expire carts after a day',
     kind: 'feature',
     mode: 'cold',
-    mission: card.mission!,
+    mission: proposal.mission!,
   });
   const ttl = created.agent.id;
   const run = created.step!.run.id;
@@ -186,22 +186,22 @@ test('the feature workflow runs from plan to review through the protocol alone',
   );
   expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
 
-  const reviewCard = await client.request('launch.suggest', {
+  const reviewProposal = await client.request('launch.suggest', {
     session: session.id,
     workflowRun: run,
     mode: 'cold',
     task: 'Review the cart expiry',
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
-  expect(reviewCard).toMatchObject({ kind: 'review', stepIndex: 2, problems: [] });
-  expect(reviewCard.mission).toContain('the plan of ttl');
+  expect(reviewProposal).toMatchObject({ kind: 'review', stepIndex: 2, problems: [] });
+  expect(reviewProposal.mission).toContain('the plan of ttl');
   const review = await client.request('agent.create', {
     session: session.id,
     name: 'ttl-check',
     task: 'Review the cart expiry',
     workflowRun: run,
     mode: 'cold',
-    mission: reviewCard.mission!,
+    mission: reviewProposal.mission!,
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
   expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl-2' });

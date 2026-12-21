@@ -1,5 +1,5 @@
-import { type LaunchCardFields, type LaunchRequest, RucherError } from '@rucher/protocol';
-import { checkAgentName, type LaunchCard } from '@rucher/carnet';
+import { type LaunchProposalFields, type LaunchRequest, RucherError } from '@rucher/protocol';
+import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
 import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
@@ -13,8 +13,8 @@ function requireLive(carnet: Carnet, session: string) {
 }
 
 export interface LaunchRequested {
-  card: LaunchCard;
-  // What the main is sent to prepare the card.
+  proposal: LaunchProposal;
+  // What the main is sent to prepare the proposal.
   text: string;
 }
 
@@ -23,7 +23,7 @@ function problemsError(problems: readonly string[]): RucherError {
 }
 
 /** Stores the human's request and words it for the main. */
-export function requestLaunchCard(
+export function requestLaunchProposal(
   carnet: Carnet,
   session: string,
   request: LaunchRequest,
@@ -40,11 +40,11 @@ export function requestLaunchCard(
   }
   const attachments = missionAttachments(carnet, row, request.attachments ?? [], problems);
   if (problems.length > 0) throw problemsError(problems);
-  const card = carnet.launchCards.add(session, request);
+  const proposal = carnet.launchProposals.add(session, request);
   return {
-    card,
+    proposal,
     text: launchRequestText({
-      card: card.id,
+      proposal: proposal.id,
       instruction: request.instruction,
       pick,
       attachments,
@@ -53,16 +53,16 @@ export function requestLaunchCard(
   };
 }
 
-/** Checks what the main prepared as the launch card would show it, then keeps it as ready. */
-export function prepareCard(
+/** Checks what the main prepared as the launch proposal would show it, then keeps it as ready. */
+export function prepareProposal(
   carnet: Carnet,
   session: string,
   id: number,
-  given: LaunchCardFields,
+  given: LaunchProposalFields,
   host: LaunchHost = { forkUnavailable: null },
-): LaunchCard {
+): LaunchProposal {
   requireLive(carnet, session);
-  const { request } = carnet.launchCards.require(session, id);
+  const { request } = carnet.launchProposals.require(session, id);
   const problems: string[] = [];
   // What the human chose is not the main's to change.
   if (request.kind && given.kind && given.kind !== request.kind) {
@@ -71,7 +71,7 @@ export function prepareCard(
   if (request.target && given.target && given.target !== request.target) {
     problems.push(`The human chose ${request.target}: keep it, not ${given.target}`);
   }
-  const fields: LaunchCardFields = {
+  const fields: LaunchProposalFields = {
     ...given,
     kind: request.kind ?? given.kind,
     target: request.target ?? given.target,
@@ -107,12 +107,12 @@ export function prepareCard(
   if (carnet.agents.list(session).some((agent) => agent.name === fields.name)) {
     problems.push(`An open agent already has the name ${fields.name}`);
   }
-  const heldByCard = carnet.launchCards
+  const heldByProposal = carnet.launchProposals
     .open(session)
-    .some((other) => other.id !== id && other.card?.name === fields.name);
-  if (heldByCard) problems.push(`Another launch card already has the name ${fields.name}`);
+    .some((other) => other.id !== id && other.fields?.name === fields.name);
+  if (heldByProposal) problems.push(`Another launch proposal already has the name ${fields.name}`);
   if (problems.length > 0) {
     throw problemsError([...problems, 'Fix them and call launch_prepare again.']);
   }
-  return carnet.launchCards.ready(session, id, fields);
+  return carnet.launchProposals.ready(session, id, fields);
 }

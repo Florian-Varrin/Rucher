@@ -503,24 +503,24 @@ export class Runners {
     }
   }
 
-  /** Stores the human's launch request, then has the main prepare its card. */
+  /** Stores the human's launch request, then has the main prepare its proposal. */
   async request(reference: string, request: LaunchRequest): Promise<number> {
     const { carnet, session } = this.resolve(reference);
-    const { card, text } = carnet.launchCards.request(session.id, request);
+    const { proposal, text } = carnet.launchProposals.request(session.id, request);
     try {
       await this.sendMain(session.id, { text });
     } catch (error) {
-      carnet.launchCards.dismiss(session.id, card.id);
+      carnet.launchProposals.dismiss(session.id, proposal.id);
       throw error;
     }
     this.options.emit('chat.message', {
       session: session.id,
-      messageId: `launch-request-${card.id}`,
+      messageId: `launch-request-${proposal.id}`,
       role: 'user',
       kind: 'event',
-      text: launchRequestLabel(card.id, request.instruction),
+      text: launchRequestLabel(proposal.id, request.instruction),
     });
-    return card.id;
+    return proposal.id;
   }
 
   private async sendMain(reference: string, input: RunnerInput): Promise<boolean> {

@@ -60,7 +60,7 @@ test("a workflow run's spawn step takes its run; another spawn only its kind", (
   expect(options[1]!.workflowRun).toBeUndefined();
 });
 
-test('a spawn opens the launch card on the step kind, on the worktree it has', () => {
+test('a spawn opens the launch proposal on the step kind, on the worktree it has', () => {
   const option: NextOption = {
     type: 'spawn',
     label: 'Spawn review',

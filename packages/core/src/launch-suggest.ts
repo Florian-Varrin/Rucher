@@ -127,7 +127,7 @@ export function missionAttachments(
   });
 }
 
-/** The launch card's defaults, resolved as agent.create would, without starting anything. */
+/** The launch proposal's defaults, resolved as agent.create would, without starting anything. */
 export function suggestLaunch(
   carnet: Carnet,
   sessionId: string,
@@ -225,9 +225,9 @@ export function suggestLaunch(
       : null;
   const openNames = new Set([
     ...carnet.agents.list(session.id).map((agent) => agent.name),
-    ...carnet.launchCards
+    ...carnet.launchProposals
       .open(session.id)
-      .flatMap((card) => (card.card?.name ? [card.card.name] : [])),
+      .flatMap((proposal) => (proposal.fields?.name ? [proposal.fields.name] : [])),
   ]);
 
   return {

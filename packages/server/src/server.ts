@@ -20,7 +20,7 @@ import {
   injectedContext,
   kindsListData,
   kindsShowData,
-  launchCardView,
+  launchProposalView,
   launchedContext,
   type LaunchSuggestInput,
   listWorkspaces,
@@ -377,7 +377,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.close': async (params: { session: string }) => {
       const closed = await runners.close(params.session);
       const { carnet, session } = runners.resolve(params.session);
-      carnet.launchCards.dismissOpen(session.id);
+      carnet.launchProposals.dismissOpen(session.id);
       return { session: closed };
     },
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
@@ -458,8 +458,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       const forkUnavailable = runners.forkUnavailable(session);
       const stored =
-        params.card !== undefined
-          ? carnet.launchCards.requireReady(session.id, params.card).card
+        params.proposal !== undefined
+          ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
           : null;
       const mode = params.mode ?? stored?.mode;
       const cold = mode === 'cold' || forkUnavailable !== null;
@@ -481,7 +481,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         attachments: params.attachments,
         deliver: params.deliver,
         repo: params.repo,
-        card: params.card,
+        proposal: params.proposal,
       });
       tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
       await carryOut(result.effects);
@@ -619,23 +619,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'launch.request': async (params: MethodParams<'launch.request'>) => {
       const { session: reference, ...request } = params;
-      return { card: await runners.request(reference, request) };
+      return { proposal: await runners.request(reference, request) };
     },
     'launch.prepare': (params: MethodParams<'launch.prepare'>) => {
-      const { session: reference, card, ...fields } = params;
+      const { session: reference, proposal, ...fields } = params;
       const { carnet, session } = runners.resolve(reference);
-      const prepared = carnet.launchCards.prepare(session.id, card, fields, {
+      const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
         forkUnavailable: runners.forkUnavailable(session),
         efforts: (model) => harness.capabilities.effort(model),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { card: launchCardView(prepared) };
+      return { proposal: launchProposalView(prepared) };
     },
     'launch.dismiss': (params: MethodParams<'launch.dismiss'>) => {
       const { carnet, session } = runners.resolve(params.session);
-      carnet.launchCards.dismiss(session.id, params.card);
+      carnet.launchProposals.dismiss(session.id, params.proposal);
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { card: params.card };
+      return { proposal: params.proposal };
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),

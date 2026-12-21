@@ -9,7 +9,7 @@ import { logAgents } from './chat/agent-log.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
 import Config from './config/Config.vue';
-import LaunchCard from './launch/LaunchCard.vue';
+import LaunchProposal from './launch/LaunchProposal.vue';
 import { createLauncher } from './launch/store.ts';
 import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
@@ -18,9 +18,9 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openGesture, openLaunchCard, spawnAgent } from './desk/actions.ts';
+import { openGesture, openLaunchProposal, spawnAgent } from './desk/actions.ts';
 import { launchActions } from './launch/commands.ts';
-import { readyCards } from './launch/launch.ts';
+import { readyProposals } from './launch/launch.ts';
 import { rowGesture } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
@@ -144,7 +144,7 @@ const host: CommandHost = {
     return (
       served.value !== null &&
       (pendingAgent.value !== undefined ||
-        readyCards(selectedSession.value?.view ?? null).length > 0)
+        readyProposals(selectedSession.value?.view ?? null).length > 0)
     );
   },
   get canStream() {
@@ -211,9 +211,9 @@ const host: CommandHost = {
   openPending() {
     const session = selectedSession.value;
     const agent = pendingAgent.value;
-    const card = readyCards(session?.view ?? null)[0];
-    if (session && card) {
-      void openLaunchCard(desk, launcher, session.id, card);
+    const proposal = readyProposals(session?.view ?? null)[0];
+    if (session && proposal) {
+      void openLaunchProposal(desk, launcher, session.id, proposal);
       return;
     }
     if (!session || !agent) return;
@@ -268,10 +268,10 @@ const launchPalette = computed(() =>
     : [],
 );
 
-function openCard(id: number): void {
+function openProposal(id: number): void {
   const session = selectedSession.value;
-  const card = session?.view?.cards.find((item) => item.id === id);
-  if (session && card) void openLaunchCard(desk, launcher, session.id, card);
+  const proposal = session?.view?.proposals.find((item) => item.id === id);
+  if (session && proposal) void openLaunchProposal(desk, launcher, session.id, proposal);
 }
 
 watch(
@@ -372,7 +372,7 @@ onUnmounted(() => {
         <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchCard :desk="desk" :chat="chat" :launcher="launcher" />
+        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
     <VersionGate :desk="desk" />
@@ -446,7 +446,7 @@ onUnmounted(() => {
             :opened="workspaces.opened.value"
             :reveal="revealed"
             :center="center"
-            @card="openCard"
+            @proposal="openProposal"
           />
         </div>
       </div>

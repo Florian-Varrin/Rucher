@@ -49,7 +49,7 @@ test("a fork takes the main's run and needs no mission", () => {
   });
 });
 
-test('without a fork the card goes cold and pre-fills the mission from the task and attachments', () => {
+test('without a fork the proposal goes cold and pre-fills the mission from the task and attachments', () => {
   const { carnet, root } = withSession();
   carnet.agents.start(SESSION, { name: 'redis', task: 't', kind: 'plan' });
   const doc = join(root, 'api', 'cache.md');

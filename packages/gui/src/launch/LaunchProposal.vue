@@ -73,7 +73,7 @@ const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
 const canBack = computed(
-  () => state.card === null && form.workflowRun === null && form.target === null,
+  () => state.proposal === null && form.workflowRun === null && form.target === null,
 );
 const sessionTitle = computed(
   () =>
@@ -155,7 +155,7 @@ function addDoc(): void {
   if (!attached(`doc:${path}`)) toggle({ type: 'doc', path });
 }
 
-// A drop on the card attaches to this agent, not to the session.
+// A drop on the proposal attaches to this agent, not to the session.
 function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
@@ -178,8 +178,8 @@ async function launch(): Promise<void> {
 
 async function askMain(): Promise<void> {
   const session = state.session;
-  const card = await props.launcher.ask();
-  if (card !== null && session) props.desk.select({ session, agent: null });
+  const proposal = await props.launcher.ask();
+  if (proposal !== null && session) props.desk.select({ session, agent: null });
 }
 
 function submit(): void {
@@ -280,10 +280,10 @@ function key(event: KeyboardEvent): void {
   </button>
   <dialog
     ref="dialog"
-    class="card"
+    class="proposal"
     tabindex="-1"
     aria-labelledby="launch-title"
-    data-testid="launch-card"
+    data-testid="launch-proposal"
     @close="launcher.close()"
     @dragover="over"
     @drop="drop"
@@ -291,7 +291,7 @@ function key(event: KeyboardEvent): void {
   >
     <form v-if="state.session" @submit.prevent="submit">
       <h2 id="launch-title">
-        {{ requesting ? 'Launch' : 'Launch card' }}
+        {{ requesting ? 'Launch' : 'Launch proposal' }}
         <span class="muted">› {{ sessionTitle }}</span>
       </h2>
 
@@ -301,7 +301,7 @@ function key(event: KeyboardEvent): void {
           v-model="form.task"
           label="Instruction"
           testid="launch-task"
-          placeholder="What to launch: the main prepares the card"
+          placeholder="What to launch: the main prepares the proposal"
           :rows="5"
           @submit="submit"
         />
@@ -370,7 +370,7 @@ function key(event: KeyboardEvent): void {
         <TextEditor
           :model-value="form.task"
           label="Task"
-          testid="launch-card-task"
+          testid="launch-proposal-task"
           placeholder="What this agent does"
           :rows="3"
           @update:model-value="launcher.setTask"
@@ -572,7 +572,7 @@ function key(event: KeyboardEvent): void {
             data-testid="launch-direct"
             :disabled="!form.pick || !form.task.trim() || state.busy"
             :title="
-              form.pick ? 'Show the card now, without the main' : 'Pick an agent or a workflow'
+              form.pick ? 'Show the proposal now, without the main' : 'Pick an agent or a workflow'
             "
             @click="launcher.direct()"
           >
@@ -582,7 +582,7 @@ function key(event: KeyboardEvent): void {
             type="submit"
             class="primary"
             data-testid="launch-ask-main"
-            title="The main prepares the launch card"
+            title="The main prepares the launch proposal"
             :disabled="!form.task.trim() || state.busy"
           >
             Ask the main <kbd>ctrl+⏎</kbd>
@@ -593,7 +593,7 @@ function key(event: KeyboardEvent): void {
             Back
           </button>
           <button
-            v-if="state.card !== null"
+            v-if="state.proposal !== null"
             type="button"
             data-testid="launch-dismiss"
             @click="dismiss"
@@ -630,7 +630,7 @@ function key(event: KeyboardEvent): void {
   opacity: 0.5;
   cursor: default;
 }
-.card {
+.proposal {
   width: min(42rem, 92vw);
   max-height: 90vh;
   border: 1px solid var(--border-strong, #3a3c43);
@@ -641,7 +641,7 @@ function key(event: KeyboardEvent): void {
   font-size: var(--fs, 12px);
   padding: 1rem 1.2rem;
 }
-.card::backdrop {
+.proposal::backdrop {
   background: rgb(0 0 0 / 0.6);
 }
 form {

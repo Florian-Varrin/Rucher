@@ -353,7 +353,7 @@ test('an agent launched from a client runs its own thread, and its launch reache
   await closed(client);
 });
 
-test('the launch card starts a cold worktree agent on the seeded server', async () => {
+test('the launch proposal starts a cold worktree agent on the seeded server', async () => {
   const root = mkdtempSync(join(tmpdir(), 'rucher-gui-test-'));
   const env = { RUCHER_HOME: root, HOME: root, CLAUDE_CONFIG_DIR: join(root, 'claude') };
   seed(env, root);

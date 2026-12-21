@@ -99,7 +99,7 @@ const CANNED: Partial<Record<MethodName, unknown>> = {
   },
 };
 
-// The fixture's card, resolved again for the kind or workflow and the mode asked.
+// The fixture's proposal, resolved again for the kind or workflow and the mode asked.
 function suggest(params: Record<string, unknown>): Suggestion {
   const base = structuredClone(launchSuggest.response.result) as Suggestion;
   const pick = typeof params.kind === 'string' ? params.kind : 'implement';
@@ -464,7 +464,9 @@ export function serveMock(
         const id =
           Math.max(
             0,
-            ...state.workspaces.flatMap((w) => w.sessions.flatMap((v) => v.cards.map((c) => c.id))),
+            ...state.workspaces.flatMap((w) =>
+              w.sessions.flatMap((v) => v.proposals.map((c) => c.id)),
+            ),
           ) + 1;
         const request = {
           instruction: String(params.instruction),
@@ -472,23 +474,23 @@ export function serveMock(
           ...(typeof params.target === 'string' ? { target: params.target } : {}),
           ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
         };
-        view.cards.push({
+        view.proposals.push({
           id,
           status: 'requested',
           request,
-          card: null,
+          fields: null,
           createdAt: new Date().toISOString(),
         });
-        queueMicrotask(() => changed(view.id, 'launch_card', String(id)));
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(id)));
         setTimeout(() => {
-          const card = view.cards.find((item) => item.id === id);
-          if (!card) return;
+          const proposal = view.proposals.find((item) => item.id === id);
+          if (!proposal) return;
           const prepared = suggest({
             kind: request.kind ?? 'research',
             task: request.instruction,
           });
-          card.status = 'ready';
-          card.card = {
+          proposal.status = 'ready';
+          proposal.fields = {
             name: prepared.name ?? `launch-${id}`,
             task: request.instruction.split(/(?<=[.!?])\s/)[0]!.slice(0, 80),
             kind: request.kind ?? prepared.kind,
@@ -500,16 +502,16 @@ export function serveMock(
           view.activity = 'waiting';
           const listed = sessions.find((session) => session.id === view.id);
           if (listed) listed.activity = 'waiting';
-          changed(view.id, 'launch_card', String(id));
+          changed(view.id, 'launch_proposal', String(id));
         }, 800);
-        return { card: id };
+        return { proposal: id };
       }
       case 'launch.prepare': {
         const view = sessionView(params.session);
-        const card = view.cards.find((item) => item.id === params.card);
-        if (!card) throw new Error(`No launch card ${String(params.card)}`);
-        card.status = 'ready';
-        card.card = {
+        const proposal = view.proposals.find((item) => item.id === params.proposal);
+        if (!proposal) throw new Error(`No launch proposal ${String(params.proposal)}`);
+        proposal.status = 'ready';
+        proposal.fields = {
           name: String(params.name),
           task: String(params.task),
           ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
@@ -520,25 +522,25 @@ export function serveMock(
         view.activity = 'waiting';
         const listed = sessions.find((session) => session.id === view.id);
         if (listed) listed.activity = 'waiting';
-        queueMicrotask(() => changed(view.id, 'launch_card', String(params.card)));
-        return { card };
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(params.proposal)));
+        return { proposal };
       }
       case 'launch.dismiss': {
         const view = sessionView(params.session);
-        view.cards = view.cards.filter((card) => card.id !== params.card);
-        queueMicrotask(() => changed(view.id, 'launch_card', String(params.card)));
-        return { card: params.card };
+        view.proposals = view.proposals.filter((proposal) => proposal.id !== params.proposal);
+        queueMicrotask(() => changed(view.id, 'launch_proposal', String(params.proposal)));
+        return { proposal: params.proposal };
       }
       case 'agent.create': {
         const view = state.workspaces
           .flatMap((workspace) => workspace.sessions)
           .find((item) => item.id === params.session);
         if (!view) throw new Error(`No session ${String(params.session)}`);
-        const held = view.cards.find((card) => card.id === params.card);
-        if (params.card !== undefined && held?.status !== 'ready') {
-          throw new Error(`Launch card ${Number(params.card)} is not ready`);
+        const held = view.proposals.find((proposal) => proposal.id === params.proposal);
+        if (params.proposal !== undefined && held?.status !== 'ready') {
+          throw new Error(`Launch proposal ${Number(params.proposal)} is not ready`);
         }
-        const fields = held?.card;
+        const fields = held?.fields;
         const suggestion = suggest({
           ...params,
           name: params.name ?? fields?.name,
@@ -559,7 +561,7 @@ export function serveMock(
         };
         view.agents.push(agent);
         view.running.push(agent);
-        view.cards = view.cards.filter((card) => card.id !== params.card);
+        view.proposals = view.proposals.filter((proposal) => proposal.id !== params.proposal);
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
@@ -673,7 +675,7 @@ function withDocs(state: Snapshot): Snapshot {
         waiting: [waiting],
         blocked: [],
         running: [],
-        cards: [],
+        proposals: [],
       },
     ],
     kinds: [],

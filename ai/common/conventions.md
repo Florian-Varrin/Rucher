@@ -20,6 +20,7 @@
 ## Protocol
 
 - Any breaking protocol change (a removed or renamed field, a field made required, a changed shape or meaning) bumps `PROTOCOL_VERSION` (`packages/protocol/src/version.ts`). The handshake is the only guard: an unbumped change reaches clients as schema errors.
+- Server-side code (protocol, server, core, carnet, render, config, mcp, harness) never names a client (no "GUI", "app", "Desk", "on screen"): a client is a client. What the main prepares for a launch is a launch proposal, never a "card" (`protocol/tests/vocabulary.test.ts` greps for both).
 - `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server.md`).
 
 ## Docs

@@ -4,7 +4,11 @@ import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts'
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
-import { hasReadyLaunchCard, type LaunchCard, openLaunchCards } from '../launch-cards.ts';
+import {
+  hasReadyLaunchProposal,
+  type LaunchProposal,
+  openLaunchProposals,
+} from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
 import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
 import {
@@ -65,11 +69,11 @@ export interface AgentView {
   context: string | null;
 }
 
-export interface LaunchCardView {
+export interface LaunchProposalView {
   id: number;
   status: 'requested' | 'ready';
-  request: LaunchCard['request'];
-  card: LaunchCard['card'];
+  request: LaunchProposal['request'];
+  fields: LaunchProposal['fields'];
   createdAt: string;
 }
 
@@ -91,15 +95,15 @@ export interface SessionView {
   waiting: AgentView[];
   blocked: AgentView[];
   running: AgentView[];
-  // Launch requests the main is preparing, and the cards it has ready for the human.
-  cards: LaunchCardView[];
+  // Launch requests the main is preparing, and the proposals it has ready for the human.
+  proposals: LaunchProposalView[];
 }
 
 export interface StatusView {
   at: string;
   workspace: string | null;
   sessions: SessionView[];
-  // The kinds on screen, once each.
+  // The kinds in use, once each.
   kinds: KindInUse[];
 }
 
@@ -262,18 +266,18 @@ export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
   const open = openAgents(ctx, all);
   const main = getTable(ctx, session.id) ?? null;
   return (
-    hasReadyLaunchCard(ctx, session.id) ||
+    hasReadyLaunchProposal(ctx, session.id) ||
     all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main))
   );
 }
 
-export function launchCardView(card: LaunchCard): LaunchCardView {
+export function launchProposalView(proposal: LaunchProposal): LaunchProposalView {
   return {
-    id: card.id,
-    status: card.status === 'ready' ? 'ready' : 'requested',
-    request: card.request,
-    card: card.card,
-    createdAt: card.createdAt,
+    id: proposal.id,
+    status: proposal.status === 'ready' ? 'ready' : 'requested',
+    request: proposal.request,
+    fields: proposal.fields,
+    createdAt: proposal.createdAt,
   };
 }
 
@@ -296,7 +300,7 @@ function buildSession(
     .filter(({ view }) => isWaitingOnSupervisor(view, main))
     .sort(compareWaiting)
     .map(({ view }) => view);
-  const cards = openLaunchCards(ctx, session.id);
+  const proposals = openLaunchProposals(ctx, session.id);
   const state = sessionState(
     ctx,
     session,
@@ -305,7 +309,7 @@ function buildSession(
       ...overlay,
       agentWaiting: kind
         ? hasWaitingAgent(ctx, session)
-        : waiting.length > 0 || cards.some((card) => card.status === 'ready'),
+        : waiting.length > 0 || proposals.some((proposal) => proposal.status === 'ready'),
     },
     days,
   );
@@ -331,9 +335,9 @@ function buildSession(
       blocked: agents.filter((view) => view.blocked),
       // Running also takes any open agent no other section shows, so none drops off the board.
       running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
-      cards: cards.map(launchCardView),
+      proposals: proposals.map(launchProposalView),
     },
-    shown: all.length > 0 || main !== null || cards.length > 0,
+    shown: all.length > 0 || main !== null || proposals.length > 0,
   };
 }
 

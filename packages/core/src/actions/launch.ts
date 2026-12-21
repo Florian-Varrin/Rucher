@@ -51,8 +51,8 @@ export interface CreateAgentInput {
   repo?: string | undefined;
   // The agent a cold promotion replaces.
   origin?: AgentOrigin | undefined;
-  // The ready launch card this launch carries out.
-  card?: number | undefined;
+  // The ready launch proposal this launch carries out.
+  proposal?: number | undefined;
 }
 
 export interface CreateResult {
@@ -75,9 +75,9 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
   }
 }
 
-function fromCard(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
-  if (input.card === undefined) return input;
-  const stored = carnet.launchCards.requireReady(session, input.card).card;
+function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
+  if (input.proposal === undefined) return input;
+  const stored = carnet.launchProposals.requireReady(session, input.proposal).fields;
   if (!stored) return input;
   const mode = input.cold || input.fork ? undefined : stored.mode;
   return {
@@ -100,7 +100,7 @@ function fromCard(carnet: Carnet, session: string, input: CreateAgentInput): Cre
 }
 
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
-  input = fromCard(carnet, session, input);
+  input = fromProposal(carnet, session, input);
   if (!input.name || !input.task) {
     throw new RucherError('INVALID_INPUT', 'name and task are required');
   }
@@ -131,8 +131,8 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       baseCommit: named.baseCommit ?? made?.base,
       server,
     });
-    if (named.card !== undefined)
-      carnet.launchCards.launched(session, named.card, created.agent.id);
+    if (named.proposal !== undefined)
+      carnet.launchProposals.launched(session, named.proposal, created.agent.id);
     return created;
   });
 }

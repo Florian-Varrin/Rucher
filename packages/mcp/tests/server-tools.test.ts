@@ -224,19 +224,22 @@ test('a triage that sends findings back wakes the target, and agent_drop closes'
   await client.close();
 });
 
-test('launch_prepare readies the card the human asked for and never launches', async () => {
+test('launch_prepare readies the proposal the human asked for and never launches', async () => {
   const { carnet, session, effects, fetch } = served();
   const { client, call } = await connect(fetch, 'main-token');
   expect((await client.listTools()).tools.map((tool) => tool.name)).toContain('launch_prepare');
-  carnet.launchCards.request(session, { instruction: 'Find where carts expire', kind: 'research' });
-  const fields = { card: 1, name: 'expiry', task: 'Find where carts expire', kind: 'research' };
+  carnet.launchProposals.request(session, {
+    instruction: 'Find where carts expire',
+    kind: 'research',
+  });
+  const fields = { proposal: 1, name: 'expiry', task: 'Find where carts expire', kind: 'research' };
   expect(await call('launch_prepare', { ...fields, mode: 'cold' })).toMatch(/mission/);
-  expect(carnet.launchCards.require(session, 1).status).toBe('requested');
+  expect(carnet.launchProposals.require(session, 1).status).toBe('requested');
   const text = await call('launch_prepare', { ...fields, mode: 'cold', mission: 'Find it.' });
-  expect(text).toBe('Launch card 1 is ready for the human. Do not launch it.');
-  expect(carnet.launchCards.require(session, 1)).toMatchObject({
+  expect(text).toBe('Launch proposal 1 is ready for the supervisor. Do not launch it.');
+  expect(carnet.launchProposals.require(session, 1)).toMatchObject({
     status: 'ready',
-    card: { name: 'expiry', mode: 'cold', mission: 'Find it.' },
+    fields: { name: 'expiry', mode: 'cold', mission: 'Find it.' },
   });
   expect(carnet.agents.get(session, 'expiry')).toBeUndefined();
   expect(effects).toEqual([]);
@@ -248,7 +251,7 @@ test("an agent token gets AGENT_BOUND on the main's agent tools", async () => {
   const { client, call } = await connect(fetch, 'agent-token');
   const calls: [string, Record<string, unknown>][] = [
     ['agent_create', { name: 'x', task: 't', kind: 'research' }],
-    ['launch_prepare', { card: 1, name: 'x', task: 't', kind: 'research', mode: 'fork' }],
+    ['launch_prepare', { proposal: 1, name: 'x', task: 't', kind: 'research', mode: 'fork' }],
     ['agent_modify', { name: 'bound', text: 't' }],
     ['agent_report', { name: 'bound' }],
     ['agent_promote', { name: 'bound', kind: 'plan' }],

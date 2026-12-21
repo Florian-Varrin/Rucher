@@ -2,14 +2,14 @@ import { nextTick, ref } from 'vue';
 import type { Center } from '../center/center.ts';
 import { type AgentView, rowGesture } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
-import type { LaunchCardView } from '@rucher/protocol';
+import type { LaunchProposalView } from '@rucher/protocol';
 import { takenNames } from '../launch/launch.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
 // Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
-// the card opens once the selection settled, since a new selection closes the questions and triage
-// cards.
+// the proposal opens once the selection settled, since a new selection closes the questions and triage
+// proposals.
 export async function openGesture(
   desk: Pick<Desk, 'select'>,
   center: Pick<Center, 'open'>,
@@ -106,15 +106,15 @@ export function spawnAgent(
   return launchAgent(launcher, session, owner?.name ?? null, takenNames(view), preset);
 }
 
-export function openLaunchCard(
+export function openLaunchProposal(
   desk: Pick<Desk, 'state'>,
-  launcher: Pick<Launcher, 'openCard'>,
+  launcher: Pick<Launcher, 'openProposal'>,
   session: string,
-  card: LaunchCardView,
+  proposal: LaunchProposalView,
 ): Promise<void> {
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
   const view = owner?.sessions.find((item) => item.id === session)?.view ?? null;
-  return launcher.openCard(session, owner?.name || null, card, takenNames(view));
+  return launcher.openProposal(session, owner?.name || null, proposal, takenNames(view));
 }

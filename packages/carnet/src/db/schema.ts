@@ -4,7 +4,8 @@ import {
   CHANGES_TABLE,
   changeTriggers,
   DISCUSSION_CHANGE_SOURCE,
-  LAUNCH_CARD_CHANGE_SOURCE,
+  LAUNCH_PROPOSAL_CHANGE_SOURCE,
+  type ChangeSource,
 } from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
@@ -26,6 +27,16 @@ const DISPOSABLE_SESSION = `workspace IS NULL
   AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
+// The launch table's feed source as v35 created it, frozen: v36 renames the table.
+const V35_LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
+  table: 'launch_cards',
+  entity: 'launch_card',
+  id: '{r}.id',
+  session: '{r}.session',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
+  payload: "json_object('status', {r}.status)",
+};
 
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
@@ -995,7 +1006,19 @@ CREATE TABLE launch_cards (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX launch_cards_session ON launch_cards(session, status);
-${changeTriggers([LAUNCH_CARD_CHANGE_SOURCE])}
+${changeTriggers([V35_LAUNCH_CARD_CHANGE_SOURCE])}
+`,
+  // A launch proposal is what a launch card was called.
+  `
+DROP TRIGGER IF EXISTS launch_cards_changes_insert;
+DROP TRIGGER IF EXISTS launch_cards_changes_update;
+DROP TRIGGER IF EXISTS launch_cards_changes_delete;
+DROP INDEX launch_cards_session;
+ALTER TABLE launch_cards RENAME TO launch_proposals;
+ALTER TABLE launch_proposals RENAME COLUMN card TO fields;
+CREATE INDEX launch_proposals_session ON launch_proposals(session, status);
+UPDATE changes SET entity = 'launch_proposal' WHERE entity = 'launch_card';
+${changeTriggers([LAUNCH_PROPOSAL_CHANGE_SOURCE])}
 `,
 ];
 

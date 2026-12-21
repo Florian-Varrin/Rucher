@@ -21,7 +21,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
 - **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (core and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 - **A new Carnet table or data module updates two lists**: the exact table list of `core/tests/db.test.ts` and `LOW_LEVEL` in `core/tests/actions.test.ts`.
-- **A migration test at an old version compares trigger names without the newer tables'**: `CHANGE_TRIGGER_NAMES` follows the latest schema, so `schema-v26` and `schema-v27` drop the `launch_cards_` ones.
+- **A migration test at an old version compares trigger names without the newer tables'**: `CHANGE_TRIGGER_NAMES` follows the latest schema, so `schema-v26` and `schema-v27` drop the `launch_proposals_` ones.
 
 ## Agents and reports
 
@@ -91,7 +91,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **A protocol test that needs a method with no param validation uses a draft meant to stay one** (`plan.show`): a draft that goes final breaks it.
 - **A required field added to a final result breaks a newer client on an older server** of the same protocol version: `client.ts` checks results with `safeParse`. A new result field is optional, or comes with a version bump.
 - **The server lives in the CLI, not in the desktop app**: the GUI restarts a server by spawning the installed `rucher`, so it checks `rucher version --json` first. A CLI older than the app is warned about, never restarted into; one too old to know `version` counts as older. A server of another protocol is reached through a probe connection that initializes with the server's own protocol version (status, stop).
-- **Hand-written protocol fixtures can drift from the live data**: a server test that replays a fixture's request against the live handler catches it (`server/tests/launch-card.test.ts`).
+- **Hand-written protocol fixtures can drift from the live data**: a server test that replays a fixture's request against the live handler catches it (`server/tests/launch-proposal.test.ts`).
 - **The GUI mock's scripted turn ends on its last step**: a step added after `chat.message` makes a test that checks idle right after the reply racy; wait for idle.
 - **pnpm's release-age gate silently writes `minimumReleaseAgeExclude`** into `pnpm-workspace.yaml` for a dependency newer than the gate: pick an older version instead of keeping the entry.
 - **The Playwright MCP's file roots are the Claude Code session's roots**, the run directory in a Rucher session: a screenshot with no path lands in that root's `.playwright-mcp/`, and a path outside it (scratchpad, worktree) is refused. Give `.playwright-mcp/<name>.png` and move the file afterwards.

@@ -152,7 +152,7 @@ test('a cold agent from a client starts with its brief, ends with agent_done, an
 
 const GAUGE = { tokens: 300_000, compactAt: 367_000, window: 400_000, autoCompact: true };
 
-test("the main's gauge reaches clients, the snapshot and the launch card", async () => {
+test("the main's gauge reaches clients, the snapshot and the launch proposal", async () => {
   const { client, session, main } = await boot();
   main.gauge = GAUGE;
   const context = next(client, 'context');

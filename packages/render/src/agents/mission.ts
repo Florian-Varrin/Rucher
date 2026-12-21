@@ -46,7 +46,7 @@ export function coldMissionText(input: ColdMissionInput): string {
 }
 
 export interface LaunchRequestInput {
-  card: number;
+  proposal: number;
   instruction: string;
   // What the human chose, kept as chosen; none when the main decides.
   pick?: { name: string; workflow: boolean } | undefined;
@@ -62,7 +62,7 @@ export function launchRequestText(input: LaunchRequestInput): string {
     : input.pick.workflow
       ? `Workflow: ${input.pick.name}, chosen by the human, keep it. Write the first step's brief only.`
       : `Kind: ${input.pick.name}, chosen by the human, keep it.`;
-  const lines = [`Launch request ${input.card}.`, '', input.instruction.trim(), '', pick];
+  const lines = [`Launch request ${input.proposal}.`, '', input.instruction.trim(), '', pick];
   if (input.attachments.length > 0) {
     lines.push(
       `Attached: ${joined(input.attachments.map(attachmentLabel))}. Pass them on as \`attachments\`: ${JSON.stringify(input.attachmentInputs ?? [])}.`,
@@ -70,7 +70,7 @@ export function launchRequestText(input: LaunchRequestInput): string {
   }
   lines.push(
     'A fork needs no mission.',
-    `Call \`launch_prepare\` with card ${input.card}: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the human does.`,
+    `Call \`launch_prepare\` with proposal ${input.proposal}: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the supervisor does.`,
   );
   return lines.join('\n');
 }
@@ -78,9 +78,9 @@ export function launchRequestText(input: LaunchRequestInput): string {
 const LABEL_MAX_CHARACTERS = 120;
 
 /** The one-line event a launch request shows as in the main's thread. */
-export function launchRequestLabel(card: number, instruction: string): string {
+export function launchRequestLabel(proposal: number, instruction: string): string {
   const flat = (instruction.trim().split('\n')[0] ?? '').replace(/\s+/g, ' ');
-  const label = `Launch request ${card}: ${flat}`;
+  const label = `Launch request ${proposal}: ${flat}`;
   return label.length > LABEL_MAX_CHARACTERS
     ? `${label.slice(0, LABEL_MAX_CHARACTERS - 1)}…`
     : label;

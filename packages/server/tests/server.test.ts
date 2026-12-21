@@ -619,7 +619,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
   stops.unshift(() => Promise.resolve(void socket.destroy()));
   const send = (id: number, method: string, params: unknown) =>
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  send(1, 'initialize', { protocolVersion: 2, client: { name: 'raw' } });
+  send(1, 'initialize', { protocolVersion: 3, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
   await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
   const result = lines.findIndex((line) => line.id === 2);
@@ -993,7 +993,7 @@ test('a client on another protocol is refused with the server version and its lo
   const idle = await rawInitialize(server, 1);
   expect(idle.error).toMatchObject({
     code: -32001,
-    data: { server: 2, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
+    data: { server: 3, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
   });
 
   await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });

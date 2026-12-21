@@ -216,9 +216,9 @@ const launchPrepare = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, for a launch request. Prepare the launch card for the human, who launches it from the GUI: never launch it yourself.',
+    'Main only, for a launch request. Prepare the launch proposal for the supervisor, who launches or dismisses it: never launch it yourself.',
   schema: z.object({
-    card: z.number().int().min(1).describe('The launch request number'),
+    proposal: z.number().int().min(1).describe('The launch request number'),
     name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
     task: z.string().min(1).describe('One-line label of the task'),
     kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
@@ -240,9 +240,9 @@ const launchPrepare = defineTool({
     deliver,
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
-    const card = carnet.launchCards.prepare(
+    const proposal = carnet.launchProposals.prepare(
       sessionId,
-      args.card,
+      args.proposal,
       {
         name: args.name,
         task: args.task,
@@ -263,7 +263,9 @@ const launchPrepare = defineTool({
         ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
       },
     );
-    return { text: `Launch card ${card.id} is ready for the human. Do not launch it.` };
+    return {
+      text: `Launch proposal ${proposal.id} is ready for the supervisor. Do not launch it.`,
+    };
   },
 });
 

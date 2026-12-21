@@ -4,7 +4,7 @@ import type {
   DeliverInput,
   Effort,
   HarnessId,
-  LaunchCardView,
+  LaunchProposalView,
   MethodParams,
   MethodResult,
 } from '@rucher/protocol';
@@ -16,7 +16,7 @@ export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
 export interface LaunchForm {
   // The instruction: what the human wrote, and a direct launch's brief.
   task: string;
-  // The one-line label of the agent; empty until the card step, then the task's first sentence.
+  // The one-line label of the agent; empty until the proposal step, then the task's first sentence.
   label: string;
   name: string;
   // A kind or a workflow.
@@ -116,7 +116,7 @@ export function suggestParams(
   };
 }
 
-// Why the card cannot launch yet; agent.create gives the rest.
+// Why the proposal cannot launch yet; agent.create gives the rest.
 export function launchProblem(form: LaunchForm, suggestion: Suggestion | null): string | null {
   if (!form.task.trim()) return 'Write the task';
   if (!form.name.trim()) return 'Name the agent';
@@ -130,12 +130,12 @@ export function needsTarget(kind: KindRow | undefined): boolean {
   return kind?.target === 'required';
 }
 
-// The mode is the suggestion's, so the agent starts as the card shows it.
+// The mode is the suggestion's, so the agent starts as the proposal shows it.
 export function createParams(
   session: string,
   form: LaunchForm,
   suggestion: Suggestion,
-  card?: number | null,
+  proposal?: number | null,
 ): MethodParams<'agent.create'> {
   return {
     session,
@@ -152,7 +152,7 @@ export function createParams(
     ...(suggestion.mode === 'cold' ? { mission: form.mission.trim() } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
     ...(form.deliver ? { deliver: form.deliver } : {}),
-    ...(card ? { card } : {}),
+    ...(proposal ? { proposal } : {}),
   };
 }
 
@@ -161,7 +161,7 @@ export function formatTokens(tokens: number): string {
   return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
 }
 
-// The interactive card's line: `cache · plan · fork · claude-code/opus · high · ctx main 38k`.
+// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · ctx main 38k`.
 export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
   const kind = suggestion.workflow
     ? `${suggestion.workflow} › ${suggestion.kind}`
@@ -296,56 +296,60 @@ export function requestParams(
   };
 }
 
-// The card as the main prepared it: the form the confirmation step shows and edits.
-export function formFromCard(card: LaunchCardView): LaunchForm {
-  const fields = card.card;
+// The proposal as the main prepared it: the form the confirmation step shows and edits.
+export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
+  const fields = proposal.fields;
   return {
     ...emptyForm(),
-    task: card.request.instruction,
-    label: fields?.task ?? taskLabel(card.request.instruction),
+    task: proposal.request.instruction,
+    label: fields?.task ?? taskLabel(proposal.request.instruction),
     name: fields?.name ?? '',
-    pick: fields?.kind ?? card.request.kind ?? '',
+    pick: fields?.kind ?? proposal.request.kind ?? '',
     workflowRun: fields?.workflowRun ?? null,
-    target: fields?.target ?? card.request.target ?? null,
+    target: fields?.target ?? proposal.request.target ?? null,
     mode: fields?.mode ?? null,
     harness: fields?.harness ?? null,
     model: fields?.model ?? '',
     effort: fields?.effort ?? null,
     repo: fields?.repo ?? null,
     mission: fields?.mission ?? '',
-    attachments: fields?.attachments ?? card.request.attachments ?? [],
+    attachments: fields?.attachments ?? proposal.request.attachments ?? [],
     deliver: fields?.deliver ?? null,
   };
 }
 
 export function takenNames(
-  view: { agents: readonly { name: string }[]; cards: readonly LaunchCardView[] } | null,
+  view: { agents: readonly { name: string }[]; proposals: readonly LaunchProposalView[] } | null,
 ): string[] {
   return [
     ...(view?.agents ?? []).map((agent) => agent.name),
-    ...(view?.cards ?? []).flatMap((card) => (card.card?.name ? [card.card.name] : [])),
+    ...(view?.proposals ?? []).flatMap((proposal) =>
+      proposal.fields?.name ? [proposal.fields.name] : [],
+    ),
   ];
 }
 
-export function readyCards(view: { cards: readonly LaunchCardView[] } | null): LaunchCardView[] {
-  return (view?.cards ?? []).filter((card) => card.status === 'ready');
+export function readyProposals(
+  view: { proposals: readonly LaunchProposalView[] } | null,
+): LaunchProposalView[] {
+  return (view?.proposals ?? []).filter((proposal) => proposal.status === 'ready');
 }
 
-export function requestedCards(
-  view: { cards: readonly LaunchCardView[] } | null,
-): LaunchCardView[] {
-  return (view?.cards ?? []).filter((card) => card.status === 'requested');
+export function requestedProposals(
+  view: { proposals: readonly LaunchProposalView[] } | null,
+): LaunchProposalView[] {
+  return (view?.proposals ?? []).filter((proposal) => proposal.status === 'requested');
 }
 
-export function readyLine(card: LaunchCardView): string {
-  return `launch card ready · ${card.card?.name ?? card.id}`;
+export function readyLine(proposal: LaunchProposalView): string {
+  return `launch proposal ready · ${proposal.fields?.name ?? proposal.id}`;
 }
 
-export function requestedLine(card: LaunchCardView): string {
-  return `main preparing · ${taskLabel(card.request.instruction)}`;
+export function requestedLine(proposal: LaunchProposalView): string {
+  return `main preparing · ${taskLabel(proposal.request.instruction)}`;
 }
 
-// The models a card offers: the harness's, and the chosen one when the harness does not list it.
+// The models a proposal offers: the harness's, and the chosen one when the harness does not list it.
 export function modelChoices(
   suggestion: Suggestion | null,
   current: string,

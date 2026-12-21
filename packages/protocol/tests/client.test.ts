@@ -79,16 +79,16 @@ test('the handshake refuses another protocol version', async () => {
   const [left, right] = memoryTransportPair();
   const server = fakeServer(right, { initialize: INITIALIZE });
   expect((await handshake(createClient(left), { name: 'test' })).server.name).toBe('rucher');
-  expect(server.received[0]?.params).toEqual({ protocolVersion: 2, client: { name: 'test' } });
+  expect(server.received[0]?.params).toEqual({ protocolVersion: 3, client: { name: 'test' } });
 
   const [other, otherServer] = memoryTransportPair();
   fakeServer(otherServer, {
-    initialize: () => ({ protocolVersion: 3, server: { name: 'rucher', version: '9.0.0' } }),
+    initialize: () => ({ protocolVersion: 4, server: { name: 'rucher', version: '9.0.0' } }),
   });
   const client = createClient(other);
   const error = await rejection(handshake(client, { name: 'test' }));
   expect(error.code).toBe(ERROR_CODES.PROTOCOL_MISMATCH);
-  expect(error.data).toEqual({ server: 3, client: 2, version: '9.0.0' });
+  expect(error.data).toEqual({ server: 4, client: 3, version: '9.0.0' });
 });
 
 test('a request the transport could not send fails at once', async () => {

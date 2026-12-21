@@ -289,7 +289,7 @@ const LOW_LEVEL = new Set([
   'discussions.ts',
   'events.ts',
   'findings.ts',
-  'launch-cards.ts',
+  'launch-proposals.ts',
   'main-context.ts',
   'merge.ts',
   'move.ts',

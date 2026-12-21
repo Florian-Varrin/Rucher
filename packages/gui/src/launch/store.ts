@@ -1,9 +1,9 @@
 import { reactive } from 'vue';
-import type { Client, LaunchCardView, MethodResult } from '@rucher/protocol';
+import type { Client, LaunchProposalView, MethodResult } from '@rucher/protocol';
 import {
   createParams,
   emptyForm,
-  formFromCard,
+  formFromProposal,
   freshName,
   type KindRow,
   kindWords,
@@ -21,10 +21,10 @@ const SUGGEST_DELAY_MS = 200;
 
 export interface LauncherState {
   session: string | null;
-  // request: the instruction and the optional pick; card: the confirmation of what is prepared.
-  step: 'request' | 'card';
-  // The ready card being confirmed; null for a direct launch.
-  card: number | null;
+  // request: the instruction and the optional pick; proposal: the confirmation of what is prepared.
+  step: 'request' | 'proposal';
+  // The ready proposal being confirmed; null for a direct launch.
+  proposal: number | null;
   kinds: KindRow[];
   workflows: WorkflowRow[];
   // The names of the session's open agents.
@@ -46,8 +46,8 @@ export type LaunchPreset = Partial<
   Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'target' | 'mode'>
 > & { spawn?: boolean };
 
-// A spawn from a finished agent or a workflow step opens the card, not the request.
-function opensCard(preset: LaunchPreset): boolean {
+// A spawn from a finished agent or a workflow step opens the proposal, not the request.
+function opensProposal(preset: LaunchPreset): boolean {
   return preset.spawn === true || preset.workflowRun != null || preset.target != null;
 }
 
@@ -62,14 +62,14 @@ export interface Launcher {
     preset?: LaunchPreset,
     taken?: readonly string[],
   ): Promise<void>;
-  // Confirms a card the main prepared.
-  openCard(
+  // Confirms a proposal the main prepared.
+  openProposal(
     session: string,
     workspace: string | null,
-    card: LaunchCardView,
+    proposal: LaunchProposalView,
     taken?: readonly string[],
   ): Promise<void>;
-  // The first step's secondary action: the card pre-filled from the instruction, the main left out.
+  // The first step's secondary action: the proposal pre-filled from the instruction, the main left out.
   direct(): Promise<void>;
   back(): void;
   dismiss(): Promise<boolean>;
@@ -82,7 +82,7 @@ export interface Launcher {
   changed(): void;
   problem(): string | null;
   launch(): Promise<MethodResult<'agent.create'> | null>;
-  // Has the main prepare the launch card; the request's number, or null when it cannot be made.
+  // Has the main prepare the launch proposal; the request's number, or null when it cannot be made.
   ask(): Promise<number | null>;
 }
 
@@ -90,7 +90,7 @@ export function createLauncher(): Launcher {
   const state = reactive<LauncherState>({
     session: null,
     step: 'request',
-    card: null,
+    proposal: null,
     kinds: [],
     workflows: [],
     taken: [],
@@ -145,7 +145,7 @@ export function createLauncher(): Launcher {
     Object.assign(state, {
       session,
       step: 'request',
-      card: null,
+      proposal: null,
       taken: [...taken],
       nameEdited: false,
       missionEdited: false,
@@ -177,7 +177,7 @@ export function createLauncher(): Launcher {
   }
 
   function changed(): void {
-    if (state.step !== 'card') return;
+    if (state.step !== 'proposal') return;
     clearTimeout(timer);
     state.pending = true;
     timer = setTimeout(() => void suggest(), SUGGEST_DELAY_MS);
@@ -191,17 +191,17 @@ export function createLauncher(): Launcher {
     load,
     async open(session, workspace, preset = {}, taken = []) {
       begin(session, { ...emptyForm(), ...preset }, taken);
-      state.step = opensCard(preset) ? 'card' : 'request';
-      if (state.step === 'card') state.form.label = taskLabel(state.form.task);
+      state.step = opensProposal(preset) ? 'proposal' : 'request';
+      if (state.step === 'proposal') state.form.label = taskLabel(state.form.task);
       state.form.name = nameFor(state.form.task);
       await load(workspace);
       state.form.name = nameFor(state.form.task);
-      if (state.step === 'card') await suggest();
+      if (state.step === 'proposal') await suggest();
     },
-    async openCard(session, workspace, card, taken = []) {
-      begin(session, formFromCard(card), taken);
-      state.step = 'card';
-      state.card = card.id;
+    async openProposal(session, workspace, proposal, taken = []) {
+      begin(session, formFromProposal(proposal), taken);
+      state.step = 'proposal';
+      state.proposal = proposal.id;
       state.nameEdited = true;
       state.missionEdited = state.form.mission !== '';
       await load(workspace);
@@ -209,7 +209,7 @@ export function createLauncher(): Launcher {
     },
     async direct() {
       if (!state.form.pick || !state.form.task.trim()) return;
-      state.step = 'card';
+      state.step = 'proposal';
       serverNamed = true;
       state.form.label = taskLabel(state.form.task);
       await suggest();
@@ -220,7 +220,7 @@ export function createLauncher(): Launcher {
       serverNamed = false;
       state.pending = false;
       state.step = 'request';
-      state.card = null;
+      state.proposal = null;
       state.editing = false;
       state.missionEdited = false;
       state.form.mission = '';
@@ -228,10 +228,10 @@ export function createLauncher(): Launcher {
     },
     async dismiss() {
       const session = state.session;
-      const card = state.card;
-      if (!client || !session || card === null) return false;
+      const proposal = state.proposal;
+      if (!client || !session || proposal === null) return false;
       try {
-        await client.request('launch.dismiss', { session, card });
+        await client.request('launch.dismiss', { session, proposal });
         state.session = null;
         return true;
       } catch (error) {
@@ -283,7 +283,7 @@ export function createLauncher(): Launcher {
       try {
         const result = await client.request(
           'agent.create',
-          createParams(session, state.form, suggestion, state.card),
+          createParams(session, state.form, suggestion, state.proposal),
         );
         state.session = null;
         return result;
@@ -300,9 +300,9 @@ export function createLauncher(): Launcher {
       if (!client || !params || state.busy) return null;
       state.busy = true;
       try {
-        const { card } = await client.request('launch.request', params);
+        const { proposal } = await client.request('launch.request', params);
         state.session = null;
-        return card;
+        return proposal;
       } catch (error) {
         state.error = (error as Error).message;
         return null;

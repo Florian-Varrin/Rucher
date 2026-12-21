@@ -47,10 +47,10 @@ export const AgentViewSchema = z.object({
   context: z.string().nullable().optional(),
 });
 
-// What the main prepares for a launch: the fields of agent.create, but for the card id.
-export const LaunchCardFieldsSchema = z.object({
+// What the main prepares for a launch: the fields of agent.create, but for the proposal id.
+export const LaunchProposalFieldsSchema = z.object({
   name: z.string().min(1),
-  // The one-line label shown in the tree and the Desk.
+  // The one-line label of the task, shown wherever the agent is listed.
   task: z.string().min(1),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
@@ -66,7 +66,7 @@ export const LaunchCardFieldsSchema = z.object({
   attachments: z.array(AttachmentInputSchema).optional(),
   deliver: DeliverInputSchema.optional(),
 });
-export type LaunchCardFields = z.infer<typeof LaunchCardFieldsSchema>;
+export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
 
 export const LaunchRequestSchema = z.object({
   instruction: z.string().min(1),
@@ -78,14 +78,14 @@ export const LaunchRequestSchema = z.object({
 export type LaunchRequest = z.infer<typeof LaunchRequestSchema>;
 
 // requested: the main is preparing it; ready: waiting on the human to launch or dismiss.
-export const LaunchCardViewSchema = z.object({
+export const LaunchProposalViewSchema = z.object({
   id: z.number().int().positive(),
   status: z.enum(['requested', 'ready']),
   request: LaunchRequestSchema,
-  card: LaunchCardFieldsSchema.nullable(),
+  fields: LaunchProposalFieldsSchema.nullable(),
   createdAt: z.string(),
 });
-export type LaunchCardView = z.infer<typeof LaunchCardViewSchema>;
+export type LaunchProposalView = z.infer<typeof LaunchProposalViewSchema>;
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
 export const SessionActivitySchema = z.enum(['running', 'waiting', 'idle']);
@@ -110,7 +110,7 @@ export const SessionViewSchema = z.object({
   waiting: z.array(AgentViewSchema),
   blocked: z.array(AgentViewSchema),
   running: z.array(AgentViewSchema),
-  cards: z.array(LaunchCardViewSchema),
+  proposals: z.array(LaunchProposalViewSchema),
 });
 
 export const StatusViewSchema = z.object({
