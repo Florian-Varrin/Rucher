@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { spawnAgent } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
 import TextEditor from '../ui/TextEditor.vue';
+import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
   agentAttachments,
@@ -154,6 +155,16 @@ function addDoc(): void {
   docPath.value = '';
   if (!attached(`doc:${path}`)) toggle({ type: 'doc', path });
 }
+
+// The desktop shell gives a drop's paths itself; an open proposal takes them, not the session.
+onUnmounted(
+  props.desk.platform.onDrop?.((paths) => {
+    const added = newDocAttachments(routeDrop(paths, !!state.session).proposal, form.attachments);
+    if (added.length === 0) return;
+    form.attachments = [...form.attachments, ...added];
+    props.launcher.changed();
+  }) ?? (() => {}),
+);
 
 // A drop on the proposal attaches to this agent, not to the session.
 function over(event: DragEvent): void {

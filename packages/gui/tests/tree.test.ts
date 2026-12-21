@@ -153,7 +153,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 

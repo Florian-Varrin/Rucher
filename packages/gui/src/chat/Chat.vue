@@ -26,6 +26,7 @@ import {
   readImage,
   toChatImages,
 } from './images.ts';
+import { readNativeImages, routeDrop } from '../platform/native-files.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import {
@@ -400,6 +401,32 @@ async function paste(event: ClipboardEvent): Promise<void> {
   }
 }
 
+async function addNativeImages(paths: string[]): Promise<void> {
+  if (!target.value || paths.length === 0) return;
+  if (!imagesAccepted.value) {
+    imageNotice.value = `${targetName.value} cannot take images.`;
+    return;
+  }
+  const era = epoch;
+  const { images: read, notice } = await readNativeImages(props.desk.platform, paths, images.value);
+  if (era !== epoch) return;
+  for (const image of read) images.value.push({ id: `image-${++imageCounter}`, ...image });
+  imageNotice.value = notice;
+}
+
+async function pickImages(): Promise<void> {
+  try {
+    await addNativeImages((await props.desk.platform.pickFiles?.({ images: true })) ?? []);
+  } catch (error) {
+    imageNotice.value = String((error as Error)?.message ?? error);
+  }
+}
+
+onUnmounted(
+  props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
+    (() => {}),
+);
+
 function removeImage(id: string): void {
   images.value = images.value.filter((image) => image.id !== id);
   imageNotice.value = null;
@@ -714,7 +741,7 @@ function setMode(mode: StreamMode): void {
             ref · {{ references.state.references.length }}
           </button>
           <div v-show="popover === 'references'" class="popover wide">
-            <ReferencesPanel :desk="desk" :references="references" />
+            <ReferencesPanel :desk="desk" :references="references" :launcher="launcher" />
           </div>
         </div>
         <div class="pop">
@@ -928,6 +955,16 @@ function setMode(mode: StreamMode): void {
             <span v-if="vimStore.on" class="vim" data-testid="vim-mode">{{
               vimMode.toUpperCase()
             }}</span>
+            <button
+              v-if="desk.platform.id === 'tauri' && imagesAccepted"
+              type="button"
+              class="vim-toggle"
+              data-testid="pick-image"
+              title="Attach images from disk"
+              @click="pickImages"
+            >
+              image
+            </button>
           </span>
           <span class="actions">
             <button

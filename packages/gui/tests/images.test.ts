@@ -58,7 +58,6 @@ test('chat.send carries the images and the local line keeps them', async () => {
       startServer: () => Promise.resolve(),
       notify: () => {},
       editText: () => Promise.resolve(null),
-      pickFile: () => Promise.resolve(null),
     },
     { attach: chat.attach },
   );

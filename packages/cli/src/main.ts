@@ -47,6 +47,7 @@ import {
   splitPassthrough,
   startLaunch,
 } from './commands/launch.ts';
+import { openInterface } from './commands/desktop.ts';
 import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
@@ -674,7 +675,7 @@ async function newSession(
       if (passthrough.length > 0) {
         throw new CliError('Arguments after -- go to Claude Code, not to the Rucher server');
       }
-      process.exitCode = await serverChat(io, {
+      process.exitCode = await openInterface(io, {
         create: { workspace, name, temp: kind === 'temp' },
       });
       return;
@@ -739,7 +740,7 @@ const resumeCommand = defineCommand({
       reference = session.id;
       // A server session reopens in the server, never in a terminal harness.
       if (session.interface === 'rucher') {
-        process.exitCode = await serverChat(io, { session: session.id });
+        process.exitCode = await openInterface(io, { session: session.id });
         return;
       }
     } catch (error) {

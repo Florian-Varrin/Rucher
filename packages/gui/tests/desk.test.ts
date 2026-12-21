@@ -31,7 +31,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 
@@ -161,7 +160,6 @@ function recordingPlatform(options: { failures?: number } = {}) {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
   return { platform, connections, drop };
 }
@@ -280,7 +278,7 @@ test('a new wait notifies for a server session only, not a terminal one', async 
       serveMock(transport, state);
       return Promise.resolve(client);
     },
-    notify: (_title, body) => notified.push(body),
+    notify: ({ body }) => notified.push(body),
   });
   await desk.start();
 

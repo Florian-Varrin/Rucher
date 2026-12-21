@@ -1,5 +1,5 @@
 import { memoryTransportPair } from '@rucher/protocol';
-import type { Platform } from './platform.ts';
+import type { OpenTarget, Platform } from './platform.ts';
 import { webSocketTransport } from './websocket.ts';
 
 export interface WebOptions {
@@ -9,6 +9,7 @@ export interface WebOptions {
 }
 
 export function webPlatform(options: WebOptions): Platform {
+  const openers = new Set<(target: OpenTarget) => void>();
   return {
     id: 'web',
     async connect() {
@@ -21,16 +22,28 @@ export function webPlatform(options: WebOptions): Platform {
       return webSocketTransport(options.url);
     },
     startServer: () => Promise.resolve(),
-    notify(title, body) {
+    notify({ title, body, target }) {
       if (typeof Notification === 'undefined') return;
-      if (Notification.permission === 'granted') new Notification(title, { body });
+      const show = () => {
+        const notification = new Notification(title, { body });
+        if (target) {
+          notification.onclick = () => {
+            window.focus();
+            for (const listener of openers) listener(target);
+          };
+        }
+      };
+      if (Notification.permission === 'granted') show();
       else if (Notification.permission === 'default') {
         void Notification.requestPermission().then((permission) => {
-          if (permission === 'granted') new Notification(title, { body });
+          if (permission === 'granted') show();
         });
       }
     },
+    onOpen(listener) {
+      openers.add(listener);
+      return () => openers.delete(listener);
+    },
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }

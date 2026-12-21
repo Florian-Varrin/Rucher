@@ -21,6 +21,18 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
   },
 }));
+const events = vi.hoisted(() => ({
+  handlers: new Map<string, (message: { payload: unknown }) => void>(),
+  stops: [] as ReturnType<typeof vi.fn>[],
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: (name: string, handler: (message: { payload: unknown }) => void) => {
+    events.handlers.set(name, handler);
+    const stop = vi.fn();
+    events.stops.push(stop);
+    return Promise.resolve(stop);
+  },
+}));
 vi.mock('@tauri-apps/plugin-notification', () => notification);
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => Promise.resolve('0.1.0-beta.1') }));
 
@@ -142,11 +154,67 @@ test('a rejected rucher_connect rejects connect', async () => {
 test('notify requests permission when not granted and sends once granted', async () => {
   notification.isPermissionGranted.mockResolvedValue(false);
   notification.requestPermission.mockResolvedValue('granted');
-  tauriPlatform().notify('t', 'b');
+  tauriPlatform().notify({ title: 't', body: 'b' });
   await vi.waitFor(() =>
     expect(notification.sendNotification).toHaveBeenCalledWith({ title: 't', body: 'b' }),
   );
   expect(notification.requestPermission).toHaveBeenCalledOnce();
+});
+
+test('notify gives the target to the shell and skips the plugin when it shows it', async () => {
+  invoke.mockImplementation((command: string) => Promise.resolve(command === 'notify'));
+  tauriPlatform().notify({
+    title: 't',
+    body: 'b',
+    target: { session: 's1', agent: 'review' },
+  });
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith('notify', {
+      title: 't',
+      body: 'b',
+      session: 's1',
+      agent: 'review',
+    }),
+  );
+  await Promise.resolve();
+  expect(notification.sendNotification).not.toHaveBeenCalled();
+});
+
+test('onDrop hands the dropped paths and stops listening', async () => {
+  const dropped: string[][] = [];
+  const stop = tauriPlatform().onDrop!((paths) => dropped.push(paths));
+  events.handlers.get('rucher://drop')!({ payload: ['/a/b.md', '/a/c.png'] });
+  expect(dropped).toEqual([['/a/b.md', '/a/c.png']]);
+  stop();
+  await vi.waitFor(() => expect(events.stops.at(-1)).toHaveBeenCalled());
+});
+
+test('onOpen gets the event and the argv kept at launch', async () => {
+  invoke.mockImplementation((command: string) =>
+    Promise.resolve(command === 'take_pending_open' ? { session: 's0', agent: null } : undefined),
+  );
+  const opened: unknown[] = [];
+  tauriPlatform().onOpen!((target) => opened.push(target));
+  await vi.waitFor(() => expect(opened).toEqual([{ session: 's0', agent: null }]));
+  events.handlers.get('rucher://open')!({ payload: { session: 's1', agent: 'fix' } });
+  events.handlers.get('rucher://open')!({ payload: { session: null, agent: 'x' } });
+  expect(opened).toEqual([
+    { session: 's0', agent: null },
+    { session: 's1', agent: 'fix' },
+  ]);
+});
+
+test('pickFiles, readImage and setWaiting go to the shell', async () => {
+  invoke.mockImplementation((command: string) =>
+    Promise.resolve(command === 'pick_files' ? ['/a.png'] : undefined),
+  );
+  const platform = tauriPlatform();
+  expect(await platform.pickFiles!({ images: true })).toEqual(['/a.png']);
+  expect(invoke).toHaveBeenCalledWith('pick_files', { images: true });
+  await platform.readImage!('/a.png');
+  expect(invoke).toHaveBeenCalledWith('read_image', { path: '/a.png' });
+  platform.setWaiting!(3);
+  expect(invoke).toHaveBeenCalledWith('set_tray_waiting', { count: 3 });
 });
 
 test('editText passes the text', async () => {

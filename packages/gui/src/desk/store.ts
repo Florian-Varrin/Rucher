@@ -133,6 +133,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   let client: Client | undefined;
   let waitingSeen = new Set<string>();
   let waitingReady = false;
+  let unsubscribeOpen: (() => void) | undefined;
 
   function coalesced(read: () => Promise<void>): () => Promise<void> {
     let running: Promise<void> | undefined;
@@ -414,11 +415,17 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
 
   function notifyWaiting(): void {
     const now = waitingKeys();
+    platform.setWaiting?.(now.size);
     if (waitingReady) {
       for (const key of now) {
         if (!waitingSeen.has(key)) {
-          const agent = key.slice(key.indexOf('/') + 1);
-          platform.notify('Waiting on supervisor', agent);
+          const split = key.indexOf('/');
+          const agent = key.slice(split + 1);
+          platform.notify({
+            title: 'Waiting on supervisor',
+            body: agent,
+            target: { session: key.slice(0, split), agent },
+          });
         }
       }
     }
@@ -431,10 +438,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     platform,
     async start() {
       stopped = false;
+      unsubscribeOpen ??= platform.onOpen?.((target) => this.select(target));
       await connect();
     },
     stop() {
       stopped = true;
+      unsubscribeOpen?.();
+      unsubscribeOpen = undefined;
       clearTimeout(retry);
       retry = undefined;
       clearInterval(heartbeat);

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Desk } from '../desk/store.ts';
+import type { Launcher } from '../launch/store.ts';
+import { routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from './paths.ts';
 import type { References } from './store.ts';
 
-const props = defineProps<{ desk: Desk; references: References }>();
+const props = defineProps<{ desk: Desk; references: References; launcher: Launcher }>();
 const state = props.references.state;
 const session = computed(() => props.desk.state.selected?.session ?? null);
 const path = ref('');
@@ -52,12 +54,20 @@ function drop(event: DragEvent): void {
   }
 }
 
+// The desktop shell gives the paths of a drop itself; images go to the composer, and an open launch
+// proposal takes the documents.
+const stopNativeDrop = props.desk.platform.onDrop?.((paths) => {
+  const { references } = routeDrop(paths, !!props.launcher.state.session);
+  if (session.value && references.length > 0) void props.references.add(references);
+});
+
 onMounted(() => {
   window.addEventListener('dragover', over);
   window.addEventListener('dragleave', leave);
   window.addEventListener('drop', drop);
 });
 onBeforeUnmount(() => {
+  stopNativeDrop?.();
   window.removeEventListener('dragover', over);
   window.removeEventListener('dragleave', leave);
   window.removeEventListener('drop', drop);

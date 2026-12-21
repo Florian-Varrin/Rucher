@@ -25,7 +25,7 @@ State follows Carnet through the changes feed: each `changes` batch refetches `s
 Everything the host provides goes through `Platform` (`src/platform/platform.ts`): the connection to the server, starting it, notifications, the external editor, file dialogs. Two implementations:
 
 - `web` (`web.ts`): connects over the dev WebSocket, or to the protocol mock with `?mock`. Notifications go through the browser's `Notification`. There is no external editor: Ctrl+X Ctrl+E says it opens in the desktop app.
-- `tauri` (`tauri.ts`), picked when the app runs inside the desktop shell: connects through the Rust relay over the server's Unix socket, starts the server through the `rucher` CLI, raises native notifications, and edits the draft in an external editor. `pickFile` returns nothing for now.
+- `tauri` (`tauri.ts`), picked when the app runs inside the desktop shell: connects through the Rust relay over the server's Unix socket, starts the server through the `rucher` CLI, raises native notifications (a click opens the agent's card), edits the draft in an external editor, gives the paths of files dropped on the window or picked in a dialog, and shows the number of waiting items in the tray.
 
 ## Desktop shell
 
@@ -37,6 +37,10 @@ It runs the Tauri shell in dev against the server that `rucher server start` giv
 
 - `RUCHER_CLI` sets the CLI to run (an executable and its arguments, default `rucher` from `PATH`). Quotes keep a path with spaces together. Point it at the repo's built CLI with an absolute path (`node <repo>/packages/cli/dist/cli.mjs`), and set `RUCHER_HOME` to work on a temporary home.
 - `desktop:deb` builds the `.deb` (needs the Tauri Linux system packages); `desktop:build` builds a local binary without an installer; `desktop:test` runs the Rust tests.
+- One instance runs: launching the app again focuses the open one and passes it `--session <id> [--agent <name>]`, which select that session or agent. `rucher new --interface rucher` and `rucher resume` of a server session do this when `rucher-desktop` is on the `PATH`, and fall back to the terminal chat otherwise.
+- The tray icon shows Show/Hide, the number of items waiting on you and Quit; with a tray, closing the window hides it. Without one (no appindicator), closing quits.
+- Dropped and picked files: the shell records their paths and gives them to the page. Documents go to the session's references, images to the composer through `read_image`, which reads only a path that was dropped or picked, a png, jpeg, gif or webp of at most 5 MB. `dragDropEnabled` is on, so the webview's own HTML drop events no longer fire in the app.
+- A notification click needs a Linux notification daemon that supports actions; elsewhere the notification shows without a click.
 - Ctrl+X Ctrl+E: `RUCHER_EDITOR` runs a graphical editor directly (`code --wait`); otherwise `$VISUAL` or `$EDITOR` runs in a terminal (`$TERMINAL`, or the first one found).
 
 ## Dev loop

@@ -19,8 +19,8 @@ The server runs the Claude Code its Agent SDK bundles, installed with `@rucher/c
 ## Server sessions
 
 ```bash
-rucher new cache --interface rucher --ws shop    # creates the session in the server and opens a chat on it
-rucher resume cache                              # reopens the chat later
+rucher new cache --interface rucher --ws shop    # creates the session in the server and opens it in rucher-desktop (a terminal chat if the app is not on the PATH)
+rucher resume cache                              # reopens it later, the same way
 rucher server chat cache                         # the same, from its server command
 ```
 
