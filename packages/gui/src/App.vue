@@ -295,10 +295,11 @@ const paletteActions = computed(() => [
 ]);
 
 function onKey(event: KeyboardEvent): void {
-  dispatch(COMMANDS, event, host, {
+  const command = dispatch(COMMANDS, event, host, {
     typing: isTyping(event.target),
     modal: paletteOpen.value || document.querySelector('dialog[open]') !== null,
   });
+  if (command) event.stopPropagation();
 }
 
 watch(
@@ -354,11 +355,11 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', onKey, true);
   void desk.start();
 });
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keydown', onKey, true);
   view.dispose();
   desk.stop();
 });

@@ -111,6 +111,7 @@ export function suggestParams(
     ...(form.effort ? { effort: form.effort } : {}),
     ...(form.repo ? { repo: form.repo } : {}),
     ...(form.task.trim() ? { task: form.task.trim() } : {}),
+    ...(form.target ? { target: form.target } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
   };
 }
@@ -123,6 +124,10 @@ export function launchProblem(form: LaunchForm, suggestion: Suggestion | null): 
   if (suggestion.mode === 'cold' && !form.mission.trim()) return 'A cold agent needs a mission';
   if (suggestion.repos.length > 1 && !form.repo) return 'Pick a repo';
   return suggestion.problems[0] ?? null;
+}
+
+export function needsTarget(kind: KindRow | undefined): boolean {
+  return kind?.target === 'required';
 }
 
 // The mode is the suggestion's, so the agent starts as the card shows it.
@@ -286,6 +291,7 @@ export function requestParams(
     session,
     instruction,
     ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.target ? { target: form.target } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
   };
 }
@@ -300,6 +306,7 @@ export function formFromCard(card: LaunchCardView): LaunchForm {
     name: fields?.name ?? '',
     pick: fields?.kind ?? card.request.kind ?? '',
     workflowRun: fields?.workflowRun ?? null,
+    target: fields?.target ?? card.request.target ?? null,
     mode: fields?.mode ?? null,
     harness: fields?.harness ?? null,
     model: fields?.model ?? '',
@@ -309,6 +316,15 @@ export function formFromCard(card: LaunchCardView): LaunchForm {
     attachments: fields?.attachments ?? card.request.attachments ?? [],
     deliver: fields?.deliver ?? null,
   };
+}
+
+export function takenNames(
+  view: { agents: readonly { name: string }[]; cards: readonly LaunchCardView[] } | null,
+): string[] {
+  return [
+    ...(view?.agents ?? []).map((agent) => agent.name),
+    ...(view?.cards ?? []).flatMap((card) => (card.card?.name ? [card.card.name] : [])),
+  ];
 }
 
 export function readyCards(view: { cards: readonly LaunchCardView[] } | null): LaunchCardView[] {

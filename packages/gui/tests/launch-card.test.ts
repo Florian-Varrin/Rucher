@@ -97,7 +97,7 @@ test('asking the main shows a ready card that launches with its id', async () =>
   );
   expect(html).toContain('data-testid="launch-summary"');
   expect(html).toContain('data-testid="launch-dismiss"');
-  expect(html).toContain('data-testid="launch-mission-view"');
+  expect(html).toContain('research · fork');
 
   const result = await launcher.launch();
   expect(request).toHaveBeenCalledWith('agent.create', expect.objectContaining({ card: id }));

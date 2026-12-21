@@ -1,4 +1,4 @@
-import { type ContextGaugeView, RucherError } from '@rucher/protocol';
+import { type ContextGaugeView, type Effort, RucherError } from '@rucher/protocol';
 import {
   type Agent,
   type AgentContext,
@@ -46,6 +46,8 @@ export interface AgentRuntime {
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
+  // The efforts a model takes, when the harness lists them.
+  efforts?(model: string): readonly Effort[];
   // What its live runner used: undefined when nothing runs it.
   resources?(agent: number): AgentLiveResources | undefined;
   // Reads its live runner now, so resources reflect the turn in progress.

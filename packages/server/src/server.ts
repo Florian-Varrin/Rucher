@@ -349,9 +349,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { session: runners.resume(params.session, { takeOver: params.takeOver }) };
     },
     'session.close': async (params: { session: string }) => {
+      const closed = await runners.close(params.session);
       const { carnet, session } = runners.resolve(params.session);
       carnet.launchCards.dismissOpen(session.id);
-      return { session: await runners.close(params.session) };
+      return { session: closed };
     },
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
@@ -419,7 +420,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'agent.create': async (params: MethodParams<'agent.create'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const forkUnavailable = runners.forkUnavailable(session);
-      const cold = params.mode === 'cold' || forkUnavailable !== null;
+      const stored =
+        params.card !== undefined
+          ? carnet.launchCards.requireReady(session.id, params.card).card
+          : null;
+      const mode = params.mode ?? stored?.mode;
+      const cold = mode === 'cold' || forkUnavailable !== null;
       const result = carnet.agents.create(session.id, {
         name: params.name,
         task: params.task,
@@ -430,7 +436,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         baseCommit: params.baseCommit,
         worktree: params.worktree,
         cold: cold || undefined,
-        fork: !cold && params.mode === 'fork' ? true : undefined,
+        fork: !cold && mode === 'fork' ? true : undefined,
         model: params.model,
         harness: params.harness,
         effort: params.effort,
@@ -583,6 +589,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(reference);
       const prepared = carnet.launchCards.prepare(session.id, card, fields, {
         forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { card: launchCardView(prepared) };

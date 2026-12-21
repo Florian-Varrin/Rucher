@@ -3,6 +3,7 @@ import type { Center } from '../center/center.ts';
 import { type AgentView, rowGesture } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { LaunchCardView } from '@rucher/protocol';
+import { takenNames } from '../launch/launch.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
@@ -101,14 +102,8 @@ export function spawnAgent(
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];
-  return launchAgent(
-    launcher,
-    session,
-    owner?.name ?? null,
-    agents.map((agent) => agent.name),
-    preset,
-  );
+  const view = owner?.sessions.find((item) => item.id === session)?.view ?? null;
+  return launchAgent(launcher, session, owner?.name ?? null, takenNames(view), preset);
 }
 
 export function openLaunchCard(
@@ -120,11 +115,6 @@ export function openLaunchCard(
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];
-  return launcher.openCard(
-    session,
-    owner?.name || null,
-    card,
-    agents.map((agent) => agent.name),
-  );
+  const view = owner?.sessions.find((item) => item.id === session)?.view ?? null;
+  return launcher.openCard(session, owner?.name || null, card, takenNames(view));
 }

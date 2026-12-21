@@ -44,11 +44,11 @@ export interface LauncherState {
 
 export type LaunchPreset = Partial<
   Pick<LaunchForm, 'task' | 'pick' | 'workflowRun' | 'target' | 'mode'>
->;
+> & { spawn?: boolean };
 
-// A spawn from a finished agent or a workflow step needs more than a request carries.
+// A spawn from a finished agent or a workflow step opens the card, not the request.
 function opensCard(preset: LaunchPreset): boolean {
-  return preset.workflowRun != null || preset.target != null;
+  return preset.spawn === true || preset.workflowRun != null || preset.target != null;
 }
 
 export interface Launcher {

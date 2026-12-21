@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import { pickOutcome } from './confirm.ts';
+import { enterPick, pickOutcome } from './confirm.ts';
 import { type FoundSession, MIN_QUERY } from './search.ts';
 
 export interface PaletteAction {
@@ -123,9 +123,10 @@ function key(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault();
     emit('close');
-  } else if (event.key === 'Enter' && filtered.value[0]) {
+  } else if (event.key === 'Enter') {
     event.preventDefault();
-    pick(filtered.value[0]);
+    const action = enterPick(filtered.value, armed.value);
+    if (action) pick(action);
   }
 }
 </script>

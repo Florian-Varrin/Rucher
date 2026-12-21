@@ -28,8 +28,8 @@ import type { ProvidedWorkspace } from '../workspace-provider.ts';
 import { promotedMessage } from '@rucher/render';
 
 export interface CreateAgentInput {
-  name: string;
-  task: string;
+  name?: string | undefined;
+  task?: string | undefined;
   // A kind or a workflow.
   kind?: string | undefined;
   from?: string | undefined;
@@ -75,17 +75,45 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
   }
 }
 
+function fromCard(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
+  if (input.card === undefined) return input;
+  const stored = carnet.launchCards.requireReady(session, input.card).card;
+  if (!stored) return input;
+  const mode = input.cold || input.fork ? undefined : stored.mode;
+  return {
+    ...input,
+    name: input.name || stored.name,
+    task: input.task || stored.task,
+    kind: input.kind ?? stored.kind,
+    workflowRun: input.workflowRun ?? stored.workflowRun,
+    target: input.target ?? stored.target,
+    harness: input.harness ?? stored.harness,
+    model: input.model ?? stored.model,
+    effort: input.effort ?? stored.effort,
+    mission: input.mission ?? stored.mission,
+    attachments: input.attachments ?? stored.attachments,
+    deliver: input.deliver ?? stored.deliver,
+    repo: input.repo ?? stored.repo,
+    cold: input.cold ?? (mode === 'cold' ? true : undefined),
+    fork: input.fork ?? (mode === 'fork' ? true : undefined),
+  };
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
-  if (input.card !== undefined) carnet.launchCards.requireReady(session, input.card);
-  const runStart = planRunStart(carnet, session, input);
+  input = fromCard(carnet, session, input);
+  if (!input.name || !input.task) {
+    throw new RucherError('INVALID_INPUT', 'name and task are required');
+  }
+  const named = input as CreateAgentInput & { name: string; task: string };
+  const runStart = planRunStart(carnet, session, named);
   const step = runStart?.workflow.steps[runStart.index];
-  const kind = step?.kind ?? input.kind;
+  const kind = step?.kind ?? named.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
   let made: ProvidedWorkspace | undefined;
-  if (input.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
-    const place = { name: input.name, kind, base: input.baseCommit, repo: input.repo };
+  if (named.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
+    const place = { name: named.name, kind, base: named.baseCommit, repo: named.repo };
     if (!server) {
       throw new RucherError(
         'WORKTREE_REQUIRED',
@@ -95,16 +123,16 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     made = WORKSPACE_PROVIDER.provide(carnet, session, place);
   }
   return withWorkspace(made, () => {
-    const created = createAgent(carnet, session, input, {
+    const created = createAgent(carnet, session, named, {
       kind,
       definition,
       runStart,
-      worktree: made?.path ?? (input.worktree || undefined),
-      baseCommit: input.baseCommit ?? made?.base,
+      worktree: made?.path ?? (named.worktree || undefined),
+      baseCommit: named.baseCommit ?? made?.base,
       server,
     });
-    if (input.card !== undefined)
-      carnet.launchCards.launched(session, input.card, created.agent.id);
+    if (named.card !== undefined)
+      carnet.launchCards.launched(session, named.card, created.agent.id);
     return created;
   });
 }
@@ -112,7 +140,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
 function createAgent(
   carnet: Carnet,
   session: string,
-  input: CreateAgentInput,
+  input: CreateAgentInput & { name: string; task: string },
   resolved: {
     kind: string;
     definition: KindDefinition;

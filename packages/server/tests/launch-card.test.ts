@@ -257,6 +257,27 @@ test('a launch request reaches the main, which readies a card the human launches
   ).rejects.toMatchObject({ data: { code: 'LAUNCH_CARD_NOT_READY' } });
 });
 
+test('agent.create with a card takes the stored cold mode when the client omits it', async () => {
+  const harness = fakeHarness();
+  const { client } = await boot(harness);
+  const SESSION = await serverSession(client);
+  const { card } = await client.request('launch.request', {
+    session: SESSION,
+    instruction: 'Find where carts expire',
+    kind: 'research',
+  });
+  await client.request('chat.send', {
+    session: SESSION,
+    target: { to: 'main' },
+    text: `call launch_prepare ${JSON.stringify({ card, name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
+  });
+  await vi.waitFor(async () => {
+    expect((await cardsOf(client, SESSION))?.cards[0]?.status).toBe('ready');
+  });
+  const created = await client.request('agent.create', { session: SESSION, card });
+  expect(created).toMatchObject({ mode: 'cold', agent: { name: 'expiry', kind: 'research' } });
+});
+
 test('a launch request queues behind a main at work, and a dismissed card goes', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);

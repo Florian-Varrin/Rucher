@@ -130,7 +130,12 @@ test('a workflow suggests its first step; a run its next spawn with what the ste
   carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
   finish('## Done\n\n- cart\n');
   const result = suggest(carnet, { workflowRun: 1, mode: 'cold', task: 'Review the cart' });
-  expect(result).toMatchObject({ kind: 'review', workflow: 'feature', stepIndex: 2 });
+  expect(result).toMatchObject({
+    kind: 'review',
+    workflow: 'feature',
+    stepIndex: 2,
+    problems: [],
+  });
   expect(result.mission).toMatch(/^Review the cart\.\n\nStep 3 of the feature workflow\./);
 });
 
@@ -159,6 +164,7 @@ test('the kinds and workflows reads match the protocol', () => {
     abbr: 'pl',
     mode: 'fork',
     access: ['read-only'],
+    target: 'none',
     problems: false,
   });
   const plan = kindsShowData(carnet.kinds(), 'plan');

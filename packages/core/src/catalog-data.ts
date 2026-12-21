@@ -74,6 +74,7 @@ export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResu
         abbr: snapshot?.abbr ?? null,
         mode: snapshot?.mode ?? null,
         access: snapshot?.access ?? null,
+        target: snapshot?.target ?? null,
         problems: kinds.problems.some((problem) => problem.name === name),
       };
     }),

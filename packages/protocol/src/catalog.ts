@@ -5,6 +5,7 @@ import {
   DEFINITION_NAME,
   DefinitionLayerSchema,
   KindDefinitionSchema,
+  KindTargetSchema,
   WorkflowDefinitionSchema,
 } from './kinds.ts';
 
@@ -43,6 +44,7 @@ export const KindRowSchema = z.object({
   abbr: z.string().nullable(),
   mode: AgentModeSchema.nullable(),
   access: z.array(AccessSchema).nullable(),
+  target: KindTargetSchema.nullable(),
   // A definition of this name in a layer above is invalid, so this one stands in for it.
   problems: z.boolean(),
 });

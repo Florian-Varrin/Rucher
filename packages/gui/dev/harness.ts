@@ -273,7 +273,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       multiRoot: true,
       writeFence: true,
       subagents: false,
-      images: false,
+      images: true,
       cost: false,
       compact: true,
       reasoning: true,

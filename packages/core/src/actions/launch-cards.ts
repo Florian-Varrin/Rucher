@@ -4,6 +4,14 @@ import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
 
+function requireLive(carnet: Carnet, session: string) {
+  const row = carnet.sessions.require(session);
+  if (row.archivedAt) {
+    throw new RucherError('SESSION_ARCHIVED', `Session ${session} is archived`);
+  }
+  return row;
+}
+
 export interface LaunchRequested {
   card: LaunchCard;
   // What the main is sent to prepare the card.
@@ -20,7 +28,7 @@ export function requestLaunchCard(
   session: string,
   request: LaunchRequest,
 ): LaunchRequested {
-  const row = carnet.sessions.require(session);
+  const row = requireLive(carnet, session);
   const problems: string[] = [];
   let pick: { name: string; workflow: boolean } | undefined;
   if (request.kind) {
@@ -51,18 +59,24 @@ export function prepareCard(
   session: string,
   id: number,
   given: LaunchCardFields,
-  host: Pick<LaunchHost, 'forkUnavailable'> = { forkUnavailable: null },
+  host: LaunchHost = { forkUnavailable: null },
 ): LaunchCard {
+  requireLive(carnet, session);
   const { request } = carnet.launchCards.require(session, id);
   const problems: string[] = [];
   // What the human chose is not the main's to change.
   if (request.kind && given.kind && given.kind !== request.kind) {
     problems.push(`The human chose ${request.kind}: keep it, not ${given.kind}`);
   }
+  if (request.target && given.target && given.target !== request.target) {
+    problems.push(`The human chose ${request.target}: keep it, not ${given.target}`);
+  }
   const fields: LaunchCardFields = {
     ...given,
     kind: request.kind ?? given.kind,
-    attachments: given.attachments ?? request.attachments,
+    target: request.target ?? given.target,
+    attachments:
+      given.attachments && given.attachments.length > 0 ? given.attachments : request.attachments,
   };
   const suggestion = carnet.suggestLaunch(
     session,
@@ -74,10 +88,11 @@ export function prepareCard(
       model: fields.model,
       effort: fields.effort,
       repo: fields.repo,
+      target: fields.target,
       task: fields.task,
       attachments: fields.attachments,
     },
-    { forkUnavailable: host.forkUnavailable },
+    host,
   );
   problems.push(...suggestion.problems);
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {

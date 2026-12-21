@@ -108,9 +108,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('an older server with no busy run is restarted without asking', async () => {
+test('an older server with no live runner is restarted without asking', async () => {
   const { platform, log } = setup(
-    { protocol: 1, version: '0.7.0', runners: 2, details: { busy: 0 } },
+    { protocol: 1, version: '0.7.0', runners: 0, details: { busy: 0 } },
     { cli: newCli },
   );
   const desk = createDesk(platform);
@@ -133,7 +133,7 @@ test('a server without details is probed for its runners: none, restarted withou
   desk.stop();
 });
 
-test('busy agents ask first; cancel keeps the server, restart stops and starts it', async () => {
+test('live runners ask first; cancel keeps the server, restart stops and starts it', async () => {
   const { platform, log } = setup(
     { protocol: 1, version: '0.7.0', runners: 3, details: { busy: 2 } },
     { cli: newCli },
@@ -144,13 +144,13 @@ test('busy agents ask first; cancel keeps the server, restart stops and starts i
   expect(desk.state.gate).toEqual({
     kind: 'restart',
     server: '0.7.0',
-    agents: 2,
+    agents: 3,
     declined: false,
   });
   expect(log).not.toContain('server.stop');
   const html = await renderToString(createSSRApp(VersionGate, { desk }));
   expect(html).toContain('Server 0.7.0 is older than this app.');
-  expect(html).toContain('2 agents will stop.');
+  expect(html).toContain('3 agents will stop.');
 
   desk.declineRestart();
   expect(log).not.toContain('server.stop');

@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
+import { imagesAccepted } from '../src/chat/activity.ts';
 import { imageProblem, imageUrl, mergeImages, toChatImages } from '../src/chat/images.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createDesk } from '../src/desk/store.ts';
@@ -71,4 +72,36 @@ test('chat.send carries the images and the local line keeps them', async () => {
     .items.find((each) => each.kind === 'message' && each.role === 'user');
   expect(item).toMatchObject({ text: '', images });
   desk.stop();
+});
+
+test('a waiting agent takes images when its own harness does', () => {
+  const snapshot = {
+    runners: [
+      {
+        session: 's',
+        agent: null,
+        harness: 'claude-code' as const,
+        activity: 'idle' as const,
+        permissions: [],
+        images: true,
+      },
+    ],
+    workspaces: [
+      {
+        sessions: [
+          {
+            id: 's',
+            harness: 'claude-code',
+            agents: [
+              { name: 'cache', harness: 'claude-code' },
+              { name: 'other', harness: 'other' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  expect(imagesAccepted({ snapshot }, 's', 'cache')).toBe(true);
+  expect(imagesAccepted({ snapshot }, 's', 'other')).toBe(false);
+  expect(imagesAccepted({ snapshot: { runners: [] } }, 's', 'cache')).toBe(false);
 });

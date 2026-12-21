@@ -172,7 +172,7 @@ test('an agent held by a review shows its review in the tree', async () => {
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
 });
 
-test('the main row carries the session run tag and the agent rows their second line', async () => {
+test('the main row carries the session run tag and the agent rows their name-row details', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;

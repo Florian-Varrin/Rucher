@@ -280,6 +280,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   async function agentsOf(mismatch: ProtocolMismatchData): Promise<number | null> {
+    if (mismatch.runners !== undefined) return mismatch.runners;
     if (mismatch.busy !== undefined) return mismatch.busy;
     try {
       const probe = await openProbe(mismatch.server);
@@ -307,7 +308,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     // The server lives in the CLI: restarting with an older one would stop agents for nothing.
     const cli = await platform.cliVersion?.().catch(() => null);
     if (platform.cliVersion && !cli) {
-      state.gate = { kind: 'cli', cli: mismatch.version ?? 'unknown', app };
+      state.gate = { kind: 'cli', cli: 'unknown', app };
       return;
     }
     if (cli && cli.protocolVersion > PROTOCOL_VERSION) {

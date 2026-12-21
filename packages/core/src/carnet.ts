@@ -34,6 +34,7 @@ import {
   getAgentById,
   kindHistory,
   requireAgent,
+  targetProblem,
   resolveAttachments,
   addAttachments,
   sweepOverdue,
@@ -505,6 +506,12 @@ export class Carnet {
   readonly agents = {
     get: (session: string, name: string) => getAgent(this.ctx, session, name),
     require: (session: string, name: string) => requireAgent(this.ctx, session, name),
+    targetProblem: (
+      session: string,
+      kind: string,
+      kindDef: Pick<KindDefinition, 'target'>,
+      raw: string | undefined,
+    ) => targetProblem(this.ctx, session, kind, kindDef, raw),
     byId: (id: number) => getAgentById(this.ctx, id),
     kindHistory: (id: number) => kindHistory(this.ctx, id),
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
@@ -755,12 +762,8 @@ export class Carnet {
     request: (session: string, request: LaunchRequest) =>
       this.write(() => requestLaunchCard(this, session, request)),
     // The main's gesture: checks the fields, then keeps the card ready for the human.
-    prepare: (
-      session: string,
-      id: number,
-      fields: LaunchCardFields,
-      host?: Pick<LaunchHost, 'forkUnavailable'>,
-    ) => this.write(() => prepareCard(this, session, id, fields, host)),
+    prepare: (session: string, id: number, fields: LaunchCardFields, host?: LaunchHost) =>
+      this.write(() => prepareCard(this, session, id, fields, host)),
     ready: (session: string, id: number, fields: LaunchCardFields) =>
       this.write(() => readyLaunchCard(this.ctx, session, id, fields)),
     launched: (session: string, id: number, agentId: number) =>

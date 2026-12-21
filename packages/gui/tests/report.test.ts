@@ -69,11 +69,19 @@ test('a spawn opens the launch card on the step kind, on the worktree it has', (
   };
   expect(
     spawnPreset({ ...option, workflowRun: 4 }, { name: 'cache-impl', sandbox: '/wt' }),
-  ).toEqual({ pick: 'review', workflowRun: 4, target: 'cache-impl' });
+  ).toEqual({
+    pick: 'review',
+    workflowRun: 4,
+    target: 'cache-impl',
+    task: '',
+    spawn: true,
+  });
   expect(spawnPreset(option, { name: 'cache-plan', sandbox: null })).toEqual({
     pick: 'review',
     workflowRun: null,
     target: null,
+    task: '',
+    spawn: true,
   });
 });
 

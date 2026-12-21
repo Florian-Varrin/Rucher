@@ -1,4 +1,11 @@
-import { type LaunchCardFields, type LaunchRequest, RucherError } from '@rucher/protocol';
+import {
+  type LaunchCardFields,
+  LaunchCardFieldsSchema,
+  type LaunchRequest,
+  LaunchRequestSchema,
+  RucherError,
+} from '@rucher/protocol';
+import { fromJsonColumn } from './agent-json.ts';
 import { type Ctx, nowIso } from './context.ts';
 
 export type LaunchCardStatus = 'requested' | 'ready' | 'launched' | 'dismissed';
@@ -24,13 +31,17 @@ interface LaunchCardRow {
   created_at: string;
 }
 
-function toCard(row: LaunchCardRow): LaunchCard {
+function toCard(row: LaunchCardRow): LaunchCard | undefined {
+  const request = fromJsonColumn(LaunchRequestSchema, row.request);
+  if (!request) return undefined;
+  const card = row.card === null ? null : fromJsonColumn(LaunchCardFieldsSchema, row.card);
+  if (row.card !== null && !card) return undefined;
   return {
     id: Number(row.id),
     session: row.session,
     status: row.status,
-    request: JSON.parse(row.request) as LaunchRequest,
-    card: row.card === null ? null : (JSON.parse(row.card) as LaunchCardFields),
+    request,
+    card,
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     createdAt: row.created_at,
   };
@@ -51,12 +62,16 @@ export function getLaunchCard(ctx: Ctx, session: string, id: number): LaunchCard
   const row = ctx.db
     .prepare('SELECT * FROM launch_cards WHERE id = ? AND session = ?')
     .get(id, session) as LaunchCardRow | undefined;
-  return row && toCard(row);
+  return row ? toCard(row) : undefined;
 }
 
 export function requireLaunchCard(ctx: Ctx, session: string, id: number): LaunchCard {
-  const card = getLaunchCard(ctx, session, id);
-  if (!card) throw new RucherError('LAUNCH_CARD_NOT_FOUND', `No launch card ${id} in this session`);
+  const row = ctx.db
+    .prepare('SELECT * FROM launch_cards WHERE id = ? AND session = ?')
+    .get(id, session) as LaunchCardRow | undefined;
+  if (!row) throw new RucherError('LAUNCH_CARD_NOT_FOUND', `No launch card ${id} in this session`);
+  const card = toCard(row);
+  if (!card) throw new RucherError('INVALID_JSON', `Launch card ${id} is unreadable`);
   return card;
 }
 
@@ -67,15 +82,14 @@ export function openLaunchCards(ctx: Ctx, session: string): LaunchCard[] {
       `SELECT * FROM launch_cards WHERE session = ? AND status IN ('requested', 'ready') ORDER BY id`,
     )
     .all(session) as unknown as LaunchCardRow[];
-  return rows.map(toCard);
+  return rows.flatMap((row) => {
+    const card = toCard(row);
+    return card ? [card] : [];
+  });
 }
 
 export function hasReadyLaunchCard(ctx: Ctx, session: string): boolean {
-  return (
-    ctx.db
-      .prepare("SELECT 1 FROM launch_cards WHERE session = ? AND status = 'ready' LIMIT 1")
-      .get(session) !== undefined
-  );
+  return openLaunchCards(ctx, session).some((card) => card.status === 'ready');
 }
 
 function setStatus(

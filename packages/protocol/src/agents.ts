@@ -183,8 +183,8 @@ const launchFields = {
 
 export const AgentCreateParamsSchema = z.object({
   session,
-  name: z.string().min(1),
-  task: z.string().min(1),
+  name: z.string().min(1).optional(),
+  task: z.string().min(1).optional(),
   // A kind or a workflow.
   kind: z.string().min(1).optional(),
   from: z.string().min(1).optional(),
@@ -387,6 +387,7 @@ export const LaunchSuggestParamsSchema = z.object({
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
   repo: z.string().min(1).optional(),
+  target: z.string().min(1).optional(),
   // What the cold mission is pre-filled from.
   task: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),

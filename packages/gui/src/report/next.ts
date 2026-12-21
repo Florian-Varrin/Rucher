@@ -101,11 +101,19 @@ export function nextOptions(summary: ReportSummaryData): NextOption[] {
 export function spawnPreset(
   option: NextOption,
   agent: { name: string; sandbox: string | null },
-): { pick: string; workflowRun: number | null; target: string | null } {
+): {
+  pick: string;
+  workflowRun: number | null;
+  target: string | null;
+  task: string;
+  spawn: true;
+} {
   return {
     pick: option.kind!,
     workflowRun: option.workflowRun ?? null,
     target: agent.sandbox ? agent.name : null,
+    task: '',
+    spawn: true,
   };
 }
 

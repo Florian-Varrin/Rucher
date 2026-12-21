@@ -61,6 +61,43 @@ test('merge keeps the target table line and name when it has them', () => {
   expect(carnet.table.get(PROVISIONAL)).toBeUndefined();
 });
 
+test('merge dismisses a moving card whose name the target already holds', () => {
+  const { carnet } = split();
+  carnet.launchCards.request(SESSION, { instruction: 'Keep this card' });
+  carnet.launchCards.prepare(SESSION, 1, {
+    name: 'redis-cache',
+    task: 'Add a Redis cache',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where the reads are slow.',
+  });
+  carnet.launchCards.request(PROVISIONAL, { instruction: 'Move this card' });
+  carnet.launchCards.prepare(PROVISIONAL, 2, {
+    name: 'redis-cache',
+    task: 'Add a Redis cache',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where the reads are slow.',
+  });
+  carnet.sessions.merge(PROVISIONAL, SESSION);
+  expect(carnet.launchCards.require(SESSION, 1).status).toBe('ready');
+  expect(carnet.launchCards.require(SESSION, 2).status).toBe('dismissed');
+});
+
+test('merge still moves a card whose JSON cannot be read', () => {
+  const { carnet, root } = split();
+  const other = 'c41d2e6a-7f0e-4a52-9a43-1b6f4b1f2a10';
+  carnet.sessions.ensure(other, root);
+  carnet.launchCards.request(other, { instruction: 'Bad card' });
+  carnet.db
+    .prepare(`UPDATE launch_cards SET status = 'ready', card = 'not-json' WHERE session = ?`)
+    .run(other);
+  expect(() => carnet.sessions.merge(other, SESSION)).not.toThrow();
+  expect(
+    carnet.db.prepare('SELECT session, status FROM launch_cards WHERE session = ?').get(SESSION),
+  ).toMatchObject({ session: SESSION, status: 'ready' });
+});
+
 test('merge refuses itself and unknown sessions', () => {
   const { carnet } = split();
   const codeOf = (run: () => unknown) => {

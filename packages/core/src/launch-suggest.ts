@@ -188,6 +188,12 @@ export function suggestLaunch(
     problems.push(`${model} does not take effort ${input.effort}`);
   }
 
+  const target =
+    input.target?.trim() ||
+    (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+  const targetIssue = carnet.agents.targetProblem(session.id, kind, kindDef, target);
+  if (targetIssue) problems.push(targetIssue);
+
   const needsWorkspace = WORKSPACE_PROVIDER.needed(kindDef);
   if (needsWorkspace && runsAgents(carnet, session.id)) {
     attempt(() =>
@@ -217,7 +223,12 @@ export function suggestLaunch(
           attachments: [...handed, ...added],
         })
       : null;
-  const openNames = new Set(carnet.agents.list(session.id).map((agent) => agent.name));
+  const openNames = new Set([
+    ...carnet.agents.list(session.id).map((agent) => agent.name),
+    ...carnet.launchCards
+      .open(session.id)
+      .flatMap((card) => (card.card?.name ? [card.card.name] : [])),
+  ]);
 
   return {
     kind,

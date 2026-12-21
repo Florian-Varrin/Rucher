@@ -299,7 +299,9 @@ export function serveMock(
       }
       case 'chat.send': {
         const session = String(params.session);
-        const text = String(params.text);
+        const images = Array.isArray(params.images) ? params.images : [];
+        const written = typeof params.text === 'string' ? params.text : '';
+        const text = written || (images.length > 0 ? '[image]' : '');
         const target = params.target as ChatTarget;
         queueMicrotask(() => {
           if (target.to === 'agent') return play(session, target.name, text);
@@ -456,6 +458,8 @@ export function serveMock(
         const request = {
           instruction: String(params.instruction),
           ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
+          ...(typeof params.target === 'string' ? { target: params.target } : {}),
+          ...(Array.isArray(params.attachments) ? { attachments: params.attachments } : {}),
         };
         view.cards.push({
           id,
@@ -471,7 +475,6 @@ export function serveMock(
           const prepared = suggest({
             kind: request.kind ?? 'research',
             task: request.instruction,
-            mode: 'cold',
           });
           card.status = 'ready';
           card.card = {
@@ -479,12 +482,35 @@ export function serveMock(
             task: request.instruction.split(/(?<=[.!?])\s/)[0]!.slice(0, 80),
             kind: request.kind ?? prepared.kind,
             mode: prepared.mode,
+            ...(request.target ? { target: request.target } : {}),
             ...(prepared.mission ? { mission: prepared.mission } : {}),
+            ...(request.attachments ? { attachments: request.attachments } : {}),
           };
           view.activity = 'waiting';
+          const listed = sessions.find((session) => session.id === view.id);
+          if (listed) listed.activity = 'waiting';
           changed(view.id, 'launch_card', String(id));
         }, 800);
         return { card: id };
+      }
+      case 'launch.prepare': {
+        const view = sessionView(params.session);
+        const card = view.cards.find((item) => item.id === params.card);
+        if (!card) throw new Error(`No launch card ${String(params.card)}`);
+        card.status = 'ready';
+        card.card = {
+          name: String(params.name),
+          task: String(params.task),
+          ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
+          ...(typeof params.mode === 'string' ? { mode: params.mode as 'fork' | 'cold' } : {}),
+          ...(typeof params.target === 'string' ? { target: params.target } : {}),
+          ...(typeof params.mission === 'string' ? { mission: params.mission } : {}),
+        };
+        view.activity = 'waiting';
+        const listed = sessions.find((session) => session.id === view.id);
+        if (listed) listed.activity = 'waiting';
+        queueMicrotask(() => changed(view.id, 'launch_card', String(params.card)));
+        return { card };
       }
       case 'launch.dismiss': {
         const view = sessionView(params.session);
@@ -493,15 +519,31 @@ export function serveMock(
         return { card: params.card };
       }
       case 'agent.create': {
-        const suggestion = suggest(params);
         const view = state.workspaces
           .flatMap((workspace) => workspace.sessions)
           .find((item) => item.id === params.session);
         if (!view) throw new Error(`No session ${String(params.session)}`);
+        const held = view.cards.find((card) => card.id === params.card);
+        if (params.card !== undefined && held?.status !== 'ready') {
+          throw new Error(`Launch card ${Number(params.card)} is not ready`);
+        }
+        const fields = held?.card;
+        const suggestion = suggest({
+          ...params,
+          name: params.name ?? fields?.name,
+          task: params.task ?? fields?.task,
+          kind: params.kind ?? fields?.kind,
+          mode: params.mode ?? fields?.mode,
+        });
         const agent: AgentView = {
           ...structuredClone(agentCreate.response.result.agent),
           id: 100 + view.agents.length,
-          name: String(params.name),
+          name:
+            typeof params.name === 'string'
+              ? params.name
+              : typeof fields?.name === 'string'
+                ? fields.name
+                : '',
           kind: suggestion.kind,
         };
         view.agents.push(agent);
@@ -588,6 +630,7 @@ function withAgent(state: Snapshot): Snapshot {
     compact: true,
     images: true,
   });
+  if (state.runners[0]) state.runners[0].images = true;
   return state;
 }
 

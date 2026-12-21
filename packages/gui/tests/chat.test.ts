@@ -366,4 +366,6 @@ test('the composer keymap leaves Alt+arrows to the app shortcuts', async () => {
     false,
   );
   expect(kept.some((b) => b.key === 'ArrowUp')).toBe(true);
+  expect(kept.some((b) => b.key === 'Alt-l' || b.mac === 'Ctrl-l')).toBe(false);
+  expect(kept.some((b) => b.key === 'Escape')).toBe(false);
 });

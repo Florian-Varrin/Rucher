@@ -145,8 +145,15 @@ test('events from the history stay out of the messages view and out of the conte
   ]);
   expect(thread.items.map((item) => item.kind)).toEqual(['message', 'event', 'message']);
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'message']);
+  addUserMessage(thread, 'img', '', [{ mediaType: 'image/png', data: 'QQ==' }]);
+  expect(visibleItems(thread).map((item) => item.id)).toContain('img');
   thread.mode = 'full';
-  expect(visibleItems(thread).map((item) => item.kind)).toEqual(['message', 'event', 'message']);
+  expect(visibleItems(thread).map((item) => item.kind)).toEqual([
+    'message',
+    'event',
+    'message',
+    'message',
+  ]);
 });
 
 test('a transcript read again adds only the entries it did not show', () => {

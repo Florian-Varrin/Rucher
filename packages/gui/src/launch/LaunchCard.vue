@@ -13,6 +13,7 @@ import {
   launchOptions,
   modelChoices,
   moveActive,
+  needsTarget,
   plansKinds,
   summaryLine,
 } from './launch.ts';
@@ -47,6 +48,27 @@ const active = ref(-1);
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
 const needsRepo = computed(() => (suggestion.value?.repos.length ?? 0) > 1);
+const pickedKind = computed(() => {
+  const workflow = state.workflows.find((row) => row.name === form.pick);
+  const name = workflow?.steps?.[0] ?? form.pick;
+  return state.kinds.find((row) => row.name === name);
+});
+const showTarget = computed(() => needsTarget(pickedKind.value) || Boolean(form.target));
+const targetChoices = computed(() => {
+  const view = treeOf(props.desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((session) => session.id === state.session)?.view;
+  const worktree = new Set(
+    state.kinds.filter((row) => row.access?.includes('worktree')).map((row) => row.name),
+  );
+  const names = [
+    'main',
+    ...(view?.agents ?? [])
+      .filter((agent) => worktree.has(agent.kind) && agent.status !== 'running')
+      .map((agent) => agent.name),
+  ];
+  return form.target && !names.includes(form.target) ? [...names, form.target] : names;
+});
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
@@ -345,7 +367,31 @@ function key(event: KeyboardEvent): void {
       </template>
 
       <template v-else>
-        <p v-if="form.target" class="hint" data-testid="launch-target">On {{ form.target }}</p>
+        <TextEditor
+          :model-value="form.task"
+          label="Task"
+          testid="launch-card-task"
+          placeholder="What this agent does"
+          :rows="3"
+          @update:model-value="launcher.setTask"
+          @submit="submit"
+        />
+        <label v-if="showTarget" class="field">
+          <span>Target</span>
+          <select
+            :value="form.target ?? ''"
+            data-testid="launch-target"
+            @change="
+              ((form.target = ($event.target as HTMLSelectElement).value || null),
+              launcher.changed())
+            "
+          >
+            <option value="" :disabled="needsTarget(pickedKind)">
+              {{ needsTarget(pickedKind) ? 'Pick the agent or main this works on' : 'none' }}
+            </option>
+            <option v-for="name in targetChoices" :key="name" :value="name">{{ name }}</option>
+          </select>
+        </label>
         <p v-if="summary" class="summary" data-testid="launch-summary">
           <code>{{ summary }}</code>
         </p>

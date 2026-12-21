@@ -8,7 +8,14 @@ import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge, statusLine } from '../desk/context.ts';
 import { runTag, sessionState } from '../desk/status.ts';
-import { activityLine, contextOf, runnerOf, targetRuns, workingRow } from './activity.ts';
+import {
+  activityLine,
+  contextOf,
+  imagesAccepted as harnessImages,
+  runnerOf,
+  targetRuns,
+  workingRow,
+} from './activity.ts';
 import { createFollow } from './follow.ts';
 import {
   clipboardImages,
@@ -251,16 +258,21 @@ async function loadKinds(): Promise<void> {
   }
 }
 
-const imagesAccepted = computed(() => runner.value?.images === true);
+const imagesAccepted = computed(() =>
+  target.value ? harnessImages(state, target.value.session, target.value.agent) : false,
+);
 
 async function paste(event: ClipboardEvent): Promise<void> {
-  if (event.clipboardData?.getData('text/plain')) return;
   const files = clipboardImages(event.clipboardData);
   if (files.length === 0) return;
-  event.preventDefault();
-  event.stopPropagation();
+  if (!event.clipboardData?.getData('text/plain')) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
   if (!imagesAccepted.value) {
-    imageNotice.value = `${targetName.value} cannot take images.`;
+    if (!event.clipboardData?.getData('text/plain')) {
+      imageNotice.value = `${targetName.value} cannot take images.`;
+    }
     return;
   }
   imageNotice.value = null;

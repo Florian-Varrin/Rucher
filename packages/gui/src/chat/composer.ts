@@ -16,11 +16,11 @@ interface Binding {
   win?: string;
 }
 
-// Alt+arrows are the app's agent and session shortcuts: the editor's line moves must not take them.
+// Alt+arrows, Alt+L and Esc belong to the app: the editor must not take them.
 export function withoutAltArrows<T extends Binding>(bindings: readonly T[]): T[] {
-  const alt = /Alt-Arrow(Up|Down)/;
+  const taken = /Alt-Arrow(Up|Down)|(?:^|-)(?:Alt|Ctrl)-l$|^Escape$/;
   return bindings.filter(
     (binding) =>
-      ![binding.key, binding.mac, binding.linux, binding.win].some((k) => k && alt.test(k)),
+      ![binding.key, binding.mac, binding.linux, binding.win].some((k) => k && taken.test(k)),
   );
 }

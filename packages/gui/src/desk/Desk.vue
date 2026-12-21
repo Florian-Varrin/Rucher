@@ -168,7 +168,7 @@ const waitingCount = computed(
 // The first thing to act on, else the first button of the Desk.
 function focus(): void {
   const target =
-    list.value?.querySelector<HTMLElement>('.agent') ??
+    list.value?.querySelector<HTMLElement>('.main-wait, .agent') ??
     root.value?.querySelector<HTMLElement>('button:not(:disabled)');
   target?.focus();
 }

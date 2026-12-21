@@ -59,6 +59,7 @@ export const LaunchCardFieldsSchema = z.object({
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
   repo: z.string().min(1).optional(),
+  target: z.string().min(1).optional(),
   // Required when cold.
   mission: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
@@ -70,6 +71,7 @@ export const LaunchRequestSchema = z.object({
   instruction: z.string().min(1),
   // The kind or the workflow the human chose; the main does not re-decide it.
   kind: z.string().min(1).optional(),
+  target: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
 });
 export type LaunchRequest = z.infer<typeof LaunchRequestSchema>;

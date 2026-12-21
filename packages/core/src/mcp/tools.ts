@@ -228,7 +228,14 @@ const launchPrepare = defineTool({
     harness: z.enum(HARNESSES).optional(),
     effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
     repo,
-    mission: launchFields.mission,
+    target: launchFields.target,
+    mission: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+      ),
     attachments: launchFields.attachments,
     deliver,
   }),
@@ -241,6 +248,7 @@ const launchPrepare = defineTool({
         task: args.task,
         kind: args.kind,
         workflowRun: args.workflow_run,
+        target: args.target,
         mode: args.mode,
         model: args.model,
         harness: args.harness,
@@ -250,7 +258,10 @@ const launchPrepare = defineTool({
         attachments: args.attachments,
         deliver: deliverInput(args.deliver),
       },
-      { forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null },
+      {
+        forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
+        ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+      },
     );
     return { text: `Launch card ${card.id} is ready for the human. Do not launch it.` };
   },

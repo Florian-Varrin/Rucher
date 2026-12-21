@@ -188,10 +188,12 @@ test('a spawn from a finished agent names a fresh agent, not the one it works on
   await launcher.open(
     SESSION,
     'shop',
-    { task: 'Review redis-client', pick: 'review', workflowRun: 4, target: 'redis-client' },
+    { pick: 'review', workflowRun: 4, target: 'redis-client', spawn: true },
     ['redis-client'],
   );
+  expect(launcher.state.step).toBe('card');
   expect(launcher.state.form.pick).toBe('review');
+  launcher.setTask('Review redis-client');
   expect(launcher.state.form.name).toBe('redis-client-2');
   launcher.setTask('Review the redis-client keys');
   expect(launcher.state.form.name).toBe('the-redis-client');

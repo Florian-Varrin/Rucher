@@ -415,24 +415,33 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 }
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
-function checkTarget(ctx: Ctx, session: string, target: string): void {
-  if (mainTargetRange(target) !== undefined) return;
+function checkTarget(ctx: Ctx, session: string, target: string): string | null {
+  if (mainTargetRange(target) !== undefined) return null;
   const agent = getAgent(ctx, session, target);
   if (!agent || agentAccess(agent) !== 'worktree') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
-    );
+    return `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`;
   }
-  if (agent.status === 'running') {
-    throw new RucherError('INVALID_TARGET', `Target "${target}" is still running`);
-  }
+  if (agent.status === 'running') return `Target "${target}" is still running`;
   if (agent.status === 'closed') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is closed; target main[:<range>] instead`,
-    );
+    return `Target "${target}" is closed; target main[:<range>] instead`;
   }
+  return null;
+}
+
+/** Why this kind cannot take the given target; null when it can. */
+export function targetProblem(
+  ctx: Ctx,
+  session: string,
+  kind: string,
+  kindDef: Pick<KindDefinition, 'target'>,
+  raw: string | undefined,
+): string | null {
+  const target = raw?.trim() || null;
+  if (kindDef.target === 'required' && !target) {
+    return `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`;
+  }
+  if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
+  return target ? checkTarget(ctx, session, target) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -443,18 +452,9 @@ function targetFor(
   kindDef: KindDefinition,
   raw: string | undefined,
 ): string | null {
-  const target = raw?.trim() || null;
-  if (kindDef.target === 'required' && !target) {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
-    );
-  }
-  if (kindDef.target === 'none' && target) {
-    throw new RucherError('INVALID_TARGET', `A ${kind} agent takes no target`);
-  }
-  if (target) checkTarget(ctx, session, target);
-  return target;
+  const problem = targetProblem(ctx, session, kind, kindDef, raw);
+  if (problem) throw new RucherError('INVALID_TARGET', problem);
+  return raw?.trim() || null;
 }
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {

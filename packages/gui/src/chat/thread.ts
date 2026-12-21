@@ -331,7 +331,7 @@ export function visibleItems(thread: Thread): ThreadItem[] {
     (item) =>
       item.kind !== 'tools' &&
       item.kind !== 'event' &&
-      (item.kind !== 'message' || item.text !== ''),
+      (item.kind !== 'message' || item.text !== '' || (item.images?.length ?? 0) > 0),
   );
 }
 

@@ -93,9 +93,7 @@ test('a failed launch leaves the card ready, and a dismissed card cannot be laun
   const { carnet } = withSession();
   carnet.launchCards.request(SESSION, { instruction: 'a' });
   carnet.launchCards.prepare(SESSION, 1, PREPARED);
-  expect(() =>
-    carnet.agents.create(SESSION, { name: 'x', task: 't', kind: 'research', cold: true, card: 1 }),
-  ).toThrow(/mission/);
+  expect(() => carnet.agents.create(SESSION, { name: 'plan-cache', card: 1 })).toThrow(/kind word/);
   expect(carnet.launchCards.require(SESSION, 1).status).toBe('ready');
   carnet.launchCards.dismiss(SESSION, 1);
   expect(carnet.launchCards.open(SESSION)).toEqual([]);
@@ -161,6 +159,65 @@ test('a card is checked like agent.create: no kind word in the name, a fork poss
       { forkUnavailable: 'the main has no conversation yet' },
     ),
   ).toThrow(/No fork: the main has no conversation yet/);
+});
+
+test('agent.create with a card takes the stored fields when the client omits them', () => {
+  const { carnet } = withSession();
+  carnet.launchCards.request(SESSION, { instruction: 'Look at the cache' });
+  carnet.launchCards.prepare(SESSION, 1, PREPARED);
+  const { agent } = carnet.agents.create(SESSION, { card: 1 });
+  expect(agent).toMatchObject({ name: 'redis-cache', kind: 'research' });
+  expect(carnet.launchCards.require(SESSION, 1).status).toBe('launched');
+});
+
+test('an empty attachments list keeps the request attachments', () => {
+  const { carnet, root } = withSession();
+  const doc = join(root, 'api', 'cache.md');
+  writeFileSync(doc, '# Cache\n');
+  const attachments = [{ type: 'doc' as const, path: doc }];
+  carnet.launchCards.request(SESSION, { instruction: 'a', kind: 'research', attachments });
+  carnet.launchCards.prepare(SESSION, 1, { ...PREPARED, attachments: [] });
+  expect(carnet.launchCards.require(SESSION, 1).card?.attachments).toEqual(attachments);
+});
+
+test('prepare refuses a review with no target, and an archived session', () => {
+  const { carnet } = withSession();
+  carnet.launchCards.request(SESSION, { instruction: 'Review it', kind: 'review' });
+  expect(() =>
+    carnet.launchCards.prepare(SESSION, 1, {
+      name: 'cache-check',
+      task: 'Review the cache',
+      kind: 'review',
+      mode: 'cold',
+      mission: 'Review the cache.',
+    }),
+  ).toThrow(/needs a target/);
+  carnet.sessions.drop(SESSION);
+  expect(() => carnet.launchCards.request(SESSION, { instruction: 'again' })).toThrow(/archived/);
+});
+
+test('launch.suggest skips a name a ready card already holds', () => {
+  const { carnet } = withSession();
+  carnet.launchCards.request(SESSION, { instruction: 'Add a Redis cache' });
+  carnet.launchCards.prepare(SESSION, 1, { ...PREPARED, name: 'add-redis-cache' });
+  const suggestion = carnet.suggestLaunch(
+    SESSION,
+    { kind: 'research', task: 'Add a Redis cache' },
+    { forkUnavailable: null },
+  );
+  expect(suggestion.name).toBe('add-redis-cache-2');
+});
+
+test('an unreadable ready card is skipped and does not keep the session waiting', () => {
+  const { carnet } = withSession();
+  carnet.launchCards.request(SESSION, { instruction: 'Look at the cache' });
+  carnet.launchCards.prepare(SESSION, 1, PREPARED);
+  carnet.db.prepare(`UPDATE launch_cards SET card = 'not-json' WHERE id = 1`).run();
+  expect(carnet.launchCards.open(SESSION)).toEqual([]);
+  expect(() => carnet.launchCards.require(SESSION, 1)).toThrow(/unreadable/);
+  const view = carnet.status.session(carnet.sessions.require(SESSION));
+  expect(view.cards).toEqual([]);
+  expect(view.activity).not.toBe('waiting');
 });
 
 test('a name held by another ready card is refused', () => {

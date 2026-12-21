@@ -174,6 +174,7 @@ export class Runners {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
     forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
+    efforts: (model) => this.options.harness.capabilities.effort(model),
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };

@@ -187,10 +187,13 @@ test('the palette shows each action with its key', async () => {
 });
 
 test('a confirm action arms on the first pick and runs on the second', async () => {
-  const { pickOutcome } = await import('../src/palette/confirm.ts');
+  const { enterPick, pickOutcome } = await import('../src/palette/confirm.ts');
   const drop = { id: 'drop-agent', confirm: 'Confirm' };
   expect(pickOutcome(drop, null)).toEqual({ run: false, armed: 'drop-agent' });
   expect(pickOutcome(drop, 'drop-agent')).toEqual({ run: true, armed: null });
   expect(pickOutcome(drop, 'archive')).toEqual({ run: false, armed: 'drop-agent' });
   expect(pickOutcome({ id: 'config' }, null)).toEqual({ run: true, armed: null });
+  const rows = [{ id: 'config' }, drop];
+  expect(enterPick(rows, 'drop-agent')).toEqual(drop);
+  expect(enterPick(rows, null)).toEqual(rows[0]);
 });

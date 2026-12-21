@@ -44,12 +44,47 @@ function workLine(thread: Thread | undefined): string | null {
 }
 
 export function runnerOf(
-  state: Pick<DeskState, 'snapshot'>,
+  state: { snapshot: { runners: readonly RunnerInfo[] } | null },
   session: string,
   agent: string | null,
 ): RunnerInfo | undefined {
   return state.snapshot?.runners.find(
     (runner) => runner.session === session && (runner.agent ?? null) === agent,
+  );
+}
+
+type ImageSnapshot = {
+  runners: readonly RunnerInfo[];
+  workspaces?: readonly {
+    sessions: readonly {
+      id: string;
+      harness?: string | null | undefined;
+      agents: readonly { name: string; harness?: string | null | undefined }[];
+    }[];
+  }[];
+};
+
+function harnessOf(snapshot: ImageSnapshot | null, session: string, agent: string | null) {
+  const view = snapshot?.workspaces
+    ?.flatMap((workspace) => workspace.sessions)
+    .find((item) => item.id === session);
+  if (!view) return null;
+  if (agent === null) return view.harness ?? null;
+  return view.agents.find((item) => item.name === agent)?.harness ?? null;
+}
+
+// A waiting agent has no runner row; use a live runner of the same harness.
+export function imagesAccepted(
+  state: { snapshot: ImageSnapshot | null },
+  session: string,
+  agent: string | null,
+): boolean {
+  const own = runnerOf(state, session, agent);
+  if (own) return own.images === true;
+  const harness = harnessOf(state.snapshot, session, agent);
+  if (!harness) return false;
+  return (state.snapshot?.runners ?? []).some(
+    (runner) => runner.session === session && runner.harness === harness && runner.images === true,
   );
 }
 

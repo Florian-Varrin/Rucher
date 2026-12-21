@@ -6,3 +6,11 @@ export function pickOutcome(
   if (action.confirm && armed !== action.id) return { run: false, armed: action.id };
   return { run: true, armed: null };
 }
+
+// Enter runs the armed confirm when there is one, else the first filtered action.
+export function enterPick<T extends { id: string }>(
+  items: readonly T[],
+  armed: string | null,
+): T | undefined {
+  return (armed && items.find((item) => item.id === armed)) || items[0];
+}
