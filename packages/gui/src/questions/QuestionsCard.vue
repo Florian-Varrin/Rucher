@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { QuestionData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import {
   DISCUSS,
@@ -17,7 +19,7 @@ const props = defineProps<{ desk: Desk; session: string; agent: string }>();
 const emit = defineEmits<{ close: []; discuss: [] }>();
 
 const root = ref<HTMLElement | null>(null);
-const freeField = ref<HTMLTextAreaElement | null>(null);
+const freeField = ref<InstanceType<typeof TextEditor> | null>(null);
 const state = reactive({
   questions: [] as QuestionData[],
   discussing: [] as number[],
@@ -112,7 +114,7 @@ function shortcut(event: KeyboardEvent): void {
   }
   if (state.free || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
-  if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
+  if (isTyping(target)) return;
   const option = optionForKey(event.key, options.value);
   if (option) {
     event.preventDefault();
@@ -177,15 +179,15 @@ onMounted(() => {
       </p>
 
       <form class="free" @submit.prevent="answerFreely">
-        <textarea
+        <TextEditor
           v-if="state.free"
           ref="freeField"
           v-model="state.freeText"
-          rows="2"
-          aria-label="Your answer"
+          label="Your answer"
           placeholder="Your answer · Enter records it"
-          data-testid="question-free"
-          @keydown.enter.exact.prevent="answerFreely"
+          testid="question-free"
+          enter-submits
+          @submit="answerFreely"
         />
         <div class="actions">
           <button
@@ -297,11 +299,8 @@ kbd {
   color: var(--muted);
   margin-right: 4px;
 }
-.free textarea {
-  width: 100%;
-  box-sizing: border-box;
+.free .text-editor {
   margin-top: 8px;
-  padding: 6px;
 }
 .actions {
   display: flex;

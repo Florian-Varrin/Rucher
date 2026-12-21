@@ -1,14 +1,10 @@
 <script setup lang="ts">
 import { history, historyKeymap, defaultKeymap, insertNewline } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
-import {
-  drawSelection,
-  EditorView,
-  keymap,
-  placeholder as placeholderText,
-} from '@codemirror/view';
+import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
 import { escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
@@ -78,34 +74,6 @@ const escape = Prec.highest(
   }),
 );
 
-const theme = EditorView.theme({
-  '&': { color: 'inherit', backgroundColor: 'transparent', fontSize: 'inherit' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.5', maxHeight: '40vh', overflow: 'auto' },
-  '.cm-content': {
-    padding: '8px 10px 2px',
-    minHeight: '3em',
-    caretColor: 'var(--accent, #f59e0b)',
-  },
-  '.cm-line': { padding: '0' },
-  '.cm-placeholder': { color: 'var(--muted-2, #85857f)' },
-  '.cm-cursor': { borderLeftColor: 'var(--accent, #f59e0b)' },
-  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground':
-    {
-      background: 'rgb(245 158 11 / 0.3)',
-    },
-  '.cm-fat-cursor': {
-    background: 'var(--accent, #f59e0b) !important',
-    color: '#1a1204 !important',
-  },
-  '&:not(.cm-focused) .cm-fat-cursor': {
-    background: 'none !important',
-    outline: '1px solid var(--accent, #f59e0b)',
-  },
-  '.cm-vim-panel': { padding: '0 10px', fontFamily: 'var(--mono)', fontSize: 'var(--fs-s, 11px)' },
-  '.cm-vim-panel input': { background: 'none', border: 'none', outline: 'none' },
-});
-
 function contentAttributes() {
   return EditorView.contentAttributes.of({
     'aria-label': props.label,
@@ -140,10 +108,7 @@ onMounted(() => {
         ),
         history(),
         keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
-        drawSelection(),
-        EditorState.allowMultipleSelections.of(true),
-        EditorView.lineWrapping,
-        theme,
+        ...baseExtensions,
         hint.of(placeholderText(props.placeholder)),
         attributes.of(contentAttributes()),
         editable.of(editableState()),
@@ -193,13 +158,6 @@ watch(
   () => props.placeholder,
   (text) => view?.dispatch({ effects: hint.reconfigure(placeholderText(text)) }),
 );
-
-// Tab moves focus out of the field in every vim mode: the editor never sees it.
-function leaveOnTab(event: KeyboardEvent): void {
-  if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
-    event.stopPropagation();
-  }
-}
 
 defineExpose({
   focus: () => view?.focus(),

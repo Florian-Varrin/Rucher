@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { isTyping } from '../shell/commands.ts';
 import { kindWords } from '../launch/launch.ts';
 import type { Desk } from '../desk/store.ts';
 import {
@@ -229,7 +230,7 @@ function shortcut(event: KeyboardEvent): void {
   }
   if (state.ignoring || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
-  if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
+  if (isTyping(target)) return;
   if (!current.value) return;
   if (event.key === '1') {
     event.preventDefault();

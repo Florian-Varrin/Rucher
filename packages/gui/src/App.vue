@@ -37,6 +37,7 @@ import {
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
+import { vimStore } from './ui/vim.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
@@ -96,7 +97,6 @@ function revealFound(session: string, resume: boolean): void {
   workspaces.reveal({ session, agent: null }, resume);
 }
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
-const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
 const deskView = ref<InstanceType<typeof Desk> | null>(null);
 
@@ -220,7 +220,7 @@ const host: CommandHost = {
     const thread = selectedThread.value;
     if (target && thread) chat.setMode(target, thread.mode === 'full' ? 'messages' : 'full');
   },
-  toggleVim: () => chatView.value?.toggleVim(),
+  toggleVim: () => vimStore.toggle(),
   stop() {
     if (state.selected) void chat.interrupt(state.selected);
   },
@@ -378,7 +378,6 @@ onUnmounted(() => {
       <main class="panel center" data-testid="panel-center">
         <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center" />
         <Chat
-          ref="chatView"
           v-show="!panel"
           :desk="desk"
           :chat="chat"

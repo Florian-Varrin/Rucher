@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TextEditor from '../ui/TextEditor.vue';
 import {
   DEFINITION_LAYERS,
   DEFINITION_NAME,
@@ -232,7 +233,13 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
 
       <label v-if="state.raw != null && !state.draft" class="block">
         <span class="title">File</span>
-        <textarea v-model="state.raw" rows="16" data-testid="definition-raw" @input="changed" />
+        <TextEditor
+          v-model="state.raw"
+          label="File"
+          :rows="16"
+          testid="definition-raw"
+          @update:model-value="changed()"
+        />
       </label>
       <div v-if="state.raw != null && !state.draft" class="actions">
         <button
@@ -404,10 +411,11 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           <span class="title">
             {{ state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes (markdown)' }}
           </span>
-          <textarea
+          <TextEditor
             v-model="state.draft.body"
-            rows="10"
-            data-testid="draft-body"
+            :label="state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes (markdown)'"
+            :rows="10"
+            testid="draft-body"
             :placeholder="state.draft.extends ? 'empty: the base\'s' : ''"
           />
         </label>
@@ -600,8 +608,7 @@ h4 {
   flex-direction: column;
   gap: 6px;
 }
-.prompt,
-textarea {
+.prompt {
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--border, #2c2e34);
@@ -609,6 +616,10 @@ textarea {
   background: var(--panel, #17181b);
   color: var(--fg, #e6e6e3);
   white-space: pre-wrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs, 12px);
+}
+.block :deep(.cm-editor) {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--fs, 12px);
 }

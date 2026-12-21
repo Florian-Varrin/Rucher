@@ -24,6 +24,7 @@ import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import { type StreamMode, visibleItems } from './thread.ts';
 import Composer from './Composer.vue';
+import { vimStore } from '../ui/vim.ts';
 import type { VimMode } from './composer.ts';
 import ReferencesPanel from '../references/References.vue';
 import ThreadItem from './ThreadItem.vue';
@@ -103,11 +104,8 @@ const working = computed(() =>
 
 const composer = ref<InstanceType<typeof Composer> | null>(null);
 const vimMode = ref<VimMode>('insert');
-const VIM_KEY = 'rucher.gui.vim';
-const vimOn = ref(globalThis.localStorage?.getItem(VIM_KEY) === 'on');
 function toggleVim(): void {
-  vimOn.value = !vimOn.value;
-  globalThis.localStorage?.setItem(VIM_KEY, vimOn.value ? 'on' : 'off');
+  vimStore.toggle();
   composer.value?.focus();
 }
 
@@ -556,8 +554,6 @@ function stop(): void {
   if (target.value) void props.chat.interrupt(target.value);
 }
 
-defineExpose({ toggleVim });
-
 function setMode(mode: StreamMode): void {
   if (target.value) props.chat.setMode(target.value, mode);
 }
@@ -801,7 +797,7 @@ function setMode(mode: StreamMode): void {
         <Composer
           ref="composer"
           v-model="draft"
-          :vim="vimOn"
+          :vim="vimStore.on"
           :label="`Message to ${targetName}`"
           :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
           :disabled="state.connection !== 'open' || locked"
@@ -815,13 +811,15 @@ function setMode(mode: StreamMode): void {
               type="button"
               class="vim-toggle"
               data-testid="vim-toggle"
-              :aria-pressed="vimOn"
+              :aria-pressed="vimStore.on"
               title="Vim mode: Esc for normal mode, Esc again to leave the composer"
               @click="toggleVim"
             >
               vim
             </button>
-            <span v-if="vimOn" class="vim" data-testid="vim-mode">{{ vimMode.toUpperCase() }}</span>
+            <span v-if="vimStore.on" class="vim" data-testid="vim-mode">{{
+              vimMode.toUpperCase()
+            }}</span>
           </span>
           <span class="actions">
             <button

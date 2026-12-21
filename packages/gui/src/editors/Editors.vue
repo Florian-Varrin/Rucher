@@ -33,21 +33,21 @@ const groups = computed(() =>
   }).filter((group) => group.rows.length > 0 || group.layer === 'user'),
 );
 
-// Esc closes the modal from anywhere, focus lost to the page included; focus goes back where it was.
+// Esc closes the modal from anywhere, focus lost to the page included, unless a field took it; focus goes back where it was.
 const opener = document.activeElement as HTMLElement | null;
 function onKey(event: KeyboardEvent): void {
-  if (props.page || event.key !== 'Escape') return;
+  if (props.page || event.key !== 'Escape' || event.defaultPrevented) return;
   event.preventDefault();
   event.stopPropagation();
   props.editors.hide();
 }
 onMounted(() => {
   if (props.page) return;
-  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keydown', onKey);
   void nextTick(() => dialog.value?.focus());
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKey, true);
+  window.removeEventListener('keydown', onKey);
   if (!props.page) opener?.focus();
 });
 

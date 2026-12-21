@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import { runTag, statusEmoji } from '../desk/status.ts';
 import { markdownBlocks } from './markdown.ts';
@@ -80,9 +82,10 @@ const planBlocks = computed(() => {
 
 async function focusFirst(): Promise<void> {
   await nextTick();
-  root.value
-    ?.querySelector<HTMLElement>('button.recommended, [data-autofocus], .done button')
-    ?.focus();
+  const target = root.value?.querySelector<HTMLElement>(
+    'button.recommended, [data-autofocus], .done button',
+  );
+  (target?.querySelector<HTMLElement>('.cm-content') ?? target)?.focus();
 }
 
 async function load(): Promise<void> {
@@ -269,7 +272,7 @@ function shortcut(event: KeyboardEvent): void {
   }
   if (state.step.type !== 'options' || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
-  if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
+  if (isTyping(target)) return;
   const option = options.value[Number(event.key) - 1];
   if (option) {
     event.preventDefault();
@@ -431,13 +434,12 @@ onMounted(() => {
         </li>
       </ol>
       <form class="free" @submit.prevent="sendModify">
-        <textarea
+        <TextEditor
           v-model="state.modify"
-          rows="2"
-          aria-label="Changes to ask for"
+          label="Changes to ask for"
           placeholder="Modify: the changes to ask for · Ctrl+Enter sends them"
-          data-testid="report-modify"
-          @keydown.enter.ctrl.prevent="sendModify"
+          testid="report-modify"
+          @submit="sendModify"
         />
         <div class="actions">
           <button
@@ -457,12 +459,7 @@ onMounted(() => {
       @submit.prevent="emit('inMain', state.text)"
     >
       <p>The main does it until the server applies: this message goes to it.</p>
-      <textarea
-        v-model="state.text"
-        rows="2"
-        aria-label="Message to the main"
-        data-testid="report-main-message"
-      />
+      <TextEditor v-model="state.text" label="Message to the main" testid="report-main-message" />
       <div class="actions">
         <button
           type="submit"
@@ -508,17 +505,17 @@ onMounted(() => {
           cold
         </label>
       </fieldset>
-      <textarea
+      <TextEditor
         v-if="state.promote.mode !== 'fork'"
         v-model="state.promote.mission"
-        rows="3"
-        aria-label="Mission"
+        :rows="3"
+        label="Mission"
         :placeholder="
           state.promote.mode === 'cold'
             ? 'Mission: what it should do, since it will not see the conversation'
             : 'Mission, if it continues cold'
         "
-        data-testid="promote-mission"
+        testid="promote-mission"
       />
       <label v-if="state.promote.repos.length" class="field">
         <span>Repo</span>
@@ -556,11 +553,11 @@ onMounted(() => {
       "
     >
       <p>What {{ state.step.target }} should rework:</p>
-      <textarea
+      <TextEditor
         v-model="state.text"
-        rows="3"
-        aria-label="What to rework"
-        data-testid="send-back-text"
+        :rows="3"
+        label="What to rework"
+        testid="send-back-text"
         data-autofocus
       />
       <div class="actions">
@@ -724,7 +721,9 @@ kbd {
   color: var(--muted);
   margin-right: 0.3rem;
 }
-.free textarea,
+.free .text-editor {
+  margin-top: 0.6rem;
+}
 .field select {
   width: 100%;
   box-sizing: border-box;

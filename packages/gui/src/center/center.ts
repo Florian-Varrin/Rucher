@@ -8,8 +8,9 @@ export type CenterView =
 
 const NOTICE_MS = 6000;
 
+// A field that took Esc itself (leaving a vim mode) marks the event prevented.
 export function closesPanel(event: KeyboardEvent): boolean {
-  if (event.key !== 'Escape') return false;
+  if (event.key !== 'Escape' || event.defaultPrevented) return false;
   const target = event.target as HTMLElement | null;
   return target?.tagName !== 'TEXTAREA' && target?.tagName !== 'INPUT';
 }
