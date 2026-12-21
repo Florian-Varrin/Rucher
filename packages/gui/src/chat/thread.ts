@@ -1,4 +1,4 @@
-import type { ChatImage, ChatTextMessageEvent, EventPayload, MethodResult } from '@rucher/protocol';
+import type { ChatImage, EventPayload, MethodResult } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -46,7 +46,7 @@ export interface EventItem {
   text: string;
 }
 
-// What happened on one of the session's agents, for this client only: the main is not told.
+// What happened on one of the session's agents: a line of the server's log, the main is not told.
 export interface AgentItem {
   kind: 'agent';
   id: string;
@@ -95,7 +95,7 @@ export interface Thread {
 
 export type ChatEvent =
   | ({ type: 'delta' } & EventPayload<'chat.delta'>)
-  | ({ type: 'message' } & ChatTextMessageEvent)
+  | ({ type: 'message' } & EventPayload<'chat.message'>)
   | ({ type: 'reasoning' } & EventPayload<'chat.reasoning'>)
   | ({ type: 'tool' } & EventPayload<'chat.tool'>);
 
@@ -195,6 +195,18 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       break;
     }
     case 'message': {
+      if (event.kind === 'agent') {
+        if (!thread.items.some((item) => item.id === event.messageId)) {
+          thread.items.push({
+            kind: 'agent',
+            id: event.messageId,
+            at: event.at,
+            agent: event.about,
+            text: event.text,
+          });
+        }
+        break;
+      }
       if (event.kind === 'event') {
         thread.items.push({ kind: 'event', id: event.messageId, text: event.text });
         break;
@@ -258,16 +270,6 @@ export function addUserMessage(
   });
 }
 
-export function addAgentLine(
-  thread: Thread,
-  id: string,
-  at: string,
-  agent: string,
-  text: string,
-): void {
-  thread.items.push({ kind: 'agent', id, at, agent, text });
-}
-
 export function addNotice(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'notice', id, text });
 }
@@ -309,6 +311,16 @@ function entryItems(entry: HistoryEntry): EntryItems {
   const key = `${entry.role}\n${text}`;
   if (entry.kind === 'event') {
     return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
+  }
+  if (entry.kind === 'agent') {
+    const agent: AgentItem = {
+      kind: 'agent',
+      id: entry.id,
+      at: entry.at ?? '',
+      agent: entry.about ?? '',
+      text,
+    };
+    return { entry, key, at: entry.at, items: [agent] };
   }
   const items: ThreadItem[] = [];
   if (split) {
@@ -360,7 +372,9 @@ function liveHas(items: ThreadItem[], skip: number) {
     item.kind === 'message' && item.reasoning ? [item.reasoning.text] : [],
   );
   let next = keys.length - 1 - skip;
+  const logged = new Set(items.filter((item) => item.kind === 'agent').map((item) => item.id));
   const shown = ({ entry, key }: EntryItems): boolean => {
+    if (entry.kind === 'agent') return logged.has(entry.id);
     if (entry.text !== '') {
       if (next < 0 || keys[next] !== key) return false;
       next--;
@@ -371,21 +385,6 @@ function liveHas(items: ThreadItem[], skip: number) {
     return false;
   };
   return { shown, matched: () => keys.length - 1 - next };
-}
-
-// The agent lines logged before any live line go between the history entries by time.
-function interleave(entries: { at: string | null; items: ThreadItem[] }[], live: ThreadItem[]) {
-  const lead = live.findIndex((item) => item.kind !== 'agent');
-  const early = (lead < 0 ? live : live.slice(0, lead)) as AgentItem[];
-  const items: ThreadItem[] = [];
-  let next = 0;
-  for (const entry of entries) {
-    while (next < early.length && entry.at !== null && early[next]!.at < entry.at) {
-      items.push(early[next++]!);
-    }
-    items.push(...entry.items);
-  }
-  return [...items, ...live.slice(next)];
 }
 
 // What the thread does not show yet of an entry: its calls by id, the rest by item id.
@@ -425,8 +424,12 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
     while (keep > 0 && live.shown(entries[keep - 1]!)) keep--;
     thread.liveMatched = live.matched();
   }
-  thread.items = interleave(entries.slice(0, keep), thread.items);
-  markHistory(thread, entries.slice(0, keep));
+  const kept = entries.slice(0, keep);
+  const placed = new Set(kept.flatMap((each) => each.items.map((item) => item.id)));
+  const live = thread.items.filter((item) => item.kind !== 'agent' || !placed.has(item.id));
+  const added = fresh({ ...thread, items: live }, kept);
+  thread.items = [...added.flatMap((each) => each.items), ...live];
+  markHistory(thread, added);
   thread.history = 'loaded';
   thread.start = page.start ?? null;
   thread.total = page.total ?? null;
@@ -448,7 +451,7 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
     thread.liveMatched = live.matched();
   }
   const added = fresh(thread, entries.slice(0, keep));
-  thread.items = interleave(added, thread.items);
+  thread.items = [...added.flatMap((each) => each.items), ...thread.items];
   markHistory(thread, added);
   thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
   if (page.messages[0]) thread.oldest = page.messages[0].id;
@@ -461,8 +464,8 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
 export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
   const seen = new Set(thread.items.map((item) => item.id));
   for (const entry of page.messages) {
-    if (entry.kind !== 'event' || seen.has(entry.id)) continue;
-    thread.items.push({ kind: 'event', id: entry.id, text: entry.text });
+    if ((entry.kind !== 'event' && entry.kind !== 'agent') || seen.has(entry.id)) continue;
+    thread.items.push(...entryItems(entry).items);
     thread.fromHistory.add(entry.id);
     seen.add(entry.id);
   }

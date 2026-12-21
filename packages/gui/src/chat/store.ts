@@ -142,13 +142,11 @@ export function createChat(): Chat {
     target: Target,
     query: Pick<MethodParams<'chat.history'>, 'limit' | 'before' | 'after'>,
   ): Promise<MethodResult<'chat.history'>> {
-    const page = await used.request('chat.history', {
+    return used.request('chat.history', {
       session: target.session,
       ...(target.agent === null ? {} : { agent: target.agent }),
       ...query,
     });
-    // The server's agent lines are not shown yet: this client still logs the agents itself.
-    return { ...page, messages: page.messages.filter((message) => message.kind !== 'agent') };
   }
 
   // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
@@ -233,9 +231,9 @@ export function createChat(): Chat {
       client.on('chat.delta', (event) =>
         feed(event.session, event.agent, { type: 'delta', ...event }),
       );
-      client.on('chat.message', (event) => {
-        if (event.kind !== 'agent') feed(event.session, event.agent, { type: 'message', ...event });
-      });
+      client.on('chat.message', (event) =>
+        feed(event.session, event.agent, { type: 'message', ...event }),
+      );
       client.on('chat.reasoning', (event) =>
         feed(event.session, event.agent, { type: 'reasoning', ...event }),
       );

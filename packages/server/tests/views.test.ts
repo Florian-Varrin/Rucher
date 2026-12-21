@@ -99,6 +99,7 @@ test('the snapshot carries the session rules and the agent lines a client shows 
     mode: 'server',
     attachedTo: { kind: 'server' },
     title: 'cart [rucher]',
+    runTag: expect.toSatisfy((tag: unknown) => tag === null || typeof tag === 'string'),
     waitingCount: 0,
     can: {
       resume: false,
@@ -154,6 +155,7 @@ test('the snapshot carries the session rules and the agent lines a client shows 
   const listed = await client.request('session.list', { workspace: 'shop' });
   expect(listed.sessions.find((one) => one.id === session.id)).toMatchObject({
     title: 'cart [rucher]',
+    runTag: session.runTag,
     waitingCount: 1,
     can: { message: true, close: true },
   });
@@ -205,4 +207,24 @@ test('a question lists its options with the recommended one first and Later last
     { label: "I'll answer freely", answer: null, recommended: false },
     { label: 'Later', answer: 'later', recommended: false },
   ]);
+});
+
+test('find never lists an archived session', async () => {
+  const { client, session } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Expire carts after a day',
+    kind: 'plan',
+    mode: 'cold',
+    mission: 'Plan the cart expiry',
+  });
+  const ids = async () =>
+    (await client.request('find', { question: 'Expire', workspace: 'shop' })).sessions.map(
+      (hit) => hit.session.id,
+    );
+  expect(await ids()).toEqual([session.id]);
+  await client.request('session.close', { session: session.id });
+  await client.request('session.archive', { session: session.id });
+  expect(await ids()).toEqual([]);
 });

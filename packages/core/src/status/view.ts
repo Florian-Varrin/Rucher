@@ -23,6 +23,7 @@ export type EnrichedSessionView = Omit<
   'agents' | 'waiting' | 'blocked' | 'running'
 > & {
   title: string;
+  runTag: string | null;
   can: SessionCan;
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
@@ -54,9 +55,10 @@ export function sessionExtras(
   session: Session,
   state: Pick<SessionState, 'activity' | 'age'>,
   capabilities: ViewCapabilities,
-): { title: string; can: SessionCan } {
+): { title: string; runTag: string | null; can: SessionCan } {
   return {
     title: sessionTitle(session),
+    runTag: runTag(session),
     can: sessionCan({ ...session, ...state }, capabilities),
   };
 }
@@ -78,6 +80,7 @@ export function enrichStatusView(
       return {
         ...session,
         title: sessionTitle(session),
+        runTag: runTag(session),
         can: sessionCan(session, capabilities),
         agents: pick(session.agents),
         waiting: pick(session.waiting),

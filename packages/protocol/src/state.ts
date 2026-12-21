@@ -156,6 +156,8 @@ export const SessionViewSchema = z.object({
   mode: ModeSchema,
   attachedTo: AttachedToSchema,
   title: z.string(),
+  // The main's harness, model and effort, as a short tag.
+  runTag: z.string().nullable(),
   // The agents waiting on the supervisor and the launch proposals ready for it.
   waitingCount: count,
   can: SessionCanSchema,
@@ -195,6 +197,7 @@ export const SessionSummarySchema = z.object({
   attachedTo: AttachedToSchema,
   lastActiveAt: z.string().optional(),
   title: z.string(),
+  runTag: z.string().nullable(),
   waitingCount: count,
   can: SessionCanSchema,
 });

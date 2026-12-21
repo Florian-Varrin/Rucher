@@ -58,6 +58,7 @@ const DOCS_SESSION: Session = {
   model: 'opus',
   attachedTo: { kind: 'server' },
   title: 'docs [rucher]',
+  runTag: 'cc·opus',
   waitingCount: 1,
   can: {
     resume: false,
@@ -69,6 +70,22 @@ const DOCS_SESSION: Session = {
   },
 };
 
+// What the server computes from a session's mode, holder and age.
+function withCan(session: Session): Session {
+  const live = session.age !== 'archived';
+  const served = session.mode === 'server';
+  const held = session.attachedTo !== null;
+  session.can = {
+    resume: served && !held && live,
+    takeOver: !served && !held && live,
+    close: served && session.attachedTo?.kind === 'server',
+    archive: live && (session.activity === 'idle' || !held),
+    message: served && held && live,
+    compact: false,
+  };
+  return session;
+}
+
 // Idle sessions of the first workspace, one per age, to show every group; the task is what a
 // search finds in them.
 const AGED = [
@@ -77,17 +94,19 @@ const AGED = [
   ['spike-cache', 'dormant', 'cache spike'],
   ['dead-end', 'archived', 'abandoned idea'],
 ] as const;
-const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) => ({
-  ...structuredClone(DOCS_SESSION),
-  id: `00000000-0000-4000-8000-00000000010${index}`,
-  name,
-  workspace: 'shop',
-  activity: 'idle',
-  age,
-  archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
-  attachedTo: null,
-  lastActiveAt: `2026-05-0${index + 1}T09:00:00.000Z`,
-}));
+const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) =>
+  withCan({
+    ...structuredClone(DOCS_SESSION),
+    id: `00000000-0000-4000-8000-00000000010${index}`,
+    name,
+    workspace: 'shop',
+    activity: 'idle',
+    age,
+    archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
+    attachedTo: null,
+    lastActiveAt: `2026-05-0${index + 1}T09:00:00.000Z`,
+  }),
+);
 const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, task]));
 
 // The served session's main reads a long conversation, paged as the server does, ending with the
@@ -400,6 +419,7 @@ export function serveMock(
         session.age = 'archived';
         session.archivedAt = new Date().toISOString();
         session.attachedTo = null;
+        withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };
       }
@@ -409,6 +429,7 @@ export function serveMock(
         if (session.age === 'archived') throw new Error(`Session ${session.name} is archived`);
         session.attachedTo = { kind: 'server' };
         if (session.age !== 'recent') session.age = 'recent';
+        withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };
       }
@@ -416,6 +437,7 @@ export function serveMock(
         const session = sessions.find((item) => item.id === params.session);
         if (!session) throw new Error(`No session ${String(params.session)}`);
         session.attachedTo = null;
+        withCan(session);
         queueMicrotask(() => changed(session.id));
         return { session };
       }
@@ -479,14 +501,15 @@ export function serveMock(
         if (name && sessions.some((session) => session.name === name)) {
           throw new Error(`A session named "${name}" already exists`);
         }
-        const session: Session = {
+        const session: Session = withCan({
           ...(structuredClone(sessionCreate.response.result.session) as Session),
           id: crypto.randomUUID(),
           name,
+          title: `${name ?? 'session'} [rucher]`,
           workspace: String(params.workspace),
           kind: params.kind as Session['kind'],
           activity: 'idle',
-        };
+        });
         sessions.push(session);
         queueMicrotask(() => changed(session.id));
         return { session };
@@ -707,6 +730,7 @@ function withDocs(state: Snapshot): Snapshot {
         mode: 'server',
         attachedTo: { kind: 'server' },
         title: DOCS_SESSION.title,
+        runTag: DOCS_SESSION.runTag,
         waitingCount: 1,
         can: DOCS_SESSION.can,
         turn: null,

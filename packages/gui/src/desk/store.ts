@@ -131,8 +131,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     gate: null,
   });
   let client: Client | undefined;
-  let waitingSeen = new Set<string>();
-  let waitingReady = false;
   let unsubscribeOpen: (() => void) | undefined;
 
   function coalesced(read: () => Promise<void>): () => Promise<void> {
@@ -167,7 +165,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
 
   const refresh = coalesced(async () => {
     state.snapshot = await connected().request('state.snapshot', {});
-    notifyWaiting();
+    platform.setWaiting?.(waitingCount());
   });
   const refreshSessions = coalesced(async () => {
     state.sessions = (await connected().request('session.list', {})).sessions;
@@ -186,6 +184,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         void refreshSessions().catch(fail);
       });
     }
+    current.on('attention', ({ session, agent, title, body }) => {
+      platform.notify({ title, body, target: { session, agent: agent ?? null } });
+    });
     current.on('agent.status', (event) => {
       const key = activityKey(event.session, event.agent);
       if (event.activity) state.activities[key] = event.activity;
@@ -402,35 +403,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   // A terminal session's waits are told in its terminal.
-  function waitingKeys(): Set<string> {
-    const keys = new Set<string>();
-    for (const workspace of state.snapshot?.workspaces ?? []) {
-      for (const session of workspace.sessions) {
-        if (session.interface !== 'rucher') continue;
-        for (const agent of session.waiting) keys.add(`${session.id}/${agent.name}`);
-      }
-    }
-    return keys;
-  }
-
-  function notifyWaiting(): void {
-    const now = waitingKeys();
-    platform.setWaiting?.(now.size);
-    if (waitingReady) {
-      for (const key of now) {
-        if (!waitingSeen.has(key)) {
-          const split = key.indexOf('/');
-          const agent = key.slice(split + 1);
-          platform.notify({
-            title: 'Waiting on supervisor',
-            body: agent,
-            target: { session: key.slice(0, split), agent },
-          });
-        }
-      }
-    }
-    waitingSeen = now;
-    waitingReady = true;
+  function waitingCount(): number {
+    return (state.snapshot?.workspaces ?? [])
+      .flatMap((workspace) => workspace.sessions)
+      .reduce(
+        (total, session) => total + (session.mode === 'server' ? session.waitingCount : 0),
+        0,
+      );
   }
 
   return {

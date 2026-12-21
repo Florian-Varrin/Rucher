@@ -5,7 +5,7 @@ import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
-import { runTag, statusEmoji } from '../desk/status.ts';
+import { statusEmoji } from '../desk/status.ts';
 import { markdownBlocks } from './markdown.ts';
 import {
   applyMessage,
@@ -314,8 +314,8 @@ onMounted(() => {
           <span class="muted"
             >[{{ state.summary.agent.abbr }}] {{ state.summary.agent.action }}</span
           >
-          <span v-if="runTag(state.summary.agent)" class="run" data-testid="report-run">{{
-            runTag(state.summary.agent)
+          <span v-if="state.summary.agent.runTag" class="run" data-testid="report-run">{{
+            state.summary.agent.runTag
           }}</span>
         </template>
         <template v-else>Next action{{ agent ? ` of ${agent}` : '' }}</template>

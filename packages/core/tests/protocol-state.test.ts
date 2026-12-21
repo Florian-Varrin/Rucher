@@ -14,6 +14,23 @@ test("Carnet's status view and changes match the protocol's schemas", () => {
   expect(view.sessions[0]?.waitingCount).toBe(0);
   expect(StatusViewSchema.safeParse(enriched).error).toBeUndefined();
   expect(enriched.sessions[0]).toMatchObject({ mode: 'interactive', title: expect.any(String) });
+  expect(enriched.sessions[0]).toHaveProperty('runTag');
+  expect(
+    enrichStatusView(
+      {
+        ...view,
+        sessions: [
+          {
+            ...view.sessions[0]!,
+            harness: 'claude-code',
+            model: 'claude-opus-4-5-20251101',
+            effort: 'high',
+          },
+        ],
+      },
+      { compact: false },
+    ).sessions[0]?.runTag,
+  ).toBe('cc·opus-4-5·high');
   const changes = carnet.changes.since(0);
   expect(changes.length).toBeGreaterThan(0);
   for (const change of changes) expect(ChangeSchema.safeParse(change).error).toBeUndefined();

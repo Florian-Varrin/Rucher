@@ -1,19 +1,20 @@
-import {
-  DEFAULT_INTERFACE,
-  type SessionActivity,
-  type SessionAge,
-  type SessionSummary,
+import type {
+  Mode,
+  SessionActivity,
+  SessionAge,
+  SessionCan,
+  SessionSummary,
 } from '@rucher/protocol';
-import { type AgentView, agentAction, runTag, type SessionView } from '../desk/status.ts';
+import { type AgentView, type SessionView, stepLabel } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 
 export interface TreeSession {
   id: string;
   name: string;
   title: string;
-  // Only a server session's main takes messages here.
+  mode: Mode;
   served: boolean;
-  attached: 'server' | 'interactive' | null;
+  can: SessionCan;
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
@@ -27,20 +28,9 @@ export interface TreeWorkspace {
   sessions: TreeSession[];
 }
 
-export function sessionTitle(session: {
-  id: string;
-  name: string | null;
-  interface: string;
-}): string {
-  const name = session.name ?? session.id.slice(0, 8);
-  return session.interface === DEFAULT_INTERFACE ? name : `${name} [${session.interface}]`;
-}
-
 // The session list gives every open session, the status view their agents: the view leaves out a
-// session with no agent and no Main line. An archived session only shows while it is selected.
-export function treeOf(
-  state: Pick<DeskState, 'snapshot' | 'sessions'> & Partial<Pick<DeskState, 'selected'>>,
-): TreeWorkspace[] {
+// session with no agent and no Main line.
+export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {
@@ -56,16 +46,15 @@ export function treeOf(
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();
-  const shown = (age: SessionAge, id: string) =>
-    age !== 'archived' || state.selected?.session === id;
-  for (const summary of state.sessions.filter((item: SessionSummary) => shown(item.age, item.id))) {
+  for (const summary of state.sessions) {
     listed.add(summary.id);
     add(summary.workspace ?? '', {
       id: summary.id,
       name: summary.name ?? summary.id.slice(0, 8),
-      title: sessionTitle(summary),
+      title: summary.title,
+      mode: summary.mode,
       served: summary.mode === 'server',
-      attached: summary.attachedTo?.kind ?? null,
+      can: summary.can,
       activity: summary.activity,
       age: summary.age,
       archivedAt: summary.archivedAt,
@@ -75,13 +64,14 @@ export function treeOf(
     });
   }
   for (const [id, { workspace, view }] of views) {
-    if (listed.has(id) || !shown(view.age, id)) continue;
+    if (listed.has(id)) continue;
     add(workspace, {
       id,
       name: view.name ?? id.slice(0, 8),
-      title: sessionTitle(view),
-      served: view.interface === 'rucher',
-      attached: null,
+      title: view.title,
+      mode: view.mode,
+      served: view.mode === 'server',
+      can: view.can,
       activity: view.activity,
       age: view.age,
       archivedAt: view.archivedAt,
@@ -95,31 +85,18 @@ export function treeOf(
 
 // The run tag of the session's main: the status view first, else the session list.
 export function mainRunTag(
-  view: Pick<SessionView, 'harness' | 'model' | 'effort'> | null,
-  summary: Pick<SessionSummary, 'harness' | 'model' | 'effort'> | undefined,
+  view: Pick<SessionView, 'runTag'> | null,
+  summary: Pick<SessionSummary, 'runTag'> | undefined,
 ): string | null {
-  return runTag({
-    harness: view?.harness ?? summary?.harness,
-    model: view?.model ?? summary?.model,
-    effort: view?.effort ?? summary?.effort,
-  });
+  return view?.runTag ?? summary?.runTag ?? null;
 }
 
 // The agent row's second line: its run tag, its workflow step and, running, where it comes from.
-export function agentMeta(
-  agent: AgentView,
-  workflow: string | undefined,
-  harness: string | null | undefined,
-): string {
+export function agentMeta(agent: AgentView): string {
   return [
-    runTag({
-      harness: agent.harness ?? harness,
-      model: agent.model,
-      effort: agent.effort,
-      context: agent.context,
-    }),
-    workflow,
-    agent.status === 'running' && !agent.blocked ? agentAction(agent) : null,
+    agent.runTag,
+    stepLabel(agent),
+    agent.status === 'running' && !agent.blocked ? agent.actionText : null,
   ]
     .filter(Boolean)
     .join(' · ');

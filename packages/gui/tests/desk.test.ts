@@ -3,13 +3,14 @@ import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   createClient,
+  encodeLine,
   ERROR_CODES,
   handshake,
   memoryTransportPair,
   type MethodResult,
+  notification,
   type Transport,
 } from '@rucher/protocol';
-import agentListFixture from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -265,12 +266,44 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   desk.stop();
 });
 
-test('a new wait notifies for a server session only, not a terminal one', async () => {
+test('an attention event notifies with its target', async () => {
+  const notified: unknown[] = [];
+  let server!: Transport;
+  const desk = createDesk({
+    ...mockPlatform(),
+    connect() {
+      const [client, transport] = memoryTransportPair();
+      server = transport;
+      serveMock(transport);
+      return Promise.resolve(client);
+    },
+    notify: (notification) => notified.push(notification),
+  });
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const send = (params: Record<string, unknown>) =>
+    server.send(encodeLine(notification('attention', params)));
+  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on supervisor', body: 'plan' });
+  send({ session, reason: 'permission', title: 'Permission', body: 'main' });
+  await vi.waitFor(() => expect(notified).toHaveLength(2));
+  desk.stop();
+  expect(notified).toEqual([
+    { title: 'Waiting on supervisor', body: 'plan', target: { session, agent: 'plan' } },
+    { title: 'Permission', body: 'main', target: { session, agent: null } },
+  ]);
+});
+
+test('the tray counts what waits in server sessions only', async () => {
   const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
   const server = state.workspaces[0]!.sessions[0]!;
-  const terminal = { ...structuredClone(server), id: 'terminal', interface: 'claude-code' };
-  state.workspaces[0]!.sessions.push(terminal);
-  const notified: string[] = [];
+  server.waitingCount = 2;
+  state.workspaces[0]!.sessions.push({
+    ...structuredClone(server),
+    id: 'terminal',
+    mode: 'interactive',
+    waitingCount: 5,
+  });
+  const counts: number[] = [];
   const desk = createDesk({
     ...mockPlatform(),
     connect() {
@@ -278,16 +311,11 @@ test('a new wait notifies for a server session only, not a terminal one', async 
       serveMock(transport, state);
       return Promise.resolve(client);
     },
-    notify: ({ body }) => notified.push(body),
+    setWaiting: (count) => counts.push(count),
   });
   await desk.start();
-
-  const agent = agentListFixture.response.result.agents[0]!;
-  server.waiting.push({ ...agent, name: 'on-server' } as never);
-  terminal.waiting.push({ ...agent, name: 'in-terminal' } as never);
-  await desk.resolvePermission('perm-3', 'allow');
   desk.stop();
-  expect(notified).toEqual(['on-server']);
+  expect(counts.at(-1)).toBe(2);
 });
 
 async function renderDesk(

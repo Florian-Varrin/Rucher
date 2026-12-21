@@ -5,7 +5,6 @@ import { closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf, targetRuns } from './chat/activity.ts';
-import { logAgents } from './chat/agent-log.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -164,16 +163,10 @@ const host: CommandHost = {
     return served.value?.agent != null;
   },
   get canResume() {
-    const summary = state.sessions.find((item) => item.id === state.selected?.session);
-    return (
-      selectedSession.value?.served === true &&
-      summary !== undefined &&
-      summary.attachedTo == null &&
-      summary.age !== 'archived'
-    );
+    return selectedSession.value?.can.resume === true;
   },
   get canArchive() {
-    return selectedSession.value?.activity === 'idle' && selectedSession.value.age !== 'archived';
+    return selectedSession.value?.can.archive === true;
   },
   get canCreateSession() {
     return Boolean(workspace.value) && state.connection === 'open';
@@ -308,12 +301,6 @@ watch(
 const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(
   () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
-);
-watch(
-  () => state.snapshot,
-  (after, before) => {
-    if (after) logAgents(chat, before ?? null, after);
-  },
 );
 
 // A closed agent's line has nothing left to open.

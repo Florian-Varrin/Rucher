@@ -30,6 +30,7 @@
           },
           "lastActiveAt": "2026-05-21T09:41:00.000Z",
           "title": "cache [rucher]",
+          "runTag": "cc·opus",
           "waitingCount": 0,
           "can": {
             "resume": false,

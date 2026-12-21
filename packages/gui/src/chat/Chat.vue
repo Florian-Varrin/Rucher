@@ -7,7 +7,7 @@ import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge, statusLine } from '../desk/context.ts';
-import { runTag, sessionState } from '../desk/status.ts';
+import { sessionState } from '../desk/status.ts';
 import {
   activityLine,
   contextOf,
@@ -78,19 +78,13 @@ const summary = computed(() =>
   props.desk.state.sessions.find((item) => item.id === session.value?.id),
 );
 const run = computed(() => {
-  if (agent.value) return runTag({ harness: agent.value.harness });
-  const view = session.value?.view;
-  return runTag({ harness: view?.harness ?? summary.value?.harness });
+  if (agent.value) return agent.value.runTag;
+  return session.value?.view?.runTag ?? summary.value?.runTag ?? null;
 });
 const archived = computed(() => session.value?.age === 'archived');
 const dormant = computed(() => session.value?.age === 'dormant');
-const detached = computed(
-  () => served.value && !archived.value && summary.value?.attachedTo == null,
-);
+const detached = computed(() => session.value?.can.resume === true);
 const locked = computed(() => archived.value || detached.value);
-const heldInteractive = computed(
-  () => interactive.value && summary.value?.attachedTo?.kind === 'interactive',
-);
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
@@ -800,7 +794,7 @@ function setMode(mode: StreamMode): void {
     <template v-else-if="interactive">
       <p class="empty" data-testid="chat-interactive">
         This session runs in its own terminal: the transcript is read-only here.
-        <template v-if="heldInteractive"> It is attached to that terminal.</template>
+        <template v-if="!session.can.takeOver"> It is attached to that terminal.</template>
         <template v-else-if="state.connection === 'open'">
           It is detached: the server can take it over, for good.
           <button

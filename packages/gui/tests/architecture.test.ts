@@ -72,13 +72,7 @@ const RULES: Rule[] = [
       /\bgesturesOf\(/g,
       /\browGesture\(/g,
     ],
-    debt: {
-      'App.vue': 4,
-      'chat/Chat.vue': 2,
-      'palette/search.ts': 3,
-      'tree/Tree.vue': 4,
-      'tree/tree.ts': 2,
-    },
+    debt: {},
   },
   {
     name: 'R3: no prompt text built in the client',
@@ -122,7 +116,7 @@ const RULES: Rule[] = [
       /\b(HARNESS_SHORT|STATUS_EMOJI|KIND_ALIASES|AUTONOMY)\b/g,
     ],
     debt: {
-      'desk/status.ts': 4,
+      'desk/status.ts': 2,
       'launch/LaunchProposal.vue': 1,
       'launch/launch.ts': 3,
       'questions/questions.ts': 1,

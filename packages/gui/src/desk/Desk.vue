@@ -11,7 +11,6 @@ import { createReorder, openGesture, revealTarget } from './actions.ts';
 import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
 import type { AgentView, Card } from './status.ts';
 import type { Desk, Target } from './store.ts';
-import { workflowsOf } from './workflows.ts';
 
 const props = defineProps<{
   desk: Desk;
@@ -41,7 +40,6 @@ const current = computed(() => {
 });
 const view = computed(() => current.value?.view ?? null);
 const runners = computed(() => state.snapshot?.runners ?? []);
-const workflows = workflowsOf(props.desk);
 const list = ref<HTMLElement | null>(null);
 const root = ref<HTMLElement | null>(null);
 
@@ -50,12 +48,6 @@ const elsewhereOpen = ref(globalThis.localStorage?.getItem(ELSEWHERE_KEY) !== 'f
 function toggleElsewhere(): void {
   elsewhereOpen.value = !elsewhereOpen.value;
   globalThis.localStorage?.setItem(ELSEWHERE_KEY, elsewhereOpen.value ? 'open' : 'folded');
-}
-
-function runnerOfAgent(agent: string) {
-  return runners.value.find(
-    (runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent,
-  );
 }
 
 watch(
@@ -303,10 +295,6 @@ function act(agent: AgentView, gesture?: Card): void {
             :context="gaugeOf(agent.name)"
             :served="current.served"
             :reordering="reordering"
-            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
-            :model="agent.model"
-            :effort="agent.effort"
-            :workflow="workflows[agent.name] || undefined"
             @act="act(agent)"
             @answer="act(agent, 'questions')"
             @triage="act(agent, 'triage')"

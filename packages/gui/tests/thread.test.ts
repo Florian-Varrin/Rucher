@@ -646,18 +646,53 @@ test('a chunk landing while the turn streams touches the head only', () => {
   expect(thread.items[2]).toMatchObject({ text: 'Writing', streaming: true });
 });
 
-test('agent lines logged before the history go between its entries by time, older chunks too', () => {
+test('the server logs the agents between the history entries, and a live line is not shown twice', () => {
+  const line = (id: string, at: string, about: string, body: string) =>
+    ({ id, role: 'assistant', text: body, at, kind: 'agent', about }) as never;
   const thread = newThread('full');
-  thread.items.push(
-    { kind: 'agent', id: 'ag1', at: '2026-12-02T00:00:00.000Z', agent: 'a', text: 'launched' },
-    { kind: 'agent', id: 'ag2', at: '2026-12-05T00:00:00.000Z', agent: 'a', text: 'done' },
-  );
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'ag2',
+    kind: 'agent',
+    about: 'a',
+    text: 'done',
+    at: '2026-12-05T00:00:00.000Z',
+  });
   loadHistory(thread, {
-    messages: [{ ...text('h3', 'user', 'three'), at: '2026-12-03T00:00:00.000Z' }],
-    start: 3,
-    total: 4,
+    messages: [
+      line('ag1', '2026-12-02T00:00:00.000Z', 'a', 'launched'),
+      { ...text('h3', 'user', 'three'), at: '2026-12-03T00:00:00.000Z' },
+      line('ag2', '2026-12-05T00:00:00.000Z', 'a', 'done'),
+    ],
+    start: 0,
+    total: 3,
   });
   expect(thread.items.map((item) => item.id)).toEqual(['ag1', 'h3', 'ag2']);
+  expect(thread.items[0]).toMatchObject({ kind: 'agent', agent: 'a', text: 'launched' });
+});
+
+test('an agent line shown live is not added again when the history stops short of it', () => {
+  const thread = newThread('full');
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'ag1',
+    kind: 'agent',
+    about: 'a',
+    text: 'launched',
+    at: '2026-12-02T00:00:00.000Z',
+  });
+  const entry = (id: string, kind: 'agent' | 'event') =>
+    ({ id, role: 'assistant', text: id, at: null, kind, about: 'a' }) as never;
+  loadHistory(thread, {
+    messages: [entry('ev1', 'event'), entry('ag1', 'agent')],
+    start: 0,
+    total: 2,
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['ev1', 'ag1']);
+  appendHistoryEvents(thread, { messages: [entry('ag9', 'agent')], start: 2, total: 3 });
+  expect(thread.items.map((item) => item.id)).toContain('ag9');
 });
 
 test('refreshes ask after the newest entry: calls get their status, events are added', () => {

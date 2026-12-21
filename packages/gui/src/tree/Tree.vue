@@ -2,9 +2,8 @@
 import { computed, nextTick, reactive, ref } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { type AgentView, agentAction, mainLine, statusEmoji } from '../desk/status.ts';
+import { type AgentView, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
-import { workflowsOf } from '../desk/workflows.ts';
 import {
   agentMeta,
   groupSessions,
@@ -22,7 +21,6 @@ import {
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [dormant?: boolean] }>();
 const state = props.desk.state;
-const workflows = workflowsOf(props.desk);
 
 const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
 const sessions = computed(
@@ -156,7 +154,7 @@ async function archive(session: string): Promise<void> {
 }
 
 function dotTitle(session: TreeSession): string {
-  return `${session.activity} · ${session.attached ?? 'detached'}`;
+  return `${session.activity} · ${session.mode}`;
 }
 
 function isSelected(session: string, agent: string | null): boolean {
@@ -187,11 +185,7 @@ function selectSession(session: TreeSession): void {
 }
 
 function details(session: string, agent: AgentView): { id: string; text: string }[] {
-  const meta = agentMeta(
-    agent,
-    workflows[agent.name],
-    runnerOf(state, session, agent.name)?.harness,
-  );
+  const meta = agentMeta(agent);
   const activity = agent.status === 'running' ? agentActivity(session, agent.name) : null;
   return [
     { id: 'tree-meta', text: meta },
@@ -275,15 +269,15 @@ function key(
       openNew();
       break;
     case 'r':
-      if (session?.served && session.attached == null) void resume(session.id);
+      if (session?.can.resume) void resume(session.id);
       else return;
       break;
     case 'c':
-      if (session?.served) void close(session.id);
+      if (session?.can.close) void close(session.id);
       else return;
       break;
     case 'a':
-      if (session?.activity === 'idle') void archive(session.id);
+      if (session?.can.archive) void archive(session.id);
       else return;
       break;
     default:
@@ -417,7 +411,7 @@ function key(
               <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
               <span class="actions">
                 <button
-                  v-if="session.served && session.attached == null"
+                  v-if="session.can.resume"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -428,7 +422,7 @@ function key(
                   Resume
                 </button>
                 <button
-                  v-if="session.activity === 'idle'"
+                  v-if="session.can.archive"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -446,7 +440,7 @@ function key(
                   }}
                 </button>
                 <button
-                  v-if="session.served"
+                  v-if="session.can.close"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -520,7 +514,7 @@ function key(
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
                   <span class="name mono">{{ agent.name }}</span>
                   <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
-                    agentAction(agent)
+                    agent.actionText
                   }}</span>
                   <template v-for="parts in [details(session.id, agent)]" :key="agent.id">
                     <span v-if="parts.length" class="details" data-testid="tree-details">

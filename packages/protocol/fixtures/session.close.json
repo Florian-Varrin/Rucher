@@ -26,6 +26,7 @@
         "model": "opus",
         "attachedTo": null,
         "title": "cache [rucher]",
+        "runTag": "cc·opus",
         "waitingCount": 0,
         "can": {
           "resume": true,
