@@ -16,6 +16,7 @@ import {
   workspaceChoice,
   type TreeSession,
   writeGroups,
+  hasModifier,
 } from './tree.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
@@ -77,6 +78,14 @@ function openNew(): void {
       ?.focus(),
   );
 }
+
+// The tree's one tab stop: the selected row, else the first.
+function focus(): void {
+  const rows = items();
+  (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
+}
+
+defineExpose({ focus });
 
 function closeNew(): void {
   creating.open = false;
@@ -232,6 +241,7 @@ function key(
   select?: () => void,
   session?: TreeSession,
 ): void {
+  if (hasModifier(event)) return;
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();

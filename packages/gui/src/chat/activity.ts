@@ -64,6 +64,16 @@ export function agentWorks(
   return activity === 'working' || activity === 'waiting';
 }
 
+export function targetRuns(
+  state: Pick<DeskState, 'snapshot' | 'activities'>,
+  session: string,
+  agent: string | null,
+): boolean {
+  if (agent !== null) return agentWorks(state, session, agent);
+  const runner = runnerOf(state, session, null);
+  return runner !== undefined && runner.activity !== 'idle';
+}
+
 export function contextOf(
   state: Pick<DeskState, 'snapshot' | 'contexts'>,
   session: string,

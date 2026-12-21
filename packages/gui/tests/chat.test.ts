@@ -190,14 +190,13 @@ test('/agent opens a launch instead of sending the line', () => {
   });
 });
 
-test('Esc leaves vim modes first, then the composer; without vim it stops a working runner', async () => {
+test('Esc leaves vim modes first, then the composer, and never stops a run', async () => {
   const { escapeAction } = await import('../src/chat/composer.ts');
-  expect(escapeAction({ mode: 'insert', pending: false }, false)).toBe('vim');
-  expect(escapeAction({ mode: 'visual', pending: false }, true)).toBe('vim');
-  expect(escapeAction({ mode: 'normal', pending: true }, false)).toBe('vim');
-  expect(escapeAction({ mode: 'normal', pending: false }, true)).toBe('leave');
-  expect(escapeAction(null, true)).toBe('interrupt');
-  expect(escapeAction(null, false)).toBe('leave');
+  expect(escapeAction({ mode: 'insert', pending: false })).toBe('vim');
+  expect(escapeAction({ mode: 'visual', pending: false })).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: true })).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: false })).toBe('leave');
+  expect(escapeAction(null)).toBe('leave');
 });
 
 test('a turn end reads history again and appends its new event lines', async () => {
@@ -354,4 +353,17 @@ test('vim motions are off until the composer toggle turns them on', async () => 
     /data-testid="vim-toggle"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="vim-toggle"/,
   );
   expect(html).not.toContain('data-testid="vim-mode"');
+});
+
+test('the composer keymap leaves Alt+arrows to the app shortcuts', async () => {
+  const { defaultKeymap } = await import('@codemirror/commands');
+  const { withoutAltArrows } = await import('../src/chat/composer.ts');
+  expect(defaultKeymap.some((b) => /Alt-Arrow(Up|Down)/.test(`${b.key} ${b.mac} ${b.linux}`))).toBe(
+    true,
+  );
+  const kept = withoutAltArrows(defaultKeymap);
+  expect(kept.some((b) => /Alt-Arrow(Up|Down)/.test(`${b.key} ${b.mac} ${b.linux} ${b.win}`))).toBe(
+    false,
+  );
+  expect(kept.some((b) => b.key === 'ArrowUp')).toBe(true);
 });

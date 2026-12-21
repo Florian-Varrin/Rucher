@@ -8,7 +8,7 @@ import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { contextGauge, statusLine } from '../desk/context.ts';
 import { runTag, sessionState } from '../desk/status.ts';
-import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
+import { activityLine, contextOf, runnerOf, targetRuns, workingRow } from './activity.ts';
 import { createFollow } from './follow.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
@@ -79,10 +79,9 @@ const runner = computed(() =>
 );
 const permissions = computed(() => runner.value?.permissions ?? []);
 // An agent's runner activity comes live with agent.status; the main's with the snapshot.
-const running = computed(() => {
-  if (!agent.value) return runner.value !== undefined && runner.value.activity !== 'idle';
-  return agentWorks(state, session.value!.id, agent.value.name);
-});
+const running = computed(() =>
+  target.value ? targetRuns(state, target.value.session, target.value.agent) : false,
+);
 const failed = computed(
   () => !agent.value && session.value?.view?.turn === 'failed' && !running.value,
 );
@@ -400,6 +399,12 @@ const queueNote = computed(() => {
   return waiting ? `queued (${targetName.value} working)` : `(${targetName.value} working)`;
 });
 
+function closePopover(event: KeyboardEvent): void {
+  if (popover.value === null) return;
+  event.preventDefault();
+  popover.value = null;
+}
+
 function openPalette(): void {
   popover.value = null;
   emit('palette');
@@ -432,18 +437,19 @@ watch(
   },
 );
 
+function stop(): void {
+  if (target.value) void props.chat.interrupt(target.value);
+}
+
+defineExpose({ toggleVim });
+
 function setMode(mode: StreamMode): void {
   if (target.value) props.chat.setMode(target.value, mode);
 }
 </script>
 
 <template>
-  <section
-    class="chat"
-    aria-labelledby="chat-title"
-    data-testid="chat"
-    @keydown.esc="popover = null"
-  >
+  <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
     <header>
       <button v-if="agent" type="button" class="back" data-testid="chat-back" @click="back">
         ← main
@@ -548,16 +554,6 @@ function setMode(mode: StreamMode): void {
               placeholder="Compact focus"
               aria-label="Optional compact focus"
             />
-            <button
-              v-if="running"
-              type="button"
-              role="menuitem"
-              data-testid="interrupt"
-              :aria-label="`Stop ${targetName}`"
-              @click="target && chat.interrupt(target)"
-            >
-              Stop <kbd v-if="!vimOn">esc</kbd>
-            </button>
             <button
               v-if="agent && served"
               type="button"
@@ -669,12 +665,10 @@ function setMode(mode: StreamMode): void {
           ref="composer"
           v-model="draft"
           :vim="vimOn"
-          :running="running"
           :label="`Message to ${targetName}`"
           :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
           :disabled="state.connection !== 'open' || locked"
           @send="send"
-          @interrupt="target && chat.interrupt(target)"
           @mode="vimMode = $event"
           @keydown="key"
         />
@@ -692,14 +686,27 @@ function setMode(mode: StreamMode): void {
             </button>
             <span v-if="vimOn" class="vim" data-testid="vim-mode">{{ vimMode.toUpperCase() }}</span>
           </span>
-          <button
-            type="submit"
-            data-testid="send"
-            :aria-label="`Send to ${targetName}`"
-            :disabled="!draft.trim() || state.connection !== 'open' || locked"
-          >
-            Send ↵
-          </button>
+          <span class="actions">
+            <button
+              v-if="running"
+              type="button"
+              class="stop"
+              data-testid="interrupt"
+              :aria-label="`Stop ${targetName}`"
+              aria-keyshortcuts="Alt+X"
+              @click="stop"
+            >
+              Stop <kbd>Alt+X</kbd>
+            </button>
+            <button
+              type="submit"
+              data-testid="send"
+              :aria-label="`Send to ${targetName}`"
+              :disabled="!draft.trim() || state.connection !== 'open' || locked"
+            >
+              Send ↵
+            </button>
+          </span>
         </div>
       </form>
     </template>
@@ -971,6 +978,10 @@ kbd {
 .modes {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+.actions {
+  display: flex;
   gap: 6px;
 }
 .foot .vim-toggle {

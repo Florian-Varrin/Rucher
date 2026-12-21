@@ -1,13 +1,26 @@
 export type VimMode = 'insert' | 'normal' | 'visual' | 'replace';
 
-export type EscapeAction = 'vim' | 'interrupt' | 'leave';
+export type EscapeAction = 'vim' | 'leave';
 
-// With vim, Esc first leaves insert or visual mode or a pending command (vim's own), then leaves
-// the composer. Without vim, it stops a working runner, else leaves the composer.
-export function escapeAction(
-  vim: { mode: VimMode; pending: boolean } | null,
-  running: boolean,
-): EscapeAction {
+// Esc never stops a run. With vim, it first leaves insert or visual mode or a pending command
+// (vim's own), then the field; without vim, it leaves the field.
+export function escapeAction(vim: { mode: VimMode; pending: boolean } | null): EscapeAction {
   if (vim) return vim.mode === 'normal' && !vim.pending ? 'leave' : 'vim';
-  return running ? 'interrupt' : 'leave';
+  return 'leave';
+}
+
+interface Binding {
+  key?: string;
+  mac?: string;
+  linux?: string;
+  win?: string;
+}
+
+// Alt+arrows are the app's agent and session shortcuts: the editor's line moves must not take them.
+export function withoutAltArrows<T extends Binding>(bindings: readonly T[]): T[] {
+  const alt = /Alt-Arrow(Up|Down)/;
+  return bindings.filter(
+    (binding) =>
+      ![binding.key, binding.mac, binding.linux, binding.win].some((k) => k && alt.test(k)),
+  );
 }

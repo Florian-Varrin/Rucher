@@ -129,3 +129,5 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Check the current branch before applying or committing**: after a release the checkout may be left on `staging`.
 - **Two forks reformatting the same Markdown table conflict on the whole table**: take one side and reapply the other's edits by hand.
 - **Merging duplicated commits:** a commit restoring a line to the merge base lets git keep the other side silently; diff the result against the source. `git patch-id` shows whether a conflicted side has anything left to keep.
+- **A key handler that consumes Esc calls `preventDefault`**: the global key dispatch (`shell/commands.ts`) skips an event already `defaultPrevented`, so a popover, card or dialog that took Esc is never followed by a second action. The composer lets Tab through by stopping it in a capture listener on its host, since CodeMirror and vim prevent the default of any key they handle.
+- **CodeMirror's `defaultKeymap` binds Alt+arrows (move/copy line)**: an editor field must filter them (`withoutAltArrows`), or they swallow the app's Alt+arrow shortcuts. The shared field of the vim-everywhere work must do the same.

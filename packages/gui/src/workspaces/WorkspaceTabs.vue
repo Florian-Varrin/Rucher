@@ -23,8 +23,9 @@ function pick(name: string): void {
   void focusTab(name);
 }
 
-function onEsc(): void {
+function onEsc(event: KeyboardEvent): void {
   if (!menuOpen.value) return;
+  event.preventDefault();
   menuOpen.value = false;
   plus.value?.focus();
 }

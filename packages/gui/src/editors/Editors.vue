@@ -37,6 +37,7 @@ const groups = computed(() =>
 const opener = document.activeElement as HTMLElement | null;
 function onKey(event: KeyboardEvent): void {
   if (props.page || event.key !== 'Escape') return;
+  event.preventDefault();
   event.stopPropagation();
   props.editors.hide();
 }

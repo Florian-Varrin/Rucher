@@ -83,10 +83,10 @@ function move(event: KeyboardEvent, by: -1 | 1): void {
       :class="{ on: selected.includes(option) }"
       :data-testid="testid ? `${testid}-${option}` : undefined"
       @click="toggle(option)"
-      @keydown.right="move($event, 1)"
-      @keydown.down="move($event, 1)"
-      @keydown.left="move($event, -1)"
-      @keydown.up="move($event, -1)"
+      @keydown.right.exact="move($event, 1)"
+      @keydown.down.exact="move($event, 1)"
+      @keydown.left.exact="move($event, -1)"
+      @keydown.up.exact="move($event, -1)"
     >
       {{ text(option) }}
     </button>

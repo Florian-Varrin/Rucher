@@ -42,6 +42,7 @@ const view = computed(() => current.value?.view ?? null);
 const runners = computed(() => state.snapshot?.runners ?? []);
 const workflows = workflowsOf(props.desk);
 const list = ref<HTMLElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 
 const ELSEWHERE_KEY = 'rucher.gui.elsewhere';
 const elsewhereOpen = ref(globalThis.localStorage?.getItem(ELSEWHERE_KEY) !== 'folded');
@@ -160,6 +161,16 @@ const waitingCount = computed(
     (view.value?.waiting.length ?? 0),
 );
 
+// The first thing to act on, else the first button of the Desk.
+function focus(): void {
+  const target =
+    list.value?.querySelector<HTMLElement>('.agent') ??
+    root.value?.querySelector<HTMLElement>('button:not(:disabled)');
+  target?.focus();
+}
+
+defineExpose({ focus });
+
 function selectMain(): void {
   if (current.value) props.desk.select({ session: current.value.id, agent: null });
 }
@@ -171,7 +182,7 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
 </script>
 
 <template>
-  <aside class="desk" data-testid="desk" aria-labelledby="desk-title">
+  <aside ref="root" class="desk" data-testid="desk" aria-labelledby="desk-title">
     <header>
       <h2 id="desk-title">Desk</h2>
       <span class="session" data-testid="desk-session">{{ current?.title ?? '' }}</span>

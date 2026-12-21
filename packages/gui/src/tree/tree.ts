@@ -200,3 +200,8 @@ export function isOpen(
 ): boolean {
   return groups[`${workspace}/${group}`] ?? group !== 'past';
 }
+
+// A modified key belongs to the app's shortcuts, not to the tree's own keys.
+export function hasModifier(event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'metaKey'>): boolean {
+  return event.altKey || event.ctrlKey || event.metaKey;
+}

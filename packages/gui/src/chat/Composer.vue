@@ -9,7 +9,7 @@ import {
 } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { escapeAction, type VimMode } from './composer.ts';
+import { escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
   modelValue: string;
@@ -17,12 +17,10 @@ const props = defineProps<{
   disabled: boolean;
   placeholder: string;
   label: string;
-  running: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
   send: [];
-  interrupt: [];
   mode: [mode: VimMode];
 }>();
 
@@ -65,11 +63,10 @@ const escape = Prec.highest(
       const pending = state
         ? state.inputState.keyBuffer.length > 0 || Boolean(state.inputState.operator)
         : false;
-      const action = escapeAction(state ? { mode: modeOf(), pending } : null, props.running);
+      const action = escapeAction(state ? { mode: modeOf(), pending } : null);
       if (action === 'vim') return false;
       event.preventDefault();
-      if (action === 'interrupt') emit('interrupt');
-      else editor.contentDOM.blur();
+      editor.contentDOM.blur();
       return true;
     },
     // A dropped file is a reference (the form's drop), not text to insert.
@@ -142,7 +139,7 @@ onMounted(() => {
           ]),
         ),
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
         drawSelection(),
         EditorState.allowMultipleSelections.of(true),
         EditorView.lineWrapping,
@@ -197,6 +194,13 @@ watch(
   (text) => view?.dispatch({ effects: hint.reconfigure(placeholderText(text)) }),
 );
 
+// Tab moves focus out of the field in every vim mode: the editor never sees it.
+function leaveOnTab(event: KeyboardEvent): void {
+  if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.stopPropagation();
+  }
+}
+
 defineExpose({
   focus: () => view?.focus(),
   insertMode: () => {
@@ -206,5 +210,5 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="editor" />
+  <div ref="host" class="editor" @keydown.capture="leaveOnTab" />
 </template>

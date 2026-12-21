@@ -4,10 +4,10 @@ import CenterView from './center/CenterView.vue';
 import { closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
-import { runnerOf } from './chat/activity.ts';
+import { runnerOf, targetRuns } from './chat/activity.ts';
 import { logAgents } from './chat/agent-log.ts';
 import Chat from './chat/Chat.vue';
-import { createChat } from './chat/store.ts';
+import { createChat, threadKey } from './chat/store.ts';
 import Config from './config/Config.vue';
 import LaunchCard from './launch/LaunchCard.vue';
 import { createLauncher } from './launch/store.ts';
@@ -19,11 +19,21 @@ import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
 import { openGesture, spawnAgent } from './desk/actions.ts';
+import { rowGesture } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
 import VersionGate from './shell/VersionGate.vue';
+import {
+  COMMANDS,
+  type CommandHost,
+  dispatch,
+  isTyping,
+  keysOf,
+  listed,
+  step,
+} from './shell/commands.ts';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
@@ -86,50 +96,173 @@ function revealFound(session: string, resume: boolean): void {
   workspaces.reveal({ session, agent: null }, resume);
 }
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
-const selectedServed = computed(
-  () =>
-    treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === state.selected?.session)?.served === true,
-);
-const paletteActions = computed(() => {
-  const selected = state.selected;
-  const served = selected && selectedServed.value ? selected : null;
-  return [
-    ...sessionActions.value,
-    ...(served
-      ? [
-          {
-            id: 'launch',
-            label: 'Launch an agent',
-            run: () => void spawnAgent(desk, launcher, served.session, {}),
-          },
-        ]
-      : []),
-    { id: 'sessions', label: 'Sessions', run: () => view.set('sessions') },
-    { id: 'editors', label: 'Types & workflows', run: () => view.set('editors') },
-    { id: 'config', label: 'Config', run: () => view.set('config') },
-    ...(served && runnerOf(state, served.session, served.agent)?.compact === true
-      ? [
-          {
-            id: 'compact',
-            label: 'Compact',
-            run: () => void chat.compact({ session: served.session, agent: served.agent }),
-          },
-        ]
-      : []),
-  ];
-});
+const chatView = ref<InstanceType<typeof Chat> | null>(null);
+const treeView = ref<InstanceType<typeof Tree> | null>(null);
+const deskView = ref<InstanceType<typeof Desk> | null>(null);
 
-function onKey(event: KeyboardEvent): void {
-  if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
-    event.preventDefault();
+const selectedSession = computed(() =>
+  treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === state.selected?.session),
+);
+const served = computed(() => (selectedSession.value?.served === true ? state.selected : null));
+const selectedThread = computed(() =>
+  state.selected ? chat.threads[threadKey(state.selected)] : undefined,
+);
+const pendingAgent = computed(
+  () =>
+    selectedSession.value?.view?.waiting.find(
+      (item) => item.name === state.selected?.agent && rowGesture(item, true),
+    ) ?? selectedSession.value?.view?.waiting[0],
+);
+const sessionsOfWorkspace = computed(() =>
+  (treeOf(state).find((item) => item.name === workspace.value)?.sessions ?? []).filter(
+    (item) => item.age === 'recent' || item.age === 'past',
+  ),
+);
+
+function fail(error: unknown): void {
+  state.error = (error as Error).message;
+}
+
+const host: CommandHost = {
+  get sessionsView() {
+    return view.current === 'sessions';
+  },
+  get canLaunch() {
+    return view.current === 'sessions' && served.value !== null;
+  },
+  get canMessage() {
+    return view.current === 'sessions' && served.value !== null;
+  },
+  get hasSession() {
+    return state.selected !== null;
+  },
+  get canOpenPending() {
+    return served.value !== null && pendingAgent.value !== undefined;
+  },
+  get canStream() {
+    return served.value !== null && selectedThread.value !== undefined;
+  },
+  get running() {
+    return served.value !== null && targetRuns(state, served.value.session, served.value.agent);
+  },
+  get canCompact() {
+    return (
+      served.value !== null &&
+      runnerOf(state, served.value.session, served.value.agent)?.compact === true
+    );
+  },
+  get canDropAgent() {
+    return served.value?.agent != null;
+  },
+  get canResume() {
+    const summary = state.sessions.find((item) => item.id === state.selected?.session);
+    return (
+      selectedSession.value?.served === true &&
+      summary !== undefined &&
+      summary.attachedTo == null &&
+      summary.age !== 'archived'
+    );
+  },
+  get canArchive() {
+    return selectedSession.value?.activity === 'idle' && selectedSession.value.age !== 'archived';
+  },
+  get canCreateSession() {
+    return Boolean(workspace.value) && state.connection === 'open';
+  },
+  togglePalette() {
     if (paletteOpen.value) paletteOpen.value = false;
     else openPalette();
-  } else if (event.ctrlKey && event.key === 'Tab' && showsWorkspaceTabs(view.current)) {
-    event.preventDefault();
-    workspaces.cycle(event.shiftKey ? -1 : 1);
-  }
+  },
+  cycleWorkspace: (delta) => workspaces.cycle(delta),
+  launch() {
+    if (served.value) void spawnAgent(desk, launcher, served.value.session, {});
+  },
+  focusComposer() {
+    center.close();
+    void focusComposer();
+  },
+  focusTree: () => treeView.value?.focus(),
+  focusDesk: () => deskView.value?.focus(),
+  selectMain() {
+    if (state.selected) desk.select({ session: state.selected.session, agent: null });
+  },
+  moveAgent(delta) {
+    const selected = state.selected;
+    if (!selected) return;
+    const names = [null, ...(selectedSession.value?.view?.agents.map((item) => item.name) ?? [])];
+    const next = step(names, selected.agent, delta);
+    if (next !== undefined) desk.select({ session: selected.session, agent: next });
+  },
+  moveSession(delta) {
+    const list = sessionsOfWorkspace.value.map((item) => item.id);
+    const next = step(list, state.selected?.session, delta);
+    if (next !== undefined && next !== state.selected?.session) {
+      desk.select({ session: next, agent: null });
+    }
+  },
+  openPending() {
+    const session = selectedSession.value;
+    const agent = pendingAgent.value;
+    if (!session || !agent) return;
+    void openGesture(
+      desk,
+      center,
+      session.id,
+      agent,
+      session.served,
+      rowGesture(agent, true) ?? 'report',
+    );
+  },
+  toggleStream() {
+    const target = state.selected;
+    const thread = selectedThread.value;
+    if (target && thread) chat.setMode(target, thread.mode === 'full' ? 'messages' : 'full');
+  },
+  toggleVim: () => chatView.value?.toggleVim(),
+  stop() {
+    if (state.selected) void chat.interrupt(state.selected);
+  },
+  compact() {
+    if (state.selected) void chat.compact(state.selected);
+  },
+  dropAgent() {
+    const target = state.selected;
+    if (!target?.agent) return;
+    desk
+      .request('agent.close', { session: target.session, agent: target.agent })
+      .then(() => desk.select({ session: target.session, agent: null }))
+      .catch(fail);
+  },
+  resume() {
+    if (state.selected) desk.resumeSession(state.selected.session).catch(fail);
+  },
+  archive() {
+    if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
+  },
+  createSession() {
+    if (workspace.value) desk.createSession(workspace.value).catch(fail);
+  },
+  show: (next) => view.set(next),
+};
+
+const paletteActions = computed(() => [
+  ...sessionActions.value,
+  ...listed(COMMANDS, host).map((command) => ({
+    id: command.id,
+    label: command.label,
+    keys: keysOf(command),
+    confirm: command.confirm,
+    run: () => command.run(host),
+  })),
+]);
+
+function onKey(event: KeyboardEvent): void {
+  dispatch(COMMANDS, event, host, {
+    typing: isTyping(event.target),
+    modal: paletteOpen.value || document.querySelector('dialog[open]') !== null,
+  });
 }
 
 watch(
@@ -234,6 +367,7 @@ onUnmounted(() => {
     <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
         <Tree
+          ref="treeView"
           :desk="desk"
           :chat="chat"
           :workspace="workspaces.active.value ?? ''"
@@ -244,6 +378,7 @@ onUnmounted(() => {
       <main class="panel center" data-testid="panel-center">
         <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center" />
         <Chat
+          ref="chatView"
           v-show="!panel"
           :desk="desk"
           :chat="chat"
@@ -269,6 +404,7 @@ onUnmounted(() => {
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
           <Desk
+            ref="deskView"
             :desk="desk"
             :workspace="workspaces.active.value ?? ''"
             :opened="workspaces.opened.value"

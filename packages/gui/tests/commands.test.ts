@@ -1,0 +1,246 @@
+import { expect, test } from 'vite-plus/test';
+import {
+  COMMANDS,
+  type CommandHost,
+  dispatch,
+  formatChord,
+  isTyping,
+  keysOf,
+  listed,
+  matchKey,
+  step,
+} from '../src/shell/commands.ts';
+
+function key(code: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent {
+  let prevented = false;
+  return {
+    code,
+    key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code === 'Slash' ? '/' : code,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    isComposing: false,
+    get defaultPrevented() {
+      return prevented;
+    },
+    preventDefault: () => {
+      prevented = true;
+    },
+    ...init,
+  } as unknown as KeyboardEvent;
+}
+
+function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] } {
+  const calls: string[] = [];
+  const record =
+    (name: string) =>
+    (...args: unknown[]) =>
+      void calls.push(`${name}${args.join(',')}`);
+  return {
+    calls,
+    sessionsView: true,
+    canLaunch: true,
+    canMessage: true,
+    hasSession: true,
+    canOpenPending: true,
+    canStream: true,
+    running: false,
+    canCompact: false,
+    canDropAgent: false,
+    canResume: false,
+    canArchive: false,
+    canCreateSession: true,
+    togglePalette: record('palette'),
+    cycleWorkspace: record('cycle'),
+    launch: record('launch'),
+    focusComposer: record('composer'),
+    focusTree: record('tree'),
+    focusDesk: record('desk'),
+    selectMain: record('main'),
+    moveAgent: record('agent'),
+    moveSession: record('session'),
+    openPending: record('pending'),
+    toggleStream: record('stream'),
+    toggleVim: record('vim'),
+    stop: record('stop'),
+    compact: record('compact'),
+    dropAgent: record('drop'),
+    resume: record('resume'),
+    archive: record('archive'),
+    createSession: record('new'),
+    show: record('show'),
+    ...over,
+  };
+}
+
+const free = { typing: false, modal: false };
+
+test('a chord matches the physical key and the exact modifiers', () => {
+  const alt = { code: 'KeyL', alt: true };
+  expect(matchKey(alt, key('KeyL', { altKey: true }))).toBe(true);
+  expect(matchKey(alt, key('KeyL'))).toBe(false);
+  expect(matchKey(alt, key('KeyL', { altKey: true, shiftKey: true }))).toBe(false);
+  expect(matchKey(alt, key('KeyL', { altKey: true, ctrlKey: true }))).toBe(false);
+  expect(matchKey({ code: 'KeyK', mod: true }, key('KeyK', { metaKey: true }))).toBe(true);
+  expect(
+    matchKey(
+      { code: 'Tab', mod: true, shift: 'any' },
+      key('Tab', { ctrlKey: true, shiftKey: true }),
+    ),
+  ).toBe(true);
+});
+
+test('chords read as keys in the palette', () => {
+  expect(formatChord({ code: 'KeyL', alt: true })).toBe('Alt+L');
+  expect(formatChord({ code: 'ArrowUp', alt: true, shift: true })).toBe('Alt+Shift+↑');
+  expect(formatChord({ code: 'KeyK', mod: true })).toBe('Ctrl+K');
+  expect(keysOf({})).toBeUndefined();
+});
+
+test('every key of the scheme runs its command', () => {
+  const cases: [string, Partial<KeyboardEvent>, string][] = [
+    ['KeyK', { ctrlKey: true }, 'palette'],
+    ['Tab', { ctrlKey: true }, 'cycle1'],
+    ['Tab', { ctrlKey: true, shiftKey: true }, 'cycle-1'],
+    ['KeyL', { altKey: true }, 'launch'],
+    ['KeyI', { altKey: true }, 'composer'],
+    ['KeyT', { altKey: true }, 'tree'],
+    ['KeyD', { altKey: true }, 'desk'],
+    ['KeyM', { altKey: true }, 'main'],
+    ['ArrowUp', { altKey: true }, 'agent-1'],
+    ['ArrowDown', { altKey: true }, 'agent1'],
+    ['ArrowUp', { altKey: true, shiftKey: true }, 'session-1'],
+    ['ArrowDown', { altKey: true, shiftKey: true }, 'session1'],
+    ['KeyN', { altKey: true }, 'pending'],
+    ['KeyS', { altKey: true }, 'stream'],
+    ['KeyV', { altKey: true }, 'vim'],
+  ];
+  for (const [code, init, call] of cases) {
+    const target = host();
+    const event = key(code, init);
+    dispatch(COMMANDS, event, target, free);
+    expect(target.calls, `${code} ${JSON.stringify(init)}`).toEqual([call]);
+    expect(event.defaultPrevented).toBe(true);
+  }
+});
+
+test('i and / focus the message field only outside a field', () => {
+  for (const code of ['KeyI', 'Slash']) {
+    const outside = host();
+    dispatch(COMMANDS, key(code), outside, free);
+    expect(outside.calls).toEqual(['composer']);
+    const inside = host();
+    const event = key(code);
+    dispatch(COMMANDS, event, inside, { typing: true, modal: false });
+    expect(inside.calls).toEqual([]);
+    expect(event.defaultPrevented).toBe(false);
+  }
+  const typing = host();
+  dispatch(COMMANDS, key('KeyI', { altKey: true }), typing, { typing: true, modal: false });
+  expect(typing.calls).toEqual(['composer']);
+});
+
+test('an event another handler took is left alone', () => {
+  const target = host();
+  const event = key('KeyL', { altKey: true });
+  event.preventDefault();
+  expect(dispatch(COMMANDS, event, target, free)).toBeNull();
+  expect(target.calls).toEqual([]);
+});
+
+test('a dialog or the palette lets only the palette key through', () => {
+  const target = host();
+  dispatch(COMMANDS, key('KeyL', { altKey: true }), target, { typing: false, modal: true });
+  dispatch(COMMANDS, key('KeyK', { ctrlKey: true }), target, { typing: false, modal: true });
+  expect(target.calls).toEqual(['palette']);
+});
+
+test('a command whose condition fails does not take the key', () => {
+  const target = host({ canLaunch: false });
+  const event = key('KeyL', { altKey: true });
+  expect(dispatch(COMMANDS, event, target, free)).toBeNull();
+  expect(event.defaultPrevented).toBe(false);
+});
+
+test('Stop exists only while the target runs, on Alt+X and never on Esc', () => {
+  const idle = host();
+  expect(dispatch(COMMANDS, key('KeyX', { altKey: true }), idle, free)).toBeNull();
+  expect(listed(COMMANDS, idle).map((command) => command.id)).not.toContain('stop');
+  const running = host({ running: true });
+  dispatch(COMMANDS, key('KeyX', { altKey: true }), running, free);
+  expect(running.calls).toEqual(['stop']);
+  expect(listed(COMMANDS, running).map((command) => command.id)).toContain('stop');
+  dispatch(COMMANDS, key('Escape'), running, free);
+  expect(running.calls).toEqual(['stop']);
+});
+
+test('the palette lists the available commands with their keys', () => {
+  const rows = listed(COMMANDS, host({ canCompact: true, canDropAgent: true }));
+  const ids = rows.map((command) => command.id);
+  expect(ids).not.toContain('palette');
+  expect(ids).not.toContain('workspaces');
+  expect(ids).toEqual(
+    expect.arrayContaining(['launch', 'compact', 'drop-agent', 'sessions', 'editors', 'config']),
+  );
+  const keys = Object.fromEntries(rows.map((command) => [command.id, keysOf(command)]));
+  expect(keys['launch']).toBe('Alt+L');
+  expect(keys['session-next']).toBe('Alt+Shift+↓');
+  expect(keys['compact']).toBeUndefined();
+  expect(rows.find((command) => command.id === 'drop-agent')?.confirm).toBeTruthy();
+  expect(ids).not.toContain('archive');
+});
+
+test('every key of the scheme is unique', () => {
+  const seen = new Map<string, string>();
+  for (const command of COMMANDS) {
+    for (const chord of command.keys ?? []) {
+      const id = JSON.stringify([
+        chord.code,
+        chord.mod ?? false,
+        chord.alt ?? false,
+        chord.shift ?? false,
+      ]);
+      expect(seen.get(id), `${command.id} clashes with ${seen.get(id)}`).toBeUndefined();
+      seen.set(id, command.id);
+    }
+  }
+});
+
+test('step cycles a list from the current item', () => {
+  expect(step([null, 'a', 'b'], 'b', 1)).toBeNull();
+  expect(step([null, 'a', 'b'], null, -1)).toBe('b');
+  expect(step(['a', 'b'], undefined, 1)).toBe('a');
+  expect(step(['a', 'b'], 'zzz', -1)).toBe('b');
+  expect(step([], 'a', 1)).toBeUndefined();
+});
+
+test('fields are the targets that keep plain keys as text', () => {
+  expect(isTyping({ tagName: 'INPUT' } as unknown as EventTarget)).toBe(true);
+  expect(isTyping({ tagName: 'DIV', isContentEditable: true } as unknown as EventTarget)).toBe(
+    true,
+  );
+  expect(isTyping({ tagName: 'BUTTON' } as unknown as EventTarget)).toBe(false);
+  expect(isTyping(null)).toBe(false);
+});
+
+test('letters follow the typed character, so AZERTY and Option keep their shortcuts', () => {
+  const alt = { code: 'KeyM', alt: true };
+  expect(matchKey(alt, key('Semicolon', { key: 'm', altKey: true }))).toBe(true);
+  expect(matchKey(alt, key('KeyM', { key: ',', altKey: true }))).toBe(false);
+  expect(matchKey(alt, key('KeyM', { key: 'µ', altKey: true }))).toBe(true);
+  const slash = { code: 'Slash' };
+  expect(matchKey(slash, key('Period', { key: '/', shiftKey: true }))).toBe(true);
+  expect(matchKey(slash, key('Slash', { key: '!' }))).toBe(false);
+});
+
+test('a modified key is left to the app shortcuts, not the tree rows', async () => {
+  const { hasModifier } = await import('../src/tree/tree.ts');
+  expect(hasModifier(key('KeyN', { altKey: true }))).toBe(true);
+  expect(hasModifier(key('ArrowUp', { altKey: true }))).toBe(true);
+  expect(hasModifier(key('KeyN'))).toBe(false);
+  const target = host();
+  dispatch(COMMANDS, key('KeyN', { altKey: true }), target, free);
+  dispatch(COMMANDS, key('ArrowUp', { altKey: true }), target, free);
+  expect(target.calls).toEqual(['pending', 'agent-1']);
+});
