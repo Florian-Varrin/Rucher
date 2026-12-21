@@ -1,5 +1,5 @@
-import { agentAction, type AgentView, type SessionView } from '../pupitre/status.ts';
-import type { Snapshot } from '../pupitre/store.ts';
+import { agentAction, type AgentView, type SessionView } from '../desk/status.ts';
+import type { Snapshot } from '../desk/store.ts';
 import type { Chat } from './store.ts';
 import { addAgentLine } from './thread.ts';
 

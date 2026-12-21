@@ -167,7 +167,7 @@ export function serveMock(
     (reference) => reference.scope === 'session',
   );
 
-  // The pupitre follows Carnet through the feed: a session change makes it read the state again.
+  // The desk follows Carnet through the feed: a session change makes it read the state again.
   function changed(session: string, entity = 'session', id = session): void {
     state.seq += 1;
     const change = {

@@ -5,7 +5,7 @@ import { memoryTransportPair, type SessionSummary } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { createDesk } from '../src/desk/store.ts';
 import TreeView from '../src/tree/Tree.vue';
 import {
   archivedSessions,
@@ -142,16 +142,16 @@ function mockPlatform(): Platform {
 }
 
 test('an agent held by a review shows its review in the tree', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = sessionView.agents[0]!;
   Object.assign(agent, { blocked: true, blockedOn: 'held-review', awaiting: 'held-review' });
-  pupitre.select({ session: sessionView.id, agent: null });
+  desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
-    createSSRApp(TreeView, { pupitre, chat: createChat(), workspace: 'shop' }),
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
-  pupitre.stop();
+  desk.stop();
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
 });

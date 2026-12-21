@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import type { Client, MethodResult } from '@rucher/protocol';
-import type { PupitreState } from '../pupitre/store.ts';
+import type { DeskState } from '../desk/store.ts';
 import { type Category, type Draft, draftParams, type EditableLayer, newDraft } from './draft.ts';
 
 export type KindRow = MethodResult<'kinds.list'>['kinds'][number];
@@ -291,7 +291,7 @@ export function createEditors(): Editors {
 }
 
 /** The workspace of the selected session, which the editors open on. */
-export function editorsWorkspace(state: PupitreState): string | null {
+export function editorsWorkspace(state: DeskState): string | null {
   const session = state.selected?.session;
   const view = state.snapshot?.workspaces.find((workspace) =>
     workspace.sessions.some((item) => item.id === session),

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import { carriesFiles, droppedPaths } from './paths.ts';
 import type { References } from './store.ts';
 
-const props = defineProps<{ pupitre: Pupitre; references: References }>();
+const props = defineProps<{ desk: Desk; references: References }>();
 const state = props.references.state;
-const session = computed(() => props.pupitre.state.selected?.session ?? null);
+const session = computed(() => props.desk.state.selected?.session ?? null);
 const path = ref('');
 const dragging = ref(false);
 

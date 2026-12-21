@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
-import type { Pupitre } from '../pupitre/store.ts';
-import { runTag, statusEmoji } from '../pupitre/status.ts';
+import type { Desk } from '../desk/store.ts';
+import { runTag, statusEmoji } from '../desk/status.ts';
 import { markdownBlocks } from './markdown.ts';
 import {
   applyMessage,
@@ -19,7 +19,7 @@ import {
 
 // agent null: the first agent waiting on the human, as /rucher:next without a name.
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   session: string;
   agent: string | null;
   // Under the agent's chat: the report folds away until asked for.
@@ -87,7 +87,7 @@ async function focusFirst(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    const { summary } = await props.pupitre.request('agent.report', {
+    const { summary } = await props.desk.request('agent.report', {
       session: props.session,
       ...(props.agent ? { agent: props.agent } : {}),
     });
@@ -119,7 +119,7 @@ async function run(gesture: () => Promise<Step | Done | null>): Promise<void> {
 }
 
 async function closeAgent(reason?: string): Promise<string> {
-  const { sandboxRemoved } = await props.pupitre.request('agent.close', {
+  const { sandboxRemoved } = await props.desk.request('agent.close', {
     session: props.session,
     agent: name.value!,
     ...(reason ? { reason } : {}),
@@ -133,14 +133,14 @@ function close(reason?: string): Promise<void> {
 
 function modify(agent: string, text: string, line: string): Promise<void> {
   return run(async () => {
-    await props.pupitre.request('agent.modify', { session: props.session, agent, text });
+    await props.desk.request('agent.modify', { session: props.session, agent, text });
     return { type: 'done', line };
   });
 }
 
 function inject(summarize: boolean): Promise<void> {
   return run(async () => {
-    const result = await props.pupitre.request('agent.inject', {
+    const result = await props.desk.request('agent.inject', {
       session: props.session,
       agent: name.value!,
     });
@@ -157,7 +157,7 @@ async function openPromote(kind: string): Promise<void> {
   Object.assign(state.promote, { mode: null, mission: '', repo: '', repos: [] });
   state.promote.forkUnavailable = null;
   try {
-    const suggestion = await props.pupitre.request('launch.suggest', {
+    const suggestion = await props.desk.request('launch.suggest', {
       session: props.session,
       kind,
     });
@@ -174,7 +174,7 @@ async function openPromote(kind: string): Promise<void> {
 function promote(kind: string): Promise<void> {
   const { mode, mission, repo } = state.promote;
   return run(async () => {
-    const result = await props.pupitre.request('agent.promote', {
+    const result = await props.desk.request('agent.promote', {
       session: props.session,
       agent: name.value!,
       kind,

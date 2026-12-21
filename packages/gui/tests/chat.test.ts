@@ -17,8 +17,8 @@ import { routeInput } from '../src/chat/route.ts';
 import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { contextGauge } from '../src/pupitre/context.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { contextGauge } from '../src/desk/context.ts';
+import { createDesk } from '../src/desk/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 
 function mockPlatform(): Platform {
@@ -46,10 +46,10 @@ async function until(check: () => boolean): Promise<void> {
 
 test('the main streams its reasoning, tools and reply, and the turn ends live', async () => {
   const chat = createChat();
-  const pupitre = createPupitre(mockPlatform(), { attach: chat.attach });
-  await pupitre.start();
-  const session = pupitre.state.selected!.session;
-  expect(treeOf(pupitre.state)[0]!.sessions.map((item) => [item.name, item.served])).toEqual([
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const session = desk.state.selected!.session;
+  expect(treeOf(desk.state)[0]!.sessions.map((item) => [item.name, item.served])).toEqual([
     ['cache', true],
   ]);
 
@@ -69,8 +69,8 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   await until(
     () =>
       thread.items.length === 8 &&
-      pupitre.state.snapshot!.runners[0]!.activity === 'idle' &&
-      pupitre.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
+      desk.state.snapshot!.runners[0]!.activity === 'idle' &&
+      desk.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
   );
   const [, , , context, sent, reasoning, tools, reply] = thread.items;
   expect(context).toMatchObject({ kind: 'context', via: 'prompt' });
@@ -81,7 +81,7 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
     ['Bash', 'failed'],
   ]);
   expect(reply).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
-  expect(contextOf(pupitre.state, session, null)).toMatchObject({
+  expect(contextOf(desk.state, session, null)).toMatchObject({
     tokens: 240_000,
     compactAt: 367_000,
     compactSuggested: false,
@@ -118,10 +118,10 @@ test('the context gauge reads against the threshold, and suggests compaction onl
 
 test("an agent's thread streams apart from the main's, and @all reaches both", async () => {
   const chat = createChat();
-  const pupitre = createPupitre(mockPlatform(), { attach: chat.attach });
-  await pupitre.start();
-  const session = pupitre.state.selected!.session;
-  const [agent] = treeOf(pupitre.state)[0]!.sessions[0]!.view!.agents;
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const session = desk.state.selected!.session;
+  const [agent] = treeOf(desk.state)[0]!.sessions[0]!.view!.agents;
   const target = { session, agent: agent!.name };
   const main = { session, agent: null };
   await chat.open(target);
@@ -137,7 +137,7 @@ test("an agent's thread streams apart from the main's, and @all reaches both", a
   await until(
     () =>
       thread.items.some(replied('look again')) &&
-      pupitre.state.activities[`${session}/${agent!.name}`] === 'idle',
+      desk.state.activities[`${session}/${agent!.name}`] === 'idle',
   );
   expect(chat.thread(main).items.at(-1)).toMatchObject({ text: `@${agent!.name} look again` });
 
@@ -225,7 +225,7 @@ test('after a reconnect the open thread reads its history again, once', async ()
   const servers: Transport[] = [];
   const platform = mockPlatform();
   const chat = createChat();
-  const pupitre = createPupitre(
+  const desk = createDesk(
     {
       ...platform,
       async connect() {
@@ -237,18 +237,18 @@ test('after a reconnect the open thread reads its history again, once', async ()
     },
     { attach: chat.attach },
   );
-  await pupitre.start();
-  const main = { session: pupitre.state.selected!.session, agent: null };
+  await desk.start();
+  const main = { session: desk.state.selected!.session, agent: null };
   await chat.open(main);
   const thread = chat.thread(main);
   const ids = thread.items.map((item) => item.id);
   thread.items.push({ kind: 'notice', id: 'gone', text: 'streamed before the loss' });
 
   servers[0]!.close();
-  await until(() => pupitre.state.connection === 'open' && servers.length === 2);
+  await until(() => desk.state.connection === 'open' && servers.length === 2);
   await until(() => thread.history === 'loaded');
   expect(thread.items.map((item) => item.id)).toEqual(ids);
-  pupitre.stop();
+  desk.stop();
 });
 
 // A transcript in its terminal: chat.history answers what the file holds now.
@@ -321,19 +321,19 @@ test('a followed transcript adds new entries on a timer and on its session chang
 });
 
 test('vim motions are off until the composer toggle turns them on', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const session = treeOf(pupitre.state)[0]!.sessions.find((item) => item.served)!;
-  pupitre.select({ session: session.id, agent: null });
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
+  desk.select({ session: session.id, agent: null });
   const html = await renderToString(
     createSSRApp(ChatView, {
-      pupitre,
+      desk,
       chat: createChat(),
       launcher: createLauncher(),
       references: createReferences(),
     }),
   );
-  pupitre.stop();
+  desk.stop();
   expect(html).toMatch(
     /data-testid="vim-toggle"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="vim-toggle"/,
   );

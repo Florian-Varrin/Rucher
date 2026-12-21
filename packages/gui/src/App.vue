@@ -17,9 +17,9 @@ import Palette from './palette/Palette.vue';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openAgent, spawnAgent } from './pupitre/actions.ts';
-import Pupitre from './pupitre/Pupitre.vue';
-import { createPupitre } from './pupitre/store.ts';
+import { openAgent, spawnAgent } from './desk/actions.ts';
+import Desk from './desk/Desk.vue';
+import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
@@ -32,7 +32,7 @@ const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
 const editors = createEditors();
-const pupitre = createPupitre(currentPlatform(), {
+const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
@@ -42,10 +42,10 @@ const pupitre = createPupitre(currentPlatform(), {
 });
 const center = createCenter();
 const layout = createLayout();
-const state = pupitre.state;
+const state = desk.state;
 const paletteOpen = ref(false);
 const view = createView();
-const workspaces = createWorkspaces(pupitre);
+const workspaces = createWorkspaces(desk);
 const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
 const sessionActions = computed(() =>
   treeOf(state)
@@ -75,7 +75,7 @@ const paletteActions = computed(() => {
           {
             id: 'launch',
             label: 'Launch an agent',
-            run: () => void spawnAgent(pupitre, launcher, served.session, {}),
+            run: () => void spawnAgent(desk, launcher, served.session, {}),
           },
         ]
       : []),
@@ -130,7 +130,7 @@ function openLogged(name: string): void {
     .flatMap((item) => item.sessions)
     .find((item) => item.id === session);
   const agent = found?.view?.agents.find((item) => item.name === name);
-  if (session && agent) void openAgent(pupitre, center, session, agent, found!.served);
+  if (session && agent) void openAgent(desk, center, session, agent, found!.served);
 }
 
 watch(
@@ -157,12 +157,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('keydown', onKey);
-  void pupitre.start();
+  void desk.start();
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey);
   view.dispose();
-  pupitre.stop();
+  desk.stop();
 });
 </script>
 
@@ -173,7 +173,7 @@ onUnmounted(() => {
         <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
+        <LaunchCard :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
@@ -204,7 +204,7 @@ onUnmounted(() => {
     <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
         <Tree
-          :pupitre="pupitre"
+          :desk="desk"
           :chat="chat"
           :workspace="workspaces.active.value ?? ''"
           @palette="paletteOpen = true"
@@ -212,16 +212,10 @@ onUnmounted(() => {
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
-        <CenterView
-          v-if="panel"
-          :pupitre="pupitre"
-          :chat="chat"
-          :launcher="launcher"
-          :center="center"
-        />
+        <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center" />
         <Chat
           v-show="!panel"
-          :pupitre="pupitre"
+          :desk="desk"
           :chat="chat"
           :launcher="launcher"
           :references="references"
@@ -231,7 +225,7 @@ onUnmounted(() => {
           <template #dock>
             <ReportDock
               v-if="center.state.view.type === 'report'"
-              :pupitre="pupitre"
+              :desk="desk"
               :chat="chat"
               :launcher="launcher"
               :center="center"
@@ -241,11 +235,11 @@ onUnmounted(() => {
           </template>
         </Chat>
       </main>
-      <Splitter :layout="layout" side="right" label="Resize the pupitre" />
+      <Splitter :layout="layout" side="right" label="Resize the Desk" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
-          <Pupitre
-            :pupitre="pupitre"
+          <Desk
+            :desk="desk"
             :chat="chat"
             :launcher="launcher"
             :workspace="workspaces.active.value ?? ''"
@@ -267,11 +261,11 @@ onUnmounted(() => {
       v-if="view.current === 'editors' && editors.state.open"
       page
       :editors="editors"
-      :pupitre="state"
+      :desk="state"
     />
     <Config
       page
-      :pupitre="pupitre"
+      :desk="desk"
       :open="view.current === 'config' && state.connection === 'open'"
       :workspace="workspace"
       @close="view.set('sessions')"

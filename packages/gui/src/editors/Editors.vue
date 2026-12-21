@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { PupitreState } from '../pupitre/store.ts';
+import type { DeskState } from '../desk/store.ts';
 import Pills from '../ui/Pills.vue';
 import type { Category } from './draft.ts';
 import Definition from './Definition.vue';
 import type { Editors, Row } from './store.ts';
 
-const props = defineProps<{ editors: Editors; pupitre: PupitreState; page?: boolean }>();
+const props = defineProps<{ editors: Editors; desk: DeskState; page?: boolean }>();
 const state = props.editors.state;
 const workspaces = computed(() =>
-  (props.pupitre.snapshot?.workspaces ?? []).flatMap((view) => view.workspace ?? []),
+  (props.desk.snapshot?.workspaces ?? []).flatMap((view) => view.workspace ?? []),
 );
 const dialog = ref<HTMLElement>();
 

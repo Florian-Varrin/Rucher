@@ -10,7 +10,7 @@ import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import { optionForKey, questionOptions } from '../src/questions/questions.ts';
 import { currentFinding } from '../src/triage/triage.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { createDesk } from '../src/desk/store.ts';
 import type { Platform } from '../src/platform/index.ts';
 
 afterEach(() => vi.useRealTimers());
@@ -31,14 +31,14 @@ function mockPlatform(): Platform {
 }
 
 async function render(view: Parameters<ReturnType<typeof createCenter>['open']>[0]) {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
+  const desk = createDesk(mockPlatform());
+  await desk.start();
   const center = createCenter();
   center.open(view);
   const html = await renderToString(
-    createSSRApp(CenterView, { pupitre, chat: createChat(), launcher: createLauncher(), center }),
+    createSSRApp(CenterView, { desk, chat: createChat(), launcher: createLauncher(), center }),
   );
-  pupitre.stop();
+  desk.stop();
   return html;
 }
 
@@ -73,12 +73,12 @@ test('a finished gesture goes back to the chat and keeps its line for a while', 
 });
 
 test('the report renders as a dock under the chat, folded until asked', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
+  const desk = createDesk(mockPlatform());
+  await desk.start();
   const center = createCenter();
   const html = await renderToString(
     createSSRApp(ReportDock, {
-      pupitre,
+      desk,
       chat: createChat(),
       launcher: createLauncher(),
       center,
@@ -86,7 +86,7 @@ test('the report renders as a dock under the chat, folded until asked', async ()
       agent: 'redis-bench',
     }),
   );
-  pupitre.stop();
+  desk.stop();
   expect(html).toContain('data-testid="report-card"');
   expect(html).toContain('Report read? Next:');
   expect(html).not.toContain('<dialog');

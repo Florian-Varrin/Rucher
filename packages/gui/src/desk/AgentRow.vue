@@ -3,10 +3,10 @@ import type { PendingPermission } from '@rucher/protocol';
 import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
 import { agentAction, type AgentView, gesturesOf, runTag, statusEmoji } from './status.ts';
-import type { Pupitre } from './store.ts';
+import type { Desk } from './store.ts';
 
 defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   agent: AgentView;
   permissions: readonly PendingPermission[];
   // The session runs in the server, so its gestures go through it.
@@ -98,7 +98,7 @@ const emit = defineEmits<{ open: []; answer: []; triage: []; next: []; move: [de
     <PermissionCard
       v-for="permission in permissions"
       :key="permission.id"
-      :pupitre="pupitre"
+      :desk="desk"
       :permission="permission"
       :who="agent.name"
     />

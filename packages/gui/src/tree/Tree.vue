@@ -2,8 +2,8 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { agentAction, mainLine, statusEmoji } from '../pupitre/status.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import { agentAction, mainLine, statusEmoji } from '../desk/status.ts';
+import type { Desk } from '../desk/store.ts';
 import {
   type GroupName,
   groupSessions,
@@ -17,9 +17,9 @@ import {
   writeGroups,
 } from './tree.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat; workspace?: string }>();
+const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [] }>();
-const state = props.pupitre.state;
+const state = props.desk.state;
 
 const GROUPS: { name: GroupName; label: string }[] = [
   { name: 'running', label: 'Running' },
@@ -61,7 +61,7 @@ async function loadArchived(): Promise<void> {
   if (!workspace || state.connection !== 'open') return;
   const token = ++archivedRequest;
   try {
-    const rows = await loadArchivedSessions(props.pupitre.request, workspace);
+    const rows = await loadArchivedSessions(props.desk.request, workspace);
     if (token !== archivedRequest) return;
     archived.sessions = rows;
     archived.loaded = true;
@@ -115,7 +115,7 @@ async function createSession(): Promise<void> {
   creating.busy = true;
   creating.error = null;
   try {
-    await props.pupitre.createSession(workspaceName.value, creating.name.trim() || undefined);
+    await props.desk.createSession(workspaceName.value, creating.name.trim() || undefined);
     creating.open = false;
   } catch (error) {
     creating.error = (error as Error).message;
@@ -135,7 +135,7 @@ function agentActivity(session: string, agent: string): string | null {
 
 async function resume(session: string): Promise<void> {
   try {
-    await props.pupitre.resumeSession(session);
+    await props.desk.resumeSession(session);
   } catch (error) {
     state.error = (error as Error).message;
   }
@@ -151,7 +151,7 @@ async function close(session: string): Promise<void> {
   }
   confirmClose.value = null;
   try {
-    await props.pupitre.closeSession(session);
+    await props.desk.closeSession(session);
   } catch (error) {
     state.error = (error as Error).message;
   }
@@ -181,7 +181,7 @@ function toggleSession(session: TreeSession, open?: boolean): void {
 
 function selectSession(session: TreeSession): void {
   folded.delete(session.id);
-  props.pupitre.select({ session: session.id, agent: null });
+  props.desk.select({ session: session.id, agent: null });
 }
 
 function mainText(session: TreeSession): string {
@@ -289,7 +289,7 @@ function key(
           :aria-label="`New session in ${workspaceName}`"
           title="New session (n)"
           :data-testid="`new-session-${workspaceName}`"
-          :disabled="pupitre.state.connection !== 'open' || !workspaceName"
+          :disabled="desk.state.connection !== 'open' || !workspaceName"
           @click="openNew"
         >
           + session
@@ -445,15 +445,13 @@ function key(
                 :data-testid="`tree-agent-${agent.name}`"
                 :data-status="agent.status"
                 @keydown.self="
-                  key($event, null, () =>
-                    pupitre.select({ session: session.id, agent: agent.name }),
-                  )
+                  key($event, null, () => desk.select({ session: session.id, agent: agent.name }))
                 "
               >
                 <div
                   class="row agent"
                   :class="{ selected: isSelected(session.id, agent.name) }"
-                  @click="pupitre.select({ session: session.id, agent: agent.name })"
+                  @click="desk.select({ session: session.id, agent: agent.name })"
                 >
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
                   <span class="name mono">{{ agent.name }}</span>

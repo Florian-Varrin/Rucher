@@ -3,7 +3,7 @@ import { renderToString } from 'vue/server-renderer';
 import { expect, test, vi } from 'vite-plus/test';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
-import { createPupitre, type Pupitre } from '../src/pupitre/store.ts';
+import { createDesk, type Desk } from '../src/desk/store.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createWorkspaces } from '../src/workspaces/store.ts';
 import WorkspaceTabs from '../src/workspaces/WorkspaceTabs.vue';
@@ -46,25 +46,25 @@ function mockPlatform(calls: string[] = []): Platform {
 }
 
 async function setup(storage = memoryStorage(), calls: string[] = []) {
-  const pupitre: Pupitre = createPupitre(mockPlatform(calls));
-  await pupitre.start();
-  const workspaces = createWorkspaces(pupitre, storage);
+  const desk: Desk = createDesk(mockPlatform(calls));
+  await desk.start();
+  const workspaces = createWorkspaces(desk, storage);
   await workspaces.refresh();
   await nextTick();
-  return { pupitre, workspaces, storage };
+  return { desk, workspaces, storage };
 }
 
 test('the first run opens the workspace of the first session', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   expect(workspaces.known.value).toEqual(['shop', 'shop-docs']);
   expect(workspaces.opened.value).toEqual(['shop']);
   expect(workspaces.active.value).toBe('shop');
-  pupitre.stop();
+  desk.stop();
 });
 
 test('open, activate and close keep to the opened tabs, and a close deletes nothing', async () => {
-  const { workspaces, pupitre } = await setup();
-  const before = pupitre.state.sessions.length;
+  const { workspaces, desk } = await setup();
+  const before = desk.state.sessions.length;
   workspaces.open('shop-docs');
   workspaces.activate('shop-docs');
   expect(workspaces.opened.value).toEqual(['shop', 'shop-docs']);
@@ -75,21 +75,21 @@ test('open, activate and close keep to the opened tabs, and a close deletes noth
   workspaces.close('shop');
   expect(workspaces.opened.value).toEqual([]);
   expect(workspaces.active.value).toBeNull();
-  expect(pupitre.state.sessions).toHaveLength(before);
-  pupitre.stop();
+  expect(desk.state.sessions).toHaveLength(before);
+  desk.stop();
 });
 
 test('closing the active tab activates its neighbour', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   workspaces.open('shop-docs');
   workspaces.activate('shop');
   workspaces.close('shop');
   expect(workspaces.active.value).toBe('shop-docs');
-  pupitre.stop();
+  desk.stop();
 });
 
 test('cycling moves through the open tabs and wraps around', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   workspaces.cycle(1);
   expect(workspaces.active.value).toBe('shop');
   workspaces.open('shop-docs');
@@ -99,7 +99,7 @@ test('cycling moves through the open tabs and wraps around', async () => {
   expect(workspaces.active.value).toBe('shop');
   workspaces.cycle(-1);
   expect(workspaces.active.value).toBe('shop-docs');
-  pupitre.stop();
+  desk.stop();
 });
 
 test('the open tabs, the active one and the selections survive a restart', async () => {
@@ -109,13 +109,13 @@ test('the open tabs, the active one and the selections survive a restart', async
   first.workspaces.activate('shop-docs');
   first.workspaces.remember('shop-docs', { session: DOCS, agent: 'docs-plan' });
   await nextTick();
-  first.pupitre.stop();
+  first.desk.stop();
 
   const second = await setup(storage);
   expect(second.workspaces.opened.value).toEqual(['shop', 'shop-docs']);
   expect(second.workspaces.active.value).toBe('shop-docs');
   expect(second.workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
-  second.pupitre.stop();
+  second.desk.stop();
 });
 
 test('closing every tab stays closed after a restart', async () => {
@@ -123,10 +123,10 @@ test('closing every tab stays closed after a restart', async () => {
   const first = await setup(storage);
   first.workspaces.close('shop');
   await nextTick();
-  first.pupitre.stop();
+  first.desk.stop();
   const second = await setup(storage);
   expect(second.workspaces.opened.value).toEqual([]);
-  second.pupitre.stop();
+  second.desk.stop();
 });
 
 test('a workspace that is no longer known is dropped', async () => {
@@ -137,41 +137,41 @@ test('a workspace that is no longer known is dropped', async () => {
       selected: { gone: { session: 'x', agent: null } },
     }),
   });
-  const { workspaces, pupitre } = await setup(storage);
+  const { workspaces, desk } = await setup(storage);
   expect(workspaces.opened.value).toEqual(['shop-docs']);
   expect(workspaces.active.value).toBe('shop-docs');
   expect(workspaces.selection('gone')).toBeNull();
-  pupitre.stop();
+  desk.stop();
 });
 
 test('a broken stored value falls back to the first run', async () => {
-  const { workspaces, pupitre } = await setup(memoryStorage({ 'rucher.gui.workspaces': '{' }));
+  const { workspaces, desk } = await setup(memoryStorage({ 'rucher.gui.workspaces': '{' }));
   expect(workspaces.opened.value).toEqual(['shop']);
-  pupitre.stop();
+  desk.stop();
 });
 
 test('revealing a target opens its workspace, activates it and selects the target', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   workspaces.reveal({ session: DOCS, agent: 'docs-plan' });
   expect(workspaces.opened.value).toEqual(['shop', 'shop-docs']);
   expect(workspaces.active.value).toBe('shop-docs');
-  expect(pupitre.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
   expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
-  pupitre.stop();
+  desk.stop();
 });
 
 test('the badge counts the waiting agents and the pending permissions of a workspace', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   expect(workspaces.badge('shop-docs')).toBe(1);
   expect(workspaces.badge('shop')).toBe(7);
   expect(workspaces.badge('nowhere')).toBe(0);
-  await pupitre.resolvePermission('perm-3', 'allow');
+  await desk.resolvePermission('perm-3', 'allow');
   expect(workspaces.badge('shop')).toBe(6);
-  pupitre.stop();
+  desk.stop();
 });
 
 test('the tabs show each open workspace with its badge and a close button', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   workspaces.open('shop-docs');
   const html = await renderToString(createSSRApp(WorkspaceTabs, { workspaces }));
   expect(html).toContain('data-testid="workspace-tab-shop"');
@@ -179,7 +179,7 @@ test('the tabs show each open workspace with its badge and a close button', asyn
   expect(html).toContain('data-testid="workspace-close-shop-docs"');
   expect(html).toMatch(/1 !/);
   expect(html).toContain('aria-selected="true"');
-  pupitre.stop();
+  desk.stop();
 });
 
 test('the server answers workspace.list with the second workspace', async () => {
@@ -203,7 +203,7 @@ test('a refresh asked while another is pending never lets the older answer win',
       }),
     select: () => {},
   };
-  const workspaces = createWorkspaces(fake as unknown as Pupitre, memoryStorage());
+  const workspaces = createWorkspaces(fake as unknown as Desk, memoryStorage());
   const first = workspaces.refresh();
   const second = workspaces.refresh();
   expect(pending).toHaveLength(1);
@@ -217,34 +217,34 @@ test('a refresh asked while another is pending never lets the older answer win',
 });
 
 test('switching tabs moves the selection to the tab and brings back what it last selected', async () => {
-  const { workspaces, pupitre } = await setup();
-  const shop = pupitre.state.selected!;
+  const { workspaces, desk } = await setup();
+  const shop = desk.state.selected!;
   workspaces.open('shop-docs');
   workspaces.activate('shop-docs');
   await nextTick();
-  expect(pupitre.state.selected).toEqual({ session: DOCS, agent: null });
-  pupitre.select({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
+  desk.select({ session: DOCS, agent: 'docs-plan' });
   await nextTick();
   workspaces.activate('shop');
   await nextTick();
-  expect(pupitre.state.selected).toEqual(shop);
+  expect(desk.state.selected).toEqual(shop);
   workspaces.activate('shop-docs');
   await nextTick();
-  expect(pupitre.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
-  pupitre.stop();
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  desk.stop();
 });
 
 test('following a tab never resumes a session, whatever the remembered or first session is', async () => {
   const calls: string[] = [];
-  const { workspaces, pupitre } = await setup(memoryStorage(), calls);
-  const shop = pupitre.state.selected!.session;
+  const { workspaces, desk } = await setup(memoryStorage(), calls);
+  const shop = desk.state.selected!.session;
   workspaces.open('shop-docs');
   workspaces.activate('shop-docs');
   workspaces.remember('shop-docs', { session: DOCS, agent: 'docs-plan' });
   await nextTick();
-  for (const session of [DOCS, shop]) await pupitre.closeSession(session);
+  for (const session of [DOCS, shop]) await desk.closeSession(session);
   await vi.waitFor(() => {
-    const detached = pupitre.state.sessions.filter((item) => [DOCS, shop].includes(item.id));
+    const detached = desk.state.sessions.filter((item) => [DOCS, shop].includes(item.id));
     expect(detached).toHaveLength(2);
     expect(detached.every((item) => item.attachedTo == null)).toBe(true);
   });
@@ -256,34 +256,34 @@ test('following a tab never resumes a session, whatever the remembered or first 
   workspaces.activate('shop-docs');
   await nextTick();
   expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
-  expect(pupitre.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
   workspaces.state.selected = {};
   workspaces.activate('shop');
   await nextTick();
   workspaces.activate('shop-docs');
   await nextTick();
-  expect(pupitre.state.selected).toEqual({ session: DOCS, agent: null });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
   expect(calls.filter((method) => method.startsWith('session.resume'))).toEqual([]);
   expect(
     calls.filter((method) => !method.endsWith('.list') && method !== 'state.snapshot'),
   ).toEqual([]);
-  pupitre.stop();
+  desk.stop();
 });
 
 test('an archived session selected in the active tab stays selected and is remembered', async () => {
-  const { workspaces, pupitre } = await setup();
+  const { workspaces, desk } = await setup();
   const archived = '00000000-0000-4000-8000-0000000000aa';
-  pupitre.state.sessions.push({
-    ...pupitre.state.sessions[0]!,
+  desk.state.sessions.push({
+    ...desk.state.sessions[0]!,
     id: archived,
     status: 'archived',
     attachedTo: null,
   });
-  pupitre.state.selected = { session: archived, agent: null };
+  desk.state.selected = { session: archived, agent: null };
   await nextTick();
   expect(workspaces.selection('shop')).toEqual({ session: archived, agent: null });
-  pupitre.state.sessions.push({ ...pupitre.state.sessions[0]!, id: 'other-1', status: 'idle' });
+  desk.state.sessions.push({ ...desk.state.sessions[0]!, id: 'other-1', status: 'idle' });
   await nextTick();
-  expect(pupitre.state.selected).toEqual({ session: archived, agent: null });
-  pupitre.stop();
+  expect(desk.state.selected).toEqual({ session: archived, agent: null });
+  desk.stop();
 });

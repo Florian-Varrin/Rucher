@@ -1,8 +1,8 @@
 import { expect, test } from 'vite-plus/test';
 import { agentLines, logAgents } from '../src/chat/agent-log.ts';
 import { loadHistory, newThread, type Thread } from '../src/chat/thread.ts';
-import type { AgentView, SessionView } from '../src/pupitre/status.ts';
-import type { Snapshot } from '../src/pupitre/store.ts';
+import type { AgentView, SessionView } from '../src/desk/status.ts';
+import type { Snapshot } from '../src/desk/store.ts';
 
 function agent(name: string, fields: Partial<AgentView> = {}): AgentView {
   return {

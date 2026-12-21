@@ -16,16 +16,11 @@ import type { Platform } from '../src/platform/index.ts';
 import { type Center, createCenter } from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
-import PermissionCard from '../src/pupitre/PermissionCard.vue';
-import PupitreView from '../src/pupitre/Pupitre.vue';
-import {
-  createReorder,
-  launchAgent,
-  reorderedQueue,
-  revealTarget,
-} from '../src/pupitre/actions.ts';
-import { sessionIcons, strayPermissions } from '../src/pupitre/status.ts';
-import { createPupitre, HEARTBEAT_MS } from '../src/pupitre/store.ts';
+import PermissionCard from '../src/desk/PermissionCard.vue';
+import DeskView from '../src/desk/Desk.vue';
+import { createReorder, launchAgent, reorderedQueue, revealTarget } from '../src/desk/actions.ts';
+import { sessionIcons, strayPermissions } from '../src/desk/status.ts';
+import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
 
 function mockPlatform(): Platform {
   return {
@@ -42,25 +37,25 @@ function mockPlatform(): Platform {
   };
 }
 
-test('the pupitre loads the fixtures state and answers a permission', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  expect(pupitre.state.connection).toBe('open');
-  expect(pupitre.state.error).toBeNull();
-  const runner = pupitre.state.snapshot!.runners[0]!;
+test('the desk loads the fixtures state and answers a permission', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.error).toBeNull();
+  const runner = desk.state.snapshot!.runners[0]!;
   expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
-  await pupitre.resolvePermission('perm-3', 'allow');
-  await pupitre.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
-  expect(pupitre.state.snapshot!.runners[0]!.permissions).toEqual([]);
+  await desk.resolvePermission('perm-3', 'allow');
+  await desk.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
+  expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 
 test('a permission card offers allow for the session with its grants', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const [card] = pupitre.state.snapshot!.runners[0]!.permissions;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const [card] = desk.state.snapshot!.runners[0]!.permissions;
   const html = await renderToString(
-    createSSRApp(PermissionCard, { pupitre, permission: card!, who: 'impl' }),
+    createSSRApp(PermissionCard, { desk, permission: card!, who: 'impl' }),
   );
   expect(html).toContain('Allow once');
   expect(html).toContain('data-testid="permission-allow-session"');
@@ -68,11 +63,11 @@ test('a permission card offers allow for the session with its grants', async () 
   expect(html).toContain('Asked by the permission mode');
   const bare = { id: 'p', tool: 'Bash', input: { command: 'ls' } };
   const without = await renderToString(
-    createSSRApp(PermissionCard, { pupitre, permission: bare, who: 'impl' }),
+    createSSRApp(PermissionCard, { desk, permission: bare, who: 'impl' }),
   );
   expect(without).not.toContain('permission-allow-session');
-  await pupitre.resolvePermission(card!.id, 'allow', undefined, 'session');
-  expect(pupitre.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
+  await desk.resolvePermission(card!.id, 'allow', undefined, 'session');
+  expect(desk.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
     card!.id,
   );
 });
@@ -88,24 +83,24 @@ test('the mock refuses what its fixtures do not play', async () => {
 });
 
 test('a new session is created active in its workspace, listed and selected', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const session = await pupitre.createSession('shop', 'ttl');
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = await desk.createSession('shop', 'ttl');
   expect(session).toMatchObject({ name: 'ttl', workspace: 'shop', kind: 'active' });
-  expect(pupitre.state.sessions.map((item) => item.name)).toEqual(['cache', 'docs', 'ttl']);
-  expect(pupitre.state.selected).toEqual({ session: session.id, agent: null });
+  expect(desk.state.sessions.map((item) => item.name)).toEqual(['cache', 'docs', 'ttl']);
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 
-  const unnamed = await pupitre.createSession('shop');
+  const unnamed = await desk.createSession('shop');
   expect(unnamed.name).toBeNull();
-  await expect(pupitre.createSession('shop', 'ttl')).rejects.toThrow(
+  await expect(desk.createSession('shop', 'ttl')).rejects.toThrow(
     'A session named "ttl" already exists',
   );
-  expect(pupitre.state.selected).toEqual({ session: unnamed.id, agent: null });
+  expect(desk.state.selected).toEqual({ session: unnamed.id, agent: null });
 });
 
-test('the pupitre shows the harness warning from server.status', async () => {
+test('the desk shows the harness warning from server.status', async () => {
   const platform = mockPlatform();
-  const pupitre = createPupitre({
+  const desk = createDesk({
     ...platform,
     async connect() {
       const transport = await platform.connect();
@@ -118,8 +113,8 @@ test('the pupitre shows the harness warning from server.status', async () => {
       };
     },
   });
-  await pupitre.start();
-  expect(pupitre.state.warning).toBe('Claude Code is too old');
+  await desk.start();
+  expect(desk.state.warning).toBe('Claude Code is too old');
 });
 
 interface Connection {
@@ -181,22 +176,22 @@ afterEach(() => {
 test('a lost connection is opened again, subscribed from the last seq and read again', async () => {
   useTimers();
   const { platform, connections } = recordingPlatform();
-  const pupitre = createPupitre(platform);
-  await pupitre.start();
-  expect(pupitre.state.connection).toBe('open');
-  pupitre.state.activities['cache/stale'] = 'working';
-  const seq = pupitre.state.snapshot!.seq;
+  const desk = createDesk(platform);
+  await desk.start();
+  expect(desk.state.connection).toBe('open');
+  desk.state.activities['cache/stale'] = 'working';
+  const seq = desk.state.snapshot!.seq;
 
   connections[0]!.server.close();
   await flush();
-  expect(pupitre.state.connection).toBe('reconnecting');
+  expect(desk.state.connection).toBe('reconnecting');
   expect(connections).toHaveLength(1);
 
   await vi.advanceTimersByTimeAsync(500);
   await flush();
   expect(connections).toHaveLength(2);
-  expect(pupitre.state.connection).toBe('open');
-  expect(pupitre.state.activities).toEqual({});
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.activities).toEqual({});
   const methods = connections[1]!.sent.map((request) => request.method);
   expect(methods.slice(0, 4)).toEqual([
     'initialize',
@@ -205,46 +200,46 @@ test('a lost connection is opened again, subscribed from the last seq and read a
     'session.list',
   ]);
   expect(connections[1]!.sent[1]!.params).toEqual({ since: seq });
-  pupitre.stop();
+  desk.stop();
 });
 
 test('connecting retries with a growing delay, then clears the error once open', async () => {
   useTimers();
   const { platform, connections } = recordingPlatform({ failures: 2 });
-  const pupitre = createPupitre(platform);
-  await pupitre.start();
-  expect(pupitre.state.connection).toBe('connecting');
-  expect(pupitre.state.error).toBe('No Rucher server');
+  const desk = createDesk(platform);
+  await desk.start();
+  expect(desk.state.connection).toBe('connecting');
+  expect(desk.state.error).toBe('No Rucher server');
 
   await vi.advanceTimersByTimeAsync(500);
-  expect(pupitre.state.connection).toBe('connecting');
+  expect(desk.state.connection).toBe('connecting');
   await vi.advanceTimersByTimeAsync(999);
   expect(connections).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
   await flush();
   expect(connections).toHaveLength(1);
-  expect(pupitre.state.connection).toBe('open');
-  expect(pupitre.state.error).toBeNull();
-  pupitre.stop();
+  expect(desk.state.connection).toBe('open');
+  expect(desk.state.error).toBeNull();
+  desk.stop();
 });
 
-test('a stopped pupitre stays closed', async () => {
+test('a stopped desk stays closed', async () => {
   useTimers();
   const { platform, connections } = recordingPlatform();
-  const pupitre = createPupitre(platform);
-  await pupitre.start();
-  pupitre.stop();
+  const desk = createDesk(platform);
+  await desk.start();
+  desk.stop();
   await flush();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(connections).toHaveLength(1);
-  expect(pupitre.state.connection).toBe('closed');
+  expect(desk.state.connection).toBe('closed');
 });
 
 test('the heartbeat reads the state again only when the feed moved without it', async () => {
   useTimers();
   const { platform, connections, drop } = recordingPlatform();
-  const pupitre = createPupitre(platform);
-  await pupitre.start();
+  const desk = createDesk(platform);
+  await desk.start();
   const snapshots = () =>
     connections[0]!.sent.filter((request) => request.method === 'state.snapshot').length;
   const before = snapshots();
@@ -255,16 +250,16 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   expect(snapshots()).toBe(before);
 
   drop.changes = true;
-  const seq = pupitre.state.snapshot!.seq;
-  await pupitre.request('session.resume', { session: pupitre.state.sessions[0]!.id });
+  const seq = desk.state.snapshot!.seq;
+  await desk.request('session.resume', { session: desk.state.sessions[0]!.id });
   await flush();
-  expect(pupitre.state.snapshot!.seq).toBe(seq);
+  expect(desk.state.snapshot!.seq).toBe(seq);
 
   await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
   await flush();
   expect(snapshots()).toBe(before + 1);
-  expect(pupitre.state.snapshot!.seq).toBe(seq + 1);
-  pupitre.stop();
+  expect(desk.state.snapshot!.seq).toBe(seq + 1);
+  desk.stop();
 });
 
 test('a new wait notifies for a server session only, not a terminal one', async () => {
@@ -273,7 +268,7 @@ test('a new wait notifies for a server session only, not a terminal one', async 
   const terminal = { ...structuredClone(server), id: 'terminal', interface: 'claude-code' };
   state.workspaces[0]!.sessions.push(terminal);
   const notified: string[] = [];
-  const pupitre = createPupitre({
+  const desk = createDesk({
     ...mockPlatform(),
     connect() {
       const [client, transport] = memoryTransportPair();
@@ -282,31 +277,31 @@ test('a new wait notifies for a server session only, not a terminal one', async 
     },
     notify: (_title, body) => notified.push(body),
   });
-  await pupitre.start();
+  await desk.start();
 
   const agent = agentListFixture.response.result.agents[0]!;
   server.waiting.push({ ...agent, name: 'on-server' } as never);
   terminal.waiting.push({ ...agent, name: 'in-terminal' } as never);
-  await pupitre.resolvePermission('perm-3', 'allow');
-  pupitre.stop();
+  await desk.resolvePermission('perm-3', 'allow');
+  desk.stop();
   expect(notified).toEqual(['on-server']);
 });
 
-async function renderPupitre(
+async function renderDesk(
   props: { workspace?: string | null; opened?: string[]; center?: Center } = {},
 ) {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
+  const desk = createDesk(mockPlatform());
+  await desk.start();
   const html = await renderToString(
-    createSSRApp(PupitreView, {
-      pupitre,
+    createSSRApp(DeskView, {
+      desk,
       chat: createChat(),
       launcher: createLauncher(),
       ...props,
     }),
   );
-  pupitre.stop();
-  return { html, pupitre };
+  desk.stop();
+  return { html, desk };
 }
 
 test('the center holds one view and goes back to the chat', () => {
@@ -328,41 +323,41 @@ test('session icons: the turn mark then each distinct waiting status', () => {
 });
 
 test('a permission of a running agent shows once, under its Running row', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const runner = pupitre.state.snapshot!.runners[0]!;
-  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const runner = desk.state.snapshot!.runners[0]!;
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const running = sessionView.agents.find((agent) => agent.status === 'running')!;
   expect(sessionView.waiting.map((agent) => agent.name)).not.toContain(running.name);
   runner.permissions = [];
   const held = { id: 'perm-run', tool: 'Bash', input: { command: 'ls' } };
-  pupitre.state.snapshot!.runners.push({
+  desk.state.snapshot!.runners.push({
     ...runner,
     agent: running.name,
     permissions: [held],
   } as never);
   const html = await renderToString(
-    createSSRApp(PupitreView, { pupitre, chat: createChat(), launcher: createLauncher() }),
+    createSSRApp(DeskView, { desk, chat: createChat(), launcher: createLauncher() }),
   );
-  pupitre.stop();
+  desk.stop();
   expect(html.split('data-testid="permission-perm-run"')).toHaveLength(2);
   const runningList = html.slice(html.indexOf('data-testid="running"'));
   expect(runningList).toContain('data-testid="permission-perm-run"');
 });
 
 test('an agent held by a review shows under Waiting on agents with the review', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const [held] = sessionView.waiting;
   sessionView.waiting = sessionView.waiting.slice(1);
   sessionView.blocked = [
     { ...held!, blocked: true, blockedOn: 'held-review', awaiting: 'held-review' } as never,
   ];
   const html = await renderToString(
-    createSSRApp(PupitreView, { pupitre, chat: createChat(), launcher: createLauncher() }),
+    createSSRApp(DeskView, { desk, chat: createChat(), launcher: createLauncher() }),
   );
-  pupitre.stop();
+  desk.stop();
   const blocked = html.slice(html.indexOf('data-testid="blocked"'));
   expect(blocked).toContain(`data-testid="agent-${held!.name}"`);
   expect(blocked).toContain('→ held-review');
@@ -431,10 +426,10 @@ test('a rejected reorder is swallowed and reports no move', async () => {
 test('an Elsewhere click reveals the target, or selects it without a reveal', () => {
   const revealed: unknown[] = [];
   const selected: unknown[] = [];
-  const pupitre = { select: (target: unknown) => selected.push(target) };
-  revealTarget(pupitre, (target) => revealed.push(target), 's2');
+  const desk = { select: (target: unknown) => selected.push(target) };
+  revealTarget(desk, (target) => revealed.push(target), 's2');
   expect(revealed).toEqual([{ session: 's2', agent: null }]);
-  revealTarget(pupitre, undefined, 's3');
+  revealTarget(desk, undefined, 's3');
   expect(selected).toEqual([{ session: 's3', agent: null }]);
 });
 
@@ -449,8 +444,8 @@ test('+ agent opens the launcher on the session, with its workspace and taken na
   ]);
 });
 
-test('the pupitre lists Waiting, Waiting on agents, Running and Elsewhere', async () => {
-  const { html } = await renderPupitre();
+test('the desk lists Waiting, Waiting on agents, Running and Elsewhere', async () => {
+  const { html } = await renderDesk();
   expect(html).toMatch(/data-testid="waiting-title"[^>]*>Waiting · \d+/);
   expect(html).toMatch(/data-testid="elsewhere-title"[^>]*>Elsewhere · \d+/);
   expect(html).toContain('data-testid="new-agent"');
@@ -460,14 +455,14 @@ test('the pupitre lists Waiting, Waiting on agents, Running and Elsewhere', asyn
 });
 
 test('Elsewhere starts open and folds from its title', async () => {
-  const { html } = await renderPupitre();
+  const { html } = await renderDesk();
   expect(html).toMatch(/data-testid="elsewhere-fold"[^>]*aria-expanded="true"/);
   expect(html).toContain('data-testid="elsewhere"');
 });
 
 test('the active workspace decides which waiting items show', async () => {
-  const shop = await renderPupitre({ workspace: 'shop' });
-  const docs = await renderPupitre({ workspace: 'shop-docs' });
+  const shop = await renderDesk({ workspace: 'shop' });
+  const docs = await renderDesk({ workspace: 'shop-docs' });
   expect(shop.html).toContain('data-testid="permission-perm-3"');
   expect(shop.html).toContain('data-testid="elsewhere-docs"');
   expect(docs.html).not.toContain('data-testid="permission-perm-3"');
@@ -475,8 +470,8 @@ test('the active workspace decides which waiting items show', async () => {
 });
 
 test('Elsewhere leaves out the workspaces not open in tabs', async () => {
-  const open = await renderPupitre({ workspace: 'shop', opened: ['shop', 'shop-docs'] });
-  const closed = await renderPupitre({ workspace: 'shop', opened: ['shop'] });
+  const open = await renderDesk({ workspace: 'shop', opened: ['shop', 'shop-docs'] });
+  const closed = await renderDesk({ workspace: 'shop', opened: ['shop'] });
   expect(open.html).toContain('data-testid="elsewhere-docs"');
   expect(closed.html).not.toContain('data-testid="elsewhere-docs"');
   expect(closed.html).toMatch(/Elsewhere · 0/);

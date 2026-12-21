@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import type { ChatTarget, Client, MethodResult } from '@rucher/protocol';
-import type { Target } from '../pupitre/store.ts';
+import type { Target } from '../desk/store.ts';
 import {
   addContext,
   addNotice,

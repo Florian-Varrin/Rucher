@@ -11,10 +11,10 @@ import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
 import { createReorder, openAgent, revealTarget, spawnAgent } from './actions.ts';
 import { type AgentView, mainLine, runTag, sessionIcons, strayPermissions } from './status.ts';
-import type { Pupitre, Target } from './store.ts';
+import type { Desk, Target } from './store.ts';
 
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   chat: Chat;
   launcher: Launcher;
   // The workspace in view; without it, the selected session's.
@@ -24,7 +24,7 @@ const props = defineProps<{
   reveal?: ((target: Target) => void) | undefined;
   center?: Center | undefined;
 }>();
-const state = props.pupitre.state;
+const state = props.desk.state;
 const center = props.center ?? createCenter();
 const loaded = ref<MethodResult<'agent.context'> | null>(null);
 
@@ -76,7 +76,7 @@ watch(
     loaded.value = null;
     if (!session || !agent) return;
     try {
-      loaded.value = await props.pupitre.request('agent.context', { session, agent });
+      loaded.value = await props.desk.request('agent.context', { session, agent });
     } catch {
       loaded.value = null;
     }
@@ -99,7 +99,7 @@ watch(
     const entries = await Promise.all(
       agents.map(async (agent) => {
         try {
-          const { summary: report } = await props.pupitre.request('agent.report', {
+          const { summary: report } = await props.desk.request('agent.report', {
             session,
             agent: agent.name,
           });
@@ -130,7 +130,7 @@ watch(
   () => (reorder.active.value = false),
 );
 
-const reorder = createReorder(props.pupitre, () =>
+const reorder = createReorder(props.desk, () =>
   current.value
     ? { session: current.value.id, waiting: view.value?.waiting.map((item) => item.name) ?? [] }
     : null,
@@ -228,12 +228,12 @@ const waitingCount = computed(
 const canLaunch = computed(() => current.value?.served === true && state.connection === 'open');
 
 function open(agent: AgentView): void {
-  if (current.value) props.pupitre.select({ session: current.value.id, agent: agent.name });
+  if (current.value) props.desk.select({ session: current.value.id, agent: agent.name });
 }
 
 function openWaiting(agent: AgentView): void {
   if (current.value) {
-    void openAgent(props.pupitre, center, current.value.id, agent, current.value.served);
+    void openAgent(props.desk, center, current.value.id, agent, current.value.served);
   }
 }
 
@@ -243,7 +243,7 @@ function openCard(type: 'questions' | 'triage' | 'report', agent: string | null)
   if (type === 'report') {
     // The report is read beside its agent's chat.
     const target = agent ?? view.value?.waiting[0]?.name ?? null;
-    if (target) props.pupitre.select({ session, agent: target });
+    if (target) props.desk.select({ session, agent: target });
     center.open({ type, session, agent: target });
     return;
   }
@@ -252,18 +252,18 @@ function openCard(type: 'questions' | 'triage' | 'report', agent: string | null)
 
 async function newAgent(): Promise<void> {
   center.close();
-  await spawnAgent(props.pupitre, props.launcher, current.value!.id, {});
+  await spawnAgent(props.desk, props.launcher, current.value!.id, {});
 }
 </script>
 
 <template>
-  <aside class="pupitre" data-testid="pupitre" aria-labelledby="pupitre-title">
+  <aside class="desk" data-testid="desk" aria-labelledby="desk-title">
     <header>
-      <h2 id="pupitre-title">Pupitre</h2>
-      <span class="session" data-testid="pupitre-session">{{ current?.title ?? '' }}</span>
+      <h2 id="desk-title">Desk</h2>
+      <span class="session" data-testid="desk-session">{{ current?.title ?? '' }}</span>
     </header>
 
-    <p v-if="center.state.notice" class="notice" role="status" data-testid="pupitre-notice">
+    <p v-if="center.state.notice" class="notice" role="status" data-testid="desk-notice">
       {{ center.state.notice }}
     </p>
 
@@ -337,14 +337,14 @@ async function newAgent(): Promise<void> {
         <PermissionCard
           v-for="permission in mainPermissions"
           :key="permission.id"
-          :pupitre="pupitre"
+          :desk="desk"
           :permission="permission"
           who="main"
         />
         <PermissionCard
           v-for="item in strays"
           :key="item.permission.id"
-          :pupitre="pupitre"
+          :desk="desk"
           :permission="item.permission"
           :who="item.who"
         />
@@ -356,7 +356,7 @@ async function newAgent(): Promise<void> {
           <AgentRow
             v-for="agent in view.waiting"
             :key="agent.id"
-            :pupitre="pupitre"
+            :desk="desk"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
             :context="gaugeOf(agent.name)"
@@ -384,7 +384,7 @@ async function newAgent(): Promise<void> {
           <AgentRow
             v-for="agent in view.blocked"
             :key="agent.id"
-            :pupitre="pupitre"
+            :desk="desk"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
             :context="gaugeOf(agent.name)"
@@ -409,7 +409,7 @@ async function newAgent(): Promise<void> {
           <AgentRow
             v-for="agent in view.running"
             :key="agent.id"
-            :pupitre="pupitre"
+            :desk="desk"
             :agent="agent"
             :permissions="permissionsOf(agent.name)"
             :context="gaugeOf(agent.name)"
@@ -450,7 +450,7 @@ async function newAgent(): Promise<void> {
               class="there"
               :data-testid="`elsewhere-${item.session.name}`"
               :aria-label="`Show ${item.label}`"
-              @click="revealTarget(props.pupitre, props.reveal, item.session.id)"
+              @click="revealTarget(props.desk, props.reveal, item.session.id)"
             >
               <span class="name">{{ item.label }}</span>
               <span class="icons" aria-hidden="true">{{ item.icons }}</span>
@@ -459,7 +459,7 @@ async function newAgent(): Promise<void> {
               <PermissionCard
                 v-for="entry in item.permissions"
                 :key="entry.permission.id"
-                :pupitre="pupitre"
+                :desk="desk"
                 :permission="entry.permission"
                 :who="`${item.label} › ${entry.who}`"
               />
@@ -472,7 +472,7 @@ async function newAgent(): Promise<void> {
 </template>
 
 <style scoped>
-.pupitre {
+.desk {
   display: flex;
   flex-direction: column;
   height: 100%;

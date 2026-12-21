@@ -3,10 +3,10 @@ import { computed, reactive, ref } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import { toolDetail, toolTarget } from '../chat/tools.ts';
 import { ASK_USER_QUESTION, askAnswers, askedQuestions } from '../questions/questions.ts';
-import type { Pupitre } from './store.ts';
+import type { Desk } from './store.ts';
 
 // One permission a runner waits on, resolved in place; the main's AskUserQuestion is answered.
-const props = defineProps<{ pupitre: Pupitre; permission: PendingPermission; who: string }>();
+const props = defineProps<{ desk: Desk; permission: PendingPermission; who: string }>();
 
 const questions = computed(() =>
   props.permission.tool === ASK_USER_QUESTION ? askedQuestions(props.permission.input) : null,
@@ -38,7 +38,7 @@ async function resolve(
 ): Promise<void> {
   error.value = null;
   try {
-    await props.pupitre.resolvePermission(props.permission.id, decision, given, scope);
+    await props.desk.resolvePermission(props.permission.id, decision, given, scope);
   } catch (caught) {
     error.value = (caught as Error).message;
   }

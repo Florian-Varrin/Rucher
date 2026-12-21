@@ -2,21 +2,21 @@
 import { computed } from 'vue';
 import type { Chat } from '../chat/store.ts';
 import type { Launcher } from '../launch/store.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import QuestionsCard from '../questions/QuestionsCard.vue';
 import TriageCard from '../triage/TriageCard.vue';
 import type { Center } from './center.ts';
 import { createGestures } from './gestures.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher; center: Center }>();
-const gestures = createGestures(props.pupitre, props.chat, props.launcher, props.center);
+const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher; center: Center }>();
+const gestures = createGestures(props.desk, props.chat, props.launcher, props.center);
 const view = computed(() => props.center.state.view);
 const card = computed(() =>
   view.value.type === 'questions' || view.value.type === 'triage' ? view.value : null,
 );
-const back = computed(() => props.pupitre.state.selected?.agent ?? 'main');
+const back = computed(() => props.desk.state.selected?.agent ?? 'main');
 const sessionName = computed(
-  () => props.pupitre.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
+  () => props.desk.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
 );
 </script>
 
@@ -35,7 +35,7 @@ const sessionName = computed(
       <QuestionsCard
         v-if="card.type === 'questions'"
         :key="`questions-${card.agent}`"
-        :pupitre="pupitre"
+        :desk="desk"
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"
@@ -44,7 +44,7 @@ const sessionName = computed(
       <TriageCard
         v-else
         :key="`triage-${card.agent}`"
-        :pupitre="pupitre"
+        :desk="desk"
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"

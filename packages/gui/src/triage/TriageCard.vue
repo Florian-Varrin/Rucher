@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import { kindWords } from '../launch/launch.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import {
   type Decision,
   IGNORE,
@@ -23,7 +23,7 @@ import {
   toRoute,
 } from './triage.ts';
 
-const props = defineProps<{ pupitre: Pupitre; session: string; agent: string }>();
+const props = defineProps<{ desk: Desk; session: string; agent: string }>();
 const emit = defineEmits<{ close: []; discuss: []; inMain: [text: string] }>();
 
 interface Launched {
@@ -100,11 +100,9 @@ async function focusFirst(): Promise<void> {
 }
 
 async function loadKinds(): Promise<void> {
-  const workspace = props.pupitre.state.sessions.find(
-    (item) => item.id === props.session,
-  )?.workspace;
+  const workspace = props.desk.state.sessions.find((item) => item.id === props.session)?.workspace;
   try {
-    const listed = await props.pupitre.request('kinds.list', workspace ? { workspace } : {});
+    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
     state.kindWords = kindWords(listed.kinds);
   } catch {
     state.kindWords = new Set();
@@ -113,7 +111,7 @@ async function loadKinds(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    const result = await props.pupitre.request('findings.list', {
+    const result = await props.desk.request('findings.list', {
       session: props.session,
       agent: props.agent,
       all: true,
@@ -133,7 +131,7 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
   if (state.busy) return null;
   state.busy = true;
   try {
-    const result = await props.pupitre.request('findings.decide', {
+    const result = await props.desk.request('findings.decide', {
       session: props.session,
       agent: props.agent,
       decisions,
@@ -170,7 +168,7 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
     state.launched.push(item);
     try {
       const params = launchParams(props.session, props.agent, planned);
-      const suggestion = await props.pupitre.request('launch.suggest', {
+      const suggestion = await props.desk.request('launch.suggest', {
         session: props.session,
         kind: params.kind,
         task: params.task,
@@ -191,7 +189,7 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
 
 async function launch(item: Launched): Promise<void> {
   try {
-    await props.pupitre.request('agent.create', {
+    await props.desk.request('agent.create', {
       ...launchParams(props.session, props.agent, item.planned),
       ...(item.repo ? { repo: item.repo } : {}),
       ...(item.mission ? { mission: item.mission } : {}),

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { QuestionData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import {
   DISCUSS,
   LATER,
@@ -13,7 +13,7 @@ import {
   questionOptions,
 } from './questions.ts';
 
-const props = defineProps<{ pupitre: Pupitre; session: string; agent: string }>();
+const props = defineProps<{ desk: Desk; session: string; agent: string }>();
 const emit = defineEmits<{ close: []; discuss: [] }>();
 
 const root = ref<HTMLElement | null>(null);
@@ -45,7 +45,7 @@ async function focusFirst(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    const result = await props.pupitre.request('questions.list', {
+    const result = await props.desk.request('questions.list', {
       session: props.session,
       agent: props.agent,
       all: true,
@@ -64,7 +64,7 @@ async function record(answer: string): Promise<boolean> {
   if (!question || state.busy) return false;
   state.busy = true;
   try {
-    const result = await props.pupitre.request('questions.answer', {
+    const result = await props.desk.request('questions.answer', {
       session: props.session,
       agent: props.agent,
       answers: [{ n: question.n, answer }],

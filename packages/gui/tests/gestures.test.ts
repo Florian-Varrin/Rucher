@@ -2,8 +2,8 @@ import { expect, test } from 'vite-plus/test';
 import { type FindingData, memoryTransportPair, type QuestionData } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { gesturesOf, rowGesture } from '../src/pupitre/status.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { gesturesOf, rowGesture } from '../src/desk/status.ts';
+import { createDesk } from '../src/desk/store.ts';
 import {
   askAnswers,
   askedQuestions,
@@ -169,9 +169,9 @@ function mockPlatform(): Platform {
 }
 
 test('the mock plays the cards: questions answered, findings triaged, a permission per agent', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const view = () => pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = () => desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = (name: string) => view().agents.find((item) => item.name === name)!;
   expect(gesturesOf(agent('redis-plan'))).toEqual({ answer: true, triage: false });
   expect(gesturesOf(agent('redis-review'))).toEqual({ answer: false, triage: true });
@@ -183,7 +183,7 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   expect(rowGesture({ ...quiet, blocked: true }, true)).toBeNull();
   expect(rowGesture({ ...quiet, status: 'running' }, true)).toBeNull();
   expect(
-    pupitre.state.snapshot!.runners.map((runner) => [
+    desk.state.snapshot!.runners.map((runner) => [
       runner.agent,
       runner.permissions.map((item) => item.id),
     ]),
@@ -195,7 +195,7 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
 
   const session = view().id;
   const target = { session, agent: 'redis-plan' };
-  const answered = await pupitre.request('questions.answer', {
+  const answered = await desk.request('questions.answer', {
     ...target,
     answers: [
       { n: 1, answer: 'ioredis' },
@@ -205,14 +205,14 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   expect(answered.status).toBe('review');
 
   const review = { session, agent: 'redis-review' };
-  await pupitre.request('findings.decide', {
+  await desk.request('findings.decide', {
     ...review,
     decisions: [
       { n: 1, decision: 'fix' },
       { n: 2, decision: 'fix' },
     ],
   });
-  const closed = await pupitre.request('findings.decide', {
+  const closed = await desk.request('findings.decide', {
     ...review,
     decisions: [
       { n: 1, decision: 'sent' },

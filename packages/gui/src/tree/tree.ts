@@ -1,6 +1,6 @@
 import { DEFAULT_INTERFACE, type SessionSummary } from '@rucher/protocol';
-import type { SessionView } from '../pupitre/status.ts';
-import type { PupitreState } from '../pupitre/store.ts';
+import type { SessionView } from '../desk/status.ts';
+import type { DeskState } from '../desk/store.ts';
 
 export interface TreeSession {
   id: string;
@@ -31,7 +31,7 @@ export function sessionTitle(session: {
 
 // The session list gives every open session, the status view their agents: the view leaves out a
 // session with no agent and no Main line.
-export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): TreeWorkspace[] {
+export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {

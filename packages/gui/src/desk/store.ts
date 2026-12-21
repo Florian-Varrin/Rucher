@@ -19,7 +19,7 @@ export interface Target {
   agent: string | null;
 }
 
-export interface PupitreState {
+export interface DeskState {
   // reconnecting: the connection was lost and is retried; closed: stopped by the client.
   connection: 'connecting' | 'open' | 'reconnecting' | 'closed';
   error: string | null;
@@ -36,13 +36,13 @@ export interface PupitreState {
   warning: string | null;
 }
 
-export interface PupitreOptions {
+export interface DeskOptions {
   // Called once connected, before the subscription: the chat listens to the same client.
   attach?: (client: Client) => void;
 }
 
-export interface Pupitre {
-  readonly state: PupitreState;
+export interface Desk {
+  readonly state: DeskState;
   readonly platform: Platform;
   // Connects, and connects again with backoff whenever the connection is lost, until stop.
   start(): Promise<void>;
@@ -78,8 +78,8 @@ export const HEARTBEAT_MS = 30_000;
 // The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
 // session list when a session changed. A heartbeat compares the feed position, in case a batch was
 // lost.
-export function createPupitre(platform: Platform, options: PupitreOptions = {}): Pupitre {
-  const state = reactive<PupitreState>({
+export function createDesk(platform: Platform, options: DeskOptions = {}): Desk {
+  const state = reactive<DeskState>({
     connection: 'connecting',
     error: null,
     snapshot: null,

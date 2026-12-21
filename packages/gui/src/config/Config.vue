@@ -3,11 +3,11 @@ import { computed, ref, watch } from 'vue';
 import type { MethodResult } from '@rucher/protocol';
 import { CONFIG_KEY, CONFIG_PANELS, createLayout } from '../layout/layout.ts';
 import Splitter from '../layout/Splitter.vue';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import Pills from '../ui/Pills.vue';
 
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   open: boolean;
   workspace: string | null;
   page?: boolean;
@@ -27,7 +27,7 @@ const AUTONOMY = ['off', 'assist', 'auto', 'bot'];
 const SECTIONS = ['Providers', 'Notifications', 'Harnesses', 'Workspace', 'Server & remote'];
 
 const workspaces = computed(() =>
-  (props.pupitre.state.snapshot?.workspaces ?? []).flatMap((view) =>
+  (props.desk.state.snapshot?.workspaces ?? []).flatMap((view) =>
     view.workspace
       ? [
           {
@@ -45,7 +45,7 @@ watch(
     if (!isActive) return;
     error.value = null;
     try {
-      shown.value = await props.pupitre.request('config.show', workspace ? { workspace } : {});
+      shown.value = await props.desk.request('config.show', workspace ? { workspace } : {});
     } catch (caught) {
       shown.value = null;
       error.value = (caught as Error).message;

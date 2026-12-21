@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import type { Launcher } from '../launch/store.ts';
-import type { Pupitre, Target } from '../pupitre/store.ts';
+import type { Desk, Target } from '../desk/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { contextGauge } from '../pupitre/context.ts';
-import { runTag } from '../pupitre/status.ts';
+import { contextGauge } from '../desk/context.ts';
+import { runTag } from '../desk/status.ts';
 import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
@@ -19,13 +19,13 @@ import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   chat: Chat;
   launcher: Launcher;
   references: References;
 }>();
 const emit = defineEmits<{ palette: []; agent: [name: string] }>();
-const state = props.pupitre.state;
+const state = props.desk.state;
 
 const session = computed(() => {
   const selected = state.selected;
@@ -47,7 +47,7 @@ const targetName = computed(() => agent.value?.name ?? 'main');
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
 const summary = computed(() =>
-  props.pupitre.state.sessions.find((item) => item.id === session.value?.id),
+  props.desk.state.sessions.find((item) => item.id === session.value?.id),
 );
 const run = computed(() => {
   if (agent.value) return runTag(agent.value);
@@ -167,7 +167,7 @@ async function loadKinds(): Promise<void> {
   const workspace = summary.value?.workspace ?? null;
   if (kindsFor.value === workspace && kinds.value.length > 0) return;
   try {
-    const listed = await props.pupitre.request('kinds.list', workspace ? { workspace } : {});
+    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
     kinds.value = listed.kinds.filter((row) => row.valid).map((row) => row.name);
     kindsFor.value = workspace;
   } catch {
@@ -217,10 +217,10 @@ function key(event: KeyboardEvent): void {
   } else if (editorChord && event.key === 'e' && event.ctrlKey) {
     event.preventDefault();
     editorChord = false;
-    if (props.pupitre.platform.id === 'web') {
+    if (props.desk.platform.id === 'web') {
       editorNotice.value = 'The editor opens in the desktop app.';
     } else {
-      void props.pupitre.platform
+      void props.desk.platform
         .editText(draft.value)
         .then((edited) => {
           if (edited !== null) draft.value = edited;
@@ -243,7 +243,7 @@ async function compact(): Promise<void> {
 
 async function resume(): Promise<void> {
   if (!session.value) return;
-  await props.pupitre.resumeSession(session.value.id);
+  await props.desk.resumeSession(session.value.id);
 }
 
 const confirmTakeOver = ref(false);
@@ -264,7 +264,7 @@ async function takeOver(): Promise<void> {
   }
   confirmTakeOver.value = false;
   try {
-    await props.pupitre.resumeSession(session.value.id, { takeOver: true });
+    await props.desk.resumeSession(session.value.id, { takeOver: true });
     takeOverError.value = null;
   } catch (error) {
     takeOverError.value = (error as Error).message;
@@ -296,7 +296,7 @@ function toggle(which: Popover): void {
 }
 
 function back(): void {
-  if (session.value) props.pupitre.select({ session: session.value.id, agent: null });
+  if (session.value) props.desk.select({ session: session.value.id, agent: null });
 }
 
 const briefId = computed(
@@ -334,7 +334,7 @@ async function dropAgent(): Promise<void> {
   confirmDrop.value = false;
   popover.value = null;
   try {
-    await props.pupitre.request('agent.close', { session: current.session, agent: current.agent });
+    await props.desk.request('agent.close', { session: current.session, agent: current.agent });
     back();
   } catch (error) {
     routeNotice.value = String((error as Error)?.message ?? error);
@@ -414,7 +414,7 @@ function setMode(mode: StreamMode): void {
             ref · {{ references.state.references.length }}
           </button>
           <div v-show="popover === 'references'" class="popover wide">
-            <ReferencesPanel :pupitre="pupitre" :references="references" />
+            <ReferencesPanel :desk="desk" :references="references" />
           </div>
         </div>
         <div class="pop">

@@ -7,7 +7,7 @@ import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { createDesk } from '../src/desk/store.ts';
 
 const SESSION = '0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11';
 
@@ -29,8 +29,8 @@ function mockPlatform(): Platform {
 // No DOM here: the card is rendered on the server side, and its keys and clicks are
 // played through the store calls they make.
 test('picking a kind asks launch.suggest, the card shows the line, and launching creates the agent', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
+  const desk = createDesk(mockPlatform());
+  await desk.start();
   const [client, server] = memoryTransportPair();
   serveMock(server, undefined, 1);
   const rpc = createClient(client);
@@ -41,7 +41,7 @@ test('picking a kind asks launch.suggest, the card shows the line, and launching
 
   await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs' });
   const render = () =>
-    renderToString(createSSRApp(LaunchCard, { pupitre, chat: createChat(), launcher }));
+    renderToString(createSSRApp(LaunchCard, { desk, chat: createChat(), launcher }));
   let html = await render();
   expect(html).toContain('data-testid="launch-kind-research"');
   expect(html).not.toContain('data-testid="launch-summary"');
