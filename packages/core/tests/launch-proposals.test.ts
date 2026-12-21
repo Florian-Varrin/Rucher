@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { suggestAgentName } from '../src/index.ts';
+import { enrichStatusView, suggestAgentName } from '../src/index.ts';
 import { SESSION, withSession } from './helpers.ts';
 
 const PREPARED = {
@@ -249,4 +249,11 @@ test('agent.create without a task takes the label of the mission', () => {
   expect(() => carnet.agents.create(SESSION, { name: 'other', kind: 'research' })).toThrow(
     /a task or a mission/,
   );
+});
+
+test('a proposal view carries the request as one line', () => {
+  const { carnet } = withSession();
+  carnet.launchProposals.request(SESSION, { instruction: 'Audit the TTLs.\nThen report.' });
+  const view = enrichStatusView(carnet.status.view({ all: true }), { compact: false });
+  expect(view.sessions[0]!.proposals[0]!.label).toBe('Audit the TTLs.');
 });

@@ -52,7 +52,8 @@
                 "archive": false,
                 "message": true,
                 "compact": false
-              }
+              },
+              "attachable": []
             }
           ],
           "kinds": []

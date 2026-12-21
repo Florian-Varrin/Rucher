@@ -1,6 +1,6 @@
 import { type AgentRunStep, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
-import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
+import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
@@ -113,6 +113,8 @@ export interface SessionView {
   running: AgentView[];
   // Launch requests the main is preparing, and the proposals it has ready for the human.
   proposals: LaunchProposalView[];
+  // The agents with a report, and whether their kind produces a plan.
+  reported: { name: string; plan: boolean }[];
 }
 
 export interface StatusView {
@@ -417,6 +419,9 @@ function buildSession(
       // Running also takes any open agent no other section shows, so none drops off the board.
       running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
       proposals: proposals.map(launchProposalView),
+      reported: all
+        .filter((agent) => agent.reportPath)
+        .map((agent) => ({ name: agent.name, plan: mayProduce(agent, 'plan') })),
     },
     shown: all.length > 0 || main !== null || proposals.length > 0,
   };

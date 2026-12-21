@@ -69,6 +69,12 @@ export const AgentViewSchema = z.object({
   runTag: z.string().nullable(),
 });
 
+export const AttachableSchema = z.object({
+  label: z.string(),
+  attachment: AttachmentInputSchema,
+});
+export type Attachable = z.infer<typeof AttachableSchema>;
+
 // What the main prepares for a launch: the fields of agent.create, but for the proposal id.
 export const LaunchProposalFieldsSchema = z.object({
   name: z.string().min(1),
@@ -105,6 +111,8 @@ export const LaunchProposalViewSchema = z.object({
   id: z.number().int().positive(),
   status: z.enum(['requested', 'ready']),
   request: LaunchRequestSchema,
+  // The request's instruction as one line, for a client to list it.
+  label: z.string(),
   fields: LaunchProposalFieldsSchema.nullable(),
   createdAt: z.string(),
 });
@@ -172,6 +180,9 @@ export const SessionViewSchema = z.object({
   blocked: z.array(AgentViewSchema),
   running: z.array(AgentViewSchema),
   proposals: z.array(LaunchProposalViewSchema),
+  // What the session's agents hand on, to attach to a launch: a plan, a report, the For the main
+  // section.
+  attachable: z.array(AttachableSchema),
 });
 
 export const StatusViewSchema = z.object({

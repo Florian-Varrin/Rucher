@@ -12,6 +12,19 @@
     "jsonrpc": "2.0",
     "id": 50,
     "result": {
+      "defaults": {
+        "abbr": "",
+        "mode": "fork",
+        "access": ["read-only"],
+        "target": "none",
+        "produces": ["report"],
+        "supervisor": [],
+        "then": [],
+        "deliver": {
+          "level": "apply",
+          "target": "main"
+        }
+      },
       "kinds": [
         {
           "name": "research",

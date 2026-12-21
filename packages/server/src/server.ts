@@ -32,6 +32,7 @@ import {
   threadView,
   questionsData,
   enrichAgent,
+  enrichProposal,
   enrichStatusView,
   queueForMain,
   resolvedConfig,
@@ -667,7 +668,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         efforts: (model) => harness.capabilities.effort(model),
       });
       relay.poll((event, payload) => broadcast(event, payload, false));
-      return { proposal: launchProposalView(prepared) };
+      return { proposal: enrichProposal(launchProposalView(prepared)) };
     },
     'launch.dismiss': (params: MethodParams<'launch.dismiss'>) => {
       const { carnet, session } = runners.resolve(params.session);

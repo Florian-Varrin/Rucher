@@ -1,8 +1,8 @@
-import type { WorkflowStep } from '@rucher/protocol';
-
 /** The steps as one line: `research → plan → review then inject`. */
-export function chainText(steps: readonly WorkflowStep[]): string {
-  const kinds = steps.map((step) => step.kind).join(' → ');
+export function chainText<T extends { kind?: string | undefined; then?: string | undefined }>(
+  steps: readonly T[],
+): string {
+  const kinds = steps.map((step) => step.kind ?? '…').join(' → ');
   const last = steps.at(-1)?.then;
   return last ? `${kinds} then ${last}` : kinds;
 }

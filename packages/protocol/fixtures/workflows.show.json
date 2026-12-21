@@ -13,12 +13,6 @@
     "jsonrpc": "2.0",
     "id": 53,
     "result": {
-      "defaults": {
-        "via": "spawn",
-        "loop": {
-          "back": "resume source"
-        }
-      },
       "workflow": {
         "name": "feature",
         "layer": "built-in",

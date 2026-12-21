@@ -1,12 +1,13 @@
-import type {
-  AgentMode,
-  AttachmentInput,
-  DeliverInput,
-  Effort,
-  HarnessId,
-  LaunchProposalView,
-  MethodParams,
-  MethodResult,
+import {
+  type AgentMode,
+  type AttachmentInput,
+  type ChainStep,
+  type DeliverInput,
+  type Effort,
+  type HarnessId,
+  type LaunchProposalView,
+  type MethodParams,
+  type MethodResult,
 } from '@rucher/protocol';
 
 export type Suggestion = MethodResult<'launch.suggest'>;
@@ -16,7 +17,7 @@ export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
 export interface LaunchForm {
   // The instruction: what the human wrote, and a direct launch's brief.
   task: string;
-  // The one-line label of the agent; empty until the proposal step, then the task's first sentence.
+  // The one-line label of the agent; empty until the suggestion gives it.
   label: string;
   name: string;
   // A kind or a workflow.
@@ -34,6 +35,8 @@ export interface LaunchForm {
   mission: string;
   attachments: AttachmentInput[];
   deliver: DeliverInput | null;
+  // The steps after the pick, fixed now; null: none.
+  then: ChainStep[] | null;
 }
 
 export function emptyForm(): LaunchForm {
@@ -52,53 +55,15 @@ export function emptyForm(): LaunchForm {
     mission: '',
     attachments: [],
     deliver: null,
+    then: null,
   };
-}
-
-const LABEL_LENGTH = 80;
-
-// The label shown in the tree and the Desk: the first sentence, cut to a line.
-export function taskLabel(instruction: string): string {
-  const flat = instruction.trim().replace(/\s+/g, ' ');
-  const sentence = flat.split(/(?<=[.!?])\s/)[0] ?? '';
-  return sentence.length <= LABEL_LENGTH
-    ? sentence
-    : `${sentence.slice(0, LABEL_LENGTH - 1).trimEnd()}…`;
-}
-
-const NAME_WORDS = 3;
-// Carnet refuses a name that holds a kind word: these read as built-in kinds beside names and abbrs.
-const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
-
-export function kindWords(kinds: readonly KindRow[]): Set<string> {
-  return new Set([
-    ...kinds.flatMap((row) => [row.name, ...(row.abbr ? [row.abbr] : [])]),
-    ...KIND_ALIASES,
-  ]);
-}
-
-export function nameFromTask(task: string, skip: ReadonlySet<string> = new Set()): string {
-  return task
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word && !skip.has(word))
-    .slice(0, NAME_WORDS)
-    .join('-');
-}
-
-// Carnet refuses a name an open agent of the session holds.
-export function freshName(base: string, taken: ReadonlySet<string>): string {
-  if (!base || !taken.has(base)) return base;
-  let n = 2;
-  while (taken.has(`${base}-${n}`)) n++;
-  return `${base}-${n}`;
 }
 
 export function suggestParams(
   session: string,
   form: LaunchForm,
+  // The mission as the human edited it: a blank one is a problem the server reports.
+  mission?: string,
 ): MethodParams<'launch.suggest'> | null {
   if (!form.pick && form.workflowRun === null) return null;
   return {
@@ -113,21 +78,9 @@ export function suggestParams(
     ...(form.task.trim() ? { task: form.task.trim() } : {}),
     ...(form.target ? { target: form.target } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+    ...(form.then ? { then: form.then } : {}),
+    ...(mission !== undefined ? { mission } : {}),
   };
-}
-
-// Why the proposal cannot launch yet; agent.create gives the rest.
-export function launchProblem(form: LaunchForm, suggestion: Suggestion | null): string | null {
-  if (!form.task.trim()) return 'Write the task';
-  if (!form.name.trim()) return 'Name the agent';
-  if (!suggestion) return 'Pick a kind or a workflow';
-  if (suggestion.mode === 'cold' && !form.mission.trim()) return 'A cold agent needs a mission';
-  if (suggestion.repos.length > 1 && !form.repo) return 'Pick a repo';
-  return suggestion.problems[0] ?? null;
-}
-
-export function needsTarget(kind: KindRow | undefined): boolean {
-  return kind?.target === 'required';
 }
 
 // The mode is the suggestion's, so the agent starts as the proposal shows it.
@@ -140,9 +93,10 @@ export function createParams(
   return {
     session,
     name: form.name.trim(),
-    task: form.label.trim() || taskLabel(form.task),
+    ...(form.label.trim() ? { task: form.label.trim() } : {}),
     ...(form.pick ? { kind: form.pick } : {}),
     ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
+    ...(form.then ? { then: form.then } : {}),
     ...(form.target ? { target: form.target } : {}),
     mode: suggestion.mode,
     ...(form.harness ? { harness: form.harness } : {}),
@@ -179,55 +133,40 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
     .join(' · ');
 }
 
-// A kind whose chain reaches plan produces a plan to attach.
-export function plansKinds(kinds: readonly KindRow[]): Set<string> {
-  const extendsOf = new Map(kinds.map((row) => [row.name, row.extends]));
-  const plans = new Set<string>();
-  for (const row of kinds) {
-    const seen = new Set<string>();
-    for (let name: string | null | undefined = row.name; name && !seen.has(name);) {
-      if (name === 'plan') plans.add(row.name);
-      seen.add(name);
-      name = extendsOf.get(name);
-    }
+export function sameChain(left: readonly ChainStep[], right: readonly ChainStep[] | null): boolean {
+  if (!right || left.length !== right.length) return false;
+  return left.every((step, index) => {
+    const other = right[index]!;
+    return (
+      step.kind === other.kind &&
+      step.via === other.via &&
+      step.mode === other.mode &&
+      step.run?.harness === other.run?.harness &&
+      step.run?.model === other.run?.model &&
+      step.loop?.rounds === other.loop?.rounds &&
+      step.loop?.exhausted === other.loop?.exhausted &&
+      Boolean(step.loop) === Boolean(other.loop)
+    );
+  });
+}
+
+// The chains the suggestion offers, and the one the proposal already carries when it is not among
+// them, under the label the server gave it.
+export function thenChoices(
+  suggestion: Suggestion | null,
+  then: readonly ChainStep[] | null,
+): Suggestion['chains'] {
+  const chains = suggestion?.chains ?? [];
+  if (!then || !suggestion?.thenLabel || chains.some((chain) => sameChain(chain.then, then))) {
+    return chains;
   }
-  return plans;
+  return [{ label: suggestion.thenLabel, then: [...then] }, ...chains];
 }
 
-export interface AttachmentOption {
-  key: string;
-  label: string;
-  attachment: AttachmentInput;
-}
-
-// What the session's agents hand on: a report, the For the main section, a plan.
-export function agentAttachments(
-  agents: readonly { name: string; kind: string; reportPath: string | null }[],
-  plans: ReadonlySet<string>,
-): AttachmentOption[] {
-  return agents
-    .filter((agent) => agent.reportPath)
-    .flatMap((agent): AttachmentOption[] => [
-      ...(plans.has(agent.kind)
-        ? [
-            {
-              key: `plan:${agent.name}`,
-              label: `the plan of ${agent.name}`,
-              attachment: { type: 'deliverable', agent: agent.name, section: 'plan' } as const,
-            },
-          ]
-        : []),
-      {
-        key: `report:${agent.name}`,
-        label: `the report of ${agent.name}`,
-        attachment: { type: 'deliverable', agent: agent.name, section: 'report' },
-      },
-      {
-        key: `for_main:${agent.name}`,
-        label: `For the main of ${agent.name}`,
-        attachment: { type: 'for_main', agent: agent.name },
-      },
-    ]);
+// The targets the suggestion offers, and the preset one when the server no longer lists it.
+export function targetOptions(suggestion: Suggestion | null, current: string | null): string[] {
+  const targets = suggestion?.targets ?? [];
+  return current && !targets.includes(current) ? [...targets, current] : targets;
 }
 
 export interface LaunchOption {
@@ -302,7 +241,7 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
   return {
     ...emptyForm(),
     task: proposal.request.instruction,
-    label: fields?.task ?? taskLabel(proposal.request.instruction),
+    label: fields?.task ?? '',
     name: fields?.name ?? '',
     pick: fields?.kind ?? proposal.request.kind ?? '',
     workflowRun: fields?.workflowRun ?? null,
@@ -315,18 +254,8 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
     mission: fields?.mission ?? '',
     attachments: fields?.attachments ?? proposal.request.attachments ?? [],
     deliver: fields?.deliver ?? null,
+    then: fields?.then ?? null,
   };
-}
-
-export function takenNames(
-  view: { agents: readonly { name: string }[]; proposals: readonly LaunchProposalView[] } | null,
-): string[] {
-  return [
-    ...(view?.agents ?? []).map((agent) => agent.name),
-    ...(view?.proposals ?? []).flatMap((proposal) =>
-      proposal.fields?.name ? [proposal.fields.name] : [],
-    ),
-  ];
 }
 
 export function readyProposals(
@@ -346,7 +275,7 @@ export function readyLine(proposal: LaunchProposalView): string {
 }
 
 export function requestedLine(proposal: LaunchProposalView): string {
-  return `main preparing · ${taskLabel(proposal.request.instruction)}`;
+  return `main preparing · ${proposal.label}`;
 }
 
 // The models a proposal offers: the harness's, and the chosen one when the harness does not list it.

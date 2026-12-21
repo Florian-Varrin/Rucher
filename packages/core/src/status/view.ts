@@ -1,12 +1,13 @@
 import {
   type AgentView,
+  type LaunchProposalView,
   type Session,
   type SessionView,
   type StatusView,
   type SessionState,
 } from '@rucher/carnet';
-import type { SessionCan } from '@rucher/protocol';
-import { agentAction, runTag, sessionTitle } from '@rucher/render';
+import type { Attachable, SessionCan } from '@rucher/protocol';
+import { agentAction, runTag, sessionTitle, taskLabel } from '@rucher/render';
 
 export interface ViewCapabilities {
   // The harness can compact a conversation.
@@ -18,10 +19,14 @@ export type EnrichedAgentView = AgentView & {
   runTag: string | null;
 };
 
+export type EnrichedProposalView = LaunchProposalView & { label: string };
+
 export type EnrichedSessionView = Omit<
   SessionView,
-  'agents' | 'waiting' | 'blocked' | 'running'
+  'agents' | 'waiting' | 'blocked' | 'running' | 'proposals' | 'reported'
 > & {
+  proposals: EnrichedProposalView[];
+  attachable: Attachable[];
   title: string;
   runTag: string | null;
   can: SessionCan;
@@ -63,6 +68,32 @@ export function sessionExtras(
   };
 }
 
+/**
+ * What a session's agents hand on, to attach to a launch: a plan, a report, the For the main
+ * section.
+ */
+export function attachableOf(reported: readonly { name: string; plan: boolean }[]): Attachable[] {
+  return reported.flatMap(({ name, plan }) => [
+    ...(plan
+      ? [
+          {
+            label: `the plan of ${name}`,
+            attachment: { type: 'deliverable' as const, agent: name, section: 'plan' as const },
+          },
+        ]
+      : []),
+    {
+      label: `the report of ${name}`,
+      attachment: { type: 'deliverable' as const, agent: name, section: 'report' as const },
+    },
+    { label: `For the main of ${name}`, attachment: { type: 'for_main' as const, agent: name } },
+  ]);
+}
+
+export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalView {
+  return { ...proposal, label: taskLabel(proposal.request.instruction) };
+}
+
 export function enrichAgent(agent: AgentView): EnrichedAgentView {
   return { ...agent, actionText: agentAction(agent), runTag: runTag(agent) };
 }
@@ -74,7 +105,7 @@ export function enrichStatusView(
 ): EnrichedStatusView {
   return {
     ...view,
-    sessions: view.sessions.map((session): EnrichedSessionView => {
+    sessions: view.sessions.map(({ reported, ...session }): EnrichedSessionView => {
       const byId = new Map(session.agents.map((agent) => [agent.id, enrichAgent(agent)]));
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
       return {
@@ -82,6 +113,8 @@ export function enrichStatusView(
         title: sessionTitle(session),
         runTag: runTag(session),
         can: sessionCan(session, capabilities),
+        attachable: session.age === 'archived' ? [] : attachableOf(reported),
+        proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),
         waiting: pick(session.waiting),
         blocked: pick(session.blocked),

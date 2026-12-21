@@ -16,7 +16,6 @@ import {
   agentAccess,
   agentMode,
   KIND_REQUIRED,
-  mayProduce,
   kindWordIn,
 } from '@rucher/carnet';
 import { type Harness, kindBases, type ResolvedRun, resolveRun, sourceLabel } from '@rucher/config';
@@ -26,7 +25,13 @@ import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
 import { DISK_DOCUMENTS } from './documents.ts';
 import { coldAboveSetting, mainContext } from './kinds.ts';
-import { chainWorkflow, handedOn, planRunStart, suggestedChains } from './workflow-steps.ts';
+import {
+  chainLabel,
+  chainWorkflow,
+  handedOn,
+  planRunStart,
+  suggestedChains,
+} from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from './domains.ts';
 
@@ -82,34 +87,6 @@ function targetChoices(carnet: Carnet, session: string): string[] {
       .filter((agent) => agentAccess(agent) === 'worktree' && agent.status !== 'running')
       .map((agent) => agent.name),
   ];
-}
-
-function attachableOf(carnet: Carnet, session: string): LaunchSuggestion['attachable'] {
-  return carnet.agents
-    .list(session)
-    .filter((agent) => agent.reportPath)
-    .flatMap((agent) => [
-      ...(mayProduce(agent, 'plan')
-        ? [
-            {
-              label: `the plan of ${agent.name}`,
-              attachment: {
-                type: 'deliverable' as const,
-                agent: agent.name,
-                section: 'plan' as const,
-              },
-            },
-          ]
-        : []),
-      {
-        label: `the report of ${agent.name}`,
-        attachment: { type: 'deliverable' as const, agent: agent.name, section: 'report' as const },
-      },
-      {
-        label: `For the main of ${agent.name}`,
-        attachment: { type: 'for_main' as const, agent: agent.name },
-      },
-    ]);
 }
 
 function documentProblem(path: string): string | undefined {
@@ -291,7 +268,9 @@ export function suggestLaunch(
     model,
     effort: input.effort ?? null,
     runSource,
-    chains: suggestedChains(carnet, kind),
+    // A workflow or a run has its steps already: a chain offered there would be refused.
+    thenLabel: then?.length && chain?.workflow ? chainLabel(kind, then) : null,
+    chains: runStart && !chain?.workflow ? [] : suggestedChains(carnet, kind),
     repos: needsWorkspace ? (carnet.workspace?.repos ?? []).map((repo) => repo.name) : [],
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,
@@ -299,7 +278,6 @@ export function suggestLaunch(
     name: source ? suggestAgentName(source, carnet.kinds(), openNames) : null,
     label: source ? taskLabel(source) : null,
     targets: kindDef.target === 'none' ? [] : targetChoices(carnet, session.id),
-    attachable: attachableOf(carnet, session.id),
     models: (host.models ?? []).map(({ id, label, default: isDefault }) => ({
       id,
       ...(label ? { label } : {}),

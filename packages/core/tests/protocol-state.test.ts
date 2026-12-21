@@ -15,6 +15,7 @@ test("Carnet's status view and changes match the protocol's schemas", () => {
   expect(StatusViewSchema.safeParse(enriched).error).toBeUndefined();
   expect(enriched.sessions[0]).toMatchObject({ mode: 'interactive', title: expect.any(String) });
   expect(enriched.sessions[0]).toHaveProperty('runTag');
+  expect(enriched.sessions[0]).toMatchObject({ attachable: [], proposals: [] });
   expect(
     enrichStatusView(
       {

@@ -1,19 +1,14 @@
 import { reactive } from 'vue';
-import type { Client, LaunchProposalView, MethodResult } from '@rucher/protocol';
+import type { Client, LaunchProposalView, MethodParams, MethodResult } from '@rucher/protocol';
 import {
   createParams,
   emptyForm,
   formFromProposal,
-  freshName,
   type KindRow,
-  kindWords,
   type LaunchForm,
-  launchProblem,
-  nameFromTask,
   requestParams,
   type Suggestion,
   suggestParams,
-  taskLabel,
   type WorkflowRow,
 } from './launch.ts';
 
@@ -27,11 +22,10 @@ export interface LauncherState {
   proposal: number | null;
   kinds: KindRow[];
   workflows: WorkflowRow[];
-  // The names of the session's open agents.
-  taken: string[];
   form: LaunchForm;
   // Set by a hand edit: the suggestion no longer fills it.
   nameEdited: boolean;
+  labelEdited: boolean;
   missionEdited: boolean;
   suggestion: Suggestion | null;
   // The summary line only, until `e`.
@@ -56,18 +50,12 @@ export interface Launcher {
   attach(client: Client): void;
   // The kinds and workflows of a workspace, for the selector and the palette.
   load(workspace: string | null): Promise<void>;
-  open(
-    session: string,
-    workspace: string | null,
-    preset?: LaunchPreset,
-    taken?: readonly string[],
-  ): Promise<void>;
+  open(session: string, workspace: string | null, preset?: LaunchPreset): Promise<void>;
   // Confirms a proposal the main prepared.
   openProposal(
     session: string,
     workspace: string | null,
     proposal: LaunchProposalView,
-    taken?: readonly string[],
   ): Promise<void>;
   // The first step's secondary action: the proposal pre-filled from the instruction, the main left out.
   direct(): Promise<void>;
@@ -93,9 +81,9 @@ export function createLauncher(): Launcher {
     proposal: null,
     kinds: [],
     workflows: [],
-    taken: [],
     form: emptyForm(),
     nameEdited: false,
+    labelEdited: false,
     missionEdited: false,
     suggestion: null,
     editing: false,
@@ -106,12 +94,17 @@ export function createLauncher(): Launcher {
   let client: Client | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
-  // A direct launch takes the server's name for the task.
-  let serverNamed = false;
+
+  function suggestParamsOf(): MethodParams<'launch.suggest'> | null {
+    const session = state.session;
+    return session
+      ? suggestParams(session, state.form, state.missionEdited ? state.form.mission : undefined)
+      : null;
+  }
 
   async function suggest(): Promise<void> {
     const session = state.session;
-    const params = session && suggestParams(session, state.form);
+    const params = suggestParamsOf();
     const ask = ++asked;
     if (!client || !params) {
       state.suggestion = null;
@@ -125,9 +118,8 @@ export function createLauncher(): Launcher {
       state.suggestion = suggestion;
       state.error = null;
       if (!state.missionEdited) state.form.mission = suggestion.mission ?? '';
-      if (serverNamed && !state.nameEdited && suggestion.name) {
-        state.form.name = freshName(suggestion.name, new Set(state.taken));
-      }
+      if (!state.nameEdited) state.form.name = suggestion.name ?? '';
+      if (!state.labelEdited) state.form.label = suggestion.label ?? '';
       if (state.form.repo && !suggestion.repos.includes(state.form.repo)) state.form.repo = null;
     } catch (error) {
       if (ask !== asked) return;
@@ -137,17 +129,16 @@ export function createLauncher(): Launcher {
     }
   }
 
-  function begin(session: string, form: LaunchForm, taken: readonly string[]): void {
+  function begin(session: string, form: LaunchForm): void {
     clearTimeout(timer);
-    serverNamed = false;
     // In place: views hold the form.
     Object.assign(state.form, emptyForm(), form);
     Object.assign(state, {
       session,
       step: 'request',
       proposal: null,
-      taken: [...taken],
       nameEdited: false,
+      labelEdited: false,
       missionEdited: false,
       suggestion: null,
       editing: false,
@@ -172,8 +163,12 @@ export function createLauncher(): Launcher {
     }
   }
 
-  function nameFor(task: string): string {
-    return freshName(nameFromTask(task, kindWords(state.kinds)), new Set(state.taken));
+  // Only what the server cannot know: an empty form. The rest is the suggestion's problems.
+  function problemOf(stale: boolean): string | null {
+    if (!state.form.task.trim()) return 'Write the task';
+    if (!state.suggestion) return 'Pick a kind or a workflow';
+    if (!state.form.name.trim()) return 'Name the agent';
+    return stale ? null : (state.suggestion.problems[0] ?? null);
   }
 
   function changed(): void {
@@ -189,20 +184,18 @@ export function createLauncher(): Launcher {
       client = connected;
     },
     load,
-    async open(session, workspace, preset = {}, taken = []) {
-      begin(session, { ...emptyForm(), ...preset }, taken);
+    async open(session, workspace, preset = {}) {
+      begin(session, { ...emptyForm(), ...preset });
       state.step = opensProposal(preset) ? 'proposal' : 'request';
-      if (state.step === 'proposal') state.form.label = taskLabel(state.form.task);
-      state.form.name = nameFor(state.form.task);
       await load(workspace);
-      state.form.name = nameFor(state.form.task);
       if (state.step === 'proposal') await suggest();
     },
-    async openProposal(session, workspace, proposal, taken = []) {
-      begin(session, formFromProposal(proposal), taken);
+    async openProposal(session, workspace, proposal) {
+      begin(session, formFromProposal(proposal));
       state.step = 'proposal';
       state.proposal = proposal.id;
       state.nameEdited = true;
+      state.labelEdited = state.form.label !== '';
       state.missionEdited = state.form.mission !== '';
       await load(workspace);
       await suggest();
@@ -210,20 +203,20 @@ export function createLauncher(): Launcher {
     async direct() {
       if (!state.form.pick || !state.form.task.trim()) return;
       state.step = 'proposal';
-      serverNamed = true;
-      state.form.label = taskLabel(state.form.task);
       await suggest();
     },
     back() {
       clearTimeout(timer);
       asked++;
-      serverNamed = false;
       state.pending = false;
       state.step = 'request';
       state.proposal = null;
       state.editing = false;
       state.missionEdited = false;
       state.form.mission = '';
+      if (!state.nameEdited) state.form.name = '';
+      if (!state.labelEdited) state.form.label = '';
+      state.form.then = null;
       state.suggestion = null;
     },
     async dismiss() {
@@ -241,6 +234,7 @@ export function createLauncher(): Launcher {
     },
     setLabel(label) {
       state.form.label = label;
+      state.labelEdited = label.trim() !== '';
     },
     close() {
       clearTimeout(timer);
@@ -249,7 +243,6 @@ export function createLauncher(): Launcher {
     },
     setTask(task) {
       state.form.task = task;
-      if (!state.nameEdited) state.form.name = nameFor(task);
       changed();
     },
     setName(name) {
@@ -261,20 +254,14 @@ export function createLauncher(): Launcher {
       state.missionEdited = true;
     },
     changed,
-    problem: () =>
-      launchProblem(
-        state.form,
-        state.pending && state.suggestion
-          ? { ...state.suggestion, problems: [] }
-          : state.suggestion,
-      ),
+    problem: () => problemOf(state.pending),
     async launch() {
       const session = state.session;
       if (!client || !session || state.busy) return null;
       clearTimeout(timer);
       await suggest();
       const suggestion = state.suggestion;
-      const problem = launchProblem(state.form, suggestion);
+      const problem = problemOf(false);
       if (problem || !suggestion) {
         state.error = problem;
         return null;

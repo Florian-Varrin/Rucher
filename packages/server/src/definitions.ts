@@ -32,7 +32,10 @@ export function definitionHandlers(env: NodeJS.ProcessEnv) {
     'kinds.save': kinds.save,
     'kinds.customize': kinds.customize,
     'kinds.delete': kinds.delete,
-    'workflows.check': workflows.check,
+    'workflows.check': (params: { workspace?: string; draft?: DefinitionDraft }) => {
+      const { sources: _sources, ...result } = workflows.check(params);
+      return result;
+    },
     'workflows.save': workflows.save,
     'workflows.customize': workflows.customize,
     'workflows.delete': workflows.delete,

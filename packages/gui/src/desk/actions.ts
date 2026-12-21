@@ -3,7 +3,6 @@ import type { Center } from '../center/center.ts';
 import { type AgentView, type Card, cardOf } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { LaunchProposalView } from '@rucher/protocol';
-import { takenNames } from '../launch/launch.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
@@ -87,10 +86,9 @@ export function launchAgent(
   launcher: Pick<Launcher, 'open'>,
   session: string,
   workspace: string | null,
-  taken: string[],
   preset: LaunchPreset = {},
 ): Promise<unknown> {
-  return launcher.open(session, workspace || null, preset, taken);
+  return launcher.open(session, workspace || null, preset);
 }
 
 export function spawnAgent(
@@ -102,8 +100,7 @@ export function spawnAgent(
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  const view = owner?.sessions.find((item) => item.id === session)?.view ?? null;
-  return launchAgent(launcher, session, owner?.name ?? null, takenNames(view), preset);
+  return launchAgent(launcher, session, owner?.name ?? null, preset);
 }
 
 export function openLaunchProposal(
@@ -115,6 +112,5 @@ export function openLaunchProposal(
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  const view = owner?.sessions.find((item) => item.id === session)?.view ?? null;
-  return launcher.openProposal(session, owner?.name || null, proposal, takenNames(view));
+  return launcher.openProposal(session, owner?.name || null, proposal);
 }

@@ -1,4 +1,10 @@
-import type { FindingData, FindingSeverity, MethodParams } from '@rucher/protocol';
+import {
+  type FindingData,
+  type FindingSeverity,
+  KIND_ALIASES,
+  type MethodParams,
+} from '@rucher/protocol';
+import type { KindRow } from '../launch/launch.ts';
 
 // The interactive mode's triage (`docs/actions/triage.md`) on `findings.list`: pass 1 decides
 // what to do with each finding, pass 2 routes those chosen for a fix.
@@ -72,6 +78,13 @@ export function isPromoteRoute(route: string): boolean {
 
 export function isAgentRoute(route: string): boolean {
   return route !== SEND_BACK && route !== IN_MAIN && route !== IGNORE && !isPromoteRoute(route);
+}
+
+export function kindWords(kinds: readonly Pick<KindRow, 'name' | 'abbr'>[]): Set<string> {
+  return new Set([
+    ...kinds.flatMap((row) => [row.name, ...(row.abbr ? [row.abbr] : [])]),
+    ...KIND_ALIASES,
+  ]);
 }
 
 // A short agent name from the finding's location, without a kind word (Carnet refuses one).

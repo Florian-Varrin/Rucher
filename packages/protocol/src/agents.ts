@@ -478,7 +478,10 @@ export const LaunchSuggestResultSchema = z.object({
   effort: EffortSchema.nullable(),
   // Where harness and model come from: the main's for a fork, else the config key and its level.
   runSource: z.string(),
-  // Chains the kind's then offers, to launch as `then`.
+  // The `then` given, as one line; null without one.
+  thenLabel: z.string().nullable(),
+  // Chains the kind's then offers, to launch as `then`. None for a workflow or a run, which have
+  // their steps.
   chains: z.array(z.object({ label: z.string(), then: z.array(ChainStepSchema) })),
   // The workspace repos this launch's workspace can be made from, by name; empty when it needs none.
   repos: z.array(z.string()),
@@ -494,8 +497,6 @@ export const LaunchSuggestResultSchema = z.object({
   // What this kind can target: main, and the open worktree agents that are not running; empty when
   // the kind takes no target.
   targets: z.array(z.string()),
-  // What the session's agents hand on, to attach: a plan, a report, the For the main section.
-  attachable: z.array(z.object({ label: z.string(), attachment: AttachmentInputSchema })),
   // What the harness the agent would run on offers; empty when it lists none.
   models: z.array(
     z.object({ id: z.string(), label: z.string().optional(), default: z.boolean().optional() }),

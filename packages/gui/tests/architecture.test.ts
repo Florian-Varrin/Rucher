@@ -78,17 +78,15 @@ const RULES: Rule[] = [
     name: 'R3: no prompt text built in the client',
     files: /\.(vue|ts)$/,
     patterns: [
-      /\b(applyMessage|commitMessage|summarizeMessage|RESUME_MESSAGE|inMainMessage|askMain)\b/g,
+      /\b(applyMessage|commitMessage|summarizeMessage|RESUME_MESSAGE|inMainMessage)\b|\.askMain\b/g,
       /Fix finding/g,
     ],
     debt: {
       'center/CenterView.vue': 1,
       'center/ReportDock.vue': 1,
-      'center/gestures.ts': 1,
-      'launch/LaunchProposal.vue': 2,
       'report/ReportCard.vue': 10,
       'report/next.ts': 4,
-      'triage/TriageCard.vue': 4,
+      'triage/TriageCard.vue': 2,
       'triage/triage.ts': 2,
     },
   },
@@ -116,11 +114,10 @@ const RULES: Rule[] = [
     ],
     debt: {
       'desk/status.ts': 2,
-      'launch/LaunchProposal.vue': 1,
-      'launch/launch.ts': 3,
       'questions/questions.ts': 1,
       'report/ReportCard.vue': 1,
       'report/next.ts': 4,
+      'triage/triage.ts': 2,
     },
   },
 ];

@@ -72,6 +72,15 @@ test('launch.suggest offers chains from the then of the kind and reports a bad t
       .problems,
   ).toEqual([]);
 
+  const chained = carnet.suggestLaunch(
+    SESSION,
+    { kind: 'implement', task: 't', then: chosen.then },
+    FORK,
+  );
+  expect(chained.chains.length).toBeGreaterThan(0);
+  expect(chained.thenLabel).toBe('implement → review (loop)');
+  expect(suggested.thenLabel).toBeNull();
+
   const bad = carnet.suggestLaunch(
     SESSION,
     { kind: 'implement', task: 't', then: [{ kind: 'nothing', via: 'spawn' }] },
@@ -79,4 +88,23 @@ test('launch.suggest offers chains from the then of the kind and reports a bad t
   );
   expect(bad.problems.join(' ')).toContain('no valid kind named nothing');
   expect(bad.workflow).toBeNull();
+});
+
+test('launch.suggest offers no chain on a workflow or a run, which have their steps', () => {
+  const { carnet } = withSession();
+  expect(carnet.suggestLaunch(SESSION, { kind: 'feature', task: 't' }, FORK)).toMatchObject({
+    workflow: 'feature',
+    chains: [],
+  });
+});
+
+test('a chain given with a workflow is refused and not labelled', () => {
+  const { carnet } = withSession();
+  const refused = carnet.suggestLaunch(
+    SESSION,
+    { kind: 'feature', task: 't', then: [{ kind: 'review', via: 'spawn' }] },
+    FORK,
+  );
+  expect(refused.problems.join(' ')).toContain('then goes with a kind');
+  expect(refused.thenLabel).toBeNull();
 });

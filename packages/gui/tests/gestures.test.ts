@@ -18,6 +18,7 @@ import {
   recommendedRoute,
   routeChoices,
   routeDecision,
+  kindWords,
   spawnName,
   toDecide,
 } from '../src/triage/triage.ts';
@@ -260,4 +261,12 @@ test('a discussing agent opens what is still to decide', () => {
   expect(cardOf(discussing({ questions: 1 }))).toBe('questions');
   expect(cardOf(discussing({ findings: { pending: 2 } }))).toBe('triage');
   expect(cardOf(discussing({}))).toBe('report');
+});
+
+test('the kind words leave out the names Carnet reads as a kind', () => {
+  const words = kindWords([
+    { name: 'plan', abbr: 'pl' },
+    { name: 'review', abbr: null },
+  ]);
+  expect([...words]).toEqual(expect.arrayContaining(['plan', 'pl', 'review', 'impl']));
 });

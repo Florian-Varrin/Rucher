@@ -13,19 +13,6 @@
     "jsonrpc": "2.0",
     "id": 51,
     "result": {
-      "defaults": {
-        "abbr": "",
-        "mode": "fork",
-        "access": ["read-only"],
-        "target": "none",
-        "produces": ["report"],
-        "supervisor": [],
-        "then": [],
-        "deliver": {
-          "level": "apply",
-          "target": "main"
-        }
-      },
       "kind": {
         "name": "plan",
         "layer": "built-in",

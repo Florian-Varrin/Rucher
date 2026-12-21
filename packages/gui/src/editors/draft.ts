@@ -129,21 +129,18 @@ export function kindFields(form: KindForm): Record<string, unknown> {
   return fields;
 }
 
-/** What a field starts as once the form sets it: the value it resolves to, else an empty one. */
-export function kindFieldStart(key: KindKey, resolved: Record<string, unknown>): KindForm[KindKey] {
+/**
+ * What a field starts as once the form sets it: the value it resolves to, else the server's
+ * default.
+ */
+export function kindFieldStart(
+  key: KindKey,
+  resolved: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+): KindForm[KindKey] {
   const form = kindForm(resolved);
   if (form[key] !== undefined) return form[key];
-  const empty: Required<KindForm> = {
-    abbr: '',
-    mode: 'fork',
-    access: ['read-only'],
-    target: 'none',
-    produces: { declared: false, all: false, list: ['report'] },
-    supervisor: [],
-    then: [],
-    deliver: { level: 'apply', target: 'main' },
-  };
-  return structuredClone(empty[key]);
+  return structuredClone(kindForm(defaults)[key]);
 }
 
 function stepForm(step: Record<string, unknown>): StepForm {

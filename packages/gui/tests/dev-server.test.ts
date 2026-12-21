@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harness.ts';
@@ -380,13 +380,20 @@ test('the launch proposal starts a cold worktree agent on the seeded server', as
   expect(state.form.name).toBe(state.suggestion!.name);
   expect(state.suggestion).toMatchObject({ mode: 'cold', repos: REPOS });
   expect(state.suggestion!.forkUnavailable).toMatch(/cannot fork/);
-  expect(launcher.problem()).toBe('Pick a repo');
+  expect(launcher.problem()).toMatch(/name the repo/);
   state.form.repo = 'shop-web';
+  const chain = state.suggestion!.chains.find((item) => item.label === 'implement → review')!;
+  state.form.then = chain.then;
+  launcher.changed();
+  await vi.waitFor(() => expect(state.pending).toBe(false));
+  expect(state.suggestion).toMatchObject({ kind: 'implement', stepIndex: 0 });
+  expect(state.suggestion!.workflow).toBe('implement-review');
   const result = await launcher.launch();
   expect(state.error).toBeNull();
   expect(result).toMatchObject({
     mode: 'cold',
     agent: { name: state.form.name, kind: 'implement' },
+    step: { index: 0 },
   });
   const { agents } = await client.request('agent.list', { session });
   // Seeded agents can share a started_at second, so their order is not fixed.

@@ -42,6 +42,7 @@
             }
           ]
         },
+        "label": "Add a Redis cache to the product reads, following the plan.",
         "fields": {
           "name": "redis-cache",
           "task": "Add a Redis cache to the product reads",

@@ -145,6 +145,11 @@ export function chainWorkflow(
 
 const CHAIN_DEPTH = 2;
 
+/** A chain as one line: its first kind, then each step, a looping one marked. */
+export function chainLabel(kind: string, then: readonly ChainStep[]): string {
+  return [kind, ...then.map((step) => step.kind + (step.loop ? ' (loop)' : ''))].join(' → ');
+}
+
 /**
  * The chains a kind's then offers, each valid as `then`: its follow-up steps, alone or one
  * more.
@@ -172,10 +177,7 @@ export function suggestedChains(
           ),
         ];
         if (workflowStepProblems(steps as WorkflowStep[], kinds).length) continue;
-        const label = [kind, ...then.map((item) => item.kind + (item.loop ? ' (loop)' : ''))].join(
-          ' → ',
-        );
-        found.push({ label, then });
+        found.push({ label: chainLabel(kind, then), then });
       }
       if (chain.length + 1 < CHAIN_DEPTH) extend([...chain, step], parsed.kind);
     }

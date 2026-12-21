@@ -3,19 +3,14 @@ import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
 import {
-  agentAttachments,
   createParams,
   emptyForm,
-  freshName,
   type KindRow,
   formFromProposal,
-  kindWords,
   launchOptions,
-  launchProblem,
   moveActive,
-  nameFromTask,
-  plansKinds,
   readyProposals,
+  sameChain,
   requestedProposals,
   requestedLine,
   requestParams,
@@ -23,7 +18,8 @@ import {
   modelChoices,
   suggestParams,
   summaryLine,
-  taskLabel,
+  targetOptions,
+  thenChoices,
   type WorkflowRow,
 } from '../src/launch/launch.ts';
 import { createLauncher } from '../src/launch/store.ts';
@@ -31,24 +27,6 @@ import { serveMock } from '../src/mock/server.ts';
 
 const SESSION = '0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11';
 const suggestion = launchSuggest.response.result as Suggestion;
-
-test('a name comes from the task, accents and punctuation dropped', () => {
-  expect(nameFromTask('Ajoute un cache Redis aux lectures')).toBe('ajoute-un-cache');
-  expect(nameFromTask('  Fix: écrire 2 tests!')).toBe('fix-ecrire-2');
-  expect(nameFromTask('')).toBe('');
-});
-
-test('a name leaves out the words Carnet reads as a kind', () => {
-  const words = kindWords(kindsList.response.result.kinds as KindRow[]);
-  expect(nameFromTask('Plan the impl of an rs cache', words)).toBe('the-of-cache');
-});
-
-test('a name no open agent holds', () => {
-  const taken = new Set(['cache', 'cache-2']);
-  expect(freshName('cache', taken)).toBe('cache-3');
-  expect(freshName('ttl', taken)).toBe('ttl');
-  expect(freshName('', taken)).toBe('');
-});
 
 test('the proposal asks launch.suggest only once a kind or a workflow is picked', () => {
   const form = { ...emptyForm(), task: ' Cache ' };
@@ -59,6 +37,12 @@ test('the proposal asks launch.suggest only once a kind or a workflow is picked'
     effort: 'high',
     task: 'Cache',
   });
+  const then = [{ kind: 'review', via: 'spawn' as const }];
+  expect(suggestParams(SESSION, { ...form, pick: 'implement', then }, '')).toMatchObject({
+    then,
+    mission: '',
+  });
+  expect(suggestParams(SESSION, { ...form, pick: 'implement' })).not.toHaveProperty('mission');
 });
 
 test('agent.create takes the suggested mode, and the mission only when cold', () => {
@@ -73,24 +57,38 @@ test('agent.create takes the suggested mode, and the mission only when cold', ()
   expect(createParams(SESSION, form, suggestion)).toEqual({
     session: SESSION,
     name: 'cache',
-    task: 'Add a cache',
     kind: 'implement',
     mode: 'cold',
     repo: 'shop-api',
     mission: 'The mission',
   });
+  expect(createParams(SESSION, { ...form, label: ' Cache ' }, suggestion)).toMatchObject({
+    task: 'Cache',
+  });
+  const then = [{ kind: 'review', via: 'spawn' as const }];
+  expect(createParams(SESSION, { ...form, then }, suggestion)).toMatchObject({ then });
   expect(createParams(SESSION, form, { ...suggestion, mode: 'fork' })).not.toHaveProperty(
     'mission',
   );
 });
 
-test('the proposal says what stops a launch', () => {
-  const form = { ...emptyForm(), task: 'Add a cache', name: 'cache', pick: 'implement' };
-  expect(launchProblem({ ...form, task: '' }, suggestion)).toBe('Write the task');
-  expect(launchProblem(form, null)).toBe('Pick a kind or a workflow');
-  expect(launchProblem(form, suggestion)).toBe('A cold agent needs a mission');
-  expect(launchProblem({ ...form, mission: 'm' }, suggestion)).toBe('Pick a repo');
-  expect(launchProblem({ ...form, mission: 'm', repo: 'shop-api' }, suggestion)).toBeNull();
+test('the targets and the chains come from the suggestion', () => {
+  expect(targetOptions(suggestion, null)).toEqual(['main', 'redis-plan']);
+  expect(targetOptions(suggestion, 'busy')).toEqual(['main', 'redis-plan', 'busy']);
+  expect(targetOptions(null, null)).toEqual([]);
+  const chain = { label: 'implement → review', then: [{ kind: 'review', via: 'spawn' as const }] };
+  const offered = { ...suggestion, chains: [chain], thenLabel: null };
+  expect(thenChoices(offered, null)).toEqual([chain]);
+  expect(thenChoices({ ...offered, thenLabel: chain.label }, chain.then)).toEqual([chain]);
+  const other = [{ kind: 'review', via: 'spawn' as const, loop: { rounds: 2 } }];
+  expect(
+    thenChoices({ ...offered, thenLabel: 'implement → review (loop)' }, other).map(
+      (item) => item.label,
+    ),
+  ).toEqual(['implement → review (loop)', 'implement → review']);
+  expect(sameChain(other, [{ kind: 'review', via: 'spawn', loop: { rounds: 3 } }])).toBe(false);
+  expect(sameChain(other, [{ kind: 'review', via: 'spawn', loop: { rounds: 2 } }])).toBe(true);
+  expect(thenChoices(null, chain.then)).toEqual([]);
 });
 
 test('the summary reads as the interactive proposal', () => {
@@ -101,29 +99,6 @@ test('the summary reads as the interactive proposal', () => {
   expect(summaryLine(form, { ...suggestion, workflow: 'feature', mainContext: null })).toBe(
     'cache · feature › implement · cold · claude-code/opus · high',
   );
-});
-
-test('a plan is offered from the agents whose kind extends plan', () => {
-  const kinds = [
-    ...(kindsList.response.result.kinds as KindRow[]),
-    { ...(kindsList.response.result.kinds[1] as KindRow), name: 'arch', extends: 'plan' },
-  ];
-  expect([...plansKinds(kinds)].sort()).toEqual(['arch', 'plan']);
-  const options = agentAttachments(
-    [
-      { name: 'design', kind: 'arch', reportPath: '/r/design.md' },
-      { name: 'busy', kind: 'plan', reportPath: null },
-      { name: 'probe', kind: 'research', reportPath: '/r/probe.md' },
-    ],
-    plansKinds(kinds),
-  );
-  expect(options.map((option) => option.key)).toEqual([
-    'plan:design',
-    'report:design',
-    'for_main:design',
-    'report:probe',
-    'for_main:probe',
-  ]);
 });
 
 async function launcherOnMock() {
@@ -142,7 +117,6 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   const { state } = launcher;
   expect(state.kinds.map((row) => row.name)).not.toContain('audit');
   expect(state.workflows.map((row) => row.name)).toContain('feature');
-  expect(state.form.name).toBe('the-cache');
   expect(state.suggestion).toBeNull();
   expect(await launcher.launch()).toBeNull();
   expect(state.error).toBe('Pick a kind or a workflow');
@@ -183,20 +157,38 @@ test('ask the main stores a launch request and closes the proposal', async () =>
   expect(launcher.state.session).toBeNull();
 });
 
-test('a spawn from a finished agent names a fresh agent, not the one it works on', async () => {
+test('a spawn from a finished agent takes the server name for the task it is given', async () => {
   const { launcher } = await launcherOnMock();
-  await launcher.open(
-    SESSION,
-    'shop',
-    { pick: 'review', workflowRun: 4, target: 'redis-client', spawn: true },
-    ['redis-client'],
-  );
+  await launcher.open(SESSION, 'shop', {
+    pick: 'review',
+    workflowRun: 4,
+    target: 'redis-client',
+    spawn: true,
+  });
   expect(launcher.state.step).toBe('proposal');
   expect(launcher.state.form.pick).toBe('review');
-  launcher.setTask('Review redis-client');
-  expect(launcher.state.form.name).toBe('redis-client-2');
   launcher.setTask('Review the redis-client keys');
-  expect(launcher.state.form.name).toBe('the-redis-client');
+  await vi.waitFor(() => expect(launcher.state.form.name).toBe('review-the-redis'));
+  launcher.setName('mine');
+  launcher.setTask('Review the cache');
+  await vi.waitFor(() => expect(launcher.state.form.label).toBe('Review the cache'));
+  expect(launcher.state.form.name).toBe('mine');
+});
+
+test('a blank mission and a missing repo are the server problems the proposal shows', async () => {
+  const { launcher } = await launcherOnMock();
+  await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
+  await launcher.direct();
+  expect(launcher.problem()).toBeNull();
+  launcher.setMission('');
+  launcher.changed();
+  await vi.waitFor(() =>
+    expect(launcher.state.suggestion?.problems).toContain(
+      'A cold agent does not see the conversation: it needs a mission',
+    ),
+  );
+  await vi.waitFor(() => expect(launcher.state.pending).toBe(false));
+  expect(launcher.problem()).toBe('A cold agent does not see the conversation: it needs a mission');
 });
 
 test('the mock main prepares the requested proposal, and a dismissed proposal goes', async () => {
@@ -218,14 +210,6 @@ test('the mock main prepares the requested proposal, and a dismissed proposal go
   });
   await rpc.request('launch.dismiss', { session: SESSION, proposal });
   expect(await proposalsNow()).toEqual([]);
-});
-
-test('the task label is the first sentence, cut to a line', () => {
-  expect(taskLabel('Audit the TTLs. Then report on the keys.')).toBe('Audit the TTLs.');
-  expect(taskLabel('  Fix\nthe   cache ')).toBe('Fix the cache');
-  const long = taskLabel(`${'word '.repeat(40)}end`);
-  expect(long.length).toBe(80);
-  expect(long.endsWith('…')).toBe(true);
 });
 
 test('the selector groups agents and workflows and filters by name', () => {
@@ -272,6 +256,7 @@ test('a ready proposal fills the form, and the launch carries the proposal', () 
     id: 7,
     status: 'ready' as const,
     request: { instruction: 'Audit the TTLs. Then report.' },
+    label: 'Audit the TTLs.',
     fields: {
       name: 'ttl-audit',
       task: 'Audit the TTLs',

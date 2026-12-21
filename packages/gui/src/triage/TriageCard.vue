@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import { isTyping } from '../shell/commands.ts';
-import { kindWords } from '../launch/launch.ts';
 import type { Desk } from '../desk/store.ts';
 import {
   type Decision,
@@ -12,6 +11,7 @@ import {
   currentFinding,
   inMainMessage,
   isAgentRoute,
+  kindWords,
   launchParams,
   type PlannedAgent,
   plannedAgents,

@@ -67,7 +67,7 @@ test('the fixtures of the kinds and workflows reads run against the live handler
   const { client } = await boot();
   for (const method of ['kinds.list', 'workflows.list'] as const) {
     const { params, result } = fixture(method);
-    const live = (await client.request(method, params)) as Record<string, unknown[]>;
+    const live = (await client.request(method, params)) as unknown as Record<string, unknown[]>;
     const key = method === 'kinds.list' ? 'kinds' : 'workflows';
     const builtIns = (result as Record<string, { layer: string }[]>)[key]!.filter(
       (row) => row.layer === 'built-in',
@@ -219,7 +219,10 @@ test('a launch request reaches the main, which readies a proposal the human laun
   expect(main.sent[0]!.text).toContain('Launch request 1.');
   expect(main.sent[0]!.text).toContain('Kind: research, chosen by the human, keep it.');
   let view = await proposalsOf(client, SESSION);
-  expect(view?.proposals).toMatchObject([{ id: 1, status: 'requested', fields: null }]);
+  expect(view?.proposals).toMatchObject([
+    { id: 1, status: 'requested', fields: null, label: 'Find where carts expire' },
+  ]);
+  expect(view?.attachable).toEqual([]);
 
   await client.request('chat.send', {
     session: SESSION,

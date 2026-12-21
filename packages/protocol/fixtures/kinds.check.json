@@ -42,6 +42,16 @@
         "supervisor": ["plan"],
         "then": ["resume source", "none"],
         "contract": "Review the worktree for security: injections, secrets, authorization."
+      },
+      "sources": {
+        "abbr": "security-review",
+        "mode": "review",
+        "access": "review",
+        "target": "review",
+        "produces": "review",
+        "supervisor": "security-review",
+        "then": "review",
+        "contract": "security-review"
       }
     }
   }

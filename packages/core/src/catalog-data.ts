@@ -68,6 +68,7 @@ function rawOf(path: string | null | undefined): string | null {
 
 export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResultSchema> {
   return {
+    defaults: structuredClone(KIND_DEFAULTS),
     kinds: [...kinds.top.keys()].map((name) => {
       const resolved = kinds.resolved.get(name);
       const snapshot = resolved && kindSnapshot(resolved);
@@ -102,6 +103,21 @@ function emptySources(): Record<(typeof KIND_SOURCE_KEYS)[number], string | null
   >;
 }
 
+/** The definition of the chain each field comes from; null when none sets it. */
+export function kindSources(
+  resolved: Resolved<KindFields>,
+): Record<(typeof KIND_SOURCE_KEYS)[number], string | null> {
+  const setBy = (key: keyof KindFields) =>
+    resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
+  return {
+    ...(Object.fromEntries(KIND_FIELDS.map((key) => [key, setBy(key)])) as Record<
+      (typeof KIND_FIELDS)[number],
+      string | null
+    >),
+    contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
+  };
+}
+
 export function kindsShowData(
   kinds: KindRegistry,
   name: string,
@@ -111,7 +127,6 @@ export function kindsShowData(
     const top = kinds.top.get(name);
     if (!top) requireKind(kinds, name);
     return {
-      defaults: structuredClone(KIND_DEFAULTS),
       kind: null,
       path: top?.path ?? null,
       chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
@@ -122,21 +137,11 @@ export function kindsShowData(
     };
   }
   const kind = requireKind(kinds, name);
-  const setBy = (key: keyof KindFields) =>
-    resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
-  const sources = Object.fromEntries(KIND_FIELDS.map((key) => [key, setBy(key)])) as Record<
-    (typeof KIND_FIELDS)[number],
-    string | null
-  >;
   return {
-    defaults: structuredClone(KIND_DEFAULTS),
     kind,
     path: resolved.path ?? null,
     chain: chainOf(resolved),
-    sources: {
-      ...sources,
-      contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
-    },
+    sources: kindSources(resolved),
     file: fileOf(resolved.chain[0]!),
     raw: rawOf(resolved.path),
     valid: true,
@@ -147,6 +152,7 @@ export function workflowsListData(
   workflows: WorkflowRegistry,
 ): z.infer<typeof WorkflowsListResultSchema> {
   return {
+    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
     workflows: [...workflows.top.keys()].map((name) => {
       const resolved = workflows.resolved.get(name);
       return {
@@ -166,7 +172,6 @@ export function workflowsShowData(
     const top = workflows.top.get(name);
     if (!top) requireWorkflow(workflows, name);
     return {
-      defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
       workflow: null,
       path: top?.path ?? null,
       chain: top ? [{ name: top.name, layer: top.layer, path: top.path ?? null }] : [],
@@ -177,7 +182,6 @@ export function workflowsShowData(
   }
   const workflow = requireWorkflow(workflows, name);
   return {
-    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
     workflow,
     path: resolved.path ?? null,
     chain: chainOf(resolved),

@@ -469,12 +469,18 @@ test('the editors check, save and customize kinds and workflows in their layers'
   expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({
     problems: [],
     resolved: null,
+    sources: null,
   });
   const valid = await client.request('kinds.check', {
     workspace: 'shop',
     draft: { ...draft, name: 'security-audit', fields: { abbr: 'sa' } },
   });
   expect(valid.problems).toEqual([]);
+  expect(valid.sources).toMatchObject({
+    abbr: 'security-audit',
+    mode: 'review',
+    contract: 'security-audit',
+  });
   expect(valid.resolved).toMatchObject({
     name: 'security-audit',
     layer: 'workspace',
@@ -498,10 +504,12 @@ test('the editors check, save and customize kinds and workflows in their layers'
     problems: [],
     resolved: null,
   });
-  const shown = await client.request('kinds.show', { workspace: 'shop', name: 'review' });
-  expect(shown.defaults).toEqual(KIND_DEFAULTS);
-  const flow = await client.request('workflows.show', { workspace: 'shop', name: 'feature' });
-  expect(flow.defaults).toEqual(WORKFLOW_STEP_DEFAULTS);
+  expect((await client.request('kinds.list', { workspace: 'shop' })).defaults).toEqual(
+    KIND_DEFAULTS,
+  );
+  expect((await client.request('workflows.list', { workspace: 'shop' })).defaults).toEqual(
+    WORKFLOW_STEP_DEFAULTS,
+  );
 
   const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
   expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));

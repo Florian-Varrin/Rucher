@@ -9,14 +9,14 @@ import TextEditor from '../ui/TextEditor.vue';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
-  agentAttachments,
   attachmentKey,
   launchOptions,
   modelChoices,
   moveActive,
-  needsTarget,
-  plansKinds,
+  sameChain,
   summaryLine,
+  targetOptions,
+  thenChoices,
 } from './launch.ts';
 import type { Launcher } from './store.ts';
 
@@ -49,27 +49,12 @@ const active = ref(-1);
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
 const needsRepo = computed(() => (suggestion.value?.repos.length ?? 0) > 1);
-const pickedKind = computed(() => {
-  const workflow = state.workflows.find((row) => row.name === form.pick);
-  const name = workflow?.steps?.[0] ?? form.pick;
-  return state.kinds.find((row) => row.name === name);
-});
-const showTarget = computed(() => needsTarget(pickedKind.value) || Boolean(form.target));
-const targetChoices = computed(() => {
-  const view = treeOf(props.desk.state)
-    .flatMap((workspace) => workspace.sessions)
-    .find((session) => session.id === state.session)?.view;
-  const worktree = new Set(
-    state.kinds.filter((row) => row.access?.includes('worktree')).map((row) => row.name),
-  );
-  const names = [
-    'main',
-    ...(view?.agents ?? [])
-      .filter((agent) => worktree.has(agent.kind) && agent.status !== 'running')
-      .map((agent) => agent.name),
-  ];
-  return form.target && !names.includes(form.target) ? [...names, form.target] : names;
-});
+const showTarget = computed(() => (suggestion.value?.targets.length ?? 0) > 0 || !!form.target);
+const targets = computed(() => targetOptions(suggestion.value, form.target));
+const chains = computed(() => thenChoices(suggestion.value, form.then));
+const thenIndex = computed(() =>
+  chains.value.findIndex((chain) => sameChain(chain.then, form.then)),
+);
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
 const requesting = computed(() => state.step === 'request');
@@ -91,7 +76,10 @@ const options = computed(() => {
   const view = treeOf(props.desk.state)
     .flatMap((workspace) => workspace.sessions)
     .find((session) => session.id === state.session)?.view;
-  return agentAttachments(view?.agents ?? [], plansKinds(state.kinds));
+  return (view?.attachable ?? []).map((option) => ({
+    ...option,
+    key: attachmentKey(option.attachment),
+  }));
 });
 const docs = computed(() =>
   form.attachments.flatMap((attachment) => (attachment.type === 'doc' ? [attachment.path] : [])),
@@ -149,6 +137,11 @@ function toggle(attachment: AttachmentInput): void {
   props.launcher.changed();
 }
 
+function setThen(index: number): void {
+  form.then = index < 0 ? null : (chains.value[index]?.then ?? null);
+  props.launcher.changed();
+}
+
 function addDoc(): void {
   const path = docPath.value.trim();
   if (!path) return;
@@ -187,14 +180,14 @@ async function launch(): Promise<void> {
   if (result && session) props.desk.select({ session, agent: result.agent.name });
 }
 
-async function askMain(): Promise<void> {
+async function requestProposal(): Promise<void> {
   const session = state.session;
   const proposal = await props.launcher.ask();
   if (proposal !== null && session) props.desk.select({ session, agent: null });
 }
 
 function submit(): void {
-  void (requesting.value ? askMain() : launch());
+  void (requesting.value ? requestProposal() : launch());
 }
 
 async function dismiss(): Promise<void> {
@@ -397,10 +390,21 @@ function key(event: KeyboardEvent): void {
               launcher.changed())
             "
           >
-            <option value="" :disabled="needsTarget(pickedKind)">
-              {{ needsTarget(pickedKind) ? 'Pick the agent or main this works on' : 'none' }}
+            <option value="">none</option>
+            <option v-for="name in targets" :key="name" :value="name">{{ name }}</option>
+          </select>
+        </label>
+        <label v-if="chains.length > 0" class="field">
+          <span>Then</span>
+          <select
+            :value="thenIndex"
+            data-testid="launch-then"
+            @change="setThen(Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option :value="-1">none</option>
+            <option v-for="(chain, index) in chains" :key="chain.label" :value="index">
+              {{ chain.label }}
             </option>
-            <option v-for="name in targetChoices" :key="name" :value="name">{{ name }}</option>
           </select>
         </label>
         <p v-if="summary" class="summary" data-testid="launch-summary">

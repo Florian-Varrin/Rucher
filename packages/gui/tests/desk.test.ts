@@ -514,14 +514,14 @@ test('an Elsewhere click reveals the target, or selects it without a reveal', ()
   expect(selected).toEqual([{ session: 's3', agent: null }]);
 });
 
-test('the launcher opens on the session, with its workspace and taken names', async () => {
+test('the launcher opens on the session, with its workspace', async () => {
   const calls: unknown[][] = [];
   const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
-  await launchAgent(launcher as never, 's1', '', ['plan']);
-  await launchAgent(launcher as never, 's1', 'shop', []);
+  await launchAgent(launcher as never, 's1', '');
+  await launchAgent(launcher as never, 's1', 'shop');
   expect(calls).toEqual([
-    ['s1', null, {}, ['plan']],
-    ['s1', 'shop', {}, []],
+    ['s1', null, {}],
+    ['s1', 'shop', {}],
   ]);
 });
 
@@ -598,6 +598,7 @@ test('a ready launch proposal waits on the human, a requested one is only a line
       id: 3,
       status: 'ready',
       request: { instruction: 'Audit the TTLs' },
+      label: 'Audit the TTLs',
       fields: { name: 'ttl-audit', task: 'Audit the TTLs' },
       createdAt,
     },
@@ -605,6 +606,7 @@ test('a ready launch proposal waits on the human, a requested one is only a line
       id: 4,
       status: 'requested',
       request: { instruction: 'Bench it. Twice.' },
+      label: 'Bench it.',
       fields: null,
       createdAt,
     },

@@ -301,9 +301,12 @@ export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
 export {
+  attachableOf,
   enrichAgent,
+  enrichProposal,
   enrichStatusView,
   type EnrichedAgentView,
+  type EnrichedProposalView,
   type EnrichedSessionView,
   type EnrichedStatusView,
   sessionCan,

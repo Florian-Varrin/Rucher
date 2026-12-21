@@ -45,6 +45,7 @@ test('picking a kind asks launch.suggest, the proposal shows the line, and launc
   expect(html).toContain('data-testid="launch-kind-research"');
   expect(html).toContain('data-testid="launch-selector"');
   expect(html).not.toContain('data-testid="launch-mission"');
+  expect(html).toContain('data-testid="launch-attach-plan:redis-plan"');
   expect(html).not.toContain('data-testid="launch-summary"');
 
   launcher.state.form.pick = 'research';
@@ -86,7 +87,7 @@ test('asking the main shows a ready proposal that launches with its id', async (
   await vi.waitFor(async () => expect((await proposals())[0]?.status).toBe('ready'));
   const [proposal] = await proposals();
 
-  await launcher.openProposal(SESSION, 'shop', proposal!, []);
+  await launcher.openProposal(SESSION, 'shop', proposal!);
   expect(launcher.state.step).toBe('proposal');
   expect(launcher.state.proposal).toBe(id);
   expect(launcher.state.form.label).toBe('Audit the TTLs.');
@@ -143,7 +144,7 @@ test('dismissing a ready proposal removes it, and a direct proposal has no dismi
       .find((view) => view.id === SESSION)!.proposals;
   await vi.waitFor(async () => expect((await proposals())[0]?.status).toBe('ready'));
   await launcher.open(SESSION, 'shop', {});
-  await launcher.openProposal(SESSION, 'shop', (await proposals())[0]!, []);
+  await launcher.openProposal(SESSION, 'shop', (await proposals())[0]!);
   expect(launcher.state.proposal).toBe(id);
   expect(await launcher.dismiss()).toBe(true);
   expect(await proposals()).toEqual([]);

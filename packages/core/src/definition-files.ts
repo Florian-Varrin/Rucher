@@ -27,6 +27,7 @@ import {
   RucherError,
   type WorkflowDraftDefinition,
 } from '@rucher/protocol';
+import { kindSources } from './catalog-data.ts';
 import { removeFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 
 export type DefinitionCategory = 'kinds' | 'workflows';
@@ -163,18 +164,20 @@ export function checkDraft(
 ): {
   problems: DefinitionProblem[];
   resolved: KindDraftDefinition | WorkflowDraftDefinition | null;
+  sources: Record<string, string | null> | null;
 } {
   if (!draft) {
     return {
       problems: problemsOf(registries(env, workspace, category), category, false),
       resolved: null,
+      sources: null,
     };
   }
   const file = draftFile(env, workspace, category, draft);
   const found = registries(env, workspace, category, file);
   return {
     problems: newProblems(env, workspace, category, file, found),
-    resolved: mergedDraft(found, category, file, draft),
+    ...mergedDraft(found, category, file, draft),
   };
 }
 
@@ -183,13 +186,19 @@ function mergedDraft(
   category: DefinitionCategory,
   file: DraftFile,
   draft: DefinitionDraft,
-): KindDraftDefinition | WorkflowDraftDefinition | null {
+): {
+  resolved: KindDraftDefinition | WorkflowDraftDefinition | null;
+  sources: Record<string, string | null> | null;
+} {
+  const none = { resolved: null, sources: null };
   const registry = found[category] as Layered<never>;
   const own = registry.all.find((definition) => definition.path === file.path);
-  if (!own || registry.top.get(draft.name) !== own) return null;
+  if (!own || registry.top.get(draft.name) !== own) return none;
   const merged = registry.merged.get(own);
-  if (!merged) return null;
-  return category === 'kinds' ? kindMerged(merged as never) : workflowMerged(merged as never);
+  if (!merged) return none;
+  return category === 'kinds'
+    ? { resolved: kindMerged(merged as never), sources: kindSources(merged as never) }
+    : { resolved: workflowMerged(merged as never), sources: null };
 }
 
 function draftProblems(

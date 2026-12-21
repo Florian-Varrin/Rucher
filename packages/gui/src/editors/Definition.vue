@@ -4,7 +4,9 @@ import {
   DEFINITION_LAYERS,
   DEFINITION_NAME,
   type KindDefinition,
+  type KindDraftDefinition,
   type WorkflowDefinition,
+  type WorkflowDraftDefinition,
 } from '@rucher/protocol';
 import { computed, ref, watch } from 'vue';
 import {
@@ -31,9 +33,6 @@ const shownKind = computed(() =>
 );
 const shownWorkflow = computed(() =>
   state.shown && 'workflow' in state.shown ? (state.shown.workflow as WorkflowDefinition) : null,
-);
-const sources = computed(() =>
-  state.shown && 'sources' in state.shown ? state.shown.sources : null,
 );
 const layer = computed(() => state.shown?.chain[0]?.layer ?? state.draft?.layer ?? null);
 const layers = computed<EditableLayer[]>(() =>
@@ -86,23 +85,26 @@ function changed(): void {
 
 const thenText = (items: readonly string[] | undefined): string => items?.join(' | ') ?? '';
 
-// What the kind resolves to as edited: the draft's fields, the inherited ones for what it leaves out.
+const resolvedKind = computed(() =>
+  state.category === 'kinds' && state.resolved
+    ? (state.resolved as KindDraftDefinition)
+    : shownKind.value,
+);
+const resolvedSteps = computed(() =>
+  state.category === 'workflows' && state.resolved
+    ? (state.resolved as WorkflowDraftDefinition).steps
+    : (shownWorkflow.value?.steps ?? null),
+);
+
+// What the kind resolves to as edited, merged by the server.
 const view = computed(() => {
-  const form = state.draft?.kind;
-  const base = shownKind.value;
-  const produces = form?.produces
-    ? form.produces.all
-      ? 'any, declared by the agent'
-      : form.produces.declared
-        ? `declared among ${form.produces.list.join(', ')}`
-        : form.produces.list.join(', ')
-    : producesText(base?.produces);
+  const base = resolvedKind.value;
   return {
-    abbr: form?.abbr ?? base?.abbr,
-    mode: form?.mode ?? base?.mode,
-    produces,
-    supervisor: form?.supervisor ?? base?.supervisor ?? [],
-    then: form?.then ?? base?.then ?? [],
+    abbr: base?.abbr,
+    mode: base?.mode,
+    produces: producesText(base?.produces),
+    supervisor: base?.supervisor ?? [],
+    then: base?.then ?? [],
   };
 });
 
@@ -392,8 +394,9 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
         <KindForm
           v-if="state.draft.category === 'kinds'"
           :form="state.draft.kind"
-          :resolved="shownKind"
-          :sources="sources"
+          :resolved="resolvedKind as Record<string, unknown> | null"
+          :defaults="state.defaults.kinds"
+          :sources="state.sources"
           :kinds="state.kindNames"
           @changed="changed"
         />
@@ -401,7 +404,8 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           v-else
           :form="state.draft.workflow"
           :kinds="state.kindNames"
-          :resolved="shownWorkflow?.steps ?? null"
+          :resolved="resolvedSteps"
+          :defaults="state.defaults.workflows"
           :extending="state.draft.extends.trim() !== ''"
           :gestures="state.gestures"
           @changed="changed"

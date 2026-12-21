@@ -11,6 +11,7 @@ import { expect, test } from 'vite-plus/test';
 import * as z from 'zod/v4';
 import {
   type Carnet,
+  enrichStatusView,
   kindsListData,
   kindsShowData,
   type LaunchHost,
@@ -214,10 +215,12 @@ test('attachable lists what each agent with a report hands on, a plan only from 
   };
   carnet.agents.create(SESSION, { name: 'redis', task: 't', kind: 'plan' });
   carnet.agents.create(SESSION, { name: 'scan', task: 't', kind: 'research' });
-  expect(suggest(carnet, { kind: 'implement' }).attachable).toEqual([]);
+  const attachable = () =>
+    enrichStatusView(carnet.status.view({ all: true }), { compact: false }).sessions[0]!.attachable;
+  expect(attachable()).toEqual([]);
   finish('redis');
   finish('scan');
-  expect(suggest(carnet, { kind: 'implement' }).attachable).toEqual([
+  expect(attachable()).toEqual([
     {
       label: 'the plan of redis',
       attachment: { type: 'deliverable', agent: 'redis', section: 'plan' },
@@ -233,6 +236,9 @@ test('attachable lists what each agent with a report hands on, a plan only from 
     },
     { label: 'For the main of scan', attachment: { type: 'for_main', agent: 'scan' } },
   ]);
+  const view = carnet.status.view({ all: true });
+  const archived = { ...view, sessions: [{ ...view.sessions[0]!, age: 'archived' as const }] };
+  expect(enrichStatusView(archived, { compact: false }).sessions[0]!.attachable).toEqual([]);
 });
 
 test('a cold launch with a blank mission is a problem; the mission left out is not', () => {

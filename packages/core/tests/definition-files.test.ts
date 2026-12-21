@@ -240,7 +240,11 @@ test("show gives a layer definition's own file for the editors, null for a built
 test('a draft check gives the definition it merges to, even with problems', () => {
   const { env, workspace } = setup();
   const draft = { layer: 'user' as const, name: 'checker', fields: CHECKER, body: 'Check.' };
-  expect(checkDraft(env, workspace, 'kinds')).toEqual({ problems: [], resolved: null });
+  expect(checkDraft(env, workspace, 'kinds')).toEqual({
+    problems: [],
+    resolved: null,
+    sources: null,
+  });
   const valid = checkDraft(env, workspace, 'kinds', draft);
   expect(valid.problems).toEqual([]);
   expect(valid.resolved).toMatchObject({

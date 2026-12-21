@@ -70,6 +70,36 @@ const DOCS_SESSION: Session = {
   },
 };
 
+// What the session's agents with a report hand on.
+function attachableOf(
+  agents: readonly AgentView[],
+): Snapshot['workspaces'][number]['sessions'][number]['attachable'] {
+  return agents
+    .filter((agent) => agent.reportPath)
+    .flatMap((agent) => [
+      ...(agent.kind === 'plan'
+        ? [
+            {
+              label: `the plan of ${agent.name}`,
+              attachment: {
+                type: 'deliverable' as const,
+                agent: agent.name,
+                section: 'plan' as const,
+              },
+            },
+          ]
+        : []),
+      {
+        label: `the report of ${agent.name}`,
+        attachment: { type: 'deliverable' as const, agent: agent.name, section: 'report' as const },
+      },
+      {
+        label: `For the main of ${agent.name}`,
+        attachment: { type: 'for_main' as const, agent: agent.name },
+      },
+    ]);
+}
+
 // What the server computes from a session's mode, holder and age.
 function withCan(session: Session): Session {
   const live = session.age !== 'archived';
@@ -140,6 +170,7 @@ function suggest(params: Record<string, unknown>): Suggestion {
     (params.mode as Suggestion['mode'] | undefined) ?? (row.mode === 'cold' ? 'cold' : 'fork');
   const task = typeof params.task === 'string' ? params.task : undefined;
   const cold = mode === 'cold';
+  const repos = row.access?.[0] === 'worktree' ? base.repos : [];
   return {
     ...base,
     kind,
@@ -148,8 +179,10 @@ function suggest(params: Record<string, unknown>): Suggestion {
     mode,
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
-    repos: row.access?.[0] === 'worktree' ? base.repos : [],
+    repos,
     mission: cold ? `${task ?? 'The task'}.` : null,
+    thenLabel: null,
+    label: task ? (task.split(/(?<=[.!?])\s/)[0] ?? null) : null,
     name: task
       ? task
           .toLowerCase()
@@ -158,7 +191,14 @@ function suggest(params: Record<string, unknown>): Suggestion {
           .slice(0, 3)
           .join('-')
       : null,
-    problems: [],
+    problems: [
+      ...(cold && typeof params.mission === 'string' && !params.mission.trim()
+        ? ['A cold agent does not see the conversation: it needs a mission']
+        : []),
+      ...(repos.length > 1 && !params.repo
+        ? ['implement works in a worktree and the workspace has several repos: name the repo']
+        : []),
+    ],
   };
 }
 
@@ -334,7 +374,16 @@ export function serveMock(
       case 'initialize':
         return { protocolVersion: PROTOCOL_VERSION, server: { name: 'rucher', version: 'mock' } };
       case 'state.snapshot':
-        return state;
+        return {
+          ...state,
+          workspaces: state.workspaces.map((workspace) => ({
+            ...workspace,
+            sessions: workspace.sessions.map((view) => ({
+              ...view,
+              attachable: attachableOf(view.agents),
+            })),
+          })),
+        };
       case 'state.subscribe':
         return { seq: state.seq, resync: false };
       case 'permission.resolve': {
@@ -471,9 +520,42 @@ export function serveMock(
         }
         throw new Error(`No workflow ${name}`);
       }
-      case 'kinds.check':
-      case 'workflows.check':
-        return { problems: [], resolved: null };
+      case 'kinds.check': {
+        const draft = params.draft as { name: string; layer: string; fields: object } | undefined;
+        return {
+          problems: [],
+          resolved: draft
+            ? {
+                ...kindsShow.response.result.kind,
+                ...draft.fields,
+                name: draft.name,
+                layer: draft.layer,
+              }
+            : null,
+          sources: draft
+            ? {
+                ...kindsShow.response.result.sources,
+                ...Object.fromEntries(Object.keys(draft.fields).map((key) => [key, draft.name])),
+              }
+            : null,
+        };
+      }
+      case 'workflows.check': {
+        const draft = params.draft as
+          | { name: string; layer: string; fields: { steps?: unknown[] }; body: string }
+          | undefined;
+        return {
+          problems: [],
+          resolved: draft
+            ? {
+                name: draft.name,
+                layer: draft.layer,
+                steps: draft.fields.steps ?? workflowsShow.response.result.workflow?.steps ?? [],
+                notes: draft.body,
+              }
+            : null,
+        };
+      }
       case 'kinds.save':
       case 'workflows.save':
       case 'kinds.customize':
@@ -535,6 +617,7 @@ export function serveMock(
           id,
           status: 'requested',
           request,
+          label: request.instruction.split(/(?<=[.!?])\s/)[0]!,
           fields: null,
           createdAt: new Date().toISOString(),
         });
@@ -740,6 +823,7 @@ function withDocs(state: Snapshot): Snapshot {
         blocked: [],
         running: [],
         proposals: [],
+        attachable: [],
       },
     ],
     kinds: [],

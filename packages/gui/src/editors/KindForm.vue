@@ -17,6 +17,8 @@ const props = defineProps<{
   form: KindForm;
   // The kind as it resolves now, and the definition each field comes from.
   resolved: Record<string, unknown> | null;
+  // What a field starts from once the file sets it and nothing resolves it.
+  defaults: Record<string, unknown> | null;
   sources: Record<string, string | null> | null;
   kinds: string[];
 }>();
@@ -35,7 +37,11 @@ const LABELS: Record<KindKey, string> = {
 
 function toggle(key: KindKey, on: boolean): void {
   if (on) {
-    (props.form as Record<KindKey, unknown>)[key] = kindFieldStart(key, props.resolved ?? {});
+    (props.form as Record<KindKey, unknown>)[key] = kindFieldStart(
+      key,
+      props.resolved ?? {},
+      props.defaults ?? {},
+    );
   } else {
     delete props.form[key];
   }

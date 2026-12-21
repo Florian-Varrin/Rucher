@@ -350,12 +350,10 @@ export function createChat(): Chat {
       const kinds = await kindsOf(workspace);
       const routed = routeInput(input, from.agent, submission.agents, kinds);
       if ('type' in routed) {
-        await launcher.open(
-          from.session,
-          workspace,
-          { task: routed.type === 'agent' ? routed.instructions : '', pick: routed.kind ?? '' },
-          submission.agents,
-        );
+        await launcher.open(from.session, workspace, {
+          task: routed.type === 'agent' ? routed.instructions : '',
+          pick: routed.kind ?? '',
+        });
         launcher.setName(routed.name ?? '');
         return 'launched';
       }
