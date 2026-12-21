@@ -33,6 +33,7 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
       'decisions',
       'main_context',
       'launch_proposals',
+      'agent_lines',
       'agents',
       'events',
     ]) {

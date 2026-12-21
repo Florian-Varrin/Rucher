@@ -412,3 +412,14 @@ test('a tool the table does not know is named, and the others read in words', ()
     status: 'started',
   });
 });
+
+test('an entry keeps the time the transcript recorded', () => {
+  const raw = {
+    type: 'user',
+    uuid: 'u2',
+    timestamp: '2026-12-06T10:00:00.000Z',
+    message: { content: 'hi' },
+  };
+  expect(entry(transcriptRecord(raw)!)).toMatchObject({ id: 'u2', at: '2026-12-06T10:00:00.000Z' });
+  expect(entry(user('hi'))).not.toHaveProperty('at');
+});

@@ -15,7 +15,7 @@ test('v36 renames the launch cards to launch proposals, rows and feed included',
     `INSERT INTO launch_cards (session, status, request, card, created_at, updated_at)
      VALUES ('s1', 'ready', '{}', '{"name":"cache"}', ?, ?)`,
   ).run(at, at);
-  migrate(db);
+  migrate(db, 36);
   expect(schemaVersion(db)).toBe(36);
   expect(db.prepare('SELECT id, status, fields FROM launch_proposals').all()).toEqual([
     { id: 1, status: 'ready', fields: '{"name":"cache"}' },

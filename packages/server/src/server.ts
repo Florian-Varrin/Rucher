@@ -4,6 +4,7 @@ import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type AgentEffect,
+  AgentFeed,
   agentFence,
   agentReportData,
   answeredContexts,
@@ -73,12 +74,14 @@ import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system'
 import { definitionHandlers } from './definitions.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
+import { mainHistory } from './history-lines.ts';
 import { Relay } from './relay.ts';
 import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
-export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'>;
+// `at` is when the transcript recorded the entry, when it did.
+export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'> & { at?: string };
 
 export interface HistoryPage {
   messages: HistoryEntry[];
@@ -97,6 +100,7 @@ export interface HistoryReader {
 
 const HISTORY_CHUNK = 50;
 const HISTORY_MAX = 1000;
+const AGENT_LINES_HISTORY = 2000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -404,16 +408,30 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(params.before === undefined ? {} : { before: params.before }),
         ...(params.after === undefined ? {} : { after: params.after }),
       };
-      let page: HistoryPage = { messages: [], start: 0, total: 0 };
+      const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
+      const timed = (page: HistoryPage) =>
+        page.messages.map((message) => ({ ...message, at: message.at ?? null }));
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
-        if (agent.harnessRef) {
-          page = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, query);
-        }
-      } else if (session.cwd) {
-        page = await options.history(session.harnessRef ?? session.id, session.cwd, query);
+        const page = agent.harnessRef
+          ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
+          : { messages: [], start: 0, total: 0 };
+        return { ...page, messages: timed(page) };
       }
-      return { ...page, messages: page.messages.map((message) => ({ ...message, at: null })) };
+      const lines = carnet.agentLines.list(session.id, AGENT_LINES_HISTORY);
+      const ref = session.harnessRef ?? session.id;
+      const { page, messages } = await mainHistory(
+        async (extra) => {
+          const page: HistoryPage = session.cwd
+            ? await read(ref, session.cwd, extra)
+            : { messages: [], start: 0, total: 0 };
+          return { ...page, messages: timed(page) };
+        },
+        lines,
+        query,
+        HISTORY_MAX,
+      );
+      return { ...page, messages };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -807,8 +825,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
+    store.workspace(null).agentLines.purge();
     sweepAged();
-    relay = new Relay(store);
+    const feed = new AgentFeed(store, (line) => log.write(line));
+    feed.prime();
+    relay = new Relay(store, feed);
     harness = options.harness(store, {
       context: (session, via) => runners.mainContext(session, via),
     });

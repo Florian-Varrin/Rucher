@@ -12,6 +12,7 @@ export {
   type ResolvedCarnet,
 } from './carnet.ts';
 export { CarnetStore } from './store.ts';
+export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   type FolderMove,

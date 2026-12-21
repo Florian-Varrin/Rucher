@@ -1,4 +1,5 @@
 import {
+  attentionNotice,
   type Carnet,
   permissionModeSetting,
   type PermissionVerdict,
@@ -118,6 +119,15 @@ export class Permissions {
     const askedAt = performance.now();
     this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
     this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+    const asking = event.tool === 'AskUserQuestion';
+    this.emit('attention', {
+      ...from(session, agent?.name),
+      reason: asking ? 'question' : 'permission',
+      ...attentionNotice(
+        asking ? 'question' : 'permission',
+        asking ? (agent?.name ?? 'main') : agent ? `${agent.name} · ${event.tool}` : event.tool,
+      ),
+    });
   }
 
   cancel(id: string): void {

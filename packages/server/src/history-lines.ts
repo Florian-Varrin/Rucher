@@ -1,0 +1,159 @@
+import type { AgentLine } from '@rucher/core';
+
+interface Timed {
+  at: string | null;
+}
+
+export interface AgentEntry {
+  id: string;
+  role: 'assistant';
+  text: string;
+  at: string;
+  kind: 'agent';
+  about: string;
+  context: string[];
+}
+
+export interface PageEdges {
+  // Entries before the page, and in all, as the harness counts them.
+  start: number;
+  total: number;
+  count: number;
+  // The time of the entry right after the page, when the page does not reach the end.
+  nextAt: string | null;
+  // The lines are already cut to the cursor: no lower bound from the first entry.
+  cut?: boolean;
+}
+
+function entryOf(line: AgentLine): AgentEntry {
+  return {
+    id: line.id,
+    role: 'assistant',
+    text: line.text,
+    at: line.at,
+    kind: 'agent',
+    about: line.agent,
+    context: [],
+  };
+}
+
+/**
+ * The agent lines that fall in a page's time range, each after the last entry that is not later
+ * than it. The first page of a conversation also takes what happened before its first entry; one
+ * that ends the conversation also takes what came after its last.
+ */
+export function mergeAgentLines<T extends Timed>(
+  messages: readonly T[],
+  lines: readonly AgentLine[],
+  edges: PageEdges,
+): (T | AgentEntry)[] {
+  if (messages.length === 0) return edges.total === 0 ? lines.map(entryOf) : [];
+  const firstAt = messages.find((message) => message.at !== null)?.at ?? null;
+  const lowest = edges.cut || edges.start === 0 || firstAt === null ? '' : firstAt;
+  const reachesEnd = edges.start + edges.count >= edges.total;
+  const highest = reachesEnd ? null : edges.nextAt;
+  const inRange = lines.filter(
+    (line) => line.at >= lowest && (highest === null || line.at < highest),
+  );
+  const merged: (T | AgentEntry)[] = [];
+  let next = 0;
+  for (const message of messages) {
+    if (message.at !== null) {
+      while (next < inRange.length && inRange[next]!.at < message.at) {
+        merged.push(entryOf(inRange[next++]!));
+      }
+    }
+    merged.push(message);
+  }
+  while (next < inRange.length) merged.push(entryOf(inRange[next++]!));
+  return merged;
+}
+
+export interface HistoryQueryParams {
+  limit: number;
+  afterMax?: number;
+  before?: string;
+  after?: string;
+}
+
+interface Page<T extends Timed & { id: string }> {
+  messages: T[];
+  start: number;
+  total: number;
+  restarted?: true;
+}
+
+type Reader<T extends Timed & { id: string }> = (query: HistoryQueryParams) => Promise<Page<T>>;
+
+// The conversation entry an agent line follows: the latest one not later than it.
+async function anchorOf<T extends Timed & { id: string }>(
+  read: Reader<T>,
+  line: AgentLine,
+  chunk: number,
+): Promise<string | null> {
+  let before: string | undefined;
+  for (;;) {
+    const page = await read({ limit: chunk, ...(before === undefined ? {} : { before }) });
+    for (const message of page.messages.toReversed()) {
+      if (message.at !== null && message.at !== undefined && message.at <= line.at) {
+        return message.id;
+      }
+    }
+    if (page.start === 0 || page.messages.length === 0) return null;
+    before = page.messages[0]!.id;
+  }
+}
+
+/**
+ * A page of the main's conversation with the agent lines in it. A cursor may be an agent line's
+ * id: it stands for the conversation entry the line follows, and the lines move on from it.
+ */
+export async function mainHistory<T extends Timed & { id: string }>(
+  read: Reader<T>,
+  lines: readonly AgentLine[],
+  query: HistoryQueryParams,
+  chunk: number,
+): Promise<{ page: Page<T>; messages: (T | AgentEntry)[] }> {
+  const cursor = query.before ?? query.after;
+  const index = cursor === undefined ? -1 : lines.findIndex((line) => line.id === cursor);
+  let kept = lines;
+  let cut = false;
+  let effective: HistoryQueryParams = query;
+  let empty = false;
+  if (index >= 0) {
+    const anchor = await anchorOf(read, lines[index]!, chunk);
+    if (query.after !== undefined) {
+      cut = true;
+      kept = lines.slice(index + 1);
+      const { after: _after, ...rest } = query;
+      effective =
+        anchor === null ? { limit: query.afterMax ?? query.limit } : { ...rest, after: anchor };
+    } else {
+      kept = lines.slice(0, index);
+      const { before: _before, ...rest } = query;
+      const next =
+        anchor === null
+          ? undefined
+          : (await read({ limit: 1, afterMax: 1, after: anchor })).messages[0];
+      empty = anchor === null;
+      effective = next ? { ...rest, before: next.id } : rest;
+    }
+  }
+  const page: Page<T> = empty
+    ? { messages: [], start: 0, total: (await read({ limit: 1 })).total }
+    : await read(effective);
+  const last = page.messages.at(-1);
+  const reachesEnd = page.start + page.messages.length >= page.total;
+  const following =
+    last && !reachesEnd && kept.length > 0
+      ? (await read({ limit: 1, afterMax: 1, after: last.id })).messages[0]
+      : undefined;
+  const messages = mergeAgentLines(page.messages, kept, {
+    start: page.start,
+    total: page.total,
+    count: page.messages.length,
+    nextAt: following?.at ?? null,
+    cut,
+  });
+  return { page, messages };
+}

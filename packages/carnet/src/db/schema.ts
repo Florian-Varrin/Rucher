@@ -1020,6 +1020,17 @@ CREATE INDEX launch_proposals_session ON launch_proposals(session, status);
 UPDATE changes SET entity = 'launch_proposal' WHERE entity = 'launch_card';
 ${changeTriggers([LAUNCH_PROPOSAL_CHANGE_SOURCE])}
 `,
+  // The agents' log in the main's chat: what changed on the agents, said once and kept a week.
+  `
+CREATE TABLE agent_lines (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  at TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX agent_lines_session ON agent_lines(session, at);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

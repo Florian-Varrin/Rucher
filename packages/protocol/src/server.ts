@@ -166,8 +166,10 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
-  // A line the harness injected (agent finished, slash command), not written by the human or the model.
-  kind: z.literal('event').optional(),
+  // `event`: a line the harness injected. `agent`: a line of the agents' log, about the agent in
+  // `about`, merged in by time on the main's history (its `at` is the time of the change).
+  kind: z.enum(['event', 'agent']).optional(),
+  about: z.string().min(1).optional(),
   // The model's summarized thinking before this entry, and how long it took.
   reasoning: z.string().optional(),
   reasoningMs: z.number().int().nonnegative().optional(),
@@ -249,7 +251,7 @@ export const ChatDeltaEventSchema = z.object({
   messageId: z.string(),
   text: z.string(),
 });
-export const ChatMessageEventSchema = z.object({
+export const ChatTextMessageEventSchema = z.object({
   ...fromRunner,
   messageId: z.string(),
   role: z.enum(['assistant', 'user']),
@@ -257,6 +259,24 @@ export const ChatMessageEventSchema = z.object({
   // A line the server sent into the conversation, not words typed or answered.
   kind: z.literal('event').optional(),
 });
+// A line of the agents' log, in the conversation of the runner that emits it (the main's: no
+// `agent`), about the agent `about` names.
+export const ChatAgentMessageEventSchema = z.object({
+  ...fromRunner,
+  messageId: z.string(),
+  kind: z.literal('agent'),
+  // The agent the line is about; `agent` stays the runner that emits.
+  about: z.string().min(1),
+  text: z.string(),
+  at: z.string(),
+});
+export const ChatMessageEventSchema = z.union([
+  ChatTextMessageEventSchema,
+  ChatAgentMessageEventSchema,
+]);
+export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
+export type ChatAgentMessageEvent = z.infer<typeof ChatAgentMessageEventSchema>;
+
 export const ChatReasoningEventSchema = z.object({
   ...fromRunner,
   messageId: z.string(),
@@ -298,6 +318,19 @@ export const PermissionResolvedEventSchema = z.object({
       z.object({ kind: z.literal('rule'), rule: z.string().min(1) }),
     ])
     .optional(),
+});
+
+export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question'] as const;
+export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
+export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
+
+// The server decides the supervisor must be told: an item entered Waiting on supervisor, or a
+// permission or a question is held. Clients notify from it and do not diff the state themselves.
+export const AttentionEventSchema = z.object({
+  ...fromRunner,
+  reason: AttentionReasonSchema,
+  title: z.string(),
+  body: z.string(),
 });
 
 export const HarnessIdSchema = z.enum(HARNESS_IDS);

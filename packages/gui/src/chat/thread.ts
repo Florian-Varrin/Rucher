@@ -1,4 +1,4 @@
-import type { ChatImage, EventPayload, MethodResult } from '@rucher/protocol';
+import type { ChatImage, ChatTextMessageEvent, EventPayload, MethodResult } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -95,7 +95,7 @@ export interface Thread {
 
 export type ChatEvent =
   | ({ type: 'delta' } & EventPayload<'chat.delta'>)
-  | ({ type: 'message' } & EventPayload<'chat.message'>)
+  | ({ type: 'message' } & ChatTextMessageEvent)
   | ({ type: 'reasoning' } & EventPayload<'chat.reasoning'>)
   | ({ type: 'tool' } & EventPayload<'chat.tool'>);
 

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
+  ChatMessageSchema,
   EVENTS,
   isEventName,
   isMethodName,
@@ -177,4 +178,17 @@ test('no source still names the server by its old name', () => {
       'cadre',
     );
   }
+});
+
+test("a history entry may be a line of the agents' log, about an agent", () => {
+  const entry = {
+    id: 'line-1',
+    role: 'assistant',
+    text: 'finished · apply',
+    at: '2026-12-06T10:00:01.000Z',
+    kind: 'agent',
+    about: 'cache-tests',
+    context: [],
+  };
+  expect(ChatMessageSchema.safeParse(entry).success).toBe(true);
 });

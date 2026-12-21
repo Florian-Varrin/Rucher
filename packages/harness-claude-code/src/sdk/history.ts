@@ -10,6 +10,8 @@ export interface HistoryMessage {
   kind?: 'event';
   // The lines the server gave the main with this message, out of their tag.
   context: string[];
+  // When the transcript recorded it, ISO.
+  at?: string;
   reasoning?: string;
   reasoningMs?: number;
   tools?: HistoryTool[];
@@ -52,6 +54,7 @@ export interface EntryContext {
 export interface HistoryRecord {
   type: 'user' | 'assistant' | 'system';
   uuid: string;
+  timestamp?: string;
   parentUuid?: string | null;
   logicalParentUuid?: string | null;
   subtype?: string;
@@ -220,11 +223,14 @@ function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryM
 
 export function historyEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   if (record.type === 'system') return null;
-  if (record.type === 'user') {
-    const classified = classifyUser(record);
-    return classified ? { id: record.uuid, role: 'user', ...classified } : null;
-  }
-  return assistantEntry(record, context);
+  const entry =
+    record.type === 'user'
+      ? (() => {
+          const classified = classifyUser(record);
+          return classified ? ({ id: record.uuid, role: 'user', ...classified } as const) : null;
+        })()
+      : assistantEntry(record, context);
+  return entry && record.timestamp ? { ...entry, at: record.timestamp } : entry;
 }
 
 export function historyEntries(
@@ -261,6 +267,7 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
     uuid: record.uuid,
     parentUuid,
     ...duration,
+    ...(typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {}),
     message: record.message,
     is_meta: record.isMeta === true || record.is_meta === true,
     isCompactSummary: record.isCompactSummary === true,

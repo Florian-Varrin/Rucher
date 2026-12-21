@@ -272,7 +272,7 @@ export async function serverChat(
     say(event.agent, event.text);
   });
   client.on('chat.message', (event) => {
-    if (event.session !== session || event.role !== 'assistant') return;
+    if (event.session !== session || event.kind === 'agent' || event.role !== 'assistant') return;
     say(event.agent, streamed.has(event.messageId) ? '\n' : `${event.text}\n`);
   });
   client.on('chat.tool', (event) => {

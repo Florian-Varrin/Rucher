@@ -113,7 +113,14 @@ import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
 import { purgeSessions } from '@rucher/carnet';
-import { changesSince, lastSeq, purgeChanges } from '@rucher/carnet';
+import {
+  addAgentLines,
+  changesSince,
+  lastSeq,
+  listAgentLines,
+  purgeAgentLines,
+  purgeChanges,
+} from '@rucher/carnet';
 import {
   deliverMainContext,
   type EnqueueMainContextInput,
@@ -871,6 +878,14 @@ export class Carnet {
     since: (seq: number, limit?: number) => changesSince(this.ctx, seq, limit),
     lastSeq: () => lastSeq(this.ctx),
     purge: (olderThanDays?: number) => this.write(() => purgeChanges(this.ctx, olderThanDays)),
+  };
+
+  // The agents' log in the main's chat.
+  readonly agentLines = {
+    add: (session: string, at: string, lines: readonly { agent: string; text: string }[]) =>
+      this.write(() => addAgentLines(this.ctx, session, at, lines)),
+    list: (session: string, limit?: number) => listAgentLines(this.ctx, session, limit),
+    purge: (olderThanDays?: number) => this.write(() => purgeAgentLines(this.ctx, olderThanDays)),
   };
 
   readonly status = {

@@ -1,4 +1,5 @@
 export * from './agent-json.ts';
+export * from './agent-lines.ts';
 export * from './agents.ts';
 export * from './changes.ts';
 export * from './context.ts';

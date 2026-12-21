@@ -350,7 +350,9 @@ export function serveMock(
         return { accepted: true };
       }
       case 'chat.history': {
-        if (params.session !== sessions[0]!.id) return { messages: [], start: 0, total: 0 };
+        if (params.session !== sessions[0]!.id) {
+          return { messages: [], start: 0, total: 0 };
+        }
         return pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
           ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
           ...(typeof params.before === 'string' ? { before: params.before } : {}),
