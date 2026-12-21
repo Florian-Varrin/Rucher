@@ -55,8 +55,17 @@ export function injectedContext(result: InjectResult): EnqueueMainContextInput {
   return { kind: 'agent.injected', agentId: result.agent.id, data };
 }
 
-export function promotedContext(agent: Agent, cold: boolean): EnqueueMainContextInput {
-  const data: PromotedLine = { name: agent.name, kind: agent.kind, mode: cold ? 'cold' : 'fork' };
+export function promotedContext(
+  agent: Agent,
+  cold: boolean,
+  replaced?: string,
+): EnqueueMainContextInput {
+  const data: PromotedLine = {
+    name: agent.name,
+    kind: agent.kind,
+    mode: cold ? 'cold' : 'fork',
+    ...(replaced ? { replaced } : {}),
+  };
   return { kind: 'agent.promoted', agentId: agent.id, data };
 }
 

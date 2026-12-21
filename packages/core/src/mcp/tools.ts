@@ -458,9 +458,10 @@ const promoteSchema = z.object({
     .describe('A kind its then names'),
   worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
   base_commit: z.string().optional().describe('Worktree base commit'),
-  cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
+  cold: z.boolean().optional().describe('--cold: a new agent starts, the old one closes'),
   fork: z.boolean().optional().describe('--fork'),
-  mission: z.string().optional().describe('Required when it continues cold'),
+  mission: z.string().optional().describe('Required when it goes cold'),
+  new_name: agentName.optional().describe('Cold: the new agent name, else the old one numbered'),
   target: z.string().optional(),
   deliver,
 });
@@ -482,6 +483,7 @@ function promoteOutput(
     cold: args.cold,
     fork: args.fork,
     mission: args.mission,
+    newName: args.new_name,
     target: args.target,
     deliver: deliverInput(args.deliver),
     repo: args.repo,
@@ -498,7 +500,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns. Cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -509,7 +511,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it, or relaunches it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it. Cold, the server starts a new agent from its report and closes the old one. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });

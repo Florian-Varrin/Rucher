@@ -43,7 +43,9 @@ function agentLine(before: AgentView | undefined, after: AgentView): string | nu
   if (!before) {
     const launched = after.promotedFrom
       ? `promoted from ${after.promotedFrom} · ${after.kind}`
-      : `launched · ${after.kind}`;
+      : after.origin
+        ? `from ${after.origin} · ${after.kind}`
+        : `launched · ${after.kind}`;
     return after.status === 'running' ? launched : `${launched} · ${stateText(after)}`;
   }
   const report =

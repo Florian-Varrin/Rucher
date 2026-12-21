@@ -1,5 +1,5 @@
 import { SERVER_AGENT_RULES } from '@rucher/config';
-import { reportPath } from '@rucher/system';
+import { reportPath, sandboxesDirectory } from '@rucher/system';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -192,6 +192,52 @@ test('the guard reads access and roots from the row, so a promotion moves the fe
   ]);
   expect(write(join(promoted.agent.worktree!, 'cart.ts'))).toBe(true);
   expect(write(repoFile)).toBe(false);
+});
+
+test('a cold promotion closes the old runner and launches the new agent', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'plan',
+    fork: true,
+  });
+  carnet.agents.finishWith(session, 'expiry', {
+    reportPath: reportPath(carnet.workspace!, 'expiry', agent.id),
+  });
+  carnet.agents.update(session, 'expiry', { status: 'review' });
+  const promoted = carnet.agents.promoteWith(session, 'expiry', {
+    kind: 'implement',
+    cold: true,
+    mission: 'Implement the plan',
+  });
+  expect(promoted.agent).toMatchObject({ name: 'expiry-2', kind: 'implement', context: 'cold' });
+  expect(carnet.agents.require(session, 'expiry').status).toBe('closed');
+  expect(promoted.effects).toEqual([
+    { type: 'close', agent: agent.id },
+    { type: 'launch', agent: promoted.agent.id },
+  ]);
+});
+
+test('a cold promotion between read-only kinds hands the sandbox over', () => {
+  const { carnet, session } = serverSession();
+  const sandbox = join(sandboxesDirectory(carnet.workspace!), 'spike');
+  const { agent } = carnet.agents.create(session, {
+    name: 'probe',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'm',
+    sandbox,
+  });
+  writeFileSync(join(sandbox, 'notes.txt'), 'kept');
+  carnet.agents.finishWith(session, 'probe', {
+    reportPath: reportPath(carnet.workspace!, 'probe', agent.id),
+  });
+  const promoted = carnet.agents.promoteWith(session, 'probe', { kind: 'plan' });
+  expect(promoted.agent).toMatchObject({ name: 'probe-2', sandbox });
+  expect(carnet.agents.require(session, 'probe').sandbox).toBeNull();
+  expect(existsSync(join(sandbox, 'notes.txt'))).toBe(true);
 });
 
 test('gestures return the wake the main would have sent', () => {

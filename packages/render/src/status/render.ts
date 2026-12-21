@@ -88,7 +88,8 @@ function actionDetail(agent: AgentView): string | null {
 export function agentAction(agent: AgentView): string | null {
   if (agent.blocked) return `→ ${agent.blockedOn}`;
   if (agent.status === 'running') {
-    return agent.promotedFrom ? `promoted from ${agent.promotedFrom}` : null;
+    if (agent.promotedFrom) return `promoted from ${agent.promotedFrom}`;
+    return agent.origin ? `from ${agent.origin}` : null;
   }
   const detail = actionDetail(agent);
   return detail ? `${agent.action} · ${detail}` : agent.action;

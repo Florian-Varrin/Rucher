@@ -182,7 +182,12 @@ function promote(kind: string): Promise<void> {
       ...(mission.trim() ? { mission: mission.trim() } : {}),
       ...(repo ? { repo } : {}),
     });
-    return { type: 'done', line: `${name.value} continues as ${kind} (${result.mode}).` };
+    return {
+      type: 'done',
+      line: result.replaced
+        ? `${result.agent.name} starts as ${kind} (cold), ${result.replaced} closes.`
+        : `${name.value} continues as ${kind} (${result.mode}).`,
+    };
   });
 }
 

@@ -409,13 +409,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         cold: params.mode === 'cold' || undefined,
         fork: params.mode === 'fork' || undefined,
         mission: params.mission,
+        newName: params.newName,
         target: params.target,
         deliver: params.deliver,
         repo: params.repo,
       });
-      tellMain(connection, carnet, session.id, [promotedContext(result.agent, result.cold)]);
+      tellMain(connection, carnet, session.id, [
+        promotedContext(result.agent, result.cold, result.replaced),
+      ]);
       await carryOut(result.effects);
-      return { agent: carnet.status.agent(result.agent), mode: result.cold ? 'cold' : 'fork' };
+      return {
+        agent: carnet.status.agent(result.agent),
+        mode: result.cold ? 'cold' : 'fork',
+        ...(result.replaced ? { replaced: result.replaced } : {}),
+      };
     },
     'agent.inject': (
       params: {

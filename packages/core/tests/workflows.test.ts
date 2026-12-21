@@ -488,22 +488,23 @@ test('loop rounds spent with findings open: the reviewer keeps them and is promo
   );
 
   const promoted = await call('agent_promote', { name: 'ring-check', kind: 'implement' });
-  expect(promoted.text).toContain('ring-check promoted to implement');
+  expect(promoted.text).toContain('ring-check-2 started as implement, from review ring-check');
   expect(promoted.text).toContain('workflow once (run 1) done');
   expect(promoted.text).toContain('ring dropped: its worktree goes on here');
-  expect(carnet.agents.require(SESSION, 'ring-check')).toMatchObject({
+  expect(carnet.agents.require(SESSION, 'ring-check-2')).toMatchObject({
     kind: 'implement',
     worktree: '/wt/ring',
     baseCommit: 'b1',
   });
+  expect(carnet.agents.get(SESSION, 'ring-check')?.status).toBe('closed');
   expect(carnet.agents.get(SESSION, 'ring')?.status).toBe('closed');
   expect(run(1).status).toBe('done');
-  expect(carnet.agents.require(SESSION, 'ring-check').attachments).toContainEqual({
+  expect(carnet.agents.require(SESSION, 'ring-check-2').attachments).toContainEqual({
     type: 'findings',
     review: reviewer,
     n: [1],
   });
-  expect(carnet.brief(SESSION, 'ring-check').parts.map((part) => part.title)).toContain(
+  expect(carnet.brief(SESSION, 'ring-check-2').parts.map((part) => part.title)).toContain(
     'Findings 1 of ring-check',
   );
 });
@@ -617,7 +618,10 @@ test('a step mode is the launch level: the launch flags win, a fork step keeps t
     'MISSION_REQUIRED',
   );
   await call('agent_promote', { name: 'deep', kind: 'plan', mission: 'm' });
-  expect(carnet.agents.require(SESSION, 'deep').context).toBe('cold');
+  expect(carnet.agents.require(SESSION, 'deep').status).toBe('closed');
+  expect(carnet.agents.require(SESSION, 'deep-2')).toMatchObject({ context: 'cold', kind: 'plan' });
+  expect(run(1)).toMatchObject({ stepIndex: 1, status: 'running' });
+  expect(run(1).agentId).toBe(carnet.agents.require(SESSION, 'deep-2').id);
 
   const main = carnet.sessions.require(SESSION);
   userWorkflow(

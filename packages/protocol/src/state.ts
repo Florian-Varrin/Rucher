@@ -34,6 +34,7 @@ export const AgentViewSchema = z.object({
   note: z.string().nullable(),
   pinned: z.boolean(),
   promotedFrom: z.string().nullable(),
+  origin: z.string().optional(),
   reportPath: z.string().nullable(),
   sandbox: z.string().nullable(),
   target: z.string().nullable(),

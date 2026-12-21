@@ -1,5 +1,5 @@
 import { kindDefOf } from '@rucher/protocol';
-import { type Agent, listAgents } from '../agents.ts';
+import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
@@ -50,6 +50,8 @@ export interface AgentView {
   note: string | null;
   pinned: boolean;
   promotedFrom: string | null;
+  // The agent a cold promotion replaced, as "plan sso".
+  origin?: string;
   reportPath: string | null;
   sandbox: string | null;
   target: string | null;
@@ -160,6 +162,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
   const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const action = actionWord(agent, committed);
+  const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
   return {
     id: agent.id,
     name: agent.name,
@@ -177,6 +180,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     note: agent.note,
     pinned: agent.queueOrder !== null,
     promotedFrom: agent.promotedFrom,
+    ...(origin ? { origin: `${origin.kind} ${origin.agent}` } : {}),
     reportPath: agent.reportPath,
     sandbox: agent.sandbox,
     target: agent.target,

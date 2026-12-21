@@ -184,6 +184,13 @@ export interface StartAgentInput {
   effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
+  // The agent a cold promotion replaces: recorded in the journal and shown on the line.
+  origin?: AgentOrigin | undefined;
+}
+
+export interface AgentOrigin {
+  kind: string;
+  agent: string;
 }
 
 export interface UpdateAgentInput {
@@ -501,7 +508,13 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       input.stepIndex ?? null,
     );
   const id = Number(result.lastInsertRowid);
-  logEvent(ctx, session, { type: 'started', agent: name, agentId: id, note: input.task });
+  logEvent(ctx, session, {
+    type: 'started',
+    agent: name,
+    agentId: id,
+    note: input.task,
+    ...(input.origin ? { payload: { origin: input.origin } } : {}),
+  });
   return agentById(ctx, id);
 }
 
@@ -630,6 +643,14 @@ export function checkAgentInSession(ctx: Ctx, session: string, agentId: number):
   if (row?.session !== session) {
     throw new RucherError('AGENT_NOT_FOUND', `No agent with id ${agentId} in session ${session}`);
   }
+}
+
+/** The sandbox goes on with another agent; the first no longer holds it. */
+export function moveSandbox(ctx: Ctx, from: number, to: number): void {
+  ctx.db
+    .prepare('UPDATE agents SET sandbox = (SELECT sandbox FROM agents WHERE id = ?) WHERE id = ?')
+    .run(from, to);
+  clearSandbox(ctx, from);
 }
 
 export function clearSandbox(ctx: Ctx, id: number): void {
@@ -790,7 +811,7 @@ export interface PromoteAgentInput {
   baseCommit?: string | undefined;
   // The target kind resolved; the previous snapshot goes to the promoted event.
   kindDef?: Snapshot | undefined;
-  // A cold promotion is a new launch of the same agent, briefed instead of resumed.
+  // A cold promotion starts a new agent instead: the fork flags only route it.
   cold?: boolean | undefined;
   fork?: boolean | undefined;
   mission?: string | undefined;
@@ -802,12 +823,13 @@ export interface PromoteAgentInput {
   worktreeRequired?: string | undefined;
 }
 
-export function promoteAgent(
+/** The checked target kind of a promotion, whether the same agent continues or a new one starts. */
+export function checkPromotion(
   ctx: Ctx,
   session: string,
   name: string,
   input: PromoteAgentInput,
-): Agent {
+): { agent: Agent; target: string; targetDef: KindDefinition } {
   const agent = requireAgent(ctx, session, name);
   const target = input.kind;
   if (!target) throw new RucherError('INVALID_KIND', PROMOTE_KIND_REQUIRED);
@@ -836,6 +858,48 @@ export function promoteAgent(
       `Target "${name}" is the agent being promoted; name another, or main[:<range>]`,
     );
   }
+  return { agent, target, targetDef };
+}
+
+/** The first free name derived from an agent's own: sso, sso-2, sso-3. */
+export function successorName(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  kinds?: KindCatalog,
+): string {
+  const base = name.replace(/-\d+$/, '');
+  for (let n = 2; ; n += 1) {
+    const candidate = `${base}-${n}`;
+    const taken = ctx.db
+      .prepare('SELECT 1 FROM agents WHERE session = ? AND name = ?')
+      .get(session, candidate);
+    if (!taken && !(kinds && kindWordIn(candidate, kinds))) return candidate;
+  }
+}
+
+/** The agent a cold-started one replaced, from its first journal entry. */
+export function originOf(ctx: Ctx, agentId: number): AgentOrigin | undefined {
+  const row = ctx.db
+    .prepare(
+      "SELECT payload FROM events WHERE agent_id = ? AND type = 'started' ORDER BY id LIMIT 1",
+    )
+    .get(agentId) as { payload: string | null } | undefined;
+  const origin = (row?.payload ? (JSON.parse(row.payload) as { origin?: unknown }) : {}).origin as
+    | Partial<AgentOrigin>
+    | undefined;
+  return typeof origin?.kind === 'string' && typeof origin.agent === 'string'
+    ? { kind: origin.kind, agent: origin.agent }
+    : undefined;
+}
+
+export function promoteAgent(
+  ctx: Ctx,
+  session: string,
+  name: string,
+  input: PromoteAgentInput,
+): Agent {
+  const { agent, target, targetDef } = checkPromotion(ctx, session, name, input);
   const nextTarget = targetFor(ctx, session, target, targetDef, input.target);
   // The deliverable and the next move belonged to the previous contract.
   ctx.db
@@ -860,15 +924,6 @@ export function promoteAgent(
       input.stepIndex ?? null,
       agent.id,
     );
-  if (input.cold) {
-    ctx.db
-      .prepare(
-        `UPDATE agents SET context = 'cold', harness_agent_id = NULL, launch_requested_at = NULL,
-           mission = COALESCE(?, mission)
-         WHERE id = ?`,
-      )
-      .run(input.mission?.trim() || null, agent.id);
-  }
   logEvent(ctx, session, {
     type: 'promoted',
     agent: agent.name,
@@ -901,6 +956,8 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
   let since: string | null = agent.startedAt;
   for (const row of rows) {
     const payload = fromJsonColumn(snapshot, row.payload);
+    // A cold promotion closes the agent: its kind never changed.
+    if (payload?.successor) continue;
     const kind = typeof payload?.from === 'string' ? payload.from : (agent.promotedFrom ?? '');
     const kindDef = snapshot.safeParse(payload?.kind_def);
     steps.push({ kind, kindDef: kindDef.success ? kindDef.data : null, at: since });

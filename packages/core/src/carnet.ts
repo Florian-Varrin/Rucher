@@ -15,7 +15,10 @@ import {
   agentWorktrees,
   listAgents,
   type ListAgentsOptions,
+  checkPromotion,
+  moveSandbox,
   promoteAgent,
+  successorName,
   type PromoteAgentInput,
   reorderQueue,
   moveAgentStatus,
@@ -504,6 +507,15 @@ export class Carnet {
       this.write(() => this.releaseSandbox(dropAgent(this.ctx, session, name, reason))),
     close: (session: string, name: string, event: Omit<LogEventInput, 'agent' | 'agentId'>) =>
       this.write(() => this.releaseSandbox(closeAgent(this.ctx, session, name, event))),
+    // The promotion's target kind, checked; nothing changes.
+    checkPromotion: (session: string, name: string, input: PromoteAgentInput) => {
+      const kinds = this.kinds();
+      const kindDef = input.kindDef ?? (input.kind ? requireKind(kinds, input.kind) : undefined);
+      return checkPromotion(this.ctx, session, name, { ...input, kinds, kindDef });
+    },
+    moveSandbox: (from: number, to: number) => this.write(() => moveSandbox(this.ctx, from, to)),
+    successorName: (session: string, name: string) =>
+      successorName(this.ctx, session, name, this.kinds()),
     promote: (session: string, name: string, input: PromoteAgentInput) =>
       this.write(() => {
         const kinds = this.kinds();
