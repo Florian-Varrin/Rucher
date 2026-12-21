@@ -400,15 +400,6 @@ export function prepareServerTakeOver(
       resume,
     );
   }
-  const probe = options.probe ?? localProcesses(options.env);
-  checkDetached(session, probe);
-  if (!session.attachedTo && session.harnessPid !== null && probe.alive(session.harnessPid)) {
-    throw new RucherError(
-      'ATTACHED',
-      `Session ${label} is still open in process ${session.harnessPid}`,
-      'quit it there first',
-    );
-  }
   const workspace = sessionWorkspace(carnet, session, options.env);
   if (!workspace) {
     throw new RucherError('NO_WORKSPACE', `Session ${label} has no workspace`);
@@ -420,7 +411,17 @@ export function prepareServerTakeOver(
       resume,
     );
   }
-  const moved = carnet.sessions.setInterface(session.id, 'rucher', options.harness);
+  const probe = options.probe ?? localProcesses(options.env);
+  const moved = carnet.sessions.setInterface(session.id, 'rucher', options.harness, (current) => {
+    checkDetached(current, probe);
+    if (!current.attachedTo && current.harnessPid !== null && probe.alive(current.harnessPid)) {
+      throw new RucherError(
+        'ATTACHED',
+        `Session ${label} is still open in process ${current.harnessPid}`,
+        'quit it there first',
+      );
+    }
+  });
   return prepareServerResume(carnet, moved, options.env);
 }
 

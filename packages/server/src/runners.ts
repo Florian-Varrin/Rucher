@@ -4,6 +4,7 @@ import {
   type CarnetStore,
   type EnqueueMainContextInput,
   contextSettings,
+  interfaceById,
   journalPermission,
   listWorkspaces,
   type MainContextVia,
@@ -267,13 +268,27 @@ export class Runners {
       refuseClosing(live, session);
       return sessionSummary(session);
     }
-    const start = options.takeOver
-      ? prepareServerTakeOver(carnet, session, {
-          harness: this.options.harness.id,
-          env: this.options.env,
-        })
-      : prepareServerResume(carnet, session, this.options.env);
-    return this.start(carnet, start, false);
+    if (!options.takeOver || interfaceById(session.interface).mode === 'server') {
+      return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
+    }
+    try {
+      const start = prepareServerTakeOver(carnet, session, {
+        harness: this.options.harness.id,
+        env: this.options.env,
+      });
+      return this.start(carnet, start, false);
+    } catch (error) {
+      // The move is for good only once the server runs it: the terminal keeps it otherwise.
+      try {
+        carnet.sessions.setInterface(session.id, session.interface as InterfaceId, session.harness);
+      } catch (restore) {
+        this.options.log(
+          `session ${session.id} interface not restored: ${(restore as Error).message}`,
+        );
+      }
+      this.options.changed();
+      throw error;
+    }
   }
 
   // created: the row was made for this start, so a failure leaves nothing behind.

@@ -340,8 +340,17 @@ export class Carnet {
       }),
     setHarnessRef: (id: string, harnessRef: string) =>
       this.write(() => setHarnessRef(this.ctx, id, harnessRef)),
-    setInterface: (id: string, iface: InterfaceId, harness: string | null) =>
-      this.write(() => setSessionInterface(this.ctx, id, iface, harness)),
+    // check runs on the current row, in the same write: a throw leaves the interface as it was.
+    setInterface: (
+      id: string,
+      iface: InterfaceId,
+      harness: string | null,
+      check?: (session: Session) => void,
+    ) =>
+      this.write(() => {
+        check?.(requireSession(this.ctx, id));
+        return setSessionInterface(this.ctx, id, iface, harness);
+      }),
     recordRun: (id: string, run: ObservedRun) =>
       this.write(() => recordSessionRun(this.ctx, id, run)),
     // The server lets go of a session it held: its turn and its run end with it.

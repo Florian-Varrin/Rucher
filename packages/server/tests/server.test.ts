@@ -627,6 +627,32 @@ test("a closing session refuses another client and ignores its runner's late eve
   expect((await closer.request('server.status', {})).runners).toBe(0);
 });
 
+test('a take-over whose harness fails to start leaves the session to its terminal', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const id = 'c1a2b3c4-0000-4000-8000-00000000000d';
+  carnet.sessions.create({
+    id,
+    kind: 'active',
+    name: 'term',
+    cwd: carnet.requireWorkspace().runDirectory,
+  });
+  harness.startError = new Error('claude exited');
+  await expect(
+    client.request('session.resume', { session: 'term', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'HARNESS_UNAVAILABLE' } });
+  expect(carnet.sessions.require(id)).toMatchObject({
+    interface: 'claude-code',
+    attachedTo: null,
+  });
+  delete harness.startError;
+  const { session } = await client.request('session.resume', { session: 'term', takeOver: true });
+  expect(session).toMatchObject({ interface: 'rucher', mode: 'server' });
+  store.close();
+});
+
 test('a session whose harness fails to start leaves its name free', async () => {
   const { server, harness } = await boot();
   const client = await connect(server);
