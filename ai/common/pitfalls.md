@@ -116,6 +116,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`<dialog>.showModal()` does not focus a disabled button**: refocus the recommended choice once the busy flag clears.
 - **Ctrl+X in a textarea is the OS cut**: a chord on it swallows the cut, as the composer's Ctrl+X Ctrl+E still does (`chat/Chat.vue`); editor chords need a key the text field does not use. In vim's normal mode Ctrl+X is vim's decrement, so the chord only works in insert mode.
 - **The vim plugin sees keys before CodeMirror's keymaps**: a key the composer must decide on in every mode (Esc) goes in a `Prec.highest` DOM handler, ahead of `vim()` (`chat/Composer.vue`). The composer is a contenteditable `div`, not a `textarea`: code that recognizes a text field by tag name misses it.
+- **codemirror-vim hides the native selection and draws nothing itself**: `vim()` makes `::selection` transparent and relies on `drawSelection()` for the selection layer, which a hand-built extension list lacks, so `v`/`V`/Ctrl+V selected invisibly (`chat/Composer.vue` adds `drawSelection()` and styles `.cm-selectionBackground`, with a selector as specific as the base theme's `.cm-focused > .cm-scroller > .cm-selectionLayer` one, which wins otherwise). Blockwise visual also needs `EditorState.allowMultipleSelections`, or the state collapses its ranges to one line.
 
 ## Git and releases
 

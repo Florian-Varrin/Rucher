@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { history, historyKeymap, defaultKeymap, insertNewline } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
-import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
+import {
+  drawSelection,
+  EditorView,
+  keymap,
+  placeholder as placeholderText,
+} from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { escapeAction, type VimMode } from './composer.ts';
@@ -88,6 +93,10 @@ const theme = EditorView.theme({
   '.cm-line': { padding: '0' },
   '.cm-placeholder': { color: 'var(--muted-2, #85857f)' },
   '.cm-cursor': { borderLeftColor: 'var(--accent, #f59e0b)' },
+  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground':
+    {
+      background: 'rgb(245 158 11 / 0.3)',
+    },
   '.cm-fat-cursor': {
     background: 'var(--accent, #f59e0b) !important',
     color: '#1a1204 !important',
@@ -134,6 +143,8 @@ onMounted(() => {
         ),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
+        drawSelection(),
+        EditorState.allowMultipleSelections.of(true),
         EditorView.lineWrapping,
         theme,
         hint.of(placeholderText(props.placeholder)),
