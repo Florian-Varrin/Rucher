@@ -598,7 +598,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
   stops.unshift(() => Promise.resolve(void socket.destroy()));
   const send = (id: number, method: string, params: unknown) =>
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  send(1, 'initialize', { protocolVersion: 1, client: { name: 'raw' } });
+  send(1, 'initialize', { protocolVersion: 2, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
   await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
   const result = lines.findIndex((line) => line.id === 2);
@@ -965,3 +965,38 @@ test('find answers through the socket and leaves archived sessions out', async (
   const none = await client.request('find', { question: 'zzzunmatched', workspace: 'shop' });
   expect(none).toEqual({ sessions: [] });
 });
+
+test('a client on another protocol is refused with the server version and its load', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  const idle = await rawInitialize(server, 1);
+  expect(idle.error).toMatchObject({
+    code: -32001,
+    data: { server: 2, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
+  });
+
+  await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: 'gate',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  await asked;
+  const waiting = await rawInitialize(server, 1);
+  expect(waiting.error?.data).toMatchObject({ runners: 1, busy: 0 });
+});
+
+async function rawInitialize(
+  server: RunningServer,
+  protocolVersion: number,
+): Promise<{ error?: { code: number; data?: Record<string, unknown> } }> {
+  const socket = connectSocket(server.socketPath);
+  stops.unshift(() => Promise.resolve(void socket.destroy()));
+  return await new Promise((resolve) => {
+    socket.once('data', (chunk) => resolve(JSON.parse(chunk.toString('utf8').split('\n')[0]!)));
+    socket.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion, client: { name: 'raw' } } })}\n`,
+    );
+  });
+}

@@ -86,10 +86,11 @@ fn parse_shell_lookup(stdout: &str) -> Option<(String, String)> {
     Some((rucher.to_string(), path.to_string()))
 }
 
-async fn run_start(
+async fn run_cli(
     program: &str,
     args: &[String],
     path: Option<&str>,
+    subcommand: &[&str],
 ) -> std::io::Result<std::process::Output> {
     let mut command = Command::new(program);
     if let Some(path) = path {
@@ -97,19 +98,19 @@ async fn run_start(
     }
     command
         .args(args)
-        .args(["server", "start", "--json"])
+        .args(subcommand)
         .stdin(std::process::Stdio::null())
         .output()
         .await
 }
 
-pub async fn start_server() -> Result<String, String> {
+async fn cli_stdout(subcommand: &[&str]) -> Result<String, String> {
     let raw = std::env::var("RUCHER_CLI").ok();
     let (program, args) = parse_cli(raw.as_deref());
-    let mut result = run_start(&program, &args, None).await;
+    let mut result = run_cli(&program, &args, None, subcommand).await;
     if raw.is_none() && matches!(&result, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         if let Some((rucher, path)) = find_in_login_shell().await {
-            result = run_start(&rucher, &args, Some(&path)).await;
+            result = run_cli(&rucher, &args, Some(&path), subcommand).await;
         }
     }
     let output = result
@@ -127,7 +128,27 @@ pub async fn start_server() -> Result<String, String> {
     if !stderr.is_empty() {
         eprintln!("{stderr}");
     }
-    parse_start_output(&String::from_utf8_lossy(&output.stdout))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub async fn start_server() -> Result<String, String> {
+    parse_start_output(&cli_stdout(&["server", "start", "--json"]).await?)
+}
+
+pub async fn cli_version() -> Result<String, String> {
+    parse_version_output(&cli_stdout(&["version", "--json"]).await?)
+}
+
+fn parse_version_output(stdout: &str) -> Result<String, String> {
+    for line in stdout.lines().rev() {
+        let line = line.trim();
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+            if value.get("version").is_some() && value.get("protocolVersion").is_some() {
+                return Ok(line.to_string());
+            }
+        }
+    }
+    Err("`version --json` gave no version".to_string())
 }
 
 #[cfg(test)]
@@ -144,6 +165,17 @@ mod tests {
     fn rejects_a_missing_socket_path() {
         assert!(parse_start_output(r#"{"running":true}"#).is_err());
         assert!(parse_start_output("started: pid 1").is_err());
+    }
+
+    #[test]
+    fn reads_the_cli_version() {
+        let out = "note\n{\"version\":\"0.7.0\",\"protocolVersion\":2}\n";
+        assert_eq!(
+            parse_version_output(out).unwrap(),
+            "{\"version\":\"0.7.0\",\"protocolVersion\":2}"
+        );
+        assert!(parse_version_output("0.7.0\n").is_err());
+        assert!(parse_version_output("{\"version\":\"0.7.0\"}").is_err());
     }
 
     #[test]

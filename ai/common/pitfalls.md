@@ -86,6 +86,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`vp check` misses a changed result shape in tests that use `toMatchObject`**: grep an action's callers before changing what it returns.
 - **A protocol test that needs a method with no param validation uses a draft meant to stay one** (`plan.show`): a draft that goes final breaks it.
 - **A required field added to a final result breaks a newer client on an older server** of the same protocol version: `client.ts` checks results with `safeParse`. A new result field is optional, or comes with a version bump.
+- **The server lives in the CLI, not in the desktop app**: the GUI restarts a server by spawning the installed `rucher`, so it checks `rucher version --json` first. A CLI older than the app is warned about, never restarted into; one too old to know `version` counts as older. A server of another protocol is reached through a probe connection that initializes with the server's own protocol version (status, stop).
 - **Hand-written protocol fixtures can drift from the live data**: a server test that replays a fixture's request against the live handler catches it (`server/tests/launch-card.test.ts`).
 - **The GUI mock's scripted turn ends on its last step**: a step added after `chat.message` makes a test that checks idle right after the reply racy; wait for idle.
 - **pnpm's release-age gate silently writes `minimumReleaseAgeExclude`** into `pnpm-workspace.yaml` for a dependency newer than the gate: pick an older version instead of keeping the entry.

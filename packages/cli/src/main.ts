@@ -51,7 +51,14 @@ import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
 import { runMcp } from './commands/mcp.ts';
-import { serverChat, serverRun, serverStart, serverStatus, serverStop } from './commands/server.ts';
+import {
+  serverChat,
+  serverRun,
+  serverStart,
+  serverStatus,
+  serverStop,
+  versionInfo,
+} from './commands/server.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -1432,6 +1439,14 @@ const serverCommand = defineCommand({
   },
 });
 
+const versionCommand = defineCommand({
+  meta: { name: 'version', description: 'The CLI version and the protocol version it speaks' },
+  args: { json: { type: 'boolean', description: 'Print JSON' } },
+  run({ args }) {
+    process.exitCode = versionInfo(processIo(), args.json === true);
+  },
+});
+
 const mcpCommand = defineCommand({
   meta: { name: 'mcp', description: 'Run the Rucher MCP server over stdio' },
   run() {
@@ -1464,6 +1479,7 @@ export const main = defineCommand({
     hook: hookCommand,
     statusline: statusLineCommand,
     server: serverCommand,
+    version: versionCommand,
     mcp: mcpCommand,
   },
 });

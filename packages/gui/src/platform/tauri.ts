@@ -1,3 +1,4 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import {
   isPermissionGranted,
@@ -5,7 +6,7 @@ import {
   sendNotification,
 } from '@tauri-apps/plugin-notification';
 import type { Transport } from '@rucher/protocol';
-import type { Platform } from './platform.ts';
+import type { CliVersion, Platform } from './platform.ts';
 
 type RelayEvent = { kind: 'line'; line: string } | { kind: 'close'; error?: string | null };
 
@@ -91,6 +92,10 @@ export function tauriPlatform(): Platform {
     connect,
     async startServer() {
       await invoke<string>('rucher_start_server');
+    },
+    version: () => getVersion(),
+    async cliVersion() {
+      return JSON.parse(await invoke<string>('rucher_cli_version')) as CliVersion;
     },
     notify(title, body) {
       void notify(title, body);

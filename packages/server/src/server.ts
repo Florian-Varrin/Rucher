@@ -647,7 +647,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         throw new ProtocolError(
           ERROR_CODES.PROTOCOL_MISMATCH,
           `Server speaks protocol ${PROTOCOL_VERSION}, this client ${version}`,
-          { server: PROTOCOL_VERSION, client: version },
+          {
+            server: PROTOCOL_VERSION,
+            client: version,
+            version: options.version,
+            runners: runners.size,
+            busy: runners.busy,
+          },
         );
       }
     }

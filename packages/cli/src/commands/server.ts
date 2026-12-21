@@ -10,7 +10,9 @@ import {
   type EventPayload,
   type MethodResult,
   parseChatInput,
+  PROTOCOL_VERSION,
   ProtocolError,
+  protocolMismatch,
 } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { runningServer, serverLogPath, serverSocketPath } from '@rucher/system';
@@ -77,7 +79,21 @@ export async function serverRun(io: Io): Promise<number> {
 
 export async function serverStart(io: Io, json: boolean): Promise<number> {
   const running = runningServer(io.env);
-  const client = await connectServer(io, true);
+  let client: Client;
+  try {
+    client = await connectServer(io, true);
+  } catch (error) {
+    // A server of another protocol is still the one to talk to: the app decides what to do with it.
+    const mismatch = protocolMismatch(error);
+    if (!running || !mismatch) throw error;
+    const socketPath = serverSocketPath(io.env);
+    io.stdout(
+      json
+        ? `${JSON.stringify({ running: true, started: false, socketPath, protocolVersion: mismatch.server })}\n`
+        : `already running, on protocol ${mismatch.server} (this CLI speaks ${PROTOCOL_VERSION}): ${socketPath}\n`,
+    );
+    return 0;
+  }
   const status = await client.request('server.status', {});
   client.close();
   io.stdout(
@@ -87,6 +103,15 @@ export async function serverStart(io: Io, json: boolean): Promise<number> {
   );
   // A fresh start already warned before spawning.
   if (running && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
+  return 0;
+}
+
+export function versionInfo(io: Io, json: boolean): number {
+  io.stdout(
+    json
+      ? `${JSON.stringify({ version: packageJson.version, protocolVersion: PROTOCOL_VERSION })}\n`
+      : `${packageJson.version}\n`,
+  );
   return 0;
 }
 

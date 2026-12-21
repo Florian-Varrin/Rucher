@@ -4,6 +4,7 @@ import { globalConfigPath } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
+import { PROTOCOL_VERSION } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type HarnessStatus, type RunningServer, startServer } from '@rucher/server';
 import {
@@ -12,6 +13,7 @@ import {
   serverStart,
   serverStatus,
   serverStop,
+  versionInfo,
 } from '../src/commands/server.ts';
 import { newSessionInterface } from '../src/commands/launch.ts';
 import { fakeHarness } from '../../server/tests/fake-harness.ts';
@@ -336,3 +338,11 @@ test.skipIf(!existsSync(built))(
     expect(readFileSync(built, 'utf8')).not.toContain('claude-agent-sdk');
   },
 );
+
+test('version prints the CLI version and its protocol version', () => {
+  const io = makeIo();
+  expect(versionInfo(io, true)).toBe(0);
+  const info = JSON.parse(io.output.join('')) as { version: string; protocolVersion: number };
+  expect(info.version).toMatch(/^\d+\.\d+\.\d+/);
+  expect(info.protocolVersion).toBe(PROTOCOL_VERSION);
+});

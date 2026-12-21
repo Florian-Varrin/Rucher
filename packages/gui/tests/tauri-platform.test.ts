@@ -22,6 +22,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 vi.mock('@tauri-apps/plugin-notification', () => notification);
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => Promise.resolve('0.1.0-beta.1') }));
 
 const { tauriPlatform } = await import('../src/platform/tauri.ts');
 const { currentPlatform } = await import('../src/platform/index.ts');
@@ -156,4 +157,15 @@ test('editText passes the text', async () => {
 
 test('currentPlatform picks tauri inside Tauri', () => {
   expect(currentPlatform().id).toBe('tauri');
+});
+
+test('the app and the CLI tell their versions', async () => {
+  invoke.mockImplementation((command: string) =>
+    command === 'rucher_cli_version'
+      ? Promise.resolve('{"version":"0.7.0","protocolVersion":2}')
+      : Promise.resolve(undefined),
+  );
+  const platform = tauriPlatform();
+  expect(await platform.version!()).toBe('0.1.0-beta.1');
+  expect(await platform.cliVersion!()).toEqual({ version: '0.7.0', protocolVersion: 2 });
 });

@@ -17,6 +17,11 @@
 - A new write is a facade action (`Carnet` method in core, run under `transaction`) returning a typed result; its SQL is a function in Carnet, its file side is in core through system; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
 - Package dependencies follow one direction: entry points (`cli`), then `mcp` and `harness-*`, then `core`, then `render`, then `carnet`, `config` and `system`, then `protocol`. The allowed imports per package are the `ALLOWED_IMPORTS` map in `vite.config.ts`; `vp check` fails on any other internal import (`import-js/no-restricted-paths`, the ESLint import plugin run by oxlint). A new package gets its entry there in the same change. The same file restricts OS modules, config writes and tool SDKs per package (`no-restricted-imports` overrides); an import that needs an exception is a design question, not a new entry.
 
+## Protocol
+
+- Any breaking protocol change (a removed or renamed field, a field made required, a changed shape or meaning) bumps `PROTOCOL_VERSION` (`packages/protocol/src/version.ts`). The handshake is the only guard: an unbumped change reaches clients as schema errors.
+- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server.md`).
+
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.

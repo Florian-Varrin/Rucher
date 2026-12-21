@@ -127,6 +127,10 @@ export class AgentRunners {
     return this.live.size;
   }
 
+  get busy(): number {
+    return [...this.live.values()].filter((live) => live.activity === 'working').length;
+  }
+
   info(): RunnerInfo[] {
     return [...this.live.values()].map((live) => ({
       session: live.session,

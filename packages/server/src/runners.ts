@@ -143,6 +143,13 @@ export class Runners {
     return this.live.size + this.agents.size;
   }
 
+  get busy(): number {
+    return (
+      [...this.live.values()].filter((live) => live.activity === 'working').length +
+      this.agents.busy
+    );
+  }
+
   private mainState(session: Session): MainState {
     const live = this.live.get(session.id);
     return {

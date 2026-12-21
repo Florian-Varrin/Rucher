@@ -16,6 +16,11 @@ async fn rucher_start_server() -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn rucher_cli_version() -> Result<String, String> {
+    server::cli_version().await
+}
+
+#[tauri::command]
 async fn rucher_connect(
     state: State<'_, AppState>,
     on_event: Channel<RelayEvent>,
@@ -79,6 +84,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             rucher_start_server,
+            rucher_cli_version,
             rucher_connect,
             rucher_send,
             rucher_close,

@@ -36,7 +36,16 @@ export {
   handshake,
   type RequestOptions,
 } from './client.ts';
-export { ERROR_CODES, type ErrorName, type ErrorObject, ProtocolError } from './errors.ts';
+export {
+  ERROR_CODES,
+  type ErrorName,
+  type ErrorObject,
+  INVALID_RESULT,
+  invalidResultMethod,
+  ProtocolError,
+  type ProtocolMismatchData,
+  protocolMismatch,
+} from './errors.ts';
 export { RucherError, type RucherErrorCode } from './rucher-error.ts';
 export {
   ACCESSES,

@@ -4,9 +4,13 @@ import {
   type ContextGaugeView,
   createClient,
   handshake,
+  invalidResultMethod,
   type MethodName,
   type MethodParams,
   type MethodResult,
+  PROTOCOL_VERSION,
+  protocolMismatch,
+  type ProtocolMismatchData,
   type SessionSummary,
 } from '@rucher/protocol';
 import type { Platform } from '../platform/index.ts';
@@ -18,6 +22,15 @@ export interface Target {
   // null: the session's main.
   agent: string | null;
 }
+
+// Why the app and the server cannot talk. `restart`: the server is older and the human decides;
+// `cli`: the installed CLI, which holds the server, is older than the app; `app`: the app is older.
+export type VersionGate =
+  | { kind: 'restart'; server: string; agents: number | null; declined: boolean }
+  | { kind: 'cli'; cli: string; app: string }
+  | { kind: 'app'; server: string; app: string };
+
+export const CLI_UPDATE_COMMAND = 'npm i -g @rucher/cli@beta';
 
 export interface DeskState {
   // reconnecting: the connection was lost and is retried; closed: stopped by the client.
@@ -34,6 +47,7 @@ export interface DeskState {
   compact: boolean;
   harnesses: string[];
   warning: string | null;
+  gate: VersionGate | null;
 }
 
 export interface DeskOptions {
@@ -65,6 +79,9 @@ export interface Desk {
     answers?: Record<string, string>,
     scope?: 'once' | 'session',
   ): Promise<void>;
+  // Stops the older server and starts the installed one again, once the human agreed.
+  restartServer(): Promise<void>;
+  declineRestart(): void;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
 }
@@ -85,6 +102,7 @@ export function activityKey(session: string, agent: string | null): string {
   return `${session}/${agent ?? ''}`;
 }
 
+const STOP_WAIT_MS = 10_000;
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
 export const HEARTBEAT_MS = 30_000;
@@ -104,6 +122,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     compact: false,
     harnesses: [],
     warning: null,
+    gate: null,
   });
   let client: Client | undefined;
   let waitingSeen = new Set<string>();
@@ -224,14 +243,109 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (client !== opened) return;
       state.connection = 'open';
       state.error = null;
+      state.gate = null;
+      restarted = false;
       delay = RECONNECT_MIN_MS;
       heartbeat ??= setInterval(() => void beat(), HEARTBEAT_MS);
     } catch (error) {
-      fail(error);
       if (current && client === current) client = undefined;
       current?.close();
+      const mismatch = protocolMismatch(error);
+      if (mismatch) {
+        await gateMismatch(mismatch);
+        return;
+      }
+      fail(error);
       schedule();
     }
+  }
+
+  let restarted = false;
+  let refused: ProtocolMismatchData | undefined;
+
+  async function appVersion(): Promise<string> {
+    return (await platform.version?.().catch(() => null)) ?? `protocol ${PROTOCOL_VERSION}`;
+  }
+
+  // A connection to a server of another protocol: it speaks its version, the app's is refused.
+  async function openProbe(protocolVersion: number): Promise<Client> {
+    const probe = createClient(await platform.connect());
+    try {
+      await probe.request('initialize', { protocolVersion, client: { name: 'rucher-gui' } });
+    } catch (error) {
+      probe.close();
+      throw error;
+    }
+    return probe;
+  }
+
+  async function agentsOf(mismatch: ProtocolMismatchData): Promise<number | null> {
+    if (mismatch.busy !== undefined) return mismatch.busy;
+    try {
+      const probe = await openProbe(mismatch.server);
+      try {
+        return (await probe.request('server.status', {})).runners;
+      } finally {
+        probe.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async function gateMismatch(mismatch: ProtocolMismatchData): Promise<void> {
+    clearTimeout(retry);
+    retry = undefined;
+    state.connection = 'closed';
+    state.error = null;
+    const app = await appVersion();
+    const server = mismatch.version ?? `on protocol ${mismatch.server}`;
+    if (mismatch.server > mismatch.client) {
+      state.gate = { kind: 'app', server, app };
+      return;
+    }
+    // The server lives in the CLI: restarting with an older one would stop agents for nothing.
+    const cli = await platform.cliVersion?.().catch(() => null);
+    if (platform.cliVersion && !cli) {
+      state.gate = { kind: 'cli', cli: mismatch.version ?? 'unknown', app };
+      return;
+    }
+    if (cli && cli.protocolVersion > PROTOCOL_VERSION) {
+      state.gate = { kind: 'app', server: cli.version, app };
+      return;
+    }
+    if (restarted || (cli && cli.protocolVersion < PROTOCOL_VERSION)) {
+      state.gate = { kind: 'cli', cli: cli?.version ?? mismatch.version ?? 'unknown', app };
+      return;
+    }
+    refused = mismatch;
+    const agents = await agentsOf(mismatch);
+    if (agents === 0) await restartServer();
+    else state.gate = { kind: 'restart', server, agents, declined: false };
+  }
+
+  async function restartServer(): Promise<void> {
+    const mismatch = refused;
+    if (!mismatch || stopped) return;
+    state.gate = null;
+    state.connection = 'connecting';
+    try {
+      const probe = await openProbe(mismatch.server);
+      const closed = new Promise<void>((resolve) => {
+        probe.onClose(() => resolve());
+        setTimeout(resolve, STOP_WAIT_MS);
+      });
+      await probe.request('server.stop', { force: true });
+      await closed;
+      probe.close();
+      restarted = true;
+      await platform.startServer();
+    } catch (error) {
+      state.connection = 'closed';
+      fail(error);
+      return;
+    }
+    await connect();
   }
 
   function schedule(): void {
@@ -270,6 +384,12 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   function fail(error: unknown): void {
+    const method = invalidResultMethod(error);
+    if (method) {
+      console.error(error);
+      state.error = `${method}: server and app versions differ, restart the server or update`;
+      return;
+    }
     state.error = (error as Error).message;
   }
 
@@ -367,6 +487,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         ...(scope ? { scope } : {}),
       });
       await refresh();
+    },
+    restartServer,
+    declineRestart() {
+      if (state.gate?.kind === 'restart') state.gate.declined = true;
     },
     async request(method, params) {
       if (!client) throw new Error('Not connected to a Rucher server');

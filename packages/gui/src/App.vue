@@ -23,6 +23,7 @@ import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
+import VersionGate from './shell/VersionGate.vue';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
@@ -204,6 +205,7 @@ onUnmounted(() => {
         <LaunchCard :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
+    <VersionGate :desk="desk" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
