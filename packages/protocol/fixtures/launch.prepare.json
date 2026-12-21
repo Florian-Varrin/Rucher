@@ -1,0 +1,66 @@
+{
+  "method": "launch.prepare",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "method": "launch.prepare",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "card": 7,
+      "name": "redis-cache",
+      "task": "Add a Redis cache to the product reads",
+      "kind": "implement",
+      "mode": "cold",
+      "model": "opus",
+      "effort": "high",
+      "repo": "shop-api",
+      "mission": "Add a Redis cache to the product reads, as the plan of redis-plan lays it out.",
+      "attachments": [
+        {
+          "type": "deliverable",
+          "agent": "redis-plan",
+          "section": "plan"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 71,
+    "result": {
+      "card": {
+        "id": 7,
+        "status": "ready",
+        "request": {
+          "instruction": "Add a Redis cache to the product reads, following the plan.",
+          "kind": "implement",
+          "attachments": [
+            {
+              "type": "deliverable",
+              "agent": "redis-plan",
+              "section": "plan"
+            }
+          ]
+        },
+        "card": {
+          "name": "redis-cache",
+          "task": "Add a Redis cache to the product reads",
+          "kind": "implement",
+          "mode": "cold",
+          "model": "opus",
+          "effort": "high",
+          "repo": "shop-api",
+          "mission": "Add a Redis cache to the product reads, as the plan of redis-plan lays it out.",
+          "attachments": [
+            {
+              "type": "deliverable",
+              "agent": "redis-plan",
+              "section": "plan"
+            }
+          ]
+        },
+        "createdAt": "2026-12-02T09:14:00.000Z"
+      }
+    }
+  }
+}

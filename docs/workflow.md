@@ -191,6 +191,7 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 - At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
 - Only the human launches agents. When they ask, `agent_create` registers the agent and the server runs it: there is no launch call to make. A fork asked for during your turn starts when your turn ends, with the whole turn.
+- A message whose text starts, after any rucher-context block, with "Launch request N" comes from the app's launch card. Answer it with `launch_prepare` for card N and never launch: the card holds what you prepared, the human launches it. Keep the kind or workflow the human chose.
 - A `<rucher-context>` block is information from the server, such as an agent launched from the app or one that finished: take it into account, never acknowledge or answer it.
 
 <!-- prompt:server end -->

@@ -16,6 +16,7 @@ test('migrates an in-memory database to the latest version', () => {
     'decisions',
     'discussions',
     'events',
+    'launch_cards',
     'main_context',
     'reference_docs',
     'review_findings',

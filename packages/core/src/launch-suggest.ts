@@ -4,13 +4,21 @@ import {
   DEFAULT_HARNESS,
   type Effort,
   type HarnessId,
+  type KindCatalog,
+  type ModelInfo,
   type LaunchSuggestParamsSchema,
   type LaunchSuggestResultSchema,
   RucherError,
 } from '@rucher/protocol';
-import { type Attachment, type AttachmentInput, agentMode, KIND_REQUIRED } from '@rucher/carnet';
+import {
+  type Attachment,
+  type AttachmentInput,
+  agentMode,
+  KIND_REQUIRED,
+  kindWordIn,
+} from '@rucher/carnet';
 import { type Harness, kindBases, type ResolvedRun, resolveRun, sourceLabel } from '@rucher/config';
-import { askMainText, coldMissionText, type MissionAttachment } from '@rucher/render';
+import { coldMissionText, type MissionAttachment } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
@@ -30,6 +38,38 @@ export interface LaunchHost {
   // The main's context size, when the harness tells it; else read from its transcript.
   mainTokens?: number | undefined;
   efforts?: ((model: string) => readonly Effort[]) | undefined;
+  // The models the harness offers.
+  models?: readonly ModelInfo[] | undefined;
+}
+
+const NAME_WORDS = 3;
+const STOPWORDS = new Set(
+  `a about after all also an and any are as at be been but by can could do does for from had has
+  have how i if in into is it its just make me more my new no not of on one only or our out so
+  than that the their them then there these they this to up us use was we what when where which
+  who why will with would you your au aux avec ce ces dans de des du elle en est et il ils je la
+  le les leur lui ma mais me mes mon ne nos notre nous on ou par pas pour qu que qui sa se ses
+  son sur ta te tes ton tu un une vos votre vous`.split(/\s+/),
+);
+
+/** Key words of a task, free among the open agents; null when it holds none. */
+export function suggestAgentName(
+  task: string,
+  kinds: KindCatalog,
+  taken: ReadonlySet<string>,
+): string | null {
+  const base = task
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !STOPWORDS.has(word) && !kindWordIn(word, kinds))
+    .slice(0, NAME_WORDS)
+    .join('-');
+  if (!base || kindWordIn(base, kinds)) return null;
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+  return name;
 }
 
 function documentProblem(path: string): string | undefined {
@@ -46,7 +86,7 @@ function documentLabel(path: string, cwd: string | null): string {
 
 // Each attachment named for the mission, or why agent.create would refuse it; a read never stores
 // the documents it is given.
-function missionAttachments(
+export function missionAttachments(
   carnet: Carnet,
   session: { id: string; cwd: string | null },
   inputs: readonly (AttachmentInput | Attachment)[],
@@ -173,21 +213,11 @@ export function suggestLaunch(
     mode === 'cold'
       ? coldMissionText({
           task: input.task,
-          kind,
           step: workflowStep,
           attachments: [...handed, ...added],
         })
       : null;
-  // Carnet attaches the step before's deliverable itself, so the main is told only the human's.
-  const askMain =
-    mode === 'cold'
-      ? askMainText({
-          task: input.task,
-          kind,
-          step: workflowStep && { ...workflowStep, run: runStart?.run?.id },
-          attachments: added,
-        })
-      : null;
+  const openNames = new Set(carnet.agents.list(session.id).map((agent) => agent.name));
 
   return {
     kind,
@@ -203,7 +233,12 @@ export function suggestLaunch(
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,
     mission,
-    askMain,
+    name: input.task ? suggestAgentName(input.task, carnet.kinds(), openNames) : null,
+    models: (host.models ?? []).map(({ id, label, default: isDefault }) => ({
+      id,
+      ...(label ? { label } : {}),
+      ...(isDefault ? { default: true } : {}),
+    })),
     problems,
   };
 }

@@ -1,0 +1,27 @@
+{
+  "method": "launch.request",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 70,
+    "method": "launch.request",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "instruction": "Add a Redis cache to the product reads, following the plan.",
+      "kind": "implement",
+      "attachments": [
+        {
+          "type": "deliverable",
+          "agent": "redis-plan",
+          "section": "plan"
+        }
+      ]
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 70,
+    "result": {
+      "card": 7
+    }
+  }
+}

@@ -7,6 +7,7 @@ import {
   type EnqueueMainContextInput,
   contextSettings,
   interfaceById,
+  launchRequestLabel,
   journalPermission,
   listWorkspaces,
   type MainContextVia,
@@ -30,6 +31,7 @@ import {
   type Harness,
   type HarnessId,
   type InterfaceId,
+  type LaunchRequest,
   ProtocolError,
   RucherError,
   type PermissionScope,
@@ -171,6 +173,7 @@ export class Runners {
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
+    forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };
@@ -497,6 +500,26 @@ export class Runners {
           'Messages to a thread come with the discussions in the server',
         );
     }
+  }
+
+  /** Stores the human's launch request, then has the main prepare its card. */
+  async request(reference: string, request: LaunchRequest): Promise<number> {
+    const { carnet, session } = this.resolve(reference);
+    const { card, text } = carnet.launchCards.request(session.id, request);
+    try {
+      await this.sendMain(session.id, { text });
+    } catch (error) {
+      carnet.launchCards.dismiss(session.id, card.id);
+      throw error;
+    }
+    this.options.emit('chat.message', {
+      session: session.id,
+      messageId: `launch-request-${card.id}`,
+      role: 'user',
+      kind: 'event',
+      text: launchRequestLabel(card.id, request.instruction),
+    });
+    return card.id;
   }
 
   private async sendMain(reference: string, input: RunnerInput): Promise<boolean> {

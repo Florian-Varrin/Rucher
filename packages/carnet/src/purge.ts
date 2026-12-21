@@ -32,6 +32,7 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
       'reference_docs',
       'decisions',
       'main_context',
+      'launch_cards',
       'agents',
       'events',
     ]) {

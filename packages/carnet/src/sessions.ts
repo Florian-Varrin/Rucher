@@ -1,3 +1,4 @@
+import { dismissOpenLaunchCards } from './launch-cards.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { type InterfaceId, type Mode, modeOf, RucherError } from '@rucher/protocol';
 import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
@@ -391,6 +392,7 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
 export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
   closeAgentsWhere(ctx.db, 'session = ?', [id], at);
+  dismissOpenLaunchCards(ctx, id);
   ctx.db
     .prepare('UPDATE sessions SET archived_at = ?, last_active_at = ? WHERE id = ?')
     .run(at, at, id);

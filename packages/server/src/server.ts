@@ -20,6 +20,7 @@ import {
   injectedContext,
   kindsListData,
   kindsShowData,
+  launchCardView,
   launchedContext,
   type LaunchSuggestInput,
   listWorkspaces,
@@ -347,9 +348,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sweepAged([runners.resolve(params.session).carnet.workspace!.name]);
       return { session: runners.resume(params.session, { takeOver: params.takeOver }) };
     },
-    'session.close': async (params: { session: string }) => ({
-      session: await runners.close(params.session),
-    }),
+    'session.close': async (params: { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      carnet.launchCards.dismissOpen(session.id);
+      return { session: await runners.close(params.session) };
+    },
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
@@ -435,6 +438,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         attachments: params.attachments,
         deliver: params.deliver,
         repo: params.repo,
+        card: params.card,
       });
       tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
       await carryOut(result.effects);
@@ -558,7 +562,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return findingsData(carnet, session.id, params.agent, params.all);
     },
-    'launch.suggest': (params: LaunchSuggestInput & { session: string }) => {
+    'launch.suggest': async (params: LaunchSuggestInput & { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       const { session: _session, ...input } = params;
       const mainTokens =
@@ -567,7 +571,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         forkUnavailable: runners.forkUnavailable(session),
         mainTokens,
         efforts: (model) => harness.capabilities.effort(model),
+        models: await harness.models().catch(() => []),
       });
+    },
+    'launch.request': async (params: MethodParams<'launch.request'>) => {
+      const { session: reference, ...request } = params;
+      return { card: await runners.request(reference, request) };
+    },
+    'launch.prepare': (params: MethodParams<'launch.prepare'>) => {
+      const { session: reference, card, ...fields } = params;
+      const { carnet, session } = runners.resolve(reference);
+      const prepared = carnet.launchCards.prepare(session.id, card, fields, {
+        forkUnavailable: runners.forkUnavailable(session),
+      });
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { card: launchCardView(prepared) };
+    },
+    'launch.dismiss': (params: MethodParams<'launch.dismiss'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      carnet.launchCards.dismiss(session.id, params.card);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { card: params.card };
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),

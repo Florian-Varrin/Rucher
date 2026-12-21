@@ -263,3 +263,18 @@ test('the gutter names the role of each line', () => {
   expect(gutterLabel({ kind: 'event', id: 'e', text: 'x' }, 'main', false, false)).toBe('server');
   expect(gutterLabel({ kind: 'notice', id: 'n', text: 'x' }, 'main', false, false)).toBe('!');
 });
+
+test('a message of kind event is an event line, not a user message', () => {
+  const thread = newThread('full');
+  applyEvent(thread, {
+    type: 'message',
+    session: 's',
+    messageId: 'launch-request-1',
+    role: 'user',
+    kind: 'event',
+    text: 'Launch request 1: Plan the cache',
+  });
+  expect(thread.items).toEqual([
+    { kind: 'event', id: 'launch-request-1', text: 'Launch request 1: Plan the cache' },
+  ]);
+});

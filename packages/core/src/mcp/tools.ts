@@ -210,6 +210,52 @@ const agentCreate = defineTool({
   },
 });
 
+const launchPrepare = defineTool({
+  name: 'launch_prepare',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    'Main only, for a launch request. Prepare the launch card for the human, who launches it from the GUI: never launch it yourself.',
+  schema: z.object({
+    card: z.number().int().min(1).describe('The launch request number'),
+    name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
+    task: z.string().min(1).describe('One-line label of the task'),
+    kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
+    workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+    mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
+    model: z.string().min(1).optional(),
+    harness: z.enum(HARNESSES).optional(),
+    effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+    repo,
+    mission: launchFields.mission,
+    attachments: launchFields.attachments,
+    deliver,
+  }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const card = carnet.launchCards.prepare(
+      sessionId,
+      args.card,
+      {
+        name: args.name,
+        task: args.task,
+        kind: args.kind,
+        workflowRun: args.workflow_run,
+        mode: args.mode,
+        model: args.model,
+        harness: args.harness,
+        effort: args.effort,
+        repo: args.repo,
+        mission: args.mission,
+        attachments: args.attachments,
+        deliver: deliverInput(args.deliver),
+      },
+      { forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null },
+    );
+    return { text: `Launch card ${card.id} is ready for the human. Do not launch it.` };
+  },
+});
+
 const agentModify = defineTool({
   name: 'agent_modify',
   access: 'write',
@@ -810,6 +856,7 @@ const logRead = defineTool({
 export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
   agentCreate,
+  launchPrepare,
   agentModify,
   agentUpdate,
   agentDone,

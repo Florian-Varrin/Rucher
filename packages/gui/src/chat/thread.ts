@@ -119,6 +119,10 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       break;
     }
     case 'message': {
+      if (event.kind === 'event') {
+        thread.items.push({ kind: 'event', id: event.messageId, text: event.text });
+        break;
+      }
       const item = message(thread, event.messageId, event.role);
       item.text = event.text;
       item.streaming = false;

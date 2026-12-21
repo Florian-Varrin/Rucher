@@ -56,8 +56,8 @@ export interface Launcher {
   changed(): void;
   problem(): string | null;
   launch(): Promise<MethodResult<'agent.create'> | null>;
-  // The message that has the main write the mission and launch, for the chat to send.
-  askMainText(): Promise<string | null>;
+  // Has the main prepare the launch card; the request's number, or null when it cannot be made.
+  ask(): Promise<number | null>;
 }
 
 export function createLauncher(): Launcher {
@@ -202,12 +202,25 @@ export function createLauncher(): Launcher {
         state.busy = false;
       }
     },
-    async askMainText() {
-      clearTimeout(timer);
-      await suggest();
-      const text = state.suggestion?.mode === 'cold' ? state.suggestion.askMain : null;
-      if (text) state.session = null;
-      return text;
+    async ask() {
+      const session = state.session;
+      if (!client || !session || state.busy || !state.form.task.trim()) return null;
+      state.busy = true;
+      try {
+        const { card } = await client.request('launch.request', {
+          session,
+          instruction: state.form.task.trim(),
+          ...(state.form.pick ? { kind: state.form.pick } : {}),
+          ...(state.form.attachments.length ? { attachments: state.form.attachments } : {}),
+        });
+        state.session = null;
+        return card;
+      } catch (error) {
+        state.error = (error as Error).message;
+        return null;
+      } finally {
+        state.busy = false;
+      }
     },
   };
 }

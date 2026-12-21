@@ -1,4 +1,9 @@
-import { type InterfaceId, RucherError } from '@rucher/protocol';
+import {
+  type InterfaceId,
+  type LaunchCardFields,
+  type LaunchRequest,
+  RucherError,
+} from '@rucher/protocol';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -92,7 +97,17 @@ import {
 } from './workspace/locate.ts';
 import { mergeSessions } from '@rucher/carnet';
 import { type MoveOptions, moveSession } from './move.ts';
-import { archiveWorkspaceSessions } from '@rucher/carnet';
+import {
+  addLaunchRequest,
+  archiveWorkspaceSessions,
+  dismissLaunchCard,
+  dismissOpenLaunchCards,
+  launchedLaunchCard,
+  openLaunchCards,
+  readyLaunchCard,
+  requireLaunchCard,
+  requireReadyLaunchCard,
+} from '@rucher/carnet';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -224,6 +239,7 @@ import {
   suggestLaunch,
 } from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
+import { prepareCard, requestLaunchCard } from './actions/launch-cards.ts';
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -727,6 +743,31 @@ export class Carnet {
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
+  };
+
+  readonly launchCards = {
+    require: (session: string, id: number) => requireLaunchCard(this.ctx, session, id),
+    requireReady: (session: string, id: number) => requireReadyLaunchCard(this.ctx, session, id),
+    open: (session: string) => openLaunchCards(this.ctx, session),
+    add: (session: string, request: LaunchRequest) =>
+      this.write(() => addLaunchRequest(this.ctx, session, request)),
+    // Asks the main to prepare a card: the request is stored, its message returned.
+    request: (session: string, request: LaunchRequest) =>
+      this.write(() => requestLaunchCard(this, session, request)),
+    // The main's gesture: checks the fields, then keeps the card ready for the human.
+    prepare: (
+      session: string,
+      id: number,
+      fields: LaunchCardFields,
+      host?: Pick<LaunchHost, 'forkUnavailable'>,
+    ) => this.write(() => prepareCard(this, session, id, fields, host)),
+    ready: (session: string, id: number, fields: LaunchCardFields) =>
+      this.write(() => readyLaunchCard(this.ctx, session, id, fields)),
+    launched: (session: string, id: number, agentId: number) =>
+      this.write(() => launchedLaunchCard(this.ctx, session, id, agentId)),
+    dismiss: (session: string, id: number) =>
+      this.write(() => dismissLaunchCard(this.ctx, session, id)),
+    dismissOpen: (session: string) => this.write(() => dismissOpenLaunchCards(this.ctx, session)),
   };
 
   readonly references = {

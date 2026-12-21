@@ -41,6 +41,17 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: "The launch card's defaults; a main's agent_create resolves them as it launches",
   },
+  'launch.request': {
+    action: 'runners.request',
+    tool: null,
+    reason: "The human's instruction to the main, which prepares the card",
+  },
+  'launch.prepare': { action: 'launchCards.prepare', tool: 'launch_prepare' },
+  'launch.dismiss': {
+    action: 'launchCards.dismiss',
+    tool: null,
+    reason: "The human's gesture on a card, never a main's",
+  },
   'agent.create': { action: 'agents.create', tool: 'agent_create' },
   'agent.list': { action: 'status.session', tool: 'agent_list' },
   'agent.context': {

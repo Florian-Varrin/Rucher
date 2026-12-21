@@ -141,8 +141,8 @@ test('the feature workflow runs from plan to review through the protocol alone',
     task: 'Expire carts after a day',
   });
   expect(card).toMatchObject({ kind: 'plan', workflow: 'feature', stepIndex: 0 });
-  expect(card.mission).toContain('step 1 of the feature workflow');
-  expect(card.askMain).toContain('Expire carts after a day');
+  expect(card.mission).toContain('Step 1 of the feature workflow');
+  expect(card.name).toBe('expire-carts-day');
 
   const created = await client.request('agent.create', {
     session: session.id,

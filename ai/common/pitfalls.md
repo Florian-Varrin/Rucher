@@ -21,6 +21,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
 - **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (core and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 - **A new Carnet table or data module updates two lists**: the exact table list of `core/tests/db.test.ts` and `LOW_LEVEL` in `core/tests/actions.test.ts`.
+- **A migration test at an old version compares trigger names without the newer tables'**: `CHANGE_TRIGGER_NAMES` follows the latest schema, so `schema-v26` and `schema-v27` drop the `launch_cards_` ones.
 
 ## Agents and reports
 

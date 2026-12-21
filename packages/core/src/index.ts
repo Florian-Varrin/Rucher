@@ -59,6 +59,7 @@ export {
   type LaunchHost,
   type LaunchSuggestInput,
   type LaunchSuggestion,
+  suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
 export { pullRequestText } from './report.ts';

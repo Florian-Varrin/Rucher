@@ -15,13 +15,9 @@ import {
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
 // main, and the state pushed to clients.
 
-// An adapter translates these, and lists the ones a model takes in `capabilities.effort`.
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-export const EffortSchema = z.enum(EFFORTS);
+import { EffortSchema } from './effort.ts';
 
-export function isEffort(value: string | null | undefined): value is (typeof EFFORTS)[number] {
-  return (EFFORTS as readonly (string | null | undefined)[]).includes(value);
-}
+export { EFFORTS, EffortSchema, isEffort } from './effort.ts';
 
 const session = z.string().min(1);
 
@@ -219,6 +215,8 @@ export const ChatMessageEventSchema = z.object({
   messageId: z.string(),
   role: z.enum(['assistant', 'user']),
   text: z.string(),
+  // A line the server sent into the conversation, not words typed or answered.
+  kind: z.literal('event').optional(),
 });
 export const ChatReasoningEventSchema = z.object({
   ...fromRunner,

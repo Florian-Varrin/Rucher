@@ -1,5 +1,8 @@
 import * as z from 'zod/v4';
+import { AttachmentInputSchema } from './attachments.ts';
+import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
+import { AgentModeSchema, DeliverInputSchema } from './kinds.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -43,6 +46,44 @@ export const AgentViewSchema = z.object({
   effort: z.string().nullable().optional(),
 });
 
+// What the main prepares for a launch: the fields of agent.create, but for the card id.
+export const LaunchCardFieldsSchema = z.object({
+  name: z.string().min(1),
+  // The one-line label shown in the tree and the Desk.
+  task: z.string().min(1),
+  // A kind or a workflow.
+  kind: z.string().min(1).optional(),
+  workflowRun: z.number().int().positive().optional(),
+  mode: AgentModeSchema.optional(),
+  harness: z.enum(HARNESS_IDS).optional(),
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  repo: z.string().min(1).optional(),
+  // Required when cold.
+  mission: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+  deliver: DeliverInputSchema.optional(),
+});
+export type LaunchCardFields = z.infer<typeof LaunchCardFieldsSchema>;
+
+export const LaunchRequestSchema = z.object({
+  instruction: z.string().min(1),
+  // The kind or the workflow the human chose; the main does not re-decide it.
+  kind: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+});
+export type LaunchRequest = z.infer<typeof LaunchRequestSchema>;
+
+// requested: the main is preparing it; ready: waiting on the human to launch or dismiss.
+export const LaunchCardViewSchema = z.object({
+  id: z.number().int().positive(),
+  status: z.enum(['requested', 'ready']),
+  request: LaunchRequestSchema,
+  card: LaunchCardFieldsSchema.nullable(),
+  createdAt: z.string(),
+});
+export type LaunchCardView = z.infer<typeof LaunchCardViewSchema>;
+
 export const SessionKindSchema = z.enum(['active', 'temp']);
 export const SessionActivitySchema = z.enum(['running', 'waiting', 'idle']);
 export type SessionActivity = z.infer<typeof SessionActivitySchema>;
@@ -66,6 +107,7 @@ export const SessionViewSchema = z.object({
   waiting: z.array(AgentViewSchema),
   blocked: z.array(AgentViewSchema),
   running: z.array(AgentViewSchema),
+  cards: z.array(LaunchCardViewSchema),
 });
 
 export const StatusViewSchema = z.object({

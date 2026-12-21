@@ -7,12 +7,9 @@ export type MissionAttachment =
 
 export interface ColdMissionInput {
   task: string | undefined;
-  kind: string;
   step?: { workflow: string; index: number } | undefined;
   attachments: readonly MissionAttachment[];
 }
-
-const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 function attachmentLabel(attachment: MissionAttachment): string {
   switch (attachment.type) {
@@ -32,41 +29,59 @@ function joined(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
-/** The cold mission the launch card offers, for the human to edit. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** The cold mission a direct launch starts from, for the human to edit. */
 export function coldMissionText(input: ColdMissionInput): string {
   const task = input.task?.trim();
-  const lines = task ? [/[.!?]$/.test(task) ? task : `${task}.`, ''] : [];
-  const step = input.step
-    ? `, step ${input.step.index + 1} of the ${input.step.workflow} workflow`
-    : '';
-  const attached = input.attachments.length
-    ? ` Attached: ${joined(input.attachments.map(attachmentLabel))}.`
-    : '';
-  lines.push(`You are ${article(input.kind)} agent${step}.${attached}`);
+  const lines = task ? [sentence(task)] : [];
+  const context = [
+    input.step ? `Step ${input.step.index + 1} of the ${input.step.workflow} workflow.` : '',
+    input.attachments.length ? `Attached: ${joined(input.attachments.map(attachmentLabel))}.` : '',
+  ].filter(Boolean);
+  if (context.length > 0) lines.push('', context.join(' '));
   return lines.join('\n');
 }
 
-export interface AskMainInput extends ColdMissionInput {
-  step?: { workflow: string; index: number; run?: number | undefined } | undefined;
+export interface LaunchRequestInput {
+  card: number;
+  instruction: string;
+  // What the human chose, kept as chosen; none when the main decides.
+  pick?: { name: string; workflow: boolean } | undefined;
+  attachments: readonly MissionAttachment[];
+  // The attachments as launch_prepare takes them.
+  attachmentInputs?: readonly unknown[] | undefined;
 }
 
-/** What the launch card sends the main when the human has it write the cold mission. */
-export function askMainText(input: AskMainInput): string {
-  const task = input.task?.trim().replace(/[.!?]$/, '');
-  const step = input.step
-    ? ` as step ${input.step.index + 1} of the ${input.step.workflow} workflow`
-    : '';
-  const how = !input.step
-    ? `kind: ${input.kind}`
-    : input.step.run === undefined
-      ? `kind: ${input.step.workflow}`
-      : `workflow_run: ${input.step.run}`;
-  const attached = input.attachments.length
-    ? ` Attached: ${joined(input.attachments.map(attachmentLabel))}.`
-    : '';
-  return [
-    `Launch a cold ${input.kind} agent${step}${task ? ` for this task: ${task}.` : '.'}`,
-    attached,
-    ` Write its mission, then launch it: \`agent_create\` with \`${how}\`${input.attachments.length ? ', `cold: true` and the attachments' : ' and `cold: true`'}.`,
-  ].join('');
+/** What the main receives when the human asks it to prepare a launch. */
+export function launchRequestText(input: LaunchRequestInput): string {
+  const pick = !input.pick
+    ? 'Kind or workflow: not chosen, pick it.'
+    : input.pick.workflow
+      ? `Workflow: ${input.pick.name}, chosen by the human, keep it. Write the first step's brief only.`
+      : `Kind: ${input.pick.name}, chosen by the human, keep it.`;
+  const lines = [`Launch request ${input.card}.`, '', input.instruction.trim(), '', pick];
+  if (input.attachments.length > 0) {
+    lines.push(
+      `Attached: ${joined(input.attachments.map(attachmentLabel))}. Pass them on as \`attachments\`: ${JSON.stringify(input.attachmentInputs ?? [])}.`,
+    );
+  }
+  lines.push(
+    'A fork needs no mission.',
+    `Call \`launch_prepare\` with card ${input.card}: a name, a one-line task label, the mode, and for a cold agent a mission written from the conversation. Do not launch it: the human does.`,
+  );
+  return lines.join('\n');
+}
+
+const LABEL_MAX_CHARACTERS = 120;
+
+/** The one-line event a launch request shows as in the main's thread. */
+export function launchRequestLabel(card: number, instruction: string): string {
+  const flat = (instruction.trim().split('\n')[0] ?? '').replace(/\s+/g, ' ');
+  const label = `Launch request ${card}: ${flat}`;
+  return label.length > LABEL_MAX_CHARACTERS
+    ? `${label.slice(0, LABEL_MAX_CHARACTERS - 1)}…`
+    : label;
 }

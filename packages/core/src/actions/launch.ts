@@ -51,6 +51,8 @@ export interface CreateAgentInput {
   repo?: string | undefined;
   // The agent a cold promotion replaces.
   origin?: AgentOrigin | undefined;
+  // The ready launch card this launch carries out.
+  card?: number | undefined;
 }
 
 export interface CreateResult {
@@ -74,6 +76,7 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
 }
 
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
+  if (input.card !== undefined) carnet.launchCards.requireReady(session, input.card);
   const runStart = planRunStart(carnet, session, input);
   const step = runStart?.workflow.steps[runStart.index];
   const kind = step?.kind ?? input.kind;
@@ -91,16 +94,19 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     }
     made = WORKSPACE_PROVIDER.provide(carnet, session, place);
   }
-  return withWorkspace(made, () =>
-    createAgent(carnet, session, input, {
+  return withWorkspace(made, () => {
+    const created = createAgent(carnet, session, input, {
       kind,
       definition,
       runStart,
       worktree: made?.path ?? (input.worktree || undefined),
       baseCommit: input.baseCommit ?? made?.base,
       server,
-    }),
-  );
+    });
+    if (input.card !== undefined)
+      carnet.launchCards.launched(session, input.card, created.agent.id);
+    return created;
+  });
 }
 
 function createAgent(

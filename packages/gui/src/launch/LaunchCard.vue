@@ -114,11 +114,8 @@ async function launch(): Promise<void> {
 
 async function askMain(): Promise<void> {
   const session = state.session;
-  const text = await props.launcher.askMainText();
-  if (text && session) {
-    props.desk.select({ session, agent: null });
-    await props.chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-  }
+  const card = await props.launcher.ask();
+  if (card !== null && session) props.desk.select({ session, agent: null });
 }
 
 async function edit(): Promise<void> {
@@ -389,10 +386,10 @@ function key(event: KeyboardEvent): void {
           Cancel <kbd>esc</kbd>
         </button>
         <button
-          v-if="cold && suggestion?.askMain"
+          v-if="cold"
           type="button"
           data-testid="launch-ask-main"
-          title="The main writes the mission and launches"
+          title="The main prepares the launch card"
           @click="askMain"
         >
           Ask the main

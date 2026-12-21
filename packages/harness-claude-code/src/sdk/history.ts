@@ -1,3 +1,4 @@
+import { launchRequestLabel } from '@rucher/core';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
 
 export interface HistoryMessage {
@@ -22,6 +23,8 @@ export interface HistoryRecord {
 
 const EVENT_MAX_CHARACTERS = 120;
 const INTERRUPTED = /^\[Request interrupted by user[^\]]*\]$/;
+const RUCHER_CONTEXT = /^<rucher-context>[\s\S]*?<\/rucher-context>\s*/;
+const LAUNCH_REQUEST = /^Launch request \d+\./;
 const PEER_PREFIX = /^\s*Another Claude session sent a message:/;
 
 export function textOf(content: unknown): string {
@@ -80,6 +83,13 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
   const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
   const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
   if (!injected && INTERRUPTED.test(human)) return { text: 'Interrupted', kind: 'event' };
+  const asked = typed.replace(RUCHER_CONTEXT, '');
+  const request = !injected ? LAUNCH_REQUEST.exec(asked) : null;
+  if (request)
+    return {
+      text: launchRequestLabel(Number(/\d+/.exec(request[0])![0]), asked.split('\n')[2] ?? ''),
+      kind: 'event',
+    };
   if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true)
     return { text: human };
   const label = eventLabel(text, record) ?? (injected ? `Message from ${origin}` : undefined);

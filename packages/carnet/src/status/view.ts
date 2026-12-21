@@ -4,6 +4,7 @@ import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts'
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { hasReadyLaunchCard, type LaunchCard, openLaunchCards } from '../launch-cards.ts';
 import { listQuestions } from '../questions.ts';
 import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
 import {
@@ -63,6 +64,14 @@ export interface AgentView {
   effort: string | null;
 }
 
+export interface LaunchCardView {
+  id: number;
+  status: 'requested' | 'ready';
+  request: LaunchCard['request'];
+  card: LaunchCard['card'];
+  createdAt: string;
+}
+
 export interface SessionView {
   id: string;
   name: string | null;
@@ -81,6 +90,8 @@ export interface SessionView {
   waiting: AgentView[];
   blocked: AgentView[];
   running: AgentView[];
+  // Launch requests the main is preparing, and the cards it has ready for the human.
+  cards: LaunchCardView[];
 }
 
 export interface StatusView {
@@ -248,7 +259,20 @@ export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, all);
   const main = getTable(ctx, session.id) ?? null;
-  return all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main));
+  return (
+    hasReadyLaunchCard(ctx, session.id) ||
+    all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main))
+  );
+}
+
+export function launchCardView(card: LaunchCard): LaunchCardView {
+  return {
+    id: card.id,
+    status: card.status === 'ready' ? 'ready' : 'requested',
+    request: card.request,
+    card: card.card,
+    createdAt: card.createdAt,
+  };
 }
 
 function buildSession(
@@ -270,13 +294,16 @@ function buildSession(
     .filter(({ view }) => isWaitingOnSupervisor(view, main))
     .sort(compareWaiting)
     .map(({ view }) => view);
+  const cards = openLaunchCards(ctx, session.id);
   const state = sessionState(
     ctx,
     session,
     thresholds,
     {
       ...overlay,
-      agentWaiting: kind ? hasWaitingAgent(ctx, session) : waiting.length > 0,
+      agentWaiting: kind
+        ? hasWaitingAgent(ctx, session)
+        : waiting.length > 0 || cards.some((card) => card.status === 'ready'),
     },
     days,
   );
@@ -302,8 +329,9 @@ function buildSession(
       blocked: agents.filter((view) => view.blocked),
       // Running also takes any open agent no other section shows, so none drops off the board.
       running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
+      cards: cards.map(launchCardView),
     },
-    shown: all.length > 0 || main !== null,
+    shown: all.length > 0 || main !== null || cards.length > 0,
   };
 }
 

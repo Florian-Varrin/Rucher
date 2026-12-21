@@ -182,3 +182,33 @@ test('an image block of the human becomes an [image] line', () => {
   });
   expect(entry(user([image]))).toMatchObject({ text: '[image]' });
 });
+
+test('a launch request is a one-line event, and only at the start of the human text', () => {
+  const request = 'Launch request 3.\n\nFind where carts expire\nsecond line\n\nKind: research.';
+  expect(entry(user(request))).toMatchObject({
+    text: 'Launch request 3: Find where carts expire',
+    kind: 'event',
+  });
+  expect(entry(user('see "Launch request 3." above'))).toEqual({
+    id: 'u1',
+    role: 'user',
+    text: 'see "Launch request 3." above',
+  });
+});
+
+test('a launch request after a rucher-context block, or with an image, is still an event', () => {
+  const body = 'Launch request 5.\n\nPlan the cache\n\nKind: plan.';
+  const context = '<rucher-context>\nexpiry launched\n</rucher-context>\n\n';
+  expect(entry(user(context + body))).toMatchObject({
+    text: 'Launch request 5: Plan the cache',
+    kind: 'event',
+  });
+  expect(
+    entry(
+      user([
+        { type: 'text', text: body },
+        { type: 'image', source: {} },
+      ]),
+    ),
+  ).toMatchObject({ text: 'Launch request 5: Plan the cache', kind: 'event' });
+});

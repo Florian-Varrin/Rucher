@@ -111,8 +111,15 @@ function suggest(params: Record<string, unknown>): Suggestion {
     model: typeof params.model === 'string' ? params.model : base.model,
     effort: (params.effort as Suggestion['effort'] | undefined) ?? null,
     repos: row.access?.[0] === 'worktree' ? base.repos : [],
-    mission: cold ? `${task ?? 'The task'}.\n\nYou are a ${kind} agent.` : null,
-    askMain: cold ? `Launch a cold ${kind} agent for this task: ${task ?? '…'}.` : null,
+    mission: cold ? `${task ?? 'The task'}.` : null,
+    name: task
+      ? task
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join('-')
+      : null,
     problems: [],
   };
 }
@@ -210,6 +217,14 @@ export function serveMock(
   }
 
   const gestures = mockGestures(state, changed);
+
+  function sessionView(session: unknown) {
+    const view = state.workspaces
+      .flatMap((workspace) => workspace.sessions)
+      .find((item) => item.id === session);
+    if (!view) throw new Error(`No session ${String(session)}`);
+    return view;
+  }
 
   function setTurn(session: string, turn: 'working' | null): void {
     const runner = state.runners.find((item) => item.session === session);
@@ -431,6 +446,52 @@ export function serveMock(
       }
       case 'launch.suggest':
         return suggest(params);
+      case 'launch.request': {
+        const view = sessionView(params.session);
+        const id =
+          Math.max(
+            0,
+            ...state.workspaces.flatMap((w) => w.sessions.flatMap((v) => v.cards.map((c) => c.id))),
+          ) + 1;
+        const request = {
+          instruction: String(params.instruction),
+          ...(typeof params.kind === 'string' ? { kind: params.kind } : {}),
+        };
+        view.cards.push({
+          id,
+          status: 'requested',
+          request,
+          card: null,
+          createdAt: new Date().toISOString(),
+        });
+        queueMicrotask(() => changed(view.id, 'launch_card', String(id)));
+        setTimeout(() => {
+          const card = view.cards.find((item) => item.id === id);
+          if (!card) return;
+          const prepared = suggest({
+            kind: request.kind ?? 'research',
+            task: request.instruction,
+            mode: 'cold',
+          });
+          card.status = 'ready';
+          card.card = {
+            name: prepared.name ?? `launch-${id}`,
+            task: request.instruction.split(/(?<=[.!?])\s/)[0]!.slice(0, 80),
+            kind: request.kind ?? prepared.kind,
+            mode: prepared.mode,
+            ...(prepared.mission ? { mission: prepared.mission } : {}),
+          };
+          view.activity = 'waiting';
+          changed(view.id, 'launch_card', String(id));
+        }, 800);
+        return { card: id };
+      }
+      case 'launch.dismiss': {
+        const view = sessionView(params.session);
+        view.cards = view.cards.filter((card) => card.id !== params.card);
+        queueMicrotask(() => changed(view.id, 'launch_card', String(params.card)));
+        return { card: params.card };
+      }
       case 'agent.create': {
         const suggestion = suggest(params);
         const view = state.workspaces
@@ -445,6 +506,7 @@ export function serveMock(
         };
         view.agents.push(agent);
         view.running.push(agent);
+        view.cards = view.cards.filter((card) => card.id !== params.card);
         queueMicrotask(() => changed(view.id, 'agent', String(agent.id)));
         return { ...agentCreate.response.result, agent, mode: suggestion.mode };
       }
@@ -557,6 +619,7 @@ function withDocs(state: Snapshot): Snapshot {
         waiting: [waiting],
         blocked: [],
         running: [],
+        cards: [],
       },
     ],
     kinds: [],

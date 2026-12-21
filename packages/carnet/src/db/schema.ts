@@ -1,6 +1,11 @@
 import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
-import { CHANGES_TABLE, changeTriggers, DISCUSSION_CHANGE_SOURCE } from './changes-schema.ts';
+import {
+  CHANGES_TABLE,
+  changeTriggers,
+  DISCUSSION_CHANGE_SOURCE,
+  LAUNCH_CARD_CHANGE_SOURCE,
+} from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
   SEARCH_TABLES,
@@ -976,6 +981,21 @@ CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE n
 CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at);
 ${SEARCH_TRIGGERS_V34}
 ${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
+`,
+  // A launch the human asked of the main: the request, then the card the main prepared for it.
+  `
+CREATE TABLE launch_cards (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'ready', 'launched', 'dismissed')),
+  request TEXT NOT NULL,
+  card TEXT,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX launch_cards_session ON launch_cards(session, status);
+${changeTriggers([LAUNCH_CARD_CHANGE_SOURCE])}
 `,
 ];
 

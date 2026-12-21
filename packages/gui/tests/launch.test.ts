@@ -1,4 +1,4 @@
-import { expect, test } from 'vite-plus/test';
+import { expect, test, vi } from 'vite-plus/test';
 import { createClient, handshake, memoryTransportPair } from '@rucher/protocol';
 import kindsList from '@rucher/protocol/fixtures/kinds.list.json' with { type: 'json' };
 import launchSuggest from '@rucher/protocol/fixtures/launch.suggest.json' with { type: 'json' };
@@ -139,7 +139,7 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
 
   await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
   expect(state.suggestion?.mode).toBe('cold');
-  expect(state.form.mission).toBe('Review the cache.\n\nYou are a review agent.');
+  expect(state.form.mission).toBe('Review the cache.');
   launcher.setMission('Check the TTLs only.');
   launcher.setTask('Review the cache keys');
   launcher.setName('ttl-review');
@@ -160,15 +160,11 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   ]);
 });
 
-test('ask the main hands over the message that has it write the mission', async () => {
+test('ask the main stores a launch request and closes the card', async () => {
   const { launcher } = await launcherOnMock();
   await launcher.open(SESSION, 'shop', { task: 'Audit the TTLs', pick: 'research' });
-  expect(launcher.state.suggestion?.mode).toBe('fork');
-  expect(await launcher.askMainText()).toBeNull();
-  launcher.state.form.mode = 'cold';
-  expect(await launcher.askMainText()).toBe(
-    'Launch a cold research agent for this task: Audit the TTLs.',
-  );
+  const card = await launcher.ask();
+  expect(card).toBeGreaterThan(0);
   expect(launcher.state.session).toBeNull();
 });
 
@@ -184,4 +180,25 @@ test('a spawn from a finished agent names a fresh agent, not the one it works on
   expect(launcher.state.form.name).toBe('redis-client-2');
   launcher.setTask('Review the redis-client keys');
   expect(launcher.state.form.name).toBe('the-redis-client');
+});
+
+test('the mock main prepares the requested card, and a dismissed card goes', async () => {
+  const { rpc } = await launcherOnMock();
+  const { card } = await rpc.request('launch.request', {
+    session: SESSION,
+    instruction: 'Audit the TTLs. Then report.',
+    kind: 'research',
+  });
+  const cardsNow = async () => {
+    const snapshot = await rpc.request('state.snapshot', {});
+    return snapshot.workspaces[0]!.sessions.find((view) => view.id === SESSION)!.cards;
+  };
+  expect(await cardsNow()).toMatchObject([{ id: card, status: 'requested', card: null }]);
+  await vi.waitFor(async () => {
+    expect(await cardsNow()).toMatchObject([
+      { id: card, status: 'ready', card: { task: 'Audit the TTLs.', kind: 'research' } },
+    ]);
+  });
+  await rpc.request('launch.dismiss', { session: SESSION, card });
+  expect(await cardsNow()).toEqual([]);
 });

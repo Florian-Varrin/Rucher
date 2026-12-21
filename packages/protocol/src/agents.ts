@@ -8,7 +8,13 @@ import {
 } from './kinds.ts';
 import { HARNESS_IDS } from './run.ts';
 import { EffortSchema } from './server.ts';
-import { AgentViewSchema } from './state.ts';
+import { AttachmentInputSchema } from './attachments.ts';
+import {
+  AgentViewSchema,
+  LaunchCardFieldsSchema,
+  LaunchCardViewSchema,
+  LaunchRequestSchema,
+} from './state.ts';
 
 // The schemas of the agent, questions and findings methods. An agent is named by its name, as in
 // the MCP tools; a method returns data, its tool the text render builds from the same gather.
@@ -60,34 +66,6 @@ const itemNumber = z.number().int().min(1);
 const agentId = z.number().int().positive();
 const session = z.string().min(1);
 const agent = z.string().min(1);
-
-function attachmentShapes<Agent extends z.ZodType>(agent: Agent) {
-  return [
-    z.object({ type: z.literal('ref'), id: z.number().int().positive() }),
-    z.object({
-      type: z.literal('deliverable'),
-      agent,
-      section: z.enum(['plan', 'report']),
-    }),
-    z.object({ type: z.literal('for_main'), agent }),
-    z.object({
-      type: z.literal('findings'),
-      review: agent,
-      n: z.array(itemNumber).min(1),
-    }),
-  ] as const;
-}
-
-export const AttachmentSchema = z.discriminatedUnion('type', attachmentShapes(agentId));
-export type Attachment = z.infer<typeof AttachmentSchema>;
-
-// What a caller passes before resolution: an agent by name, or a document by path that becomes a
-// ref once stored.
-export const AttachmentInputSchema = z.discriminatedUnion('type', [
-  ...attachmentShapes(z.union([agentId, z.string().min(1)])),
-  z.object({ type: z.literal('doc'), path: z.string().min(1) }),
-]);
-export type AttachmentInput = z.infer<typeof AttachmentInputSchema>;
 
 export const ProducedSchema = z.array(DeliverableSchema).min(1);
 export type Produced = z.infer<typeof ProducedSchema>;
@@ -216,6 +194,8 @@ export const AgentCreateParamsSchema = z.object({
   attachments: z.array(AttachmentInputSchema).optional(),
   // The workflow run whose next step this agent takes; its kind and mode come from the step.
   workflowRun: z.number().int().positive().optional(),
+  // The ready launch card this launch carries out; it is marked launched.
+  card: z.number().int().positive().optional(),
   ...launchFields,
 });
 export const AgentCreateResultSchema = z.object({
@@ -431,11 +411,29 @@ export const LaunchSuggestResultSchema = z.object({
   suggestCold: z.boolean(),
   // Cold only: the task, the kind or step, and the attachments joined, for the human to edit.
   mission: z.string().nullable(),
-  // Cold only: the message a client sends the main to have it write the mission and launch.
-  askMain: z.string().nullable(),
+  // A name from the key words of the task, free among the open agents.
+  name: z.string().nullable(),
+  // What the harness the agent would run on offers; empty when it lists none.
+  models: z.array(
+    z.object({ id: z.string(), label: z.string().optional(), default: z.boolean().optional() }),
+  ),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),
 });
+
+// The human asks the main to prepare a launch; the card comes back through the snapshot.
+export const LaunchRequestParamsSchema = LaunchRequestSchema.extend({ session });
+export const LaunchRequestResultSchema = z.object({ card: z.number().int().positive() });
+
+// The twin of the main's launch_prepare tool.
+export const LaunchPrepareParamsSchema = LaunchCardFieldsSchema.extend({
+  session,
+  card: z.number().int().positive(),
+});
+export const LaunchPrepareResultSchema = z.object({ card: LaunchCardViewSchema });
+
+export const LaunchDismissParamsSchema = z.object({ session, card: z.number().int().positive() });
+export const LaunchDismissResultSchema = z.object({ card: z.number().int().positive() });
 
 export const ReferenceSchema = z.object({
   id: z.number().int().positive(),

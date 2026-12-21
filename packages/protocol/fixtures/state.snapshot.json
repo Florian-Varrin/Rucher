@@ -35,7 +35,8 @@
               "agents": [],
               "waiting": [],
               "blocked": [],
-              "running": []
+              "running": [],
+              "cards": []
             }
           ],
           "kinds": []
