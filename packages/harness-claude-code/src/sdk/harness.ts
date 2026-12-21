@@ -690,7 +690,7 @@ export class ClaudeCodeRunner implements Runner {
               data: image.data,
             },
           })),
-          { type: 'text' as const, text: input.text },
+          ...(input.text.trim() ? [{ type: 'text' as const, text: input.text }] : []),
         ]
       : input.text;
     this.output.push({ type: 'activity', activity: 'working' });

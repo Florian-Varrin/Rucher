@@ -524,6 +524,7 @@ function withAgent(state: Snapshot): Snapshot {
     activity: 'idle',
     permissions: [],
     compact: true,
+    images: true,
   });
   return state;
 }

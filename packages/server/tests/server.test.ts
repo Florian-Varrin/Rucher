@@ -315,6 +315,7 @@ test('subscribers get the changes feed and the events derived from it', async ()
       activity: expect.any(String),
       permissions: [expect.objectContaining({ tool: 'Bash' })],
       compact: true,
+      images: false,
     },
   ]);
   const late = await connect(server);

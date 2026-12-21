@@ -33,6 +33,14 @@ export function textOf(content: unknown): string {
     .join('');
 }
 
+function imageMarkers(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block) => block?.type === 'image')
+    .map(() => '[image]')
+    .join('\n');
+}
+
 function tag(text: string, name: string): string | undefined {
   const match = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(text);
   return match?.[1]?.trim() || undefined;
@@ -65,10 +73,12 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
   if (record.isCompactSummary) return { text: 'Conversation compacted', kind: 'event' };
-  const text = textOf((record.message as { content?: unknown } | undefined)?.content);
+  const content = (record.message as { content?: unknown } | undefined)?.content;
+  const text = textOf(content);
   const origin = record.origin?.kind;
   const injected = origin !== undefined && origin !== 'human';
-  const human = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
+  const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
+  const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
   if (!injected && INTERRUPTED.test(human)) return { text: 'Interrupted', kind: 'event' };
   if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true)
     return { text: human };

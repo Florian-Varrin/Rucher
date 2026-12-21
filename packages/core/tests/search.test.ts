@@ -245,3 +245,16 @@ test('every search trigger exists at the latest schema', () => {
   ).map((row) => row.name);
   expect(names).toEqual(expect.arrayContaining([...SEARCH_TRIGGER_NAMES]));
 });
+
+test('an image block of a prompt reads as an [image] line', () => {
+  const image = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'AA==' },
+  };
+  const path = transcriptAt(
+    join(tempDirectory(), 't.jsonl'),
+    prompt([{ type: 'text', text: 'see this' }, image]) + prompt([image]),
+  );
+  const slice = readClaudeTranscript(path, 0, 1024 * 1024);
+  expect(slice.chunks.map((chunk) => chunk.text)).toEqual(['see this\n[image]', '[image]']);
+});

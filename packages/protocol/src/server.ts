@@ -109,11 +109,44 @@ export const ChatTargetSchema = z.discriminatedUnion('to', [
   z.object({ to: z.literal('thread'), id: z.number().int().positive() }),
 ]);
 
-export const ChatSendParamsSchema = z.object({
-  session,
-  target: ChatTargetSchema,
-  text: z.string().min(1),
+export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export const CHAT_IMAGES_MAX = 5;
+export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+// Under the 16 MiB line limit once base64 and JSON framing are added.
+export const CHAT_IMAGES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+
+const base64Bytes = (data: string): number =>
+  Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+
+export const ChatImageSchema = z.object({
+  mediaType: z.enum(CHAT_IMAGE_TYPES),
+  data: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .refine((data) => base64Bytes(data) <= CHAT_IMAGE_MAX_BYTES, {
+      message: `an image is at most ${CHAT_IMAGE_MAX_BYTES} bytes`,
+    }),
 });
+export type ChatImage = z.infer<typeof ChatImageSchema>;
+
+export const ChatSendParamsSchema = z
+  .object({
+    session,
+    target: ChatTargetSchema,
+    text: z.string(),
+    images: z.array(ChatImageSchema).max(CHAT_IMAGES_MAX).optional(),
+  })
+  .refine(
+    (params) =>
+      (params.images ?? []).reduce((total, image) => total + base64Bytes(image.data), 0) <=
+      CHAT_IMAGES_MAX_TOTAL_BYTES,
+    { message: `images are at most ${CHAT_IMAGES_MAX_TOTAL_BYTES} bytes in all`, path: ['images'] },
+  )
+  .refine((params) => params.text.length > 0 || (params.images?.length ?? 0) > 0, {
+    message: 'text may be empty only with images',
+    path: ['text'],
+  });
+export type ChatSendParams = z.infer<typeof ChatSendParamsSchema>;
 export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
 
 export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });

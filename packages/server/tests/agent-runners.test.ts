@@ -635,3 +635,74 @@ test('the model a runner reports fills an unknown model, never one already known
   await until(() => read().agent !== null && read().main !== null, 'the reported models');
   expect(read()).toEqual({ main: 'claude-opus-4-5', agent: 'claude-sonnet-4-6' });
 });
+
+test('chat.send carries images to the main and to an agent; a harness without images refuses', async () => {
+  const { client, session, harness, main } = await boot();
+  const images = [{ mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }];
+  const target = { session: session.id };
+  await expect(
+    client.request('chat.send', { ...target, target: { to: 'main' }, text: 'look', images }),
+  ).rejects.toThrow(/images/);
+  expect(main.sent).toHaveLength(0);
+
+  harness.capabilities.images = true;
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === null)?.images).toBe(true);
+  await client.request('chat.send', { ...target, target: { to: 'main' }, text: '', images });
+  expect(main.sent.at(-1)).toMatchObject({ images });
+
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  await client.request('chat.send', {
+    ...target,
+    target: { to: 'agent', name: 'look' },
+    text: 'this one',
+    images,
+  });
+  expect(runner.sent.at(-1)).toEqual({ text: 'this one', images });
+  await client.request('chat.send', { ...target, target: { to: 'main' }, text: 'plain' });
+  expect(main.sent.at(-1)).not.toHaveProperty('images');
+});
+
+test("a message with images to a fork deferred behind the main's turn reaches it when it starts", async () => {
+  const { client, session, harness } = await boot();
+  harness.capabilities.images = true;
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  const request = await asked;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Plan the ttl',
+    kind: 'plan',
+    mode: 'fork',
+  });
+  const images = [{ mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }];
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'ttl' },
+    text: 'with this',
+    images,
+  });
+  expect(runnerOf(harness, agent.id)).toBeUndefined();
+  await client.request('permission.resolve', { id: request.id, decision: 'deny' });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the fork');
+  const fork = runnerOf(harness, agent.id)!;
+  await until(() => fork.sent.length === 2, 'the fork messages');
+  expect(fork.sent[1]).toEqual({ text: 'with this', images });
+});

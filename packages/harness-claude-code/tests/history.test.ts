@@ -171,3 +171,14 @@ test('a dropped event whose chain reaches no kept record stays out', () => {
   ]);
   expect(merged).toBe(sdk);
 });
+
+test('an image block of the human becomes an [image] line', () => {
+  const image = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'AA==' },
+  };
+  expect(entry(user([{ type: 'text', text: 'see this' }, image, image]))).toMatchObject({
+    text: 'see this\n[image]\n[image]',
+  });
+  expect(entry(user([image]))).toMatchObject({ text: '[image]' });
+});

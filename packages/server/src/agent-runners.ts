@@ -21,6 +21,7 @@ import {
   type Runner,
   type RunnerEvent,
   type RunnerInfo,
+  type RunnerInput,
   type StartOpts,
 } from '@rucher/protocol';
 import {
@@ -119,7 +120,7 @@ export class AgentRunners {
   private readonly live = new Map<number, AgentLive>();
   // Forks launched while their main was in a turn: they start from the whole turn once it ends.
   // The deferred flag is on the agent row; the waiting messages stay in memory.
-  private readonly deferred = new Map<number, { session: string; messages: string[] }>();
+  private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
 
   constructor(private readonly options: AgentRunnersOptions) {}
 
@@ -141,6 +142,7 @@ export class AgentRunners {
       ...(live.context ? { context: live.context } : {}),
       compact:
         this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
+      images: this.options.harness.capabilities.images,
     }));
   }
 
@@ -225,7 +227,7 @@ export class AgentRunners {
   }
 
   // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
-  private async begin(carnet: Carnet, agent: Agent, messages: string[]): Promise<void> {
+  private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
     const main = carnet.sessions.require(agent.session);
     const fork = agent.context !== 'cold' && this.canFork(main);
     if (fork && this.options.main(main).working) {
@@ -264,7 +266,7 @@ export class AgentRunners {
     agent: Agent,
     main: Session,
     how: How,
-    messages: readonly string[],
+    messages: readonly RunnerInput[],
   ): Promise<void> {
     const { harness, tokens } = this.options;
     if (agent.harness && agent.harness !== harness.id) {
@@ -336,20 +338,21 @@ export class AgentRunners {
     // Before the first message, the gauge holds what the agent starts with: a cold brief shows it.
     if (how !== 'resume') await this.refresh(agent.id);
     const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
-    for (const text of [...first, ...messages]) await runner.send({ text });
+    for (const input of [...first.map((text) => ({ text })), ...messages]) await runner.send(input);
     this.options.changed();
   }
 
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  async send(id: number, message: string): Promise<void> {
+  async send(id: number, message: string | RunnerInput): Promise<void> {
+    const input = typeof message === 'string' ? { text: message } : message;
     const waiting = this.deferred.get(id);
     if (waiting) {
-      waiting.messages.push(message);
+      waiting.messages.push(input);
       return;
     }
     const live = this.live.get(id);
     if (live && !live.closing) {
-      await live.runner.send({ text: message });
+      await live.runner.send(input);
       return;
     }
     if (live?.closing) await live.closing;
@@ -358,10 +361,10 @@ export class AgentRunners {
       throw new RucherError('INVALID_STATUS', `${agent.name} is closed`);
     }
     if (!agent.harnessRef) {
-      await this.begin(carnet, agent, [message]);
+      await this.begin(carnet, agent, [input]);
       return;
     }
-    await this.start(carnet, agent, carnet.sessions.require(agent.session), 'resume', [message]);
+    await this.start(carnet, agent, carnet.sessions.require(agent.session), 'resume', [input]);
   }
 
   wake(id: number, message: string): Promise<void> {

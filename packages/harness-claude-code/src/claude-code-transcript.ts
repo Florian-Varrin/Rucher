@@ -29,13 +29,22 @@ function textBlocks(content: unknown): string {
     .join('\n');
 }
 
+function imageMarkers(content: unknown, role: string): string[] {
+  if (role !== 'user' || !Array.isArray(content)) return [];
+  return content.flatMap((block: unknown) =>
+    block && typeof block === 'object' && (block as Record<string, unknown>).type === 'image'
+      ? ['[image]']
+      : [],
+  );
+}
+
 interface Message {
   role: 'user' | 'assistant';
   at: string | null;
   text: string;
 }
 
-// Tool calls and their outputs, thinking, images and side chains are left out.
+// Tool calls and their outputs, thinking and side chains are left out.
 function message(line: string): Message | undefined {
   let record: Record<string, unknown>;
   try {
@@ -49,7 +58,9 @@ function message(line: string): Message | undefined {
   if (role !== 'user' && role !== 'assistant') return undefined;
   if (record.isMeta === true || record.isSidechain === true) return undefined;
   const content = (record.message as Record<string, unknown> | undefined)?.content;
-  const text = clean(textBlocks(content));
+  const text = [clean(textBlocks(content)), ...imageMarkers(content, role)]
+    .filter(Boolean)
+    .join('\n');
   if (!text) return undefined;
   return { role, at: typeof record.timestamp === 'string' ? record.timestamp : null, text };
 }

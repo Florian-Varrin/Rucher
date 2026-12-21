@@ -86,6 +86,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       },
     ],
     compact: true,
+    images: true,
   });
   state.runners[0]!.permissions.push({
     id: 'perm-ask',

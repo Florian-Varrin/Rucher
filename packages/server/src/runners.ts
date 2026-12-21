@@ -35,6 +35,7 @@ import {
   type PermissionScope,
   type Runner,
   type RunnerInfo,
+  type RunnerInput,
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
@@ -236,6 +237,7 @@ export class Runners {
         permissions: this.permissions.of(live.session, undefined),
         ...(live.context ? { context: live.context } : {}),
         compact: this.compactAvailable() && typeof live.runner.compact === 'function',
+        images: this.options.harness.capabilities.images,
       })),
       ...this.agents.info(),
     ];
@@ -464,22 +466,29 @@ export class Runners {
   /** A message to the main, an agent of the session, or the main and every agent at work. */
   async send(
     reference: string,
-    text: string,
+    message: string | RunnerInput,
     target: ChatTarget = { to: 'main' },
   ): Promise<boolean> {
+    const input = typeof message === 'string' ? { text: message } : message;
+    if (input.images?.length && !this.options.harness.capabilities.images) {
+      throw new ProtocolError(
+        ERROR_CODES.INVALID_PARAMS,
+        `${this.options.harness.id} does not take images`,
+      );
+    }
     switch (target.to) {
       case 'main':
-        return this.sendMain(reference, text);
+        return this.sendMain(reference, input);
       case 'agent': {
         const { carnet, session } = this.resolve(reference);
-        await this.agents.send(carnet.agents.require(session.id, target.name).id, text);
+        await this.agents.send(carnet.agents.require(session.id, target.name).id, input);
         return true;
       }
       case 'all': {
         const { session } = this.resolve(reference);
         const working = this.agents.working(session.id);
-        await this.sendMain(session.id, text);
-        for (const id of working) await this.agents.send(id, text);
+        await this.sendMain(session.id, input);
+        for (const id of working) await this.agents.send(id, input);
         return true;
       }
       case 'thread':
@@ -490,7 +499,7 @@ export class Runners {
     }
   }
 
-  private async sendMain(reference: string, text: string): Promise<boolean> {
+  private async sendMain(reference: string, input: RunnerInput): Promise<boolean> {
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
@@ -500,7 +509,10 @@ export class Runners {
     carnet.turn.start(session.id);
     this.options.changed();
     const context = this.mainContext(session.id, 'message');
-    await live.runner.send({ text: context ? `${context}\n\n${text}` : text });
+    await live.runner.send({
+      ...input,
+      text: context ? `${context}\n\n${input.text}` : input.text,
+    });
     return true;
   }
 

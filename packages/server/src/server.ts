@@ -38,6 +38,7 @@ import {
   workflowsShowData,
 } from '@rucher/core';
 import {
+  type ChatSendParams,
   type ChatTarget,
   type ClientInfo,
   encodeLine,
@@ -352,8 +353,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
-    'chat.send': async (params: { session: string; target: ChatTarget; text: string }) => ({
-      accepted: await runners.send(params.session, params.text, params.target),
+    'chat.send': async (params: ChatSendParams) => ({
+      accepted: await runners.send(
+        params.session,
+        { text: params.text, ...(params.images?.length ? { images: params.images } : {}) },
+        params.target,
+      ),
     }),
     'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
       interrupted: await runners.interrupt(params.session, params.target),
