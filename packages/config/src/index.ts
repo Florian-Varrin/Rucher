@@ -15,6 +15,7 @@ export {
   DECISION_USAGES,
   GESTURES,
   isLeaf,
+  obsoleteKeys,
   parseConfig,
   type RunPair,
   type Source,
@@ -28,6 +29,7 @@ export {
 export {
   lenientSetting,
   loadProfiles,
+  obsoleteProfileWarnings,
   profileDirectories,
   profileLookup,
   PROFILES_DIRECTORY,
@@ -75,6 +77,7 @@ export {
   CONFIG_FILE,
   globalConfigPath,
   loadGlobalConfig,
+  obsoleteFileWarnings,
   readJson,
   workspaceConfig,
 } from './load.ts';

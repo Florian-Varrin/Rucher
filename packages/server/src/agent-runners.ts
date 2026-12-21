@@ -5,6 +5,7 @@ import {
   type CarnetStore,
   type AgentLiveResources,
   contextSettings,
+  permissionModeSetting,
   endedContext,
   prepareAgentStart,
   type Session,
@@ -283,6 +284,7 @@ export class AgentRunners {
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
+      permissionMode: permissionModeSetting(carnet),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;

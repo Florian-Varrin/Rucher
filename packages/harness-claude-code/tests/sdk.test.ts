@@ -123,6 +123,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'secret' },
       access: 'main',
       roots: ['/run', repo],
+      permissionMode: 'default',
     },
     { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
   );
@@ -202,6 +203,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
       access: 'worktree',
       roots: ['/wt/fix'],
+      permissionMode: 'default',
       agent: { session: 's1', id: 7 },
     },
     {
@@ -264,6 +266,7 @@ test('a main with nothing to add gets no PostToolUse output', async () => {
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
       access: 'main',
       roots: ['/run'],
+      permissionMode: 'default',
     },
     { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
   );
@@ -426,6 +429,7 @@ test('a requested compaction threshold goes to the flag settings only when given
     mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
     access: 'main' as const,
     roots: ['/run'],
+    permissionMode: 'default',
   };
   const runner = {
     session: 's1',

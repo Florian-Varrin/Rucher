@@ -51,7 +51,9 @@
               "tool": "Bash",
               "input": {
                 "command": "pnpm add ioredis"
-              }
+              },
+              "cause": "mode",
+              "sessionGrants": ["Bash(pnpm add:*)"]
             }
           ],
           "context": {

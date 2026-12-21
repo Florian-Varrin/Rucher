@@ -33,6 +33,7 @@ export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
 export {
   contextSettings,
+  permissionModeSetting,
   locateAgent,
   nextAgent,
   type ReportDocument,
@@ -339,6 +340,7 @@ export * from './mcp/index.ts';
 export * from './attach.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export { workspaceFilePath } from './workspace/workspace.ts';
 export {
   configLevels,
   type ConfigLevelsOptions,
@@ -351,6 +353,8 @@ export {
   effectiveRun,
   globalConfigPath,
   kindBases,
+  obsoleteFileWarnings,
+  obsoleteProfileWarnings,
   type KindRegistry,
   kindSnapshot,
   type Layered,

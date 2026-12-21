@@ -3,6 +3,9 @@ import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
   ContextGaugeSchema,
+  PermissionCauseSchema,
+  PermissionScopeSchema,
+  SessionGrantsSchema,
   RunnerInfoSchema,
   SessionKindSchema,
   SessionSummarySchema,
@@ -114,6 +117,7 @@ export const PermissionResolveParamsSchema = z.object({
   reason: z.string().optional(),
   // AskUserQuestion's answers, by question text; a multi-select joins its labels with commas.
   answers: z.record(z.string(), z.string()).optional(),
+  scope: PermissionScopeSchema.optional(),
 });
 // False when another client answered first.
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
@@ -180,11 +184,14 @@ export const PermissionRequestedEventSchema = z.object({
   tool: z.string(),
   input: z.unknown(),
   reason: z.string().optional(),
+  cause: PermissionCauseSchema.optional(),
+  sessionGrants: SessionGrantsSchema.optional(),
 });
 export const PermissionResolvedEventSchema = z.object({
   ...fromRunner,
   id: z.string(),
   decision: z.enum(['allow', 'deny']),
+  scope: PermissionScopeSchema.optional(),
   // A rule's decision, so a client marks it as automatic.
   by: z
     .discriminatedUnion('kind', [

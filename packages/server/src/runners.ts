@@ -4,6 +4,7 @@ import {
   type CarnetStore,
   type EnqueueMainContextInput,
   contextSettings,
+  permissionModeSetting,
   interfaceById,
   journalPermission,
   listWorkspaces,
@@ -313,6 +314,7 @@ export class Runners {
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
+      permissionMode: permissionModeSetting(carnet),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;

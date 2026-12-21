@@ -99,12 +99,23 @@ export const SessionSummarySchema = z.object({
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
+// Why a tool call reached a person: the mode asks, a rule asks, a question, the classifier's denial
+// limit, or the classifier could not check.
+export const PermissionCauseSchema = z.enum(['mode', 'rule', 'question', 'denials', 'unchecked']);
+export type PermissionCause = z.infer<typeof PermissionCauseSchema>;
+export const PermissionScopeSchema = z.enum(['once', 'session']);
+export type PermissionScope = z.infer<typeof PermissionScopeSchema>;
+// What "for the session" grants, as readable rule text; absent when the harness offers no such choice.
+export const SessionGrantsSchema = z.array(z.string());
+
 // A question the main still waits on, so a client that connects later can answer it.
 export const PendingPermissionSchema = z.object({
   id: z.string(),
   tool: z.string(),
   input: z.unknown(),
   reason: z.string().optional(),
+  cause: PermissionCauseSchema.optional(),
+  sessionGrants: SessionGrantsSchema.optional(),
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 

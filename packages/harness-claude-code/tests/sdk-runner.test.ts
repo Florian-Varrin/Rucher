@@ -48,6 +48,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'main',
     roots: ['/run'],
+    permissionMode: 'default',
   });
   await runner.interrupt();
   const ends: RunnerEvent[] = [];
@@ -77,6 +78,7 @@ test('a fork resumes its parent as a new conversation, cut at forkAt when given'
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'read-only' as const,
     roots: ['/run'],
+    permissionMode: 'default',
     agent: { session: 's1', id: 3 },
   };
   harness.fork!('s1', opts);
@@ -111,6 +113,7 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'main',
     roots: ['/run'],
+    permissionMode: 'default',
   });
   const events = runner.events()[Symbol.asyncIterator]();
   const assistant = (id: string, block: unknown, output: number) => ({

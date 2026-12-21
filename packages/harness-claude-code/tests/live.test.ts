@@ -30,6 +30,7 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
       mcp: { url: 'http://127.0.0.1:9/mcp', token: 'none' },
       access: 'main' as const,
       roots: [cwd],
+      permissionMode: 'default',
     };
     const reply = async (runner: ReturnType<typeof harness.start>, text: string) => {
       await runner.send({ text });
@@ -84,6 +85,7 @@ function liveOpts(cwd: string) {
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 'none' },
     access: 'main' as const,
     roots: [cwd],
+    permissionMode: 'default',
   };
 }
 

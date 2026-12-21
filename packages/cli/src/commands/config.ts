@@ -8,6 +8,8 @@ import {
   globalConfigPath,
   kindBases,
   loadWorkspace,
+  obsoleteFileWarnings,
+  workspaceFilePath,
   resolvedConfig,
   resolveWorkspace,
   type Source,
@@ -19,7 +21,7 @@ import { paint } from '../color.ts';
 import type { Io } from '../io.ts';
 import { kindProblems } from './kinds.ts';
 import { workflowProblems } from './workflows.ts';
-import { profileProblems } from './profiles.ts';
+import { profileObsolete, profileProblems } from './profiles.ts';
 
 export interface ConfigShowOptions {
   workspace?: string | undefined;
@@ -194,6 +196,13 @@ export function configCheck(io: Io, options: { workspace?: string | undefined } 
   errors.push(...kindProblems(io.env, workspaces));
   errors.push(...workflowProblems(io.env, workspaces));
   checked.push('profiles', 'kinds', 'workflows');
+  warnings.push(
+    ...obsoleteFileWarnings([
+      globalPath,
+      ...workspaces.map((workspace) => workspaceFilePath(workspace.name, io.env)),
+    ]),
+    ...profileObsolete(io.env, workspaces),
+  );
   for (const warning of warnings) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;
