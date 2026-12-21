@@ -16,6 +16,7 @@ import type { Platform } from '../src/platform/index.ts';
 import { type Center, createCenter } from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
+import PermissionCard from '../src/pupitre/PermissionCard.vue';
 import PupitreView from '../src/pupitre/Pupitre.vue';
 import {
   createReorder,
@@ -52,6 +53,28 @@ test('the pupitre loads the fixtures state and answers a permission', async () =
   await pupitre.resolvePermission('perm-3', 'allow');
   await pupitre.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
   expect(pupitre.state.snapshot!.runners[0]!.permissions).toEqual([]);
+});
+
+test('a permission card offers allow for the session with its grants', async () => {
+  const pupitre = createPupitre(mockPlatform());
+  await pupitre.start();
+  const [card] = pupitre.state.snapshot!.runners[0]!.permissions;
+  const html = await renderToString(
+    createSSRApp(PermissionCard, { pupitre, permission: card!, who: 'impl' }),
+  );
+  expect(html).toContain('Allow once');
+  expect(html).toContain('data-testid="permission-allow-session"');
+  expect(html).toContain('Bash(pnpm add:*)');
+  expect(html).toContain('Asked by the permission mode');
+  const bare = { id: 'p', tool: 'Bash', input: { command: 'ls' } };
+  const without = await renderToString(
+    createSSRApp(PermissionCard, { pupitre, permission: bare, who: 'impl' }),
+  );
+  expect(without).not.toContain('permission-allow-session');
+  await pupitre.resolvePermission(card!.id, 'allow', undefined, 'session');
+  expect(pupitre.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
+    card!.id,
+  );
 });
 
 test('the mock refuses what its fixtures do not play', async () => {

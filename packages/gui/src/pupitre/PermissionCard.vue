@@ -21,12 +21,24 @@ const summary = computed(
 const detail = computed(
   () => toolDetail(props.permission.input) ?? JSON.stringify(props.permission.input, null, 2),
 );
+const CAUSES = {
+  mode: 'Asked by the permission mode',
+  rule: 'Asked by a rule',
+  question: 'A question',
+  denials: 'Auto mode kept blocking',
+  unchecked: 'Auto mode could not check',
+} as const;
+const cause = computed(() => (props.permission.cause ? CAUSES[props.permission.cause] : null));
 const error = ref<string | null>(null);
 
-async function resolve(decision: 'allow' | 'deny', given?: Record<string, string>): Promise<void> {
+async function resolve(
+  decision: 'allow' | 'deny',
+  given?: Record<string, string>,
+  scope?: 'once' | 'session',
+): Promise<void> {
   error.value = null;
   try {
-    await props.pupitre.resolvePermission(props.permission.id, decision, given);
+    await props.pupitre.resolvePermission(props.permission.id, decision, given, scope);
   } catch (caught) {
     error.value = (caught as Error).message;
   }
@@ -111,6 +123,7 @@ function picked(question: string, label: string): boolean {
         <span class="who">{{ who }}</span>
         <code>{{ permission.tool }}</code>
         <pre data-testid="permission-detail">{{ detail }}</pre>
+        <span v-if="cause" class="muted" data-testid="permission-cause">{{ cause }}</span>
         <span v-if="permission.reason" class="muted">{{ permission.reason }}</span>
       </div>
       <div class="buttons">
@@ -121,7 +134,17 @@ function picked(question: string, label: string): boolean {
           :aria-label="`Allow ${who} ${permission.tool}: ${summary}`"
           @click="resolve('allow')"
         >
-          Allow
+          Allow once
+        </button>
+        <button
+          v-if="permission.sessionGrants?.length"
+          type="button"
+          data-testid="permission-allow-session"
+          :aria-describedby="`grants-${permission.id}`"
+          :aria-label="`Allow ${who} ${permission.tool} for the session: ${summary}`"
+          @click="resolve('allow', undefined, 'session')"
+        >
+          Allow for session
         </button>
         <button
           type="button"
@@ -132,6 +155,14 @@ function picked(question: string, label: string): boolean {
           Deny
         </button>
       </div>
+      <p
+        v-if="permission.sessionGrants?.length"
+        :id="`grants-${permission.id}`"
+        class="grants muted"
+        data-testid="permission-grants"
+      >
+        For the session: {{ permission.sessionGrants.join(', ') }}
+      </p>
     </template>
     <p v-if="error" class="error" role="alert" :data-testid="`permission-error-${permission.id}`">
       {{ error }}
@@ -214,6 +245,12 @@ legend {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 2px 6px;
+}
+.grants {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: var(--fs-s);
+  overflow-wrap: anywhere;
 }
 .error {
   margin: 4px 0 0;

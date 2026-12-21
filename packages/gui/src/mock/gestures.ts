@@ -76,7 +76,15 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     agent: IMPLEMENT,
     harness: 'claude-code',
     activity: 'waiting',
-    permissions: [{ id: 'perm-impl', tool: 'Bash', input: { command: 'pnpm test' } }],
+    permissions: [
+      {
+        id: 'perm-impl',
+        tool: 'Bash',
+        input: { command: 'pnpm test' },
+        cause: 'mode',
+        sessionGrants: ['Bash(pnpm test:*)'],
+      },
+    ],
     compact: true,
   });
   state.runners[0]!.permissions.push({

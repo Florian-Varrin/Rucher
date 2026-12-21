@@ -55,11 +55,13 @@ export interface Pupitre {
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
   pinWaiting(session: string, agents: string[]): Promise<void>;
-  // answers: AskUserQuestion's, by question text.
+  // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the permission's
+  // sessionGrants list, until the runner ends.
   resolvePermission(
     id: string,
     decision: 'allow' | 'deny',
     answers?: Record<string, string>,
+    scope?: 'once' | 'session',
   ): Promise<void>;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
@@ -336,11 +338,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       await client.request('queue.reorder', { session, agents });
       await refresh();
     },
-    async resolvePermission(id, decision, answers) {
+    async resolvePermission(id, decision, answers, scope) {
       await connected().request('permission.resolve', {
         id,
         decision,
         ...(answers ? { answers } : {}),
+        ...(scope ? { scope } : {}),
       });
       await refresh();
     },

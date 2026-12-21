@@ -251,6 +251,7 @@ export function serveMock(
             ...(runner.agent ? { agent: runner.agent } : {}),
             id: params.id,
             decision: params.decision,
+            ...(params.scope ? { scope: params.scope } : {}),
           }),
         );
         return { resolved: true };
