@@ -76,7 +76,9 @@ test('consecutive tool calls group, and a result keeps the started input', () =>
       session,
       id,
       name: id === 't1' ? 'Read' : 'Bash',
-      input,
+      line: 'uses',
+      category: 'other',
+      raw: input,
       status,
       ...(output === undefined ? {} : { output }),
     });
@@ -106,7 +108,9 @@ test('the messages view keeps message text only', () => {
     session,
     id: 't1',
     name: 'Read',
-    input: {},
+    line: 'uses',
+    category: 'other',
+    raw: {},
     status: 'started',
   });
   applyEvent(thread, { type: 'delta', session, messageId: 'm2', text: 'Done' });
@@ -122,8 +126,8 @@ test('history goes before the live items, without the messages they already hold
   addUserMessage(thread, 'sent-1', 'hello');
   loadHistory(thread, {
     messages: [
-      { id: 'h1', role: 'user', text: 'before', at: null },
-      { id: 'h2', role: 'user', text: 'hello', at: null },
+      { id: 'h1', role: 'user', text: 'before', at: null, context: [] },
+      { id: 'h2', role: 'user', text: 'hello', at: null, context: [] },
     ],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'sent-1']);
@@ -132,16 +136,34 @@ test('history goes before the live items, without the messages they already hold
 
 test('a later history load appends events the live stream never sent', () => {
   const thread = newThread('full');
-  loadHistory(thread, { messages: [{ id: 'h1', role: 'user', text: 'hello', at: null }] });
+  loadHistory(thread, {
+    messages: [{ id: 'h1', role: 'user', text: 'hello', at: null, context: [] }],
+  });
   appendHistoryEvents(thread, {
     messages: [
-      { id: 'h1', role: 'user', text: 'hello', at: null },
-      { id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' },
+      { id: 'h1', role: 'user', text: 'hello', at: null, context: [] },
+      {
+        id: 'h2',
+        role: 'user',
+        text: 'Agent cache finished',
+        at: null,
+        kind: 'event',
+        context: [],
+      },
     ],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2']);
   appendHistoryEvents(thread, {
-    messages: [{ id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' }],
+    messages: [
+      {
+        id: 'h2',
+        role: 'user',
+        text: 'Agent cache finished',
+        at: null,
+        kind: 'event',
+        context: [],
+      },
+    ],
   });
   expect(thread.items).toHaveLength(2);
 });
@@ -150,9 +172,16 @@ test('events from the history stay out of the messages view and out of the conte
   const thread = newThread('messages');
   loadHistory(thread, {
     messages: [
-      { id: 'h1', role: 'user', text: 'hello', at: null },
-      { id: 'h2', role: 'user', text: 'Agent cache finished', at: null, kind: 'event' },
-      { id: 'h3', role: 'assistant', text: 'ok', at: null },
+      { id: 'h1', role: 'user', text: 'hello', at: null, context: [] },
+      {
+        id: 'h2',
+        role: 'user',
+        text: 'Agent cache finished',
+        at: null,
+        kind: 'event',
+        context: [],
+      },
+      { id: 'h3', role: 'assistant', text: 'ok', at: null, context: [] },
     ],
   });
   expect(thread.items.map((item) => item.kind)).toEqual(['message', 'event', 'message']);
@@ -171,8 +200,8 @@ test('events from the history stay out of the messages view and out of the conte
 test('a transcript read again adds only the entries it did not show', () => {
   const thread = newThread('full');
   const first = [
-    { id: 'h1', role: 'user' as const, text: 'hello', at: null },
-    { id: 'h2', role: 'assistant' as const, text: 'hi', at: null },
+    { id: 'h1', role: 'user' as const, text: 'hello', at: null, context: [] },
+    { id: 'h2', role: 'assistant' as const, text: 'hi', at: null, context: [] },
   ];
   loadHistory(thread, { messages: first });
   const shown = thread.items[0];
@@ -186,8 +215,9 @@ test('a transcript read again adds only the entries it did not show', () => {
         role: 'user',
         text: '<rucher-context>\nline\n</rucher-context>\n\nnext',
         at: null,
+        context: [],
       },
-      { id: 'h4', role: 'assistant', text: 'again', at: null },
+      { id: 'h4', role: 'assistant', text: 'again', at: null, context: [] },
     ],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2', 'context-h3', 'h3', 'h4']);
@@ -233,7 +263,9 @@ test("the main's context lines fold before the message they came with, live or f
   expect(splitContext(block)).toEqual({ lines: ['agent a launched', 'agent b done'], text: 'hi' });
   expect(splitContext('hi')).toBeNull();
   const loaded = newThread('messages');
-  loadHistory(loaded, { messages: [{ id: 'h1', role: 'user', text: block, at: null }] });
+  loadHistory(loaded, {
+    messages: [{ id: 'h1', role: 'user', text: block, at: null, context: [] }],
+  });
   expect(loaded.items).toMatchObject([
     { kind: 'context', lines: ['agent a launched', 'agent b done'] },
     { kind: 'message', role: 'user', text: 'hi' },
@@ -249,12 +281,21 @@ test('the activity line reads the runner: its permission, its running call, its 
     session,
     id: 't1',
     name: 'Bash',
-    input: { command: 'pnpm test' },
+    line: 'runs',
+    category: 'run',
+    raw: { command: 'pnpm test' },
     status: 'started',
   });
   expect(activityLine(thread, true, undefined)).toBe('⏳ runs pnpm test');
   expect(
-    activityLine(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
+    activityLine(thread, true, {
+      id: 'p1',
+      tool: 'Bash',
+      line: 'runs',
+      category: 'run',
+      raw: { command: 'rm -rf dist' },
+      toolCallId: 'p1',
+    }),
   ).toBe('⏸ waits for your permission: Bash rm -rf dist');
 });
 
@@ -271,7 +312,9 @@ test('the working row closes the thread while the runner works, or waits on a pe
     session,
     id: 't1',
     name: 'Bash',
-    input: { command: 'pnpm test' },
+    line: 'runs',
+    category: 'run',
+    raw: { command: 'pnpm test' },
     status: 'started',
   });
   expect(workingRow(thread, true, undefined)).toEqual({
@@ -279,7 +322,14 @@ test('the working row closes the thread while the runner works, or waits on a pe
     text: 'working… runs pnpm test',
   });
   expect(
-    workingRow(thread, true, { id: 'p1', tool: 'Bash', input: { command: 'rm -rf dist' } }),
+    workingRow(thread, true, {
+      id: 'p1',
+      tool: 'Bash',
+      line: 'runs',
+      category: 'run',
+      raw: { command: 'rm -rf dist' },
+      toolCallId: 'p1',
+    }),
   ).toEqual({ waiting: true, text: 'waiting for permission: Bash rm -rf dist' });
 });
 
@@ -316,6 +366,7 @@ const text = (id: string, role: 'user' | 'assistant', body: string): Entry => ({
   role,
   text: body,
   at: null,
+  context: [],
 });
 const thought = (id: string, body: string, ms?: number): Entry => ({
   ...text(id, 'assistant', ''),
@@ -327,7 +378,10 @@ const call = (
   name: string,
   input: Record<string, string> = {},
   status: 'started' | 'done' | 'failed' = 'done',
-): Entry => ({ ...text(`e-${id}`, 'assistant', ''), tools: [{ id, name, input, status }] });
+): Entry => ({
+  ...text(`e-${id}`, 'assistant', ''),
+  tools: [{ id, name, line: `uses ${name}`, category: 'other', raw: input, status }],
+});
 
 test('a stretch of work between two texts is one item: its thoughts, then its calls', () => {
   const thread = newThread('full');
@@ -374,9 +428,27 @@ test('a stretch of work between two texts is one item: its thoughts, then its ca
 
 test('events, context and agent lines end a stretch, and a text with no thinking adds none', () => {
   const thread = newThread('full');
-  applyEvent(thread, { type: 'tool', session, id: 'c1', name: 'Read', input: {}, status: 'done' });
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 'c1',
+    name: 'Read',
+    line: 'uses',
+    category: 'other',
+    raw: {},
+    status: 'done',
+  });
   thread.items.push({ kind: 'event', id: 'ev', text: 'Interrupted' });
-  applyEvent(thread, { type: 'tool', session, id: 'c2', name: 'Read', input: {}, status: 'done' });
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 'c2',
+    name: 'Read',
+    line: 'uses',
+    category: 'other',
+    raw: {},
+    status: 'done',
+  });
   applyEvent(thread, { type: 'delta', session, messageId: 'm1', text: 'Done' });
   applyEvent(thread, { type: 'delta', session, messageId: 'm0', text: '' });
   expect(workItems(thread.items).map((item) => item.kind)).toEqual([
@@ -471,11 +543,20 @@ test('history entries carry their reasoning and calls, with the error as the out
           {
             id: 'c1',
             name: 'Bash',
-            input: { command: 'pnpm test' },
+            line: 'runs',
+            category: 'run',
+            raw: { command: 'pnpm test' },
             status: 'failed',
             error: 'exit 1',
           },
-          { id: 'c2', name: 'Read', input: { file_path: 'x' }, status: 'started' },
+          {
+            id: 'c2',
+            name: 'Read',
+            line: 'reads',
+            category: 'read',
+            raw: { file_path: 'x' },
+            status: 'started',
+          },
         ],
       },
     ],
@@ -507,7 +588,9 @@ test('the tail the live stream already shows is dropped: texts, calls by id, thi
     session,
     id: 'c1',
     name: 'Read',
-    input: { file_path: 'live' },
+    line: 'reads',
+    category: 'read',
+    raw: { file_path: 'live' },
     status: 'started',
   });
   loadHistory(thread, {
@@ -634,7 +717,16 @@ test('mergeTool updates a call by id and otherwise joins the last group or start
 test('older chunks drop the entries a thread that streamed before it was opened already shows', () => {
   const thread = newThread('full');
   addUserMessage(thread, 'sent-1', 'go');
-  applyEvent(thread, { type: 'tool', session, id: 'c1', name: 'Read', input: {}, status: 'done' });
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 'c1',
+    name: 'Read',
+    line: 'uses',
+    category: 'other',
+    raw: {},
+    status: 'done',
+  });
   applyEvent(thread, { type: 'delta', session, messageId: 'live', text: 'Answer' });
   loadHistory(thread, {
     messages: [text('h1', 'user', 'go'), call('c1', 'Read'), text('h3', 'assistant', 'Answer')],

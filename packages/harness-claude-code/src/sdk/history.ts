@@ -1,11 +1,15 @@
 import { launchRequestLabel } from '@rucher/core';
+import type { ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
+import { describeTool } from './tool-line.ts';
 
 export interface HistoryMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   kind?: 'event';
+  // The lines the server gave the main with this message, out of their tag.
+  context: string[];
   reasoning?: string;
   reasoningMs?: number;
   tools?: HistoryTool[];
@@ -14,8 +18,12 @@ export interface HistoryMessage {
 export interface HistoryTool {
   id: string;
   name: string;
-  input: Record<string, string>;
+  line: string;
+  category: ToolCategory;
+  target?: string;
+  raw: unknown;
   status: 'started' | 'done' | 'failed';
+  output?: unknown;
   error?: string;
 }
 
@@ -36,7 +44,7 @@ export interface HistoryQuery {
 
 // What a record's entry needs from the rest of the transcript.
 export interface EntryContext {
-  results: Map<string, { failed: boolean; error?: string }>;
+  results: Map<string, { failed: boolean; output: unknown; error?: string }>;
   thinkingMs: Map<string, number>;
 }
 
@@ -57,19 +65,8 @@ export interface HistoryRecord {
 }
 
 const EVENT_MAX_CHARACTERS = 120;
-const TOOL_INPUT_FIELDS = [
-  'file_path',
-  'notebook_path',
-  'command',
-  'pattern',
-  'url',
-  'query',
-  'description',
-];
-const TOOL_INPUT_MAX_CHARACTERS = 2048;
-const TOOL_ERROR_MAX_CHARACTERS = 500;
 const INTERRUPTED = /^\[Request interrupted by user[^\]]*\]$/;
-const RUCHER_CONTEXT = /^<rucher-context>[\s\S]*?<\/rucher-context>\s*/;
+const RUCHER_CONTEXT = /^<rucher-context>\n?([\s\S]*?)\n?<\/rucher-context>\s*/;
 const LAUNCH_REQUEST = /^Launch request \d+\./;
 const PEER_PREFIX = /^\s*Another Claude session sent a message:/;
 
@@ -121,25 +118,35 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
 
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
-  if (record.isCompactSummary) return { text: 'Chat context summarized', kind: 'event' };
+  if (record.isCompactSummary) {
+    return { text: 'Chat context summarized', kind: 'event', context: [] };
+  }
   const content = (record.message as { content?: unknown } | undefined)?.content;
   const text = textOf(content);
   const origin = record.origin?.kind;
   const injected = origin !== undefined && origin !== 'human';
   const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
   const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
-  if (!injected && INTERRUPTED.test(human)) return { text: 'Interrupted', kind: 'event' };
+  if (!injected && INTERRUPTED.test(human)) {
+    return { text: 'Interrupted', kind: 'event', context: [] };
+  }
   const asked = typed.replace(RUCHER_CONTEXT, '');
   const request = !injected ? LAUNCH_REQUEST.exec(asked) : null;
   if (request)
     return {
       text: launchRequestLabel(Number(/\d+/.exec(request[0])![0]), asked.split('\n')[2] ?? ''),
       kind: 'event',
+      context: [],
     };
-  if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true)
-    return { text: human };
+  if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true) {
+    const context = RUCHER_CONTEXT.exec(human);
+    return {
+      text: context ? human.slice(context[0].length) : human,
+      context: context ? context[1]!.split('\n') : [],
+    };
+  }
   const label = eventLabel(text, record) ?? (injected ? `Message from ${origin}` : undefined);
-  return label === undefined ? null : { text: label, kind: 'event' };
+  return label === undefined ? null : { text: label, kind: 'event', context: [] };
 }
 
 function blocksOf(record: HistoryRecord): Record<string, unknown>[] {
@@ -147,16 +154,6 @@ function blocksOf(record: HistoryRecord): Record<string, unknown>[] {
   return Array.isArray(content)
     ? content.filter((block) => block && typeof block === 'object')
     : [];
-}
-
-function trimmedInput(input: unknown): Record<string, string> {
-  const trimmed: Record<string, string> = {};
-  if (!input || typeof input !== 'object') return trimmed;
-  for (const field of TOOL_INPUT_FIELDS) {
-    const value = (input as Record<string, unknown>)[field];
-    if (typeof value === 'string') trimmed[field] = value.slice(0, TOOL_INPUT_MAX_CHARACTERS);
-  }
-  return trimmed;
 }
 
 export function entryContext(
@@ -169,8 +166,12 @@ export function entryContext(
     for (const block of blocksOf(record)) {
       if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
       const failed = block.is_error === true;
-      const error = failed ? textOf(block.content).slice(0, TOOL_ERROR_MAX_CHARACTERS) : '';
-      results.set(block.tool_use_id, { failed, ...(error === '' ? {} : { error }) });
+      const error = failed ? textOf(block.content) : '';
+      results.set(block.tool_use_id, {
+        failed,
+        output: block.content,
+        ...(error === '' ? {} : { error }),
+      });
     }
   }
   const thinkingMs: EntryContext['thinkingMs'] = new Map();
@@ -193,18 +194,21 @@ function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryM
   const tools: HistoryTool[] = blocks.flatMap((block) => {
     if (block.type !== 'tool_use' || typeof block.id !== 'string') return [];
     const result = context?.results.get(block.id);
+    const name = typeof block.name === 'string' ? block.name : 'tool';
     return [
       {
         id: block.id,
-        name: typeof block.name === 'string' ? block.name : 'tool',
-        input: trimmedInput(block.input),
+        name,
+        ...describeTool(name, block.input),
+        raw: block.input,
         status: result === undefined ? 'started' : result.failed ? 'failed' : 'done',
+        ...(result === undefined ? {} : { output: result.output }),
         ...(result?.error === undefined ? {} : { error: result.error }),
       } satisfies HistoryTool,
     ];
   });
   if (text === '' && reasoning === '' && tools.length === 0) return null;
-  const entry: HistoryMessage = { id: record.uuid, role: 'assistant', text };
+  const entry: HistoryMessage = { id: record.uuid, role: 'assistant', text, context: [] };
   if (reasoning !== '') {
     entry.reasoning = reasoning;
     const duration = context?.thinkingMs.get(record.uuid);

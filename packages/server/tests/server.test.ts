@@ -42,8 +42,14 @@ function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
       seen.push(query);
       return Promise.resolve({
         messages: [
-          { id: 'm1', role: 'user' as const, text: `history of ${session}` },
-          { id: 'm2', role: 'user' as const, text: 'Agent cache finished', kind: 'event' as const },
+          { id: 'm1', role: 'user' as const, text: `history of ${session}`, context: [] },
+          {
+            id: 'm2',
+            role: 'user' as const,
+            text: 'Agent cache finished',
+            kind: 'event' as const,
+            context: [],
+          },
         ],
         start: 4,
         total: 6,
@@ -107,6 +113,13 @@ test('status, workspace list and config show answer through the socket', async (
     harness: null,
   });
   expect(server.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  const [info] = status.harnesses;
+  expect(info).toMatchObject({
+    id: 'claude-code',
+    capabilities: { fork: true, images: false, permissionModes: ['default', 'auto'] },
+  });
+  expect(info!.capabilities).not.toHaveProperty('effort');
+  expect((await client.request('state.snapshot', {})).harnesses).toEqual(status.harnesses);
   const { workspaces } = await client.request('workspace.list', {});
   expect(workspaces).toEqual([expect.objectContaining({ name: 'shop', repos: ['shop-api'] })]);
   const config = await client.request('config.show', { workspace: 'shop' });
@@ -161,8 +174,15 @@ test('a created session runs its main: chat, turn, history, close', async () => 
 
   const history = await client.request('chat.history', { session: 'cache' });
   expect(history.messages).toEqual([
-    { id: 'm1', role: 'user', text: `history of ${session.id}`, at: null },
-    { id: 'm2', role: 'user', text: 'Agent cache finished', kind: 'event', at: null },
+    { id: 'm1', role: 'user', text: `history of ${session.id}`, context: [], at: null },
+    {
+      id: 'm2',
+      role: 'user',
+      text: 'Agent cache finished',
+      kind: 'event',
+      context: [],
+      at: null,
+    },
   ]);
   expect(history).toMatchObject({ start: 4, total: 6 });
   expect(seen.at(-1)).toEqual({ limit: 50 });
@@ -242,7 +262,13 @@ test('a scripted runner calls Carnet tools over its MCP URL with its token', asy
     target: { to: 'main' },
     text: 'call table_set {"text":"Scripted"}',
   });
-  expect(await tool).toMatchObject({ name: 'table_set', status: 'started' });
+  expect(await tool).toMatchObject({
+    name: 'table_set',
+    line: 'uses table_set',
+    category: 'other',
+    raw: { text: 'Scripted' },
+    status: 'started',
+  });
   expect((await reply).text).not.toContain('failed');
   const store = openCarnetStore({ env });
   expect(store.forSession(session.id).table.get(session.id)?.text).toBe('Scripted');
@@ -269,7 +295,10 @@ test('a permission goes to every client and the first answer wins', async () => 
     {
       id: request.id,
       tool: 'Bash',
-      input: { command: 'ask pnpm add ioredis' },
+      line: 'runs `ask pnpm add ioredis`',
+      category: 'run',
+      raw: { command: 'ask pnpm add ioredis' },
+      toolCallId: `call-${request.id}`,
       cause: 'mode',
       sessionGrants: ['Bash(pnpm add:*)'],
     },

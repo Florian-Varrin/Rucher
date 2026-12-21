@@ -109,7 +109,7 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
       runner.session === sessions.get('deps') ? 'deps' : 'store',
       runner.agent,
       runner.permissions[0]!.tool,
-      toolTarget(runner.permissions[0]!.input) ?? '',
+      toolTarget(runner.permissions[0]!.raw) ?? '',
     ])
     .sort((a, b) => byText(a.join(), b.join()));
   expect(asked).toEqual([
@@ -223,9 +223,9 @@ test("the main's AskUserQuestion takes its answers through permission.resolve", 
     (state) => state.runners.some((runner) => runner.session === session && runner.permissions[0]),
   );
   const permission = snapshot.runners.find((runner) => runner.session === session)!.permissions[0]!;
-  const questions = askedQuestions(permission.input)!;
+  const questions = askedQuestions(permission.raw)!;
   const answers = askAnswers(questions, { [questions[0]!.question]: ['Redis'] }, {})!;
-  expect(answers).toEqual({ 'Which cache store for the sessions?': 'Redis' });
+  expect(answers).toEqual({ 0: 'Redis' });
   await client.request('permission.resolve', { id: permission.id, decision: 'allow', answers });
   expect(await replied).toBe('You chose Redis.');
   await closed(client);

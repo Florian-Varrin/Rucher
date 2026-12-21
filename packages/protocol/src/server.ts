@@ -3,7 +3,10 @@ import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
   ContextGaugeSchema,
+  HarnessInfoSchema,
+  ToolFields,
   PermissionCauseSchema,
+  PermissionQuestionSchema,
   PermissionScopeSchema,
   SessionGrantsSchema,
   RunnerInfoSchema,
@@ -28,6 +31,7 @@ export const StateSnapshotResultSchema = z.object({
   seq: z.number().int().nonnegative(),
   workspaces: z.array(StatusViewSchema),
   runners: z.array(RunnerInfoSchema),
+  harnesses: z.array(HarnessInfoSchema),
 });
 
 export const StateSubscribeParamsSchema = z.object({
@@ -148,6 +152,15 @@ export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
 export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });
 export const ChatInterruptResultSchema = z.object({ interrupted: z.boolean() });
 
+export const ToolCallSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  ...ToolFields,
+  status: z.enum(['started', 'done', 'failed']),
+  output: z.unknown().optional(),
+  error: z.string().optional(),
+});
+
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
@@ -158,18 +171,10 @@ export const ChatMessageSchema = z.object({
   // The model's summarized thinking before this entry, and how long it took.
   reasoning: z.string().optional(),
   reasoningMs: z.number().int().nonnegative().optional(),
-  // Tool calls the entry made, with the inputs trimmed to what a client shows.
-  tools: z
-    .array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        input: z.record(z.string(), z.string()),
-        status: z.enum(['started', 'done', 'failed']),
-        error: z.string().optional(),
-      }),
-    )
-    .optional(),
+  // Lines the server gave the main with this message, without the tag around them.
+  context: z.array(z.string()),
+  // Tool calls the entry made, whole.
+  tools: z.array(ToolCallSchema).optional(),
 });
 
 export const ChatHistoryParamsSchema = z
@@ -206,8 +211,11 @@ export const PermissionResolveParamsSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(['allow', 'deny']),
   reason: z.string().optional(),
-  // AskUserQuestion's answers, by question text; a multi-select joins its labels with commas.
-  answers: z.record(z.string(), z.string()).optional(),
+  // AskUserQuestion's answers, by question index: the label picked or the free text, and for a
+  // multi-select the labels picked.
+  answers: z
+    .record(z.string().regex(/^\d+$/), z.union([z.string(), z.array(z.string())]))
+    .optional(),
   scope: PermissionScopeSchema.optional(),
 });
 // False when another client answered first.
@@ -257,11 +265,7 @@ export const ChatReasoningEventSchema = z.object({
 });
 export const ChatToolEventSchema = z.object({
   ...fromRunner,
-  id: z.string(),
-  name: z.string(),
-  input: z.unknown(),
-  status: z.enum(['started', 'done', 'failed']),
-  output: z.unknown().optional(),
+  ...ToolCallSchema.omit({ error: true }).shape,
 });
 export const UsageEventSchema = z.object({
   ...fromRunner,
@@ -275,7 +279,9 @@ export const PermissionRequestedEventSchema = z.object({
   ...fromRunner,
   id: z.string(),
   tool: z.string(),
-  input: z.unknown(),
+  ...ToolFields,
+  toolCallId: z.string(),
+  question: PermissionQuestionSchema.optional(),
   reason: z.string().optional(),
   cause: PermissionCauseSchema.optional(),
   sessionGrants: SessionGrantsSchema.optional(),

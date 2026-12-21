@@ -233,10 +233,17 @@ test('Esc leaves vim modes first, then the composer, and never stops a run', asy
 test('a turn end reads history again and appends its new event lines', async () => {
   const listeners = new Map<string, (payload: unknown) => void>();
   const histories = [
-    [{ id: 'h1', role: 'user', text: 'go', at: null }],
+    [{ id: 'h1', role: 'user', text: 'go', at: null, context: [] }],
     [
-      { id: 'h1', role: 'user', text: 'go', at: null },
-      { id: 'h2', role: 'user', text: 'Agent cache-tests finished', at: null, kind: 'event' },
+      { id: 'h1', role: 'user', text: 'go', at: null, context: [] },
+      {
+        id: 'h2',
+        role: 'user',
+        text: 'Agent cache-tests finished',
+        at: null,
+        kind: 'event',
+        context: [],
+      },
     ],
   ];
   const requests: string[] = [];
@@ -328,7 +335,7 @@ async function settle(): Promise<void> {
 test('a followed transcript adds new entries on a timer and on its session changes', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const messages: MethodResult<'chat.history'>['messages'] = [
-    { id: 'h1', role: 'user', text: 'hello', at: null },
+    { id: 'h1', role: 'user', text: 'hello', at: null, context: [] },
   ];
   const { client, emit, reads } = transcriptClient(messages);
   const chat = createChat();
@@ -338,12 +345,12 @@ test('a followed transcript adds new entries on a timer and on its session chang
   chat.follow(target);
   const thread = chat.thread(target);
 
-  messages.push({ id: 'h2', role: 'assistant', text: 'hi', at: null });
+  messages.push({ id: 'h2', role: 'assistant', text: 'hi', at: null, context: [] });
   await vi.advanceTimersByTimeAsync(FOLLOW_MS);
   await settle();
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2']);
 
-  messages.push({ id: 'h3', role: 'user', text: 'more', at: null });
+  messages.push({ id: 'h3', role: 'user', text: 'more', at: null, context: [] });
   const change = { seq: 9, at: '', workspace: 'w', id: 'term', op: 'update', payload: null };
   emit('changes', { changes: [{ ...change, session: 'other', entity: 'session' }] });
   await settle();
@@ -352,7 +359,7 @@ test('a followed transcript adds new entries on a timer and on its session chang
   await settle();
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'h2', 'h3']);
 
-  messages.push({ id: 'h4', role: 'assistant', text: 'done', at: null });
+  messages.push({ id: 'h4', role: 'assistant', text: 'done', at: null, context: [] });
   const before = reads();
   emit('changes', { changes: [{ ...change, session: 'term', entity: 'session' }] });
   emit('turn.changed', { session: 'term', turn: null });
@@ -519,6 +526,7 @@ test('refreshes ask after the newest entry, and a compaction pulls at once', asy
     role: 'user',
     text: 'Chat context summarized',
     at: null,
+    context: [],
     kind: 'event',
   });
   const gauge = { session: 's1', autoCompact: true, compactSuggested: false };
@@ -574,20 +582,51 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
   const at = null;
   loadHistory(thread, {
     messages: [
-      { id: 'u1', role: 'user', text: 'fix it', at },
-      { id: 't1', role: 'assistant', text: '', at, reasoning: 'Look.', reasoningMs: 5000 },
+      { id: 'u1', role: 'user', text: 'fix it', at, context: [] },
       {
-        id: 'c1',
+        id: 't1',
         role: 'assistant',
         text: '',
         at,
+        context: [],
+        reasoning: 'Look.',
+        reasoningMs: 5000,
+      },
+      {
+        id: 'c1',
+        role: 'assistant',
+        context: [],
+        text: '',
+        at,
         tools: [
-          { id: 'k1', name: 'Read', input: { file_path: '/a.ts' }, status: 'done' },
-          { id: 'k2', name: 'Edit', input: { file_path: '/a.ts' }, status: 'done' },
-          { id: 'k3', name: 'Grep', input: { pattern: 'x' }, status: 'failed', error: 'boom' },
+          {
+            id: 'k1',
+            name: 'Read',
+            line: 'reads',
+            category: 'read',
+            raw: { file_path: '/a.ts' },
+            status: 'done',
+          },
+          {
+            id: 'k2',
+            name: 'Edit',
+            line: 'edits',
+            category: 'edit',
+            raw: { file_path: '/a.ts' },
+            status: 'done',
+          },
+          {
+            id: 'k3',
+            name: 'Grep',
+            line: 'searches',
+            category: 'search',
+            raw: { pattern: 'x' },
+            status: 'failed',
+            error: 'boom',
+          },
         ],
       },
-      { id: 'a1', role: 'assistant', text: 'Done.', at },
+      { id: 'a1', role: 'assistant', text: 'Done.', at, context: [] },
     ],
     start: 40,
     total: 44,

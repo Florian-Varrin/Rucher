@@ -30,7 +30,7 @@ export class FakeRunner implements Runner {
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<string, (allow: boolean) => void>();
   // The answers each allowed permission handed back, by permission id.
-  readonly answers = new Map<string, Record<string, string>>();
+  readonly answers = new Map<string, Record<string, string | string[]>>();
   readonly scopes = new Map<string, PermissionScope>();
   // Reported before each turn's end, as a harness that reads its context does.
   gauge: ContextGauge | undefined;
@@ -58,16 +58,39 @@ export class FakeRunner implements Runner {
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
     this.output.push({ type: 'activity', activity: 'working' });
+    // Each line of "queue" asks its own permission in the same turn.
+    if (input.text.startsWith('queue\n')) {
+      for (const line of input.text.split('\n').slice(1)) await this.send({ text: line });
+      return;
+    }
     const use = /^use (\S+)\s*(.*)$/s.exec(input.text);
     if (input.text.startsWith('ask ') || use) {
       const id = randomUUID();
       const allowed = new Promise<boolean>((resolve) => this.pending.set(id, resolve));
       this.output.push({ type: 'activity', activity: 'waiting' });
+      const tool = use ? use[1]! : 'Bash';
+      const args = use ? (JSON.parse(use[2] || '{}') as unknown) : { command: input.text };
+      const asked = (args as { questions?: Record<string, unknown>[] }).questions;
       this.output.push({
         type: 'permission',
         id,
-        tool: use ? use[1]! : 'Bash',
-        input: use ? (JSON.parse(use[2] || '{}') as unknown) : { command: input.text },
+        tool,
+        line: use ? `uses ${tool}` : `runs \`${input.text}\``,
+        category: use ? 'other' : 'run',
+        raw: args,
+        toolCallId: `call-${id}`,
+        ...(tool === 'AskUserQuestion' && asked
+          ? {
+              question: {
+                questions: asked.map((item) => ({
+                  text: String(item.question),
+                  header: typeof item.header === 'string' ? item.header : '',
+                  options: (item.options as { label: string }[] | undefined) ?? [],
+                  multiSelect: item.multiSelect === true,
+                })),
+              },
+            }
+          : {}),
         ...(use ? {} : { cause: 'mode' as const, sessionGrants: ['Bash(pnpm add:*)'] }),
       });
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
@@ -104,7 +127,15 @@ export class FakeRunner implements Runner {
       const [, name = '', json] = /^call (\S+)\s*(.*)$/.exec(line) ?? [];
       const args = json ? (JSON.parse(json) as Record<string, unknown>) : {};
       const id = randomUUID();
-      this.output.push({ type: 'tool', id, name, input: args, status: 'started' });
+      this.output.push({
+        type: 'tool',
+        id,
+        name,
+        line: `uses ${name}`,
+        category: 'other',
+        raw: args,
+        status: 'started',
+      });
       try {
         const result = await (await this.connect()).callTool({ name, arguments: args });
         const text = (result.content as { type: string; text?: string }[])
@@ -115,7 +146,9 @@ export class FakeRunner implements Runner {
           type: 'tool',
           id,
           name,
-          input: null,
+          line: `uses ${name}`,
+          category: 'other',
+          raw: null,
           status: failed ? 'failed' : 'done',
           output: text,
         });
@@ -126,7 +159,9 @@ export class FakeRunner implements Runner {
           type: 'tool',
           id,
           name,
-          input: null,
+          line: `uses ${name}`,
+          category: 'other',
+          raw: null,
           status: 'failed',
           output: message,
         });
@@ -150,7 +185,7 @@ export class FakeRunner implements Runner {
     id: string,
     allow: boolean,
     _reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean {
     const resolve = this.pending.get(id);

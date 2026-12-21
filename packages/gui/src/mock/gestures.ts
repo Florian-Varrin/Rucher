@@ -83,7 +83,10 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       {
         id: 'perm-impl',
         tool: 'Bash',
-        input: { command: 'pnpm test' },
+        line: 'runs `pnpm test`',
+        category: 'run',
+        raw: { command: 'pnpm test' },
+        toolCallId: 'toolu_impl',
         cause: 'mode',
         sessionGrants: ['Bash(pnpm test:*)'],
       },
@@ -94,7 +97,10 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
   state.runners[0]!.permissions.push({
     id: 'perm-ask',
     tool: 'AskUserQuestion',
-    input: {
+    line: 'uses AskUserQuestion',
+    category: 'other',
+    toolCallId: 'toolu_ask',
+    raw: {
       questions: [
         {
           question: 'Which cache store for the sessions?',

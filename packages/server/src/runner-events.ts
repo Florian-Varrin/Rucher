@@ -70,14 +70,33 @@ export class Permissions {
   of(session: string, agent: string | undefined): PendingPermission[] {
     return [...this.held.values()]
       .filter((held) => held.session === session && held.agent?.name === agent)
-      .map(({ id, tool, input, reason, cause, sessionGrants }) => ({
-        id,
-        tool,
-        input,
-        ...(reason === undefined ? {} : { reason }),
-        ...(cause === undefined ? {} : { cause }),
-        ...(sessionGrants === undefined ? {} : { sessionGrants }),
-      }));
+      .map(
+        ({
+          id,
+          tool,
+          line,
+          category,
+          target,
+          raw,
+          toolCallId,
+          question,
+          reason,
+          cause,
+          sessionGrants,
+        }) => ({
+          id,
+          tool,
+          line,
+          category,
+          ...(target === undefined ? {} : { target }),
+          raw,
+          toolCallId,
+          ...(question === undefined ? {} : { question }),
+          ...(reason === undefined ? {} : { reason }),
+          ...(cause === undefined ? {} : { cause }),
+          ...(sessionGrants === undefined ? {} : { sessionGrants }),
+        }),
+      );
   }
 
   // Any held permission of the session, its agents included.
@@ -116,14 +135,14 @@ export class Permissions {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean {
     const held = this.held.get(id);
     const granted = allow ? scope : undefined;
     if (!held || !held.runner.resolvePermission(id, allow, reason, answers, granted)) return false;
     this.held.delete(id);
-    this.journal(callOf(held.session, held.agent, held.tool, held.input), {
+    this.journal(callOf(held.session, held.agent, held.tool, held.raw), {
       decision: allow ? 'allow' : 'deny',
       actor: 'human',
       ...(reason === undefined ? {} : { reason }),

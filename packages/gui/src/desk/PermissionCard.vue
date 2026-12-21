@@ -9,17 +9,17 @@ import type { Desk } from './store.ts';
 const props = defineProps<{ desk: Desk; permission: PendingPermission; who: string }>();
 
 const questions = computed(() =>
-  props.permission.tool === ASK_USER_QUESTION ? askedQuestions(props.permission.input) : null,
+  props.permission.tool === ASK_USER_QUESTION ? askedQuestions(props.permission.raw) : null,
 );
 const picks = reactive<Record<string, string[]>>({});
 const free = reactive<Record<string, string>>({});
 const answers = computed(() => (questions.value ? askAnswers(questions.value, picks, free) : null));
 const summary = computed(
-  () => toolTarget(props.permission.input) ?? JSON.stringify(props.permission.input),
+  () => toolTarget(props.permission.raw) ?? JSON.stringify(props.permission.raw),
 );
 // Read whole before Allow: the summary cuts commands and keeps only a file's name.
 const detail = computed(
-  () => toolDetail(props.permission.input) ?? JSON.stringify(props.permission.input, null, 2),
+  () => toolDetail(props.permission.raw) ?? JSON.stringify(props.permission.raw, null, 2),
 );
 const CAUSES = {
   mode: 'Asked by the permission mode',

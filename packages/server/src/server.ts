@@ -66,6 +66,7 @@ import {
   success,
   type Transport,
   type PermissionScope,
+  type ChatMessageSchema,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
@@ -77,21 +78,7 @@ import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
-export interface HistoryEntry {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  kind?: 'event';
-  reasoning?: string;
-  reasoningMs?: number;
-  tools?: {
-    id: string;
-    name: string;
-    input: Record<string, string>;
-    status: 'started' | 'done' | 'failed';
-    error?: string;
-  }[];
-}
+export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'>;
 
 export interface HistoryPage {
   messages: HistoryEntry[];
@@ -297,6 +284,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           seq: relay.position,
           workspaces,
           runners: runners.info(),
+          harnesses: runners.harnesses(),
         };
       });
     },
@@ -674,7 +662,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       id: string;
       decision: 'allow' | 'deny';
       reason?: string;
-      answers?: Record<string, string>;
+      answers?: Record<string, string | string[]>;
       scope?: PermissionScope;
     }) => ({
       resolved: runners.resolvePermission(

@@ -82,7 +82,7 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
+import { HarnessInfoSchema, ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -126,7 +126,7 @@ export const ServerStatusResultSchema = z.object({
     })
     .nullable(),
   compact: z.boolean().optional(),
-  harnesses: z.array(z.string().min(1)).optional(),
+  harnesses: z.array(HarnessInfoSchema),
 });
 
 export const ServerStopParamsSchema = z.object({

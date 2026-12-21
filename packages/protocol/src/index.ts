@@ -19,6 +19,7 @@ export type {
   HarnessId,
   Capabilities,
   ContextGauge,
+  ToolCategory,
   LiveUsage,
   Effort,
   ModelInfo,

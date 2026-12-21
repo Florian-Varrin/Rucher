@@ -246,10 +246,28 @@ test('an ask is relayed with its cause and session grants, and a session allow k
     'session',
   );
   expect(await once).toEqual({ behavior: 'allow' });
-  const question = canUseTool('AskUserQuestion', { questions: [] }, { signal, suggestions });
-  expect(await next()).toMatchObject({ cause: 'question' });
+  const asking = { questions: [{ question: 'Which?', header: 'H', options: [{ label: 'x' }] }] };
+  const question = canUseTool('AskUserQuestion', asking, {
+    signal,
+    suggestions,
+    toolUseID: 'toolu_1',
+  });
+  const questioned = await next();
+  expect(questioned).toMatchObject({
+    cause: 'question',
+    toolCallId: 'toolu_1',
+    question: {
+      questions: [{ text: 'Which?', header: 'H', options: [{ label: 'x' }], multiSelect: false }],
+    },
+  });
+  runner.resolvePermission(questioned.type === 'permission' ? questioned.id : '', true, undefined, {
+    0: 'x',
+  });
+  expect(await question).toEqual({
+    behavior: 'allow',
+    updatedInput: { ...asking, answers: { 'Which?': 'x' } },
+  });
   await runner.close();
-  await question;
 });
 
 test('the mode setting reaches the SDK and the init event reports the effective one', async () => {

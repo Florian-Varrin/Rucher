@@ -79,19 +79,19 @@ export function askedQuestions(input: unknown): AskedQuestion[] | null {
   return parsed.length > 0 ? parsed : null;
 }
 
-// By question text; a multi-select joins its labels with commas, a free answer replaces the picks.
+// By question index; a multi-select joins its labels with commas, a free answer replaces the picks.
 export function askAnswers(
   questions: readonly AskedQuestion[],
   picks: Readonly<Record<string, readonly string[]>>,
   free: Readonly<Record<string, string>>,
 ): Record<string, string> | null {
   const answers: Record<string, string> = {};
-  for (const question of questions) {
+  for (const [index, question] of questions.entries()) {
     const text = free[question.question]?.trim();
     const picked = picks[question.question] ?? [];
     const answer = text || picked.join(', ');
     if (!answer) return null;
-    answers[question.question] = answer;
+    answers[index] = answer;
   }
   return answers;
 }

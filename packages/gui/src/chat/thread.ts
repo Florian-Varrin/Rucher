@@ -222,7 +222,7 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       mergeTool(thread, {
         id: event.id,
         name: event.name,
-        input: event.input,
+        input: event.raw,
         status: event.status,
         ...(event.output === undefined ? {} : { output: event.output }),
       });
@@ -333,7 +333,7 @@ function entryItems(entry: HistoryEntry): EntryItems {
       tools: entry.tools.map((tool): ToolCall => ({
         id: tool.id,
         name: tool.name,
-        input: tool.input,
+        input: tool.raw,
         status: tool.status,
         ...(tool.error === undefined ? {} : { output: tool.error }),
       })),

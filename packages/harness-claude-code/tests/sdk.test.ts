@@ -549,11 +549,18 @@ test("a client's answers reach AskUserQuestion through the allowed input", () =>
       },
     ],
   });
-  expect(sessionGrants('Bash', { suggestions })).toEqual(['Bash(npm test:*)', 'directory /x']);
-  expect(sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true })).toBeUndefined();
-  expect(sessionGrants('Bash', { suggestions, autoModeUnchecked: true })).toBeUndefined();
-  expect(sessionGrants('Bash', { suggestions: [] })).toBeUndefined();
-  expect(sessionGrants('AskUserQuestion', { suggestions })).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions, toolUseID: 't' })).toEqual([
+    'Bash(npm test:*)',
+    'directory /x',
+  ]);
+  expect(
+    sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(
+    sessionGrants('Bash', { suggestions, autoModeUnchecked: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions: [], toolUseID: 't' })).toBeUndefined();
+  expect(sessionGrants('AskUserQuestion', { suggestions, toolUseID: 't' })).toBeUndefined();
   expect(permissionResult(input, false, 'not now', { 'Which client?': 'ioredis' })).toEqual({
     behavior: 'deny',
     message: 'not now',
@@ -569,8 +576,27 @@ test('the translator keys streamed text and its message by the API message id', 
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
     { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
     { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
-    { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
-    { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      raw: { command: 'ls' },
+      status: 'started',
+    },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      raw: null,
+      status: 'done',
+      output: 'a.ts',
+    },
     { type: 'compacted', trigger: 'auto', preTokens: 1 },
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },

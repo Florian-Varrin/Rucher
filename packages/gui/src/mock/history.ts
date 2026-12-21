@@ -19,9 +19,14 @@ const WORK: { name: string; input: Record<string, string>; failed?: string }[] =
 // around a short note, and a reply; a compaction closes every few rounds.
 export function longConversation(rounds: number, name: string, tail: Entry[] = []): Entry[] {
   const entries: Entry[] = [];
-  const add = (entry: Omit<Entry, 'id' | 'at'>): void => {
+  const add = (entry: Omit<Entry, 'id' | 'at' | 'context'>): void => {
     const id = `${name}-${String(entries.length + 1).padStart(4, '0')}`;
-    entries.push({ id, at: new Date(FIRST_AT + entries.length * STEP_MS).toISOString(), ...entry });
+    entries.push({
+      id,
+      at: new Date(FIRST_AT + entries.length * STEP_MS).toISOString(),
+      context: [],
+      ...entry,
+    });
   };
   for (let round = 1; round <= rounds; round++) {
     add({ role: 'user', text: `Question ${round}: how does the cache behave?` });
@@ -36,7 +41,14 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
         role: 'assistant',
         text: '',
         tools: [
-          { id: `${name}-${round}-${index}`, name: call.name, input: call.input, status: 'done' },
+          {
+            id: `${name}-${round}-${index}`,
+            name: call.name,
+            line: `uses ${call.name}`,
+            category: 'other',
+            raw: call.input,
+            status: 'done',
+          },
         ],
       });
     });
@@ -54,7 +66,9 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
           {
             id: `${name}-${round}-${index + 2}`,
             name: call.name,
-            input: call.input,
+            line: `uses ${call.name}`,
+            category: 'other',
+            raw: call.input,
             status: call.failed ? 'failed' : 'done',
             ...(call.failed ? { error: call.failed } : {}),
           },

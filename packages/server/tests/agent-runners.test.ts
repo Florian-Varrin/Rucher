@@ -47,7 +47,7 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     harness: () => harness,
     history: (ref: string, cwd: string) =>
       Promise.resolve({
-        messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}` }],
+        messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}`, context: [] }],
         start: 0,
         total: 1,
       }),

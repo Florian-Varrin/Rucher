@@ -21,6 +21,7 @@ test('human text stays as written, with or without an origin', () => {
     id: 'u1',
     role: 'user',
     text: 'add a test',
+    context: [],
   });
   expect(entry(user([{ type: 'text', text: 'add a test' }]))).toMatchObject({
     text: 'add a test',
@@ -44,6 +45,7 @@ test('a task notification becomes a one-line event', () => {
     role: 'user',
     text: 'Agent "plugins-panel" finished',
     kind: 'event',
+    context: [],
   });
   expect(entry(user(text))).toMatchObject({ kind: 'event' });
   expect(entry(user(text, { is_meta: true }))).toMatchObject({ kind: 'event' });
@@ -85,6 +87,7 @@ test('a human message keeps its text and loses the injected block around it', ()
     id: 'u1',
     role: 'user',
     text: 'ok go',
+    context: [],
   });
 });
 
@@ -105,7 +108,7 @@ test('assistant text is kept and an empty turn is dropped', () => {
       uuid: 'a1',
       message: { content: [{ type: 'text', text: 'Done.' }] },
     }),
-  ).toEqual({ id: 'a1', role: 'assistant', text: 'Done.' });
+  ).toEqual({ id: 'a1', role: 'assistant', text: 'Done.', context: [] });
   expect(
     entry({ type: 'assistant', uuid: 'a2', message: { content: [{ type: 'tool_use' }] } }),
   ).toBeNull();
@@ -125,6 +128,7 @@ test('an interruption marker is an event, but the phrase inside human text is no
     id: 'u1',
     role: 'user',
     text: 'why "[Request interrupted by user]" shows up?',
+    context: [],
   });
 });
 
@@ -197,6 +201,7 @@ test('a launch request is a one-line event, and only at the start of the human t
     id: 'u1',
     role: 'user',
     text: 'see "Launch request 3." above',
+    context: [],
   });
 });
 
@@ -262,17 +267,22 @@ test('an assistant record keeps its thinking and tool calls, with the status fro
     id: 'a1',
     role: 'assistant',
     text: '',
+    context: [],
     reasoning: 'Find the file first.',
   });
   const tools = entries[2]!.tools!;
   expect(tools[0]).toEqual({
     id: 't1',
     name: 'Read',
-    input: { file_path: 'a.ts' },
+    line: 'reads `a.ts`',
+    category: 'read',
+    target: 'a.ts',
+    raw: { file_path: 'a.ts', offset: 3 },
     status: 'done',
+    output: 'ok',
   });
-  expect(tools[1]).toMatchObject({ status: 'failed', error: 'e'.repeat(500) });
-  expect(tools[1]!.input.command).toHaveLength(2048);
+  expect(tools[1]).toMatchObject({ status: 'failed', error: 'e'.repeat(900) });
+  expect((tools[1]!.raw as { command: string }).command).toHaveLength(5000);
   expect(tools[2]!.status).toBe('started');
 });
 
@@ -283,7 +293,7 @@ test('thinking without text and without a recorded duration has no duration, an 
       uuid: 'a1',
       message: { content: [{ type: 'thinking', thinking: 'hm' }] },
     }),
-  ).toEqual({ id: 'a1', role: 'assistant', text: '', reasoning: 'hm' });
+  ).toEqual({ id: 'a1', role: 'assistant', text: '', context: [], reasoning: 'hm' });
   expect(
     entry({
       type: 'assistant',
@@ -351,6 +361,7 @@ test('pages come from the end, before a cursor or after it, with the start and t
     id: `m${index}`,
     role: 'user',
     text: `${index}`,
+    context: [],
   }));
   const ids = (page: { messages: HistoryMessage[] }) => page.messages.map((message) => message.id);
   const newest = pageOf(entries, { limit: 4 });
@@ -367,4 +378,37 @@ test('pages come from the end, before a cursor or after it, with the start and t
   expect(after.start).toBe(8);
   const lost = pageOf(entries, { limit: 4, before: 'gone' });
   expect(lost).toMatchObject({ restarted: true, start: 6, total: 10 });
+});
+
+test('the rucher-context block of a human message becomes its context lines', () => {
+  const block = '<rucher-context>\nexpiry launched\ncache done\n</rucher-context>\n\nhi';
+  expect(entry(user(block))).toEqual({
+    id: 'u1',
+    role: 'user',
+    text: 'hi',
+    context: ['expiry launched', 'cache done'],
+  });
+});
+
+test('a tool the table does not know is named, and the others read in words', () => {
+  const call = (name: string, input: unknown) =>
+    historyEntry({
+      type: 'assistant',
+      uuid: 'a1',
+      message: { content: [{ type: 'tool_use', id: 't1', name, input }] },
+    })!.tools![0]!;
+  expect(call('Bash', { command: 'pnpm test' })).toMatchObject({
+    line: 'runs `pnpm test`',
+    category: 'run',
+  });
+  expect(call('Grep', { pattern: 'cart' })).toMatchObject({ category: 'search' });
+  expect(call('Write', { file_path: 'a.ts' })).toMatchObject({ category: 'edit' });
+  expect(call('mcp__rucher__agent_list', { a: 1 })).toEqual({
+    id: 't1',
+    name: 'mcp__rucher__agent_list',
+    line: 'uses mcp__rucher__agent_list',
+    category: 'other',
+    raw: { a: 1 },
+    status: 'started',
+  });
 });

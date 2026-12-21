@@ -10,6 +10,7 @@ import {
   type EventPayload,
   type MethodResult,
   parseChatInput,
+  type PermissionQuestion,
   PROTOCOL_VERSION,
   ProtocolError,
   protocolMismatch,
@@ -168,6 +169,15 @@ export async function serverStop(io: Io, force: boolean): Promise<number> {
   return 1;
 }
 
+// A number picks that option, several comma-separated numbers pick as many; anything else is the
+// answer itself.
+function answerOf(item: PermissionQuestion['questions'][number], text: string): string | string[] {
+  const picks = text.split(',').map((part) => item.options[Number(part.trim()) - 1]?.label);
+  const picked = picks.every((label) => label !== undefined) ? (picks as string[]) : null;
+  if (!picked) return text;
+  return item.multiSelect ? picked : picked[0]!;
+}
+
 export interface ChatInput {
   lines: AsyncIterable<string>;
   prompt(): void;
@@ -208,39 +218,52 @@ export async function serverChat(
   const permissions: {
     id: string;
     tool: string;
-    input: unknown;
+    line: string;
+    question?: PermissionQuestion | undefined;
     agent?: string | undefined;
     sessionGrants?: string[] | undefined;
   }[] = [];
-  const asked = (permission: {
+  let answering = null as {
     id: string;
-    tool: string;
-    input: unknown;
-    agent?: string | undefined;
-    sessionGrants?: string[] | undefined;
-  }) => {
-    if (permissions.some((item) => item.id === permission.id)) return;
-    permissions.push(permission);
-    if (permission.tool === 'AskUserQuestion') {
-      const questions = (permission.input as { questions?: { question?: string }[] } | null)
-        ?.questions;
-      say.line(permission.agent, 'AskUserQuestion:');
-      for (const question of questions ?? []) {
-        if (question.question) say.line(permission.agent, `  ${question.question}`);
-      }
+    index: number;
+    answers: Record<string, string | string[]>;
+  } | null;
+  const askQuestion = (agent: string | undefined, question: PermissionQuestion, index: number) => {
+    const item = question.questions[index]!;
+    say.line(
+      agent,
+      `${item.header ? `[${item.header}] ` : ''}${item.text}${item.multiSelect ? ' (numbers, comma-separated)' : ''}`,
+    );
+    item.options.forEach((option, position) => {
       say.line(
-        permission.agent,
-        'Answer in the GUI, or type n to skip. Allow without answers is refused.',
+        agent,
+        `  ${position + 1}. ${option.label}${option.description ? `: ${option.description}` : ''}`,
       );
+    });
+  };
+  // Only the head of the queue is on the screen: a typed line answers it and nothing else.
+  const announce = (permission: (typeof permissions)[number]) => {
+    if (permission.question) {
+      say.line(permission.agent, 'AskUserQuestion: answer each question, or type n to skip.');
+      askQuestion(permission.agent, permission.question, 0);
+      return;
+    }
+    if (permission.tool === 'AskUserQuestion') {
+      say.line(permission.agent, 'AskUserQuestion without a readable question: type n to skip.');
       return;
     }
     const session = permission.sessionGrants?.length ? permission.sessionGrants : undefined;
-    say.line(
-      permission.agent,
-      `allow ${permission.tool} ${JSON.stringify(permission.input)}? (${session ? 'y/s/n' : 'y/n'})`,
-    );
+    say.line(permission.agent, `allow ${permission.line}? (${session ? 'y/s/n' : 'y/n'})`);
     if (session)
       say.line(permission.agent, `  s: also allow for the session: ${session.join(', ')}`);
+  };
+  const asked = (permission: (typeof permissions)[number]) => {
+    if (permissions.some((item) => item.id === permission.id)) return;
+    permissions.push(permission);
+    if (permissions.length === 1) announce(permission);
+  };
+  const advance = () => {
+    if (permissions[0]) announce(permissions[0]);
   };
   const streamed = new Set<string>();
   client.on('chat.delta', (event) => {
@@ -254,7 +277,7 @@ export async function serverChat(
   });
   client.on('chat.tool', (event) => {
     if (event.session === session && event.status === 'started') {
-      say.line(event.agent, `[${event.name}]`);
+      say.line(event.agent, `[${event.line}]`);
     }
   });
   client.on('permission.requested', (event) => {
@@ -265,7 +288,9 @@ export async function serverChat(
     const index = permissions.findIndex((item) => item.id === event.id);
     if (event.session !== session || index === -1) return;
     permissions.splice(index, 1);
+    if (answering?.id === event.id) answering = null;
     say.line(event.agent, `[permission ${event.decision === 'allow' ? 'allowed' : 'denied'}]`);
+    if (index === 0) advance();
   });
   client.on('turn.changed', (event) => {
     if (event.session !== session) return;
@@ -305,11 +330,35 @@ export async function serverChat(
       await client.request('session.close', { session });
       break;
     }
+    const head = permissions[0];
+    if (head?.question) {
+      if (/^n(o)?$/i.test(text)) {
+        permissions.shift();
+        answering = null;
+        await client.request('permission.resolve', { id: head.id, decision: 'deny' });
+        advance();
+        continue;
+      }
+      if (answering?.id !== head.id) answering = { id: head.id, index: 0, answers: {} };
+      const item = head.question.questions[answering.index]!;
+      answering.answers[answering.index] = answerOf(item, text);
+      answering.index += 1;
+      if (answering.index < head.question.questions.length) {
+        askQuestion(head.agent, head.question, answering.index);
+        continue;
+      }
+      const { answers } = answering;
+      permissions.shift();
+      answering = null;
+      await client.request('permission.resolve', { id: head.id, decision: 'allow', answers });
+      advance();
+      continue;
+    }
     const pending = permissions.shift();
     if (pending) {
       if (pending.tool === 'AskUserQuestion' && /^y(es)?$/i.test(text)) {
         permissions.unshift(pending);
-        say.line(pending.agent, 'AskUserQuestion needs answers: use the GUI, or type n to skip.');
+        say.line(pending.agent, 'AskUserQuestion needs answers: type n to skip.');
         continue;
       }
       const forSession = (pending.sessionGrants?.length ?? 0) > 0 && /^s(ession)?$/i.test(text);
@@ -319,6 +368,7 @@ export async function serverChat(
         decision,
         ...(forSession ? { scope: 'session' as const } : {}),
       });
+      advance();
       continue;
     }
     const message = await targetOf(text);

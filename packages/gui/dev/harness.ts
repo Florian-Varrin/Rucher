@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { AsyncQueue } from '@rucher/core';
-import type { Harness, Runner, RunnerEvent, RunnerInput, StartOpts } from '@rucher/protocol';
+import type {
+  Harness,
+  Runner,
+  RunnerEvent,
+  RunnerInput,
+  StartOpts,
+  ToolCategory,
+} from '@rucher/protocol';
 
 export interface TranscriptEntry {
   id: string;
@@ -11,7 +18,9 @@ export interface TranscriptEntry {
   tools?: {
     id: string;
     name: string;
-    input: Record<string, string>;
+    line: string;
+    category: ToolCategory;
+    raw: Record<string, string>;
     status: 'done' | 'failed';
     error?: string;
   }[];
@@ -52,7 +61,7 @@ class ScriptedRunner implements Runner {
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<
     string,
-    (allow: boolean, answers?: Record<string, string>) => void
+    (allow: boolean, answers?: Record<string, string | string[]>) => void
   >();
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly transcript: TranscriptEntry[];
@@ -81,13 +90,19 @@ class ScriptedRunner implements Runner {
     if (command) this.briefed = true;
     if (command) {
       const id = randomUUID();
-      const tool = { id: `tool-${id}`, name: 'Bash', input: { command } };
+      const tool = {
+        id: `tool-${id}`,
+        name: 'Bash',
+        line: `runs \`${command}\``,
+        category: 'run' as const,
+        raw: { command },
+      };
       this.output.push({ type: 'tool', ...tool, status: 'started' });
       this.pending.set(id, (allow) => {
         this.output.push({
           type: 'tool',
           ...tool,
-          input: null,
+          raw: null,
           status: allow ? 'done' : 'failed',
           output: allow ? 'added 1 package' : 'denied by the user',
         });
@@ -98,7 +113,10 @@ class ScriptedRunner implements Runner {
         type: 'permission',
         id,
         tool: tool.name,
-        input: tool.input,
+        line: tool.line,
+        category: tool.category,
+        raw: tool.raw,
+        toolCallId: tool.id,
         cause: 'mode',
         sessionGrants: [`Bash(${command})`],
       });
@@ -121,7 +139,15 @@ class ScriptedRunner implements Runner {
         steps.push(
           {
             wait: this.stepMs,
-            event: { type: 'tool', id, name: call.name, input: call.input, status: 'started' },
+            event: {
+              type: 'tool',
+              id,
+              name: call.name,
+              line: `uses ${call.name}`,
+              category: 'other',
+              raw: call.input,
+              status: 'started',
+            },
           },
           {
             wait: this.stepMs * 2,
@@ -129,7 +155,9 @@ class ScriptedRunner implements Runner {
               type: 'tool',
               id,
               name: call.name,
-              input: null,
+              line: `uses ${call.name}`,
+              category: 'other',
+              raw: null,
               status: call.failed ? 'failed' : 'done',
               output: call.output,
             },
@@ -145,7 +173,9 @@ class ScriptedRunner implements Runner {
                   {
                     id,
                     name: call.name,
-                    input: call.input,
+                    line: `uses ${call.name}`,
+                    category: 'other',
+                    raw: call.input,
                     status: call.failed ? 'failed' : 'done',
                     ...(call.failed ? { error: call.output } : {}),
                   },
@@ -196,21 +226,44 @@ class ScriptedRunner implements Runner {
         },
       ],
     };
-    const tool = { id: `tool-${id}`, name: 'AskUserQuestion', input };
+    const tool = {
+      id: `tool-${id}`,
+      name: 'AskUserQuestion',
+      line: 'uses AskUserQuestion',
+      category: 'other' as const,
+      raw: input,
+    };
     this.output.push({ type: 'tool', ...tool, status: 'started' });
     this.pending.set(id, (allow, answers) => {
-      const answer = answers?.[question];
+      const picked = answers?.[0];
+      const answer = Array.isArray(picked) ? picked.join(', ') : picked;
       this.output.push({
         type: 'tool',
         ...tool,
-        input: null,
+        raw: null,
         status: allow ? 'done' : 'failed',
         output: answer ?? 'no answer',
       });
       this.play(this.reply(messageId, answer ? `You chose ${answer}.` : 'No answer: I hold off.'));
     });
     this.output.push({ type: 'activity', activity: 'waiting' });
-    this.output.push({ type: 'permission', id, tool: tool.name, input });
+    this.output.push({
+      type: 'permission',
+      id,
+      tool: tool.name,
+      line: tool.line,
+      category: tool.category,
+      raw: input,
+      toolCallId: tool.id,
+      question: {
+        questions: input.questions.map(({ question: text, header, options, multiSelect }) => ({
+          text,
+          header,
+          options,
+          multiSelect,
+        })),
+      },
+    });
     return Promise.resolve();
   }
 
@@ -257,7 +310,7 @@ class ScriptedRunner implements Runner {
     id: string,
     allow: boolean,
     _reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     _scope?: 'once' | 'session',
   ): boolean {
     const resolve = this.pending.get(id);
@@ -335,7 +388,11 @@ export function scriptedHistory(transcripts: Transcripts) {
     session: string,
     _cwd: string,
     query: { limit: number; afterMax?: number; before?: string; after?: string },
-  ): Promise<{ messages: TranscriptEntry[]; start: number; total: number }> => {
+  ): Promise<{
+    messages: (TranscriptEntry & { context: string[] })[];
+    start: number;
+    total: number;
+  }> => {
     const entries = transcripts.get(session) ?? [];
     const total = entries.length;
     const cursor = entries.findIndex((entry) => entry.id === (query.before ?? query.after));
@@ -346,6 +403,10 @@ export function scriptedHistory(transcripts: Transcripts) {
       begin,
       query.after !== undefined ? begin + (query.afterMax ?? query.limit) : end,
     );
-    return Promise.resolve({ messages, start: begin, total });
+    return Promise.resolve({
+      messages: messages.map((message) => ({ ...message, context: [] })),
+      start: begin,
+      total,
+    });
   };
 }

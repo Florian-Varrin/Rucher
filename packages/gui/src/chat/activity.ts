@@ -30,7 +30,7 @@ export function workingRow(
 }
 
 function permissionLine(permission: PendingPermission): string {
-  const target = toolTarget(permission.input);
+  const target = toolTarget(permission.raw);
   return `${permission.tool}${target ? ` ${target}` : ''}`;
 }
 

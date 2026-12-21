@@ -158,8 +158,30 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
     input: Record<string, string>,
     outcome: { status: 'done' } | { status: 'failed'; output: string } = { status: 'done' },
   ): Played[] => [
-    ['chat.tool', { ...from, id: `${id}-${tool}`, name, input, status: 'started' }],
-    ['chat.tool', { ...from, id: `${id}-${tool}`, name, input: null, ...outcome }],
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-${tool}`,
+        name,
+        line: `uses ${name}`,
+        category: 'other',
+        raw: input,
+        status: 'started',
+      },
+    ],
+    [
+      'chat.tool',
+      {
+        ...from,
+        id: `${id}-${tool}`,
+        name,
+        line: `uses ${name}`,
+        category: 'other',
+        raw: null,
+        ...outcome,
+      },
+    ],
   ];
   const thought = (messageId: string, thinking: string, durationMs: number): Played => [
     'chat.reasoning',

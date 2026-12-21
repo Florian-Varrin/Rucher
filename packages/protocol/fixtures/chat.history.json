@@ -19,7 +19,8 @@
           "id": "m1",
           "role": "user",
           "text": "Add a Redis client to shop-api",
-          "at": "2026-12-06T09:59:00.000Z"
+          "at": "2026-12-06T09:59:00.000Z",
+          "context": []
         },
         {
           "id": "m2",
@@ -27,7 +28,8 @@
           "text": "",
           "at": "2026-12-06T09:59:10.000Z",
           "reasoning": "Look for the existing HTTP client setup first.",
-          "reasoningMs": 4000
+          "reasoningMs": 4000,
+          "context": []
         },
         {
           "id": "m3",
@@ -38,34 +40,43 @@
             {
               "id": "toolu_1",
               "name": "Read",
-              "input": {
+              "status": "done",
+              "line": "reads `src/cache.ts`",
+              "category": "read",
+              "target": "src/cache.ts",
+              "raw": {
                 "file_path": "src/cache.ts"
-              },
-              "status": "done"
+              }
             },
             {
               "id": "toolu_2",
               "name": "Bash",
-              "input": {
-                "command": "pnpm test"
-              },
               "status": "failed",
-              "error": "exit code 1"
+              "error": "exit code 1",
+              "line": "runs `pnpm test`",
+              "category": "run",
+              "target": "pnpm test",
+              "raw": {
+                "command": "pnpm test"
+              }
             }
-          ]
+          ],
+          "context": []
         },
         {
           "id": "m4",
           "role": "assistant",
           "text": "Done: client in src/cache.ts.",
-          "at": "2026-12-06T09:59:30.000Z"
+          "at": "2026-12-06T09:59:30.000Z",
+          "context": []
         },
         {
           "id": "m5",
           "role": "user",
           "text": "Agent cache-tests finished",
           "at": "2026-12-06T10:00:00.000Z",
-          "kind": "event"
+          "kind": "event",
+          "context": []
         }
       ],
       "start": 12,

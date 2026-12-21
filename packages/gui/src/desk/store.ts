@@ -77,7 +77,7 @@ export interface Desk {
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
-  // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the
+  // answers: AskUserQuestion's, by question index. scope: 'session' also allows what the
   // permission's sessionGrants list, until the runner ends.
   resolvePermission(
     id: string,
@@ -209,7 +209,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     try {
       const status = await current.request('server.status', {});
       state.compact = status.compact === true;
-      state.harnesses = status.harnesses ?? [];
+      state.harnesses = status.harnesses.map((harness) => harness.id);
       state.warning = status.harness?.warning ?? null;
     } catch {
       state.compact = false;

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
 import { rucherPaths } from '@rucher/system';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
 import { PROTOCOL_VERSION } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -133,7 +133,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const output = io.output.join('');
   expect(output).toContain('session cache (shop)');
   expect(output).toContain('echo: hello');
-  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/s/n)');
+  expect(output).toContain('allow runs `ask rm -rf build`? (y/s/n)');
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
 
   io.output.length = 0;
@@ -184,11 +184,23 @@ test('chat offers allow for the session only when the permission has grants', as
   expect(output).not.toContain('? (y/n)');
 });
 
-test('chat prints AskUserQuestion and refuses Allow without answers', async () => {
+test('chat prints AskUserQuestion, takes answers by number or text, and skips with n', async () => {
   const { io, harness } = await boot();
+  const questions = JSON.stringify({
+    questions: [
+      {
+        question: 'Keep the cron?',
+        header: 'Cron',
+        options: [{ label: 'keep' }, { label: 'drop' }],
+      },
+      { question: 'Which flags?', options: [{ label: 'a' }, { label: 'b' }], multiSelect: true },
+    ],
+  });
   const input = typed(io, [
-    ['use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}', 'AskUserQuestion:'],
-    ['y', 'needs answers'],
+    [`use AskUserQuestion ${questions}`, '1. keep'],
+    ['2', 'Which flags?'],
+    ['1,2', 'allowed'],
+    [`use AskUserQuestion ${questions}`, '1. keep'],
     ['n', 'denied'],
     ['/quit'],
   ]);
@@ -196,12 +208,10 @@ test('chat prints AskUserQuestion and refuses Allow without answers', async () =
     await serverChat(io, { create: { workspace: 'shop', name: 'ask', temp: false } }, input),
   ).toBe(0);
   const output = io.output.join('');
-  expect(output).toContain('Keep the cron?');
-  expect(output).toContain('Allow without answers is refused');
-  expect(output).toContain('AskUserQuestion needs answers: use the GUI, or type n to skip.');
-  expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual([
-    'use AskUserQuestion {"questions":[{"question":"Keep the cron?"}]}',
-  ]);
+  expect(output).toContain('[Cron] Keep the cron?');
+  expect(output).toContain('2. drop');
+  const [first] = [...harness.runners[0]!.answers.values()];
+  expect(first).toEqual({ 0: 'drop', 1: ['a', 'b'] });
 });
 
 test('chat drops a permission answered by another client, and keeps slash commands', async () => {
@@ -222,6 +232,43 @@ test('chat drops a permission answered by another client, and keeps slash comman
     await serverChat(io, { create: { workspace: 'shop', name: 'two', temp: false } }, input),
   ).toBe(0);
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['ask go', 'hello']);
+  other.close();
+});
+
+test('chat shows a queued permission only once it reaches the head', async () => {
+  const { io, server } = await boot();
+  const other = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'gui' },
+  });
+  const question = JSON.stringify({
+    questions: [{ question: 'Keep the cron?', options: [{ label: 'keep' }] }],
+  });
+  const input: ChatInput = {
+    lines: (async function* () {
+      await other.request('chat.send', {
+        session: 'queue',
+        target: { to: 'main' },
+        text: `queue\nask first\nuse AskUserQuestion ${question}`,
+      });
+      await until(() => io.output.join('').includes('allow runs `ask first`?'));
+      await vi.waitFor(async () => {
+        const { runners } = await other.request('state.snapshot', {});
+        expect(runners[0]!.permissions).toHaveLength(2);
+      });
+      expect(io.output.join('')).not.toContain('Keep the cron?');
+      yield 'y';
+      await until(() => io.output.join('').includes('Keep the cron?'));
+      yield '1';
+      await until(() => (io.output.join('').match(/^allowed$/gm) ?? []).length === 2);
+      yield '/quit';
+    })(),
+    prompt: () => {},
+    close: () => {},
+  };
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'queue', temp: false } }, input),
+  ).toBe(0);
   other.close();
 });
 
@@ -297,7 +344,7 @@ test('chat routes @agent, @all and /interrupt @agent, and prints agent lines wit
   ]);
   const output = io.output.join('');
   expect(output).toContain('</rucher-context>\n\nstatus?\n');
-  expect(output).toContain('[look] [agent_done]\n');
+  expect(output).toContain('[look] [uses agent_done]\n');
   expect(output).toContain('[look] [ended: review]\n');
   other.close();
 });

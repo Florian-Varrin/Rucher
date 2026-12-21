@@ -95,12 +95,12 @@ test("AskUserQuestion's answers go by question text, multi-select joined, free t
   expect(questions[0]!.options).toEqual([{ label: 'Redis', description: '' }]);
   expect(askAnswers(questions, { 'Store?': ['Redis'] }, {})).toBeNull();
   expect(askAnswers(questions, { 'Store?': ['Redis'], 'Which caches?': ['A', 'B'] }, {})).toEqual({
-    'Store?': 'Redis',
-    'Which caches?': 'A, B',
+    0: 'Redis',
+    1: 'A, B',
   });
   expect(
     askAnswers(questions, { 'Store?': ['Redis'] }, { 'Which caches?': ' only sessions ' }),
-  ).toEqual({ 'Store?': 'Redis', 'Which caches?': 'only sessions' });
+  ).toEqual({ 0: 'Redis', 1: 'only sessions' });
   expect(askedQuestions({ command: 'ls' })).toBeNull();
 });
 

@@ -34,6 +34,7 @@ import { RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
+import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
 import {
   type HistoryMessage,
   type HistoryPage,
@@ -330,7 +331,7 @@ export function sessionOptions(
 export function createTranslator(
   now: () => number = Date.now,
 ): (message: SDKMessage) => RunnerEvent[] {
-  const tools = new Map<string, string>();
+  const tools = new Map<string, { name: string } & ToolLine>();
   const thoughts: number[] = [];
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
@@ -369,12 +370,14 @@ export function createTranslator(
             }
           }
           if (block.type !== 'tool_use') continue;
-          tools.set(block.id, block.name);
+          const described = describeTool(block.name, block.input);
+          tools.set(block.id, { name: block.name, ...described });
           events.push({
             type: 'tool',
             id: block.id,
             name: block.name,
-            input: block.input,
+            ...described,
+            raw: block.input,
             status: 'started',
           });
         }
@@ -389,11 +392,15 @@ export function createTranslator(
         const events: RunnerEvent[] = [];
         for (const block of content) {
           if (block.type !== 'tool_result') continue;
+          const known = tools.get(block.tool_use_id);
           events.push({
             type: 'tool',
             id: block.tool_use_id,
-            name: tools.get(block.tool_use_id) ?? '',
-            input: null,
+            name: known?.name ?? '',
+            line: known?.line ?? 'uses a tool',
+            category: known?.category ?? 'other',
+            ...(known?.target === undefined ? {} : { target: known.target }),
+            raw: null,
             status: block.is_error ? 'failed' : 'done',
             output: block.content,
           });
@@ -451,6 +458,7 @@ interface AskDetails {
   autoModeUnchecked?: boolean;
   suppressAlwaysAllowRule?: boolean;
   suggestions?: PermissionUpdate[];
+  toolUseID: string;
 }
 
 export function causeOf(tool: string, details: AskDetails): PermissionCause {
@@ -574,6 +582,7 @@ export class ClaudeCodeRunner implements Runner {
     const id = randomUUID();
     const reason = details.decisionReason;
     const grants = sessionGrants(tool, details);
+    const question = tool === 'AskUserQuestion' ? questionOf(input) : null;
     return new Promise((resolve) => {
       this.pending.set(id, {
         input,
@@ -590,7 +599,10 @@ export class ClaudeCodeRunner implements Runner {
         type: 'permission',
         id,
         tool,
-        input,
+        ...describeTool(tool, input),
+        raw: input,
+        toolCallId: details.toolUseID,
+        ...(question ? { question } : {}),
         cause: causeOf(tool, details),
         ...(grants ? { sessionGrants: grants } : {}),
         ...(reason ? { reason } : {}),
@@ -602,7 +614,7 @@ export class ClaudeCodeRunner implements Runner {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: 'once' | 'session',
   ): boolean {
     const pending = this.pending.get(id);
@@ -614,7 +626,7 @@ export class ClaudeCodeRunner implements Runner {
         pending.input,
         allow,
         reason,
-        answers,
+        answers && answersByText(pending.input, answers),
         scope === 'session' ? pending.suggestions : undefined,
       ),
     );

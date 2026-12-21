@@ -148,7 +148,7 @@ onUnmounted(() => props.chat.follow(null));
 function waitingOn(tool: ToolCall): boolean {
   const input = JSON.stringify(tool.input);
   return permissions.value.some(
-    (permission) => permission.tool === tool.name && JSON.stringify(permission.input) === input,
+    (permission) => permission.tool === tool.name && JSON.stringify(permission.raw) === input,
   );
 }
 

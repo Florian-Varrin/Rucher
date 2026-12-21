@@ -31,6 +31,7 @@ import {
   type ContextGaugeView,
   type Harness,
   type HarnessId,
+  type HarnessInfo,
   type InterfaceId,
   type LaunchRequest,
   ProtocolError,
@@ -42,6 +43,7 @@ import {
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
+import { harnessInfo } from './harness-info.ts';
 import {
   type Emit,
   forwardStream,
@@ -225,8 +227,8 @@ export class Runners {
     return this.options.harness.capabilities.compact;
   }
 
-  harnesses(): HarnessId[] {
-    return [this.options.harness.id];
+  harnesses(): HarnessInfo[] {
+    return [harnessInfo(this.options.harness)];
   }
 
   ids(): string[] {
@@ -625,7 +627,7 @@ export class Runners {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean {
     return this.permissions.resolve(id, allow, reason, answers, scope);

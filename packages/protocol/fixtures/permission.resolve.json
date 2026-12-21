@@ -8,7 +8,7 @@
       "id": "perm-5",
       "decision": "allow",
       "answers": {
-        "Which Redis client should the cache use?": "ioredis"
+        "0": "ioredis"
       }
     }
   },

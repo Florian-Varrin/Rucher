@@ -43,7 +43,7 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
   await desk.resolvePermission('perm-3', 'allow');
-  await desk.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
+  await desk.resolvePermission('perm-ask', 'allow', { 0: 'Redis' });
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 
