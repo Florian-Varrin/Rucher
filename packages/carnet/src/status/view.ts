@@ -62,6 +62,7 @@ export interface AgentView {
   harness: string | null;
   model: string | null;
   effort: string | null;
+  context: string | null;
 }
 
 export interface LaunchCardView {
@@ -205,6 +206,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     harness: agent.harness,
     model: agent.model,
     effort: agent.effort,
+    context: agent.context,
   };
 }
 

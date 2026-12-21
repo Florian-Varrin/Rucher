@@ -10,6 +10,7 @@ test('the desk run tag reads as the status pane one', () => {
     { harness: 'grok-build', model: 'grok-4', effort: null },
     { harness: 'other', model: 'opus[1m]' },
     { model: 'sonnet', effort: 'low' },
+    { harness: 'claude-code', context: 'fork', model: 'sonnet', effort: 'medium' },
   ];
   for (const run of runs) expect(runTag(run)).toBe(renderRunTag(run));
 });

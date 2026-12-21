@@ -164,7 +164,7 @@ export function renderStatus(view: StatusView): string {
 
 export function renderReportHeader(agent: AgentView): string {
   const emoji = agent.status === 'closed' ? '' : `${statusEmoji(agent.status)} `;
-  const tag = runTag(agent);
+  const tag = runTag({ ...agent, context: null });
   return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 

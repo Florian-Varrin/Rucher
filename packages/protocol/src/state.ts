@@ -44,6 +44,7 @@ export const AgentViewSchema = z.object({
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
+  context: z.string().nullable().optional(),
 });
 
 // What the main prepares for a launch: the fields of agent.create, but for the card id.

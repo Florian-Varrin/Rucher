@@ -31,6 +31,7 @@ export interface RunParts {
   harness?: string | null | undefined;
   model?: string | null | undefined;
   effort?: string | null | undefined;
+  context?: string | null | undefined;
 }
 
 export function shortModel(model: string): string {
@@ -40,7 +41,7 @@ export function shortModel(model: string): string {
 export function runTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_SHORT[run.harness] ?? run.harness);
   const model = run.model && shortModel(run.model);
-  const parts = [harness, model, run.effort].filter(Boolean);
+  const parts = [harness, run.context, model, run.effort].filter(Boolean);
   return parts.length > 0 ? parts.join('·') : null;
 }
 

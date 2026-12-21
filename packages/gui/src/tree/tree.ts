@@ -116,6 +116,7 @@ export function agentMeta(
       harness: agent.harness ?? harness,
       model: agent.model,
       effort: agent.effort,
+      context: agent.context,
     }),
     workflow,
     agent.status === 'running' && !agent.blocked ? agentAction(agent) : null,
