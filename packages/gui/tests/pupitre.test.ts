@@ -9,6 +9,7 @@ import {
   type MethodResult,
   type Transport,
 } from '@rucher/protocol';
+import agentListFixture from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -241,6 +242,31 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   expect(snapshots()).toBe(before + 1);
   expect(pupitre.state.snapshot!.seq).toBe(seq + 1);
   pupitre.stop();
+});
+
+test('a new wait notifies for a server session only, not a terminal one', async () => {
+  const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
+  const server = state.workspaces[0]!.sessions[0]!;
+  const terminal = { ...structuredClone(server), id: 'terminal', interface: 'claude-code' };
+  state.workspaces[0]!.sessions.push(terminal);
+  const notified: string[] = [];
+  const pupitre = createPupitre({
+    ...mockPlatform(),
+    connect() {
+      const [client, transport] = memoryTransportPair();
+      serveMock(transport, state);
+      return Promise.resolve(client);
+    },
+    notify: (_title, body) => notified.push(body),
+  });
+  await pupitre.start();
+
+  const agent = agentListFixture.response.result.agents[0]!;
+  server.waiting.push({ ...agent, name: 'on-server' } as never);
+  terminal.waiting.push({ ...agent, name: 'in-terminal' } as never);
+  await pupitre.resolvePermission('perm-3', 'allow');
+  pupitre.stop();
+  expect(notified).toEqual(['on-server']);
 });
 
 async function renderPupitre(

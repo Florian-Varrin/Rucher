@@ -256,10 +256,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     state.error = (error as Error).message;
   }
 
+  // A terminal session's waits are told in its terminal.
   function waitingKeys(): Set<string> {
     const keys = new Set<string>();
     for (const workspace of state.snapshot?.workspaces ?? []) {
       for (const session of workspace.sessions) {
+        if (session.interface !== 'rucher') continue;
         for (const agent of session.waiting) keys.add(`${session.id}/${agent.name}`);
       }
     }
