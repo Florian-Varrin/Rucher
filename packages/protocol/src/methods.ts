@@ -19,6 +19,10 @@ import {
   AgentReportResultSchema,
   AnswerResultSchema,
   DecideResultSchema,
+  DiscussionListParamsSchema,
+  DiscussionListResultSchema,
+  DiscussionOpenParamsSchema,
+  DiscussionOpenResultSchema,
   FindingsDecideParamsSchema,
   FindingsListParamsSchema,
   FindingsListResultSchema,
@@ -143,9 +147,6 @@ export const ServerStopResultSchema = z.object({
 const empty = z.object({});
 const sessionResult = z.object({ session: SessionSummarySchema });
 
-const A2 = 'core-api (A2)';
-const V16 = 'v16';
-
 export const METHODS = {
   initialize: finalMethod(InitializeParamsSchema, InitializeResultSchema),
   'server.status': finalMethod(empty, ServerStatusResultSchema),
@@ -186,10 +187,10 @@ export const METHODS = {
   'questions.answer': finalMethod(QuestionsAnswerParamsSchema, AnswerResultSchema),
   'findings.list': finalMethod(FindingsListParamsSchema, FindingsListResultSchema),
   'findings.decide': finalMethod(FindingsDecideParamsSchema, DecideResultSchema),
-  // A thread per item under discussion; it proposes, the human confirms through decide or answer.
-  'discussion.open': draft(`${V16}, ${A2}`, ['agent', 'item', 'n']),
-  'discussion.list': draft(`${V16}, ${A2}`),
-  'discussion.propose': draft(`${V16}, ${A2}`, ['outcome']),
+  // A thread per item under discussion, chatted with as the target `thread`. The agent proposes
+  // through its own tool; the supervisor confirms through decide or answer.
+  'discussion.open': finalMethod(DiscussionOpenParamsSchema, DiscussionOpenResultSchema),
+  'discussion.list': finalMethod(DiscussionListParamsSchema, DiscussionListResultSchema),
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
 

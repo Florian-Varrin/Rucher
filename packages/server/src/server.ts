@@ -29,6 +29,7 @@ import {
   modifiedContext,
   openCarnetStore,
   promotedContext,
+  threadView,
   questionsData,
   enrichAgent,
   enrichStatusView,
@@ -45,6 +46,7 @@ import {
   type ChatSendParams,
   type ChatTarget,
   type ClientInfo,
+  type DiscussionItem,
   encodeLine,
   ERROR_CODES,
   type EventName,
@@ -67,11 +69,11 @@ import {
   success,
   type Transport,
   type PermissionScope,
-  type ChatMessageSchema,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
 import { definitionHandlers } from './definitions.ts';
+import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
 import { mainHistory } from './history-lines.ts';
@@ -80,26 +82,7 @@ import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
-// `at` is when the transcript recorded the entry, when it did.
-export type HistoryEntry = Omit<z.infer<typeof ChatMessageSchema>, 'at'> & { at?: string };
-
-export interface HistoryPage {
-  messages: HistoryEntry[];
-  start: number;
-  total: number;
-  restarted?: true;
-}
-
-export interface HistoryReader {
-  (
-    session: string,
-    cwd: string,
-    query: { limit: number; afterMax?: number; before?: string; after?: string },
-  ): Promise<HistoryPage>;
-}
-
 const HISTORY_CHUNK = 50;
-const HISTORY_MAX = 1000;
 const AGENT_LINES_HISTORY = 2000;
 
 export interface ServerOptions {
@@ -130,6 +113,8 @@ export interface HarnessStatus {
   source: string;
   warning: string | null;
 }
+
+export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
 export interface RunningServer {
   socketPath: string;
@@ -397,6 +382,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.history': async (params: {
       session: string;
       agent?: string;
+      thread?: number;
       limit?: number;
       before?: string;
       after?: string;
@@ -411,6 +397,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
       const timed = (page: HistoryPage) =>
         page.messages.map((message) => ({ ...message, at: message.at ?? null }));
+      if (params.thread !== undefined) {
+        const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
+        const page = await threadHistory(
+          options.history,
+          agent.harnessRef,
+          agentFence(carnet, agent).cwd,
+          carnet.discussions.turns(discussion.id),
+          discussion.settledAt,
+          query,
+        );
+        return { ...page, messages: timed(page) };
+      }
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         const page = agent.harnessRef
@@ -608,6 +606,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ]);
       await carryOut(result.effects);
       return decideResultData(carnet, result);
+    },
+    'discussion.open': (
+      params: { session: string; agent: string; item: DiscussionItem; n: number },
+      connection,
+    ) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const { discussion, opened } = carnet.discussions.openThread(
+        session.id,
+        params.agent,
+        params.item,
+        params.n,
+      );
+      if (opened) tellMain(connection, carnet, session.id, discussionContexts([discussion]));
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { thread: threadView(discussion) };
+    },
+    'discussion.list': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        threads: carnet.discussions.listThreads(session.id, params.agent).map(threadView),
+      };
     },
     'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -843,6 +862,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
+      history: options.history,
     });
     mcp = await startMcpListener(
       store,

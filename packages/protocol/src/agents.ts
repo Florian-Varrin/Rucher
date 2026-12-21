@@ -293,6 +293,43 @@ export const AgentCloseResultSchema = z.object({
 
 const discussing = z.array(itemNumber);
 
+export const DISCUSSION_ITEMS = ['finding', 'question'] as const;
+export type DiscussionItem = (typeof DISCUSSION_ITEMS)[number];
+
+// What the agent proposes once a thread agrees on an outcome: the supervisor confirms it through
+// questions.answer or findings.decide, or puts it off.
+export const DiscussionProposalSchema = z.union([
+  z.object({ answer: z.string().min(1) }),
+  z.object({ decision: z.enum(FINDING_DECISIONS), reason: z.string().min(1).optional() }),
+]);
+export type DiscussionProposal = z.infer<typeof DiscussionProposalSchema>;
+
+// A thread: the discussion of one finding or question with its agent, by its id.
+export const ThreadSchema = z.object({
+  id: z.number().int().positive(),
+  agent,
+  item: z.enum(DISCUSSION_ITEMS),
+  n: itemNumber,
+  // Of the agent's findings or questions.
+  total: itemNumber,
+  openedAt: z.string(),
+  proposal: DiscussionProposalSchema.nullable(),
+});
+export type Thread = z.infer<typeof ThreadSchema>;
+
+// Opening an item already under discussion returns its thread.
+export const DiscussionOpenParamsSchema = z.object({
+  session,
+  agent,
+  item: z.enum(DISCUSSION_ITEMS),
+  n: itemNumber,
+});
+export const DiscussionOpenResultSchema = z.object({ thread: ThreadSchema });
+
+// The open threads of the session, or of one agent.
+export const DiscussionListParamsSchema = z.object({ session, agent: agent.optional() });
+export const DiscussionListResultSchema = z.object({ threads: z.array(ThreadSchema) });
+
 // Without all, the open ones only.
 export const QuestionsListParamsSchema = z.object({ session, agent, all: z.boolean().optional() });
 export const QuestionsListResultSchema = z.object({

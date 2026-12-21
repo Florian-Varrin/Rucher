@@ -1031,6 +1031,18 @@ CREATE TABLE agent_lines (
 );
 CREATE INDEX agent_lines_session ON agent_lines(session, at);
 `,
+  // A discussion is a thread with its agent: the agent's proposal, where the thread begins in the
+  // agent's transcript, and where each of its turns begins.
+  `
+ALTER TABLE discussions ADD COLUMN proposal TEXT;
+ALTER TABLE discussions ADD COLUMN started_at_ref TEXT;
+CREATE TABLE discussion_turns (
+  id INTEGER PRIMARY KEY,
+  discussion_id INTEGER NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  start_ref TEXT NOT NULL
+);
+CREATE INDEX discussion_turns_discussion ON discussion_turns(discussion_id);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

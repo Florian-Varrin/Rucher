@@ -58,24 +58,26 @@ export class FakeRunner implements Runner {
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
     this.output.push({ type: 'activity', activity: 'working' });
+    // What the supervisor wrote: the server's own context block is not part of the script.
+    const text = input.text.replace(/^<rucher-context>[\s\S]*?<\/rucher-context>\s*/, '');
     // Each line of "queue" asks its own permission in the same turn.
-    if (input.text.startsWith('queue\n')) {
-      for (const line of input.text.split('\n').slice(1)) await this.send({ text: line });
+    if (text.startsWith('queue\n')) {
+      for (const line of text.split('\n').slice(1)) await this.send({ text: line });
       return;
     }
-    const use = /^use (\S+)\s*(.*)$/s.exec(input.text);
-    if (input.text.startsWith('ask ') || use) {
+    const use = /^use (\S+)\s*(.*)$/s.exec(text);
+    if (text.startsWith('ask ') || use) {
       const id = randomUUID();
       const allowed = new Promise<boolean>((resolve) => this.pending.set(id, resolve));
       this.output.push({ type: 'activity', activity: 'waiting' });
       const tool = use ? use[1]! : 'Bash';
-      const args = use ? (JSON.parse(use[2] || '{}') as unknown) : { command: input.text };
+      const args = use ? (JSON.parse(use[2] || '{}') as unknown) : { command: text };
       const asked = (args as { questions?: Record<string, unknown>[] }).questions;
       this.output.push({
         type: 'permission',
         id,
         tool,
-        line: use ? `uses ${tool}` : `runs \`${input.text}\``,
+        line: use ? `uses ${tool}` : `runs \`${text}\``,
         category: use ? 'other' : 'run',
         raw: args,
         toolCallId: `call-${id}`,
@@ -96,12 +98,12 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
-    const calls = input.text.split('\n').filter((line) => line.startsWith('call '));
+    const calls = text.split('\n').filter((line) => line.startsWith('call '));
     if (calls.length > 0) {
       this.script = this.script.then(() => this.run(calls));
       return this.script;
     }
-    if (input.text.startsWith('fail ')) {
+    if (text.startsWith('fail ')) {
       this.output.push({ type: 'turn-end', reason: 'failed' });
       return;
     }

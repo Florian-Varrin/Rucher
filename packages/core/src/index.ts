@@ -253,6 +253,7 @@ export {
   prepareAgentStart,
   runsAgents,
 } from './agent-runtime.ts';
+export { type ProposalInput, threadView } from './actions/discussions.ts';
 export {
   answeredContexts,
   closedContext,

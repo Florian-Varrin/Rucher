@@ -214,15 +214,17 @@ export function forwardStream(
   session: string,
   agent: string | undefined,
   event: RunnerEvent,
+  thread?: number,
 ): boolean {
   const source = from(session, agent);
+  const chat = thread === undefined ? source : { ...source, thread };
   switch (event.type) {
     case 'delta':
-      emit('chat.delta', { ...source, messageId: event.messageId, text: event.text });
+      emit('chat.delta', { ...chat, messageId: event.messageId, text: event.text });
       return true;
     case 'message':
       emit('chat.message', {
-        ...source,
+        ...chat,
         messageId: event.messageId,
         role: event.role,
         text: event.text,
@@ -230,12 +232,12 @@ export function forwardStream(
       return true;
     case 'reasoning': {
       const { type: _type, ...reasoning } = event;
-      emit('chat.reasoning', { ...source, ...reasoning });
+      emit('chat.reasoning', { ...chat, ...reasoning });
       return true;
     }
     case 'tool': {
       const { type: _type, ...tool } = event;
-      emit('chat.tool', { ...source, ...tool });
+      emit('chat.tool', { ...chat, ...tool });
       return true;
     }
     case 'usage': {

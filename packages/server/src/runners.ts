@@ -51,6 +51,7 @@ import {
   harnessPermissionMode,
   Permissions,
 } from './runner-events.ts';
+import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
@@ -81,6 +82,7 @@ export interface RunnersOptions {
   // After a Carnet write, so subscribers see it without waiting for the next poll.
   changed: () => void;
   log: (line: string) => void;
+  history: HistoryReader;
   closeTimeoutMs?: number | undefined;
 }
 
@@ -493,7 +495,9 @@ export class Runners {
         return this.sendMain(reference, input);
       case 'agent': {
         const { carnet, session } = this.resolve(reference);
-        await this.agents.send(carnet.agents.require(session.id, target.name).id, input);
+        const agent = carnet.agents.require(session.id, target.name);
+        this.agents.refuseDuringThread(agent);
+        await this.agents.send(agent.id, input);
         return true;
       }
       case 'all': {
@@ -503,11 +507,12 @@ export class Runners {
         for (const id of working) await this.agents.send(id, input);
         return true;
       }
-      case 'thread':
-        throw new ProtocolError(
-          ERROR_CODES.NOT_SUPPORTED,
-          'Messages to a thread come with the discussions in the server',
-        );
+      case 'thread': {
+        const { carnet, session } = this.resolve(reference);
+        const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
+        await this.agents.sendThread(carnet, agent, discussion, input);
+        return true;
+      }
     }
   }
 
@@ -561,7 +566,9 @@ export class Runners {
         return interrupted;
       }
       case 'thread':
-        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to interrupt');
+        return this.agents.interrupt(
+          carnet.discussions.requireThread(session.id, target.id).agent.id,
+        );
       case 'main':
         return this.interruptMain(session);
     }
@@ -590,7 +597,10 @@ export class Runners {
         return compacted;
       }
       case 'thread':
-        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to compact');
+        throw new ProtocolError(
+          ERROR_CODES.NOT_SUPPORTED,
+          'A thread cannot be compacted: compact its agent',
+        );
       case 'main':
         return this.compactMain(session, focus);
     }

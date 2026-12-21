@@ -1,4 +1,5 @@
 import {
+  type DiscussionProposal,
   type InterfaceId,
   type LaunchProposalFields,
   type LaunchRequest,
@@ -75,11 +76,17 @@ import {
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
 import {
+  type Discussion,
   type DiscussionItem,
+  discussionById,
   openDiscussions,
   openDiscussionsInSession,
   openDiscussionsOf,
   type SettledItem,
+  setDiscussionProposal,
+  startDiscussionTurn,
+  undoDiscussionTurn,
+  discussionTurns,
   settleDiscussions,
 } from '@rucher/carnet';
 import { discussionReminder } from '@rucher/render';
@@ -236,6 +243,15 @@ import {
   type StepAgentInput,
   type StepResult,
 } from './actions/agents.ts';
+import {
+  findThread,
+  listThreads,
+  openThread,
+  type ProposalInput,
+  proposeOutcome,
+  requireThread,
+  threadMessage,
+} from './actions/discussions.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
@@ -703,6 +719,21 @@ export class Carnet {
       item: DiscussionItem | null,
       settled: readonly SettledItem[] | null,
     ) => this.write(() => settleDiscussions(this.ctx, agentId, item, settled)),
+    byId: (id: number) => discussionById(this.ctx, id),
+    openThread: (session: string, agent: string, item: DiscussionItem, n: number) =>
+      this.write(() => openThread(this, session, agent, item, n)),
+    listThreads: (session: string, agent?: string) => listThreads(this, session, agent),
+    thread: (session: string, id: number) => findThread(this, session, id),
+    requireThread: (session: string, id: number) => requireThread(this, session, id),
+    propose: (id: number, proposal: DiscussionProposal) =>
+      this.write(() => setDiscussionProposal(this.ctx, id, proposal)),
+    proposeOutcome: (session: string, agent: string, input: ProposalInput) =>
+      this.write(() => proposeOutcome(this, session, agent, input)),
+    turns: (id: number) => discussionTurns(this.ctx, id),
+    startTurn: (id: number, ref: string) =>
+      this.write(() => startDiscussionTurn(this.ctx, id, ref)),
+    undoTurn: (id: number, ref: string) => this.write(() => undoDiscussionTurn(this.ctx, id, ref)),
+    message: (discussion: Discussion, text: string) => threadMessage(this, discussion, text),
   };
 
   readonly findings = {

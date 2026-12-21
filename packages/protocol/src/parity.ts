@@ -74,6 +74,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'questions.answer': { action: 'agents.answer', tool: 'agent_answer' },
   'findings.list': { action: 'findings.list', tool: 'review_findings' },
   'findings.decide': { action: 'findings.decideAndClose', tool: 'review_decide' },
+  'discussion.open': {
+    action: 'discussions.openThread',
+    tool: null,
+    reason: 'A main opens a discussion with discuss in review_decide or agent_answer',
+  },
+  'discussion.list': {
+    action: 'discussions.listThreads',
+    tool: null,
+    reason: 'A main reads the discussions in review_findings and agent_questions',
+  },
   'permission.resolve': {
     action: 'runners.resolvePermission',
     tool: null,

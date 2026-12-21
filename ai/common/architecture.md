@@ -43,7 +43,7 @@ Each package imports only those below it; `vite.config.ts` (`ALLOWED_IMPORTS`) m
 
 Views (status pane, status line, `agent_report`) are computed from the database, never maintained by the model.
 
-The `discussions` table (schema v25, `packages/carnet/src/discussions.ts`, sync of the 💬 status in `packages/core/src/actions/discussions.ts`) holds a finding or question under discussion: `agent_id`, `item`, `n`, `opened_at`, `settled_at`, `outcome`, and `harness_ref` for a harness that gives the discussion its own thread. At most one open per item; it is the same state whatever interface drives the session.
+The `discussions` table (schema v25, `packages/carnet/src/discussions.ts`, sync of the 💬 status in `packages/core/src/actions/discussions.ts`) holds a finding or question under discussion: `agent_id`, `item`, `n`, `opened_at`, `settled_at`, `outcome`, `harness_ref` for a harness that gives the discussion its own thread, and, since schema v38, `proposal` (JSON the agent wrote with `discussion_propose`: `{answer}` or `{decision, reason?}`) and `started_at_ref` (the newest entry of the agent's transcript before the thread's first message, `''` for an empty one), with `discussion_turns` holding where each turn of the thread begins (they bound its history). At most one open per item; it is the same state whatever interface drives the session. In a server session a discussion is also a chat target (`{to: 'thread', id}`, `discussion.open|list`, `docs/server.md`): `AgentRunners.sendThread` resumes the agent and tags its chat events with the thread id.
 
 Schema v31 adds two tables for the server, outside the changes feed and the search index, both deleted with their session and moved by a session merge; an agent deleted under them leaves `agent_id` null:
 

@@ -183,6 +183,8 @@ export const ChatHistoryParamsSchema = z
   .object({
     session,
     agent: z.string().min(1).optional(),
+    // A thread: only the entries of that discussion; exclusive with agent.
+    thread: z.number().int().positive().optional(),
     // The chunk size: 50 when omitted, at most 1000.
     limit: z.number().int().positive().optional(),
     // Entry ids: the entries just before it, or every one after it (up to 1000).
@@ -192,6 +194,10 @@ export const ChatHistoryParamsSchema = z
   .refine((params) => params.before === undefined || params.after === undefined, {
     message: 'before and after are exclusive',
     path: ['after'],
+  })
+  .refine((params) => params.agent === undefined || params.thread === undefined, {
+    message: 'agent and thread are exclusive',
+    path: ['thread'],
   });
 export const ChatHistoryResultSchema = z.object({
   messages: z.array(ChatMessageSchema),
@@ -237,6 +243,8 @@ export const QueueReorderResultSchema = z.object({
 const fromSession = { session };
 // Events of a runner: an absent agent means the session's main.
 const fromRunner = { session, agent: z.string().min(1).optional() };
+// The chat of an agent in a thread carries its id; absent, the entry is not part of a thread.
+const fromChat = { ...fromRunner, thread: z.number().int().positive().optional() };
 
 export const ChangesEventSchema = z.object({ changes: z.array(ChangeSchema) });
 export const SessionChangedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
@@ -247,12 +255,12 @@ export const TurnChangedEventSchema = z.object({
 export const JournalAppendedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
 
 export const ChatDeltaEventSchema = z.object({
-  ...fromRunner,
+  ...fromChat,
   messageId: z.string(),
   text: z.string(),
 });
 export const ChatTextMessageEventSchema = z.object({
-  ...fromRunner,
+  ...fromChat,
   messageId: z.string(),
   role: z.enum(['assistant', 'user']),
   text: z.string(),
@@ -278,13 +286,13 @@ export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
 export type ChatAgentMessageEvent = z.infer<typeof ChatAgentMessageEventSchema>;
 
 export const ChatReasoningEventSchema = z.object({
-  ...fromRunner,
+  ...fromChat,
   messageId: z.string(),
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
 export const ChatToolEventSchema = z.object({
-  ...fromRunner,
+  ...fromChat,
   ...ToolCallSchema.omit({ error: true }).shape,
 });
 export const UsageEventSchema = z.object({

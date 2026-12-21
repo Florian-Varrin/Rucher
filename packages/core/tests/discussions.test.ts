@@ -227,3 +227,91 @@ test('each discussion opened or settled moves the feed, even when the status sta
     ['update', expect.objectContaining({ item: 'finding', n: 1, settled: 1 })],
   ]);
 });
+
+test('a thread opens like discuss, keeps its thread when opened again, and lists with its proposal', () => {
+  const { carnet, root } = withSession();
+  plan(carnet, root);
+  const { discussion, opened } = carnet.discussions.openThread(SESSION, 'cache', 'question', 2);
+  expect(opened).toBe(true);
+  expect(discussion).toMatchObject({ agent: 'cache', item: 'question', n: 2, proposal: null });
+  expect(status(carnet, 'cache')).toBe('discussing');
+  const again = carnet.discussions.openThread(SESSION, 'cache', 'question', 2);
+  expect(again).toMatchObject({ opened: false, discussion: { id: discussion.id } });
+  expect(() => carnet.discussions.openThread(SESSION, 'cache', 'question', 9)).toThrow(
+    /No question 9/,
+  );
+  expect(carnet.discussions.listThreads(SESSION, 'cache')).toHaveLength(1);
+  expect(carnet.discussions.listThreads(SESSION)).toHaveLength(1);
+
+  const proposed = carnet.discussions.proposeOutcome(SESSION, 'cache', {
+    item: 'question',
+    n: 2,
+    answer: ' 2 h ',
+  });
+  expect(proposed.proposal).toEqual({ answer: '2 h' });
+  expect(carnet.discussions.listThreads(SESSION, 'cache')[0]?.proposal).toEqual({ answer: '2 h' });
+
+  tool(carnet, 'agent_answer', { name: 'cache', answers: [{ n: 2, answer: '2 h' }] });
+  expect(carnet.discussions.byId(discussion.id)?.settledAt).not.toBeNull();
+  expect(() => carnet.discussions.requireThread(SESSION, discussion.id)).toThrow(/settled/);
+  expect(carnet.discussions.thread(SESSION, discussion.id).discussion.id).toBe(discussion.id);
+  expect(() => carnet.discussions.thread(SESSION, 99)).toThrow(/No thread 99/);
+});
+
+test('a proposal takes what its item takes, and a discussion to hold it', () => {
+  const { carnet, root } = withSession();
+  review(carnet, root);
+  carnet.discussions.openThread(SESSION, 'auth-check', 'finding', 2);
+  const propose = (input: Record<string, unknown>) =>
+    carnet.discussions.proposeOutcome(SESSION, 'auth-check', {
+      item: 'finding',
+      n: 2,
+      ...input,
+    });
+  expect(() => propose({ answer: 'x' })).toThrow(/takes a decision/);
+  expect(() => propose({})).toThrow(/takes a decision/);
+  expect(() => propose({ decision: 'ignored' })).toThrow(/needs a reason/);
+  expect(propose({ decision: 'ignored', reason: 'a rename' }).proposal).toEqual({
+    decision: 'ignored',
+    reason: 'a rename',
+  });
+  expect(() => propose({ n: 3, decision: 'fix' })).toThrow(/finding 3 under discussion/);
+  expect(() =>
+    carnet.discussions.proposeOutcome(SESSION, 'auth-check', {
+      item: 'question',
+      n: 1,
+      decision: 'fix',
+    }),
+  ).toThrow(/under discussion/);
+});
+
+test('the first message of a thread opens it, the next ones name the item', () => {
+  const { carnet, root } = withSession();
+  plan(carnet, root);
+  const { discussion } = carnet.discussions.openThread(SESSION, 'cache', 'question', 1);
+  const first = carnet.discussions.message(discussion, 'why Redis?');
+  expect(first).toMatch(
+    /^<rucher-context>\nThe supervisor opens a discussion with you on question Q 1\/2/,
+  );
+  expect(first).toContain('Where?\nRecommendation: Redis');
+  expect(first).toContain('call discussion_propose with an answer');
+  expect(first.endsWith('</rucher-context>\n\nwhy Redis?')).toBe(true);
+  carnet.discussions.startTurn(discussion.id, 'e7');
+  const started = carnet.discussions.byId(discussion.id)!;
+  expect(started.startedAtRef).toBe('e7');
+  expect(carnet.discussions.message(started, 'and a TTL?')).toBe(
+    '<rucher-context>\nRe Q 1/2\n</rucher-context>\n\nand a TTL?',
+  );
+});
+
+test('discussion_propose is a tool of the discussing agent, in a server session', () => {
+  const { carnet, root } = withSession();
+  plan(carnet, root);
+  carnet.discussions.openThread(SESSION, 'cache', 'question', 1);
+  expect(
+    tool(carnet, 'discussion_propose', { name: 'cache', item: 'question', n: 1, answer: 'Redis' }),
+  ).toBe('Q 1/2 proposal recorded: end your turn, the supervisor confirms it');
+  const definition = TOOLS.find((candidate) => candidate.name === 'discussion_propose')!;
+  expect(definition).toMatchObject({ caller: 'agent', modes: ['server'] });
+  expect(carnet.discussions.listThreads(SESSION)[0]?.proposal).toEqual({ answer: 'Redis' });
+});

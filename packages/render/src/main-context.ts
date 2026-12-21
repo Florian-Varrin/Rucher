@@ -143,8 +143,8 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `report injected${by(actor)} (${data.part}), below`,
     body: data.text.trim(),
   }),
-  'discussion.opened': (data: DiscussionLine, actor) => ({
-    line: `discussion opened${by(actor)} on ${data.item} ${data.n}/${data.total}: the human continues it in this chat`,
+  'discussion.opened': (data: DiscussionLine) => ({
+    line: `${data.item} ${data.n}/${data.total} is being discussed by the supervisor with ${data.name} in its thread; wait for the decision or answer`,
   }),
   'agent.promoted': (data: PromotedLine, actor) => ({
     line: `promoted${by(actor)} · ${data.kind} · ${data.mode}${data.replaced ? ` · replaces ${data.replaced}` : ''}`,

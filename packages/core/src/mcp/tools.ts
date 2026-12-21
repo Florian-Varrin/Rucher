@@ -6,7 +6,7 @@ import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
 import { EVENT_TYPES } from '@rucher/carnet';
 import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
-import { DISCUSS } from '@rucher/carnet';
+import { DISCUSS, DISCUSSION_ITEMS } from '@rucher/carnet';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '@rucher/carnet';
 import {
   answerQuestionsText,
@@ -31,7 +31,7 @@ import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@ru
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
 import { AGENT_STEPS } from '../steps.ts';
-import { resourcesLine, resourcesText, stepText } from '@rucher/render';
+import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
 import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
 import { agentResources } from '../resources.ts';
 
@@ -400,6 +400,35 @@ const agentDone = defineTool({
         ? `${outcome} once you stop; reply now with one line that carries no results`
         : outcome;
     return { text: ignored ? `${text}\n${ignored}` : text };
+  },
+});
+
+const discussionPropose = defineTool({
+  name: 'discussion_propose',
+  access: 'write',
+  caller: 'agent',
+  modes: SERVER_ONLY,
+  description:
+    'In a discussion thread only: propose the outcome agreed with the supervisor, who confirms it. A question takes an answer, a finding a decision (ignored needs a reason). Then end your turn.',
+  schema: z.object({
+    name: agentName,
+    item: z.enum(DISCUSSION_ITEMS),
+    n: z.number().int().min(1),
+    answer: z.string().min(1).optional().describe('A question: the answer'),
+    decision: z.enum(FINDING_DECISIONS).optional().describe('A finding: the decision'),
+    reason: z.string().min(1).optional().describe('A finding: why'),
+  }),
+  run: (carnet, sessionId, args) => {
+    const discussion = carnet.discussions.proposeOutcome(sessionId, args.name, {
+      item: args.item,
+      n: args.n,
+      answer: args.answer,
+      decision: args.decision,
+      reason: args.reason,
+    });
+    return {
+      text: `${discussionLabel(discussion)} proposal recorded: end your turn, the supervisor confirms it`,
+    };
   },
 });
 
@@ -873,6 +902,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentModify,
   agentUpdate,
   agentDone,
+  discussionPropose,
   agentDrop,
   agentStep,
   agentList,

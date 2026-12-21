@@ -201,7 +201,7 @@ test('an inject and a discussion from a client are queued; a blocked end says wh
   expect(text).toContain('ended · answer · 1 question · waits on the human');
   expect(text).toContain('report injected by the human (gui) (full report), below');
   expect(text).toContain('carts expire in cron.ts');
-  expect(text).toContain('discussion opened by the human (gui) on question 1/1');
+  expect(text).toContain('question 1/1 is being discussed by the supervisor with');
   expect(text).toContain('agent probe launched');
   expect(text).toContain('blocked: redis down · waits on the human');
 });

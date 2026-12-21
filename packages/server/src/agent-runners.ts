@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   type Agent,
+  agentFence,
   type Carnet,
   type CarnetStore,
   type AgentLiveResources,
   contextSettings,
+  type Discussion,
   endedContext,
   prepareAgentStart,
   type Session,
@@ -31,6 +33,7 @@ import {
   harnessPermissionMode,
   type Permissions,
 } from './runner-events.ts';
+import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
 export const STOPPED_BY_RESTART = 'stopped: server restarted';
@@ -71,6 +74,7 @@ export interface AgentRunnersOptions {
   log: (line: string) => void;
   main: (session: Session) => MainState;
   openMain: (session: Session) => void;
+  history: HistoryReader;
   closeTimeoutMs?: number | undefined;
 }
 
@@ -121,6 +125,9 @@ export class AgentRunners {
   // Forks launched while their main was in a turn: they start from the whole turn once it ends.
   // The deferred flag is on the agent row; the waiting messages stay in memory.
   private readonly deferred = new Map<number, { session: string; messages: RunnerInput[] }>();
+  // The thread an agent's turn answers, until that turn ends.
+  private readonly threads = new Map<number, number>();
+  private readonly starting = new Map<number, Promise<void>>();
 
   constructor(private readonly options: AgentRunnersOptions) {}
 
@@ -367,6 +374,87 @@ export class AgentRunners {
     await this.start(carnet, agent, carnet.sessions.require(agent.session), 'resume', [input]);
   }
 
+  /** A message of the supervisor in a thread: it resumes the agent, which stays discussing. */
+  async sendThread(
+    carnet: Carnet,
+    agent: Agent,
+    discussion: Discussion,
+    input: RunnerInput,
+  ): Promise<void> {
+    if (!this.live.has(agent.id) && !agent.harnessRef) {
+      throw new ProtocolError(
+        ERROR_CODES.NOT_SUPPORTED,
+        `${agent.name} cannot be resumed: it has no conversation to continue`,
+      );
+    }
+    const answering = this.threads.get(agent.id);
+    if (answering !== undefined && answering !== discussion.id) {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is answering thread ${answering}: wait for its turn to end`,
+      );
+    }
+    const live = this.live.get(agent.id);
+    if (answering === undefined && live && live.activity !== 'idle') {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is in a turn outside any thread: wait for it to end`,
+      );
+    }
+    // Taken before any await, so two first messages to different threads cannot both pass.
+    this.threads.set(agent.id, discussion.id);
+    const fresh = answering === undefined;
+    let ref: string | undefined;
+    try {
+      // A message while the thread's own turn runs joins that turn, once its start is recorded.
+      if (fresh) {
+        const start = (async () => {
+          ref = await this.transcriptEnd(carnet, agent);
+          carnet.discussions.startTurn(discussion.id, ref);
+        })();
+        this.starting.set(agent.id, start);
+        await start;
+      } else {
+        await this.starting.get(agent.id);
+      }
+      const current = fresh ? discussion : (carnet.discussions.byId(discussion.id) ?? discussion);
+      const text = carnet.discussions.message(current, input.text);
+      await this.send(agent.id, { ...input, text });
+    } catch (error) {
+      if (fresh) {
+        if (ref !== undefined) carnet.discussions.undoTurn(discussion.id, ref);
+        this.threads.delete(agent.id);
+      }
+      throw error;
+    } finally {
+      if (fresh) this.starting.delete(agent.id);
+    }
+  }
+
+  /** A message outside any thread would join the turn that answers one. */
+  refuseDuringThread(agent: Agent): void {
+    const answering = this.threads.get(agent.id);
+    if (answering !== undefined) {
+      throw new RucherError(
+        'THREAD_BUSY',
+        `${agent.name} is answering thread ${answering}: wait for its turn to end`,
+      );
+    }
+  }
+
+  private async transcriptEnd(carnet: Carnet, agent: Agent): Promise<string> {
+    if (!agent.harnessRef) return '';
+    try {
+      const page = await this.options.history(agent.harnessRef, agentFence(carnet, agent).cwd, {
+        limit: 1,
+      });
+      return page.messages.at(-1)?.id ?? '';
+    } catch (error) {
+      this.options.log(`agent ${agent.name} transcript not read: ${(error as Error).message}`);
+      return '';
+    }
+  }
+
   wake(id: number, message: string): Promise<void> {
     return this.guarded(id, 'did not resume', () => this.send(id, message));
   }
@@ -466,6 +554,7 @@ export class AgentRunners {
 
   private release(live: AgentLive): void {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
+    this.threads.delete(live.id);
     this.options.tokens.revoke(live.token);
     this.options.permissions.forget(live.runner);
     live.activity = 'idle';
@@ -521,7 +610,8 @@ export class AgentRunners {
           live.usage = addUsage(live.usage, event);
           live.turnTokens = undefined;
         }
-        if (forwardStream(emit, live.session, live.name, event)) continue;
+        if (forwardStream(emit, live.session, live.name, event, this.threads.get(live.id)))
+          continue;
         switch (event.type) {
           case 'permission':
             permissions.request(live.runner, live.session, live, event);
@@ -556,6 +646,7 @@ export class AgentRunners {
           }
           case 'turn-end':
             live.activity = 'idle';
+            this.threads.delete(live.id);
             this.status(live);
             try {
               this.turnEnded(carnet, live);
