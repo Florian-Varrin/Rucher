@@ -6,6 +6,7 @@ import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
+import { readyCards, readyLine, requestedCards, requestedLine } from '../launch/launch.ts';
 import { createReorder, openGesture, revealTarget } from './actions.ts';
 import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
 import type { AgentView } from './status.ts';
@@ -153,8 +154,11 @@ const strays = computed(() =>
 
 const mainPermissions = computed(() => permissionsOf(null));
 const mainTurn = computed(() => (mainWaits(view.value) ? TURN_MARKS[view.value.turn] : null));
+const ready = computed(() => readyCards(view.value));
+const requested = computed(() => requestedCards(view.value));
 const waitingCount = computed(
   () =>
+    ready.value.length +
     (mainTurn.value ? 1 : 0) +
     mainPermissions.value.length +
     strays.value.length +
@@ -170,6 +174,23 @@ function focus(): void {
 }
 
 defineExpose({ focus });
+
+const emit = defineEmits<{ card: [id: number] }>();
+
+async function dismissCard(id: number): Promise<void> {
+  if (!current.value) return;
+  try {
+    await props.desk.request('launch.dismiss', { session: current.value.id, card: id });
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
+function next(): void {
+  const card = ready.value[0];
+  if (card) emit('card', card.id);
+  else if (view.value?.waiting[0]) act(view.value.waiting[0], 'report');
+}
 
 function selectMain(): void {
   if (current.value) props.desk.select({ session: current.value.id, agent: null });
@@ -208,17 +229,43 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
               ⇅ reorder
             </button>
             <button
-              v-if="current.served && view?.waiting.length"
+              v-if="current.served && (view?.waiting.length || ready.length)"
               type="button"
               class="tool"
               data-testid="next-first"
-              aria-label="Next action of the first agent waiting"
-              @click="act(view.waiting[0]!, 'report')"
+              aria-label="Next action of the first item waiting"
+              @click="next"
             >
               next
             </button>
           </span>
         </h3>
+        <button
+          v-for="card in ready"
+          :key="`card-${card.id}`"
+          type="button"
+          class="main-wait"
+          :data-testid="`launch-card-ready-${card.id}`"
+          @click="emit('card', card.id)"
+        >
+          <span aria-hidden="true">🚀</span> {{ readyLine(card) }}
+        </button>
+        <p
+          v-for="card in requested"
+          :key="`request-${card.id}`"
+          class="muted requested"
+          :data-testid="`launch-card-requested-${card.id}`"
+        >
+          {{ requestedLine(card) }}
+          <button
+            type="button"
+            class="tool"
+            :aria-label="`Dismiss launch request ${card.id}`"
+            @click="dismissCard(card.id)"
+          >
+            dismiss
+          </button>
+        </p>
         <button
           v-if="mainTurn"
           type="button"
@@ -242,7 +289,7 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
           :permission="item.permission"
           :who="item.who"
         />
-        <p v-if="waitingCount === 0" class="muted">nothing</p>
+        <p v-if="waitingCount === 0 && requested.length === 0" class="muted">nothing</p>
         <p v-if="reordering" class="muted hint" role="status">
           ↑ ↓ move the focused agent · Enter or Esc done
         </p>
@@ -406,6 +453,9 @@ ol {
 .hint {
   margin: 0 0 4px;
   font-size: var(--fs-s);
+}
+.requested {
+  margin: 0.2rem 0;
 }
 .main-wait {
   all: unset;

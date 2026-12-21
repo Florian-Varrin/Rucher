@@ -8,13 +8,23 @@ import {
   emptyForm,
   freshName,
   type KindRow,
+  formFromCard,
   kindWords,
+  launchOptions,
   launchProblem,
+  moveActive,
   nameFromTask,
   plansKinds,
+  readyCards,
+  requestedCards,
+  requestedLine,
+  requestParams,
   type Suggestion,
+  modelChoices,
   suggestParams,
   summaryLine,
+  taskLabel,
+  type WorkflowRow,
 } from '../src/launch/launch.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -138,6 +148,11 @@ test('a cold launch is pre-filled, keeps the human edits and creates the agent',
   expect(state.error).toBe('Pick a kind or a workflow');
 
   await launcher.open(SESSION, 'shop', { task: 'Review the cache', pick: 'review' });
+  expect(state.step).toBe('request');
+  await launcher.direct();
+  expect(state.step).toBe('card');
+  expect(state.form.label).toBe('Review the cache');
+  expect(state.form.name).toBe('review-the-cache');
   expect(state.suggestion?.mode).toBe('cold');
   expect(state.form.mission).toBe('Review the cache.');
   launcher.setMission('Check the TTLs only.');
@@ -201,4 +216,104 @@ test('the mock main prepares the requested card, and a dismissed card goes', asy
   });
   await rpc.request('launch.dismiss', { session: SESSION, card });
   expect(await cardsNow()).toEqual([]);
+});
+
+test('the task label is the first sentence, cut to a line', () => {
+  expect(taskLabel('Audit the TTLs. Then report on the keys.')).toBe('Audit the TTLs.');
+  expect(taskLabel('  Fix\nthe   cache ')).toBe('Fix the cache');
+  const long = taskLabel(`${'word '.repeat(40)}end`);
+  expect(long.length).toBe(80);
+  expect(long.endsWith('…')).toBe(true);
+});
+
+test('the selector groups agents and workflows and filters by name', () => {
+  const kinds = kindsList.response.result.kinds as KindRow[];
+  const workflows = [
+    { name: 'feature', layer: 'built-in', steps: ['plan', 'implement'] },
+  ] as unknown as WorkflowRow[];
+  const all = launchOptions(kinds, workflows, '');
+  expect(all.map((group) => group.group)).toEqual(['Agents', 'Workflows']);
+  expect(all[1]!.options[0]).toMatchObject({ name: 'feature', hint: 'plan › implement' });
+  expect(launchOptions(kinds, workflows, ' FEAT ').map((group) => group.group)).toEqual([
+    'Workflows',
+  ]);
+  expect(launchOptions(kinds, workflows, 'zzz')).toEqual([]);
+});
+
+test('the arrows stop at the ends of the list', () => {
+  expect(moveActive(0, -1, 3)).toBe(0);
+  expect(moveActive(0, 1, 3)).toBe(1);
+  expect(moveActive(2, 1, 3)).toBe(2);
+  expect(moveActive(0, 1, 0)).toBe(-1);
+});
+
+test('the request carries the instruction, the pick and the attachments', () => {
+  const form = { ...emptyForm(), task: ' Audit the TTLs ' };
+  expect(requestParams(SESSION, form)).toEqual({ session: SESSION, instruction: 'Audit the TTLs' });
+  expect(
+    requestParams(SESSION, {
+      ...form,
+      pick: 'research',
+      attachments: [{ type: 'doc', path: '/s.md' }],
+    }),
+  ).toEqual({
+    session: SESSION,
+    instruction: 'Audit the TTLs',
+    kind: 'research',
+    attachments: [{ type: 'doc', path: '/s.md' }],
+  });
+  expect(requestParams(SESSION, emptyForm())).toBeNull();
+});
+
+test('a ready card fills the form, and the launch carries the card', () => {
+  const card = {
+    id: 7,
+    status: 'ready' as const,
+    request: { instruction: 'Audit the TTLs. Then report.' },
+    card: {
+      name: 'ttl-audit',
+      task: 'Audit the TTLs',
+      kind: 'research',
+      mode: 'cold' as const,
+      model: 'opus',
+      mission: 'Read the cache code.',
+    },
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  const form = formFromCard(card);
+  expect(form).toMatchObject({
+    task: 'Audit the TTLs. Then report.',
+    label: 'Audit the TTLs',
+    name: 'ttl-audit',
+    pick: 'research',
+    mode: 'cold',
+    model: 'opus',
+    mission: 'Read the cache code.',
+  });
+  expect(createParams(SESSION, form, suggestion, 7)).toMatchObject({
+    name: 'ttl-audit',
+    task: 'Audit the TTLs',
+    kind: 'research',
+    model: 'opus',
+    mission: 'Read the cache code.',
+    card: 7,
+  });
+  expect(createParams(SESSION, form, suggestion)).not.toHaveProperty('card');
+  expect(
+    readyCards({ cards: [card, { ...card, id: 8, status: 'requested', card: null }] }),
+  ).toHaveLength(1);
+  expect(requestedCards({ cards: [{ ...card, status: 'requested', card: null }] })).toHaveLength(1);
+  expect(requestedLine({ ...card, status: 'requested', card: null })).toBe(
+    'main preparing · Audit the TTLs.',
+  );
+});
+
+test('the model is chosen from the list, keeping one the list lacks', () => {
+  expect(modelChoices(suggestion, '').map((model) => model.id)).toEqual([
+    'opus',
+    'sonnet',
+    'haiku',
+  ]);
+  expect(modelChoices(suggestion, 'custom-x')[0]).toEqual({ id: 'custom-x', label: 'custom-x' });
+  expect(modelChoices(null, '')).toEqual([]);
 });

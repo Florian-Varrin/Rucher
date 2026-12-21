@@ -1,8 +1,10 @@
 import type {
   AgentMode,
   AttachmentInput,
+  DeliverInput,
   Effort,
   HarnessId,
+  LaunchCardView,
   MethodParams,
   MethodResult,
 } from '@rucher/protocol';
@@ -12,7 +14,10 @@ export type KindRow = MethodResult<'kinds.list'>['kinds'][number];
 export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
 
 export interface LaunchForm {
+  // The instruction: what the human wrote, and a direct launch's brief.
   task: string;
+  // The one-line label of the agent; empty until the card step, then the task's first sentence.
+  label: string;
   name: string;
   // A kind or a workflow.
   pick: string;
@@ -28,11 +33,13 @@ export interface LaunchForm {
   repo: string | null;
   mission: string;
   attachments: AttachmentInput[];
+  deliver: DeliverInput | null;
 }
 
 export function emptyForm(): LaunchForm {
   return {
     task: '',
+    label: '',
     name: '',
     pick: '',
     workflowRun: null,
@@ -44,7 +51,19 @@ export function emptyForm(): LaunchForm {
     repo: null,
     mission: '',
     attachments: [],
+    deliver: null,
   };
+}
+
+const LABEL_LENGTH = 80;
+
+// The label shown in the tree and the Desk: the first sentence, cut to a line.
+export function taskLabel(instruction: string): string {
+  const flat = instruction.trim().replace(/\s+/g, ' ');
+  const sentence = flat.split(/(?<=[.!?])\s/)[0] ?? '';
+  return sentence.length <= LABEL_LENGTH
+    ? sentence
+    : `${sentence.slice(0, LABEL_LENGTH - 1).trimEnd()}…`;
 }
 
 const NAME_WORDS = 3;
@@ -111,11 +130,12 @@ export function createParams(
   session: string,
   form: LaunchForm,
   suggestion: Suggestion,
+  card?: number | null,
 ): MethodParams<'agent.create'> {
   return {
     session,
     name: form.name.trim(),
-    task: form.task.trim(),
+    task: form.label.trim() || taskLabel(form.task),
     ...(form.pick ? { kind: form.pick } : {}),
     ...(form.workflowRun !== null ? { workflowRun: form.workflowRun } : {}),
     ...(form.target ? { target: form.target } : {}),
@@ -126,6 +146,8 @@ export function createParams(
     ...(form.repo ? { repo: form.repo } : {}),
     ...(suggestion.mode === 'cold' ? { mission: form.mission.trim() } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+    ...(form.deliver ? { deliver: form.deliver } : {}),
+    ...(card ? { card } : {}),
   };
 }
 
@@ -201,6 +223,124 @@ export function agentAttachments(
         attachment: { type: 'for_main', agent: agent.name },
       },
     ]);
+}
+
+export interface LaunchOption {
+  name: string;
+  group: 'Agents' | 'Workflows';
+  hint: string;
+  layer: string;
+}
+
+export interface LaunchGroup {
+  group: LaunchOption['group'];
+  options: LaunchOption[];
+}
+
+// The optional selector of the first step: the kinds then the workflows, filtered by name.
+export function launchOptions(
+  kinds: readonly KindRow[],
+  workflows: readonly WorkflowRow[],
+  query: string,
+): LaunchGroup[] {
+  const needle = query.trim().toLowerCase();
+  const keep = (option: LaunchOption) => !needle || option.name.toLowerCase().includes(needle);
+  const groups: LaunchGroup[] = [
+    {
+      group: 'Agents',
+      options: kinds.map((row) => ({
+        name: row.name,
+        group: 'Agents' as const,
+        hint: '',
+        layer: row.layer,
+      })),
+    },
+    {
+      group: 'Workflows',
+      options: workflows.map((row) => ({
+        name: row.name,
+        group: 'Workflows' as const,
+        hint: (row.steps ?? []).join(' › '),
+        layer: row.layer,
+      })),
+    },
+  ];
+  return groups
+    .map((item) => ({ ...item, options: item.options.filter(keep) }))
+    .filter((item) => item.options.length > 0);
+}
+
+// The next index of a list the arrows walk, stopping at its ends.
+export function moveActive(at: number, delta: 1 | -1, count: number): number {
+  if (count === 0) return -1;
+  return Math.min(count - 1, Math.max(0, at + delta));
+}
+
+export function requestParams(
+  session: string,
+  form: LaunchForm,
+): MethodParams<'launch.request'> | null {
+  const instruction = form.task.trim();
+  if (!instruction) return null;
+  return {
+    session,
+    instruction,
+    ...(form.pick ? { kind: form.pick } : {}),
+    ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
+  };
+}
+
+// The card as the main prepared it: the form the confirmation step shows and edits.
+export function formFromCard(card: LaunchCardView): LaunchForm {
+  const fields = card.card;
+  return {
+    ...emptyForm(),
+    task: card.request.instruction,
+    label: fields?.task ?? taskLabel(card.request.instruction),
+    name: fields?.name ?? '',
+    pick: fields?.kind ?? card.request.kind ?? '',
+    workflowRun: fields?.workflowRun ?? null,
+    mode: fields?.mode ?? null,
+    harness: fields?.harness ?? null,
+    model: fields?.model ?? '',
+    effort: fields?.effort ?? null,
+    repo: fields?.repo ?? null,
+    mission: fields?.mission ?? '',
+    attachments: fields?.attachments ?? card.request.attachments ?? [],
+    deliver: fields?.deliver ?? null,
+  };
+}
+
+export function readyCards(view: { cards: readonly LaunchCardView[] } | null): LaunchCardView[] {
+  return (view?.cards ?? []).filter((card) => card.status === 'ready');
+}
+
+export function requestedCards(
+  view: { cards: readonly LaunchCardView[] } | null,
+): LaunchCardView[] {
+  return (view?.cards ?? []).filter((card) => card.status === 'requested');
+}
+
+export function readyLine(card: LaunchCardView): string {
+  return `launch card ready · ${card.card?.name ?? card.id}`;
+}
+
+export function requestedLine(card: LaunchCardView): string {
+  return `main preparing · ${taskLabel(card.request.instruction)}`;
+}
+
+// The models a card offers: the harness's, and the chosen one when the harness does not list it.
+export function modelChoices(
+  suggestion: Suggestion | null,
+  current: string,
+): { id: string; label: string }[] {
+  const models = (suggestion?.models ?? []).map((model) => ({
+    id: model.id,
+    label: model.label ?? model.id,
+  }));
+  return current && !models.some((model) => model.id === current)
+    ? [{ id: current, label: current }, ...models]
+    : models;
 }
 
 export function attachmentKey(attachment: AttachmentInput): string {

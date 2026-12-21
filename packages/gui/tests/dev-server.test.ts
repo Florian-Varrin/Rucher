@@ -359,14 +359,19 @@ test('the launch card starts a cold worktree agent on the seeded server', async 
   const launcher = createLauncher();
   launcher.attach(client);
   await launcher.open(session, WORKSPACE, { task: 'Add a Redis cache', pick: 'implement' });
+  await launcher.direct();
   const { state } = launcher;
+  expect(state.form.name).toBe(state.suggestion!.name);
   expect(state.suggestion).toMatchObject({ mode: 'cold', repos: REPOS });
   expect(state.suggestion!.forkUnavailable).toMatch(/cannot fork/);
   expect(launcher.problem()).toBe('Pick a repo');
   state.form.repo = 'shop-web';
   const result = await launcher.launch();
   expect(state.error).toBeNull();
-  expect(result).toMatchObject({ mode: 'cold', agent: { name: 'add-a-redis', kind: 'implement' } });
+  expect(result).toMatchObject({
+    mode: 'cold',
+    agent: { name: state.form.name, kind: 'implement' },
+  });
   const { agents } = await client.request('agent.list', { session });
   // Seeded agents can share a started_at second, so their order is not fixed.
   expect(agents.map((agent) => agent.name).sort()).toEqual(
@@ -378,7 +383,7 @@ test('the launch card starts a cold worktree agent on the seeded server', async 
       'redis-ping',
       'cache-check',
       'audit',
-      'add-a-redis',
+      state.form.name,
     ].sort(),
   );
   await new Promise<void>((resolve) => {

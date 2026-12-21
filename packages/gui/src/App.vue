@@ -18,7 +18,9 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openGesture, spawnAgent } from './desk/actions.ts';
+import { openGesture, openLaunchCard, spawnAgent } from './desk/actions.ts';
+import { launchActions } from './launch/commands.ts';
+import { readyCards } from './launch/launch.ts';
 import { rowGesture } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
@@ -139,7 +141,11 @@ const host: CommandHost = {
     return state.selected !== null;
   },
   get canOpenPending() {
-    return served.value !== null && pendingAgent.value !== undefined;
+    return (
+      served.value !== null &&
+      (pendingAgent.value !== undefined ||
+        readyCards(selectedSession.value?.view ?? null).length > 0)
+    );
   },
   get canStream() {
     return served.value !== null && selectedThread.value !== undefined;
@@ -205,6 +211,11 @@ const host: CommandHost = {
   openPending() {
     const session = selectedSession.value;
     const agent = pendingAgent.value;
+    const card = readyCards(session?.view ?? null)[0];
+    if (session && card) {
+      void openLaunchCard(desk, launcher, session.id, card);
+      return;
+    }
     if (!session || !agent) return;
     void openGesture(
       desk,
@@ -247,8 +258,33 @@ const host: CommandHost = {
   show: (next) => view.set(next),
 };
 
+const launchPalette = computed(() =>
+  host.canLaunch && served.value
+    ? launchActions(launcher.state.kinds, launcher.state.workflows).map((action) => ({
+        id: action.id,
+        label: action.label,
+        run: () => void spawnAgent(desk, launcher, served.value!.session, { pick: action.pick }),
+      }))
+    : [],
+);
+
+function openCard(id: number): void {
+  const session = selectedSession.value;
+  const card = session?.view?.cards.find((item) => item.id === id);
+  if (session && card) void openLaunchCard(desk, launcher, session.id, card);
+}
+
+watch(
+  () => [state.connection, workspace.value] as const,
+  ([connection, name]) => {
+    if (connection === 'open') void launcher.load(name || null);
+  },
+  { immediate: true },
+);
+
 const paletteActions = computed(() => [
   ...sessionActions.value,
+  ...launchPalette.value,
   ...listed(COMMANDS, host).map((command) => ({
     id: command.id,
     label: command.label,
@@ -409,6 +445,7 @@ onUnmounted(() => {
             :opened="workspaces.opened.value"
             :reveal="revealed"
             :center="center"
+            @card="openCard"
           />
         </div>
       </div>

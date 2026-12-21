@@ -179,7 +179,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   },
   {
     id: 'launch',
-    label: 'Launch an agent',
+    label: 'Launch an agent or workflow',
     keys: [alt('KeyL')],
     when: (host) => host.canLaunch,
     run: (host) => host.launch(),

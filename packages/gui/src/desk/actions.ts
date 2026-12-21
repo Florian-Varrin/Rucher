@@ -2,6 +2,7 @@ import { nextTick, ref } from 'vue';
 import type { Center } from '../center/center.ts';
 import { type AgentView, rowGesture } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
+import type { LaunchCardView } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
@@ -107,5 +108,23 @@ export function spawnAgent(
     owner?.name ?? null,
     agents.map((agent) => agent.name),
     preset,
+  );
+}
+
+export function openLaunchCard(
+  desk: Pick<Desk, 'state'>,
+  launcher: Pick<Launcher, 'openCard'>,
+  session: string,
+  card: LaunchCardView,
+): Promise<void> {
+  const owner = treeOf(desk.state).find((item) =>
+    item.sessions.some((candidate) => candidate.id === session),
+  );
+  const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];
+  return launcher.openCard(
+    session,
+    owner?.name || null,
+    card,
+    agents.map((agent) => agent.name),
   );
 }

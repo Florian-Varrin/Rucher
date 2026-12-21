@@ -3,9 +3,19 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
+import { spawnAgent } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
+import TextEditor from '../ui/TextEditor.vue';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
-import { agentAttachments, attachmentKey, plansKinds, summaryLine } from './launch.ts';
+import {
+  agentAttachments,
+  attachmentKey,
+  launchOptions,
+  modelChoices,
+  moveActive,
+  plansKinds,
+  summaryLine,
+} from './launch.ts';
 import type { Launcher } from './store.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
@@ -26,22 +36,33 @@ const canLaunch = computed(
 );
 
 const dialog = ref<HTMLDialogElement | null>(null);
-const taskField = ref<HTMLTextAreaElement | null>(null);
+const instruction = ref<InstanceType<typeof TextEditor> | null>(null);
+const launchButton = ref<HTMLButtonElement | null>(null);
 const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
+const query = ref('');
+const active = ref(-1);
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
 const needsRepo = computed(() => (suggestion.value?.repos.length ?? 0) > 1);
 const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.value) : null));
 const problem = computed(() => props.launcher.problem());
+const requesting = computed(() => state.step === 'request');
+const canBack = computed(
+  () => state.card === null && form.workflowRun === null && form.target === null,
+);
 const sessionTitle = computed(
   () =>
     treeOf(props.desk.state)
       .flatMap((workspace) => workspace.sessions)
       .find((session) => session.id === state.session)?.title ?? '',
 );
+
+const groups = computed(() => launchOptions(state.kinds, state.workflows, query.value));
+const flat = computed(() => groups.value.flatMap((group) => group.options));
+const models = computed(() => modelChoices(suggestion.value, form.model));
 
 const options = computed(() => {
   const view = treeOf(props.desk.state)
@@ -52,24 +73,45 @@ const options = computed(() => {
 const docs = computed(() =>
   form.attachments.flatMap((attachment) => (attachment.type === 'doc' ? [attachment.path] : [])),
 );
+const attachedLabels = computed(() =>
+  form.attachments.map((attachment) => attachmentKey(attachment)),
+);
+
+async function focusStep(): Promise<void> {
+  await nextTick();
+  if (requesting.value) instruction.value?.focus();
+  else if (launchButton.value && !launchButton.value.disabled) launchButton.value.focus();
+  else dialog.value?.focus();
+}
 
 watch(
   () => state.session,
   async (session) => {
     if (session && !dialog.value?.open) {
+      query.value = '';
+      active.value = -1;
       dialog.value?.showModal();
-      await nextTick();
-      taskField.value?.focus();
+      await focusStep();
     } else if (!session && dialog.value?.open) {
       dialog.value.close();
     }
   },
 );
+watch(() => state.step, focusStep);
+watch(
+  () => state.suggestion,
+  () => {
+    const at = document.activeElement;
+    if (!requesting.value && dialog.value?.open && (at === document.body || at === dialog.value)) {
+      void focusStep();
+    }
+  },
+);
+watch(query, () => (active.value = flat.value.length > 0 ? 0 : -1));
 
 async function open(): Promise<void> {
   if (!current.value || !canLaunch.value) return;
-  const taken = (current.value.session.view?.agents ?? []).map((agent) => agent.name);
-  await props.launcher.open(current.value.session.id, current.value.workspace, {}, taken);
+  await spawnAgent(props.desk, props.launcher, current.value.session.id, {});
 }
 
 function attached(key: string): boolean {
@@ -118,6 +160,14 @@ async function askMain(): Promise<void> {
   if (card !== null && session) props.desk.select({ session, agent: null });
 }
 
+function submit(): void {
+  void (requesting.value ? askMain() : launch());
+}
+
+async function dismiss(): Promise<void> {
+  await props.launcher.dismiss();
+}
+
 async function edit(): Promise<void> {
   state.editing = !state.editing;
   if (!state.editing) return;
@@ -135,8 +185,22 @@ const pickedSteps = computed(() => {
 });
 
 function pick(name: string): void {
-  form.pick = name;
-  props.launcher.changed();
+  form.pick = form.pick === name ? '' : name;
+}
+
+function filterKey(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    active.value = moveActive(active.value, event.key === 'ArrowDown' ? 1 : -1, flat.value.length);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const option = flat.value[active.value];
+    if (option) pick(option.name);
+  } else if (event.key === 'Backspace' && query.value === '' && form.pick) {
+    event.preventDefault();
+    form.pick = '';
+  }
 }
 
 defineExpose({ open });
@@ -144,29 +208,35 @@ defineExpose({ open });
 function typing(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLInputElement && !['checkbox', 'radio'].includes(target.type))
+    (target instanceof HTMLInputElement && !['checkbox', 'radio'].includes(target.type)) ||
+    (target instanceof HTMLElement && target.closest('.cm-editor') !== null)
   );
 }
 
 function key(event: KeyboardEvent): void {
-  if (event.isComposing) return;
+  if (event.isComposing || event.defaultPrevented) return;
   const target = event.target;
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
-    void launch();
-  } else if (event.key === 'Enter' && target instanceof HTMLTextAreaElement) {
-    return;
+    submit();
   } else if (event.key === 'Enter' && target === docInput.value) {
     event.preventDefault();
     addDoc();
+  } else if (event.key === 'Enter' && typing(target) && target instanceof HTMLElement) {
+    if (target instanceof HTMLInputElement && !requesting.value) {
+      event.preventDefault();
+      void launch();
+    }
   } else if (
     event.key === 'Enter' &&
+    !requesting.value &&
     !(target instanceof HTMLButtonElement) &&
     !(target instanceof HTMLSelectElement)
   ) {
     event.preventDefault();
     void launch();
-  } else if (event.key === 'e' && !state.editing && !typing(target) && !event.ctrlKey) {
+  } else if (event.key === 'e' && !requesting.value && !state.editing && !typing(target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     void edit();
   }
@@ -179,15 +249,17 @@ function key(event: KeyboardEvent): void {
     class="open"
     data-testid="launch-open"
     aria-haspopup="dialog"
+    aria-keyshortcuts="Alt+L"
     :disabled="!canLaunch"
     :title="canLaunch ? undefined : 'Agents run in a server session'"
     @click="open"
   >
-    + agent
+    + launch
   </button>
   <dialog
     ref="dialog"
     class="card"
+    tabindex="-1"
     aria-labelledby="launch-title"
     data-testid="launch-card"
     @close="launcher.close()"
@@ -195,140 +267,208 @@ function key(event: KeyboardEvent): void {
     @drop="drop"
     @keydown="key"
   >
-    <form v-if="state.session" @submit.prevent="launch">
+    <form v-if="state.session" @submit.prevent="submit">
       <h2 id="launch-title">
-        New agent <span class="muted">› {{ sessionTitle }}</span>
+        {{ requesting ? 'Launch' : 'Launch card' }}
+        <span class="muted">› {{ sessionTitle }}</span>
       </h2>
 
-      <div class="pills" role="group" aria-label="Kind or workflow" data-testid="launch-kind">
-        <button
-          v-for="row in state.kinds"
-          :key="`k-${row.name}`"
-          type="button"
-          class="pill"
-          :aria-pressed="form.pick === row.name"
-          :title="row.layer === 'built-in' ? undefined : row.layer"
-          :data-testid="`launch-kind-${row.name}`"
-          @click="pick(row.name)"
-        >
-          {{ row.name
-          }}<small v-if="row.layer !== 'built-in'" class="layer">{{ layerMark(row.layer) }}</small>
-        </button>
-        <template v-if="state.workflows.length > 0">
-          <span class="sep" aria-hidden="true"></span>
-          <button
-            v-for="row in state.workflows"
-            :key="`w-${row.name}`"
-            type="button"
-            class="pill workflow"
-            :aria-pressed="form.pick === row.name"
-            :title="(row.steps ?? []).join(' › ')"
-            :data-testid="`launch-kind-${row.name}`"
-            @click="pick(row.name)"
-          >
-            {{ row.name }}
-          </button>
-        </template>
-      </div>
-      <p v-if="pickedSteps" class="muted steps" data-testid="launch-steps">{{ pickedSteps }}</p>
-      <p v-if="form.target" class="hint" data-testid="launch-target">On {{ form.target }}</p>
+      <template v-if="requesting">
+        <TextEditor
+          ref="instruction"
+          v-model="form.task"
+          label="Instruction"
+          testid="launch-task"
+          placeholder="What to launch: the main prepares the card"
+          :rows="5"
+          @submit="submit"
+        />
 
-      <textarea
-        ref="taskField"
-        class="task"
-        rows="4"
-        :value="form.task"
-        data-testid="launch-task"
-        aria-label="Instruction"
-        placeholder="What the agent does"
-        @input="launcher.setTask(($event.target as HTMLTextAreaElement).value)"
-      />
-
-      <p v-if="summary" class="summary" data-testid="launch-summary">
-        <code>{{ summary }}</code>
-      </p>
-      <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
-        The main's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
-        suggested.
-      </p>
-
-      <button
-        type="button"
-        class="fold"
-        data-testid="launch-edit"
-        aria-keyshortcuts="e"
-        :aria-expanded="state.editing"
-        @click="edit"
-      >
-        {{ state.editing ? '▾' : '▸' }} options
-      </button>
-
-      <fieldset v-if="state.editing" class="options" data-testid="launch-options">
-        <legend>Options</legend>
-        <label class="field">
-          <span>Name</span>
+        <div class="selector" data-testid="launch-selector">
+          <div class="picked">
+            <span class="muted">Agent or workflow</span>
+            <button
+              v-if="form.pick"
+              type="button"
+              class="pill picked-pill"
+              aria-label="Clear the pick"
+              data-testid="launch-picked"
+              @click="form.pick = ''"
+            >
+              {{ form.pick }} ×
+            </button>
+            <span v-else class="muted">none: the main chooses</span>
+          </div>
           <input
-            ref="firstOption"
-            :value="form.name"
-            data-testid="launch-name"
-            @input="launcher.setName(($event.target as HTMLInputElement).value)"
+            v-model="query"
+            class="filter"
+            role="combobox"
+            aria-label="Filter the agents and workflows"
+            aria-controls="launch-list"
+            aria-expanded="true"
+            :aria-activedescendant="
+              active >= 0 ? `launch-option-${flat[active]?.group}-${flat[active]?.name}` : undefined
+            "
+            data-testid="launch-filter"
+            placeholder="filter"
+            @keydown="filterKey"
           />
-        </label>
-        <div class="field" role="radiogroup" aria-label="Context">
-          <span>Context</span>
-          <label v-for="mode in ['fork', 'cold'] as const" :key="mode" class="inline">
-            <input
-              type="radio"
-              name="launch-mode"
-              :value="mode"
-              :checked="suggestion?.mode === mode"
-              :disabled="mode === 'fork' && suggestion?.forkUnavailable !== null"
-              :data-testid="`launch-mode-${mode}`"
-              @change="((form.mode = mode), launcher.changed())"
-            />
-            {{ mode }}
-          </label>
-          <span v-if="suggestion?.forkUnavailable" class="muted"
-            >no fork: {{ suggestion.forkUnavailable }}</span
-          >
+          <div id="launch-list" role="listbox" aria-label="Agents and workflows" class="list">
+            <template v-for="group in groups" :key="group.group">
+              <div class="group" role="presentation">{{ group.group }}</div>
+              <div
+                v-for="option in group.options"
+                :id="`launch-option-${group.group}-${option.name}`"
+                :key="`${group.group}-${option.name}`"
+                role="option"
+                class="option"
+                :aria-selected="form.pick === option.name"
+                :class="{
+                  active:
+                    flat[active]?.name === option.name && flat[active]?.group === option.group,
+                }"
+                :title="option.hint || (option.layer === 'built-in' ? undefined : option.layer)"
+                :data-testid="`launch-kind-${option.name}`"
+                @click="pick(option.name)"
+              >
+                {{ option.name
+                }}<small v-if="option.layer !== 'built-in'" class="layer">{{
+                  layerMark(option.layer)
+                }}</small>
+                <small v-if="option.hint" class="muted hint-steps">{{ option.hint }}</small>
+              </div>
+            </template>
+            <p v-if="groups.length === 0" class="muted">no match</p>
+          </div>
         </div>
-        <label class="field">
-          <span>Harness</span>
-          <select v-model="form.harness" data-testid="launch-harness" @change="launcher.changed()">
-            <option :value="null">default ({{ suggestion?.harness }})</option>
-            <option v-for="id in desk.state.harnesses" :key="id" :value="id">{{ id }}</option>
+        <p v-if="pickedSteps" class="muted steps" data-testid="launch-steps">{{ pickedSteps }}</p>
+      </template>
+
+      <template v-else>
+        <p v-if="form.target" class="hint" data-testid="launch-target">On {{ form.target }}</p>
+        <p v-if="summary" class="summary" data-testid="launch-summary">
+          <code>{{ summary }}</code>
+        </p>
+        <p class="label-line" data-testid="launch-label">{{ form.label }}</p>
+        <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
+          The main's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
+          suggested.
+        </p>
+        <p
+          v-if="attachedLabels.length > 0 && !state.editing"
+          class="muted"
+          data-testid="launch-attached"
+        >
+          Attached: {{ attachedLabels.join(', ') }}
+        </p>
+        <pre v-if="cold && !state.editing" class="mission-view" data-testid="launch-mission-view">{{
+          form.mission
+        }}</pre>
+
+        <button
+          type="button"
+          class="fold"
+          data-testid="launch-edit"
+          aria-keyshortcuts="e"
+          :aria-expanded="state.editing"
+          @click="edit"
+        >
+          {{ state.editing ? '▾' : '▸' }} edit <kbd>e</kbd>
+        </button>
+
+        <fieldset v-if="state.editing" class="options" data-testid="launch-options">
+          <legend>Edit</legend>
+          <label class="field">
+            <span>Task label</span>
+            <input
+              ref="firstOption"
+              :value="form.label"
+              data-testid="launch-label-input"
+              @input="launcher.setLabel(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+          <label class="field">
+            <span>Name</span>
+            <input
+              :value="form.name"
+              data-testid="launch-name"
+              @input="launcher.setName(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+          <div class="field" role="radiogroup" aria-label="Context">
+            <span>Context</span>
+            <label v-for="mode in ['fork', 'cold'] as const" :key="mode" class="inline">
+              <input
+                type="radio"
+                name="launch-mode"
+                :value="mode"
+                :checked="suggestion?.mode === mode"
+                :disabled="mode === 'fork' && suggestion?.forkUnavailable !== null"
+                :data-testid="`launch-mode-${mode}`"
+                @change="((form.mode = mode), launcher.changed())"
+              />
+              {{ mode }}
+            </label>
+            <span v-if="suggestion?.forkUnavailable" class="muted"
+              >no fork: {{ suggestion.forkUnavailable }}</span
+            >
+          </div>
+          <label class="field">
+            <span>Harness</span>
+            <select
+              v-model="form.harness"
+              data-testid="launch-harness"
+              @change="launcher.changed()"
+            >
+              <option :value="null">default ({{ suggestion?.harness }})</option>
+              <option v-for="id in desk.state.harnesses" :key="id" :value="id">{{ id }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <select v-model="form.model" data-testid="launch-model" @change="launcher.changed()">
+              <option value="">default ({{ suggestion?.runSource ?? 'the harness' }})</option>
+              <option v-for="model in models" :key="model.id" :value="model.id">
+                {{ model.label }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Effort</span>
+            <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
+              <option :value="null">default</option>
+              <option v-for="effort in EFFORTS" :key="effort" :value="effort">{{ effort }}</option>
+            </select>
+          </label>
+          <div v-if="cold" class="field mission">
+            <span>Mission</span>
+            <TextEditor
+              :model-value="form.mission"
+              label="Mission"
+              testid="launch-mission"
+              :rows="6"
+              @update:model-value="launcher.setMission"
+              @submit="submit"
+            />
+          </div>
+        </fieldset>
+
+        <label v-if="needsRepo" class="field">
+          <span>Repo</span>
+          <select v-model="form.repo" data-testid="launch-repo" @change="launcher.changed()">
+            <option :value="null" disabled>Pick the repo of its worktree</option>
+            <option v-for="repo in suggestion?.repos ?? []" :key="repo" :value="repo">
+              {{ repo }}
+            </option>
           </select>
         </label>
-        <label class="field">
-          <span>Model</span>
-          <input
-            v-model="form.model"
-            data-testid="launch-model"
-            :placeholder="suggestion?.model ?? 'the harness default'"
-            @input="launcher.changed()"
-          />
-        </label>
-        <p v-if="suggestion" class="muted source">from {{ suggestion.runSource }}</p>
-        <label class="field">
-          <span>Effort</span>
-          <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
-            <option :value="null">default</option>
-            <option v-for="effort in EFFORTS" :key="effort" :value="effort">{{ effort }}</option>
-          </select>
-        </label>
-      </fieldset>
+      </template>
 
-      <label v-if="needsRepo" class="field">
-        <span>Repo</span>
-        <select v-model="form.repo" data-testid="launch-repo" @change="launcher.changed()">
-          <option :value="null" disabled>Pick the repo of its worktree</option>
-          <option v-for="repo in suggestion?.repos ?? []" :key="repo" :value="repo">
-            {{ repo }}
-          </option>
-        </select>
-      </label>
-
-      <fieldset class="attachments" data-testid="launch-attachments">
+      <fieldset
+        v-if="requesting || state.editing"
+        class="attachments"
+        data-testid="launch-attachments"
+      >
         <legend>Attachments</legend>
         <label v-for="option in options" :key="option.key" class="inline">
           <input
@@ -364,20 +504,15 @@ function key(event: KeyboardEvent): void {
         </div>
       </fieldset>
 
-      <label v-if="cold" class="field mission">
-        <span>Mission</span>
-        <textarea
-          :value="form.mission"
-          rows="6"
-          data-testid="launch-mission"
-          @input="launcher.setMission(($event.target as HTMLTextAreaElement).value)"
-        />
-      </label>
-
       <p v-if="state.error" class="error" role="alert" data-testid="launch-error">
         {{ state.error }}
       </p>
-      <p v-else-if="problem" class="muted" role="status" data-testid="launch-problem">
+      <p
+        v-else-if="!requesting && problem"
+        class="muted"
+        role="status"
+        data-testid="launch-problem"
+      >
         {{ problem }}
       </p>
 
@@ -385,23 +520,50 @@ function key(event: KeyboardEvent): void {
         <button type="button" data-testid="launch-cancel" @click="launcher.close()">
           Cancel <kbd>esc</kbd>
         </button>
-        <button
-          v-if="cold"
-          type="button"
-          data-testid="launch-ask-main"
-          title="The main prepares the launch card"
-          @click="askMain"
-        >
-          Ask the main
-        </button>
-        <button
-          type="submit"
-          class="primary"
-          data-testid="launch-submit"
-          :disabled="problem !== null || state.busy"
-        >
-          Launch <kbd>ctrl+⏎</kbd>
-        </button>
+        <template v-if="requesting">
+          <button
+            type="button"
+            data-testid="launch-direct"
+            :disabled="!form.pick || !form.task.trim() || state.busy"
+            :title="
+              form.pick ? 'Show the card now, without the main' : 'Pick an agent or a workflow'
+            "
+            @click="launcher.direct()"
+          >
+            Launch direct
+          </button>
+          <button
+            type="submit"
+            class="primary"
+            data-testid="launch-ask-main"
+            title="The main prepares the launch card"
+            :disabled="!form.task.trim() || state.busy"
+          >
+            Ask the main <kbd>ctrl+⏎</kbd>
+          </button>
+        </template>
+        <template v-else>
+          <button v-if="canBack" type="button" data-testid="launch-back" @click="launcher.back()">
+            Back
+          </button>
+          <button
+            v-if="state.card !== null"
+            type="button"
+            data-testid="launch-dismiss"
+            @click="dismiss"
+          >
+            Dismiss
+          </button>
+          <button
+            ref="launchButton"
+            type="submit"
+            class="primary"
+            data-testid="launch-submit"
+            :disabled="problem !== null || state.busy"
+          >
+            Launch <kbd>⏎</kbd>
+          </button>
+        </template>
       </div>
     </form>
   </dialog>
@@ -485,17 +647,72 @@ h2 {
   border-color: var(--accent, #f59e0b);
   background: rgb(245 158 11 / 0.12);
 }
-.task {
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
+.selector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.picked {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.picked-pill {
+  color: var(--accent, #f59e0b);
+  border-color: var(--accent, #f59e0b);
+}
+.filter {
   font: inherit;
-  font-size: var(--fs-l, 13px);
   color: inherit;
   background: var(--panel-2, #1c1d21);
   border: 1px solid var(--border-strong, #3a3c43);
   border-radius: 6px;
-  padding: 0.5rem 0.6rem;
+  padding: 0.3rem 0.5rem;
+}
+.list {
+  max-height: 11rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 6px;
+  padding: 0.2rem;
+}
+.group {
+  padding: 0.2rem 0.4rem;
+  color: var(--muted-2, #9c9c96);
+  font-size: var(--fs-s, 11px);
+  text-transform: uppercase;
+}
+.option {
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-s, 11px);
+}
+.option.active {
+  background: var(--panel-2, #1c1d21);
+}
+.option[aria-selected='true'] {
+  color: var(--accent, #f59e0b);
+}
+.hint-steps {
+  margin-left: 0.5rem;
+}
+.label-line {
+  margin: 0;
+  font-size: var(--fs-l, 13px);
+}
+.mission-view {
+  margin: 0;
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: inherit;
+  color: var(--fg-2, #e6e6e3);
+  background: var(--bg, #131417);
+  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 6px;
+  padding: 0.4rem 0.6rem;
 }
 .fold {
   align-self: flex-start;
@@ -533,8 +750,9 @@ h2 {
 .mission {
   align-items: flex-start;
 }
-.mission textarea {
-  resize: vertical;
+.mission :deep(.text-editor) {
+  flex: 1;
+  min-width: 0;
 }
 .inline {
   display: inline-flex;

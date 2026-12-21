@@ -545,3 +545,35 @@ test('Elsewhere leaves out the workspaces not open in tabs', async () => {
   expect(closed.html).not.toContain('data-testid="elsewhere-docs"');
   expect(closed.html).toMatch(/Elsewhere · 0/);
 });
+
+test('a ready launch card waits on the human, a requested one is only a line', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const count = (html: string) => Number(/Waiting · (\d+)/.exec(html)![1]);
+  const before = count(await renderToString(createSSRApp(DeskView, { desk })));
+  const createdAt = '2026-01-01T00:00:00Z';
+  sessionView.cards = [
+    {
+      id: 3,
+      status: 'ready',
+      request: { instruction: 'Audit the TTLs' },
+      card: { name: 'ttl-audit', task: 'Audit the TTLs' },
+      createdAt,
+    },
+    {
+      id: 4,
+      status: 'requested',
+      request: { instruction: 'Bench it. Twice.' },
+      card: null,
+      createdAt,
+    },
+  ];
+  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  desk.stop();
+  expect(count(html)).toBe(before + 1);
+  expect(html).toContain('data-testid="launch-card-ready-3"');
+  expect(html).toContain('launch card ready · ttl-audit');
+  expect(html).toContain('main preparing · Bench it.');
+  expect(html).toContain('data-testid="launch-card-requested-4"');
+});
