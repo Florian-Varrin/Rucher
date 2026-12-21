@@ -50,8 +50,50 @@ export const ENVIRONMENT_FIXED_MESSAGE =
 
 export const GO_ON_MESSAGE = 'Go on with your task, then end with `agent_done` again.';
 
-export const REVIEW_AGAIN_MESSAGE =
-  'Your findings were sent back and the target has finished again: review what changed since your findings, then end with `agent_done` again.';
+/** What a loop's agent is told when the agent it sent work back to handed in again. */
+export function loopAgainMessage(input: {
+  kind: string;
+  target: string | null;
+  round: number;
+  findings: boolean;
+  targetReport?: string | null | undefined;
+}): string {
+  if (input.findings) {
+    return 'Your findings were sent back and the target has finished again: review what changed since your findings, then end with `agent_done` again.';
+  }
+  const target = input.target ? `\`${input.target}\`` : 'Your target';
+  const report = input.targetReport ? ` Its report: ${input.targetReport}.` : '';
+  return `You loop as ${article(input.kind)} agent: ${target} handed in the work you sent back in round ${input.round}.${report} Check what changed against what you sent back, then end with \`agent_done\` again.`;
+}
+
+export interface LoopBackInput {
+  looper: string;
+  kind: string;
+  round: number;
+  rounds: number;
+  reportPath?: string | null | undefined;
+  forMain?: string | undefined;
+  plan?: string | undefined;
+  answers?: readonly string[] | undefined;
+  // What the supervisor adds.
+  text?: string | undefined;
+}
+
+/** What a loop sends the agent before it: the looper's deliverable, and what to rework. */
+export function loopBackMessage(input: LoopBackInput): string {
+  const section = (title: string, body: string | undefined) =>
+    body ? [`${title}:`, body, ''] : [];
+  return [
+    `${input.looper} (${input.kind}) sends your work back, round ${input.round} of ${input.rounds}.`,
+    ...(input.reportPath ? [`Its report: ${input.reportPath}`] : []),
+    '',
+    ...section('For the main', input.forMain),
+    ...section('Plan', input.plan),
+    ...section('Answers', input.answers?.join('\n')),
+    ...section('The supervisor adds', input.text),
+    'Rework what it asks, then end with `agent_done` again.',
+  ].join('\n');
+}
 
 export function promotedMessage(kind: string): string {
   return `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`;

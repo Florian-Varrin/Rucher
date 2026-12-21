@@ -20,15 +20,15 @@ The agent it waited on is closed. Ask with `AskUserQuestion`, unless the human's
 
 <!-- next:back -->
 
-- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`, then `SendMessage` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.
+- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`, then `SendMessage` it to check again what changed since its work was sent back. It sends work back again while rounds are left.
 
 <!-- next:back_server -->
 
-- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`: the server has it review again what changed since its findings. Its next triage sends findings back while rounds are left.
+- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: `agent_step answered` on {{agent}} with `next: running`: the server has it check again what changed since its work was sent back. It sends work back again while rounds are left.
 
 <!-- next:waiting -->
 
-Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.
+Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.
 
 <!-- next:next -->
 

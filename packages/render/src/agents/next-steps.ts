@@ -74,9 +74,10 @@ export function workflowStepText(
   run: number,
   worktreeKinds: readonly string[],
   server = false,
+  extra: FillValues = {},
 ): string | undefined {
   const kind = parseThen(text)?.kind;
-  const values = { run, worktree: worktreeHint(worktreeKinds, kind, server) };
+  const values = { run, worktree: worktreeHint(worktreeKinds, kind, server), ...extra };
   return (
     stepText(text, 'workflow', agent, server, values) ??
     stepText(text, 'option', agent, server, values)
@@ -150,10 +151,14 @@ function optionsBlock(
     const line = loopBackLine(back.name, round, rounds, server);
     if (line) lead.push(line);
   }
+  // A round of a loop with no findings is counted by the send-back step, not by a plain resume.
+  const loop = step?.current ? step.loop : undefined;
+  const loopValues = loop && { agent: agent.name, round: loop.used + 1, rounds: loop.rounds };
   for (const text of ordered) {
+    const sendsBack = loop?.findings === false && parseThen(text)?.primitive === 'resume source';
     const option =
-      text === workflowStep
-        ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds, server)
+      text === workflowStep || sendsBack
+        ? workflowStepText(text, agent, step!.run.id, input.worktreeKinds, server, loopValues)
         : stepText(text, 'option', agent, server);
     if (!option) continue;
     if (text === recommended) lead.push(recommend(option));
@@ -221,8 +226,10 @@ export interface NextStepsInput {
   discussions: readonly Discussion[];
   // A loop step's agent waits while the one it sent work back to is open.
   blockedOnOpen: boolean;
-  // The open review of this agent: its triage comes first.
+  // The open review, or the loop agent, of this agent: its gesture comes first.
   awaitingReview?: string | undefined;
+  // The kind of that agent when it hands in no findings.
+  awaitingKind?: string | undefined;
   openQuestions: number;
   // Findings to decide this round.
   toDecide: number;
@@ -330,7 +337,10 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
     );
   }
   if (input.awaitingReview) {
-    return `Waiting on its review ${input.awaitingReview}: triage that first, then this agent comes back with its own next steps. Nothing to do here until then.`;
+    const first = input.awaitingKind
+      ? `its ${input.awaitingKind} ${input.awaitingReview}: handle that first`
+      : `its review ${input.awaitingReview}: triage that first`;
+    return `Waiting on ${first}, then this agent comes back with its own next steps. Nothing to do here until then.`;
   }
   const parts: string[] = [];
   const discussed = input.discussions.map(discussionLabel);

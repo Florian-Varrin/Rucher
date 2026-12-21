@@ -10,7 +10,7 @@ import type { Agent } from '@rucher/carnet';
 import type { Carnet } from './carnet.ts';
 import { lenientSetting } from '@rucher/config';
 import { deliverablesOf } from '@rucher/carnet';
-import { isOpen } from '@rucher/carnet';
+import { isOpen, mayProduce } from '@rucher/carnet';
 import { findWorkflow } from '@rucher/config';
 import { isOpenRun, type WorkflowRun } from '@rucher/carnet';
 import type { RunStep } from '@rucher/render';
@@ -42,6 +42,8 @@ export function runStepOf(carnet: Carnet, agent: Agent): RunStep | undefined {
       rounds: loopRounds(carnet, step),
       used: run.reviewRounds,
       exhausted: step.loop.exhausted,
+      findings: mayProduce(agent, 'findings'),
+      recommended: agent.recommendedThen?.then === step.loop.back,
     };
     return { run, index, step, current: true, transition, loop };
   }
@@ -62,6 +64,24 @@ export function runStepOf(carnet: Carnet, agent: Agent): RunStep | undefined {
 /** The then steps a run puts first, in order, and the one it already took. */
 export function loopSpent(step: RunStep | undefined): boolean {
   return !!step?.current && !!step.loop && step.loop.used >= step.loop.rounds;
+}
+
+/** The agent whose workflow loop holds this one, from the first round to the end of the loop. */
+export function heldBy(carnet: Carnet, session: string, name: string): Agent | undefined {
+  return carnet.status.held(session).get(name);
+}
+
+/** Refuses what takes a held agent out of its loop. */
+export function requireNotHeld(carnet: Carnet, session: string, name: string, what: string): void {
+  const looper = heldBy(carnet, session, name);
+  if (!looper) return;
+  const step = runStepOf(carnet, looper);
+  const round = step?.loop ? `, round ${step.loop.used} of ${step.loop.rounds}` : '';
+  throw new RucherError(
+    'TARGET_HELD',
+    `${name} is held by ${looper.name}: workflow run ${looper.workflowRun} loops${round}, so ${what} is refused`,
+    `Take the loop's Back, or close ${looper.name} to end the loop`,
+  );
 }
 
 export interface RunStart {

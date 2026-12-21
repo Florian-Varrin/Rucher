@@ -11,4 +11,4 @@ In a session of the [Rucher server](../server.md), the server runs the agents: a
 - Every agent: [modify](modify.md), [close](close.md), [later](later.md), [more](more.md).
 - An agent blocked by its environment: [blocked](blocked.md), alone, with `{{cause}}` for the cause it gave.
 - An item under discussion: [discuss](discuss.md), first, with `{{items}}` for its header (`R <n>/<total>` or `Q <n>/<total>`).
-- An agent in a workflow run: [workflow](workflow.md); `promote` and `spawn` have a `workflow` part, the run's wording of the same step.
+- An agent in a workflow run: [workflow](workflow.md); `promote`, `spawn` and `resume source` have a `workflow` part, the run's wording of the same step (on a loop with no findings, `resume source` is the round sent back with `agent_step sent_back`).

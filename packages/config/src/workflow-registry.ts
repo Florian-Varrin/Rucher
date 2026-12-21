@@ -140,14 +140,9 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
       if (step.via !== 'spawn') {
         problems.push(`${label}: loop needs via spawn, a new agent looping with the one before`);
       }
-      const produces = kind.value.produces;
-      if (
-        parseThen(step.loop.back)?.primitive !== 'resume source' ||
-        !Array.isArray(produces) ||
-        !produces.includes('findings')
-      ) {
+      if (parseThen(step.loop.back)?.primitive !== 'resume source') {
         problems.push(
-          `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
+          `${label}: loop back must be resume source: only it sends work back to the step before`,
         );
       }
       const exhausted = step.loop.exhausted;

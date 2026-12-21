@@ -25,7 +25,7 @@ import {
 } from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
-import { getRun, type WorkflowRun } from '../workflow-runs.ts';
+import { getRun, listRuns, loopHolds, type WorkflowRun } from '../workflow-runs.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface FindingCounts {
@@ -166,7 +166,29 @@ interface OpenAgents {
   names: ReadonlySet<string>;
   // Target name → the open review of it, until its triage closes it.
   reviews: ReadonlyMap<string, string>;
+  // Target name → the agent whose workflow loop holds it.
+  held: ReadonlyMap<string, Agent>;
   runs: Map<number, WorkflowRun | undefined>;
+}
+
+// Deferring every finding is the human's choice to move on.
+function allDeferred(ctx: Ctx, agent: Agent): boolean {
+  const pending = listFindings(ctx, agent.session, agent.name, 'open');
+  return pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
+}
+
+function loopHeld(ctx: Ctx, agents: readonly Agent[]): Map<string, Agent> {
+  if (!agents.some((agent) => agent.workflowRun !== null)) return new Map();
+  const held = loopHolds(agents, listRuns(ctx, agents[0]!.session));
+  for (const [target, looper] of held) {
+    if (gesturesOf(looper).includes('triage') && allDeferred(ctx, looper)) held.delete(target);
+  }
+  return held;
+}
+
+/** The agents a workflow loop holds in a session, by name: the looper the run's step is on. */
+export function heldTargets(ctx: Ctx, session: string): Map<string, Agent> {
+  return loopHeld(ctx, listAgents(ctx, session));
 }
 
 function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
@@ -182,13 +204,14 @@ function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
     ) {
       continue;
     }
-    // Deferring every finding is the human's choice to move on.
-    const pending = listFindings(ctx, agent.session, agent.name, 'open');
-    const allDeferred =
-      pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
-    if (!allDeferred) reviews.set(agent.target, agent.name);
+    if (!allDeferred(ctx, agent)) reviews.set(agent.target, agent.name);
   }
-  return { names: new Set(agents.map((agent) => agent.name)), reviews, runs: new Map() };
+  return {
+    names: new Set(agents.map((agent) => agent.name)),
+    reviews,
+    held: loopHeld(ctx, agents),
+    runs: new Map(),
+  };
 }
 
 function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
@@ -208,7 +231,12 @@ function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
 function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
   const blocker = agent.blockedOn !== null && open.names.has(agent.blockedOn);
   // The next action is the review's triage, not this agent's own: it comes back once the review closes.
-  const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
+  const looper = open.held.get(agent.name);
+  // A loop's agent waits on the target (it was sent back to it): the target's own work comes first.
+  const loopHeld = looper && looper.blockedOn !== agent.name ? looper.name : undefined;
+  const reviewed = agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
+  const loopAwaited = isUserActionStatus(agent.status) ? loopHeld : undefined;
+  const awaited = blocker ? undefined : (reviewed ?? loopAwaited);
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const action = actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;

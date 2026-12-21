@@ -709,7 +709,7 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (a workflow loop's round: the agent hands its deliverable back to the agent before it; note = what you add).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),

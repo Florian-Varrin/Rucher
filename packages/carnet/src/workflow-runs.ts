@@ -4,6 +4,7 @@ import {
   type WorkflowDefinition,
   WorkflowDefinitionSchema,
 } from '@rucher/protocol';
+import type { Agent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 
 // running: its current agent works or waits for its gesture; looping: a loop step sent work back
@@ -55,6 +56,30 @@ function toRun(row: RunRow): WorkflowRun {
 
 export function isOpenRun(run: Pick<WorkflowRun, 'status'>): boolean {
   return run.status === 'running' || run.status === 'looping';
+}
+
+/**
+ * Target name → the open agent that holds it: the one a run's loop step is on. The hold lasts for
+ * every round, until the run moves on, ends, or that agent closes.
+ */
+export function loopHolds(
+  agents: readonly Agent[],
+  runs: readonly WorkflowRun[],
+): Map<string, Agent> {
+  const held = new Map<string, Agent>();
+  for (const run of runs) {
+    if (!isOpenRun(run) || !run.workflow.steps[run.stepIndex]?.loop) continue;
+    const looper = agents.find(
+      (agent) =>
+        agent.id === run.agentId &&
+        agent.workflowRun === run.id &&
+        agent.stepIndex === run.stepIndex &&
+        agent.status !== 'closed',
+    );
+    const target = looper?.target && agents.find((agent) => agent.name === looper.target);
+    if (looper && target && target.status !== 'closed') held.set(target.name, looper);
+  }
+  return held;
 }
 
 export function createRun(

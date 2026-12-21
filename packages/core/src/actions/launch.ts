@@ -19,7 +19,14 @@ import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
-import { handedOn, loopSpent, planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
+import {
+  handedOn,
+  loopSpent,
+  planRunStart,
+  requireNotHeld,
+  type RunStep,
+  runStepOf,
+} from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
@@ -159,6 +166,7 @@ function createAgent(
   const target =
     input.target ??
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+  if (target) requireNotHeld(carnet, session, target, `a new agent targeting it`);
   const launched = input.cold || input.fork;
   const cold =
     agentMode(kindDef, {
@@ -285,6 +293,7 @@ export function promote(
   given: PromoteInput,
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
+  requireNotHeld(carnet, session, name, 'its promotion');
   const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
   const server = runsAgents(carnet, session);
   const step = runStepOf(carnet, current);

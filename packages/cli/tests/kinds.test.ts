@@ -85,7 +85,7 @@ test('Config holds every next step and contract, generated from docs/actions and
     promote: ['option', 'option_server', 'workflow', 'workflow_server', 'route'],
     question: ['questions'],
     read: ['ask'],
-    'resume-source': ['option', 'option_server', 'route'],
+    'resume-source': ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
     spawn: ['option', 'option_server', 'route', 'workflow', 'workflow_server'],
     triage: ['triage', 'decide', 'route', 'after', 'after_server', 'promote', 'promote_server'],
     waves: ['option'],

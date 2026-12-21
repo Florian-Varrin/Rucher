@@ -12,7 +12,7 @@ import {
 import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
-import { getReference, listReferences } from '@rucher/carnet';
+import { getReference, getRun, listReferences } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
 import { agentTag } from '@rucher/render';
@@ -49,6 +49,8 @@ export interface Brief {
   contract?: string | undefined;
   // A cold agent's own contract, when its definition holds another one.
   replacesDefinition?: boolean | undefined;
+  // The agent is a loop step of its workflow run, looping with this target.
+  loop?: { target: string | null } | undefined;
   parts: BriefPart[];
 }
 
@@ -92,7 +94,7 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
       : 'target main, the uncommitted changes of the main repo';
   }
   const agent = getAgent(ctx, session, target);
-  if (!agent || agentAccess(agent) !== 'worktree') return undefined;
+  if (!agent || (agent.status === 'closed' && agentAccess(agent) !== 'worktree')) return undefined;
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
   const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
@@ -233,8 +235,15 @@ export function buildBrief(ctx: Ctx, agentId: number): Brief {
     task: agent.task,
     mission: agent.mission,
     ...contractOf(agent),
+    ...loopOf(ctx, agent),
     parts,
   };
+}
+
+function loopOf(ctx: Ctx, agent: Agent): Pick<Brief, 'loop'> {
+  if (agent.workflowRun === null || agent.stepIndex === null) return {};
+  const run = getRun(ctx, agent.workflowRun);
+  return run?.workflow.steps[agent.stepIndex]?.loop ? { loop: { target: agent.target } } : {};
 }
 
 // A cold agent runs as its root's cold agent, whose definition holds the root's contract.

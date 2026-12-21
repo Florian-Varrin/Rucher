@@ -27,7 +27,7 @@ import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
-import { endRunsOf } from './workflow-runs.ts';
+import { endRunsOf, getRun } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
@@ -414,10 +414,11 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 }
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
-function checkTarget(ctx: Ctx, session: string, target: string): string | null {
+// A loop step works with any open agent, whatever it hands in.
+function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
   if (mainTargetRange(target) !== undefined) return null;
   const agent = getAgent(ctx, session, target);
-  if (!agent || agentAccess(agent) !== 'worktree') {
+  if (!agent || (!anyAgent && agentAccess(agent) !== 'worktree')) {
     return `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`;
   }
   if (agent.status === 'running') return `Target "${target}" is still running`;
@@ -434,13 +435,14 @@ export function targetProblem(
   kind: string,
   kindDef: Pick<KindDefinition, 'target'>,
   raw: string | undefined,
+  anyAgent = false,
 ): string | null {
   const target = raw?.trim() || null;
   if (kindDef.target === 'required' && !target) {
     return `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`;
   }
   if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
-  return target ? checkTarget(ctx, session, target) : null;
+  return target ? checkTarget(ctx, session, target, anyAgent) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -450,8 +452,9 @@ function targetFor(
   kind: string,
   kindDef: KindDefinition,
   raw: string | undefined,
+  anyAgent = false,
 ): string | null {
-  const problem = targetProblem(ctx, session, kind, kindDef, raw);
+  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent);
   if (problem) throw new RucherError('INVALID_TARGET', problem);
   return raw?.trim() || null;
 }
@@ -469,7 +472,14 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
   }
-  const target = targetFor(ctx, session, kind, kindDef, input.target);
+  const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
+  const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
+  const onLoop =
+    input.stepIndex !== undefined &&
+    !!run?.workflow.steps[input.stepIndex]?.loop &&
+    !!previous &&
+    input.target?.trim() === previous.name;
+  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);

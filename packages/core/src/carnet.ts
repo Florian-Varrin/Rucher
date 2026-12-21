@@ -191,6 +191,7 @@ import { renderSections, renderStatus } from '@rucher/render';
 import { enrichAgent } from './status/view.ts';
 import {
   agentView,
+  heldTargets,
   sessionView,
   statusView,
   type StatusViewOptions,
@@ -527,7 +528,8 @@ export class Carnet {
       kind: string,
       kindDef: Pick<KindDefinition, 'target'>,
       raw: string | undefined,
-    ) => targetProblem(this.ctx, session, kind, kindDef, raw),
+      anyAgent?: boolean,
+    ) => targetProblem(this.ctx, session, kind, kindDef, raw, anyAgent),
     byId: (id: number) => getAgentById(this.ctx, id),
     kindHistory: (id: number) => kindHistory(this.ctx, id),
     resolveAttachments: (session: string, inputs: readonly AttachmentInput[]) =>
@@ -894,6 +896,7 @@ export class Carnet {
     session: (session: Session, kind?: string) =>
       sessionView(this.ctx, session, kind, this.ageThresholds()),
     agent: (agent: Agent) => enrichAgent(agentView(this.ctx, agent)),
+    held: (session: string) => heldTargets(this.ctx, session),
     waitingCount: (session: Session) => waitingCount(this.ctx, session),
     render: (session: Session) => renderStatus(statusView(this.ctx, { session: session.id })),
     sections: (session: Session) => renderSections(sessionView(this.ctx, session)),

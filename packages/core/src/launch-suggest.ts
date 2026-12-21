@@ -234,7 +234,11 @@ export function suggestLaunch(
   const target =
     input.target?.trim() ||
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
-  const targetIssue = carnet.agents.targetProblem(session.id, kind, kindDef, target);
+  const onLoop =
+    !!runStart?.workflow.steps[runStart.index]?.loop &&
+    !!target &&
+    target === runStart.previous?.name;
+  const targetIssue = carnet.agents.targetProblem(session.id, kind, kindDef, target, onLoop);
   if (targetIssue) problems.push(targetIssue);
 
   const needsWorkspace = WORKSPACE_PROVIDER.needed(kindDef);
