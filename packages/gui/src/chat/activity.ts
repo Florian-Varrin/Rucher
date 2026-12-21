@@ -1,7 +1,13 @@
-import type { ContextGaugeView, PendingPermission, RunnerInfo } from '@rucher/protocol';
+import { plainLine } from './tools.ts';
+import type {
+  ContextGaugeView,
+  HarnessCapabilities,
+  HarnessInfo,
+  PendingPermission,
+  RunnerInfo,
+} from '@rucher/protocol';
 import { activityKey, type DeskState } from '../desk/store.ts';
 import { runningTool, type Thread } from './thread.ts';
-import { toolActivity, toolTarget } from './tools.ts';
 
 // The live line of a runner, from the last thing its thread shows: no token spent.
 export function activityLine(
@@ -30,14 +36,13 @@ export function workingRow(
 }
 
 function permissionLine(permission: PendingPermission): string {
-  const target = toolTarget(permission.raw);
-  return `${permission.tool}${target ? ` ${target}` : ''}`;
+  return plainLine(permission.line);
 }
 
 function workLine(thread: Thread | undefined): string | null {
   if (!thread) return null;
   const tool = runningTool(thread);
-  if (tool) return toolActivity(tool);
+  if (tool) return plainLine(tool.line);
   const last = thread.items.at(-1);
   return last?.kind === 'message' && last.role === 'assistant' && last.streaming
     ? 'writes'
@@ -54,8 +59,9 @@ export function runnerOf(
   );
 }
 
-type ImageSnapshot = {
+type CapabilitySnapshot = {
   runners: readonly RunnerInfo[];
+  harnesses?: readonly HarnessInfo[];
   workspaces?: readonly {
     sessions: readonly {
       id: string;
@@ -65,7 +71,7 @@ type ImageSnapshot = {
   }[];
 };
 
-function harnessOf(snapshot: ImageSnapshot | null, session: string, agent: string | null) {
+function harnessOf(snapshot: CapabilitySnapshot | null, session: string, agent: string | null) {
   const view = snapshot?.workspaces
     ?.flatMap((workspace) => workspace.sessions)
     .find((item) => item.id === session);
@@ -74,19 +80,16 @@ function harnessOf(snapshot: ImageSnapshot | null, session: string, agent: strin
   return view.agents.find((item) => item.name === agent)?.harness ?? null;
 }
 
-// A waiting agent has no runner row; use a live runner of the same harness.
-export function imagesAccepted(
-  state: { snapshot: ImageSnapshot | null },
+// What the harness a runner works on declares, whether or not it runs now; a waiting agent has
+// no runner row.
+export function capabilitiesOf(
+  state: { snapshot: CapabilitySnapshot | null },
   session: string,
   agent: string | null,
-): boolean {
-  const own = runnerOf(state, session, agent);
-  if (own) return own.images === true;
-  const harness = harnessOf(state.snapshot, session, agent);
-  if (!harness) return false;
-  return (state.snapshot?.runners ?? []).some(
-    (runner) => runner.session === session && runner.harness === harness && runner.images === true,
-  );
+): HarnessCapabilities | undefined {
+  const harness =
+    runnerOf(state, session, agent)?.harness ?? harnessOf(state.snapshot, session, agent);
+  return state.snapshot?.harnesses?.find((item) => item.id === harness)?.capabilities;
 }
 
 // agent.status says it first; the snapshot covers the runners working before this client came.

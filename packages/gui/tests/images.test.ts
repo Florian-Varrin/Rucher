@@ -1,6 +1,8 @@
 import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
-import { imagesAccepted } from '../src/chat/activity.ts';
+import base from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
+import type { HarnessCapabilities } from '@rucher/protocol';
+import { capabilitiesOf } from '../src/chat/activity.ts';
 import { imageProblem, imageUrl, mergeImages, toChatImages } from '../src/chat/images.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createDesk } from '../src/desk/store.ts';
@@ -73,17 +75,16 @@ test('chat.send carries the images and the local line keeps them', async () => {
   desk.stop();
 });
 
-test('a waiting agent takes images when its own harness does', () => {
+test('a waiting agent takes what its own harness declares', () => {
+  const capabilities = (images: boolean) => ({
+    ...(base.response.result.harnesses[0]!.capabilities as HarnessCapabilities),
+    images,
+  });
   const snapshot = {
-    runners: [
-      {
-        session: 's',
-        agent: null,
-        harness: 'claude-code' as const,
-        activity: 'idle' as const,
-        permissions: [],
-        images: true,
-      },
+    runners: [],
+    harnesses: [
+      { id: 'claude-code' as const, capabilities: capabilities(true) },
+      { id: 'grok-build' as const, capabilities: capabilities(false) },
     ],
     workspaces: [
       {
@@ -93,14 +94,17 @@ test('a waiting agent takes images when its own harness does', () => {
             harness: 'claude-code',
             agents: [
               { name: 'cache', harness: 'claude-code' },
-              { name: 'other', harness: 'other' },
+              { name: 'other', harness: 'grok-build' },
+              { name: 'unknown', harness: 'elsewhere' },
             ],
           },
         ],
       },
     ],
   };
-  expect(imagesAccepted({ snapshot }, 's', 'cache')).toBe(true);
-  expect(imagesAccepted({ snapshot }, 's', 'other')).toBe(false);
-  expect(imagesAccepted({ snapshot: { runners: [] } }, 's', 'cache')).toBe(false);
+  expect(capabilitiesOf({ snapshot }, 's', null)?.images).toBe(true);
+  expect(capabilitiesOf({ snapshot }, 's', 'cache')?.images).toBe(true);
+  expect(capabilitiesOf({ snapshot }, 's', 'other')?.images).toBe(false);
+  expect(capabilitiesOf({ snapshot }, 's', 'unknown')).toBeUndefined();
+  expect(capabilitiesOf({ snapshot: null }, 's', 'cache')).toBeUndefined();
 });

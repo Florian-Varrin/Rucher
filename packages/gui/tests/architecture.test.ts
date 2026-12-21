@@ -101,7 +101,6 @@ const RULES: Rule[] = [
       /(['"])(Read|Bash|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|WebFetch|WebSearch)\1/g,
     ],
     debt: {
-      'chat/tools.ts': 13,
       'desk/PermissionCard.vue': 2,
       'questions/questions.ts': 2,
     },

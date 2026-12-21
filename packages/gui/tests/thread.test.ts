@@ -1,4 +1,5 @@
 import { expect, test } from 'vite-plus/test';
+import type { ToolCategory } from '@rucher/protocol';
 import { activityLine, workingRow } from '../src/chat/activity.ts';
 import { gutterLabel } from '../src/chat/gutter.ts';
 import {
@@ -15,20 +16,11 @@ import {
   prependHistory,
   restartThread,
   runningTool,
-  splitContext,
   thoughtLabel,
   visibleItems,
   workItems,
 } from '../src/chat/thread.ts';
-import {
-  failureDetail,
-  failureText,
-  toolActivity,
-  toolDetail,
-  toolLine,
-  toolTarget,
-  workSummary,
-} from '../src/chat/tools.ts';
+import { failureDetail, failureText, lineParts, rawText, workSummary } from '../src/chat/tools.ts';
 
 const session = 's1';
 
@@ -92,7 +84,7 @@ test('consecutive tool calls group, and a result keeps the started input', () =>
   tool('t3', 'started', { command: 'ls' });
   expect(thread.items.map((item) => item.kind)).toEqual(['tools', 'message', 'tools']);
   const group = thread.items[0]!;
-  expect(group.kind === 'tools' && group.tools.map((call) => [call.status, call.input])).toEqual([
+  expect(group.kind === 'tools' && group.tools.map((call) => [call.status, call.raw])).toEqual([
     ['done', { file_path: '/repo/src/cache.ts' }],
     ['failed', { command: 'pnpm test' }],
   ]);
@@ -213,9 +205,9 @@ test('a transcript read again adds only the entries it did not show', () => {
       {
         id: 'h3',
         role: 'user',
-        text: '<rucher-context>\nline\n</rucher-context>\n\nnext',
+        text: 'next',
         at: null,
-        context: [],
+        context: ['line'],
       },
       { id: 'h4', role: 'assistant', text: 'again', at: null, context: [] },
     ],
@@ -224,24 +216,17 @@ test('a transcript read again adds only the entries it did not show', () => {
   expect(thread.items[0]).toBe(shown);
 });
 
-test('tool lines and activity read in a few words', () => {
-  expect(toolLine({ name: 'Read', input: { file_path: '/a/b/cache.ts' } })).toEqual({
-    verb: 'Read',
-    target: 'cache.ts',
-  });
-  expect(toolLine({ name: 'mcp__rucher__agent_list', input: {} })).toEqual({
-    verb: 'agent_list',
-    target: null,
-  });
-  expect(toolActivity({ name: 'Bash', input: { command: 'pnpm test\nmore' } })).toBe(
-    'runs pnpm test',
-  );
+test('a failed call reads its first line, and its input is shown whole', () => {
   expect(failureText([{ type: 'text', text: '\nboom' }])).toBe('boom');
-  const command = `printf "%s" ok && go mod download && go build ./... && go vet ./... && go test ./...\necho $pipestatus`;
-  expect(toolTarget({ command })).toMatch(/…$/);
-  expect(toolDetail({ command })).toBe(command);
-  expect(toolDetail({ file_path: '/repo/src/cache.ts' })).toBe('/repo/src/cache.ts');
-  expect(toolDetail({})).toBeNull();
+  expect(rawText({ command: 'ls' })).toBe('{\n  "command": "ls"\n}');
+  expect(rawText('ls')).toBe('ls');
+  expect(rawText({})).toBeNull();
+  expect(rawText(null)).toBeNull();
+  expect(lineParts('reads `src/a.ts` now')).toEqual([
+    { text: 'reads ', code: false },
+    { text: 'src/a.ts', code: true },
+    { text: ' now', code: false },
+  ]);
   const error = `INVALID_DELIVERABLE: ${'the report misses its sections '.repeat(4)}\nsee the contract`;
   expect(failureText(error)).toMatch(/…$/);
   expect(failureDetail([{ type: 'text', text: `\n${error}` }])).toBe(error);
@@ -259,12 +244,17 @@ test("the main's context lines fold before the message they came with, live or f
   expect(thread.items.map((item) => item.id)).toEqual(['c1', 'u1', 'c2']);
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['context', 'message', 'context']);
 
-  const block = '<rucher-context>\nagent a launched\nagent b done\n</rucher-context>\n\nhi';
-  expect(splitContext(block)).toEqual({ lines: ['agent a launched', 'agent b done'], text: 'hi' });
-  expect(splitContext('hi')).toBeNull();
   const loaded = newThread('messages');
   loadHistory(loaded, {
-    messages: [{ id: 'h1', role: 'user', text: block, at: null, context: [] }],
+    messages: [
+      {
+        id: 'h1',
+        role: 'user',
+        text: 'hi',
+        at: null,
+        context: ['agent a launched', 'agent b done'],
+      },
+    ],
   });
   expect(loaded.items).toMatchObject([
     { kind: 'context', lines: ['agent a launched', 'agent b done'] },
@@ -281,8 +271,9 @@ test('the activity line reads the runner: its permission, its running call, its 
     session,
     id: 't1',
     name: 'Bash',
-    line: 'runs',
+    line: 'runs `pnpm test`',
     category: 'run',
+    target: 'pnpm test',
     raw: { command: 'pnpm test' },
     status: 'started',
   });
@@ -291,12 +282,12 @@ test('the activity line reads the runner: its permission, its running call, its 
     activityLine(thread, true, {
       id: 'p1',
       tool: 'Bash',
-      line: 'runs',
+      line: 'runs `rm -rf dist`',
       category: 'run',
       raw: { command: 'rm -rf dist' },
       toolCallId: 'p1',
     }),
-  ).toBe('⏸ waits for your permission: Bash rm -rf dist');
+  ).toBe('⏸ waits for your permission: runs rm -rf dist');
 });
 
 test('the working row closes the thread while the runner works, or waits on a permission', () => {
@@ -312,7 +303,7 @@ test('the working row closes the thread while the runner works, or waits on a pe
     session,
     id: 't1',
     name: 'Bash',
-    line: 'runs',
+    line: 'runs `pnpm test`',
     category: 'run',
     raw: { command: 'pnpm test' },
     status: 'started',
@@ -325,12 +316,12 @@ test('the working row closes the thread while the runner works, or waits on a pe
     workingRow(thread, true, {
       id: 'p1',
       tool: 'Bash',
-      line: 'runs',
+      line: 'runs `rm -rf dist`',
       category: 'run',
       raw: { command: 'rm -rf dist' },
       toolCallId: 'p1',
     }),
-  ).toEqual({ waiting: true, text: 'waiting for permission: Bash rm -rf dist' });
+  ).toEqual({ waiting: true, text: 'waiting for permission: runs rm -rf dist' });
 });
 
 test('the gutter names the role of each line', () => {
@@ -504,31 +495,30 @@ test('the thought row sums the times it has, and names none it lacks', () => {
   expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought 1m 35s');
 });
 
-test('a stretch sums up in a few words, files once, the first three segments then +N', () => {
-  const calls = (...list: [string, Record<string, string>?][]) =>
-    list.map(([name, input], index) => ({ id: `c${index}`, name, input: input ?? {} }));
+test('a stretch sums up in a few words by category, files once, the first three segments then +N', () => {
+  const calls = (...list: [ToolCategory, string?][]) =>
+    list.map(([category, target], index) => ({
+      id: `c${index}`,
+      category,
+      ...(target === undefined ? {} : { target }),
+    }));
   expect(
     workSummary(
       calls(
-        ['Read', { file_path: '/a.ts' }],
-        ['Read', { file_path: '/a.ts' }],
-        ['Read', { file_path: '/b.ts' }],
-        ['Edit', { file_path: '/b.ts' }],
-        ['Write', { file_path: '/c.ts' }],
-        ['Grep'],
-        ['Glob'],
+        ['read', '/a.ts'],
+        ['read', '/a.ts'],
+        ['read', '/b.ts'],
+        ['edit', '/b.ts'],
+        ['edit', '/c.ts'],
+        ['search'],
+        ['search'],
       ),
     ),
   ).toBe('Explored 1 file, edited 2 files, 2 searches');
-  expect(
-    workSummary(
-      calls(['Bash'], ['Bash'], ['WebSearch'], ['WebFetch'], ['Task'], ['mcp__rucher__agent_list']),
-    ),
-  ).toBe('Ran 2 commands, 1 web search, fetched 1 page +2');
-  expect(
-    workSummary(calls(['mcp__rucher__a'], ['mcp__rucher__b'], ['TodoWrite'], ['mcp__x__tool'])),
-  ).toBe('2 Carnet calls, used TodoWrite, used tool');
-  expect(workSummary(calls(['Task'], ['Agent'], ['Bash']))).toBe('Started 2 agents, ran 1 command');
+  expect(workSummary(calls(['run'], ['run'], ['search'], ['other'], ['edit', '/a.ts']))).toBe(
+    'Ran 2 commands, 1 search, 1 other call +1',
+  );
+  expect(workSummary(calls(['other'], ['other']))).toBe('2 other calls');
   expect(workSummary([])).toBe('');
 });
 
@@ -567,7 +557,7 @@ test('history entries carry their reasoning and calls, with the error as the out
       kind: 'tools',
       id: 'tools-c1',
       tools: [
-        { id: 'c1', status: 'failed', output: 'exit 1', input: { command: 'pnpm test' } },
+        { id: 'c1', status: 'failed', output: 'exit 1', raw: { command: 'pnpm test' } },
         { id: 'c2', status: 'started' },
       ],
     },
@@ -605,7 +595,7 @@ test('the tail the live stream already shows is dropped: texts, calls by id, thi
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h0', 'sent-1', 'live1', 'tools-c1']);
   expect(thread.items[3]).toMatchObject({
-    tools: [{ input: { file_path: 'live' }, status: 'started' }],
+    tools: [{ raw: { file_path: 'live' }, status: 'started' }],
   });
   expect(thread).toMatchObject({ start: 10, total: 14, oldest: 'h0', newest: 'e-c1', loaded: 4 });
 });
@@ -713,7 +703,7 @@ test('refreshes ask after the newest entry: calls get their status, events are a
   });
   expect(followed.items.map((item) => item.kind)).toEqual(['message', 'tools', 'message']);
   expect(followed.items[1]).toMatchObject({
-    tools: [{ id: 'c1', status: 'failed', input: { command: 'x' } }, { id: 'c2' }],
+    tools: [{ id: 'c1', status: 'failed', raw: { command: 'x' } }, { id: 'c2' }],
   });
   expect(followed).toMatchObject({ newest: 'h4', total: 4, start: 0, loaded: 5 });
 
@@ -731,21 +721,34 @@ test('refreshes ask after the newest entry: calls get their status, events are a
 });
 
 test('mergeTool updates a call by id and otherwise joins the last group or starts one', () => {
+  const call = (
+    id: string,
+    name: string,
+    raw: unknown,
+    status: 'started' | 'done' = 'started',
+  ) => ({
+    id,
+    name,
+    line: `uses ${name}`,
+    category: 'other' as const,
+    raw,
+    status,
+  });
   const thread = newThread('full');
-  mergeTool(thread, { id: 'c1', name: 'Read', input: { file_path: 'a' }, status: 'started' });
-  mergeTool(thread, { id: 'c2', name: 'Bash', input: { command: 'b' }, status: 'started' });
-  mergeTool(thread, { id: 'c1', name: '', input: null, status: 'done', output: 'x' });
+  mergeTool(thread, call('c1', 'Read', { file_path: 'a' }));
+  mergeTool(thread, call('c2', 'Bash', { command: 'b' }));
+  mergeTool(thread, { ...call('c1', 'Read', null, 'done'), output: 'x' });
   expect(thread.items).toMatchObject([
     {
       id: 'tools-c1',
       tools: [
-        { id: 'c1', name: 'Read', input: { file_path: 'a' }, status: 'done', output: 'x' },
+        { id: 'c1', name: 'Read', raw: { file_path: 'a' }, status: 'done', output: 'x' },
         { id: 'c2', status: 'started' },
       ],
     },
   ]);
   thread.items.push({ kind: 'event', id: 'e', text: 'x' });
-  mergeTool(thread, { id: 'c3', name: 'Read', input: {}, status: 'started' });
+  mergeTool(thread, call('c3', 'Read', {}));
   expect(thread.items.map((item) => item.id)).toEqual(['tools-c1', 'e', 'tools-c3']);
 });
 

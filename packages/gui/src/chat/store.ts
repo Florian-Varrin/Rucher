@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
+import { createDrafts, type Drafts } from './drafts.ts';
 import { routeInput } from './route.ts';
 import {
   addContext,
@@ -45,6 +46,8 @@ export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed';
 export interface Chat {
   // By threadKey: the main's under its session id.
   threads: Record<string, Thread>;
+  // Messages set aside to send later, by thread key.
+  drafts: Drafts;
   attach: (client: Client) => void;
   thread(target: Target): Thread;
   open(target: Target): Promise<void>;
@@ -81,6 +84,7 @@ function chatTarget(target: Target): ChatTarget {
 // The thread of each runner, the main's and every agent's, fed by the chat events as they come.
 export function createChat(): Chat {
   const threads = reactive<Record<string, Thread>>({});
+  const drafts = createDrafts();
   let client: Client | undefined;
   let counter = 0;
   let shown: Target | null = null;
@@ -220,6 +224,7 @@ export function createChat(): Chat {
 
   const chat: Chat = {
     threads,
+    drafts,
     attach: (connected) => {
       const reconnected = client !== undefined;
       client = connected;

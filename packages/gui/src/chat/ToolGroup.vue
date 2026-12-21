@@ -3,10 +3,10 @@ import { computed, ref } from 'vue';
 import {
   failureDetail,
   failureText,
+  lineParts,
+  plainLine,
+  rawText,
   type ToolCall,
-  toolActivity,
-  toolDetail,
-  toolLine,
   workSummary,
 } from './tools.ts';
 
@@ -15,29 +15,24 @@ const open = ref(false);
 
 interface Line {
   tool: ToolCall;
-  verb: string;
-  target: string | null;
   mark: '' | '✗' | '⏸' | '…';
   failure: string | null;
-  // What the line cuts: the full input and error, shown once the group is open.
-  detail: string | null;
+  // What the line cuts: the whole input and error, shown once the group is open.
+  raw: string | null;
   error: string | null;
 }
 
 const lines = computed<Line[]>(() =>
   props.tools.map((tool) => {
-    const { verb, target } = toolLine(tool);
     const waiting = tool.status === 'started' && props.waiting(tool);
     const failure = tool.status === 'failed' ? failureText(tool.output) : null;
-    const detail = toolDetail(tool.input);
+    const raw = rawText(tool.raw);
     const error = tool.status === 'failed' ? failureDetail(tool.output) : null;
     return {
       tool,
-      verb,
-      target,
       mark: tool.status === 'failed' ? '✗' : waiting ? '⏸' : tool.status === 'started' ? '…' : '',
       failure,
-      detail: detail !== target ? detail : null,
+      raw,
       error: error !== failure ? error : null,
     };
   }),
@@ -48,14 +43,13 @@ const lines = computed<Line[]>(() =>
 const summary = computed(() => workSummary(props.tools));
 const running = computed(() => {
   const tool = props.tools.at(-1);
-  return tool?.status === 'started' && !props.waiting(tool) ? toolActivity(tool) : null;
+  return tool?.status === 'started' && !props.waiting(tool) ? plainLine(tool.line) : null;
 });
 const failed = computed(() => lines.value.filter((line) => line.mark === '✗'));
 const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸'));
 const opens = computed(
   () =>
-    props.tools.length > 1 ||
-    lines.value.some((line) => line.detail !== null || line.error !== null),
+    props.tools.length > 1 || lines.value.some((line) => line.raw !== null || line.error !== null),
 );
 </script>
 
@@ -86,13 +80,17 @@ const opens = computed(
     <ul v-if="open && opens" data-testid="tool-group-calls">
       <li v-for="line in lines" :key="line.tool.id" :data-status="line.tool.status">
         <div class="call">
-          <span class="verb">{{ line.verb }}</span>
-          <code v-if="line.target">{{ line.target }}</code>
+          <span class="line" data-testid="tool-line"
+            ><template v-for="(part, index) in lineParts(line.tool.line)" :key="index"
+              ><code v-if="part.code">{{ part.text }}</code
+              ><template v-else>{{ part.text }}</template></template
+            ></span
+          >
           <span v-if="line.mark === '✗'" class="failed">✗ {{ line.failure ?? 'failed' }}</span>
           <span v-else-if="line.mark === '⏸'" class="waiting">⏸</span>
           <span v-else-if="line.mark === '…'" class="pending">…</span>
         </div>
-        <pre v-if="line.detail" data-testid="tool-detail">{{ line.detail }}</pre>
+        <pre v-if="line.raw" data-testid="tool-detail">{{ line.raw }}</pre>
         <pre v-if="line.error" class="failed" data-testid="tool-error">{{ line.error }}</pre>
       </li>
     </ul>
@@ -123,10 +121,12 @@ const opens = computed(
 .chevron {
   width: 0.8em;
 }
-code {
-  font-family: var(--mono);
+.line {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+code {
+  font-family: var(--mono);
 }
 .summary {
   flex: none;

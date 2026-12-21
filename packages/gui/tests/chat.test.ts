@@ -10,6 +10,7 @@ import {
 } from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
 import ChatView from '../src/chat/Chat.vue';
+import ToolGroup from '../src/chat/ToolGroup.vue';
 import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
@@ -602,16 +603,18 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
           {
             id: 'k1',
             name: 'Read',
-            line: 'reads',
+            line: 'reads `/a.ts`',
             category: 'read',
+            target: '/a.ts',
             raw: { file_path: '/a.ts' },
             status: 'done',
           },
           {
             id: 'k2',
             name: 'Edit',
-            line: 'edits',
+            line: 'edits `/a.ts`',
             category: 'edit',
+            target: '/a.ts',
             raw: { file_path: '/a.ts' },
             status: 'done',
           },
@@ -710,4 +713,28 @@ test('submit sends a message, and opens the launcher on a /agent input', async (
   expect(cleared).toBe(1);
   expect(opened).toHaveLength(2);
   desk.stop();
+});
+
+test('a tool group sums calls up by category, whatever the tool, and shows its failure', async () => {
+  const tools = [
+    {
+      id: 'k1',
+      name: 'mcp__x__frobnicate',
+      line: 'uses mcp__x__frobnicate',
+      category: 'other' as const,
+      raw: { knob: 3 },
+      status: 'failed' as const,
+      output: 'knob stuck',
+    },
+  ];
+  const html = await renderToString(createSSRApp(ToolGroup, { tools, waiting: () => false }));
+  expect(html).toContain('1 other call');
+  expect(html).toContain('✗ knob stuck');
+  const waiting = await renderToString(
+    createSSRApp(ToolGroup, {
+      tools: [{ ...tools[0]!, status: 'started' as const }],
+      waiting: (tool: { id: string }) => tool.id === 'k1',
+    }),
+  );
+  expect(waiting).toContain('waiting for your permission');
 });

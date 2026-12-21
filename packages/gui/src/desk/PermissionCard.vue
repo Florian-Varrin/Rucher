@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
-import { toolDetail, toolTarget } from '../chat/tools.ts';
+import { plainLine, rawText } from '../chat/tools.ts';
 import { ASK_USER_QUESTION, askAnswers, askedQuestions } from '../questions/questions.ts';
 import type { Desk } from './store.ts';
 
@@ -14,13 +14,9 @@ const questions = computed(() =>
 const picks = reactive<Record<string, string[]>>({});
 const free = reactive<Record<string, string>>({});
 const answers = computed(() => (questions.value ? askAnswers(questions.value, picks, free) : null));
-const summary = computed(
-  () => toolTarget(props.permission.raw) ?? JSON.stringify(props.permission.raw),
-);
-// Read whole before Allow: the summary cuts commands and keeps only a file's name.
-const detail = computed(
-  () => toolDetail(props.permission.raw) ?? JSON.stringify(props.permission.raw, null, 2),
-);
+const summary = computed(() => plainLine(props.permission.line));
+// Read whole before Allow: the line is short, the raw input is not.
+const detail = computed(() => rawText(props.permission.raw) ?? summary.value);
 const CAUSES = {
   mode: 'Asked by the permission mode',
   rule: 'Asked by a rule',

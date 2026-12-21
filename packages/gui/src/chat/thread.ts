@@ -171,14 +171,18 @@ function findTool(thread: Thread, id: string): ToolCall | undefined {
   return undefined;
 }
 
-// A result carries no input or name: the started call keeps them.
+// A result carries no raw input: the started call keeps its own.
 export function mergeTool(thread: Thread, call: ToolCall): void {
   const known = findTool(thread, call.id);
   if (known) {
     known.status = call.status;
     if (call.output !== undefined) known.output = call.output;
-    if (call.input !== null && call.input !== undefined) known.input = call.input;
-    if (call.name) known.name = call.name;
+    if (call.raw !== null && call.raw !== undefined) {
+      known.raw = call.raw;
+      known.line = call.line;
+      known.category = call.category;
+      if (call.target !== undefined) known.target = call.target;
+    }
     return;
   }
   const last = thread.items.at(-1);
@@ -234,7 +238,10 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       mergeTool(thread, {
         id: event.id,
         name: event.name,
-        input: event.raw,
+        line: event.line,
+        category: event.category,
+        ...(event.target === undefined ? {} : { target: event.target }),
+        raw: event.raw,
         status: event.status,
         ...(event.output === undefined ? {} : { output: event.output }),
       });
@@ -288,15 +295,6 @@ export function addContext(
   } else thread.items.push(item);
 }
 
-const CONTEXT_BLOCK = /^<rucher-context>\n([\s\S]*?)\n<\/rucher-context>(?:\n\n)?/;
-
-// A message to the main the server prefixed with its queued lines.
-export function splitContext(text: string): { lines: string[]; text: string } | null {
-  const match = CONTEXT_BLOCK.exec(text);
-  if (!match) return null;
-  return { lines: match[1]!.split('\n'), text: text.slice(match[0].length) };
-}
-
 interface EntryItems {
   entry: HistoryEntry;
   // The role and text as the live stream shows them.
@@ -306,25 +304,24 @@ interface EntryItems {
 }
 
 function entryItems(entry: HistoryEntry): EntryItems {
-  const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
-  const text = split ? split.text : entry.text;
+  const text = entry.text;
   const key = `${entry.role}\n${text}`;
-  if (entry.kind === 'event') {
-    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
-  }
   if (entry.kind === 'agent') {
-    const agent: AgentItem = {
+    const item: AgentItem = {
       kind: 'agent',
       id: entry.id,
       at: entry.at ?? '',
       agent: entry.about ?? '',
       text,
     };
-    return { entry, key, at: entry.at, items: [agent] };
+    return { entry, key, at: entry.at, items: [item] };
+  }
+  if (entry.kind === 'event') {
+    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
   }
   const items: ThreadItem[] = [];
-  if (split) {
-    items.push({ kind: 'context', id: `context-${entry.id}`, lines: split.lines, via: 'prompt' });
+  if (entry.context.length > 0) {
+    items.push({ kind: 'context', id: `context-${entry.id}`, lines: entry.context, via: 'prompt' });
   }
   if (text !== '' || entry.reasoning) {
     items.push({
@@ -345,7 +342,10 @@ function entryItems(entry: HistoryEntry): EntryItems {
       tools: entry.tools.map((tool): ToolCall => ({
         id: tool.id,
         name: tool.name,
-        input: tool.raw,
+        line: tool.line,
+        category: tool.category,
+        ...(tool.target === undefined ? {} : { target: tool.target }),
+        raw: tool.raw,
         status: tool.status,
         ...(tool.error === undefined ? {} : { output: tool.error }),
       })),
@@ -414,8 +414,8 @@ function received(thread: Thread, page: HistoryPage): void {
   if (page.total !== undefined) thread.total = page.total;
 }
 
-// History comes from the harness transcript, under other ids than the live stream: what the live
-// stream already shows is dropped from the history's tail.
+// History comes from the harness transcript, under other ids than the live stream (the agents'
+// lines keep theirs): what the live stream already shows is dropped from the history's tail.
 export function loadHistory(thread: Thread, page: HistoryPage): void {
   const entries = page.messages.map(entryItems);
   let keep = entries.length;

@@ -11,11 +11,12 @@ import { sessionState } from '../desk/status.ts';
 import {
   activityLine,
   contextOf,
-  imagesAccepted as harnessImages,
+  capabilitiesOf,
   runnerOf,
   targetRuns,
   workingRow,
 } from './activity.ts';
+import { type Draft, draftLabel, PUSH_NOTICE, stillWritten } from './drafts.ts';
 import { createFollow } from './follow.ts';
 import {
   clipboardImages,
@@ -128,6 +129,7 @@ watch(
       composer.value?.insertMode();
       props.chat.thread(target.value);
       void props.chat.open(target.value);
+      void props.chat.drafts.open(key);
     }
   },
   { immediate: true },
@@ -140,10 +142,7 @@ watch(
 onUnmounted(() => props.chat.follow(null));
 
 function waitingOn(tool: ToolCall): boolean {
-  const input = JSON.stringify(tool.input);
-  return permissions.value.some(
-    (permission) => permission.tool === tool.name && JSON.stringify(permission.raw) === input,
-  );
+  return permissions.value.some((permission) => permission.toolCallId === tool.id);
 }
 
 const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
@@ -166,11 +165,9 @@ const status = computed(() => {
 const draft = ref('');
 const images = ref<PendingImage[]>([]);
 const imageNotice = ref<string | null>(null);
-let imageCounter = 0;
 // Bumped when the pending images are emptied: a read begun before it is dropped.
 let epoch = 0;
 const reading: { bytes: number }[] = [];
-const drafts: string[] = [];
 const compactFocus = ref('');
 const editorNotice = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
@@ -345,8 +342,10 @@ watch(
   },
 );
 
-const imagesAccepted = computed(() =>
-  target.value ? harnessImages(state, target.value.session, target.value.agent) : false,
+const imagesAccepted = computed(
+  () =>
+    (target.value && capabilitiesOf(state, target.value.session, target.value.agent)?.images) ===
+    true,
 );
 
 async function paste(event: ClipboardEvent): Promise<void> {
@@ -381,7 +380,7 @@ async function paste(event: ClipboardEvent): Promise<void> {
         return;
       }
       images.value.push({
-        id: `image-${++imageCounter}`,
+        id: crypto.randomUUID(),
         mediaType: file.type as PendingImage['mediaType'],
         data,
         bytes: file.size,
@@ -404,7 +403,7 @@ async function addNativeImages(paths: string[]): Promise<void> {
   const era = epoch;
   const { images: read, notice } = await readNativeImages(props.desk.platform, paths, images.value);
   if (era !== epoch) return;
-  for (const image of read) images.value.push({ id: `image-${++imageCounter}`, ...image });
+  for (const image of read) images.value.push({ id: crypto.randomUUID(), ...image });
   imageNotice.value = notice;
 }
 
@@ -434,6 +433,74 @@ watch(
     imageNotice.value = null;
   },
 );
+
+const draftList = computed(() =>
+  target.value ? (props.chat.drafts.stacks[threadKey(target.value)] ?? []) : [],
+);
+const draftsOpen = ref(false);
+
+function restoreDraft(restored: Draft): void {
+  draft.value = restored.text;
+  images.value = restored.images;
+  imageNotice.value = null;
+}
+
+// Sets what is being written aside, or brings the last draft back when nothing is written.
+async function keepDraft(): Promise<void> {
+  if (!target.value) return;
+  const key = threadKey(target.value);
+  const written = { text: draft.value, images: images.value };
+  if (written.text.trim() !== '' || written.images.length > 0) {
+    const ids = written.images.map((image) => image.id);
+    const result = await props.chat.drafts.push(key, written);
+    const unchanged = stillWritten(
+      { key, text: written.text, images: ids },
+      {
+        key: target.value ? threadKey(target.value) : null,
+        text: draft.value,
+        images: images.value.map((image) => image.id),
+      },
+    );
+    if (result === 'saved') {
+      if (unchanged) {
+        draft.value = '';
+        images.value = [];
+        imageNotice.value = null;
+      }
+    } else if (result !== 'empty') imageNotice.value = PUSH_NOTICE[result];
+    return;
+  }
+  const last = await props.chat.drafts.take(key);
+  if (!last) return;
+  if ('problem' in last) imageNotice.value = last.problem;
+  else if (target.value && threadKey(target.value) === key) restoreDraft(last.draft);
+}
+
+async function pickDraft(picked: Draft): Promise<boolean> {
+  if (!target.value) return false;
+  const result = await props.chat.drafts.swap(threadKey(target.value), picked.id, {
+    text: draft.value,
+    images: images.value,
+  });
+  if ('draft' in result) {
+    restoreDraft(result.draft);
+    draftsOpen.value = false;
+    if (result.problem) imageNotice.value = result.problem;
+    return !result.problem;
+  }
+  imageNotice.value = result.problem;
+  return false;
+}
+
+async function removeDraft(picked: Draft): Promise<void> {
+  if (!target.value) return;
+  const problem = await props.chat.drafts.remove(threadKey(target.value), picked.id);
+  if (problem) imageNotice.value = problem;
+}
+
+async function sendDraft(picked: Draft): Promise<void> {
+  if (await pickDraft(picked)) await send();
+}
 
 function restoreImages(pending: PendingImage[]): void {
   const { kept, dropped } = mergeImages(pending, images.value);
@@ -490,12 +557,7 @@ async function send(): Promise<void> {
 function key(event: KeyboardEvent): void {
   if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
-    if (draft.value) {
-      drafts.push(draft.value);
-      draft.value = '';
-    } else if (drafts.length > 0) {
-      draft.value = drafts.pop() ?? '';
-    }
+    void keepDraft();
   } else if (event.key === 'x' && event.ctrlKey) {
     event.preventDefault();
     editorChord = true;
@@ -934,6 +996,28 @@ function setMode(mode: StreamMode): void {
           @mode="vimMode = $event"
           @keydown="key"
         />
+        <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
+          <li v-for="item in draftList" :key="item.id" data-testid="draft">
+            <span class="label">{{ draftLabel(item) }}</span>
+            <button type="button" data-testid="draft-edit" @click="pickDraft(item)">Edit</button>
+            <button
+              type="button"
+              data-testid="draft-send"
+              :disabled="state.connection !== 'open' || locked"
+              @click="sendDraft(item)"
+            >
+              Send
+            </button>
+            <button
+              type="button"
+              data-testid="draft-delete"
+              :aria-label="`Delete draft: ${draftLabel(item)}`"
+              @click="removeDraft(item)"
+            >
+              ×
+            </button>
+          </li>
+        </ul>
         <div class="foot">
           <span class="modes">
             <button
@@ -949,6 +1033,17 @@ function setMode(mode: StreamMode): void {
             <span v-if="vimStore.on" class="vim" data-testid="vim-mode">{{
               vimMode.toUpperCase()
             }}</span>
+            <button
+              v-if="draftList.length > 0"
+              type="button"
+              class="vim-toggle"
+              data-testid="drafts-toggle"
+              :aria-expanded="draftsOpen"
+              title="Drafts set aside with Ctrl+S"
+              @click="draftsOpen = !draftsOpen"
+            >
+              drafts {{ draftList.length }}
+            </button>
             <button
               v-if="desk.platform.id === 'tauri' && imagesAccepted"
               type="button"
@@ -1289,6 +1384,39 @@ kbd {
   background: var(--panel, #17181b);
   color: inherit;
   cursor: pointer;
+}
+.drafts {
+  margin: 0;
+  padding: 4px 8px 0;
+  list-style: none;
+  max-height: 10rem;
+  overflow-y: auto;
+}
+.drafts li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.drafts .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted, #9c9c96);
+}
+.drafts button {
+  border: 1px solid var(--border-strong, #3a3c43);
+  background: none;
+  color: var(--fg-2, #c9c9c4);
+  border-radius: 4px;
+  padding: 0 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.drafts button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .foot {
   display: flex;

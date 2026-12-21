@@ -59,7 +59,14 @@ test('a permission card offers allow for the session with its grants', async () 
   expect(html).toContain('data-testid="permission-allow-session"');
   expect(html).toContain('Bash(pnpm add:*)');
   expect(html).toContain('Asked by the permission mode');
-  const bare = { id: 'p', tool: 'Bash', input: { command: 'ls' } };
+  const bare = {
+    id: 'p',
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run' as const,
+    raw: { command: 'ls' },
+    toolCallId: 'toolu_p',
+  };
   const without = await renderToString(
     createSSRApp(PermissionCard, { desk, permission: bare, who: 'impl' }),
   );
@@ -359,7 +366,14 @@ test('a permission of a running agent shows once, in Waiting under its agent nam
   const running = sessionView.agents.find((agent) => agent.status === 'running')!;
   expect(sessionView.waiting.map((agent) => agent.name)).not.toContain(running.name);
   runner.permissions = [];
-  const held = { id: 'perm-run', tool: 'Bash', input: { command: 'ls' } };
+  const held = {
+    id: 'perm-run',
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run' as const,
+    raw: { command: 'ls' },
+    toolCallId: 'toolu_run',
+  };
   desk.state.snapshot!.runners.push({
     ...runner,
     agent: running.name,

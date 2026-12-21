@@ -9,7 +9,6 @@ import { REPOS, seed, seedServerSession, specPath, WORKSPACE } from '../dev/seed
 import { createLauncher } from '../src/launch/store.ts';
 import type { Client } from '@rucher/protocol';
 import { DISCUSS } from '@rucher/protocol';
-import { toolTarget } from '../src/chat/tools.ts';
 import { nextOptions, RESUME_MESSAGE } from '../src/report/next.ts';
 import {
   askAnswers,
@@ -109,13 +108,13 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
       runner.session === sessions.get('deps') ? 'deps' : 'store',
       runner.agent,
       runner.permissions[0]!.tool,
-      toolTarget(runner.permissions[0]!.raw) ?? '',
+      runner.permissions[0]!.line,
     ])
     .sort((a, b) => byText(a.join(), b.join()));
   expect(asked).toEqual([
-    ['deps', null, 'Bash', 'pnpm add ioredis'],
-    ['deps', 'audit', 'Bash', 'pnpm audit'],
-    ['store', null, 'AskUserQuestion', ''],
+    ['deps', null, 'Bash', 'runs `pnpm add ioredis`'],
+    ['deps', 'audit', 'Bash', 'runs `pnpm audit`'],
+    ['store', null, 'AskUserQuestion', 'uses AskUserQuestion'],
   ]);
 });
 
