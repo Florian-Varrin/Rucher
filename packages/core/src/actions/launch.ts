@@ -25,7 +25,7 @@ import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { promotedMessage } from '@rucher/render';
+import { promotedMessage, taskLabel } from '@rucher/render';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -101,9 +101,11 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
 
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
   input = fromProposal(carnet, session, input);
-  if (!input.name || !input.task) {
-    throw new RucherError('INVALID_INPUT', 'name and task are required');
+  const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
+  if (!input.name || !task) {
+    throw new RucherError('INVALID_INPUT', 'name and a task or a mission are required');
   }
+  input = { ...input, task };
   const named = input as CreateAgentInput & { name: string; task: string };
   const runStart = planRunStart(carnet, session, named);
   const step = runStart?.workflow.steps[runStart.index];

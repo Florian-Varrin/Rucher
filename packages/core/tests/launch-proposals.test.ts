@@ -236,3 +236,17 @@ test('a name held by another ready proposal is refused', () => {
   );
   carnet.launchProposals.prepare(SESSION, 1, { ...PREPARED, task: 'Again' });
 });
+
+test('agent.create without a task takes the label of the mission', () => {
+  const { carnet } = withSession();
+  const { agent } = carnet.agents.create(SESSION, {
+    name: 'ttl-scan',
+    kind: 'research',
+    cold: true,
+    mission: 'Look at the Redis cache. Then report on the TTLs.',
+  });
+  expect(agent.task).toBe('Look at the Redis cache.');
+  expect(() => carnet.agents.create(SESSION, { name: 'other', kind: 'research' })).toThrow(
+    /a task or a mission/,
+  );
+});

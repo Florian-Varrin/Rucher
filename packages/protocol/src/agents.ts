@@ -63,6 +63,16 @@ export const DISCUSS = 'discuss';
 // The answer that puts a question off, leaving it open.
 export const LATER = 'later';
 
+// Words that still read as a built-in kind, beside each kind's name and abbr.
+export const KIND_ALIASES = [
+  'impl',
+  'implementation',
+  'planning',
+  'analyze',
+  'analysis',
+  'an',
+] as const;
+
 const count = z.number().int().nonnegative();
 const itemNumber = z.number().int().min(1);
 const agentId = z.number().int().positive();
@@ -403,6 +413,8 @@ export const LaunchSuggestParamsSchema = z.object({
   // What the cold mission is pre-filled from.
   task: z.string().min(1).optional(),
   attachments: z.array(AttachmentInputSchema).optional(),
+  // The mission as edited: blank on a cold launch is a problem. Left out, it is the suggested one.
+  mission: z.string().optional(),
 });
 export const LaunchSuggestResultSchema = z.object({
   kind: z.string(),
@@ -426,6 +438,13 @@ export const LaunchSuggestResultSchema = z.object({
   mission: z.string().nullable(),
   // A name from the key words of the task, free among the open agents.
   name: z.string().nullable(),
+  // The one-line label of the agent, from the first sentence of the task, else of the mission.
+  label: z.string().nullable(),
+  // What this kind can target: main, and the open worktree agents that are not running; empty when
+  // the kind takes no target.
+  targets: z.array(z.string()),
+  // What the session's agents hand on, to attach: a plan, a report, the For the main section.
+  attachable: z.array(z.object({ label: z.string(), attachment: AttachmentInputSchema })),
   // What the harness the agent would run on offers; empty when it lists none.
   models: z.array(
     z.object({ id: z.string(), label: z.string().optional(), default: z.boolean().optional() }),

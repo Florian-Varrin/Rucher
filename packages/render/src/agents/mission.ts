@@ -33,6 +33,17 @@ function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
+const LABEL_LENGTH = 80;
+
+/** The one-line label of an agent: the first sentence of its instruction, cut to a line. */
+export function taskLabel(instruction: string): string {
+  const flat = instruction.trim().replace(/\s+/g, ' ');
+  const sentence = flat.split(/(?<=[.!?])\s/)[0] ?? '';
+  return sentence.length <= LABEL_LENGTH
+    ? sentence
+    : `${sentence.slice(0, LABEL_LENGTH - 1).trimEnd()}…`;
+}
+
 /** The cold mission a direct launch starts from, for the human to edit. */
 export function coldMissionText(input: ColdMissionInput): string {
   const task = input.task?.trim();

@@ -187,3 +187,74 @@ test('the kinds and workflows reads match the protocol', () => {
   expect(feature.workflow?.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
   expect(() => workflowsShowData(carnet.workflows(), 'nope')).toThrow(/No workflow named nope/);
 });
+
+test('targets are main and the open worktree agents at rest; none for a kind with no target', () => {
+  const { carnet, root } = withSession();
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
+  expect(suggest(carnet, { kind: 'plan' }).targets).toEqual([]);
+  carnet.agents.create(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'implement',
+    worktree: '/wt/cart',
+  });
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
+  const path = join(root, 'cart.md');
+  writeFileSync(path, '## Done\n\n- cart\n');
+  carnet.agents.finishWith(SESSION, 'cart', { reportPath: path });
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main', 'cart']);
+});
+
+test('attachable lists what each agent with a report hands on, a plan only from a kind that produces one', () => {
+  const { carnet, root } = withSession();
+  const finish = (name: string) => {
+    const path = join(root, `${name}.md`);
+    writeFileSync(path, '## Plan\n\n1. Step\n');
+    carnet.agents.finishWith(SESSION, name, { reportPath: path });
+  };
+  carnet.agents.create(SESSION, { name: 'redis', task: 't', kind: 'plan' });
+  carnet.agents.create(SESSION, { name: 'scan', task: 't', kind: 'research' });
+  expect(suggest(carnet, { kind: 'implement' }).attachable).toEqual([]);
+  finish('redis');
+  finish('scan');
+  expect(suggest(carnet, { kind: 'implement' }).attachable).toEqual([
+    {
+      label: 'the plan of redis',
+      attachment: { type: 'deliverable', agent: 'redis', section: 'plan' },
+    },
+    {
+      label: 'the report of redis',
+      attachment: { type: 'deliverable', agent: 'redis', section: 'report' },
+    },
+    { label: 'For the main of redis', attachment: { type: 'for_main', agent: 'redis' } },
+    {
+      label: 'the report of scan',
+      attachment: { type: 'deliverable', agent: 'scan', section: 'report' },
+    },
+    { label: 'For the main of scan', attachment: { type: 'for_main', agent: 'scan' } },
+  ]);
+});
+
+test('a cold launch with a blank mission is a problem; the mission left out is not', () => {
+  const { carnet } = withSession();
+  expect(suggest(carnet, { kind: 'review', mode: 'cold', target: 'main' }).problems).toEqual([]);
+  expect(
+    suggest(carnet, { kind: 'review', mode: 'cold', target: 'main', mission: ' ' }).problems,
+  ).toEqual([expect.stringMatching(/needs a mission/)]);
+  expect(
+    suggest(carnet, { kind: 'review', mode: 'cold', target: 'main', mission: 'Review it.' })
+      .problems,
+  ).toEqual([]);
+});
+
+test('name and label come from the task, else from the mission', () => {
+  const { carnet } = withSession();
+  expect(suggest(carnet, { kind: 'plan', task: 'Cache the reads. Quickly.' })).toMatchObject({
+    name: 'cache-reads-quickly',
+    label: 'Cache the reads.',
+  });
+  expect(
+    suggest(carnet, { kind: 'plan', mission: 'Index the orders table. Then report.' }),
+  ).toMatchObject({ name: 'index-orders-table', label: 'Index the orders table.' });
+  expect(suggest(carnet, { kind: 'plan' })).toMatchObject({ name: null, label: null });
+});

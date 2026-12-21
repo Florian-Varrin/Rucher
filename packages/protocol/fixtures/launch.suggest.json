@@ -45,6 +45,22 @@
       "mission": "Add a Redis cache to the product reads.\n\nAttached: the plan of redis-plan and docs/cache.md.",
       "problems": [],
       "name": "add-redis-cache",
+      "label": "Add a Redis cache to the product reads",
+      "targets": ["main", "redis-plan"],
+      "attachable": [
+        {
+          "label": "the plan of redis-plan",
+          "attachment": { "type": "deliverable", "agent": "redis-plan", "section": "plan" }
+        },
+        {
+          "label": "the report of redis-plan",
+          "attachment": { "type": "deliverable", "agent": "redis-plan", "section": "report" }
+        },
+        {
+          "label": "For the main of redis-plan",
+          "attachment": { "type": "for_main", "agent": "redis-plan" }
+        }
+      ],
       "models": [
         {
           "id": "opus",

@@ -15,6 +15,7 @@ import {
 import {
   type AgentMode,
   DEFAULT_HARNESS,
+  KIND_ALIASES,
   type KindAccess,
   type KindCatalog,
   type KindDefinition,
@@ -64,8 +65,6 @@ export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>)
   return accessOf(kindDefOf(agent), agent.worktree);
 }
 
-// Words that still read as a built-in kind, beside each kind's name and abbr.
-const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
 const NAME_SEPARATOR = /[-_.\s]+/;
 
 function segmentsOf(text: string): string[] {

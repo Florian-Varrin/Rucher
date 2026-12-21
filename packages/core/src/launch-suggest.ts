@@ -13,12 +13,14 @@ import {
 import {
   type Attachment,
   type AttachmentInput,
+  agentAccess,
   agentMode,
   KIND_REQUIRED,
+  mayProduce,
   kindWordIn,
 } from '@rucher/carnet';
 import { type Harness, kindBases, type ResolvedRun, resolveRun, sourceLabel } from '@rucher/config';
-import { coldMissionText, type MissionAttachment } from '@rucher/render';
+import { coldMissionText, type MissionAttachment, taskLabel } from '@rucher/render';
 import type * as z from 'zod/v4';
 import type { Carnet } from './carnet.ts';
 import { configLevels } from './config.ts';
@@ -70,6 +72,44 @@ export function suggestAgentName(
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
   return name;
+}
+
+function targetChoices(carnet: Carnet, session: string): string[] {
+  return [
+    'main',
+    ...carnet.agents
+      .list(session)
+      .filter((agent) => agentAccess(agent) === 'worktree' && agent.status !== 'running')
+      .map((agent) => agent.name),
+  ];
+}
+
+function attachableOf(carnet: Carnet, session: string): LaunchSuggestion['attachable'] {
+  return carnet.agents
+    .list(session)
+    .filter((agent) => agent.reportPath)
+    .flatMap((agent) => [
+      ...(mayProduce(agent, 'plan')
+        ? [
+            {
+              label: `the plan of ${agent.name}`,
+              attachment: {
+                type: 'deliverable' as const,
+                agent: agent.name,
+                section: 'plan' as const,
+              },
+            },
+          ]
+        : []),
+      {
+        label: `the report of ${agent.name}`,
+        attachment: { type: 'deliverable' as const, agent: agent.name, section: 'report' as const },
+      },
+      {
+        label: `For the main of ${agent.name}`,
+        attachment: { type: 'for_main' as const, agent: agent.name },
+      },
+    ]);
 }
 
 function documentProblem(path: string): string | undefined {
@@ -158,6 +198,9 @@ export function suggestLaunch(
     else mode = 'cold';
   }
   attempt(() => agentMode(kindDef, { cold: mode === 'cold', fork: mode === 'fork' }));
+  if (mode === 'cold' && input.mission !== undefined && !input.mission.trim()) {
+    problems.push('A cold agent does not see the conversation: it needs a mission');
+  }
 
   const given = input.harness !== undefined || input.model !== undefined;
   const run: ResolvedRun | undefined = attempt(() =>
@@ -223,6 +266,7 @@ export function suggestLaunch(
           attachments: [...handed, ...added],
         })
       : null;
+  const source = input.task?.trim() || input.mission?.trim() || undefined;
   const openNames = new Set([
     ...carnet.agents.list(session.id).map((agent) => agent.name),
     ...carnet.launchProposals
@@ -244,7 +288,10 @@ export function suggestLaunch(
     mainContext: context ? { tokens: context.tokens, coldAbove } : null,
     suggestCold: !!context && coldAbove !== null && context.tokens > coldAbove,
     mission,
-    name: input.task ? suggestAgentName(input.task, carnet.kinds(), openNames) : null,
+    name: source ? suggestAgentName(source, carnet.kinds(), openNames) : null,
+    label: source ? taskLabel(source) : null,
+    targets: kindDef.target === 'none' ? [] : targetChoices(carnet, session.id),
+    attachable: attachableOf(carnet, session.id),
     models: (host.models ?? []).map(({ id, label, default: isDefault }) => ({
       id,
       ...(label ? { label } : {}),
