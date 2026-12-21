@@ -3,6 +3,9 @@ import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
   ContextGaugeSchema,
+  PermissionCauseSchema,
+  PermissionScopeSchema,
+  SessionGrantsSchema,
   RunnerInfoSchema,
   SessionKindSchema,
   SessionSummarySchema,
@@ -63,6 +66,42 @@ export const SessionCreateParamsSchema = z.object({
 
 export const SessionRefParamsSchema = z.object({ session });
 
+export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
+  purge: z.boolean().optional(),
+});
+
+export const FindParamsSchema = z
+  .object({
+    question: z.string().min(1),
+    workspace: z.string().min(1).optional(),
+    all: z.boolean().optional(),
+    limit: z.number().int().positive().optional(),
+  })
+  .refine((params) => params.workspace !== undefined || params.all === true, {
+    message: 'find needs a workspace or all',
+  });
+export const FindResultSchema = z.object({
+  sessions: z.array(
+    z.object({
+      session: SessionSummarySchema,
+      hits: z.array(
+        z.object({
+          source: z.string(),
+          title: z.string(),
+          snippet: z.string(),
+          at: z.string(),
+        }),
+      ),
+      partial: z.boolean(),
+    }),
+  ),
+});
+
+// takeOver: a detached session of a terminal interface on the server's harness moves to the server.
+export const SessionResumeParamsSchema = SessionRefParamsSchema.extend({
+  takeOver: z.boolean().optional(),
+});
+
 export const ChatTargetSchema = z.discriminatedUnion('to', [
   z.object({ to: z.literal('main') }),
   z.object({ to: z.literal('all') }),
@@ -109,6 +148,7 @@ export const PermissionResolveParamsSchema = z.object({
   reason: z.string().optional(),
   // AskUserQuestion's answers, by question text; a multi-select joins its labels with commas.
   answers: z.record(z.string(), z.string()).optional(),
+  scope: PermissionScopeSchema.optional(),
 });
 // False when another client answered first.
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
@@ -175,11 +215,14 @@ export const PermissionRequestedEventSchema = z.object({
   tool: z.string(),
   input: z.unknown(),
   reason: z.string().optional(),
+  cause: PermissionCauseSchema.optional(),
+  sessionGrants: SessionGrantsSchema.optional(),
 });
 export const PermissionResolvedEventSchema = z.object({
   ...fromRunner,
   id: z.string(),
   decision: z.enum(['allow', 'deny']),
+  scope: PermissionScopeSchema.optional(),
   // A rule's decision, so a client marks it as automatic.
   by: z
     .discriminatedUnion('kind', [

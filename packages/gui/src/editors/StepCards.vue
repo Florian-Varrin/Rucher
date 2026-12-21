@@ -68,7 +68,7 @@ defineProps<{
           <template v-if="step.loop.exhausted"> · then {{ step.loop.exhausted }}</template>
         </p>
         <p v-if="gestures[step.kind]" class="note">
-          human gesture before the next step: {{ gestures[step.kind] }}
+          supervisor gesture before the next step: {{ gestures[step.kind] }}
         </p>
       </div>
     </li>

@@ -1,17 +1,20 @@
 import { kindDefOf } from '@rucher/protocol';
-import { type Agent, listAgents } from '../agents.ts';
+import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
 import { listQuestions } from '../questions.ts';
+import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
 import {
-  getSession,
-  listSessions,
-  type Session,
-  type SessionKind,
-  type SessionStatus,
-} from '../sessions.ts';
+  type ActivityOverlay,
+  type AgeThresholds,
+  DEFAULT_AGE_THRESHOLDS,
+  type SessionActivity,
+  type SessionAge,
+  activeDays,
+  sessionState,
+} from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
@@ -50,6 +53,8 @@ export interface AgentView {
   note: string | null;
   pinned: boolean;
   promotedFrom: string | null;
+  // The agent a cold promotion replaced, as "plan sso".
+  origin?: string;
   reportPath: string | null;
   sandbox: string | null;
   target: string | null;
@@ -62,7 +67,9 @@ export interface SessionView {
   id: string;
   name: string | null;
   kind: SessionKind;
-  status: SessionStatus;
+  activity: SessionActivity;
+  age: SessionAge;
+  archivedAt: string | null;
   interface: string;
   // The main agent's run.
   harness: string | null;
@@ -85,10 +92,12 @@ export interface StatusView {
 }
 
 export interface StatusViewOptions {
+  thresholds?: AgeThresholds | undefined;
   session?: string | undefined;
   // Every session of the workspace with something to show.
   all?: boolean | undefined;
   kind?: string | undefined;
+  overlays?: ReadonlyMap<string, ActivityOverlay> | undefined;
 }
 
 // A test ties the main repo up, so it comes first; then what resumes a fork; then new main-repo work;
@@ -160,6 +169,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
   const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const action = actionWord(agent, committed);
+  const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
   return {
     id: agent.id,
     name: agent.name,
@@ -177,6 +187,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     note: agent.note,
     pinned: agent.queueOrder !== null,
     promotedFrom: agent.promotedFrom,
+    ...(origin ? { origin: `${origin.kind} ${origin.agent}` } : {}),
     reportPath: agent.reportPath,
     sandbox: agent.sandbox,
     target: agent.target,
@@ -229,7 +240,25 @@ interface Built {
   shown: boolean;
 }
 
-function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Built {
+function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean {
+  return isUserActionStatus(view.status) && !view.blocked && !tableIsAbout(main, view.name);
+}
+
+export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
+  const all = listAgents(ctx, session.id);
+  const open = openAgents(ctx, all);
+  const main = getTable(ctx, session.id) ?? null;
+  return all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main));
+}
+
+function buildSession(
+  ctx: Ctx,
+  session: Session,
+  kind: string | undefined,
+  thresholds: AgeThresholds = DEFAULT_AGE_THRESHOLDS,
+  days?: readonly string[],
+  overlay: ActivityOverlay = {},
+): Built {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, all);
   const entries = all
@@ -238,10 +267,19 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
   const main = getTable(ctx, session.id) ?? null;
   // An agent named on the Main line is the main agent's business, not waiting on the human.
   const waiting = entries
-    .filter(({ view }) => isUserActionStatus(view.status) && !view.blocked)
-    .filter(({ view }) => !tableIsAbout(main, view.name))
+    .filter(({ view }) => isWaitingOnSupervisor(view, main))
     .sort(compareWaiting)
     .map(({ view }) => view);
+  const state = sessionState(
+    ctx,
+    session,
+    thresholds,
+    {
+      ...overlay,
+      agentWaiting: kind ? hasWaitingAgent(ctx, session) : waiting.length > 0,
+    },
+    days,
+  );
   const agents = entries.map(({ view }) => view);
   const waitingIds = new Set(waiting.map((view) => view.id));
   return {
@@ -249,7 +287,9 @@ function buildSession(ctx: Ctx, session: Session, kind: string | undefined): Bui
       id: session.id,
       name: session.name,
       kind: session.kind,
-      status: session.status,
+      activity: state.activity,
+      age: state.age,
+      archivedAt: session.archivedAt,
       interface: session.interface,
       harness: session.harness,
       model: session.model,
@@ -277,17 +317,32 @@ function kindsOnScreen(sessions: readonly SessionView[]): KindInUse[] {
   return [...byName].map(([name, abbr]) => ({ name, abbr }));
 }
 
-export function sessionView(ctx: Ctx, session: Session, kind?: string): SessionView {
-  return buildSession(ctx, session, kind).view;
+export function sessionView(
+  ctx: Ctx,
+  session: Session,
+  kind?: string,
+  thresholds?: AgeThresholds,
+): SessionView {
+  return buildSession(ctx, session, kind, thresholds).view;
 }
 
 export function statusView(ctx: Ctx, options: StatusViewOptions = {}): StatusView {
   const rows = options.all
     ? listSessions(ctx, { includeTemp: true })
     : [options.session === undefined ? undefined : getSession(ctx, options.session)];
+  const days = activeDays(ctx);
   const sessions = rows
     .filter((session) => session !== undefined)
-    .map((session) => buildSession(ctx, session, options.kind))
+    .map((session) =>
+      buildSession(
+        ctx,
+        session,
+        options.kind,
+        options.thresholds,
+        days,
+        options.overlays?.get(session.id),
+      ),
+    )
     .filter((built) => !options.all || built.shown)
     .map((built) => built.view);
   return {

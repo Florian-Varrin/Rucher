@@ -2,19 +2,19 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import { agentAttachments, attachmentKey, plansKinds, summaryLine } from './launch.ts';
 import type { Launcher } from './store.ts';
 
-const props = defineProps<{ pupitre: Pupitre; chat: Chat; launcher: Launcher }>();
+const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
 const state = props.launcher.state;
 const form = state.form;
 
 const current = computed(() => {
-  const selected = props.pupitre.state.selected;
-  for (const workspace of treeOf(props.pupitre.state)) {
+  const selected = props.desk.state.selected;
+  for (const workspace of treeOf(props.desk.state)) {
     const session = workspace.sessions.find((item) => item.id === selected?.session);
     if (session) return { workspace: workspace.name || null, session };
   }
@@ -22,7 +22,7 @@ const current = computed(() => {
 });
 // Agents run in a server session only.
 const canLaunch = computed(
-  () => current.value?.session.served === true && props.pupitre.state.connection === 'open',
+  () => current.value?.session.served === true && props.desk.state.connection === 'open',
 );
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -38,13 +38,13 @@ const summary = computed(() => (suggestion.value ? summaryLine(form, suggestion.
 const problem = computed(() => props.launcher.problem());
 const sessionTitle = computed(
   () =>
-    treeOf(props.pupitre.state)
+    treeOf(props.desk.state)
       .flatMap((workspace) => workspace.sessions)
       .find((session) => session.id === state.session)?.title ?? '',
 );
 
 const options = computed(() => {
-  const view = treeOf(props.pupitre.state)
+  const view = treeOf(props.desk.state)
     .flatMap((workspace) => workspace.sessions)
     .find((session) => session.id === state.session)?.view;
   return agentAttachments(view?.agents ?? [], plansKinds(state.kinds));
@@ -109,14 +109,14 @@ function drop(event: DragEvent): void {
 async function launch(): Promise<void> {
   const session = state.session;
   const result = await props.launcher.launch();
-  if (result && session) props.pupitre.select({ session, agent: result.agent.name });
+  if (result && session) props.desk.select({ session, agent: result.agent.name });
 }
 
 async function askMain(): Promise<void> {
   const session = state.session;
   const text = await props.launcher.askMainText();
   if (text && session) {
-    props.pupitre.select({ session, agent: null });
+    props.desk.select({ session, agent: null });
     await props.chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
   }
 }
@@ -299,7 +299,7 @@ function key(event: KeyboardEvent): void {
           <span>Harness</span>
           <select v-model="form.harness" data-testid="launch-harness" @change="launcher.changed()">
             <option :value="null">default ({{ suggestion?.harness }})</option>
-            <option v-for="id in pupitre.state.harnesses" :key="id" :value="id">{{ id }}</option>
+            <option v-for="id in desk.state.harnesses" :key="id" :value="id">{{ id }}</option>
           </select>
         </label>
         <label class="field">

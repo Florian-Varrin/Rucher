@@ -109,6 +109,7 @@ export function handleSessionStart(
   if (source !== 'compact') carnet.turn.end(session.id);
   carnet.sessions.purge(session.id, purgeDays(env.RUCHER_PURGE_DAYS));
   carnet.changes.purge();
+  carnet.sessions.sweepAged();
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };
   const launchedVersion = env.RUCHER_PROMPT_VERSION || null;

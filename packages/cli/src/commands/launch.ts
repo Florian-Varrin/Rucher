@@ -104,7 +104,6 @@ export function planResume(
   model?: string,
 ): CliLaunch {
   const session = findSession(carnet, reference);
-  if (session.status === 'archived') io.stderr(`warning: session ${reference} is archived\n`);
   const { plan, notices } = prepareResume(carnet, session, io.env, {
     model,
     injection: rucherInjection(),

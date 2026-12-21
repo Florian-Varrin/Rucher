@@ -10,6 +10,7 @@ defineProps<{
   label: string;
   waiting: (tool: ToolCall) => boolean;
 }>();
+const emit = defineEmits<{ agent: [name: string] }>();
 
 function reasoningLabel(durationMs: number | null): string {
   const duration = formatDuration(durationMs);
@@ -58,6 +59,15 @@ function contextLabel(lines: string[]): string {
       <p v-else-if="item.kind === 'event'" class="event-line" data-testid="event">
         {{ item.text }}
       </p>
+      <button
+        v-else-if="item.kind === 'agent'"
+        type="button"
+        class="event-line agent-line"
+        :aria-label="`Open ${item.agent}: ${item.text}`"
+        @click="emit('agent', item.agent)"
+      >
+        {{ item.text }}
+      </button>
       <p v-else role="alert">{{ item.text }}</p>
     </div>
   </li>
@@ -89,7 +99,7 @@ function contextLabel(lines: string[]): string {
 .text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 .text.user {
   color: var(--fg, #e6e6e3);
@@ -150,6 +160,22 @@ function contextLabel(lines: string[]): string {
   font-size: var(--fs-s, 11px);
   color: var(--muted, #9c9c96);
   overflow-wrap: anywhere;
+}
+.agent-line {
+  all: unset;
+  cursor: pointer;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+  overflow-wrap: anywhere;
+}
+.agent-line:hover {
+  color: var(--fg-2, #c9c9c4);
+}
+.agent-line:focus-visible {
+  outline: 2px solid var(--accent, #f59e0b);
+}
+.agent .gutter {
+  color: var(--fg-2, #c9c9c4);
 }
 [role='alert'] {
   margin: 0;

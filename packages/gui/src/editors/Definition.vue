@@ -489,7 +489,7 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
       </div>
 
       <template v-if="noun === 'kind' && (shownKind || state.draft)">
-        <h4>Rendering in the pupitre</h4>
+        <h4>Rendering in the Desk</h4>
         <div class="box mono" data-testid="preview">
           <div>[{{ view.abbr }}] {{ displayName }} · {{ view.mode }} · run from config</div>
           <div v-if="view.supervisor.length" class="accent">

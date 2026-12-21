@@ -1,5 +1,6 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
 import type { EFFORTS } from './server.ts';
+import type { PermissionCause, PermissionScope } from './state.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
 
@@ -17,6 +18,12 @@ export interface Capabilities {
   resume: boolean;
   steer: boolean;
   permission: 'callback' | 'hook';
+  // The `StartOpts.permissionMode` values the harness accepts.
+  permissionModes: string[];
+  // Who creates the worktrees: the harness itself, or Rucher.
+  worktree: 'native' | 'rucher';
+  // How a conversation is taken up again.
+  recovery: string[];
   multiRoot: boolean;
   writeFence: boolean;
   subagents: boolean;
@@ -52,6 +59,8 @@ export interface StartOpts {
   access: Access;
   // Where the agent may write, whatever its access: the guard denies the rest.
   roots: string[];
+  // The harness's own permission mode, picked by the autonomy profile.
+  permissionMode: string;
   // A request: the harness's own config may override it, the effective value comes back in `context`.
   compactAt?: number;
 }
@@ -101,6 +110,7 @@ export interface Runner {
     allow: boolean,
     reason?: string,
     answers?: Record<string, string>,
+    scope?: PermissionScope,
   ): boolean;
   compact?(focus?: string): Promise<void>;
   setEffort?(effort: Effort): Promise<void>;
@@ -119,7 +129,15 @@ export type RunnerEvent =
       status: 'started' | 'done' | 'failed';
       output?: unknown;
     }
-  | { type: 'permission'; id: string; tool: string; input: unknown; reason?: string }
+  | {
+      type: 'permission';
+      id: string;
+      tool: string;
+      input: unknown;
+      reason?: string;
+      cause?: PermissionCause;
+      sessionGrants?: string[];
+    }
   // The runner settled a pending permission itself, on an interrupt or an abort.
   | { type: 'permission-cancelled'; id: string }
   | {
@@ -134,6 +152,6 @@ export type RunnerEvent =
   | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens?: number }
   | ({ type: 'context' } & ContextGauge)
   // The model the harness runs, once it says.
-  | { type: 'run'; model: string }
+  | { type: 'run'; model: string; permissionMode?: string }
   // The end of a turn; the runner stays open for the next message until closed.
   | { type: 'turn-end'; reason: 'done' | 'interrupted' | 'failed' };

@@ -1,6 +1,8 @@
 # promote
 
-The same agent continues as another kind.
+An agent continues as another kind: the same agent as a fork, a new agent when cold, the old one closing.
+
+A cold promotion to a read-only kind hands the old agent's sandbox to the new one; to a worktree kind, the sandbox files don't survive: the old agent closes and its sandbox is removed.
 
 <!-- next:option -->
 
@@ -8,7 +10,7 @@ The same agent continues as another kind.
 
 <!-- next:option_server -->
 
-- **{{Kind}} next:** ask what it should do, unless the human said it, then `agent_promote` with `kind: {{kind}}`, and a `mission` when it continues cold: the server continues it.
+- **{{Kind}} next:** ask what it should do, unless the human said it, then `agent_promote` with `kind: {{kind}}`, and a `mission` when it goes cold: the server continues it, or starts a new agent and closes the old one when cold.
 
 <!-- next:workflow -->
 
@@ -20,4 +22,4 @@ The same agent continues as another kind.
 
 <!-- next:route -->
 
-- **Promote to {{kind}},** this agent keeps the finding and fixes it once promoted, in {{target}}'s worktree: record `promoted`;
+- **Promote to {{kind}},** the finding is kept for the promoted agent to fix, in {{target}}'s worktree: record `promoted`;

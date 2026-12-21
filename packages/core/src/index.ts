@@ -33,6 +33,7 @@ export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
 export {
   contextSettings,
+  permissionModeSetting,
   locateAgent,
   nextAgent,
   type ReportDocument,
@@ -209,6 +210,7 @@ export {
   prepareServerNew,
   type PrepareServerNewOptions,
   prepareServerResume,
+  prepareServerTakeOver,
   type ServerStart,
   type PreparedResume,
   type SystemAppend,
@@ -265,19 +267,11 @@ export {
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {
-  type OwnPlaces,
-  PERMISSION_RULES,
-  type PermissionRule,
-  permissionRule,
-  READ_ONLY_TOOLS,
-} from './permission-rules.ts';
-export {
   type GuardVerdict,
   guardServerCall,
   journalPermission,
   PERMISSION_USAGE,
   type PermissionVerdict,
-  serverPermissionRule,
   type ServerToolCall,
 } from './server-permissions.ts';
 export {
@@ -313,6 +307,7 @@ export type {
 } from './actions/agents.ts';
 export type { DecideOutcome, DecideResult, TriageInput } from './actions/findings.ts';
 export type { BriefResult } from './actions/brief.ts';
+export { archiveSession, type ArchiveSessionOptions } from './actions/sessions.ts';
 export type {
   CreateAgentInput,
   CreateResult,
@@ -338,6 +333,7 @@ export * from './mcp/index.ts';
 export * from './attach.ts';
 export { withoutSessionEnv } from './session-env.ts';
 export { AsyncQueue } from './async-queue.ts';
+export { workspaceFilePath } from './workspace/workspace.ts';
 export {
   configLevels,
   type ConfigLevelsOptions,
@@ -350,6 +346,8 @@ export {
   effectiveRun,
   globalConfigPath,
   kindBases,
+  obsoleteFileWarnings,
+  obsoleteProfileWarnings,
   type KindRegistry,
   kindSnapshot,
   type Layered,

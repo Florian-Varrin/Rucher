@@ -11,18 +11,24 @@ export const RUCHER_DEFAULTS: ConfigFile = {
   context: { coldAbove: 180_000, compactAbove: 80 },
   branches: { prefix: 'rucher/' },
   server: { idleMinutes: 15 },
+  sessions: {
+    age: {
+      named: { past: 3, dormant: 10, archived: 60 },
+      tmp: { past: 1, dormant: 3, archived: 10 },
+    },
+  },
 };
 
 type GestureValue = 'auto' | 'human';
 type Mode = 'off' | 'shadow' | 'on';
 
 function profile(options: {
-  permissionMode: Mode;
+  permissions: 'default' | 'auto';
   otherModes: Mode;
   supervisorGestures: GestureValue;
   bot: boolean;
 }): ConfigFile {
-  const delegated = ['permission', 'read', 'question', 'launch', 'plan', 'triage', 'apply'];
+  const delegated = ['read', 'question', 'launch', 'plan', 'triage', 'apply'];
   const gestures = Object.fromEntries(
     GESTURES.map((name) => [
       name,
@@ -31,10 +37,9 @@ function profile(options: {
   );
   const mode = (value: Mode) => ({ mode: value });
   return {
-    autonomy: { gestures },
+    autonomy: { permissions: options.permissions, gestures },
     decide: {
       decisions: {
-        permission: mode(options.permissionMode),
         launch: mode(options.otherModes),
         routing: mode(options.otherModes),
         findings: mode(options.otherModes),
@@ -50,26 +55,36 @@ function profile(options: {
 // each kind its own default.
 export const BUILT_IN_PROFILES: Record<string, ConfigFile> = {
   off: profile({
-    permissionMode: 'off',
+    permissions: 'default',
     otherModes: 'off',
     supervisorGestures: 'human',
     bot: false,
   }),
   assist: profile({
-    permissionMode: 'shadow',
+    permissions: 'default',
     otherModes: 'on',
     supervisorGestures: 'human',
     bot: false,
   }),
-  auto: profile({ permissionMode: 'on', otherModes: 'on', supervisorGestures: 'auto', bot: false }),
-  bot: profile({ permissionMode: 'on', otherModes: 'on', supervisorGestures: 'auto', bot: true }),
+  auto: profile({
+    permissions: 'auto',
+    otherModes: 'on',
+    supervisorGestures: 'auto',
+    bot: false,
+  }),
+  bot: profile({
+    permissions: 'auto',
+    otherModes: 'on',
+    supervisorGestures: 'auto',
+    bot: true,
+  }),
 };
 
 export const BUILT_IN_PROFILE_NAMES = Object.keys(BUILT_IN_PROFILES);
 
 export const BUILT_IN_PROFILE_NOTES: Record<string, string> = {
   off: 'Every gesture is yours and the decider is off.',
-  assist: 'The decider shadows permissions and runs elsewhere; every gesture stays yours.',
+  assist: 'The decider runs elsewhere; every gesture stays yours.',
   auto: 'The supervisor takes every gesture up to apply; commit, push and PR stay yours.',
   bot: 'Everything is automatic on a task branch: commits and pushes there, a PR at the end.',
 };

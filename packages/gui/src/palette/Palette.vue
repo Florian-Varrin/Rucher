@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { type FoundSession, MIN_QUERY } from './search.ts';
 
 export interface PaletteAction {
   id: string;
@@ -7,22 +8,89 @@ export interface PaletteAction {
   run: () => void;
 }
 
-const props = defineProps<{ open: boolean; actions: PaletteAction[] }>();
-const emit = defineEmits<{ close: [] }>();
+const SEARCH_DELAY_MS = 250;
+
+const props = defineProps<{
+  open: boolean;
+  actions: PaletteAction[];
+  // The dormant sessions of the workspace, listed before any query when `dormantOnly`.
+  dormant?: FoundSession[];
+  dormantOnly?: boolean;
+  find?: (question: string, all: boolean) => Promise<FoundSession[]>;
+}>();
+const emit = defineEmits<{ close: []; open: [session: string]; resume: [session: string] }>();
 const query = ref('');
+const everywhere = ref(false);
+const found = ref<FoundSession[]>([]);
+const searching = ref(false);
+const searched = ref(false);
+const searchError = ref<string | null>(null);
+let timer: ReturnType<typeof setTimeout> | undefined;
+let token = 0;
 const field = ref<HTMLInputElement | null>(null);
+const needle = computed(() => query.value.trim());
+const searchable = computed(() => needle.value.length >= MIN_QUERY && props.find !== undefined);
 const filtered = computed(() => {
-  const needle = query.value.trim().toLowerCase();
-  return needle
-    ? props.actions.filter((action) => action.label.toLowerCase().includes(needle))
+  if (props.dormantOnly && !needle.value) return [];
+  const text = query.value.trim().toLowerCase();
+  return text
+    ? props.actions.filter((action) => action.label.toLowerCase().includes(text))
     : props.actions;
 });
+
+const sessions = computed(() => {
+  if (!searchable.value && props.dormantOnly) return props.dormant ?? [];
+  const listed = new Set(filtered.value.map((action) => action.id));
+  return found.value.filter((session) => !listed.has(`session-${session.id}`));
+});
+const noneFound = computed(
+  () =>
+    searchable.value &&
+    searched.value &&
+    !searching.value &&
+    !searchError.value &&
+    found.value.length === 0,
+);
+
+function search(): void {
+  clearTimeout(timer);
+  const mine = ++token;
+  if (!searchable.value) {
+    found.value = [];
+    searched.value = false;
+    searching.value = false;
+    searchError.value = null;
+    return;
+  }
+  searching.value = true;
+  timer = setTimeout(async () => {
+    try {
+      const rows = await props.find!(needle.value, everywhere.value);
+      if (mine !== token) return;
+      found.value = rows;
+      searched.value = true;
+      searchError.value = null;
+    } catch (error) {
+      if (mine === token) searchError.value = (error as Error).message;
+    } finally {
+      if (mine === token) searching.value = false;
+    }
+  }, SEARCH_DELAY_MS);
+}
+
+watch([query, everywhere], search);
+onUnmounted(() => clearTimeout(timer));
 
 watch(
   () => props.open,
   async (open) => {
     if (!open) return;
     query.value = '';
+    everywhere.value = false;
+    found.value = [];
+    searched.value = false;
+    searchError.value = null;
+    token++;
     await nextTick();
     field.value?.focus();
   },
@@ -31,6 +99,12 @@ watch(
 function pick(action: PaletteAction): void {
   emit('close');
   action.run();
+}
+
+function openSession(session: FoundSession, resume: boolean): void {
+  emit('close');
+  if (resume) emit('resume', session.id);
+  else emit('open', session.id);
 }
 
 function key(event: KeyboardEvent): void {
@@ -52,8 +126,12 @@ function key(event: KeyboardEvent): void {
         v-model="query"
         data-testid="palette-query"
         aria-label="Filter actions"
-        placeholder="Find an action…"
+        :placeholder="dormantOnly ? 'Find a dormant session…' : 'Find an action or a session…'"
       />
+      <label v-if="find" class="everywhere">
+        <input v-model="everywhere" type="checkbox" data-testid="palette-all" />
+        all workspaces
+      </label>
       <ul>
         <li v-for="action in filtered" :key="action.id">
           <button type="button" :data-testid="`palette-${action.id}`" @click="pick(action)">
@@ -61,6 +139,44 @@ function key(event: KeyboardEvent): void {
           </button>
         </li>
       </ul>
+      <section
+        v-if="sessions.length > 0 || searching || searchError"
+        aria-label="Sessions"
+        data-testid="palette-sessions"
+      >
+        <h3>Sessions</h3>
+        <p v-if="searchError" class="note" role="alert">{{ searchError }}</p>
+        <p v-else-if="searching && sessions.length === 0" class="note">Searching…</p>
+        <ul>
+          <li v-for="session in sessions" :key="session.id" class="found">
+            <button
+              type="button"
+              class="open"
+              :data-testid="`palette-session-${session.name}`"
+              @click="openSession(session, false)"
+            >
+              <span class="who">{{ session.workspace }} / {{ session.name }}</span>
+              <span class="age" :class="session.age" data-testid="palette-age">{{
+                session.age
+              }}</span>
+              <span v-if="session.snippet" class="snippet">{{ session.snippet }}</span>
+            </button>
+            <button
+              v-if="session.resumable"
+              type="button"
+              class="resume"
+              :data-testid="`palette-resume-${session.name}`"
+              @click="openSession(session, true)"
+            >
+              Resume
+            </button>
+          </li>
+        </ul>
+      </section>
+      <p v-else-if="noneFound" class="note" data-testid="palette-none">No session found.</p>
+      <p v-else-if="dormantOnly && !needle" class="note" data-testid="palette-empty">
+        No dormant session.
+      </p>
     </div>
   </div>
 </template>
@@ -110,6 +226,57 @@ button {
   color: var(--fg-2);
   font-size: var(--fs);
   cursor: pointer;
+}
+.everywhere {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: var(--fs-s);
+  color: var(--muted);
+}
+.everywhere input {
+  width: auto;
+}
+h3 {
+  margin: 10px 10px 2px;
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.note {
+  margin: 4px 10px;
+  font-size: var(--fs-s);
+  color: var(--muted);
+}
+.found {
+  display: flex;
+  align-items: stretch;
+}
+.found .open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.found .resume {
+  width: auto;
+  flex: none;
+  color: var(--accent);
+}
+.age {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.snippet {
+  flex-basis: 100%;
+  font-size: var(--fs-s);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 button:hover,
 button:focus-visible {

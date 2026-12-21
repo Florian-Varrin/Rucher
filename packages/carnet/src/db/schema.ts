@@ -6,6 +6,7 @@ import {
   SEARCH_TABLES,
   SEARCH_TRIGGER_NAMES,
   SEARCH_TRIGGERS,
+  SEARCH_TRIGGERS_V34,
 } from './search-schema.ts';
 import { V20_KIND_DEFS } from './v20-kind-defs.ts';
 import { V22_CHANGE_SOURCES } from './v22-change-sources.ts';
@@ -921,6 +922,61 @@ ALTER TABLE agents ADD COLUMN effort TEXT;
 ALTER TABLE agents ADD COLUMN deferred INTEGER NOT NULL DEFAULT 0;
 `,
   'ALTER TABLE sessions ADD COLUMN effort TEXT;',
+  // A session is archived by a date, not by the process status; the unused summary goes.
+  `
+CREATE TABLE sessions_new (
+  id TEXT PRIMARY KEY,
+  workspace TEXT NOT NULL,
+  name TEXT,
+  purpose TEXT,
+  kind TEXT NOT NULL DEFAULT 'temp' CHECK (kind IN ('active', 'temp')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('running', 'idle')),
+  cwd TEXT,
+  repo TEXT,
+  interface TEXT NOT NULL DEFAULT 'claude-code',
+  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'server')),
+  attached_to TEXT,
+  harness_pid INTEGER,
+  hooked_at TEXT,
+  last_title TEXT,
+  parent_id TEXT REFERENCES sessions(id),
+  prompt_version TEXT,
+  created_at TEXT NOT NULL,
+  last_active_at TEXT NOT NULL,
+  ended_at TEXT,
+  turn TEXT CHECK (turn IN ('working', 'waiting', 'failed')),
+  turn_started_at TEXT,
+  harness TEXT,
+  model TEXT,
+  harness_ref TEXT,
+  profile TEXT,
+  profile_def TEXT,
+  effort TEXT,
+  archived_at TEXT,
+  CHECK (kind = 'temp' OR name IS NOT NULL)
+);
+INSERT INTO sessions_new (id, workspace, name, purpose, kind, status, cwd, repo, interface, mode,
+  attached_to, harness_pid, hooked_at, last_title, parent_id, prompt_version, created_at,
+  last_active_at, ended_at, turn, turn_started_at, harness, model, harness_ref, profile, profile_def,
+  effort, archived_at)
+SELECT id, workspace, name, purpose, kind, CASE WHEN status = 'archived' THEN 'idle' ELSE status END,
+  cwd, repo, interface, mode, attached_to, harness_pid, hooked_at, last_title, parent_id,
+  prompt_version, created_at, last_active_at, ended_at, turn, turn_started_at, harness, model,
+  harness_ref, profile, profile_def, effort,
+  CASE WHEN status = 'archived' THEN last_active_at END
+FROM sessions;
+DROP TABLE sessions;
+-- Other tables' triggers name sessions: the modern rename would refuse them while it is gone.
+PRAGMA legacy_alter_table = ON;
+ALTER TABLE sessions_new RENAME TO sessions;
+PRAGMA legacy_alter_table = OFF;
+CREATE INDEX sessions_workspace_status ON sessions(workspace, status, last_active_at);
+CREATE INDEX sessions_workspace_archived ON sessions(workspace, archived_at);
+CREATE UNIQUE INDEX sessions_workspace_name ON sessions(workspace, name) WHERE name IS NOT NULL;
+CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at);
+${SEARCH_TRIGGERS_V34}
+${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

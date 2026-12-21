@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { PupitreState } from '../pupitre/store.ts';
+import type { DeskState } from '../desk/store.ts';
 import type { View } from './view.ts';
 
-defineProps<{ view: View; connection: PupitreState['connection'] }>();
+defineProps<{ view: View; connection: DeskState['connection'] }>();
 const emit = defineEmits<{ view: [view: View] }>();
 
 const ENTRIES: { id: View; label: string; testid?: string }[] = [

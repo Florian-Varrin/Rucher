@@ -1,5 +1,5 @@
 import type { ContextGaugeView, PendingPermission, RunnerInfo } from '@rucher/protocol';
-import { activityKey, type PupitreState } from '../pupitre/store.ts';
+import { activityKey, type DeskState } from '../desk/store.ts';
 import { runningTool, type Thread } from './thread.ts';
 import { toolActivity, toolTarget } from './tools.ts';
 
@@ -9,22 +9,42 @@ export function activityLine(
   running: boolean,
   permission: PendingPermission | undefined,
 ): string | null {
+  if (permission) return `⏸ waits for your permission: ${permissionLine(permission)}`;
+  if (!running) return null;
+  return `⏳ ${workLine(thread) ?? 'works'}`;
+}
+
+// The row closing the thread while its runner is at work.
+export function workingRow(
+  thread: Thread | undefined,
+  running: boolean,
+  permission: PendingPermission | undefined,
+): { waiting: boolean; text: string } | null {
   if (permission) {
-    const target = toolTarget(permission.input);
-    return `⏸ waits for your permission: ${permission.tool}${target ? ` ${target}` : ''}`;
+    return { waiting: true, text: `waiting for permission: ${permissionLine(permission)}` };
   }
   if (!running) return null;
+  const line = workLine(thread);
+  return { waiting: false, text: line ? `working… ${line}` : 'working…' };
+}
+
+function permissionLine(permission: PendingPermission): string {
+  const target = toolTarget(permission.input);
+  return `${permission.tool}${target ? ` ${target}` : ''}`;
+}
+
+function workLine(thread: Thread | undefined): string | null {
   const tool = thread && runningTool(thread);
-  if (tool) return `⏳ ${toolActivity(tool)}`;
+  if (tool) return toolActivity(tool);
   const last = thread?.items.at(-1);
   if (last?.kind === 'message' && last.role === 'assistant') {
-    return last.streaming ? '⏳ writes' : '⏳ thinks';
+    return last.streaming ? 'writes' : 'thinks';
   }
-  return '⏳ works';
+  return null;
 }
 
 export function runnerOf(
-  state: Pick<PupitreState, 'snapshot'>,
+  state: Pick<DeskState, 'snapshot'>,
   session: string,
   agent: string | null,
 ): RunnerInfo | undefined {
@@ -35,7 +55,7 @@ export function runnerOf(
 
 // agent.status says it first; the snapshot covers the runners working before this client came.
 export function agentWorks(
-  state: Pick<PupitreState, 'snapshot' | 'activities'>,
+  state: Pick<DeskState, 'snapshot' | 'activities'>,
   session: string,
   agent: string,
 ): boolean {
@@ -45,7 +65,7 @@ export function agentWorks(
 }
 
 export function contextOf(
-  state: Pick<PupitreState, 'snapshot' | 'contexts'>,
+  state: Pick<DeskState, 'snapshot' | 'contexts'>,
   session: string,
   agent: string | null,
 ): ContextGaugeView | undefined {

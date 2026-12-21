@@ -45,11 +45,19 @@ test('/agent takes an optional kind, a name and the instructions', () => {
     type: 'incomplete',
     command: 'agent',
     missing: 'name',
+    kind: 'plan',
+  });
+  expect(parseChatInput('/agent  ', context)).toEqual({
+    type: 'incomplete',
+    command: 'agent',
+    missing: 'name',
   });
   expect(parseChatInput('/agent plan cache', context)).toEqual({
     type: 'incomplete',
     command: 'agent',
     missing: 'instructions',
+    kind: 'plan',
+    name: 'cache',
   });
 });
 

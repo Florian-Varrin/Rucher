@@ -1,10 +1,11 @@
 import { RucherError } from '@rucher/protocol';
-import { workspacesDirectory } from '@rucher/system';
+import { rucherPaths, workspacesDirectory } from '@rucher/system';
 import { existsSync, readdirSync } from 'node:fs';
 import {
   definitions,
   type Layered,
   loadWorkspace,
+  obsoleteProfileWarnings,
   resolveWorkspace,
   type Source,
   type Workspace,
@@ -159,12 +160,24 @@ export function profileProblems(env: NodeJS.ProcessEnv, workspaces: Workspace[])
   ];
 }
 
+/** The obsolete keys of the user profiles and of each workspace's. */
+export function profileObsolete(env: NodeJS.ProcessEnv, workspaces: Workspace[]): string[] {
+  const userFolder = rucherPaths(env).config;
+  return [
+    ...new Set([
+      ...obsoleteProfileWarnings(userFolder),
+      ...workspaces.flatMap((workspace) => obsoleteProfileWarnings(userFolder, workspace)),
+    ]),
+  ];
+}
+
 /** Loads every workspace (or the one given) and reports the problems found in them. */
 export function checkDefinitions(
   io: Io,
   options: { workspace?: string | undefined },
   label: string,
   problems: (env: NodeJS.ProcessEnv, workspaces: Workspace[]) => string[],
+  warnings: (env: NodeJS.ProcessEnv, workspaces: Workspace[]) => string[] = () => [],
 ): number {
   const errors: string[] = [];
   const workspaces: Workspace[] = [];
@@ -177,6 +190,7 @@ export function checkDefinitions(
     }
   }
   errors.push(...problems(io.env, workspaces));
+  for (const warning of warnings(io.env, workspaces)) io.stderr(`warning: ${warning}\n`);
   for (const error of errors) io.stderr(`error: ${error}\n`);
   if (errors.length) return 1;
   io.stdout(`${label} ok\n`);
@@ -184,5 +198,5 @@ export function checkDefinitions(
 }
 
 export function profilesCheck(io: Io, options: ProfilesOptions = {}): number {
-  return checkDefinitions(io, options, 'profiles', profileProblems);
+  return checkDefinitions(io, options, 'profiles', profileProblems, profileObsolete);
 }

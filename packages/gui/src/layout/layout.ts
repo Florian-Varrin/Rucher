@@ -8,28 +8,61 @@ export interface Bounds {
   max: number;
 }
 
-export const PANELS: Record<Side, Bounds> = {
+export type Panels = Record<Side, Bounds>;
+
+export const PANELS: Panels = {
   left: { initial: 260, min: 180, max: 480 },
   right: { initial: 340, min: 260, max: 560 },
 };
 
+export const CONFIG_PANELS: Panels = {
+  left: { initial: 224, min: 160, max: 400 },
+  right: { initial: 304, min: 220, max: 640 },
+};
+
 export const STEP = 16;
+
+type DragStyle = Pick<CSSStyleDeclaration, 'userSelect' | 'webkitUserSelect' | 'cursor'>;
+
+export function lockSelection(style: DragStyle): () => void {
+  const saved = {
+    userSelect: style.userSelect,
+    webkitUserSelect: style.webkitUserSelect,
+    cursor: style.cursor,
+  };
+  style.userSelect = 'none';
+  style.webkitUserSelect = 'none';
+  style.cursor = 'col-resize';
+  return () => {
+    style.userSelect = saved.userSelect;
+    style.webkitUserSelect = saved.webkitUserSelect;
+    style.cursor = saved.cursor;
+  };
+}
+
 const KEY = 'rucher.gui.layout';
+export const CONFIG_KEY = 'rucher.gui.config-layout';
 
 export type Widths = Record<Side, number>;
 
-export function clamp(side: Side, width: number): number {
-  const { min, max } = PANELS[side];
+export function clamp(side: Side, width: number, panels: Panels = PANELS): number {
+  const { min, max } = panels[side];
   return Math.round(Math.min(max, Math.max(min, width)));
 }
 
-export function readWidths(storage: Pick<Storage, 'getItem'> | undefined): Widths {
-  const widths: Widths = { left: PANELS.left.initial, right: PANELS.right.initial };
+export function readWidths(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  key = KEY,
+  panels: Panels = PANELS,
+): Widths {
+  const widths: Widths = { left: panels.left.initial, right: panels.right.initial };
   try {
-    const saved = JSON.parse(storage?.getItem(KEY) ?? 'null') as Partial<Widths> | null;
+    const saved = JSON.parse(storage?.getItem(key) ?? 'null') as Partial<Widths> | null;
     for (const side of ['left', 'right'] as const) {
       const value = saved?.[side];
-      if (typeof value === 'number' && Number.isFinite(value)) widths[side] = clamp(side, value);
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        widths[side] = clamp(side, value, panels);
+      }
     }
   } catch {
     // A broken value falls back to the defaults.
@@ -38,16 +71,21 @@ export function readWidths(storage: Pick<Storage, 'getItem'> | undefined): Width
 }
 
 // The side panels' widths, kept from one opening to the next.
-export function createLayout(storage: Storage | undefined = globalThis.localStorage) {
-  const widths = reactive(readWidths(storage));
-  watch(widths, (value) => storage?.setItem(KEY, JSON.stringify(value)));
+export function createLayout(
+  storage: Storage | undefined = globalThis.localStorage,
+  key = KEY,
+  panels: Panels = PANELS,
+) {
+  const widths = reactive(readWidths(storage, key, panels));
+  watch(widths, (value) => storage?.setItem(key, JSON.stringify(value)));
   return {
     widths,
+    panels,
     resize(side: Side, width: number) {
-      widths[side] = clamp(side, width);
+      widths[side] = clamp(side, width, panels);
     },
     reset(side: Side) {
-      widths[side] = PANELS[side].initial;
+      widths[side] = panels[side].initial;
     },
   };
 }

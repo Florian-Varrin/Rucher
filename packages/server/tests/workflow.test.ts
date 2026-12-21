@@ -176,9 +176,15 @@ test('the feature workflow runs from plan to review through the protocol alone',
     agent: 'ttl',
     kind: 'implement',
   });
-  expect(promoted.agent.kind).toBe('implement');
-  await until(() => runnerOf(ttl).opts.access === 'worktree', 'the restart in the worktree');
-  expect((await finish('ttl', IMPLEMENTED)).status).toBe('apply');
+  expect(promoted).toMatchObject({ mode: 'cold', replaced: 'ttl' });
+  expect(promoted.agent).toMatchObject({ name: 'ttl-2', kind: 'implement', origin: 'plan ttl' });
+  const impl = promoted.agent.id;
+  expect(runnerOf(ttl).closed).toBe(true);
+  await until(
+    () => runnerOf(impl)?.opts.access === 'worktree',
+    'the implement agent in the worktree',
+  );
+  expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
 
   const reviewCard = await client.request('launch.suggest', {
     session: session.id,
@@ -198,7 +204,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
     mission: reviewCard.mission!,
     attachments: [{ type: 'deliverable', agent: 'ttl', section: 'plan' }],
   });
-  expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl' });
+  expect(review.agent).toMatchObject({ kind: 'review', target: 'ttl-2' });
   expect(review.step).toMatchObject({ index: 2, current: true });
   const reviewer = review.agent.id;
   await until(() => runnerOf(reviewer)?.sent.length === 1, 'the review brief');
@@ -213,10 +219,10 @@ test('the feature workflow runs from plan to review through the protocol alone',
     decisions: [{ n: 1, decision: 'sent' }],
   });
   expect(decided).toMatchObject({ outcome: 'looping', round: { used: 1 } });
-  const woken = runnerOf(ttl);
+  const woken = runnerOf(impl);
   await until(() => woken.sent.length === 1, 'the findings sent back');
   expect(woken.sent[0]?.text).toContain('1. [blocking] cart.ts:3: expiry never set');
-  expect((await finish('ttl', IMPLEMENTED)).status).toBe('apply');
+  expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
 
   const back = await client.request('agent.report', { session: session.id, agent: 'ttl-check' });
   expect(back.summary?.step).toMatchObject({ current: true });
@@ -244,9 +250,9 @@ test('the feature workflow runs from plan to review through the protocol alone',
   });
   expect(triaged.outcome).toBe('closed');
 
-  await client.request('agent.close', { session: session.id, agent: 'ttl', reason: 'merged' });
+  await client.request('agent.close', { session: session.id, agent: 'ttl-2', reason: 'merged' });
   const { workspaces } = await client.request('state.snapshot', { workspace: 'shop' });
   const agents = workspaces[0]!.sessions.find((one) => one.id === session.id)?.agents ?? [];
   expect(agents.filter((agent) => agent.status !== 'closed')).toEqual([]);
-  expect(runnerOf(ttl).closed && runnerOf(reviewer).closed).toBe(true);
+  expect(runnerOf(impl).closed && runnerOf(reviewer).closed).toBe(true);
 });

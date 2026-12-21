@@ -38,12 +38,12 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 
 **Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with `AskUserQuestion`:
 
-- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Test first:** `agent_step applied`: it moves to 🧪 test, and Commit comes once tested.
 
 <!-- next:commit -->
 
 **Tested:** the human has tested the applied work. Ask with `AskUserQuestion`:
 
-- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then `agent_step committed` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Not yet:** it stays on test.

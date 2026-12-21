@@ -311,13 +311,22 @@ test('a review promoted to implement takes the worktree of the agent it reviewed
   await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'fix' }] });
   await call('review_decide', { name: 'hook-check', decisions: [{ n: 1, decision: 'promoted' }] });
   const promoted = (await call('agent_promote', { name: 'hook-check', kind: 'implement' })).text;
+  expect(promoted).toContain('hook-check-2 started as implement, from review hook-check (closed)');
   expect(promoted).toContain('worktree: /wt/hook');
-  expect(carnet.agents.require(SESSION, 'hook-check')).toMatchObject({
+  expect(promoted).toContain('hook dropped: its worktree goes on here');
+  expect(carnet.agents.require(SESSION, 'hook-check-2')).toMatchObject({
     kind: 'implement',
-    promotedFrom: 'review',
+    promotedFrom: null,
+    context: 'cold',
     worktree: '/wt/hook',
     baseCommit: 'b1',
   });
+  expect(carnet.agents.require(SESSION, 'hook-check-2').attachments).toContainEqual({
+    type: 'findings',
+    review: carnet.agents.require(SESSION, 'hook-check').id,
+    n: [1],
+  });
+  expect(carnet.agents.get(SESSION, 'hook-check')?.status).toBe('closed');
   expect(carnet.agents.get(SESSION, 'hook')?.status).toBe('closed');
 });
 
@@ -382,13 +391,26 @@ test('promote turns a research straight into implement', async () => {
   });
 });
 
-test('a cold promotion relaunches the agent briefed with its kept report', async () => {
-  await call('agent_start', { name: 'sso', task: 't', kind: 'plan', base_commit: 'abc' });
+test('a cold promotion starts a new agent from the old one, which closes', async () => {
+  await call('agent_start', { name: 'sso', task: 'Add SSO', kind: 'plan', base_commit: 'abc' });
   await call('agent_done', { name: 'sso', report_path: report('sso', '## Plan\n\nsteps') });
   carnet.agents.pairSubagent(SESSION, 'host-1', ['sso'], 'fork');
   expect(
     (await call('agent_promote', { name: 'sso', kind: 'implement', cold: true })).text,
   ).toContain('MISSION_REQUIRED');
+  expect(
+    (
+      await call('agent_promote', {
+        name: 'sso',
+        kind: 'implement',
+        worktree: '/wt/sso',
+        cold: true,
+        mission: 'm',
+        new_name: 'sso-plan',
+      })
+    ).text,
+  ).toContain('INVALID_NAME');
+  expect(carnet.agents.get(SESSION, 'sso')?.status).not.toBe('closed');
   const text = (
     await call('agent_promote', {
       name: 'sso',
@@ -398,18 +420,63 @@ test('a cold promotion relaunches the agent briefed with its kept report', async
       mission: 'Implement the validated plan',
     })
   ).text;
-  expect(text.split('\n').at(-1)).toBe(
-    'cold: launch the rucher implement agent; it reads its mission and the kept report with agent_brief',
+  expect(text.split('\n')[0]).toBe('⏳ sso-2 started as implement, from plan sso (closed)');
+  expect(text.split('\n').at(-1)).toContain(
+    'Launch: Agent, subagent_type rucher:implement, description sso-2',
   );
-  expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({
+  expect(carnet.agents.get(SESSION, 'sso')).toMatchObject({ kind: 'plan', status: 'closed' });
+  expect(carnet.agents.get(SESSION, 'sso-2')).toMatchObject({
+    kind: 'implement',
+    status: 'running',
     context: 'cold',
+    promotedFrom: null,
     harnessAgentId: null,
     mission: 'Implement the validated plan',
+    task: 'Add SSO',
   });
-  const brief = (await call('agent_brief', { name: 'sso' })).text;
-  expect(brief).toContain(kept('sso', 'plan'));
+  expect(carnet.agents.get(SESSION, 'sso-2')?.attachments).toContainEqual({
+    type: 'deliverable',
+    agent: carnet.agents.require(SESSION, 'sso').id,
+    section: 'plan',
+  });
+  expect(carnet.status.agent(carnet.agents.require(SESSION, 'sso-2')).origin).toBe('plan sso');
+  expect(
+    carnet.events
+      .read(SESSION)
+      .filter((event) => event.agent === 'sso' && event.type === 'promoted')
+      .map((event) => event.note),
+  ).toEqual(['plan to implement, as sso-2']);
+  expect(carnet.events.read(SESSION).find((event) => event.agent === 'sso-2')?.payload).toEqual({
+    origin: { kind: 'plan', agent: 'sso' },
+  });
+  expect(existsSync(report('sso', '## Plan\n\nsteps'))).toBe(true);
+  const brief = (await call('agent_brief', { name: 'sso-2' })).text;
+  expect(brief).toContain('Plan of sso');
   expect(brief).toContain('worktree: /wt/sso');
   expect(brief).toContain('base: abc');
+});
+
+test('a new name only goes with a cold promotion', async () => {
+  await call('agent_start', { name: 'fix', task: 't', kind: 'research' });
+  expect(
+    (await call('agent_promote', { name: 'fix', kind: 'plan', new_name: 'other' })).text,
+  ).toContain('INVALID_NAME');
+});
+
+test('a cold promotion numbers the new name past the taken ones, and keeps a given one', async () => {
+  await call('agent_start', { name: 'sso', task: 't', kind: 'research', cold: true, mission: 'm' });
+  await call('agent_done', { name: 'sso', report_path: report('sso', '## For the main\n\nx') });
+  await call('agent_start', { name: 'sso-2', task: 't', kind: 'research' });
+  await call('agent_promote', { name: 'sso', kind: 'plan' });
+  expect(carnet.agents.get(SESSION, 'sso-3')).toMatchObject({ kind: 'plan', status: 'running' });
+  await call('agent_done', { name: 'sso-3', report_path: report('sso-3', '## Plan\n\nsteps') });
+  await call('agent_promote', {
+    name: 'sso-3',
+    kind: 'implement',
+    worktree: '/wt/sso',
+    new_name: 'login',
+  });
+  expect(carnet.agents.get(SESSION, 'login')).toMatchObject({ kind: 'implement' });
 });
 
 test('a cold agent never continues as a fork', async () => {
@@ -425,7 +492,7 @@ test('a cold agent never continues as a fork', async () => {
     'INVALID_KIND',
   );
   expect((await call('agent_promote', { name: 'why', kind: 'plan' })).text).toContain(
-    'cold: launch the rucher plan agent',
+    'Launch: Agent, subagent_type rucher:plan, description why-2',
   );
 });
 

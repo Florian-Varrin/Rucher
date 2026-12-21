@@ -23,12 +23,11 @@ afterEach(async () => {
   for (const server of running.splice(0)) await server.stop();
 });
 
-async function boot(harnessStatus?: HarnessStatus) {
+async function boot(harnessStatus?: HarnessStatus, harness = fakeHarness()) {
   const io = makeIo();
   const repo = join(tempDirectory('repo-'), 'shop-api');
   mkdirSync(repo, { recursive: true });
   createWorkspace('shop', { repos: [repo], env: io.env });
-  const harness = fakeHarness();
   const server = await startServer({
     env: io.env,
     version: '0.0.0-test',
@@ -122,7 +121,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const { io, harness } = await boot();
   const input = typed(io, [
     ['hello', 'echo: hello'],
-    ['ask rm -rf build', '? (y/n)'],
+    ['ask rm -rf build', '? (y/s/n)'],
     ['y', 'allowed'],
     ['/quit'],
   ]);
@@ -132,7 +131,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const output = io.output.join('');
   expect(output).toContain('session cache (shop)');
   expect(output).toContain('echo: hello');
-  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/n)');
+  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/s/n)');
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
 
   io.output.length = 0;
@@ -152,6 +151,35 @@ test('chat creates a server session, talks to its main, answers a permission', a
   expect(await serverChat(io, { session: 'cache' }, again)).toBe(0);
   expect(io.output.join('')).toContain('session cache (shop)');
   expect(harness.runners[1]?.opts.sessionId).toBe(harness.runners[0]?.id);
+});
+
+// A harness whose permissions offer to be allowed for the session.
+function withGrants(grants: string[]) {
+  const harness = fakeHarness();
+  const start = harness.start.bind(harness);
+  harness.start = (opts) => {
+    const runner = start(opts);
+    const events = runner.events.bind(runner);
+    runner.events = () =>
+      (async function* () {
+        for await (const event of events()) {
+          yield event.type === 'permission' ? { ...event, sessionGrants: grants } : event;
+        }
+      })();
+    return runner;
+  };
+  return harness;
+}
+
+test('chat offers allow for the session only when the permission has grants', async () => {
+  const { io } = await boot(undefined, withGrants(['Bash(ask:*)']));
+  const input = typed(io, [['ask go', '(y/s/n)'], ['s', 'allowed'], ['/quit']]);
+  expect(
+    await serverChat(io, { create: { workspace: 'shop', name: 'grants', temp: false } }, input),
+  ).toBe(0);
+  const output = io.output.join('');
+  expect(output).toContain('s: also allow for the session: Bash(ask:*)');
+  expect(output).not.toContain('? (y/n)');
 });
 
 test('chat prints AskUserQuestion and refuses Allow without answers', async () => {

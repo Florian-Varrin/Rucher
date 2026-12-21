@@ -8,7 +8,13 @@ export type ChatTarget =
 export type ChatInput =
   | { type: 'message'; target: ChatTarget; text: string }
   | { type: 'agent'; kind?: string; name: string; instructions: string }
-  | { type: 'incomplete'; command: 'agent'; missing: 'name' | 'instructions' }
+  | {
+      type: 'incomplete';
+      command: 'agent';
+      missing: 'name' | 'instructions';
+      kind?: string;
+      name?: string;
+    }
   | { type: 'command'; name: string; args: string };
 
 export interface ChatContext {
@@ -47,11 +53,13 @@ function parseAgent(args: string, context: ChatContext): ChatInput {
     kind = word;
     [word, after] = firstWord(after);
   }
-  if (word === undefined) return { type: 'incomplete', command: 'agent', missing: 'name' };
-  if (after === '') return { type: 'incomplete', command: 'agent', missing: 'instructions' };
-  return kind === undefined
-    ? { type: 'agent', name: word, instructions: after }
-    : { type: 'agent', kind, name: word, instructions: after };
+  const known = kind === undefined ? {} : { kind };
+  if (word === undefined)
+    return { type: 'incomplete', command: 'agent', missing: 'name', ...known };
+  if (after === '') {
+    return { type: 'incomplete', command: 'agent', missing: 'instructions', ...known, name: word };
+  }
+  return { type: 'agent', ...known, name: word, instructions: after };
 }
 
 function firstWord(text: string): [string | undefined, string] {

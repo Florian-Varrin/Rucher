@@ -1,5 +1,5 @@
 import { computed, reactive, watch } from 'vue';
-import type { Pupitre, Target } from '../pupitre/store.ts';
+import type { Desk, Target } from '../desk/store.ts';
 import { treeOf } from '../tree/tree.ts';
 
 const KEY = 'rucher.gui.workspaces';
@@ -34,7 +34,7 @@ function readSaved(storage: Pick<Storage, 'getItem'> | undefined): Saved | null 
 // Which workspaces are open as tabs, which one is in view and what each last selected, kept from
 // one opening to the next. Closing a tab only hides the workspace.
 export function createWorkspaces(
-  pupitre: Pick<Pupitre, 'state' | 'request' | 'select'>,
+  desk: Pick<Desk, 'state' | 'request' | 'select'>,
   storage: Storage | undefined = globalThis.localStorage,
 ) {
   const saved = readSaved(storage);
@@ -50,8 +50,8 @@ export function createWorkspaces(
   const known = computed(() => {
     const names = [...state.listed];
     const seen = [
-      ...(pupitre.state.snapshot?.workspaces ?? []).map((view) => view.workspace),
-      ...pupitre.state.sessions.map((session) => session.workspace),
+      ...(desk.state.snapshot?.workspaces ?? []).map((view) => view.workspace),
+      ...desk.state.sessions.map((session) => session.workspace),
     ];
     for (const name of seen) if (name && !names.includes(name)) names.push(name);
     return names;
@@ -66,6 +66,14 @@ export function createWorkspaces(
     if (state.open.includes(name)) state.active = name;
   }
 
+  // The next or previous open tab, wrapping around.
+  function cycle(step: 1 | -1): void {
+    const count = state.open.length;
+    if (count < 2) return;
+    const index = state.active ? state.open.indexOf(state.active) : -1;
+    state.active = state.open[(index + step + count) % count]!;
+  }
+
   function close(name: string): void {
     const index = state.open.indexOf(name);
     if (index < 0) return;
@@ -74,7 +82,7 @@ export function createWorkspaces(
   }
 
   function workspaceOf(session: string): string | undefined {
-    return treeOf(pupitre.state).find((item) => item.sessions.some((entry) => entry.id === session))
+    return treeOf(desk.state).find((item) => item.sessions.some((entry) => entry.id === session))
       ?.name;
   }
 
@@ -82,21 +90,23 @@ export function createWorkspaces(
     state.selected[name] = { session: target.session, agent: target.agent };
   }
 
-  function reveal(target: Target): void {
+  // resume: false only shows the session, as a dormant one found by search, without bringing it back.
+  function reveal(target: Target, resume = true): void {
     const name = workspaceOf(target.session);
     if (name) {
       open(name);
       state.active = name;
       remember(name, target);
     }
-    pupitre.select(target);
+    if (resume) desk.select(target);
+    else desk.state.selected = { session: target.session, agent: target.agent };
   }
 
   function badge(name: string): number {
-    const view = pupitre.state.snapshot?.workspaces.find((item) => item.workspace === name);
+    const view = desk.state.snapshot?.workspaces.find((item) => item.workspace === name);
     if (!view) return 0;
     const ids = new Set(view.sessions.map((session) => session.id));
-    const permissions = (pupitre.state.snapshot?.runners ?? [])
+    const permissions = (desk.state.snapshot?.runners ?? [])
       .filter((runner) => ids.has(runner.session))
       .reduce((total, runner) => total + runner.permissions.length, 0);
     return (
@@ -104,13 +114,13 @@ export function createWorkspaces(
     );
   }
 
-  // An archived session is outside the tree: it belongs to the active tab when the sessions list
-  // says so, or when nothing knows it, since only the active tab's Archived group can select it.
+  // A dormant or archived session is outside the tree unless selected: it belongs to the active tab
+  // when the sessions list says so, or when nothing knows it.
   function inView(name: string, session: string): boolean {
-    if (treeOf(pupitre.state).some((item) => item.sessions.some((entry) => entry.id === session))) {
+    if (treeOf(desk.state).some((item) => item.sessions.some((entry) => entry.id === session))) {
       return workspaceOf(session) === name;
     }
-    const listed = pupitre.state.sessions.find((entry) => entry.id === session);
+    const listed = desk.state.sessions.find((entry) => entry.id === session);
     return listed ? listed.workspace === name : true;
   }
 
@@ -119,17 +129,18 @@ export function createWorkspaces(
   function follow(): void {
     const name = state.active;
     if (!name) return;
-    const sessions = treeOf(pupitre.state).find((item) => item.name === name)?.sessions ?? [];
-    const selected = pupitre.state.selected;
+    const sessions = treeOf(desk.state).find((item) => item.name === name)?.sessions ?? [];
+    const selected = desk.state.selected;
     if (selected && inView(name, selected.session)) return;
     const remembered = state.selected[name];
     if (remembered && sessions.some((session) => session.id === remembered.session)) {
-      pupitre.state.selected = { session: remembered.session, agent: remembered.agent };
+      desk.state.selected = { session: remembered.session, agent: remembered.agent };
       return;
     }
-    const first = sessions.find((session) => session.status === 'running') ?? sessions[0];
-    if (first) pupitre.state.selected = { session: first.id, agent: null };
-    else if (selected) pupitre.state.selected = null;
+    const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
+    const first = shown.find((session) => session.activity !== 'idle') ?? shown[0];
+    if (first) desk.state.selected = { session: first.id, agent: null };
+    else if (selected) desk.state.selected = null;
   }
 
   let running: Promise<void> | null = null;
@@ -145,7 +156,7 @@ export function createWorkspaces(
     running = (async () => {
       do {
         again = false;
-        const { workspaces } = await pupitre.request('workspace.list', {});
+        const { workspaces } = await desk.request('workspace.list', {});
         state.listed = workspaces.map((item) => item.name);
         state.loaded = true;
       } while (again);
@@ -163,7 +174,7 @@ export function createWorkspaces(
       if (!known.value.includes(name)) delete state.selected[name];
     }
     if (!seeded) {
-      const first = pupitre.state.sessions[0]?.workspace ?? known.value[0];
+      const first = desk.state.sessions[0]?.workspace ?? known.value[0];
       if (first) {
         seeded = true;
         open(first);
@@ -173,7 +184,7 @@ export function createWorkspaces(
   }
 
   watch(
-    () => pupitre.state.connection,
+    () => desk.state.connection,
     (connection) => {
       if (connection === 'open') void refresh().catch(() => {});
     },
@@ -181,7 +192,7 @@ export function createWorkspaces(
   );
   watch(
     () =>
-      (pupitre.state.snapshot?.workspaces ?? [])
+      (desk.state.snapshot?.workspaces ?? [])
         .map((view) => view.workspace)
         .sort((a, b) => String(a).localeCompare(String(b)))
         .join('\n'),
@@ -189,14 +200,14 @@ export function createWorkspaces(
       if (state.loaded) void refresh().catch(() => {});
     },
   );
-  watch([known, () => state.loaded, () => pupitre.state.sessions], reconcile, { immediate: true });
+  watch([known, () => state.loaded, () => desk.state.sessions], reconcile, { immediate: true });
   watch(
-    [() => state.active, () => treeOf(pupitre.state).map((item) => item.sessions.length)],
+    [() => state.active, () => treeOf(desk.state).map((item) => item.sessions.length)],
     follow,
     { immediate: true },
   );
   watch(
-    () => pupitre.state.selected,
+    () => desk.state.selected,
     (selected) => {
       if (!selected || !state.active) return;
       if (inView(state.active, selected.session)) remember(state.active, selected);
@@ -218,6 +229,7 @@ export function createWorkspaces(
     open,
     close,
     activate,
+    cycle,
     remember,
     reveal,
     badge,

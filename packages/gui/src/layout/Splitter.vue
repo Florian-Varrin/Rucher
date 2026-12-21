@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { type Layout, PANELS, type Side, STEP } from './layout.ts';
+import { type Layout, lockSelection, type Side, STEP } from './layout.ts';
 
-const props = defineProps<{ layout: Layout; side: Side; label: string }>();
+const props = defineProps<{ layout: Layout; side: Side; label: string; testid?: string }>();
 
 // Moving right widens the left panel and narrows the right one.
 const direction = props.side === 'left' ? 1 : -1;
 
 let origin: { x: number; width: number } | null = null;
+let unlock: (() => void) | null = null;
 
 function down(event: PointerEvent): void {
   if (event.button !== 0) return;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  event.preventDefault();
+  const target = event.currentTarget as HTMLElement;
+  target.setPointerCapture(event.pointerId);
+  target.focus();
+  unlock?.();
+  unlock = lockSelection(document.body.style);
   origin = { x: event.clientX, width: props.layout.widths[props.side] };
 }
 
@@ -21,6 +27,8 @@ function move(event: PointerEvent): void {
 
 function up(): void {
   origin = null;
+  unlock?.();
+  unlock = null;
 }
 
 function key(event: KeyboardEvent): void {
@@ -29,8 +37,8 @@ function key(event: KeyboardEvent): void {
   const moves: Record<string, number> = {
     ArrowLeft: width - direction * step,
     ArrowRight: width + direction * step,
-    Home: PANELS[props.side].min,
-    End: PANELS[props.side].max,
+    Home: props.layout.panels[props.side].min,
+    End: props.layout.panels[props.side].max,
   };
   const next = moves[event.key];
   if (next === undefined) return;
@@ -47,14 +55,15 @@ function key(event: KeyboardEvent): void {
     aria-orientation="vertical"
     :aria-label="label"
     :aria-valuenow="layout.widths[side]"
-    :aria-valuemin="PANELS[side].min"
-    :aria-valuemax="PANELS[side].max"
-    :data-testid="`splitter-${side}`"
+    :aria-valuemin="layout.panels[side].min"
+    :aria-valuemax="layout.panels[side].max"
+    :data-testid="testid ?? `splitter-${side}`"
     title="Drag or use the arrow keys; double-click resets"
     @pointerdown="down"
     @pointermove="move"
     @pointerup="up"
     @pointercancel="up"
+    @lostpointercapture="up"
     @dblclick="layout.reset(side)"
     @keydown="key"
   />

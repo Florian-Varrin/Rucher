@@ -23,7 +23,13 @@ import {
   type RunnerInfo,
   type StartOpts,
 } from '@rucher/protocol';
-import { type Emit, forwardStream, gaugeView, type Permissions } from './runner-events.ts';
+import {
+  type Emit,
+  forwardStream,
+  gaugeView,
+  harnessPermissionMode,
+  type Permissions,
+} from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export const STOPPED_BY_RESTART = 'stopped: server restarted';
@@ -31,6 +37,8 @@ const STOPPED_BY_CLOSE = 'stopped: session closed';
 const NOTE_LIMIT = 60;
 
 interface AgentLive {
+  // The mode asked of the harness; the one it runs comes with its first run event.
+  permissionMode: string;
   session: string;
   id: number;
   name: string;
@@ -283,6 +291,7 @@ export class AgentRunners {
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
+      permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
@@ -297,6 +306,7 @@ export class AgentRunners {
     // Known before its first message, so its agent_done waits for the end of its turn.
     if (sessionId) carnet.agents.setHarnessRef(agent.id, sessionId);
     const live: AgentLive = {
+      permissionMode: opts.permissionMode,
       session: agent.session,
       id: agent.id,
       name: agent.name,
@@ -523,6 +533,11 @@ export class AgentRunners {
             log(`agent ${live.name} compacted (${event.trigger})`);
             break;
           case 'run':
+            if (event.permissionMode && event.permissionMode !== live.permissionMode) {
+              log(
+                `agent ${live.name}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
+              );
+            }
             if (carnet.agents.recordRun(live.id, { model: event.model, keepModel: true })) {
               this.options.changed();
             }

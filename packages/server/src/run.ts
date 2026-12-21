@@ -14,15 +14,15 @@ export interface RunServerOptions {
 
 function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   return {
-    preToolUse: ({ session, agent, tool, input, cwd, roots, access }) =>
+    preToolUse: ({ session, agent, tool, input, cwd, access, fenced }) =>
       guardServerCall(store.forSession(session), {
         session,
         agent,
         tool,
         input,
         cwd,
-        roots,
         access,
+        fenced,
       }),
     postToolUse: (session, agent) =>
       agent === undefined ? main.context(session, 'tool') : undefined,

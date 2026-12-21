@@ -134,7 +134,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
     mode: 'server',
     harness: 'claude-code',
     attachedTo: { kind: 'server' },
-    status: 'running',
+    activity: 'idle',
   });
   const runner = harness.runners[0]!;
   expect(runner.opts).toMatchObject({ sessionId: session.id, effort: 'high', access: 'main' });
@@ -174,7 +174,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   expect(runner.sent.at(-1)?.text).toBe('/compact the cache');
 
   const closed = await client.request('session.close', { session: 'cache' });
-  expect(closed.session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect(closed.session).toMatchObject({ activity: 'idle', attachedTo: null });
   expect(runner.closed).toBe(true);
   const store = openCarnetStore({ env });
   expect(store.turn(session.id)).toBeNull();
@@ -248,7 +248,13 @@ test('a permission goes to every client and the first answer wins', async () => 
   const late = await connect(server);
   const { runners } = await late.request('state.snapshot', {});
   expect(runners[0]?.permissions).toEqual([
-    { id: request.id, tool: 'Bash', input: { command: 'ask pnpm add ioredis' } },
+    {
+      id: request.id,
+      tool: 'Bash',
+      input: { command: 'ask pnpm add ioredis' },
+      cause: 'mode',
+      sessionGrants: ['Bash(pnpm add:*)'],
+    },
   ]);
   expect((await seenByFirst).id).toBe(request.id);
   const resolved = next(first, 'permission.resolved');
@@ -446,6 +452,54 @@ test('held sessions refuse other holders; resume refuses another interface; rest
   store.close();
 });
 
+test('takeOver moves a detached terminal session to the server, in its run directory only', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const runDirectory = carnet.requireWorkspace().runDirectory;
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000a',
+    kind: 'active',
+    name: 'term',
+    cwd: runDirectory,
+  });
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000b',
+    kind: 'active',
+    name: 'elsewhere',
+    cwd: env.RUCHER_HOME!,
+  });
+  carnet.sessions.create({
+    id: 'c1a2b3c4-0000-4000-8000-00000000000c',
+    kind: 'active',
+    name: 'open',
+    cwd: runDirectory,
+  });
+  carnet.sessions.attach(
+    'c1a2b3c4-0000-4000-8000-00000000000c',
+    interactiveHolder(process.pid, new Date().toISOString()),
+  );
+
+  await expect(client.request('session.resume', { session: 'term' })).rejects.toMatchObject({
+    data: { code: 'INTERFACE_MISMATCH' },
+  });
+  const { session } = await client.request('session.resume', { session: 'term', takeOver: true });
+  expect(session).toMatchObject({ name: 'term', interface: 'rucher', mode: 'server' });
+  expect(harness.runners.at(-1)?.opts.sessionId).toBe('c1a2b3c4-0000-4000-8000-00000000000a');
+
+  await expect(
+    client.request('session.resume', { session: 'elsewhere', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'INTERFACE_MISMATCH' } });
+  await expect(
+    client.request('session.resume', { session: 'open', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'ATTACHED' } });
+  expect(carnet.sessions.require('c1a2b3c4-0000-4000-8000-00000000000c').interface).toBe(
+    'claude-code',
+  );
+  store.close();
+});
+
 test('a restarted server resumes a session under its harness id', async () => {
   const { server, env } = await boot();
   const client = await connect(server);
@@ -571,12 +625,38 @@ test("a closing session refuses another client and ignores its runner's late eve
   ).rejects.toThrow(/is closing/);
   await expect(sender.request('session.resume', { session: 'shut' })).rejects.toThrow(/is closing/);
   open();
-  expect((await closing).session).toMatchObject({ status: 'idle', attachedTo: null });
+  expect((await closing).session).toMatchObject({ activity: 'idle', attachedTo: null });
   expect(harness.runners).toHaveLength(1);
   const store = openCarnetStore({ env });
   expect(store.turn(session.id)).toBeNull();
   store.close();
   expect((await closer.request('server.status', {})).runners).toBe(0);
+});
+
+test('a take-over whose harness fails to start leaves the session to its terminal', async () => {
+  const { server, harness, env } = await boot();
+  const client = await connect(server);
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const id = 'c1a2b3c4-0000-4000-8000-00000000000d';
+  carnet.sessions.create({
+    id,
+    kind: 'active',
+    name: 'term',
+    cwd: carnet.requireWorkspace().runDirectory,
+  });
+  harness.startError = new Error('claude exited');
+  await expect(
+    client.request('session.resume', { session: 'term', takeOver: true }),
+  ).rejects.toMatchObject({ data: { code: 'HARNESS_UNAVAILABLE' } });
+  expect(carnet.sessions.require(id)).toMatchObject({
+    interface: 'claude-code',
+    attachedTo: null,
+  });
+  delete harness.startError;
+  const { session } = await client.request('session.resume', { session: 'term', takeOver: true });
+  expect(session).toMatchObject({ interface: 'rucher', mode: 'server' });
+  store.close();
 });
 
 test('a session whose harness fails to start leaves its name free', async () => {
@@ -596,7 +676,7 @@ test('a session whose harness fails to start leaves its name free', async () => 
     name: 'retry',
     kind: 'active',
   });
-  expect(session).toMatchObject({ name: 'retry', status: 'running' });
+  expect(session).toMatchObject({ name: 'retry', activity: 'idle' });
   harness.streamError = new Error('claude died');
   await client.request('session.create', { workspace: 'shop', name: 'died', kind: 'active' });
   await vi.waitFor(async () => expect((await client.request('server.status', {})).runners).toBe(1));
@@ -688,7 +768,7 @@ test('a runner that never stops is released once the close times out', async () 
   await client.request('session.create', { workspace: 'shop', name: 'stuck', kind: 'active' });
   harness.runners[0]!.closeGate = new Promise(() => {});
   expect((await client.request('session.close', { session: 'stuck' })).session).toMatchObject({
-    status: 'idle',
+    activity: 'idle',
     attachedTo: null,
   });
   expect((await client.request('server.status', {})).runners).toBe(0);
@@ -838,4 +918,50 @@ test('closing a session denies a pending permission, and an MCP write pokes the 
   await changed;
   await mcp.close();
   expect(session.id).toBeTruthy();
+});
+
+test('a pending permission makes the session waiting and blocks its archive', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: 'gate',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  const request = await asked;
+  const listed = await client.request('session.list', { workspace: 'shop' });
+  expect(listed.sessions.find((session) => session.name === 'gate')).toMatchObject({
+    activity: 'waiting',
+    age: 'recent',
+  });
+  await expect(client.request('session.archive', { session: 'gate' })).rejects.toMatchObject({
+    data: { code: 'SESSION_NOT_IDLE' },
+  });
+  await client.request('permission.resolve', { id: request.id, decision: 'allow' });
+});
+
+test('an idle session archives, leaves the list and cannot be resumed', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'done', kind: 'active' });
+  const { session } = await client.request('session.archive', { session: 'done' });
+  expect(session.archivedAt).not.toBeNull();
+  expect(session.age).toBe('archived');
+  const listed = await client.request('session.list', { workspace: 'shop' });
+  expect(listed.sessions.map((entry) => entry.name)).not.toContain('done');
+  const all = await client.request('session.list', { workspace: 'shop', all: true });
+  expect(all.sessions.map((entry) => entry.name)).toContain('done');
+  await expect(client.request('session.resume', { session: 'done' })).rejects.toMatchObject({
+    data: { code: 'SESSION_ARCHIVED' },
+  });
+});
+
+test('find answers through the socket and leaves archived sessions out', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'lookup', kind: 'active' });
+  const none = await client.request('find', { question: 'zzzunmatched', workspace: 'shop' });
+  expect(none).toEqual({ sessions: [] });
 });

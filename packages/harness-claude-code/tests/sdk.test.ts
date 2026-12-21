@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
+import type { StartOpts } from '@rucher/protocol';
 import type { HookInput } from '@anthropic-ai/claude-agent-sdk';
 import {
+  BLOCKED_TOOLS,
   CLAUDE_CODE_FLOOR,
   compareVersions,
   createTranslator,
@@ -13,6 +15,8 @@ import {
   gaugeOf,
   minimumClaudeCode,
   permissionResult,
+  sandboxAvailable,
+  sessionGrants,
   sessionOptions,
 } from '../src/sdk/index.ts';
 
@@ -108,7 +112,6 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       hooks: {
         preToolUse: (call) => {
           calls.push(call);
-          if (call.tool === 'Write') return { decision: 'ask', reason: 'outside the workspace' };
           return call.tool === 'Edit' ? { decision: 'deny', reason: 'launch refused' } : undefined;
         },
         postToolUse: () => undefined,
@@ -123,6 +126,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'secret' },
       access: 'main',
       roots: ['/run', repo],
+      permissionMode: 'default',
     },
     { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
   );
@@ -138,7 +142,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
         headers: { Authorization: 'Bearer secret' },
       },
     },
-    disallowedTools: ['Agent', 'Task'],
+    disallowedTools: BLOCKED_TOOLS,
     env: {
       RUCHER_SESSION_ID: 's1',
       PATH: '/bin',
@@ -151,27 +155,132 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
   const signal = new AbortController().signal;
   const pre = options.hooks!.PreToolUse![0]!.hooks[0]!;
   const write = { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {}, cwd: '/run' };
-  expect(await pre(write as unknown as HookInput, 't1', { signal })).toMatchObject({
-    hookSpecificOutput: {
-      permissionDecision: 'ask',
-      permissionDecisionReason: 'outside the workspace',
-    },
+  expect(await pre(write as unknown as HookInput, 't1', { signal })).toEqual({});
+  expect(calls[0]).toMatchObject({
+    session: 's1',
+    roots: ['/run', repo],
+    access: 'main',
+    fenced: false,
   });
-  expect(calls[0]).toMatchObject({ session: 's1', roots: ['/run', repo], access: 'main' });
+  expect(options).not.toHaveProperty('sandbox');
+  expect(options.settings).toMatchObject({ permissions: { allow: ['mcp__rucher'] } });
   const edit = { ...write, tool_name: 'Edit' };
   expect(await pre(edit as unknown as HookInput, 't2', { signal })).toMatchObject({
     hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'launch refused' },
   });
-  const agent = { ...write, tool_name: 'Agent' };
-  expect(await pre(agent as unknown as HookInput, 't3', { signal })).toMatchObject({
-    hookSpecificOutput: { permissionDecision: 'deny' },
-  });
+  for (const tool of BLOCKED_TOOLS) {
+    const blocked = { ...write, tool_name: tool };
+    expect(await pre(blocked as unknown as HookInput, 't3', { signal })).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+  }
   expect(calls).toHaveLength(2);
   const start = options.hooks!.SessionStart![0]!.hooks[0]!;
   const compact = { hook_event_name: 'SessionStart', source: 'compact' };
   expect(await start(compact as unknown as HookInput, undefined, { signal })).toMatchObject({
     hookSpecificOutput: { additionalContext: 'digest' },
   });
+});
+
+const NO_HOOKS = {
+  preToolUse: () => undefined,
+  postToolUse: () => undefined,
+  sessionStart: () => undefined,
+};
+
+function startOpts(over: Partial<StartOpts>): StartOpts {
+  return {
+    cwd: '/wt/fix',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
+    access: 'worktree',
+    roots: ['/wt/fix', '/reports/fix.md'],
+    permissionMode: 'default',
+    ...over,
+  };
+}
+
+const runner = { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' as const }) };
+
+test('the profile picks the mode, auto asks when the check is unavailable, bypass is refused', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({ permissionMode: 'default' }), runner)).toMatchObject({
+    permissionMode: 'default',
+  });
+  const auto = sessionOptions(harness, startOpts({ permissionMode: 'auto' }), runner);
+  expect(auto).toMatchObject({ permissionMode: 'auto', askWhenAutoModeCannotCheck: true });
+  for (const mode of ['bypassPermissions', 'dontAsk', 'nonsense']) {
+    expect(() => sessionOptions(harness, startOpts({ permissionMode: mode }), runner)).toThrow(
+      expect.objectContaining({ code: 'CONFIG_INVALID' }),
+    );
+  }
+});
+
+test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
+  const dir = temp();
+  const file = join(temp(), 'report.md');
+  const calls: unknown[] = [];
+  const harness = {
+    path: '/c',
+    env: { CLAUDE_CONFIG_DIR: temp() },
+    hooks: { ...NO_HOOKS, preToolUse: (call: unknown) => (calls.push(call), undefined) },
+  };
+  const agent = { session: 's1', id: 7 };
+  const fenced = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ cwd: dir, roots: [dir, file], agent }),
+    runner,
+  );
+  expect(fenced.settings).toMatchObject({
+    permissions: { allow: ['mcp__rucher', `Edit(/${dir}/**)`, `Edit(/${file})`] },
+  });
+  expect(fenced.sandbox).toEqual({
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: true,
+    filesystem: { allowWrite: [dir, file] },
+  });
+  const withRepo = sessionOptions(
+    { ...harness, writeFence: true },
+    { ...startOpts({ cwd: dir, roots: [dir, file], agent }), dirs: ['/repo'] },
+    runner,
+  );
+  expect(withRepo.sandbox?.filesystem).toEqual({ allowWrite: [dir, file], denyWrite: ['/repo'] });
+  const pre = fenced.hooks!.PreToolUse![0]!.hooks[0]!;
+  const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, cwd: dir };
+  await pre(input as unknown as HookInput, 't', { signal: new AbortController().signal });
+  expect(calls[0]).toMatchObject({ fenced: true });
+  const readOnly = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ access: 'read-only', cwd: '/run', roots: ['/run/reports/fix.md'], agent }),
+    runner,
+  );
+  expect(readOnly).not.toHaveProperty('sandbox');
+  const sandboxFolder = sessionOptions(
+    { ...harness, writeFence: true },
+    startOpts({ access: 'read-only', cwd: '/sbx', roots: ['/sbx', '/run/reports/fix.md'], agent }),
+    runner,
+  );
+  expect(sandboxFolder.sandbox).toMatchObject({ filesystem: { allowWrite: expect.any(Array) } });
+  const unfenced = sessionOptions(harness, startOpts({ cwd: dir, roots: [dir], agent }), runner);
+  expect(unfenced).not.toHaveProperty('sandbox');
+  expect(unfenced.settings).toMatchObject({
+    permissions: { allow: ['mcp__rucher', `Edit(/${dir}/**)`] },
+  });
+});
+
+test('the sandbox needs bwrap, socat and a usable user namespace on Linux', () => {
+  const ok = () => ({ status: 0 });
+  expect(sandboxAvailable('linux', ok)).toBe(true);
+  expect(sandboxAvailable('linux', (command) => ({ status: command === 'socat' ? 1 : 0 }))).toBe(
+    false,
+  );
+  expect(sandboxAvailable('linux', (command) => ({ status: command === 'unshare' ? 1 : 0 }))).toBe(
+    false,
+  );
+  expect(sandboxAvailable('darwin', () => ({ status: 1 }))).toBe(true);
+  expect(sandboxAvailable('win32', ok)).toBe(false);
 });
 
 test('an agent runner gives its Carnet session and agent id to every hook', async () => {
@@ -182,7 +291,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       env: { CLAUDE_CONFIG_DIR: temp() },
       hooks: {
         preToolUse: (call) => {
-          seen.push(['pre', call.session, call.agent, call.access]);
+          seen.push(['pre', call.session, call.agent, call.access, call.fenced]);
           return undefined;
         },
         postToolUse: (session, agent) => {
@@ -202,6 +311,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 'agent-token' },
       access: 'worktree',
       roots: ['/wt/fix'],
+      permissionMode: 'default',
       agent: { session: 's1', id: 7 },
     },
     {
@@ -210,8 +320,8 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     },
   );
   expect(options).toMatchObject({
-    permissionMode: 'acceptEdits',
-    disallowedTools: ['Agent', 'Task'],
+    permissionMode: 'default',
+    disallowedTools: BLOCKED_TOOLS,
     mcpServers: { rucher: { headers: { Authorization: 'Bearer agent-token' } } },
   });
   const signal = new AbortController().signal;
@@ -239,7 +349,7 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     },
   );
   expect(seen).toEqual([
-    ['pre', 's1', 7, 'worktree'],
+    ['pre', 's1', 7, 'worktree', false],
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);
@@ -264,6 +374,7 @@ test('a main with nothing to add gets no PostToolUse output', async () => {
       mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
       access: 'main',
       roots: ['/run'],
+      permissionMode: 'default',
     },
     { session: 's1', canUseTool: () => Promise.resolve({ behavior: 'allow' }) },
   );
@@ -363,6 +474,62 @@ test("a client's answers reach AskUserQuestion through the allowed input", () =>
     updatedInput: { ...input, answers: { 'Which client?': 'ioredis' } },
   });
   expect(permissionResult(input, true)).toEqual({ behavior: 'allow' });
+  const suggestions = [
+    {
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'localSettings',
+    },
+    { type: 'addDirectories', directories: ['/x'], destination: 'session' },
+    { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+    {
+      type: 'removeRules',
+      rules: [{ toolName: 'Bash' }],
+      behavior: 'deny',
+      destination: 'userSettings',
+    },
+  ] as never;
+  expect(permissionResult(input, true, undefined, undefined, suggestions)).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+      { type: 'addDirectories', directories: ['/x'], destination: 'session' },
+    ],
+  });
+  expect(permissionResult(input, false, 'no', undefined, suggestions)).toEqual({
+    behavior: 'deny',
+    message: 'no',
+  });
+  const replace = [
+    {
+      type: 'replaceRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'ls' }],
+      behavior: 'allow',
+      destination: 'userSettings',
+    },
+  ] as never;
+  expect(permissionResult(input, true, undefined, undefined, replace)).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'ls' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+    ],
+  });
+  expect(sessionGrants('Bash', { suggestions })).toEqual(['Bash(npm test:*)', 'directory /x']);
+  expect(sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true })).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions, autoModeUnchecked: true })).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions: [] })).toBeUndefined();
+  expect(sessionGrants('AskUserQuestion', { suggestions })).toBeUndefined();
   expect(permissionResult(input, false, 'not now', { 'Which client?': 'ioredis' })).toEqual({
     behavior: 'deny',
     message: 'not now',
@@ -388,9 +555,14 @@ test('the translator keys streamed text and its message by the API message id', 
 
 test('the init message names the model the runner runs', () => {
   const translate = createTranslator();
-  expect(translate({ type: 'system', subtype: 'init', model: 'claude-opus-4-5' } as never)).toEqual(
-    [{ type: 'run', model: 'claude-opus-4-5' }],
-  );
+  expect(
+    translate({
+      type: 'system',
+      subtype: 'init',
+      model: 'claude-opus-4-5',
+      permissionMode: 'auto',
+    } as never),
+  ).toEqual([{ type: 'run', model: 'claude-opus-4-5', permissionMode: 'auto' }]);
 });
 
 test('the gauge reads the effective threshold, and none when auto-compaction is off', () => {
@@ -426,14 +598,14 @@ test('a requested compaction threshold goes to the flag settings only when given
     mcp: { url: 'http://127.0.0.1:4100/mcp', token: 't' },
     access: 'main' as const,
     roots: ['/run'],
+    permissionMode: 'default',
   };
   const runner = {
     session: 's1',
     canUseTool: () => Promise.resolve({ behavior: 'allow' as const }),
   };
-  expect(sessionOptions(harness, opts, runner).settings).toEqual({ enabledPlugins: {} });
-  expect(sessionOptions(harness, { ...opts, compactAt: 150_000 }, runner).settings).toEqual({
-    enabledPlugins: {},
+  expect(sessionOptions(harness, opts, runner).settings).not.toHaveProperty('autoCompactWindow');
+  expect(sessionOptions(harness, { ...opts, compactAt: 150_000 }, runner).settings).toMatchObject({
     autoCompactWindow: 150_000,
   });
 });

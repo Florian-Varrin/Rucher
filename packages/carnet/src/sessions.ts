@@ -4,12 +4,14 @@ import { fromJsonColumn, type Snapshot, snapshot } from './agent-json.ts';
 import { closeAgentsWhere } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 import { logEvent } from './events.ts';
+import { type ActivityOverlay, sessionActivity } from './session-status.ts';
 import { type Workspace, repoNameFor } from './workspace/model.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
 import { DEFAULT_HARNESS, DEFAULT_INTERFACE } from '@rucher/protocol';
 
 export type SessionKind = 'active' | 'temp';
-export type SessionStatus = 'running' | 'idle' | 'archived';
+// Whether the harness process is alive; the session's status for a person is computed in session-status.ts.
+export type SessionStatus = 'running' | 'idle';
 
 // The process driving a session: the server, or one interactive harness process, told apart from a
 // recycled pid by its start time.
@@ -37,6 +39,7 @@ export interface Session {
   createdAt: string;
   lastActiveAt: string;
   endedAt: string | null;
+  archivedAt: string | null;
   // The main agent's harness, model and effort; harnessRef is its id there when it differs from id.
   harness: string | null;
   model: string | null;
@@ -67,6 +70,7 @@ interface SessionRow {
   created_at: string;
   last_active_at: string;
   ended_at: string | null;
+  archived_at: string | null;
   harness: string | null;
   model: string | null;
   effort: string | null;
@@ -116,7 +120,7 @@ export interface ListSessionsOptions {
 }
 
 const COLUMNS = `id, workspace, name, purpose, kind, status, cwd, repo, interface, mode, attached_to, harness_pid,
-  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, harness, model,
+  hooked_at, last_title, parent_id, prompt_version, created_at, last_active_at, ended_at, archived_at, harness, model,
   effort, harness_ref, profile, profile_def`;
 
 // The claude-code interface is its own harness; the others set their harness themselves.
@@ -145,6 +149,7 @@ function toSession(row: SessionRow): Session {
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
     endedAt: row.ended_at,
+    archivedAt: row.archived_at,
     harness: row.harness,
     model: row.model,
     effort: row.effort,
@@ -373,7 +378,7 @@ export function nameSession(ctx: Ctx, id: string, name: string, purpose?: string
 export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Session[] {
   const conditions: string[] = ['workspace = ?'];
   if (!options.includeTemp) conditions.push("kind != 'temp'");
-  if (!options.includeArchived) conditions.push("status != 'archived'");
+  if (!options.includeArchived) conditions.push('archived_at IS NULL');
   const rows = ctx.db
     .prepare(
       `SELECT ${COLUMNS} FROM sessions WHERE ${conditions.join(' AND ')} ORDER BY last_active_at DESC, rowid DESC`,
@@ -382,14 +387,26 @@ export function listSessions(ctx: Ctx, options: ListSessionsOptions = {}): Sessi
   return rows.map(toSession);
 }
 
-export function dropSession(ctx: Ctx, id: string): Session {
+// Stamps the date and closes the agents, with no idle check.
+export function archiveSessionRow(ctx: Ctx, id: string, at: string = nowIso(ctx)): Session {
   requireSession(ctx, id);
-  const at = nowIso(ctx);
   closeAgentsWhere(ctx.db, 'session = ?', [id], at);
   ctx.db
-    .prepare("UPDATE sessions SET status = 'archived', last_active_at = ? WHERE id = ?")
-    .run(at, id);
+    .prepare('UPDATE sessions SET archived_at = ?, last_active_at = ? WHERE id = ?')
+    .run(at, at, id);
   return requireSession(ctx, id);
+}
+
+export function dropSession(ctx: Ctx, id: string, overlay: ActivityOverlay = {}): Session {
+  const session = requireSession(ctx, id);
+  const live = session.status === 'running' || session.attachedTo !== null;
+  if (live && sessionActivity(ctx, session, overlay) !== 'idle') {
+    throw new RucherError(
+      'SESSION_NOT_IDLE',
+      `Session ${session.name ?? shortId(session.id)} is not idle: archive it once it is`,
+    );
+  }
+  return archiveSessionRow(ctx, id);
 }
 
 // For a session whose process never started: only its lifecycle events point at it.
@@ -401,7 +418,7 @@ export function discardSession(ctx: Ctx, id: string): void {
 export function defaultSession(ctx: Ctx): Session | undefined {
   const row = ctx.db
     .prepare(
-      `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND status != 'archived'
+      `SELECT ${COLUMNS} FROM sessions WHERE workspace = ? AND archived_at IS NULL
        ORDER BY last_active_at DESC, rowid DESC LIMIT 1`,
     )
     .get(ctx.workspace) as SessionRow | undefined;
@@ -544,18 +561,6 @@ export function demoteSession(ctx: Ctx, id: string): Session {
   return requireSession(ctx, id);
 }
 
-export function staleTempSessions(ctx: Ctx, olderThanMilliseconds: number): Session[] {
-  const before = new Date(ctx.now().getTime() - olderThanMilliseconds).toISOString();
-  const rows = ctx.db
-    .prepare(
-      `SELECT ${COLUMNS} FROM sessions
-       WHERE workspace = ? AND kind = 'temp' AND status = 'idle' AND last_active_at < ?
-       ORDER BY last_active_at ASC, rowid ASC`,
-    )
-    .all(ctx.workspace, before) as unknown as SessionRow[];
-  return rows.map(toSession);
-}
-
 export function resetDeadSessions(ctx: Ctx, isAlive: (processId: number) => boolean): Session[] {
   const running = (
     ctx.db
@@ -577,6 +582,20 @@ export function attachSession(ctx: Ctx, id: string, holder: AttachedTo): Session
        WHERE id = ?`,
     )
     .run(JSON.stringify(holder), nowIso(ctx), id);
+  return requireSession(ctx, id);
+}
+
+// The session moves to another interface for good: its mode follows, and so does its harness.
+export function setSessionInterface(
+  ctx: Ctx,
+  id: string,
+  iface: InterfaceId,
+  harness: string | null,
+): Session {
+  requireSession(ctx, id);
+  ctx.db
+    .prepare('UPDATE sessions SET interface = ?, mode = ?, harness = ? WHERE id = ?')
+    .run(iface, modeOf(iface), harness, id);
   return requireSession(ctx, id);
 }
 

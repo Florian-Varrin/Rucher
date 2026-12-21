@@ -44,7 +44,16 @@ export interface EventItem {
   text: string;
 }
 
-export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem | EventItem;
+// What happened on one of the session's agents, for this client only: the main is not told.
+export interface AgentItem {
+  kind: 'agent';
+  id: string;
+  at: string;
+  agent: string;
+  text: string;
+}
+
+export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem | EventItem | AgentItem;
 
 // The messages-only view of the main hides reasoning and tools; an agent's thread shows them.
 export type StreamMode = 'full' | 'messages';
@@ -166,6 +175,16 @@ export function addUserMessage(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'message', id, role: 'user', text, streaming: false, reasoning: null });
 }
 
+export function addAgentLine(
+  thread: Thread,
+  id: string,
+  at: string,
+  agent: string,
+  text: string,
+): void {
+  thread.items.push({ kind: 'agent', id, at, agent, text });
+}
+
 export function addNotice(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'notice', id, text });
 }
@@ -196,14 +215,17 @@ export function splitContext(text: string): { lines: string[]; text: string } | 
 // Each entry's items, keyed by role and text as the live stream shows them.
 function historyItems(
   messages: MethodResult<'chat.history'>['messages'],
-): { key: string; items: ThreadItem[] }[] {
+): { key: string; at: string | null; items: ThreadItem[] }[] {
   return messages.map((entry) => {
     const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
     const text = split ? split.text : entry.text;
     const key = `${entry.role}\n${text}`;
-    if (entry.kind === 'event') return { key, items: [{ kind: 'event', id: entry.id, text }] };
+    if (entry.kind === 'event') {
+      return { key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
+    }
     return {
       key,
+      at: entry.at,
       items: [
         ...(split
           ? [
@@ -229,7 +251,8 @@ function historyItems(
 }
 
 // History comes from the harness transcript, under other ids than the live stream: a live message
-// already there is dropped from the history's tail.
+// already there is dropped from the history's tail. The agent lines logged before any live line go
+// between the history entries by time.
 export function loadHistory(
   thread: Thread,
   messages: MethodResult<'chat.history'>['messages'],
@@ -243,7 +266,17 @@ export function loadHistory(
   const entries = historyItems(messages);
   let keep = entries.length;
   while (keep > 0 && seen.has(entries[keep - 1]!.key)) keep--;
-  thread.items = [...entries.slice(0, keep).flatMap((entry) => entry.items), ...live];
+  const lead = live.findIndex((item) => item.kind !== 'agent');
+  const early = (lead < 0 ? live : live.slice(0, lead)) as AgentItem[];
+  const items: ThreadItem[] = [];
+  let next = 0;
+  for (const entry of entries.slice(0, keep)) {
+    while (next < early.length && entry.at !== null && early[next]!.at < entry.at) {
+      items.push(early[next++]!);
+    }
+    items.push(...entry.items);
+  }
+  thread.items = [...items, ...live.slice(next)];
   thread.history = 'loaded';
 }
 

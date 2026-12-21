@@ -185,12 +185,14 @@ export async function serverChat(
     tool: string;
     input: unknown;
     agent?: string | undefined;
+    sessionGrants?: string[] | undefined;
   }[] = [];
   const asked = (permission: {
     id: string;
     tool: string;
     input: unknown;
     agent?: string | undefined;
+    sessionGrants?: string[] | undefined;
   }) => {
     if (permissions.some((item) => item.id === permission.id)) return;
     permissions.push(permission);
@@ -207,10 +209,13 @@ export async function serverChat(
       );
       return;
     }
+    const session = permission.sessionGrants?.length ? permission.sessionGrants : undefined;
     say.line(
       permission.agent,
-      `allow ${permission.tool} ${JSON.stringify(permission.input)}? (y/n)`,
+      `allow ${permission.tool} ${JSON.stringify(permission.input)}? (${session ? 'y/s/n' : 'y/n'})`,
     );
+    if (session)
+      say.line(permission.agent, `  s: also allow for the session: ${session.join(', ')}`);
   };
   const streamed = new Set<string>();
   client.on('chat.delta', (event) => {
@@ -282,8 +287,13 @@ export async function serverChat(
         say.line(pending.agent, 'AskUserQuestion needs answers: use the GUI, or type n to skip.');
         continue;
       }
-      const decision = /^y(es)?$/i.test(text) ? 'allow' : 'deny';
-      await client.request('permission.resolve', { id: pending.id, decision });
+      const forSession = (pending.sessionGrants?.length ?? 0) > 0 && /^s(ession)?$/i.test(text);
+      const decision = forSession || /^y(es)?$/i.test(text) ? 'allow' : 'deny';
+      await client.request('permission.resolve', {
+        id: pending.id,
+        decision,
+        ...(forSession ? { scope: 'session' as const } : {}),
+      });
       continue;
     }
     const message = await targetOf(text);

@@ -1,6 +1,7 @@
 import {
   globalConfigPath,
   loadGlobalConfig,
+  obsoleteKeys,
   parseConfig,
   resolveConfig,
   resolveDeliver,
@@ -64,8 +65,8 @@ test('unknown keys, bad values and literal secrets are refused', () => {
   expect(() => parse({ run: { review: 'cursor/grok-4.7' } })).toThrow('not cursor');
   expect(() => parse({ decider: 'clef' })).toThrow('provider/model');
   expect(() => parse({ providers: { cloudflare: { token: 'abc' } } })).toThrow('use env:NAME');
-  expect(() => parse({ decide: { decisions: { permission: { above: 2 } } } })).toThrow(
-    'decide.decisions.permission.above',
+  expect(() => parse({ decide: { decisions: { launch: { above: 2 } } } })).toThrow(
+    'decide.decisions.launch.above',
   );
   expect(codeOf(() => parse({ context: { coldAbove: 'lots' } }))).toBe('CONFIG_INVALID');
   expect(parse({ context: { compactAt: '150k' } }).get('context.compactAt')).toBe(150_000);
@@ -79,12 +80,34 @@ test('unknown keys, bad values and literal secrets are refused', () => {
   ).toBe(true);
 });
 
+test('the permission mode follows the built-in profile, an override wins', () => {
+  const modes = (autonomy: unknown) =>
+    resolveConfig({ workspace: parse({ autonomy }) }).values.get('autonomy.permissions');
+  expect(modes('off')).toBe('default');
+  expect(modes('assist')).toBe('default');
+  expect(modes('auto')).toBe('auto');
+  expect(modes('bot')).toBe('auto');
+  expect(modes({ profile: 'auto', permissions: 'default' })).toBe('default');
+});
+
+test('obsolete permission keys are dropped with a warning, not refused', () => {
+  const source = parse({
+    autonomy: { gestures: { permission: 'human' } },
+    decide: { decisions: { permission: { mode: 'on' } } },
+  });
+  expect(source.has('autonomy.gestures.permission')).toBe(false);
+  expect(source.has('decide.decisions.permission.mode')).toBe(false);
+  expect(obsoleteKeys({ autonomy: { gestures: { permission: 'human' } } })).toEqual([
+    'autonomy.gestures.permission',
+  ]);
+});
+
 test('no config resolves to profile off: confirm, everything human, every kind on claude', () => {
   const { values, sources, problems } = resolveConfig();
   expect(values.get('autonomy.profile')).toBe('off');
   expect(values.get('waves.launch')).toBe('confirm');
   expect(values.get('autonomy.gestures.apply')).toBe('human');
-  expect(values.get('decide.decisions.permission.mode')).toBe('off');
+  expect(values.get('autonomy.permissions')).toBe('default');
   expect(values.has('deliver')).toBe(false);
   expect(values.get('decide.model')).toBe('none');
   expect(values.get('context.coldAbove')).toBe(180000);
@@ -342,4 +365,11 @@ test('the global file lives in the user config folder and may be missing', () =>
   });
   writeFileSync(globalConfigPath(env), '{');
   expect(() => loadGlobalConfig(env)).toThrow(`${globalConfigPath(env)}: invalid JSON`);
+});
+
+test('sessions.age thresholds must grow, whichever level overrides one of them', () => {
+  const broken = resolveConfig({ global: parse({ sessions: { age: { named: { past: 12 } } } }) });
+  expect(broken.problems).toEqual(['sessions.age.named: past < dormant < archived is required']);
+  const valid = resolveConfig({ global: parse({ sessions: { age: { named: { past: 5 } } } }) });
+  expect(valid.problems).toEqual([]);
 });

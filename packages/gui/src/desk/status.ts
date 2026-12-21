@@ -1,4 +1,4 @@
-import type { PendingPermission } from '@rucher/protocol';
+import type { PendingPermission, SessionActivity, SessionAge } from '@rucher/protocol';
 import type { Snapshot } from './store.ts';
 
 // The interactive mode's status words (`@rucher/render`'s status lines), on the same data, so both
@@ -73,7 +73,8 @@ function actionDetail(agent: AgentView): string | null {
 export function agentAction(agent: AgentView): string | null {
   if (agent.blocked) return `→ ${agent.blockedOn}`;
   if (agent.status === 'running') {
-    return agent.promotedFrom ? `promoted from ${agent.promotedFrom}` : null;
+    if (agent.promotedFrom) return `promoted from ${agent.promotedFrom}`;
+    return agent.origin ? `from ${agent.origin}` : null;
   }
   const detail = actionDetail(agent);
   return detail ? `${agent.action} · ${detail}` : agent.action;
@@ -99,11 +100,30 @@ export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean
   return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
 }
 
+// What a Waiting row opens: the first of its gesture buttons, or nothing when it shows none.
+export function rowGesture(
+  agent: AgentView,
+  served: boolean,
+): 'questions' | 'triage' | 'report' | null {
+  if (!served || agent.blocked || agent.status === 'running') return null;
+  const gestures = gesturesOf(agent);
+  if (gestures.answer) return 'questions';
+  return gestures.triage ? 'triage' : 'report';
+}
+
+// Whether the main waits for the supervisor in its chat: its turn waits or failed.
+export function mainWaits(
+  view: Pick<SessionView, 'turn'> | null,
+): view is { turn: 'waiting' | 'failed' } {
+  return view?.turn === 'waiting' || view?.turn === 'failed';
+}
+
 // A session in the Elsewhere list: ⏸ when a permission holds it, its turn mark, then one icon per
 // distinct status of its waiting agents.
 export function sessionIcons(
   view: Pick<SessionView, 'turn' | 'waiting'> | null,
   permissions = 0,
+  activity?: SessionActivity,
 ): string {
   const icons = permissions > 0 ? [TURN_MARKS.waiting.emoji] : [];
   for (const mark of view?.turn ? [TURN_MARKS[view.turn].emoji] : []) {
@@ -113,7 +133,15 @@ export function sessionIcons(
     const icon = statusEmoji(agent.status);
     if (icon && !icons.includes(icon)) icons.push(icon);
   }
+  if (icons.length === 0 && activity === 'waiting') icons.push(TURN_MARKS.waiting.emoji);
   return icons.join(' ');
+}
+
+// A session's activity, and its age once it is neither running nor recent.
+export function sessionState(session: { activity: SessionActivity; age: SessionAge }): string {
+  return session.age === 'recent' || session.activity !== 'idle'
+    ? session.activity
+    : `${session.activity} · ${session.age}`;
 }
 
 export interface StrayPermission {

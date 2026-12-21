@@ -23,11 +23,11 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
 **A conflict you can't resolve:** revert the partial apply, then \`agent_step answered\` with \`next: running\` and the conflict and the new base as \`note\`: the server sends the note to the agent, which rebases and finishes again.`,
     now: `**Deliver commit:** this agent goes up to the commit. Instead of step 5, ask with \`AskUserQuestion\`:
 
-- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit now (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Test first:** \`agent_step applied\`: it moves to 🧪 test, and Commit comes once tested.`,
     commit: `**Tested:** the human has tested the applied work. Ask with \`AskUserQuestion\`:
 
-- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha, sort its Learnings ([Memory](../workflow.md#memory)), and remove the worktree and its branch.
+- **Commit (Recommended):** with the report's commit message (free text can change it), after checking the branch; then \`agent_step committed\` with the sha: it closes, and Carnet removes its worktree and its branch; then sort its Learnings ([Memory](../workflow.md#memory)).
 - **Not yet:** it stays on test.`,
   },
   blocked: {
@@ -97,10 +97,10 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
   },
   promote: {
     option: `- **{{Kind}} next:** ask what it should do, unless the human said it, then see "Promoting an agent" in the workflow, with \`kind: {{kind}}\`.`,
-    option_server: `- **{{Kind}} next:** ask what it should do, unless the human said it, then \`agent_promote\` with \`kind: {{kind}}\`, and a \`mission\` when it continues cold: the server continues it.`,
+    option_server: `- **{{Kind}} next:** ask what it should do, unless the human said it, then \`agent_promote\` with \`kind: {{kind}}\`, and a \`mission\` when it goes cold: the server continues it, or starts a new agent and closes the old one when cold.`,
     workflow: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}, then see "Promoting an agent" in the workflow. The task stays: nothing to ask about what it does.`,
     workflow_server: `- **{{Kind}} next:** the workflow's next step: \`agent_promote\` with \`kind: {{kind}}\`{{worktree}}: the server continues it. The task stays: nothing to ask about what it does.`,
-    route: `- **Promote to {{kind}},** this agent keeps the finding and fixes it once promoted, in {{target}}'s worktree: record \`promoted\`;`,
+    route: `- **Promote to {{kind}},** the finding is kept for the promoted agent to fix, in {{target}}'s worktree: record \`promoted\`;`,
   },
   question: {
     questions: `**Questions.** \`agent_questions(name)\` lists the open ones.

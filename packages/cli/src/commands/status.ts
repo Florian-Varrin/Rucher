@@ -78,7 +78,7 @@ function sessionHeader(session: Named, io: Io): string {
 }
 
 function sessionLines(view: SessionView, io: Io): string[] {
-  if (view.status === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
+  if (view.age === 'archived') return [paint(io).dim('  archived, see rucher sessions --all')];
   return renderSections(view, { runTags: true })
     .split('\n')
     .map((line) => colorizeLine(line, io));

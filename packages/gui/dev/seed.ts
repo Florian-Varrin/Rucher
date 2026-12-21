@@ -38,7 +38,7 @@ export function specPath(root: string): string {
   return join(root, 'docs', 'cache.md');
 }
 
-// A known state for the pupitre: a Claude Code session whose agents wait on each gesture.
+// A known state for the desk: a Claude Code session whose agents wait on each gesture.
 export function seed(env: NodeJS.ProcessEnv, root: string): void {
   const repos = REPOS.map((name) => join(root, 'repos', name));
   for (const repo of repos) gitRepo(repo);

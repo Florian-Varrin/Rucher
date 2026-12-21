@@ -1,30 +1,33 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import type { MethodResult } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
-import type { Pupitre, Target } from '../pupitre/store.ts';
+import type { Desk, Target } from '../desk/store.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { contextGauge } from '../pupitre/context.ts';
-import { runTag } from '../pupitre/status.ts';
-import { activityLine, agentWorks, contextOf, runnerOf } from './activity.ts';
+import { contextGauge } from '../desk/context.ts';
+import { runTag, sessionState } from '../desk/status.ts';
+import { activityLine, agentWorks, contextOf, runnerOf, workingRow } from './activity.ts';
+import { createFollow } from './follow.ts';
 import { routeInput } from './route.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import { type StreamMode, visibleItems } from './thread.ts';
-import { vimKey, type VimState } from './vim.ts';
+import Composer from './Composer.vue';
+import type { VimMode } from './composer.ts';
 import ReferencesPanel from '../references/References.vue';
 import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   chat: Chat;
   launcher: Launcher;
   references: References;
 }>();
-const emit = defineEmits<{ palette: [] }>();
-const state = props.pupitre.state;
+const emit = defineEmits<{ palette: []; agent: [name: string] }>();
+const state = props.desk.state;
 
 const session = computed(() => {
   const selected = state.selected;
@@ -46,7 +49,7 @@ const targetName = computed(() => agent.value?.name ?? 'main');
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
 const summary = computed(() =>
-  props.pupitre.state.sessions.find((item) => item.id === session.value?.id),
+  props.desk.state.sessions.find((item) => item.id === session.value?.id),
 );
 const run = computed(() => {
   if (agent.value) return runTag(agent.value);
@@ -57,7 +60,12 @@ const run = computed(() => {
     effort: view?.effort ?? summary.value?.effort,
   });
 });
-const detached = computed(() => served.value && summary.value?.attachedTo == null);
+const archived = computed(() => session.value?.age === 'archived');
+const dormant = computed(() => session.value?.age === 'dormant');
+const detached = computed(
+  () => served.value && !archived.value && summary.value?.attachedTo == null,
+);
+const locked = computed(() => archived.value || detached.value);
 const heldInteractive = computed(
   () => interactive.value && summary.value?.attachedTo?.kind === 'interactive',
 );
@@ -89,11 +97,21 @@ const working = computed(() =>
   ),
 );
 
+const composer = ref<InstanceType<typeof Composer> | null>(null);
+const vimMode = ref<VimMode>('insert');
+const VIM_KEY = 'rucher.gui.vim';
+const vimOn = ref(globalThis.localStorage?.getItem(VIM_KEY) === 'on');
+function toggleVim(): void {
+  vimOn.value = !vimOn.value;
+  globalThis.localStorage?.setItem(VIM_KEY, vimOn.value ? 'on' : 'off');
+  composer.value?.focus();
+}
+
 watch(
   () => (session.value && target.value ? threadKey(target.value) : undefined),
   (key) => {
     if (key && target.value) {
-      vim.insert = true;
+      composer.value?.insertMode();
       props.chat.thread(target.value);
       void props.chat.open(target.value);
     }
@@ -115,6 +133,7 @@ function waitingOn(tool: ToolCall): boolean {
 }
 
 const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
+const workRow = computed(() => workingRow(thread.value, running.value, permissions.value[0]));
 const gauge = computed(() => {
   const found = target.value && contextOf(state, target.value.session, target.value.agent);
   return found ? contextGauge(found, !running.value) : undefined;
@@ -126,18 +145,66 @@ const compactFocus = ref('');
 const editorNotice = ref<string | null>(null);
 const kinds = ref<string[]>([]);
 const kindsFor = ref<string | null>(null);
-const vim = reactive<VimState>({ insert: true });
 const routeNotice = ref<string | null>(null);
 const scroller = ref<HTMLElement | null>(null);
-const composer = ref<HTMLTextAreaElement | null>(null);
-let stick = true;
+const follow = createFollow();
+let observer: ResizeObserver | undefined;
+let mutations: MutationObserver | undefined;
 let editorChord = false;
 const canCompact = computed(() => served.value && runner.value?.compact === true);
 
 function onScroll(): void {
-  const element = scroller.value;
-  if (element) stick = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+  if (scroller.value) follow.scrolled(scroller.value);
 }
+
+function toBottom(): void {
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+}
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  async () => {
+    follow.reset();
+    await nextTick();
+    toBottom();
+  },
+);
+watch(
+  () => thread.value?.history,
+  async (history, before) => {
+    if (before !== 'loading' || history === 'loading') return;
+    await nextTick();
+    requestAnimationFrame(() => {
+      if (follow.follows()) toBottom();
+    });
+  },
+);
+watch(
+  scroller,
+  (element) => {
+    observer?.disconnect();
+    mutations?.disconnect();
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const sized = new ResizeObserver(() => {
+      if (follow.follows()) toBottom();
+    });
+    const watchChildren = (): void => {
+      sized.disconnect();
+      sized.observe(element);
+      for (const child of Array.from(element.children)) sized.observe(child);
+    };
+    watchChildren();
+    mutations = new MutationObserver(watchChildren);
+    mutations.observe(element, { childList: true });
+    observer = sized;
+    toBottom();
+  },
+  { flush: 'post' },
+);
+onUnmounted(() => {
+  observer?.disconnect();
+  mutations?.disconnect();
+});
 
 watch(
   () => [
@@ -147,9 +214,9 @@ watch(
     JSON.stringify(items.value.at(-1)),
   ],
   async () => {
-    if (!stick) return;
+    if (!follow.follows()) return;
     await nextTick();
-    scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+    toBottom();
   },
 );
 
@@ -157,7 +224,7 @@ async function loadKinds(): Promise<void> {
   const workspace = summary.value?.workspace ?? null;
   if (kindsFor.value === workspace && kinds.value.length > 0) return;
   try {
-    const listed = await props.pupitre.request('kinds.list', workspace ? { workspace } : {});
+    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
     kinds.value = listed.kinds.filter((row) => row.valid).map((row) => row.name);
     kindsFor.value = workspace;
   } catch {
@@ -171,40 +238,29 @@ async function send(): Promise<void> {
   await loadKinds();
   const routed = routeInput(draft.value, target.value.agent, agentNames.value, kinds.value);
   if ('type' in routed) {
-    if (routed.type === 'incomplete') {
-      routeNotice.value = 'Name the kind or workflow, then the task.';
-      return;
-    }
     routeNotice.value = null;
     draft.value = '';
     const workspace = summary.value?.workspace ?? null;
-    await props.launcher.open(target.value.session, workspace, {
-      task: routed.instructions,
-      pick: routed.kind ?? '',
-    });
-    props.launcher.setName(routed.name);
+    await props.launcher.open(
+      target.value.session,
+      workspace,
+      {
+        task: routed.type === 'agent' ? routed.instructions : '',
+        pick: routed.kind ?? '',
+      },
+      agentNames.value,
+    );
+    props.launcher.setName(routed.name ?? '');
     return;
   }
   if (!routed.text) return;
   draft.value = '';
-  stick = true;
+  follow.reset();
   await props.chat.send(target.value, routed.target, routed.text, { working: working.value });
 }
 
 function key(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && running.value && target.value) {
-    event.preventDefault();
-    void props.chat.interrupt(target.value);
-    return;
-  }
-  if (composer.value && vimKey(event, composer.value, vim)) {
-    draft.value = composer.value.value;
-    return;
-  }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    void send();
-  } else if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
+  if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     if (draft.value) {
       drafts.push(draft.value);
@@ -218,10 +274,10 @@ function key(event: KeyboardEvent): void {
   } else if (editorChord && event.key === 'e' && event.ctrlKey) {
     event.preventDefault();
     editorChord = false;
-    if (props.pupitre.platform.id === 'web') {
+    if (props.desk.platform.id === 'web') {
       editorNotice.value = 'The editor opens in the desktop app.';
     } else {
-      void props.pupitre.platform
+      void props.desk.platform
         .editText(draft.value)
         .then((edited) => {
           if (edited !== null) draft.value = edited;
@@ -244,7 +300,32 @@ async function compact(): Promise<void> {
 
 async function resume(): Promise<void> {
   if (!session.value) return;
-  await props.pupitre.resumeSession(session.value.id);
+  await props.desk.resumeSession(session.value.id);
+}
+
+const confirmTakeOver = ref(false);
+const takeOverError = ref<string | null>(null);
+watch(
+  () => session.value?.id,
+  () => {
+    confirmTakeOver.value = false;
+    takeOverError.value = null;
+  },
+);
+
+async function takeOver(): Promise<void> {
+  if (!session.value) return;
+  if (!confirmTakeOver.value) {
+    confirmTakeOver.value = true;
+    return;
+  }
+  confirmTakeOver.value = false;
+  try {
+    await props.desk.resumeSession(session.value.id, { takeOver: true });
+    takeOverError.value = null;
+  } catch (error) {
+    takeOverError.value = (error as Error).message;
+  }
 }
 
 function drop(event: DragEvent): void {
@@ -263,8 +344,28 @@ function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
-type Popover = 'context' | 'references' | 'menu';
+type Popover = 'context' | 'brief' | 'references' | 'menu';
 const popover = ref<Popover | null>(null);
+const brief = ref<MethodResult<'agent.context'> | null>(null);
+
+watch(
+  () => (state.selected?.agent ? [state.selected.session, state.selected.agent] : null),
+  async (selected) => {
+    brief.value = null;
+    if (!selected) return;
+    try {
+      const loaded = await props.desk.request('agent.context', {
+        session: selected[0]!,
+        agent: selected[1]!,
+      });
+      const current = state.selected;
+      if (current?.session === selected[0] && current?.agent === selected[1]) brief.value = loaded;
+    } catch {
+      brief.value = null;
+    }
+  },
+  { immediate: true },
+);
 
 function toggle(which: Popover): void {
   confirmDrop.value = false;
@@ -272,7 +373,7 @@ function toggle(which: Popover): void {
 }
 
 function back(): void {
-  if (session.value) props.pupitre.select({ session: session.value.id, agent: null });
+  if (session.value) props.desk.select({ session: session.value.id, agent: null });
 }
 
 const briefId = computed(
@@ -310,7 +411,7 @@ async function dropAgent(): Promise<void> {
   confirmDrop.value = false;
   popover.value = null;
   try {
-    await props.pupitre.request('agent.close', { session: current.session, agent: current.agent });
+    await props.desk.request('agent.close', { session: current.session, agent: current.agent });
     back();
   } catch (error) {
     routeNotice.value = String((error as Error)?.message ?? error);
@@ -346,6 +447,9 @@ function setMode(mode: StreamMode): void {
           <span class="target">{{ targetName }}</span>
           <span v-if="agent" class="kind">{{ agent.kind }}</span>
           <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
+          <span class="state" :class="session.activity" data-testid="chat-activity-state">{{
+            sessionState(session)
+          }}</span>
         </template>
         <template v-else>No session</template>
       </h2>
@@ -379,6 +483,33 @@ function setMode(mode: StreamMode): void {
             <span v-if="gauge.warning" class="warn">{{ gauge.warning }}</span>
           </div>
         </div>
+        <div v-if="agent" class="pop">
+          <button
+            type="button"
+            class="chip"
+            :aria-expanded="popover === 'brief'"
+            data-testid="agent-brief"
+            @click="toggle('brief')"
+          >
+            brief
+          </button>
+          <div
+            v-if="popover === 'brief'"
+            class="popover wide brief"
+            role="dialog"
+            aria-label="Agent brief"
+          >
+            <p v-if="brief?.mission" data-testid="agent-mission">{{ brief.mission }}</p>
+            <p v-else-if="brief?.task" data-testid="agent-mission">{{ brief.task }}</p>
+            <p v-else class="muted">No brief.</p>
+            <ul v-if="brief?.attachments.length" data-testid="agent-attachments">
+              <li v-for="(part, index) in brief.attachments" :key="index">
+                {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
+                }}{{ part.missing ? ' · missing' : '' }}
+              </li>
+            </ul>
+          </div>
+        </div>
         <div class="pop">
           <button
             type="button"
@@ -390,7 +521,7 @@ function setMode(mode: StreamMode): void {
             ref · {{ references.state.references.length }}
           </button>
           <div v-show="popover === 'references'" class="popover wide">
-            <ReferencesPanel :pupitre="pupitre" :references="references" />
+            <ReferencesPanel :desk="desk" :references="references" />
           </div>
         </div>
         <div class="pop">
@@ -414,7 +545,7 @@ function setMode(mode: StreamMode): void {
               role="menuitem"
               data-testid="compact"
               :aria-label="`Compact ${targetName}`"
-              :disabled="state.connection !== 'open' || detached"
+              :disabled="state.connection !== 'open' || locked"
               @click="compact"
             >
               Compact
@@ -435,7 +566,7 @@ function setMode(mode: StreamMode): void {
               :aria-label="`Stop ${targetName}`"
               @click="target && chat.interrupt(target)"
             >
-              Stop <kbd>esc</kbd>
+              Stop <kbd v-if="!vimOn">esc</kbd>
             </button>
             <button
               v-if="agent && served"
@@ -453,15 +584,29 @@ function setMode(mode: StreamMode): void {
     </header>
 
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
+    <p v-else-if="archived" class="empty" data-testid="chat-archived">
+      Archived: cleaned, cannot be resumed.
+    </p>
     <template v-else-if="interactive">
       <p class="empty" data-testid="chat-interactive">
         This session runs in its own terminal: the transcript is read-only here.
         <template v-if="heldInteractive"> It is attached to that terminal.</template>
-        <template v-else>
-          Resume in Rucher is refused: a Claude Code session stays in its terminal.
+        <template v-else-if="state.connection === 'open'">
+          It is detached: the server can take it over, for good.
+          <button
+            type="button"
+            data-testid="take-over-session"
+            @click="takeOver"
+            @blur="confirmTakeOver = false"
+          >
+            {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach to the server' }}
+          </button>
         </template>
       </p>
-      <ol class="thread" role="log" data-testid="thread">
+      <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
+        {{ takeOverError }}
+      </p>
+      <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
         <ThreadItem
           v-for="(item, index) in items"
@@ -475,6 +620,7 @@ function setMode(mode: StreamMode): void {
     </template>
     <template v-else>
       <p v-if="detached" class="empty" data-testid="chat-detached">
+        <template v-if="dormant">Dormant: resuming brings it back. </template>
         This server session is detached.
         <button type="button" data-testid="resume-session" @click="resume">Resume</button>
       </p>
@@ -495,7 +641,17 @@ function setMode(mode: StreamMode): void {
           :mode="mode"
           :label="label(index)"
           :waiting="waitingOn"
+          @agent="(name) => emit('agent', name)"
         />
+        <li
+          v-if="workRow"
+          class="working"
+          :class="{ waiting: workRow.waiting }"
+          data-testid="thread-working"
+        >
+          <span class="gutter">{{ targetName }}</span>
+          <span class="work">{{ workRow.text }}</span>
+        </li>
       </ol>
       <slot name="dock" />
       <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
@@ -515,23 +671,38 @@ function setMode(mode: StreamMode): void {
         </span>
       </p>
       <form class="composer" @submit.prevent="send" @dragover="over" @drop="drop">
-        <textarea
+        <Composer
           ref="composer"
           v-model="draft"
-          rows="2"
-          :aria-label="`Message to ${targetName}`"
+          :vim="vimOn"
+          :running="running"
+          :label="`Message to ${targetName}`"
           :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
-          data-testid="composer"
-          :disabled="state.connection !== 'open' || detached"
+          :disabled="state.connection !== 'open' || locked"
+          @send="send"
+          @interrupt="target && chat.interrupt(target)"
+          @mode="vimMode = $event"
           @keydown="key"
         />
         <div class="foot">
-          <span class="vim" data-testid="vim-mode">{{ vim.insert ? 'INSERT' : 'NORMAL' }}</span>
+          <span class="modes">
+            <button
+              type="button"
+              class="vim-toggle"
+              data-testid="vim-toggle"
+              :aria-pressed="vimOn"
+              title="Vim mode: Esc for normal mode, Esc again to leave the composer"
+              @click="toggleVim"
+            >
+              vim
+            </button>
+            <span v-if="vimOn" class="vim" data-testid="vim-mode">{{ vimMode.toUpperCase() }}</span>
+          </span>
           <button
             type="submit"
             data-testid="send"
             :aria-label="`Send to ${targetName}`"
-            :disabled="!draft.trim() || state.connection !== 'open' || detached"
+            :disabled="!draft.trim() || state.connection !== 'open' || locked"
           >
             Send ↵
           </button>
@@ -571,6 +742,14 @@ h2 {
   font-family: var(--mono);
 }
 .kind,
+.state {
+  font-size: var(--fs-s, 11px);
+  font-weight: normal;
+  color: var(--muted, #9c9c96);
+}
+.state.waiting {
+  color: var(--warning, #f59e0b);
+}
 .run {
   font-family: var(--mono);
   font-size: var(--fs-s, 11px);
@@ -645,6 +824,25 @@ h2 {
   font-family: var(--sans);
   padding: 0;
 }
+.brief {
+  gap: 6px;
+  padding: 8px;
+  font-family: var(--sans);
+  font-size: var(--fs, 12px);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.brief p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.brief ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.brief .muted {
+  color: var(--muted, #9c9c96);
+}
 .menu button {
   all: unset;
   cursor: pointer;
@@ -680,14 +878,49 @@ kbd {
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 14px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  font-size: var(--fs-l, 13px);
   background: var(--bg, #131417);
 }
 .loading {
   color: var(--muted, #9c9c96);
+}
+.working {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+}
+.working .gutter {
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working .work {
+  overflow-wrap: anywhere;
+}
+.working:not(.waiting) .work {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.working.waiting .work {
+  color: var(--accent, #f59e0b);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .working .work {
+    animation: none;
+  }
 }
 .focus {
   font: inherit;
@@ -726,18 +959,6 @@ kbd {
 .composer:focus-within {
   border-color: var(--accent, #f59e0b);
 }
-textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  resize: none;
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-  outline: none;
-  padding: 8px 10px 2px;
-}
 .foot {
   display: flex;
   align-items: center;
@@ -752,6 +973,22 @@ textarea {
   border: 1px solid var(--border, #2c2e34);
   border-radius: 3px;
   padding: 0 5px;
+}
+.modes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.foot .vim-toggle {
+  padding: 0 6px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  color: var(--muted, #9c9c96);
+  border-color: var(--border, #2c2e34);
+}
+.foot .vim-toggle[aria-pressed='true'] {
+  color: var(--fg, #e6e6e3);
+  border-color: var(--accent, #f59e0b);
 }
 .foot button {
   border: 1px solid var(--border-strong, #3a3c43);

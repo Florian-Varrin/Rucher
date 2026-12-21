@@ -1,8 +1,8 @@
 import { runTag as renderRunTag } from '@rucher/core';
 import { expect, test } from 'vite-plus/test';
-import { runTag } from '../src/pupitre/status.ts';
+import { runTag } from '../src/desk/status.ts';
 
-test('the pupitre run tag reads as the status pane one', () => {
+test('the desk run tag reads as the status pane one', () => {
   const runs = [
     {},
     { harness: 'claude-code' },

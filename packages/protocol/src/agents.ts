@@ -256,9 +256,16 @@ export const AgentPromoteParamsSchema = z.object({
   session,
   agent,
   kind: z.string().min(1),
+  // A cold promotion starts a new agent: its name, else the old one's with a number.
+  newName: z.string().min(1).optional(),
   ...launchFields,
 });
-export const AgentPromoteResultSchema = z.object({ agent: AgentViewSchema, mode: AgentModeSchema });
+export const AgentPromoteResultSchema = z.object({
+  agent: AgentViewSchema,
+  mode: AgentModeSchema,
+  // The agent a cold promotion closed: the new one carries on.
+  replaced: agent.optional(),
+});
 
 export const AgentInjectParamsSchema = z.object({
   session,

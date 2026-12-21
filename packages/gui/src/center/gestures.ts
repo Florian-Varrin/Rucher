@@ -1,21 +1,21 @@
 import { nextTick } from 'vue';
 import type { Chat } from '../chat/store.ts';
 import type { Launcher } from '../launch/store.ts';
-import { spawnAgent } from '../pupitre/actions.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import { spawnAgent } from '../desk/actions.ts';
+import type { Desk } from '../desk/store.ts';
 import type { Center } from './center.ts';
 
 export function focusComposer(): Promise<void> {
   return nextTick().then(() =>
-    document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus(),
+    document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus(),
   );
 }
 
-export function createGestures(pupitre: Pupitre, chat: Chat, launcher: Launcher, center: Center) {
+export function createGestures(desk: Desk, chat: Chat, launcher: Launcher, center: Center) {
   // A discussion goes on in the main's chat: the server tells the main which item is open.
   async function toMain(session: string): Promise<void> {
     center.close();
-    pupitre.select({ session, agent: null });
+    desk.select({ session, agent: null });
     await focusComposer();
   }
 
@@ -27,7 +27,7 @@ export function createGestures(pupitre: Pupitre, chat: Chat, launcher: Launcher,
     },
     async spawn(session: string, preset: Parameters<typeof spawnAgent>[3]): Promise<void> {
       center.close();
-      await spawnAgent(pupitre, launcher, session, preset);
+      await spawnAgent(desk, launcher, session, preset);
     },
   };
 }

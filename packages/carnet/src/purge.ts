@@ -16,7 +16,7 @@ const PURGEABLE = `
     SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
   )
   AND (
-    status = 'archived'
+    archived_at IS NOT NULL
     OR (kind = 'temp' AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.session = sessions.id))
   )`;
 

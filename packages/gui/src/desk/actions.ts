@@ -1,7 +1,26 @@
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
+import type { Center } from '../center/center.ts';
+import { type AgentView, rowGesture } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
-import type { Pupitre, Target } from './store.ts';
+import type { Desk, Target } from './store.ts';
+
+// Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
+// the card opens once the selection settled, since a new selection closes the questions and triage
+// cards.
+export async function openGesture(
+  desk: Pick<Desk, 'select'>,
+  center: Pick<Center, 'open'>,
+  session: string,
+  agent: AgentView,
+  served: boolean,
+  gesture: 'questions' | 'triage' | 'report' | null = rowGesture(agent, served),
+): Promise<void> {
+  if (!gesture) return;
+  desk.select({ session, agent: null });
+  await nextTick();
+  center.open({ type: gesture, session, agent: agent.name });
+}
 
 export function reorderedQueue(waiting: string[], agent: string, delta: number): string[] | null {
   const at = waiting.indexOf(agent);
@@ -15,7 +34,7 @@ export function reorderedQueue(waiting: string[], agent: string, delta: number):
 
 // A keyboard reorder mode over the waiting queue: arrows move the focused agent, Enter or Esc leave.
 export function createReorder(
-  pupitre: Pick<Pupitre, 'pinWaiting'>,
+  desk: Pick<Desk, 'pinWaiting'>,
   queue: () => { session: string; waiting: string[] } | null,
 ) {
   const active = ref(false);
@@ -25,7 +44,7 @@ export function createReorder(
     const order = current && reorderedQueue(current.waiting, agent, delta);
     if (!current || !order) return false;
     try {
-      await pupitre.pinWaiting(current.session, order);
+      await desk.pinWaiting(current.session, order);
       return true;
     } catch {
       return false;
@@ -55,11 +74,11 @@ export function createReorder(
 }
 
 export function revealTarget(
-  pupitre: Pick<Pupitre, 'select'>,
+  desk: Pick<Desk, 'select'>,
   reveal: ((target: Target) => void) | undefined,
   session: string,
 ): void {
-  (reveal ?? pupitre.select)({ session, agent: null });
+  (reveal ?? desk.select)({ session, agent: null });
 }
 
 export function launchAgent(
@@ -73,12 +92,12 @@ export function launchAgent(
 }
 
 export function spawnAgent(
-  pupitre: Pick<Pupitre, 'state'>,
+  desk: Pick<Desk, 'state'>,
   launcher: Pick<Launcher, 'open'>,
   session: string,
   preset: LaunchPreset,
 ): Promise<unknown> {
-  const owner = treeOf(pupitre.state).find((item) =>
+  const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
   const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];

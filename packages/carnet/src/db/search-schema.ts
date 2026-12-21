@@ -111,8 +111,21 @@ END;
 CREATE TRIGGER ${name}_delete AFTER DELETE ON ${row.table} BEGIN ${remove('old')} END;`;
 }
 
-export const SEARCH_TRIGGERS = `
-${ROW_SOURCES.map(rowTriggers).join('\n')}
+// Sessions had a summary column until schema v34.
+const ROW_SOURCES_V34: readonly RowSource[] = ROW_SOURCES.map((row) =>
+  row.table === 'sessions'
+    ? {
+        ...row,
+        body: "COALESCE(concat_ws(char(10), {r}.purpose, {r}.last_title), '')",
+        when: 'COALESCE({r}.name, {r}.purpose, {r}.last_title) IS NOT NULL',
+        columns: ['name', 'purpose', 'last_title'],
+      }
+    : row,
+);
+
+function searchTriggers(sources: readonly RowSource[]): string {
+  return `
+${sources.map(rowTriggers).join('\n')}
 -- A session merge moves agents: their questions, findings, reports and events follow.
 DROP TRIGGER IF EXISTS agents_search_move;
 CREATE TRIGGER agents_search_move AFTER UPDATE OF session ON agents BEGIN
@@ -124,6 +137,10 @@ CREATE TRIGGER sessions_search_forget AFTER DELETE ON sessions BEGIN
   DELETE FROM search_sources WHERE session = old.id;
 END;
 `;
+}
+
+export const SEARCH_TRIGGERS = searchTriggers(ROW_SOURCES);
+export const SEARCH_TRIGGERS_V34 = searchTriggers(ROW_SOURCES_V34);
 
 export const SEARCH_TRIGGER_NAMES: readonly string[] = [
   ...ROW_SOURCES.flatMap((row) =>
@@ -136,7 +153,7 @@ export const SEARCH_TRIGGER_NAMES: readonly string[] = [
 export const ROW_SOURCE_NAMES: readonly string[] = ROW_SOURCES.map((row) => row.source);
 
 // Rebuilds the documents of Carnet rows; transcripts and reports are read from their files.
-export const SEARCH_BACKFILL = ROW_SOURCES.map(
+export const SEARCH_BACKFILL = ROW_SOURCES_V34.map(
   (row) =>
     `DELETE FROM search_docs WHERE source = '${row.source}';
 INSERT INTO search_docs (${DOC_COLUMNS}) SELECT ${values(row, row.table)} FROM ${row.table} WHERE ${row.when.replaceAll('{r}', row.table)};`,

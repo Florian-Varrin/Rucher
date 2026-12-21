@@ -54,7 +54,7 @@ We do not write a big TUI in one go. We add a brick when the lack is felt, use i
 | **Journal**              | What was done, decided, committed; enough to rebuild a session                                                            | events table + markdown export                            |
 | **Core**                 | The engine: SDK wrapper, agents, forks, permissions, normalized events; reads and writes Carnet                           | TypeScript library, later                                 |
 | **TUI**                  | One window: chat, `@agent` routing, agent list, permission queue                                                          | Ink on top of Core, later                                 |
-| **GUI**                  | The same tree, chat and pupitre in graphical form, as a client of the server                                              | Vue over the protocol                                     |
+| **GUI**                  | The same tree, chat and Desk in graphical form, as a client of the server                                                 | Vue over the protocol                                     |
 | **Harnesses**            | Claude first, OpenCode or others later, behind one interface                                                              | adapters in Core, later                                   |
 
 _Carnet_ is French for notebook.

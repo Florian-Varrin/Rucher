@@ -1,6 +1,7 @@
 import type { Deliver, DeliverLevel, DeliverTarget, Mode } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
+import { archiveSession } from '../actions/sessions.ts';
 import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
 import { EVENT_TYPES } from '@rucher/carnet';
@@ -458,9 +459,10 @@ const promoteSchema = z.object({
     .describe('A kind its then names'),
   worktree: z.union([z.string().min(1), z.literal(false)]).optional(),
   base_commit: z.string().optional().describe('Worktree base commit'),
-  cold: z.boolean().optional().describe('--cold: relaunch with the kept report attached'),
+  cold: z.boolean().optional().describe('--cold: a new agent starts, the old one closes'),
   fork: z.boolean().optional().describe('--fork'),
-  mission: z.string().optional().describe('Required when it continues cold'),
+  mission: z.string().optional().describe('Required when it goes cold'),
+  new_name: agentName.optional().describe('Cold: the new agent name, else the old one numbered'),
   target: z.string().optional(),
   deliver,
 });
@@ -482,6 +484,7 @@ function promoteOutput(
     cold: args.cold,
     fork: args.fork,
     mission: args.mission,
+    newName: args.new_name,
     target: args.target,
     deliver: deliverInput(args.deliver),
     repo: args.repo,
@@ -498,7 +501,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns, or relaunch it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns. Cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -509,7 +512,7 @@ const agentPromoteServer = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it, or relaunches it cold. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: the server continues it. Cold, the server starts a new agent from its report and closes the old one. A review promoted to implement takes over the worktree of the agent it reviewed.',
   schema: promoteServerSchema,
   run: promoteOutput,
 });
@@ -728,7 +731,8 @@ const sessionList = defineTool({
   name: 'session_list',
   access: 'read',
   caller: 'any',
-  description: "The workspace's sessions, latest first; temp and archived on request.",
+  description:
+    "The workspace's sessions, latest first, with activity (running, waiting, idle) and age (recent, past, dormant, archived); temp and archived on request.",
   schema: z.object({
     include_temp: z.boolean().optional(),
     include_archived: z.boolean().optional(),
@@ -738,25 +742,33 @@ const sessionList = defineTool({
       includeTemp: args.include_temp,
       includeArchived: args.include_archived,
     });
+    const states = carnet.sessions.states(sessions);
     const lines = sessions.map((listed) => {
       const current = listed.id === sessionId ? ' (current)' : '';
-      return `${sessionLabel(listed)} [${listed.kind}, ${listed.status}]${current}`;
+      const state = states.get(listed.id);
+      return `${sessionLabel(listed)} [${listed.kind}, ${state?.activity}, ${state?.age}]${current}`;
     });
     return { text: lines.length ? lines.join('\n') : 'no sessions' };
   },
 });
 
 const sessionDrop = defineTool({
-  name: 'session_drop',
+  name: 'session_archive',
   access: 'write',
   caller: 'main',
-  description: 'Main only, when asked. Archive a session and close its open agents.',
+  description:
+    'Main only, when asked. Archive an idle session (this one included), close its open agents and clean the worktrees of shipped agents. Refused while the session is not idle.',
   schema: z.object({
     name: z.string().trim().min(1).describe('Session name, id or id prefix'),
   }),
-  run: (carnet, _sessionId, args) => {
-    const dropped = carnet.sessions.drop(carnet.sessions.find(args.name).id);
-    return { text: `Session ${sessionLabel(dropped)} archived` };
+  run: (carnet, sessionId, args) => {
+    const target = carnet.sessions.find(args.name);
+    const report: string[] = [];
+    const archived = archiveSession(carnet, target.id, {
+      own: target.id === sessionId,
+      report: (line) => report.push(line),
+    });
+    return { text: [`Session ${sessionLabel(archived)} archived`, ...report].join('\n') };
   },
 });
 

@@ -175,6 +175,7 @@ export interface StepTextInput {
   step: string;
   status: AgentStatus;
   sandboxRemoved: boolean;
+  released?: string | undefined;
   commit?: string | undefined;
   link?: string | undefined;
   untriaged: readonly string[];
@@ -196,7 +197,7 @@ export function stepText(result: StepTextInput): string {
     }
     case 'committed':
       return result.status === 'closed'
-        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}`
+        ? `✅ ${agent.name} committed ${result.commit}, closed${removed}${result.released ? `, ${result.released}` : ''}`
         : `✅ ${agent.name} committed ${result.commit} · ${EMOJI[result.status]} next: push and open its PR`;
     case 'pr':
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
@@ -280,12 +281,18 @@ export interface PromoteTextInput {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   kept?: string | undefined;
   handedOver?: string | undefined;
+  // Cold: the agent it replaced, closed.
+  replaced?: string | undefined;
   server?: boolean | undefined;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
   const { agent, run } = result;
-  const lines = [`${EMOJI.running} ${agent.name} promoted to ${agent.kind}`];
+  const lines = [
+    result.replaced
+      ? `${EMOJI.running} ${agent.name} started as ${agent.kind}, from ${result.from} ${result.replaced} (closed)`
+      : `${EMOJI.running} ${agent.name} promoted to ${agent.kind}`,
+  ];
   if (run) {
     lines.push(
       run.left
@@ -306,14 +313,14 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (result.server) {
     lines.push(
       result.cold
-        ? 'The server relaunches it cold, with its mission and the kept report'
+        ? `The server starts it cold, with its mission and ${result.replaced}'s report`
         : `The server tells it it is now ${article(agent.kind)} agent`,
     );
     return lines.join('\n');
   }
   lines.push(
     result.cold
-      ? `cold: launch the rucher ${kindDefOf(agent).root ?? agent.kind} agent; it reads its mission and the kept report with agent_brief`
+      ? launchText(agent)
       : `message: You are now ${article(agent.kind)} agent: read your contract with agent_brief.`,
   );
   return lines.join('\n');

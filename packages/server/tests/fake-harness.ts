@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { AsyncQueue } from '@rucher/core';
 import type {
+  PermissionScope,
   ContextGauge,
   Effort,
   Harness,
@@ -30,6 +31,7 @@ export class FakeRunner implements Runner {
   private readonly pending = new Map<string, (allow: boolean) => void>();
   // The answers each allowed permission handed back, by permission id.
   readonly answers = new Map<string, Record<string, string>>();
+  readonly scopes = new Map<string, PermissionScope>();
   // Reported before each turn's end, as a harness that reads its context does.
   gauge: ContextGauge | undefined;
   // What a read mid-turn finds.
@@ -66,6 +68,7 @@ export class FakeRunner implements Runner {
         id,
         tool: use ? use[1]! : 'Bash',
         input: use ? (JSON.parse(use[2] || '{}') as unknown) : { command: input.text },
+        ...(use ? {} : { cause: 'mode' as const, sessionGrants: ['Bash(pnpm add:*)'] }),
       });
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
@@ -148,12 +151,14 @@ export class FakeRunner implements Runner {
     allow: boolean,
     _reason?: string,
     answers?: Record<string, string>,
+    scope?: PermissionScope,
   ): boolean {
     const resolve = this.pending.get(id);
     if (!resolve) return false;
     this.pending.delete(id);
     if (allow && answers) this.answers.set(id, answers);
     this.output.push({ type: 'activity', activity: 'working' });
+    if (scope) this.scopes.set(id, scope);
     resolve(allow);
     return true;
   }
@@ -227,6 +232,9 @@ export function fakeHarness(): FakeHarness {
       resume: true,
       steer: true,
       permission: 'callback',
+      permissionModes: ['default', 'auto'],
+      worktree: 'rucher',
+      recovery: ['resume', 'fork'],
       multiRoot: true,
       writeFence: true,
       subagents: false,

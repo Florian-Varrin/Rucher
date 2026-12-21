@@ -34,6 +34,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
   const harness = claudeCodeHarness({
     path: '/opt/claude',
     env: {},
+    writeFence: false,
     hooks: {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
@@ -48,6 +49,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'main',
     roots: ['/run'],
+    permissionMode: 'default',
   });
   await runner.interrupt();
   const ends: RunnerEvent[] = [];
@@ -64,6 +66,7 @@ test('a fork resumes its parent as a new conversation, cut at forkAt when given'
   const harness = claudeCodeHarness({
     path: '/opt/claude',
     env: {},
+    writeFence: false,
     hooks: {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
@@ -77,6 +80,7 @@ test('a fork resumes its parent as a new conversation, cut at forkAt when given'
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'read-only' as const,
     roots: ['/run'],
+    permissionMode: 'default',
     agent: { session: 's1', id: 3 },
   };
   harness.fork!('s1', opts);
@@ -97,6 +101,7 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
   const harness = claudeCodeHarness({
     path: '/opt/claude',
     env: {},
+    writeFence: false,
     hooks: {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
@@ -111,6 +116,7 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
     mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
     access: 'main',
     roots: ['/run'],
+    permissionMode: 'default',
   });
   const events = runner.events()[Symbol.asyncIterator]();
   const assistant = (id: string, block: unknown, output: number) => ({
@@ -143,4 +149,125 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
   }
   expect((await runner.readUsage!()).turnTokens).toBe(0);
   await runner.close();
+});
+
+test('an ask is relayed with its cause and session grants, and a session allow keeps only the safe updates', async () => {
+  stream = new AsyncQueue<unknown>();
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+    },
+  });
+  const runner = harness.start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'auto',
+  });
+  const canUseTool = queries.at(-1)!.options.canUseTool as (
+    tool: string,
+    input: Record<string, unknown>,
+    options: Record<string, unknown>,
+  ) => Promise<unknown>;
+  const events = runner.events()[Symbol.asyncIterator]();
+  const next = async () => {
+    for (;;) {
+      const { value } = await events.next();
+      if ((value as RunnerEvent).type === 'permission') return value as RunnerEvent;
+    }
+  };
+  const suggestions = [
+    {
+      type: 'addRules',
+      rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+      behavior: 'allow',
+      destination: 'localSettings',
+    },
+    { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
+  ];
+  const signal = new AbortController().signal;
+  const classifier = canUseTool(
+    'Bash',
+    { command: 'npm test' },
+    { signal, suggestions, decisionReasonType: 'classifier' },
+  );
+  const asked = await next();
+  expect(asked).toMatchObject({
+    tool: 'Bash',
+    cause: 'denials',
+    sessionGrants: ['Bash(npm test:*)'],
+  });
+  runner.resolvePermission(
+    asked.type === 'permission' ? asked.id : '',
+    true,
+    undefined,
+    undefined,
+    'session',
+  );
+  expect(await classifier).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [
+      {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }],
+        behavior: 'allow',
+        destination: 'session',
+      },
+    ],
+  });
+  const once = canUseTool(
+    'Bash',
+    { command: 'rm x' },
+    { signal, suggestions, suppressAlwaysAllowRule: true, matchedAskRule: 'Bash(rm:*)' },
+  );
+  const second = await next();
+  expect(second).toMatchObject({ cause: 'rule' });
+  expect(second).not.toHaveProperty('sessionGrants');
+  runner.resolvePermission(
+    second.type === 'permission' ? second.id : '',
+    true,
+    undefined,
+    undefined,
+    'session',
+  );
+  expect(await once).toEqual({ behavior: 'allow' });
+  const question = canUseTool('AskUserQuestion', { questions: [] }, { signal, suggestions });
+  expect(await next()).toMatchObject({ cause: 'question' });
+  await runner.close();
+  await question;
+});
+
+test('the mode setting reaches the SDK and the init event reports the effective one', async () => {
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: true,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+    },
+  });
+  expect(harness.capabilities.writeFence).toBe(true);
+  expect(harness.capabilities.permissionModes).toContain('auto');
+  expect(() =>
+    harness.start({
+      cwd: '/run',
+      dirs: [],
+      systemAppend: '',
+      mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+      access: 'main',
+      roots: ['/run'],
+      permissionMode: 'bypassPermissions',
+    }),
+  ).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID' }));
 });

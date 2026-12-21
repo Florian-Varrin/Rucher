@@ -1,9 +1,11 @@
 import { type DeliverInput, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
-import type { AttachmentInput } from '@rucher/carnet';
+import type { Attachment, AttachmentInput } from '@rucher/carnet';
 import {
   type Agent,
+  type AgentOrigin,
+  agentAccess,
   agentMode,
   KIND_REQUIRED,
   mayProduce,
@@ -17,7 +19,7 @@ import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
-import { loopSpent, planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
+import { handedOn, loopSpent, planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
@@ -47,6 +49,8 @@ export interface CreateAgentInput {
   deliver?: DeliverInput | undefined;
   // The workspace repo a worktree the server makes branches from, when there are several.
   repo?: string | undefined;
+  // The agent a cold promotion replaces.
+  origin?: AgentOrigin | undefined;
 }
 
 export interface CreateResult {
@@ -175,6 +179,7 @@ function createAgent(
       effort: input.effort ?? (cold ? undefined : (main.effort ?? undefined)),
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
+      origin: input.origin,
     },
     input.attachments,
     runStart,
@@ -198,10 +203,15 @@ export type PromoteInput = Omit<
   worktree?: string | false | undefined;
   deliver?: DeliverInput | undefined;
   repo?: string | undefined;
+  // The name of the new agent a cold promotion starts.
+  newName?: string | undefined;
 };
 
 export interface PromoteResult {
+  // The agent that continues: the same one, or the new one a cold promotion starts.
   agent: ClosedAgent;
+  // Cold: the agent it replaced, closed.
+  replaced?: string | undefined;
   from: string;
   cold: boolean;
   // The run the agent held a current step of: moved to the promoted step, or left.
@@ -241,38 +251,82 @@ export function promote(
   const current = requireOpenAgent(carnet, session, name);
   const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
   const server = runsAgents(carnet, session);
+  const step = runStepOf(carnet, current);
+  const onPath = step?.current === true && step.transition === `promote ${given.kind}`;
+  const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
+  const cold = promotionIsCold(
+    current,
+    given.cold || given.fork ? given : { ...given, cold: nextStep?.mode === 'cold' },
+    definition,
+  );
+  if (given.newName && !cold) {
+    throw new RucherError(
+      'INVALID_NAME',
+      `${name} continues as itself: new_name only names the new agent of a cold promotion`,
+    );
+  }
+  if (cold)
+    carnet.agents.checkPromotion(session, name, {
+      kind: given.kind,
+      worktree: given.worktree || undefined,
+      target: given.target,
+    });
+  const newName = cold ? given.newName?.trim() || carnet.agents.successorName(session, name) : name;
+  if (cold && !given.mission?.trim() && !current.mission) {
+    throw new RucherError(
+      'MISSION_REQUIRED',
+      `${newName} starts cold and will not see the conversation: pass a mission`,
+    );
+  }
   const reviewed = reviewedWorktree(carnet, session, current, definition, given);
   const input = reviewed
     ? { ...given, worktree: reviewed.worktree, baseCommit: reviewed.baseCommit }
     : given;
+  const needsWorktree =
+    definition && input.worktree === undefined && !current.worktree
+      ? WORKSPACE_PROVIDER.needed(definition)
+      : false;
+  if (cold && needsWorktree && !server) {
+    throw new RucherError(
+      'WORKTREE_REQUIRED',
+      WORKSPACE_PROVIDER.required(carnet, session, {
+        name: newName,
+        kind: definition!.name,
+        base: input.baseCommit,
+      }),
+    );
+  }
   const made =
-    server &&
-    definition &&
-    input.worktree === undefined &&
-    !current.worktree &&
-    WORKSPACE_PROVIDER.needed(definition)
+    server && needsWorktree
       ? WORKSPACE_PROVIDER.provide(carnet, session, {
-          name,
-          kind: definition.name,
+          name: newName,
+          kind: definition!.name,
           base: input.baseCommit,
           repo: input.repo,
         })
       : undefined;
   return withWorkspace(made, () => {
-    const result = promoteAgent(
-      carnet,
-      session,
-      current,
-      made ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base } : input,
-      definition,
-      server,
-    );
+    const placed = made
+      ? { ...input, worktree: made.path, baseCommit: input.baseCommit ?? made.base }
+      : input;
+    const result = cold
+      ? promoteCold(
+          carnet,
+          session,
+          current,
+          newName,
+          placed,
+          definition!,
+          { step, onPath },
+          server,
+        )
+      : promoteAgent(carnet, session, current, placed, definition, server);
     if (!reviewed) return result;
     // One agent carries a worktree to its apply: the reviewed one hands it over.
     const dropped = carnet.agents.drop(
       session,
       reviewed.reviewed.name,
-      `its worktree goes on with ${name}`,
+      `its worktree goes on with ${result.agent.name}`,
     );
     const close = server ? [{ type: 'close' as const, agent: dropped.id }] : [];
     return { ...result, handedOver: dropped.name, effects: [...close, ...result.effects] };
@@ -329,17 +383,6 @@ function promoteAgent(
   const step = runStepOf(carnet, current);
   const onPath = step?.current === true && step.transition === `promote ${input.kind}`;
   const nextStep = onPath ? step.run.workflow.steps[step.index + 1] : undefined;
-  const cold = promotionIsCold(
-    current,
-    input.cold || input.fork ? input : { ...input, cold: nextStep?.mode === 'cold' },
-    kindDef,
-  );
-  if (cold && !input.mission?.trim() && !current.mission) {
-    throw new RucherError(
-      'MISSION_REQUIRED',
-      `${name} continues cold and will not see the conversation: pass a mission`,
-    );
-  }
   if (nextStep?.run && input.kind) {
     resolveRun({
       kind: input.kind,
@@ -354,17 +397,7 @@ function promoteAgent(
     });
   }
   const stepIndex = onPath ? step.index + 1 : undefined;
-  // The loop's exhausted step ends the run when there is no step after it.
-  const ends =
-    !onPath &&
-    step?.current === true &&
-    loopSpent(step) &&
-    step.loop?.exhausted === `promote ${input.kind}` &&
-    !step.run.workflow.steps[step.index + 1];
-  const kept = carnet.findings
-    .list(session, name)
-    .filter((finding) => finding.decision === 'promoted')
-    .map((finding) => finding.n);
+  const kept = promotedFindings(carnet, session, name);
   const agent = carnet.agents.promote(session, name, {
     ...input,
     worktree: input.worktree || undefined,
@@ -377,47 +410,141 @@ function promoteAgent(
           })
         : undefined,
     kindDef,
-    cold,
     stepIndex,
   });
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
-  const run = step?.current
-    ? stepIndex === undefined
-      ? ends
-        ? { run: carnet.runs.setStatus(step.run.id, 'done'), left: false }
-        : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true }
-      : { run: carnet.runs.move(step.run.id, stepIndex, agent.id), left: false }
-    : undefined;
+  const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
   let keptReport: string | undefined;
   if (current.reportPath && existsSync(current.reportPath)) {
     keptReport = keptReportPath(current.reportPath, current.kind);
     copyFileSync(current.reportPath, keptReport);
-    if (cold) {
-      carnet.agents.attach(
-        agent.id,
-        carnet.agents.resolveAttachments(session, [{ type: 'doc', path: keptReport }]),
-      );
-    }
   }
   return {
     agent,
     from: current.kind,
-    cold,
+    cold: false,
     run,
     kept: keptReport,
-    effects: server ? promoteEffects(current, agent, cold) : [],
+    effects: server ? promoteEffects(current, agent) : [],
+  };
+}
+
+function promotedFindings(carnet: Carnet, session: string, name: string): number[] {
+  return carnet.findings
+    .list(session, name)
+    .filter((finding) => finding.decision === 'promoted')
+    .map((finding) => finding.n);
+}
+
+// Where the agent's run goes: to the step it is promoted to, or it ends or is left.
+function leaveRun(
+  carnet: Carnet,
+  step: RunStep | undefined,
+  kind: string | undefined,
+  stepIndex: number | undefined,
+  agentId: number,
+): PromoteResult['run'] {
+  if (!step?.current) return undefined;
+  if (stepIndex !== undefined) {
+    return { run: carnet.runs.move(step.run.id, stepIndex, agentId), left: false };
+  }
+  // The loop's exhausted step ends the run when there is no step after it.
+  const ends =
+    loopSpent(step) &&
+    step.loop?.exhausted === `promote ${kind}` &&
+    !step.run.workflow.steps[step.index + 1];
+  return ends
+    ? { run: carnet.runs.setStatus(step.run.id, 'done'), left: false }
+    : { run: carnet.runs.setStatus(step.run.id, 'left'), left: true };
+}
+
+// A cold promotion is a new agent: it starts from what the old one produced, which closes.
+function promoteCold(
+  carnet: Carnet,
+  session: string,
+  current: Agent,
+  newName: string,
+  input: PromoteInput,
+  definition: KindDefinition,
+  position: { step: RunStep | undefined; onPath: boolean },
+  server: boolean,
+): PromoteResult {
+  const { step, onPath } = position;
+  const worktree = input.worktree || current.worktree || undefined;
+  const mission = input.mission?.trim() || current.mission || undefined;
+  const baseCommit = input.baseCommit ?? current.baseCommit ?? undefined;
+  const handed = handedOn(carnet, current);
+  const open = handed.filter((attachment) => attachment.type === 'findings');
+  const kept = promotedFindings(carnet, session, current.name);
+  const attachments: AttachmentInput[] = handed.filter(
+    (attachment) => attachment.type !== 'findings',
+  );
+  if (!handed.length && current.reportPath && existsSync(current.reportPath)) {
+    attachments.push({ type: 'deliverable', agent: current.id, section: 'report' });
+  }
+  const created = createAgent(
+    carnet,
+    session,
+    {
+      name: newName,
+      task: current.task ?? current.name,
+      kind: definition.name,
+      cold: true,
+      mission,
+      target: input.target,
+      baseCommit,
+      worktree,
+      deliver: input.deliver,
+      attachments,
+      origin: { kind: current.kind, agent: current.name },
+    },
+    {
+      kind: definition.name,
+      definition,
+      runStart:
+        onPath && step
+          ? { workflow: step.run.workflow, index: step.index + 1, run: step.run }
+          : undefined,
+      worktree,
+      baseCommit,
+      server,
+    },
+  );
+  // A read-only kind goes on in the same sandbox; a worktree kind has its worktree instead.
+  if (current.sandbox && agentAccess(created.agent) === 'read-only') {
+    carnet.agents.moveSandbox(current.id, created.agent.id);
+  }
+  // Findings are attached once the agent exists: a start would take them for a spawn.
+  const findings: Attachment[] = kept.length
+    ? [{ type: 'findings', review: current.id, n: kept }]
+    : open;
+  if (findings.length) carnet.agents.attach(created.agent.id, findings);
+  const closed = carnet.agents.close(session, current.name, {
+    type: 'promoted',
+    note: `${current.kind} to ${definition.name}, as ${newName}`,
+    payload: { from: current.kind, to: definition.name, successor: newName },
+  });
+  const run = onPath
+    ? created.step && { run: created.step.run, left: false }
+    : leaveRun(carnet, step, definition.name, undefined, created.agent.id);
+  return {
+    agent: { ...carnet.agents.require(session, newName), sandboxRemoved: false },
+    replaced: current.name,
+    from: current.kind,
+    cold: true,
+    run,
+    effects: server
+      ? [
+          { type: 'close', agent: closed.id },
+          { type: 'launch', agent: created.agent.id },
+        ]
+      : [],
   };
 }
 
 // A new worktree moves where the agent runs, so its runner restarts there.
-function promoteEffects(current: Agent, agent: Agent, cold: boolean): AgentEffect[] {
-  if (cold) {
-    return [
-      { type: 'close', agent: agent.id },
-      { type: 'launch', agent: agent.id },
-    ];
-  }
+function promoteEffects(current: Agent, agent: Agent): AgentEffect[] {
   const message = promotedMessage(agent.kind);
   return agent.worktree !== current.worktree
     ? [{ type: 'restart', agent: agent.id, message }]

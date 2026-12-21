@@ -114,6 +114,8 @@ const CODE_ACCESS: Restriction = {
 const CODE_DEBT = [
   // Resolves deliver and makes the promote's worktree requirement text.
   'actions/launch.ts',
+  // Cleans the git branches and worktrees of an archived session.
+  'actions/sessions.ts',
   // Reads where an agent's deliver stands.
   'next-steps.ts',
   // Moves the git trees of the merged workspaces.

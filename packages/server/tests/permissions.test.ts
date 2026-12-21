@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { type Carnet, createWorkspace, openCarnetStore } from '@rucher/core';
+import { type Carnet, createWorkspace, openCarnetStore, workspaceFilePath } from '@rucher/core';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { startServer } from '../src/index.ts';
@@ -15,7 +15,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function boot() {
+async function boot(options: { autonomy?: string; modes?: string[] } = {}) {
+  const logs: string[] = [];
   const root = mkdtempSync(join(tmpdir(), 'rucher-permissions-'));
   const env: NodeJS.ProcessEnv = {
     RUCHER_HOME: root,
@@ -34,7 +35,13 @@ async function boot() {
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   createWorkspace('shop', { repos: [repo], env });
+  if (options.autonomy) {
+    const file = workspaceFilePath('shop', env);
+    const content = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...content, autonomy: options.autonomy }));
+  }
   const harness = fakeHarness();
+  if (options.modes) harness.capabilities.permissionModes = options.modes;
   const server = await startServer({
     env,
     version: '0.0.0-test',
@@ -44,7 +51,7 @@ async function boot() {
     pollMs: 20,
     idleMinutes: 0,
     closeTimeoutMs: 1_000,
-    log: { path: join(root, 'server.log'), write: () => undefined },
+    log: { path: join(root, 'server.log'), write: (line: string) => void logs.push(line) },
   });
   cleanups.unshift(() => server.stop());
   const client = await connectOrSpawn({
@@ -67,7 +74,7 @@ async function boot() {
   };
   const decisions = (agent?: number) =>
     read((carnet) => carnet.decisions.list(session.id, { agentId: agent }));
-  return { client, session, harness, decisions, read };
+  return { client, session, harness, decisions, read, logs };
 }
 
 function next<E extends EventName>(
@@ -87,7 +94,7 @@ function next<E extends EventName>(
 const use = (tool: string, input: Record<string, unknown>) =>
   `use ${tool} ${JSON.stringify(input)}`;
 
-test("a worktree agent's edit in its worktree is allowed by rule and journaled", async () => {
+test("an agent's edit in its worktree is asked like any other: no rule allows it", async () => {
   const { client, session, decisions, read } = await boot();
   const { agent } = await client.request('agent.create', {
     session: session.id,
@@ -100,33 +107,42 @@ test("a worktree agent's edit in its worktree is allowed by rule and journaled",
   const worktree = read((carnet) => carnet.agents.byId(agent.id)?.worktree);
   const file = join(worktree!, 'src', 'cart.ts');
   const asked = next(client, 'permission.requested');
-  const resolved = next(client, 'permission.resolved');
-  const reply = next(client, 'chat.message', (message) => !message.text.startsWith('echo'));
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'agent', name: 'expiry' },
     text: use('Write', { file_path: file, content: 'x' }),
   });
   expect(await asked).toMatchObject({ agent: 'expiry', tool: 'Write' });
-  expect(await resolved).toMatchObject({
-    agent: 'expiry',
-    decision: 'allow',
-    by: { kind: 'rule', rule: 'own-root' },
-  });
-  expect((await reply).text).toBe('allowed');
-  expect(decisions(agent.id)).toEqual([
-    expect.objectContaining({
-      usage: 'permission',
-      level: 1,
-      actor: 'rule',
-      action: 'allow',
-      question: { tool: 'Write', input: { file_path: file, content: 'x' } },
-      answer: { decision: 'allow', rule: 'own-root' },
-      latencyMs: expect.any(Number),
-    }),
-  ]);
   const { runners } = await client.request('state.snapshot', {});
-  expect(runners.flatMap((runner) => runner.permissions)).toEqual([]);
+  expect(runners.flatMap((runner) => runner.permissions)).toHaveLength(1);
+  expect(decisions(agent.id)).toEqual([]);
+});
+
+test('a pending permission makes the session waiting in the snapshot and in the list', async () => {
+  const { client, session } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'expiry',
+    task: 'Make carts expire',
+    kind: 'implement',
+    mode: 'cold',
+    mission: 'Make carts expire.',
+  });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'expiry' },
+    text: 'ask pnpm add ioredis',
+  });
+  await asked;
+  const { workspaces } = await client.request('state.snapshot', {});
+  const viewed = workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((s) => s.id === session.id);
+  const { sessions } = await client.request('session.list', { workspace: 'shop' });
+  const listed = sessions.find((s) => s.id === session.id);
+  expect(viewed?.activity).toBe('waiting');
+  expect(listed?.activity).toBe('waiting');
 });
 
 test("a Bash call goes to the clients and the human's answer is journaled", async () => {
@@ -183,23 +199,59 @@ test("a client's answers reach the main's AskUserQuestion and the journal", asyn
   });
 });
 
-test("the main's reads are allowed by rule, its edits go to the clients", async () => {
+test('a read of the main goes to the clients too', async () => {
   const { client, session, decisions } = await boot();
-  const resolved = next(client, 'permission.resolved');
+  const asked = next(client, 'permission.requested');
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'main' },
     text: use('Grep', { pattern: 'cart' }),
   });
-  expect(await resolved).toMatchObject({ by: { kind: 'rule', rule: 'read-only-tool' } });
+  await asked;
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners[0]?.permissions).toHaveLength(1);
+  expect(decisions()).toEqual([]);
+});
+
+test('the cause and grants reach the clients, the scope reaches the runner, the journal and the event', async () => {
+  const { client, session, harness, decisions } = await boot();
   const asked = next(client, 'permission.requested');
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'main' },
-    text: use('Edit', { file_path: join(tmpdir(), 'cart.ts') }),
+    text: 'ask pnpm add ioredis',
   });
-  await asked;
+  const request = await asked;
+  expect(request).toMatchObject({ cause: 'mode', sessionGrants: ['Bash(pnpm add:*)'] });
   const { runners } = await client.request('state.snapshot', {});
-  expect(runners[0]?.permissions).toHaveLength(1);
-  expect(decisions()).toHaveLength(1);
+  expect(runners[0]?.permissions[0]).toMatchObject({
+    cause: 'mode',
+    sessionGrants: ['Bash(pnpm add:*)'],
+  });
+  const resolved = next(client, 'permission.resolved');
+  await client.request('permission.resolve', {
+    id: request.id,
+    decision: 'allow',
+    scope: 'session',
+  });
+  expect(await resolved).toMatchObject({ decision: 'allow', scope: 'session' });
+  expect(harness.runners[0]!.scopes.get(request.id)).toBe('session');
+  expect(decisions()[0]).toMatchObject({ answer: { decision: 'allow', scope: 'session' } });
+});
+
+test('the mode of the profile reaches the runner, default when the harness lacks it', async () => {
+  const start = async (options: Parameters<typeof boot>[0]) => {
+    const booted = await boot(options);
+    await booted.client.request('chat.send', {
+      session: booted.session.id,
+      target: { to: 'main' },
+      text: 'hi',
+    });
+    return booted;
+  };
+  expect((await start({})).harness.runners[0]!.opts.permissionMode).toBe('default');
+  expect((await start({ autonomy: 'auto' })).harness.runners[0]!.opts.permissionMode).toBe('auto');
+  const lacking = await start({ autonomy: 'auto', modes: ['default'] });
+  expect(lacking.harness.runners[0]!.opts.permissionMode).toBe('default');
+  expect(lacking.logs.join('\n')).toContain('no auto permission mode');
 });

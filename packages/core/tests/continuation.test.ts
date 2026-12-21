@@ -47,7 +47,8 @@ test('a conversation the harness carries on under a new id stays the same sessio
     promptVersion: 'v1',
     parentId: null,
   });
-  expect(carnet.sessions.get(SESSION)).toMatchObject({ status: 'archived', name: null });
+  expect(carnet.sessions.get(SESSION)).toMatchObject({ name: null });
+  expect(carnet.sessions.get(SESSION)?.archivedAt).not.toBeNull();
   expect(carnet.turn.get(SESSION)).toBeNull();
   expect(carnet.agents.get(CHILD, 'cache')?.status).toBe('running');
   expect(carnet.table.get(CHILD)?.text).toBe('cache applying');

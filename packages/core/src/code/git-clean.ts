@@ -9,14 +9,14 @@ export interface GitCleanOptions {
   dryRun?: boolean | undefined;
 }
 
-interface Worktree {
+export interface Worktree {
   path: string;
   branch?: string | undefined;
   locked: boolean;
   prunable: boolean;
 }
 
-function listWorktrees(repo: string): Worktree[] {
+export function listWorktrees(repo: string): Worktree[] {
   return git(repo, ['worktree', 'list', '--porcelain'])
     .split(/\n\n+/)
     .filter((block) => block.startsWith('worktree '))

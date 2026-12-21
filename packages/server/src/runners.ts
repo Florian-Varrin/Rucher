@@ -1,18 +1,22 @@
 import {
+  archiveSession,
+  gitCleanup,
   type AgentRuntime,
   type Carnet,
   type CarnetStore,
   type EnqueueMainContextInput,
   contextSettings,
+  interfaceById,
   journalPermission,
   listWorkspaces,
   type MainContextVia,
   prepareServerNew,
   prepareServerResume,
-  serverPermissionRule,
+  prepareServerTakeOver,
   type ServerStart,
   type Session,
   type SessionKind,
+  type SessionState,
   sessionFiles,
   takeMainContext,
 } from '@rucher/core';
@@ -28,17 +32,26 @@ import {
   type InterfaceId,
   ProtocolError,
   RucherError,
+  type PermissionScope,
   type Runner,
   type RunnerInfo,
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
-import { type Emit, forwardStream, gaugeView, Permissions } from './runner-events.ts';
+import {
+  type Emit,
+  forwardStream,
+  gaugeView,
+  harnessPermissionMode,
+  Permissions,
+} from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
 
 interface Live {
+  // The mode asked of the harness; the one it runs comes with its first run event.
+  permissionMode: string;
   session: string;
   runner: Runner;
   token: string;
@@ -65,13 +78,15 @@ export interface RunnersOptions {
   closeTimeoutMs?: number | undefined;
 }
 
-export function sessionSummary(session: Session): SessionSummary {
+export function sessionSummary(session: Session, state: SessionState): SessionSummary {
   return {
     id: session.id,
     name: session.name,
     workspace: session.workspace,
     kind: session.kind,
-    status: session.status,
+    activity: state.activity,
+    age: state.age,
+    archivedAt: session.archivedAt,
     interface: session.interface as InterfaceId,
     mode: session.mode,
     harness:
@@ -103,7 +118,6 @@ export class Runners {
     this.permissions = new Permissions(
       options.emit,
       {
-        rule: (call) => serverPermissionRule(options.store.forSession(call.session), call),
         journal: (call, verdict) => {
           journalPermission(options.store.forSession(call.session), call, verdict);
         },
@@ -258,14 +272,35 @@ export class Runners {
     return this.start(carnet, start, true);
   }
 
-  resume(reference: string): SessionSummary {
+  // takeOver moves a detached terminal session to the server first.
+  resume(reference: string, options: { takeOver?: boolean | undefined } = {}): SessionSummary {
     const { carnet, session } = this.resolve(reference);
     const live = this.live.get(session.id);
     if (live) {
       refuseClosing(live, session);
-      return sessionSummary(session);
+      return this.summarize(carnet, session);
     }
-    return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
+    if (!options.takeOver || interfaceById(session.interface).mode === 'server') {
+      return this.start(carnet, prepareServerResume(carnet, session, this.options.env), false);
+    }
+    try {
+      const start = prepareServerTakeOver(carnet, session, {
+        harness: this.options.harness.id,
+        env: this.options.env,
+      });
+      return this.start(carnet, start, false);
+    } catch (error) {
+      // The move is for good only once the server runs it: the terminal keeps it otherwise.
+      try {
+        carnet.sessions.setInterface(session.id, session.interface as InterfaceId, session.harness);
+      } catch (restore) {
+        this.options.log(
+          `session ${session.id} interface not restored: ${(restore as Error).message}`,
+        );
+      }
+      this.options.changed();
+      throw error;
+    }
   }
 
   // created: the row was made for this start, so a failure leaves nothing behind.
@@ -290,6 +325,7 @@ export class Runners {
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
+      permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
@@ -316,6 +352,7 @@ export class Runners {
       );
     }
     const live: Live = {
+      permissionMode: opts.permissionMode,
       session: session.id,
       runner,
       token,
@@ -333,7 +370,7 @@ export class Runners {
     void this.consume(carnet, live);
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
     if (!created) this.agents.resumeDeferred(session.id);
-    return sessionSummary(attached);
+    return this.summarize(carnet, attached);
   }
 
   private async consume(carnet: Carnet, live: Live): Promise<void> {
@@ -365,6 +402,11 @@ export class Runners {
             this.options.log(`session ${session} compacted (${event.trigger})`);
             break;
           case 'run':
+            if (event.permissionMode && event.permissionMode !== live.permissionMode) {
+              this.options.log(
+                `session ${session}: asked ${live.permissionMode}, harness runs ${event.permissionMode}`,
+              );
+            }
             if (carnet.sessions.recordRun(session, { model: event.model, keepModel: true })) {
               this.options.changed();
             }
@@ -535,8 +577,9 @@ export class Runners {
     allow: boolean,
     reason?: string,
     answers?: Record<string, string>,
+    scope?: PermissionScope,
   ): boolean {
-    return this.permissions.resolve(id, allow, reason, answers);
+    return this.permissions.resolve(id, allow, reason, answers, scope);
   }
 
   async close(reference: string): Promise<SessionSummary> {
@@ -544,7 +587,7 @@ export class Runners {
     const live = this.live.get(session.id);
     if (!live) {
       await this.agents.closeSession(carnet, session.id);
-      return sessionSummary(carnet.sessions.require(session.id));
+      return this.summarize(carnet, carnet.sessions.require(session.id));
     }
     live.closing ??= (async () => {
       await this.agents.closeSession(carnet, session.id);
@@ -568,7 +611,54 @@ export class Runners {
       this.options.log(`session ${session.id} closed`);
       return this.release(carnet, live);
     })();
-    return sessionSummary(await live.closing);
+    return this.summarize(carnet, await live.closing);
+  }
+
+  // A permission waiting on a runner is known to this server only.
+  summaries(carnet: Carnet, sessions: readonly Session[]): SessionSummary[] {
+    const overlays = new Map(
+      sessions.map((session) => [
+        session.id,
+        { permissionPending: this.permissions.pending(session.id) },
+      ]),
+    );
+    const states = carnet.sessions.states(sessions, overlays);
+    return sessions.map((session) => sessionSummary(session, states.get(session.id)!));
+  }
+
+  overlays(): Map<string, { permissionPending: boolean }> {
+    return new Map([...this.permissions.sessions()].map((id) => [id, { permissionPending: true }]));
+  }
+
+  summarize(carnet: Carnet, session: Session): SessionSummary {
+    return this.summaries(carnet, [session])[0]!;
+  }
+
+  // A live session must be idle: its runner is closed first. One that is not live archives as is.
+  async archive(reference: string, purge = false): Promise<SessionSummary> {
+    const { carnet, session } = this.resolve(reference);
+    const live =
+      this.live.has(session.id) || session.status === 'running' || session.attachedTo !== null;
+    if (live) {
+      const overlay = { permissionPending: this.permissions.pending(session.id) };
+      const state = carnet.sessions.states([session], new Map([[session.id, overlay]]));
+      if (state.get(session.id)?.activity !== 'idle') {
+        throw new RucherError(
+          'SESSION_NOT_IDLE',
+          `Session ${session.name ?? session.id} is not idle: archive it once it is`,
+        );
+      }
+    }
+    if (this.live.has(session.id)) await this.close(session.id);
+    const archived = archiveSession(carnet, session.id, { purge });
+    setImmediate(() => {
+      try {
+        gitCleanup(carnet, (line) => this.options.log(line));
+      } catch (error) {
+        this.options.log(`git cleanup after archive failed: ${(error as Error).message}`);
+      }
+    });
+    return this.summarize(carnet, archived);
   }
 
   async closeAll(): Promise<void> {

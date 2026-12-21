@@ -1,6 +1,6 @@
 # Sessions
 
-How Rucher tracks your coding agent's conversations (Claude Code today), and how to name, watch, resume and drop them. For workspaces see [workspaces.md](workspaces.md); for agents see [agents.md](agents.md); for every command see the [CLI reference](reference/cli.md).
+How Rucher tracks your coding agent's conversations (Claude Code today), and how to name, watch, resume and archive them. For workspaces see [workspaces.md](workspaces.md); for agents see [agents.md](agents.md); for every command see the [CLI reference](reference/cli.md).
 
 ## What a session is
 
@@ -12,18 +12,29 @@ A Carnet session is one Claude Code conversation inside a workspace. It holds:
 
 You never create a session by hand. The plugin's `SessionStart` hook records one each time Claude Code starts, resumes, clears or compacts a conversation in a session `rucher` started, which sets `RUCHER_WS` and injects the plugin. Conversations started without `rucher` get no hooks and are not recorded. The MCP server then writes every tool call of that conversation into it.
 
-A session has a **kind**, which says whether it is worth keeping, and a **status**, which says what its process is doing. The two are independent.
+A session has a **kind**, which says whether it is worth keeping, and two computed states: its **activity** (what it is doing now) and its **age** (how long it has been idle). They are independent of the kind, except that the kind picks the age thresholds.
 
 | Kind     | Meaning                                                                                                   |
 | -------- | --------------------------------------------------------------------------------------------------------- |
-| `temp`   | the default for a new session; it may have a name; hidden from `rucher sessions` unless `--all`           |
+| `temp`   | the default for a new session; it may have a name; tidied sooner than a named one                         |
 | `active` | a session to keep and come back to; always named (by `session_new`, or the first title of an unnamed one) |
 
-| Status     | Meaning                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `idle`     | no Claude process attached                                                                |
-| `running`  | a Claude process is attached                                                              |
-| `archived` | closed on request; its open agents are closed, its journal is kept; hidden unless `--all` |
+| Activity  | Meaning                                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                           |
+| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on supervisor list (question, review, apply, test, blocked) |
+| `idle`    | nothing works and nothing waits                                                                                                                |
+
+The age counts only while the session is idle, in active days of the workspace (days on which any of its sessions had work). A session that works or waits is `recent`.
+
+| Age        | Meaning                                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `recent`   | in the main list                                                                                           |
+| `past`     | shown folded, after 3 active days (temp: 1)                                                                |
+| `dormant`  | hidden from the lists, reached by `rucher find` and `rucher sessions --all`, still resumable (10; temp: 3) |
+| `archived` | closed for good after 60 active days (temp: 10), or by hand: its agents are closed, it cannot be resumed   |
+
+The thresholds are `sessions.age.named` and `sessions.age.tmp` in the [config](config.md). Archiving never deletes the journal.
 
 The journal also records the life of each session: `session.started`, `session.resumed` and `session.forked`, written by the `SessionStart` hook.
 
@@ -77,16 +88,16 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 ## See what is going on
 
-| Command                                  | Shows                                                                                                                                                                   |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, Running, legend |
-| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                              |
-| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                |
-| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                         |
-| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                   |
-| `rucher sessions [--all]`                | active sessions: name (or short id), kind, status, repo-relative cwd, last activity, open agents, purpose; `--all` adds temp and archived ones                          |
-| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                 |
-| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                  |
+| Command                                  | Shows                                                                                                                                                                            |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, Running, legend          |
+| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                       |
+| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                         |
+| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                  |
+| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                            |
+| `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones |
+| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                          |
+| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                           |
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 
@@ -98,11 +109,11 @@ rucher find cache --all       # every workspace
 rucher find --reindex         # rebuild the workspace's index, then search if a question is given
 ```
 
-`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, status, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on the supervisor, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
+`rucher find` searches the sessions of the workspace and shows the best ones (5 by default, `--limit`): name, kind, age, last activity, then where each one stands, read when shown (its Main line, the first agents waiting on the supervisor, its last two journal events), one or two snippets with the matched words marked, and the `rucher resume` command that reopens it (with `--ws` when it is in another workspace). Notes of no session that match are listed apart. `--json` gives the same results to other tools.
 
 What is searched: session names, purposes and titles, agent names and tasks, questions and their answers, review findings, the journal's notes, agent reports, and the text of the conversation itself. Carnet rows are indexed as they are written; reports and the conversation are read at the end of each turn (the `Stop` hook), when the session ends, and by `find` itself for what no hook caught (a turn interrupted before its end). From the conversation, only what you and Claude wrote is kept: tool calls and their outputs, thinking, images and injected reminders are left out, each message is cut at 8 KB, and a session's indexed conversation stops at 4 MB (`find` then says it is partly indexed). Each end of turn reads at most 2 MB, and one `find` catches up at most 16 MB: when more is left, it says so and `rucher find --reindex` reads it all.
 
-The index lives in `carnet.db`, on your machine, like the transcripts it comes from; it also ends up in the backups `ws rename` and `ws merge` take. Set `RUCHER_SEARCH_TRANSCRIPTS=0` in the environment Claude Code runs in to keep conversations out of it: the next end of turn removes the session's conversation from the index, and `rucher find --reindex` removes them all. `rucher sessions drop --purge` removes the session's conversation from the index with its transcript.
+The index lives in `carnet.db`, on your machine, like the transcripts it comes from; it also ends up in the backups `ws rename` and `ws merge` take. Set `RUCHER_SEARCH_TRANSCRIPTS=0` in the environment Claude Code runs in to keep conversations out of it: the next end of turn removes the session's conversation from the index, and `rucher find --reindex` removes them all. `rucher sessions archive --purge` removes the session's conversation from the index with its transcript.
 
 ## Resume it
 
@@ -112,7 +123,7 @@ rucher resume                 # pick from the workspace's sessions (fzf when ins
 rucher fork shop-auth shop-auth-alt   # branch it into a new temp session (--active to keep it)
 ```
 
-`rucher resume <name|id>` looks the session up and runs its harness's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. An archived session can still be resumed, with a warning; resuming it brings it back into use. Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
+`rucher resume <name|id>` looks the session up and runs its harness's resume command, `claude --resume <id> --name <name>` for Claude Code, from the directory the session started in (Claude Code stores conversations per project directory). It resumes by id, and passes the Rucher name as title so Claude Code shows the canonical name. A dormant session resumes normally and is recent again; an archived one cannot be resumed (`SESSION_ARCHIVED`). Claude Code writes no transcript before the first message, so a session closed before it has nothing to resume: `resume` starts it fresh under the same id and name, and `fork` refuses it.
 
 A session is attached to the process `rucher` launched for it: `rucher new`, `tmp`, `resume` and `fork` record the harness's process (its pid and start time) when it starts, and release it when it exits, however it ends. `rucher resume` refuses a session another live launch holds (`ATTACHED`), with a pointer to `rucher fork`. A crashed process frees its session by itself: the next launch sees the process gone, or a new process under a reused pid, and takes the session over. There is no detach command. A session of the [Rucher server](server.md) is attached to the server while it runs there, and the server's lock (its pid and start time) tells whether it still lives; a new server releases the sessions a dead one left.
 
@@ -145,9 +156,9 @@ Claude Code keeps a session's system prompt until the conversation is compacted,
 - After a compaction in a session that was not launched by `rucher`, the rules are gone from the system prompt; the hook puts them back in the conversation.
 - A session never started by `rucher` gets a warning, in its context and on stderr.
 
-## Drop it
+## Archive it
 
-Ask Claude to drop a session (`session_drop`, by name, id or id prefix), or run `rucher sessions drop <session>`. It becomes `archived`: its open agents are closed, it leaves the lists and the default choice, and its journal stays. The current session can be dropped too. `--purge` also deletes the conversation transcript Claude Code keeps for it, and prints each deleted path; without `--purge` nothing is deleted.
+Ask Claude to archive a session (`session_archive`, by name, id or id prefix), or run `rucher sessions archive <session>`. Only an idle session can be archived (`SESSION_NOT_IDLE` otherwise); the main may archive its own session, its running turn does not count. The session becomes `archived`: its open agents are closed, it leaves the lists and the default choice, its journal stays, and the agent branches and worktrees that were shipped are removed as `rucher sessions clean` does (unshipped ones are kept and listed). `--purge` also deletes the conversation transcript Claude Code keeps for it, and prints each deleted path; without `--purge` nothing is deleted.
 
 ## Repair a split session
 
@@ -173,13 +184,15 @@ rucher sessions move shop-auth --to shop --merge     # when shop already has the
 
 Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, and archived sessions with no agent events. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
 
-Temp sessions that did hold work are cleaned by hand:
+Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age (never one whose process still runs): it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
 
 ```bash
 rucher sessions clean --dry-run          # what would be archived
-rucher sessions clean --older-than 7d    # archive temp sessions idle for more than 7 days (30m, 12h also work)
-rucher sessions clean --purge            # and delete their transcripts
+rucher sessions clean                    # archive the sessions that reached the archive age, then clean branches
+rucher sessions clean --purge            # and delete their transcripts, those of sessions archived earlier too
 ```
+
+A session that is not idle is skipped and reported, never an error.
 
 `clean` also sets back to `idle` the sessions still marked `running` whose Claude Code process is gone (a crash or a closed terminal ends a session without its `SessionEnd` hook).
 

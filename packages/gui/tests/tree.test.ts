@@ -5,13 +5,13 @@ import { memoryTransportPair, type SessionSummary } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { createDesk } from '../src/desk/store.ts';
 import TreeView from '../src/tree/Tree.vue';
 import {
-  archivedSessions,
+  agentMeta,
   groupSessions,
   isOpen,
-  loadArchivedSessions,
+  mainRunTag,
   readGroups,
   timeLabel,
   treeOf,
@@ -26,7 +26,9 @@ function summary(name: string, patch: Partial<SessionSummary> = {}): SessionSumm
     name,
     workspace: 'shop',
     kind: 'active',
-    status: 'idle',
+    activity: 'idle',
+    age: 'recent',
+    archivedAt: null,
     interface: 'rucher',
     mode: 'server',
     harness: 'claude-code',
@@ -36,44 +38,73 @@ function summary(name: string, patch: Partial<SessionSummary> = {}): SessionSumm
   };
 }
 
-function row(name: string, status: TreeSession['status']): TreeSession {
+function row(
+  name: string,
+  age: TreeSession['age'],
+  activity: TreeSession['activity'] = 'idle',
+): TreeSession {
   return {
     id: name,
     name,
     title: name,
     served: true,
     attached: null,
-    status,
+    activity,
+    age,
+    archivedAt: null,
     temp: false,
     lastActiveAt: null,
     view: null,
   };
 }
 
-test('sessions split into running and idle, filtered by name substring', () => {
-  const rows = [row('cache', 'running'), row('Search', 'idle'), row('catalog', 'idle')];
+test('sessions split by age, filtered by name substring, dormant ones counted apart', () => {
+  const rows = [
+    row('cache', 'recent', 'running'),
+    row('Search', 'past'),
+    row('catalog', 'past'),
+    row('cart', 'recent'),
+    row('old', 'dormant'),
+  ];
   const all = groupSessions(rows, '');
-  expect(all.running.map((item) => item.name)).toEqual(['cache']);
-  expect(all.idle.map((item) => item.name)).toEqual(['Search', 'catalog']);
+  expect(all.recent.map((item) => item.name)).toEqual(['cache', 'cart']);
+  expect(all.past.map((item) => item.name)).toEqual(['Search', 'catalog']);
+  expect(all.dormant.map((item) => item.name)).toEqual(['old']);
   const some = groupSessions(rows, ' CA ');
-  expect(some.running.map((item) => item.name)).toEqual(['cache']);
-  expect(some.idle.map((item) => item.name)).toEqual(['catalog']);
+  expect(some.recent.map((item) => item.name)).toEqual(['cache', 'cart']);
+  expect(some.past.map((item) => item.name)).toEqual(['catalog']);
+  expect(some.dormant.map((item) => item.name)).toEqual(['old']);
 });
 
-test('treeOf carries the status, the tmp marker and the last activity', () => {
+test('a pinned dormant session joins the main list instead of the dormant count', () => {
+  const grouped = groupSessions([row('a', 'recent'), row('old', 'dormant')], '', 'old');
+  expect(grouped.recent.map((item) => item.name)).toEqual(['a', 'old']);
+  expect(grouped.dormant).toEqual([]);
+});
+
+test('treeOf carries the activity, the age, the tmp marker and the last activity', () => {
   const [workspace] = treeOf({
     snapshot: null,
     sessions: [
-      summary('a', { status: 'running', lastActiveAt: '2026-05-21T09:41:00.000Z' }),
-      summary('b', { kind: 'temp' }),
-      summary('gone', { status: 'archived' }),
+      summary('a', { activity: 'running', lastActiveAt: '2026-05-21T09:41:00.000Z' }),
+      summary('b', { kind: 'temp', age: 'dormant' }),
+      summary('gone', { age: 'archived' }),
     ],
   });
-  expect(workspace!.sessions.map((item) => [item.name, item.status, item.temp])).toEqual([
-    ['a', 'running', false],
-    ['b', 'idle', true],
+  expect(
+    workspace!.sessions.map((item) => [item.name, item.activity, item.age, item.temp]),
+  ).toEqual([
+    ['a', 'running', 'recent', false],
+    ['b', 'idle', 'dormant', true],
   ]);
   expect(workspace!.sessions[0]!.lastActiveAt).toBe('2026-05-21T09:41:00.000Z');
+});
+
+test('an archived session shows in the tree only while it is selected', () => {
+  const sessions = [summary('a'), summary('gone', { age: 'archived' })];
+  const selected = { session: 'id-gone-0000', agent: null };
+  const [workspace] = treeOf({ snapshot: null, sessions, selected });
+  expect(workspace!.sessions.map((item) => item.name)).toEqual(['a', 'gone']);
 });
 
 test('the time is HH:MM today and DD.MM otherwise', () => {
@@ -84,24 +115,19 @@ test('the time is HH:MM today and DD.MM otherwise', () => {
   expect(timeLabel('nope', now)).toBe('');
 });
 
-test('only archived sessions of a full list become archived rows', () => {
-  const rows = archivedSessions([summary('a'), summary('old', { status: 'archived' })]);
-  expect(rows.map((item) => [item.name, item.status])).toEqual([['old', 'archived']]);
-});
-
-test('archived starts collapsed and each group keeps its state in storage', () => {
+test('past starts folded and each group keeps its state in storage', () => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
   };
-  expect(isOpen(readGroups(storage), 'shop', 'running')).toBe(true);
-  expect(isOpen(readGroups(storage), 'shop', 'archived')).toBe(false);
-  writeGroups(storage, { 'shop/archived': true, 'shop/idle': false });
+  expect(isOpen(readGroups(storage), 'shop', 'recent')).toBe(true);
+  expect(isOpen(readGroups(storage), 'shop', 'past')).toBe(false);
+  writeGroups(storage, { 'shop/past': true, 'shop/recent': false });
   const saved = readGroups(storage);
-  expect(isOpen(saved, 'shop', 'archived')).toBe(true);
-  expect(isOpen(saved, 'shop', 'idle')).toBe(false);
-  expect(isOpen(saved, 'shop-docs', 'archived')).toBe(false);
+  expect(isOpen(saved, 'shop', 'past')).toBe(true);
+  expect(isOpen(saved, 'shop', 'recent')).toBe(false);
+  expect(isOpen(saved, 'shop-docs', 'past')).toBe(false);
   values.set('rucher.gui.tree', '[1');
   expect(readGroups(storage)).toEqual({});
 });
@@ -114,16 +140,6 @@ test('the workspace is the prop, else the first one', () => {
   expect(workspaceChoice('shop-docs', tree)).toBe('shop-docs');
   expect(workspaceChoice(undefined, tree)).toBe('shop');
   expect(workspaceChoice(undefined, [])).toBe('');
-});
-
-test('the archived loader asks for the full list of the workspace and keeps the archived', async () => {
-  const calls: unknown[] = [];
-  const rows = await loadArchivedSessions(async (method, params) => {
-    calls.push([method, params]);
-    return { sessions: [summary('a'), summary('old', { status: 'archived' })] };
-  }, 'shop');
-  expect(calls).toEqual([['session.list', { workspace: 'shop', all: true }]]);
-  expect(rows.map((item) => item.name)).toEqual(['old']);
 });
 
 function mockPlatform(): Platform {
@@ -142,16 +158,89 @@ function mockPlatform(): Platform {
 }
 
 test('an agent held by a review shows its review in the tree', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const sessionView = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = sessionView.agents[0]!;
   Object.assign(agent, { blocked: true, blockedOn: 'held-review', awaiting: 'held-review' });
-  pupitre.select({ session: sessionView.id, agent: null });
+  desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
-    createSSRApp(TreeView, { pupitre, chat: createChat(), workspace: 'shop' }),
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
-  pupitre.stop();
+  desk.stop();
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
+});
+
+test('the main row carries the session run tag and the agent rows their second line', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  Object.assign(sessionView, { harness: 'claude-code', model: 'claude-opus-4', effort: 'high' });
+  Object.assign(sessionView.agents[0]!, {
+    status: 'running',
+    origin: 'redis-plan',
+    harness: 'claude-code',
+    model: 'claude-sonnet-4',
+    effort: null,
+  });
+  desk.select({ session: sessionView.id, agent: null });
+  const html = await renderToString(
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+  );
+  desk.stop();
+  expect(html).toMatch(/data-testid="tree-main-run"[^>]*>\s*cc·opus-4·high/);
+  const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
+  expect(row.slice(0, row.indexOf('</li>'))).toMatch(
+    /data-testid="tree-meta"[^>]*>\s*cc·sonnet-4 · from redis-plan/,
+  );
+});
+
+test('an agent meta line joins the run tag, the workflow step and a running agent origin', () => {
+  const agent = {
+    status: 'running',
+    blocked: false,
+    origin: 'plan',
+    harness: null,
+    model: 'claude-sonnet-4',
+    effort: 'low',
+  } as never;
+  expect(agentMeta(agent, 'ship 2/5', 'claude-code')).toBe(
+    'cc·sonnet-4·low · ship 2/5 · from plan',
+  );
+  expect(agentMeta({ ...(agent as object), status: 'review' } as never, undefined, null)).toBe(
+    'sonnet-4·low',
+  );
+  expect(agentMeta({ status: 'review', blocked: false } as never, undefined, undefined)).toBe('');
+  expect(mainRunTag(null, undefined)).toBeNull();
+  expect(mainRunTag(null, { harness: 'grok-build', model: null } as never)).toBe('gb');
+});
+
+test('the tree shows recent sessions, a folded past group and a dormant counter', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const html = await renderToString(
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+  );
+  desk.stop();
+  expect(html).toContain('data-testid="tree-session-cache"');
+  expect(html).toContain('Past (1)');
+  expect(html).not.toContain('data-testid="tree-session-old-search"');
+  expect(html).not.toContain('data-testid="tree-session-legacy-import"');
+  expect(html).toMatch(/data-testid="tree-dormant"[\s\S]*?2 dormant/);
+  expect(html).not.toContain('dead-end');
+  expect(html).not.toContain('archive-session-cache');
+});
+
+test('the dot carries the activity and an idle session offers Archive', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const created = await desk.createSession('shop', 'fresh');
+  const html = await renderToString(
+    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
+  );
+  desk.stop();
+  expect(html).toContain('data-testid="archive-session-fresh"');
+  expect(html).toMatch(/class="waiting dot"[^>]*title="waiting · server"/);
+  expect(created.name).toBe('fresh');
 });

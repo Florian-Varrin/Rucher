@@ -1,6 +1,11 @@
-import { DEFAULT_INTERFACE, type SessionSummary } from '@rucher/protocol';
-import type { SessionView } from '../pupitre/status.ts';
-import type { PupitreState } from '../pupitre/store.ts';
+import {
+  DEFAULT_INTERFACE,
+  type SessionActivity,
+  type SessionAge,
+  type SessionSummary,
+} from '@rucher/protocol';
+import { type AgentView, agentAction, runTag, type SessionView } from '../desk/status.ts';
+import type { DeskState } from '../desk/store.ts';
 
 export interface TreeSession {
   id: string;
@@ -9,7 +14,9 @@ export interface TreeSession {
   // Only a server session's main takes messages here.
   served: boolean;
   attached: 'server' | 'interactive' | null;
-  status: SessionSummary['status'];
+  activity: SessionActivity;
+  age: SessionAge;
+  archivedAt: string | null;
   temp: boolean;
   lastActiveAt: string | null;
   view: SessionView | null;
@@ -30,8 +37,10 @@ export function sessionTitle(session: {
 }
 
 // The session list gives every open session, the status view their agents: the view leaves out a
-// session with no agent and no Main line.
-export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): TreeWorkspace[] {
+// session with no agent and no Main line. An archived session only shows while it is selected.
+export function treeOf(
+  state: Pick<DeskState, 'snapshot' | 'sessions'> & Partial<Pick<DeskState, 'selected'>>,
+): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {
@@ -47,9 +56,9 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
     byWorkspace.set(workspace, list);
   };
   const listed = new Set<string>();
-  for (const summary of state.sessions.filter(
-    (item: SessionSummary) => item.status !== 'archived',
-  )) {
+  const shown = (age: SessionAge, id: string) =>
+    age !== 'archived' || state.selected?.session === id;
+  for (const summary of state.sessions.filter((item: SessionSummary) => shown(item.age, item.id))) {
     listed.add(summary.id);
     add(summary.workspace ?? '', {
       id: summary.id,
@@ -57,21 +66,25 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
       title: sessionTitle(summary),
       served: summary.mode === 'server',
       attached: summary.attachedTo?.kind ?? null,
-      status: summary.status,
+      activity: summary.activity,
+      age: summary.age,
+      archivedAt: summary.archivedAt,
       temp: summary.kind === 'temp',
       lastActiveAt: summary.lastActiveAt ?? null,
       view: views.get(summary.id)?.view ?? null,
     });
   }
   for (const [id, { workspace, view }] of views) {
-    if (listed.has(id)) continue;
+    if (listed.has(id) || !shown(view.age, id)) continue;
     add(workspace, {
       id,
       name: view.name ?? id.slice(0, 8),
       title: sessionTitle(view),
       served: view.interface === 'rucher',
       attached: null,
-      status: view.status,
+      activity: view.activity,
+      age: view.age,
+      archivedAt: view.archivedAt,
       temp: view.kind === 'temp',
       lastActiveAt: null,
       view,
@@ -80,19 +93,60 @@ export function treeOf(state: Pick<PupitreState, 'snapshot' | 'sessions'>): Tree
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
 }
 
-export interface SessionGroups {
-  running: TreeSession[];
-  idle: TreeSession[];
+// The run tag of the session's main: the status view first, else the session list.
+export function mainRunTag(
+  view: Pick<SessionView, 'harness' | 'model' | 'effort'> | null,
+  summary: Pick<SessionSummary, 'harness' | 'model' | 'effort'> | undefined,
+): string | null {
+  return runTag({
+    harness: view?.harness ?? summary?.harness,
+    model: view?.model ?? summary?.model,
+    effort: view?.effort ?? summary?.effort,
+  });
 }
 
-export function groupSessions(sessions: TreeSession[], filter: string): SessionGroups {
+// The agent row's second line: its run tag, its workflow step and, running, where it comes from.
+export function agentMeta(
+  agent: AgentView,
+  workflow: string | undefined,
+  harness: string | null | undefined,
+): string {
+  return [
+    runTag({
+      harness: agent.harness ?? harness,
+      model: agent.model,
+      effort: agent.effort,
+    }),
+    workflow,
+    agent.status === 'running' && !agent.blocked ? agentAction(agent) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export interface SessionGroups {
+  recent: TreeSession[];
+  past: TreeSession[];
+  // Dormant sessions have no row: the sidebar only counts them. The name filter leaves them out.
+  dormant: TreeSession[];
+}
+
+// The selected session stays in the main list whatever its age, so it is never lost from the tree.
+export function groupSessions(
+  sessions: TreeSession[],
+  filter: string,
+  pinned: string | null = null,
+): SessionGroups {
   const needle = filter.trim().toLowerCase();
-  const kept = needle
-    ? sessions.filter((session) => session.name.toLowerCase().includes(needle))
-    : sessions;
+  const matches = (session: TreeSession) => !needle || session.name.toLowerCase().includes(needle);
+  const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
   return {
-    running: kept.filter((session) => session.status === 'running'),
-    idle: kept.filter((session) => session.status !== 'running'),
+    recent: sessions.filter(
+      (session) =>
+        matches(session) && (session.age === 'recent' || (out(session) && session.id === pinned)),
+    ),
+    past: sessions.filter((session) => matches(session) && session.age === 'past'),
+    dormant: sessions.filter((session) => session.age === 'dormant' && session.id !== pinned),
   };
 }
 
@@ -112,37 +166,9 @@ export function workspaceChoice(wanted: string | undefined, tree: TreeWorkspace[
   return wanted ?? tree[0]?.name ?? '';
 }
 
-export async function loadArchivedSessions(
-  request: (
-    method: 'session.list',
-    params: { workspace: string; all: boolean },
-  ) => Promise<{ sessions: SessionSummary[] }>,
-  workspace: string,
-): Promise<TreeSession[]> {
-  const { sessions } = await request('session.list', { workspace, all: true });
-  return archivedSessions(sessions);
-}
-
-// The archived rows of a `session.list { all: true }` answer, as tree rows.
-export function archivedSessions(sessions: SessionSummary[]): TreeSession[] {
-  return sessions
-    .filter((summary) => summary.status === 'archived')
-    .map((summary) => ({
-      id: summary.id,
-      name: summary.name ?? summary.id.slice(0, 8),
-      title: sessionTitle(summary),
-      served: false,
-      attached: null,
-      status: summary.status,
-      temp: summary.kind === 'temp',
-      lastActiveAt: summary.lastActiveAt ?? null,
-      view: null,
-    }));
-}
-
 const GROUPS_KEY = 'rucher.gui.tree';
 
-export type GroupName = 'running' | 'idle' | 'archived';
+export type GroupName = 'recent' | 'past';
 
 // Open state by `workspace/group`; a group never touched follows `isOpen`'s default.
 export function readGroups(storage: Pick<Storage, 'getItem'> | undefined): Record<string, boolean> {
@@ -172,5 +198,5 @@ export function isOpen(
   workspace: string,
   group: GroupName,
 ): boolean {
-  return groups[`${workspace}/${group}`] ?? group !== 'archived';
+  return groups[`${workspace}/${group}`] ?? group !== 'past';
 }

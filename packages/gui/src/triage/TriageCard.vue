@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { DecideResultData, FindingData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import { kindWords } from '../launch/launch.ts';
+import type { Desk } from '../desk/store.ts';
 import {
   type Decision,
   IGNORE,
@@ -22,7 +23,7 @@ import {
   toRoute,
 } from './triage.ts';
 
-const props = defineProps<{ pupitre: Pupitre; session: string; agent: string }>();
+const props = defineProps<{ desk: Desk; session: string; agent: string }>();
 const emit = defineEmits<{ close: []; discuss: []; inMain: [text: string] }>();
 
 interface Launched {
@@ -53,6 +54,7 @@ const state = reactive({
   launched: [] as Launched[],
   askedMain: false,
   picked: null as number | null,
+  kindWords: new Set<string>(),
 });
 
 const deciding = computed(() => toDecide(state.findings, state.discussing));
@@ -73,7 +75,7 @@ function recommended(finding: FindingData): string | undefined {
 
 function defaultChoice(finding: FindingData): RouteChoice {
   const route = recommended(finding) ?? IN_MAIN;
-  return isAgentRoute(route) ? { route, name: spawnName(finding) } : { route };
+  return isAgentRoute(route) ? { route, name: spawnName(finding, state.kindWords) } : { route };
 }
 
 function choiceOf(finding: FindingData): RouteChoice {
@@ -97,9 +99,19 @@ async function focusFirst(): Promise<void> {
     ?.focus();
 }
 
+async function loadKinds(): Promise<void> {
+  const workspace = props.desk.state.sessions.find((item) => item.id === props.session)?.workspace;
+  try {
+    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
+    state.kindWords = kindWords(listed.kinds);
+  } catch {
+    state.kindWords = new Set();
+  }
+}
+
 async function load(): Promise<void> {
   try {
-    const result = await props.pupitre.request('findings.list', {
+    const result = await props.desk.request('findings.list', {
       session: props.session,
       agent: props.agent,
       all: true,
@@ -119,7 +131,7 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
   if (state.busy) return null;
   state.busy = true;
   try {
-    const result = await props.pupitre.request('findings.decide', {
+    const result = await props.desk.request('findings.decide', {
       session: props.session,
       agent: props.agent,
       decisions,
@@ -156,7 +168,7 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
     state.launched.push(item);
     try {
       const params = launchParams(props.session, props.agent, planned);
-      const suggestion = await props.pupitre.request('launch.suggest', {
+      const suggestion = await props.desk.request('launch.suggest', {
         session: props.session,
         kind: params.kind,
         task: params.task,
@@ -177,7 +189,7 @@ async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
 
 async function launch(item: Launched): Promise<void> {
   try {
-    await props.pupitre.request('agent.create', {
+    await props.desk.request('agent.create', {
       ...launchParams(props.session, props.agent, item.planned),
       ...(item.repo ? { repo: item.repo } : {}),
       ...(item.mission ? { mission: item.mission } : {}),
@@ -238,8 +250,13 @@ async function discuss(): Promise<void> {
   if (finding && (await decide([{ n: finding.n, decision: 'discuss' }]))) emit('discuss');
 }
 
-function acceptAll(): Promise<DecideResultData | null> {
-  return decide(routing.value.map((finding) => routeDecision(finding.n, defaultChoice(finding))));
+// A refused route (a name Carnet will not take) opens the per-finding choice, where names edit.
+async function acceptAll(): Promise<DecideResultData | null> {
+  const result = await decide(
+    routing.value.map((finding) => routeDecision(finding.n, defaultChoice(finding))),
+  );
+  if (!result && state.error) choosePerFinding();
+  return result;
 }
 
 function recordRoutes(): Promise<DecideResultData | null> {
@@ -257,7 +274,7 @@ const routesValid = computed(() =>
 function setRoute(finding: FindingData, route: string): void {
   const choice = (state.choices[finding.n] ??= defaultChoice(finding));
   choice.route = route;
-  if (isAgentRoute(route)) choice.name ||= spawnName(finding);
+  if (isAgentRoute(route)) choice.name ||= spawnName(finding, state.kindWords);
 }
 
 function askMain(): void {
@@ -280,7 +297,7 @@ function outcomeText(result: DecideResultData): string {
 }
 
 onMounted(() => {
-  void load().then(focusFirst);
+  void Promise.all([loadKinds(), load()]).then(focusFirst);
 });
 </script>
 
@@ -518,7 +535,6 @@ onMounted(() => {
 
 <style scoped>
 .card {
-  max-width: 48rem;
   padding: 16px 20px;
   font-size: var(--fs);
 }

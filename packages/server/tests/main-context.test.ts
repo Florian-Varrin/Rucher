@@ -226,12 +226,12 @@ test('a promote and a Modify from a client are queued for the main', async () =>
   });
   await client.request('agent.modify', {
     session: session.id,
-    agent: 'look',
+    agent: 'look-2',
     text: 'Keep the cron.',
   });
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
   const text = main.sent[0]!.text;
-  expect(text).toContain('promoted by the human (gui) · plan · cold');
+  expect(text).toContain('promoted by the human (gui) · plan · cold · replaces look');
   expect(text).toContain('modified by the human (gui) · Keep the cron.');
 });
 

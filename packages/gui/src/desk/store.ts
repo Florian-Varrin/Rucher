@@ -19,7 +19,7 @@ export interface Target {
   agent: string | null;
 }
 
-export interface PupitreState {
+export interface DeskState {
   // reconnecting: the connection was lost and is retried; closed: stopped by the client.
   connection: 'connecting' | 'open' | 'reconnecting' | 'closed';
   error: string | null;
@@ -36,13 +36,13 @@ export interface PupitreState {
   warning: string | null;
 }
 
-export interface PupitreOptions {
+export interface DeskOptions {
   // Called once connected, before the subscription: the chat listens to the same client.
   attach?: (client: Client) => void;
 }
 
-export interface Pupitre {
-  readonly state: PupitreState;
+export interface Desk {
+  readonly state: DeskState;
   readonly platform: Platform;
   // Connects, and connects again with backoff whenever the connection is lost, until stop.
   start(): Promise<void>;
@@ -51,17 +51,34 @@ export interface Pupitre {
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
   createSession(workspace: string, name?: string): Promise<SessionSummary>;
-  resumeSession(session: string): Promise<void>;
+  // takeOver: a detached terminal session moves to the server for good.
+  resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
+  // Cleans an idle session for good: it leaves the lists and cannot be resumed.
+  archiveSession(session: string): Promise<void>;
   pinWaiting(session: string, agents: string[]): Promise<void>;
-  // answers: AskUserQuestion's, by question text.
+  // answers: AskUserQuestion's, by question text. scope: 'session' also allows what the permission's
+  // sessionGrants list, until the runner ends.
   resolvePermission(
     id: string,
     decision: 'allow' | 'deny',
     answers?: Record<string, string>,
+    scope?: 'once' | 'session',
   ): Promise<void>;
   // A gesture's request; it throws, for the view that made it to show the error.
   request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+}
+
+// A busy session first, a server one first among equals; dormant and archived ones never.
+export function firstSession(sessions: SessionSummary[]): SessionSummary | undefined {
+  const open = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
+  const busy = open.filter((session) => session.activity !== 'idle');
+  return (
+    busy.find((session) => session.mode === 'server') ??
+    busy[0] ??
+    open.find((session) => session.mode === 'server') ??
+    open[0]
+  );
 }
 
 export function activityKey(session: string, agent: string | null): string {
@@ -75,8 +92,8 @@ export const HEARTBEAT_MS = 30_000;
 // The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
 // session list when a session changed. A heartbeat compares the feed position, in case a batch was
 // lost.
-export function createPupitre(platform: Platform, options: PupitreOptions = {}): Pupitre {
-  const state = reactive<PupitreState>({
+export function createDesk(platform: Platform, options: DeskOptions = {}): Desk {
+  const state = reactive<DeskState>({
     connection: 'connecting',
     error: null,
     snapshot: null,
@@ -132,14 +149,16 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
   });
 
   function listen(current: Client): void {
-    current.on('changes', ({ changes }) => {
+    // Activity and age move with agents, permissions and the journal, not only with the session row.
+    current.on('changes', () => {
       void refresh().catch(fail);
-      if (changes.some((change) => change.entity === 'session')) {
-        void refreshSessions().catch(fail);
-      }
+      void refreshSessions().catch(fail);
     });
     for (const event of ['permission.requested', 'permission.resolved'] as const) {
-      current.on(event, () => void refresh().catch(fail));
+      current.on(event, () => {
+        void refresh().catch(fail);
+        void refreshSessions().catch(fail);
+      });
     }
     current.on('agent.status', (event) => {
       const key = activityKey(event.session, event.agent);
@@ -246,8 +265,7 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
   }
 
   function selectFirst(): void {
-    const sessions = state.sessions.filter((session) => session.status !== 'archived');
-    const first = sessions.find((session) => session.mode === 'server') ?? sessions[0];
+    const first = firstSession(state.sessions);
     if (first) state.selected = { session: first.id, agent: null };
   }
 
@@ -255,10 +273,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
     state.error = (error as Error).message;
   }
 
+  // A terminal session's waits are told in its terminal.
   function waitingKeys(): Set<string> {
     const keys = new Set<string>();
     for (const workspace of state.snapshot?.workspaces ?? []) {
       for (const session of workspace.sessions) {
+        if (session.interface !== 'rucher') continue;
         for (const agent of session.waiting) keys.add(`${session.id}/${agent.name}`);
       }
     }
@@ -315,9 +335,12 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       state.selected = { session: session.id, agent: null };
       return session;
     },
-    async resumeSession(session) {
+    async resumeSession(session, options = {}) {
       if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('session.resume', { session });
+      await client.request('session.resume', {
+        session,
+        ...(options.takeOver ? { takeOver: true } : {}),
+      });
       await Promise.all([refresh(), refreshSessions()]);
     },
     async closeSession(session) {
@@ -325,16 +348,23 @@ export function createPupitre(platform: Platform, options: PupitreOptions = {}):
       await client.request('session.close', { session });
       await Promise.all([refresh(), refreshSessions()]);
     },
+    async archiveSession(session) {
+      if (!client) throw new Error('Not connected to a Rucher server');
+      await client.request('session.archive', { session });
+      if (state.selected?.session === session) state.selected = null;
+      await Promise.all([refresh(), refreshSessions()]);
+    },
     async pinWaiting(session, agents) {
       if (!client) throw new Error('Not connected to a Rucher server');
       await client.request('queue.reorder', { session, agents });
       await refresh();
     },
-    async resolvePermission(id, decision, answers) {
+    async resolvePermission(id, decision, answers, scope) {
       await connected().request('permission.resolve', {
         id,
         decision,
         ...(answers ? { answers } : {}),
+        ...(scope ? { scope } : {}),
       });
       await refresh();
     },

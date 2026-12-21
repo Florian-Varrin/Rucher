@@ -1,0 +1,156 @@
+import { createSSRApp, nextTick } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { expect, test } from 'vite-plus/test';
+import { memoryTransportPair } from '@rucher/protocol';
+import ChatView from '../src/chat/Chat.vue';
+import { createLauncher } from '../src/launch/store.ts';
+import { createReferences } from '../src/references/store.ts';
+import { serveMock } from '../src/mock/server.ts';
+import Palette from '../src/palette/Palette.vue';
+import { foundSession, foundSessions } from '../src/palette/search.ts';
+import type { Platform } from '../src/platform/index.ts';
+import { sessionIcons, sessionState } from '../src/desk/status.ts';
+import { createChat } from '../src/chat/store.ts';
+import { createDesk, firstSession } from '../src/desk/store.ts';
+import { createWorkspaces } from '../src/workspaces/store.ts';
+
+function mockPlatform(): Platform {
+  return {
+    id: 'web',
+    connect() {
+      const [client, server] = memoryTransportPair();
+      serveMock(server, undefined, 1);
+      return Promise.resolve(client);
+    },
+    startServer: () => Promise.resolve(),
+    notify: () => {},
+    editText: () => Promise.resolve(null),
+    pickFile: () => Promise.resolve(null),
+  };
+}
+
+function named(desk: ReturnType<typeof createDesk>, name: string) {
+  return desk.state.sessions.find((session) => session.name === name)!;
+}
+
+async function renderChat(desk: ReturnType<typeof createDesk>): Promise<string> {
+  return renderToString(
+    createSSRApp(ChatView, {
+      desk,
+      chat: createChat(),
+      launcher: createLauncher(),
+      references: createReferences(),
+    }),
+  );
+}
+
+test('the activity reads from the session, with its age once idle and past recent', () => {
+  expect(sessionState({ activity: 'running', age: 'past' })).toBe('running');
+  expect(sessionState({ activity: 'idle', age: 'recent' })).toBe('idle');
+  expect(sessionState({ activity: 'idle', age: 'dormant' })).toBe('idle · dormant');
+  expect(sessionIcons(null, 0, 'waiting')).toBe('⏸');
+  expect(sessionIcons(null, 0, 'running')).toBe('');
+});
+
+test('archiving a session asks the server, drops it from the lists and moves the selection', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const fresh = await desk.createSession('shop', 'fresh');
+  await desk.archiveSession(fresh.id);
+  expect(desk.state.sessions.some((session) => session.id === fresh.id)).toBe(false);
+  expect(desk.state.selected?.session).not.toBe(fresh.id);
+  await expect(desk.archiveSession(named(desk, 'cache').id)).rejects.toThrow('not idle');
+  desk.stop();
+});
+
+test('the first session is a busy recent one, else a recent one, never a dormant one', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  expect(desk.state.selected?.session).toBe(named(desk, 'cache').id);
+  const [dormant, past, docs, cache] = ['legacy-import', 'old-search', 'docs', 'cache'].map(
+    (name) => named(desk, name),
+  );
+  const idle = { ...docs!, activity: 'idle' as const };
+  expect(firstSession([dormant!, past!, idle])?.name).toBe('old-search');
+  expect(firstSession([dormant!, idle, { ...cache!, activity: 'running' }])?.name).toBe('cache');
+  expect(firstSession([dormant!])).toBeUndefined();
+  desk.stop();
+});
+
+test('revealing a dormant session shows it without resuming it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const workspaces = createWorkspaces(desk, undefined);
+  await workspaces.refresh();
+  const dormant = named(desk, 'legacy-import');
+  workspaces.reveal({ session: dormant.id, agent: null }, false);
+  await nextTick();
+  expect(desk.state.selected?.session).toBe(dormant.id);
+  expect(named(desk, 'legacy-import').attachedTo).toBeNull();
+  const html = await renderChat(desk);
+  expect(html).toContain('Dormant: resuming brings it back');
+  desk.stop();
+});
+
+test('an archived session selected shows its banner and no way back', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const { sessions } = await desk.request('session.list', { all: true });
+  const archived = sessions.find((session) => session.age === 'archived')!;
+  desk.state.sessions.push(archived);
+  desk.state.selected = { session: archived.id, agent: null };
+  const html = await renderChat(desk);
+  expect(html).toContain('data-testid="chat-archived"');
+  expect(html).toContain('Archived: cleaned, cannot be resumed.');
+  expect(html).not.toContain('data-testid="resume-session"');
+  desk.stop();
+});
+
+test('the chat header shows the session activity', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const html = await renderChat(desk);
+  expect(html).toMatch(/data-testid="chat-activity-state"[^>]*>waiting</);
+  desk.stop();
+});
+
+test('find results become palette rows with their age, best snippet and resumability', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const result = await desk.request('find', { question: 'legacy', all: true });
+  const [row] = foundSessions(result);
+  expect(row).toMatchObject({
+    name: 'legacy-import',
+    workspace: 'shop',
+    age: 'dormant',
+    snippet: 'import the legacy orders',
+    resumable: true,
+  });
+  expect(foundSessions(await desk.request('find', { question: 'abandoned', all: true }))).toEqual(
+    [],
+  );
+  expect(foundSession(named(desk, 'cache')).resumable).toBe(false);
+  desk.stop();
+});
+
+test('the dormant palette lists the dormant sessions before any query', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const dormant = desk.state.sessions
+    .filter((session) => session.age === 'dormant')
+    .map((session) => foundSession(session));
+  const html = await renderToString(
+    createSSRApp(Palette, {
+      open: true,
+      actions: [{ id: 'config', label: 'Config', run: () => {} }],
+      dormant,
+      dormantOnly: true,
+      find: async () => [],
+    }),
+  );
+  desk.stop();
+  expect(html).toContain('data-testid="palette-session-legacy-import"');
+  expect(html).toContain('data-testid="palette-resume-spike-cache"');
+  expect(html).toMatch(/data-testid="palette-age"[^>]*>dormant</);
+  expect(html).not.toContain('data-testid="palette-config"');
+});

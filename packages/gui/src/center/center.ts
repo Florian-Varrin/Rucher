@@ -14,16 +14,26 @@ export function closesPanel(event: KeyboardEvent): boolean {
   return target?.tagName !== 'TEXTAREA' && target?.tagName !== 'INPUT';
 }
 
-// A report is read beside its agent's chat, so selecting that agent keeps it; any other selection leaves.
+// A report is read under the main's chat, so selecting that main keeps it; any other selection leaves.
 export function closesCenter(
   view: CenterView,
   selected: { session: string; agent: string | null } | null | undefined,
 ): boolean {
   if (view.type === 'chat') return false;
   if (view.type === 'report' && selected) {
-    return selected.session !== view.session || selected.agent !== view.agent;
+    return selected.session !== view.session || selected.agent !== null;
   }
   return true;
+}
+
+// The report docks under the chat only while that session's main is the open one.
+export function dockedReport(
+  view: CenterView,
+  selected: { session: string; agent: string | null } | null | undefined,
+): Extract<CenterView, { type: 'report' }> | null {
+  return view.type === 'report' && selected?.session === view.session && selected.agent === null
+    ? view
+    : null;
 }
 
 export function createCenter() {

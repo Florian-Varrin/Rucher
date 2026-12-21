@@ -1,27 +1,27 @@
 <script setup lang="ts">
 import type { Chat } from '../chat/store.ts';
 import type { Launcher } from '../launch/store.ts';
-import type { Pupitre } from '../pupitre/store.ts';
+import type { Desk } from '../desk/store.ts';
 import ReportCard from '../report/ReportCard.vue';
 import type { Center } from './center.ts';
 import { createGestures } from './gestures.ts';
 
 const props = defineProps<{
-  pupitre: Pupitre;
+  desk: Desk;
   chat: Chat;
   launcher: Launcher;
   center: Center;
   session: string;
   agent: string | null;
 }>();
-const gestures = createGestures(props.pupitre, props.chat, props.launcher, props.center);
+const gestures = createGestures(props.desk, props.chat, props.launcher, props.center);
 </script>
 
 <template>
   <ReportCard
     :key="`report-${agent ?? ''}`"
     dock
-    :pupitre="pupitre"
+    :desk="desk"
     :session="session"
     :agent="agent"
     @close="center.close()"

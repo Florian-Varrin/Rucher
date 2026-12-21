@@ -2,18 +2,18 @@
 
 A profile is a named set of [configuration](config.md) keys: which gestures the supervisor takes, what the decider decides, where applies land. You choose one at any level with `autonomy`, and every key it fixes stays overridable at that level.
 
-In the claude-code interface no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server. The one exception is `deliver`: `bot`'s target `task` makes an interactive session refuse a worktree agent until `deliver` is passed at launch or set per kind. Choosing another profile at a higher level drops it, since a profile replaces the one below it whole.
+In the Rucher server, `autonomy.permissions` sets the Claude Code permission mode of each runner when it starts: `default` asks as Claude Code does, `auto` lets its classifier answer and asks only when it cannot. In the claude-code interface no profile changes behaviour yet: profiles are stored, checked, resolved and shown, and wait for the Rucher server. The one exception is `deliver`: `bot`'s target `task` makes an interactive session refuse a worktree agent until `deliver` is passed at launch or set per kind. Choosing another profile at a higher level drops it, since a profile replaces the one below it whole.
 
 ## Built-in profiles
 
-| Key                                                                            | `off`   | `assist` | `auto` | `bot`          |
-| ------------------------------------------------------------------------------ | ------- | -------- | ------ | -------------- |
-| `decide.decisions.permission.mode`                                             | off     | shadow   | on     | on             |
-| `decide.decisions.{launch,routing,findings,notify}.mode`                       | off     | on       | on     | on             |
-| gestures `permission`, `read`, `question`, `launch`, `plan`, `triage`, `apply` | human   | human    | auto   | auto           |
-| gestures `commit`, `push`, `pr`                                                | human   | human    | human  | auto           |
-| `deliver`                                                                      | kind's  | kind's   | kind's | `pr` on `task` |
-| `waves.launch`                                                                 | confirm | confirm  | auto   | auto           |
+| Key                                                              | `off`   | `assist` | `auto` | `bot`          |
+| ---------------------------------------------------------------- | ------- | -------- | ------ | -------------- |
+| `autonomy.permissions` (the Claude Code permission mode)         | default | default  | auto   | auto           |
+| `decide.decisions.{launch,routing,findings,notify}.mode`         | off     | on       | on     | on             |
+| gestures `read`, `question`, `launch`, `plan`, `triage`, `apply` | human   | human    | auto   | auto           |
+| gestures `commit`, `push`, `pr`                                  | human   | human    | human  | auto           |
+| `deliver`                                                        | kind's  | kind's   | kind's | `pr` on `task` |
+| `waves.launch`                                                   | confirm | confirm  | auto   | auto           |
 
 `off` is the default: with no configuration, every gesture is yours.
 

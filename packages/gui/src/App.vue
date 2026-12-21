@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
-import { closesCenter, createCenter } from './center/center.ts';
+import { closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf } from './chat/activity.ts';
+import { logAgents } from './chat/agent-log.ts';
 import Chat from './chat/Chat.vue';
 import { createChat } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -13,15 +14,16 @@ import { createLauncher } from './launch/store.ts';
 import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
 import Palette from './palette/Palette.vue';
+import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { spawnAgent } from './pupitre/actions.ts';
-import Pupitre from './pupitre/Pupitre.vue';
-import { createPupitre } from './pupitre/store.ts';
+import { openGesture, spawnAgent } from './desk/actions.ts';
+import Desk from './desk/Desk.vue';
+import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
-import { createView } from './shell/view.ts';
+import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
 import { createWorkspaces } from './workspaces/store.ts';
@@ -31,7 +33,7 @@ const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
 const editors = createEditors();
-const pupitre = createPupitre(currentPlatform(), {
+const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
@@ -41,20 +43,47 @@ const pupitre = createPupitre(currentPlatform(), {
 });
 const center = createCenter();
 const layout = createLayout();
-const state = pupitre.state;
+const state = desk.state;
 const paletteOpen = ref(false);
+const dormantOnly = ref(false);
 const view = createView();
-const workspaces = createWorkspaces(pupitre);
+const workspaces = createWorkspaces(desk);
 const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
 const sessionActions = computed(() =>
-  treeOf(state).flatMap((item) =>
-    item.sessions.map((session) => ({
-      id: `session-${session.id}`,
-      label: `${item.name} / ${session.name}`,
-      run: () => workspaces.reveal({ session: session.id, agent: null }),
-    })),
-  ),
+  treeOf(state)
+    .filter((item) => workspaces.opened.value.includes(item.name))
+    .flatMap((item) =>
+      item.sessions
+        .filter((session) => session.age === 'recent' || session.age === 'past')
+        .map((session) => ({
+          id: `session-${session.id}`,
+          label: `${item.name} / ${session.name}`,
+          run: () => workspaces.reveal({ session: session.id, agent: null }),
+        })),
+    ),
 );
+const dormantSessions = computed(() =>
+  state.sessions
+    .filter((session) => session.age === 'dormant' && session.workspace === workspace.value)
+    .map((session) => foundSession(session)),
+);
+
+async function findSessions(question: string, all: boolean) {
+  const result = await desk.request('find', {
+    question,
+    ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
+  });
+  return foundSessions(result);
+}
+
+function openPalette(dormant = false): void {
+  dormantOnly.value = dormant;
+  paletteOpen.value = true;
+}
+
+function revealFound(session: string, resume: boolean): void {
+  workspaces.reveal({ session, agent: null }, resume);
+}
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const selectedServed = computed(
   () =>
@@ -72,7 +101,7 @@ const paletteActions = computed(() => {
           {
             id: 'launch',
             label: 'Launch an agent',
-            run: () => void spawnAgent(pupitre, launcher, served.session, {}),
+            run: () => void spawnAgent(desk, launcher, served.session, {}),
           },
         ]
       : []),
@@ -94,7 +123,11 @@ const paletteActions = computed(() => {
 function onKey(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
     event.preventDefault();
-    paletteOpen.value = !paletteOpen.value;
+    if (paletteOpen.value) paletteOpen.value = false;
+    else openPalette();
+  } else if (event.ctrlKey && event.key === 'Tab' && showsWorkspaceTabs(view.current)) {
+    event.preventDefault();
+    workspaces.cycle(event.shiftKey ? -1 : 1);
   }
 }
 
@@ -107,9 +140,27 @@ watch(
   },
   { immediate: true },
 );
+const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(
   () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
 );
+watch(
+  () => state.snapshot,
+  (after, before) => {
+    if (after) logAgents(chat, before ?? null, after);
+  },
+);
+
+// A closed agent's line has nothing left to open.
+function openLogged(name: string): void {
+  const session = state.selected?.session;
+  const found = treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === session);
+  const agent = found?.view?.agents.find((item) => item.name === name);
+  if (session && agent) void openGesture(desk, center, session, agent, found!.served);
+}
+
 watch(
   () => [state.selected?.session, state.selected?.agent],
   () => {
@@ -134,12 +185,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('keydown', onKey);
-  void pupitre.start();
+  void desk.start();
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey);
   view.dispose();
-  pupitre.stop();
+  desk.stop();
 });
 </script>
 
@@ -147,10 +198,10 @@ onUnmounted(() => {
   <div class="app">
     <TopBar :view="view.current" :connection="state.connection" @view="view.set">
       <template #tabs>
-        <WorkspaceTabs :workspaces="workspaces" />
+        <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchCard :pupitre="pupitre" :chat="chat" :launcher="launcher" />
+        <LaunchCard :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
@@ -181,50 +232,44 @@ onUnmounted(() => {
     <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
         <Tree
-          :pupitre="pupitre"
+          :desk="desk"
           :chat="chat"
           :workspace="workspaces.active.value ?? ''"
-          @palette="paletteOpen = true"
+          @palette="openPalette"
         />
       </div>
       <Splitter :layout="layout" side="left" label="Resize the tree" />
       <main class="panel center" data-testid="panel-center">
-        <CenterView
-          v-if="panel"
-          :pupitre="pupitre"
-          :chat="chat"
-          :launcher="launcher"
-          :center="center"
-        />
+        <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center" />
         <Chat
           v-show="!panel"
-          :pupitre="pupitre"
+          :desk="desk"
           :chat="chat"
           :launcher="launcher"
           :references="references"
-          @palette="paletteOpen = true"
+          @palette="openPalette()"
+          @agent="openLogged"
         >
           <template #dock>
             <ReportDock
-              v-if="center.state.view.type === 'report'"
-              :pupitre="pupitre"
+              v-if="docked"
+              :desk="desk"
               :chat="chat"
               :launcher="launcher"
               :center="center"
-              :session="center.state.view.session"
-              :agent="center.state.view.agent"
+              :session="docked.session"
+              :agent="docked.agent"
             />
           </template>
         </Chat>
       </main>
-      <Splitter :layout="layout" side="right" label="Resize the pupitre" />
+      <Splitter :layout="layout" side="right" label="Resize the Desk" />
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
-          <Pupitre
-            :pupitre="pupitre"
-            :chat="chat"
-            :launcher="launcher"
+          <Desk
+            :desk="desk"
             :workspace="workspaces.active.value ?? ''"
+            :opened="workspaces.opened.value"
             :reveal="revealed"
             :center="center"
           />
@@ -242,16 +287,25 @@ onUnmounted(() => {
       v-if="view.current === 'editors' && editors.state.open"
       page
       :editors="editors"
-      :pupitre="state"
+      :desk="state"
     />
     <Config
       page
-      :pupitre="pupitre"
+      :desk="desk"
       :open="view.current === 'config' && state.connection === 'open'"
       :workspace="workspace"
       @close="view.set('sessions')"
     />
-    <Palette :open="paletteOpen" :actions="paletteActions" @close="paletteOpen = false" />
+    <Palette
+      :open="paletteOpen"
+      :actions="paletteActions"
+      :dormant="dormantSessions"
+      :dormant-only="dormantOnly"
+      :find="findSessions"
+      @close="paletteOpen = false"
+      @open="(session) => revealFound(session, false)"
+      @resume="(session) => revealFound(session, true)"
+    />
   </div>
 </template>
 
@@ -278,10 +332,12 @@ onUnmounted(() => {
   --field: #0e0f11;
   --sans: Inter, system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --fs-xs: 10px;
-  --fs-s: 11px;
-  --fs: 12px;
-  --fs-l: 13px;
+  --fs-xs: 11px;
+  --fs-s: 12px;
+  --fs: 13px;
+  --fs-l: 14px;
+  --fs-xl: 16px;
+  line-height: 1.45;
   font-family: var(--sans);
   font-size: var(--fs-l);
   background: var(--bg);

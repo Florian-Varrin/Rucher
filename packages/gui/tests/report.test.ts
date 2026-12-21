@@ -3,7 +3,7 @@ import { memoryTransportPair, type ReportSummaryData } from '@rucher/protocol';
 import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { createDesk } from '../src/desk/store.ts';
 import { markdownBlocks } from '../src/report/markdown.ts';
 import { injectedLine, type NextOption, nextOptions, spawnPreset } from '../src/report/next.ts';
 
@@ -108,19 +108,19 @@ function mockPlatform(): Platform {
 }
 
 test('the mock serves the report card: summaries, inject, promote, modify and close', async () => {
-  const pupitre = createPupitre(mockPlatform());
-  await pupitre.start();
-  const session = pupitre.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
   const report = (agent?: string) =>
-    pupitre.request('agent.report', { session, ...(agent ? { agent } : {}) });
+    desk.request('agent.report', { session, ...(agent ? { agent } : {}) });
 
   const first = await report();
   expect(first.summary?.agent.status).not.toBe('running');
   const survey = (await report('redis-survey')).summary!;
   expect(labels(survey)[0]).toBe('Inject *');
-  const injected = await pupitre.request('agent.inject', { session, agent: 'redis-survey' });
+  const injected = await desk.request('agent.inject', { session, agent: 'redis-survey' });
   expect(injected.lineCount).toBe(1);
-  const promoted = await pupitre.request('agent.promote', {
+  const promoted = await desk.request('agent.promote', {
     session,
     agent: 'redis-survey',
     kind: 'implement',
@@ -131,13 +131,13 @@ test('the mock serves the report card: summaries, inject, promote, modify and cl
     'fork',
   ]);
   expect(labels((await report('redis-bench')).summary!)[0]).toBe('Resume *');
-  const modified = await pupitre.request('agent.modify', {
+  const modified = await desk.request('agent.modify', {
     session,
     agent: 'redis-bench',
     text: 'go on',
   });
   expect(modified.agent.status).toBe('running');
-  const closedAgent = await pupitre.request('agent.close', { session, agent: 'redis-plan' });
+  const closedAgent = await desk.request('agent.close', { session, agent: 'redis-plan' });
   expect(closedAgent.agent.status).toBe('closed');
 });
 

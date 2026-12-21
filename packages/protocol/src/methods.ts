@@ -66,6 +66,10 @@ import {
   SessionListParamsSchema,
   SessionListResultSchema,
   SessionRefParamsSchema,
+  SessionArchiveParamsSchema,
+  FindParamsSchema,
+  FindResultSchema,
+  SessionResumeParamsSchema,
   StateSnapshotParamsSchema,
   StateSnapshotResultSchema,
   StateSubscribeParamsSchema,
@@ -146,8 +150,9 @@ export const METHODS = {
   'workspace.list': finalMethod(empty, WorkspaceListResultSchema),
   'session.list': finalMethod(SessionListParamsSchema, SessionListResultSchema),
   'session.create': finalMethod(SessionCreateParamsSchema, sessionResult),
-  'session.resume': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
+  'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'agent.create': finalMethod(AgentCreateParamsSchema, AgentCreateResultSchema),
@@ -201,7 +206,7 @@ export const METHODS = {
   'ref.remove': finalMethod(RefRemoveParamsSchema, ReferenceResultSchema),
   'context.files': draft('context-files'),
 
-  find: draft('search'),
+  find: finalMethod(FindParamsSchema, FindResultSchema),
 
   'plan.show': draft('plans (A6)'),
   'plan.approve': draft('plans (A6)'),

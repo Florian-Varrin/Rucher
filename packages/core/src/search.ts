@@ -398,6 +398,7 @@ export function searchSessions(
        JOIN sessions s ON s.id = d.session
        WHERE search_index MATCH ?
          AND (? OR s.workspace = ?)
+         AND s.archived_at IS NULL
        ORDER BY (-bm25(search_index, 5.0, 1.0)) * (${SOURCE_WEIGHT_SQL}) * (${RECENCY_SQL}) DESC
        LIMIT ?`,
     )

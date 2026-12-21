@@ -1,3 +1,5 @@
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   type Client,
@@ -7,13 +9,16 @@ import {
   type Transport,
 } from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
+import ChatView from '../src/chat/Chat.vue';
+import { createLauncher } from '../src/launch/store.ts';
+import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
 import { createChat, FOLLOW_MS } from '../src/chat/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { contextGauge } from '../src/pupitre/context.ts';
-import { createPupitre } from '../src/pupitre/store.ts';
+import { contextGauge } from '../src/desk/context.ts';
+import { createDesk } from '../src/desk/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 
 function mockPlatform(): Platform {
@@ -41,12 +46,14 @@ async function until(check: () => boolean): Promise<void> {
 
 test('the main streams its reasoning, tools and reply, and the turn ends live', async () => {
   const chat = createChat();
-  const pupitre = createPupitre(mockPlatform(), { attach: chat.attach });
-  await pupitre.start();
-  const session = pupitre.state.selected!.session;
-  expect(treeOf(pupitre.state)[0]!.sessions.map((item) => [item.name, item.served])).toEqual([
-    ['cache', true],
-  ]);
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const session = desk.state.selected!.session;
+  expect(
+    treeOf(desk.state)[0]!
+      .sessions.slice(0, 1)
+      .map((item) => [item.name, item.served]),
+  ).toEqual([['cache', true]]);
 
   const main = { session, agent: null };
   await chat.open(main);
@@ -64,8 +71,8 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   await until(
     () =>
       thread.items.length === 8 &&
-      pupitre.state.snapshot!.runners[0]!.activity === 'idle' &&
-      pupitre.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
+      desk.state.snapshot!.runners[0]!.activity === 'idle' &&
+      desk.state.snapshot!.workspaces[0]!.sessions[0]!.turn === null,
   );
   const [, , , context, sent, reasoning, tools, reply] = thread.items;
   expect(context).toMatchObject({ kind: 'context', via: 'prompt' });
@@ -76,7 +83,7 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
     ['Bash', 'failed'],
   ]);
   expect(reply).toMatchObject({ text: 'Mocked reply to: add a test', streaming: false });
-  expect(contextOf(pupitre.state, session, null)).toMatchObject({
+  expect(contextOf(desk.state, session, null)).toMatchObject({
     tokens: 240_000,
     compactAt: 367_000,
     compactSuggested: false,
@@ -113,10 +120,10 @@ test('the context gauge reads against the threshold, and suggests compaction onl
 
 test("an agent's thread streams apart from the main's, and @all reaches both", async () => {
   const chat = createChat();
-  const pupitre = createPupitre(mockPlatform(), { attach: chat.attach });
-  await pupitre.start();
-  const session = pupitre.state.selected!.session;
-  const [agent] = treeOf(pupitre.state)[0]!.sessions[0]!.view!.agents;
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const session = desk.state.selected!.session;
+  const [agent] = treeOf(desk.state)[0]!.sessions[0]!.view!.agents;
   const target = { session, agent: agent!.name };
   const main = { session, agent: null };
   await chat.open(target);
@@ -132,7 +139,7 @@ test("an agent's thread streams apart from the main's, and @all reaches both", a
   await until(
     () =>
       thread.items.some(replied('look again')) &&
-      pupitre.state.activities[`${session}/${agent!.name}`] === 'idle',
+      desk.state.activities[`${session}/${agent!.name}`] === 'idle',
   );
   expect(chat.thread(main).items.at(-1)).toMatchObject({ text: `@${agent!.name} look again` });
 
@@ -157,39 +164,26 @@ test('/agent opens a launch instead of sending the line', () => {
     name: 'cache',
     instructions: 'add a cache',
   });
-  expect(routeInput('/agent', null, [], ['implement'])).toMatchObject({ type: 'incomplete' });
+  expect(routeInput('/agent', null, [], ['implement'])).toEqual({
+    type: 'incomplete',
+    command: 'agent',
+    missing: 'name',
+  });
+  expect(routeInput('/agent implement cache', null, [], ['implement'])).toMatchObject({
+    type: 'incomplete',
+    kind: 'implement',
+    name: 'cache',
+  });
 });
 
-test('vim enters normal mode with Ctrl+[ and leaves Esc alone while inserting', async () => {
-  const { vimKey } = await import('../src/chat/vim.ts');
-  const field = { value: 'ab', selectionStart: 1, setSelectionRange() {}, dispatchEvent() {} };
-  const state = { insert: true };
-  const key = (init: KeyboardEventInit) =>
-    ({
-      preventDefault() {},
-      isComposing: false,
-      ctrlKey: false,
-      metaKey: false,
-      altKey: false,
-      ...init,
-    }) as KeyboardEvent;
-  expect(vimKey(key({ key: 'Escape' }), field as unknown as HTMLTextAreaElement, state)).toBe(
-    false,
-  );
-  expect(state.insert).toBe(true);
-  expect(
-    vimKey(key({ key: '[', ctrlKey: true }), field as unknown as HTMLTextAreaElement, state),
-  ).toBe(true);
-  expect(state.insert).toBe(false);
-  state.insert = true;
-  expect(
-    vimKey(
-      key({ key: 'Dead', code: 'BracketLeft', ctrlKey: true }),
-      field as unknown as HTMLTextAreaElement,
-      state,
-    ),
-  ).toBe(true);
-  expect(state.insert).toBe(false);
+test('Esc leaves vim modes first, then the composer; without vim it stops a working runner', async () => {
+  const { escapeAction } = await import('../src/chat/composer.ts');
+  expect(escapeAction({ mode: 'insert', pending: false }, false)).toBe('vim');
+  expect(escapeAction({ mode: 'visual', pending: false }, true)).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: true }, false)).toBe('vim');
+  expect(escapeAction({ mode: 'normal', pending: false }, true)).toBe('leave');
+  expect(escapeAction(null, true)).toBe('interrupt');
+  expect(escapeAction(null, false)).toBe('leave');
 });
 
 test('a turn end reads history again and appends its new event lines', async () => {
@@ -233,7 +227,7 @@ test('after a reconnect the open thread reads its history again, once', async ()
   const servers: Transport[] = [];
   const platform = mockPlatform();
   const chat = createChat();
-  const pupitre = createPupitre(
+  const desk = createDesk(
     {
       ...platform,
       async connect() {
@@ -245,18 +239,18 @@ test('after a reconnect the open thread reads its history again, once', async ()
     },
     { attach: chat.attach },
   );
-  await pupitre.start();
-  const main = { session: pupitre.state.selected!.session, agent: null };
+  await desk.start();
+  const main = { session: desk.state.selected!.session, agent: null };
   await chat.open(main);
   const thread = chat.thread(main);
   const ids = thread.items.map((item) => item.id);
   thread.items.push({ kind: 'notice', id: 'gone', text: 'streamed before the loss' });
 
   servers[0]!.close();
-  await until(() => pupitre.state.connection === 'open' && servers.length === 2);
+  await until(() => desk.state.connection === 'open' && servers.length === 2);
   await until(() => thread.history === 'loaded');
   expect(thread.items.map((item) => item.id)).toEqual(ids);
-  pupitre.stop();
+  desk.stop();
 });
 
 // A transcript in its terminal: chat.history answers what the file holds now.
@@ -326,4 +320,24 @@ test('a followed transcript adds new entries on a timer and on its session chang
   const count = reads();
   await vi.advanceTimersByTimeAsync(FOLLOW_MS * 3);
   expect(reads()).toBe(count);
+});
+
+test('vim motions are off until the composer toggle turns them on', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
+  desk.select({ session: session.id, agent: null });
+  const html = await renderToString(
+    createSSRApp(ChatView, {
+      desk,
+      chat: createChat(),
+      launcher: createLauncher(),
+      references: createReferences(),
+    }),
+  );
+  desk.stop();
+  expect(html).toMatch(
+    /data-testid="vim-toggle"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="vim-toggle"/,
+  );
+  expect(html).not.toContain('data-testid="vim-mode"');
 });

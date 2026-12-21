@@ -85,7 +85,14 @@ class ScriptedRunner implements Runner {
         this.play(this.reply(messageId, allow ? `Ran ${command}.` : 'Denied: nothing ran.'));
       });
       this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({ type: 'permission', id, tool: tool.name, input: tool.input });
+      this.output.push({
+        type: 'permission',
+        id,
+        tool: tool.name,
+        input: tool.input,
+        cause: 'mode',
+        sessionGrants: [`Bash(${command})`],
+      });
       return Promise.resolve();
     }
     const working = /^work\b/.test(said) || !this.briefed;
@@ -207,6 +214,7 @@ class ScriptedRunner implements Runner {
     allow: boolean,
     _reason?: string,
     answers?: Record<string, string>,
+    _scope?: 'once' | 'session',
   ): boolean {
     const resolve = this.pending.get(id);
     if (!resolve) return false;
@@ -259,6 +267,9 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       resume: true,
       steer: true,
       permission: 'callback',
+      permissionModes: ['default', 'auto'],
+      worktree: 'rucher',
+      recovery: ['resume', 'fork'],
       multiRoot: true,
       writeFence: true,
       subagents: false,

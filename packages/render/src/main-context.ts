@@ -50,6 +50,8 @@ export interface PromotedLine {
   name: string;
   kind: string;
   mode: string;
+  // The agent a cold promotion closed.
+  replaced?: string;
 }
 
 export interface ModifiedLine {
@@ -145,7 +147,7 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
     line: `discussion opened${by(actor)} on ${data.item} ${data.n}/${data.total}: the human continues it in this chat`,
   }),
   'agent.promoted': (data: PromotedLine, actor) => ({
-    line: `promoted${by(actor)} · ${data.kind} · ${data.mode}`,
+    line: `promoted${by(actor)} · ${data.kind} · ${data.mode}${data.replaced ? ` · replaces ${data.replaced}` : ''}`,
   }),
   'agent.modified': (data: ModifiedLine, actor) => ({
     line: `modified${by(actor)}${data.text ? ` · ${short(data.text, TASK_LIMIT)}` : ''}`,

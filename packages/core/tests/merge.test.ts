@@ -45,7 +45,8 @@ test('merge moves agents, events and the table line, then drops the source', () 
     'shared',
     'moved',
   ]);
-  expect(carnet.sessions.get(PROVISIONAL)).toMatchObject({ status: 'archived', name: null });
+  expect(carnet.sessions.get(PROVISIONAL)).toMatchObject({ name: null });
+  expect(carnet.sessions.get(PROVISIONAL)?.archivedAt).not.toBeNull();
 });
 
 test('merge keeps the target table line and name when it has them', () => {

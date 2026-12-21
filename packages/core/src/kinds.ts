@@ -32,6 +32,15 @@ export function numberSetting(carnet: Carnet, key: string): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
+export function permissionModeSetting(carnet: Carnet): 'default' | 'auto' {
+  const value = lenientSetting(
+    rucherPaths(carnet.env).config,
+    carnet.workspace,
+    'autonomy.permissions',
+  );
+  return value === 'auto' ? 'auto' : 'default';
+}
+
 export function coldAboveSetting(carnet: Carnet): number | undefined {
   return numberSetting(carnet, 'context.coldAbove');
 }

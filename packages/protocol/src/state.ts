@@ -34,6 +34,7 @@ export const AgentViewSchema = z.object({
   note: z.string().nullable(),
   pinned: z.boolean(),
   promotedFrom: z.string().nullable(),
+  origin: z.string().optional(),
   reportPath: z.string().nullable(),
   sandbox: z.string().nullable(),
   target: z.string().nullable(),
@@ -43,13 +44,18 @@ export const AgentViewSchema = z.object({
 });
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
-export const SessionStatusSchema = z.enum(['running', 'idle', 'archived']);
+export const SessionActivitySchema = z.enum(['running', 'waiting', 'idle']);
+export type SessionActivity = z.infer<typeof SessionActivitySchema>;
+export const SessionAgeSchema = z.enum(['recent', 'past', 'dormant', 'archived']);
+export type SessionAge = z.infer<typeof SessionAgeSchema>;
 
 export const SessionViewSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
   kind: SessionKindSchema,
-  status: SessionStatusSchema,
+  activity: SessionActivitySchema,
+  age: SessionAgeSchema,
+  archivedAt: z.string().nullable(),
   interface: z.string(),
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -88,7 +94,9 @@ export const SessionSummarySchema = z.object({
   name: z.string().nullable(),
   workspace: z.string().nullable(),
   kind: SessionKindSchema,
-  status: SessionStatusSchema,
+  activity: SessionActivitySchema,
+  age: SessionAgeSchema,
+  archivedAt: z.string().nullable(),
   interface: InterfaceSchema,
   mode: ModeSchema,
   harness: z.enum(HARNESS_IDS).nullable(),
@@ -99,12 +107,23 @@ export const SessionSummarySchema = z.object({
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
+// Why a tool call reached a person: the mode asks, a rule asks, a question, the classifier's denial
+// limit, or the classifier could not check.
+export const PermissionCauseSchema = z.enum(['mode', 'rule', 'question', 'denials', 'unchecked']);
+export type PermissionCause = z.infer<typeof PermissionCauseSchema>;
+export const PermissionScopeSchema = z.enum(['once', 'session']);
+export type PermissionScope = z.infer<typeof PermissionScopeSchema>;
+// What "for the session" grants, as readable rule text; absent when the harness offers no such choice.
+export const SessionGrantsSchema = z.array(z.string());
+
 // A question the main still waits on, so a client that connects later can answer it.
 export const PendingPermissionSchema = z.object({
   id: z.string(),
   tool: z.string(),
   input: z.unknown(),
   reason: z.string().optional(),
+  cause: PermissionCauseSchema.optional(),
+  sessionGrants: SessionGrantsSchema.optional(),
 });
 export type PendingPermission = z.infer<typeof PendingPermissionSchema>;
 

@@ -1,12 +1,12 @@
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
-import type { PupitreState } from '../src/pupitre/store.ts';
+import type { DeskState } from '../src/desk/store.ts';
 import TopBar from '../src/shell/TopBar.vue';
 import type { View } from '../src/shell/view.ts';
 
 // The component compiles for SSR under the node test environment, so it is checked as markup.
-async function render(view: View, connection: PupitreState['connection']): Promise<string> {
+async function render(view: View, connection: DeskState['connection']): Promise<string> {
   return renderToString(createSSRApp(TopBar, { view, connection }));
 }
 

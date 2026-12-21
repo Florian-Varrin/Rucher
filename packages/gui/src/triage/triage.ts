@@ -74,14 +74,18 @@ export function isAgentRoute(route: string): boolean {
   return route !== SEND_BACK && route !== IN_MAIN && route !== IGNORE && !isPromoteRoute(route);
 }
 
-// A short agent name from the finding's location, without a kind word.
-export function spawnName(finding: FindingData): string {
+// A short agent name from the finding's location, without a kind word (Carnet refuses one).
+export function spawnName(
+  finding: FindingData,
+  kindWords: ReadonlySet<string> = new Set(),
+): string {
   const file = finding.location?.split(':')[0]?.split('/').pop() ?? '';
   const stem = file
     .replace(/\.[^.]*$/, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !kindWords.has(word))
+    .join('-');
   return stem ? `fix-${stem}` : `fix-${finding.n}`;
 }
 

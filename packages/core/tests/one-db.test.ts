@@ -65,7 +65,7 @@ test('the seams resolve and archive a workspace by name', () => {
   expect(sessionWorkspaceName(db, SHOP)).toBe('shop');
   expect(sessionWorkspaceName(db, BLOG)).toBeUndefined();
   expect(archiveWorkspaceSessions(db, 'shop', '2026-11-03T10:00:00.000Z')).toBe(1);
-  expect(shop.sessions.require(SHOP).status).toBe('archived');
+  expect(shop.sessions.require(SHOP).archivedAt).not.toBeNull();
   expect(shop.agents.get(SHOP, 'cart')?.status).toBe('closed');
 });
 

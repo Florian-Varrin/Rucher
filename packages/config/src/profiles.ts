@@ -1,4 +1,6 @@
 import { RucherError } from '@rucher/protocol';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   type DefinitionOwner,
   definitionDirectories,
@@ -8,12 +10,20 @@ import {
 import { loadGlobalConfig } from './load.ts';
 import { BUILT_IN_PROFILE_NOTES, BUILT_IN_PROFILES } from './defaults.ts';
 import { deliverProblems, overlay, type ProfileLookup, resolveConfig } from './resolve.ts';
-import { parseConfig, type Source } from './schema.ts';
+import { obsoleteKeys, obsoleteMessage, parseConfig, type Source } from './schema.ts';
+import { parseFrontmatter } from './frontmatter.ts';
 
 export const PROFILES_DIRECTORY = 'profiles';
 
 // A profile writes its autonomy keys at the top: `gestures: { commit: human }`.
-const AUTONOMY_KEYS = ['shadow', 'supervisor', 'gestures', 'budget', 'stopAfterEscalations'];
+const AUTONOMY_KEYS = [
+  'shadow',
+  'supervisor',
+  'permissions',
+  'gestures',
+  'budget',
+  'stopAfterEscalations',
+];
 
 export function profileValues(meta: Record<string, unknown>): Source {
   const { autonomy, ...rest } = meta;
@@ -67,6 +77,28 @@ export function loadProfiles(
     parse: (meta) => profileValues(meta),
     merge: mergeSources,
     check: deliverProblems,
+  });
+}
+
+/** The obsolete keys of the user and workspace profile files, with the file's path. */
+export function obsoleteProfileWarnings(
+  userFolder: string,
+  workspace?: DefinitionOwner | null,
+): string[] {
+  return profileDirectories(userFolder, workspace).flatMap(({ path: directory }) => {
+    if (!existsSync(directory)) return [];
+    return readdirSync(directory)
+      .filter((file) => file.endsWith('.md'))
+      .flatMap((file) => {
+        const path = join(directory, file);
+        try {
+          const { meta } = parseFrontmatter(readFileSync(path, 'utf8'));
+          const keys = new Set([...obsoleteKeys(meta), ...obsoleteKeys({ autonomy: meta })]);
+          return [...keys].map((key) => obsoleteMessage(path, key));
+        } catch {
+          return [];
+        }
+      });
   });
 }
 

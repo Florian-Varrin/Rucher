@@ -35,16 +35,16 @@ Update statuses before and after each piece of work, not at the end of the turn,
 - The name is what the human reads in the pane: short, without a kind word (`INVALID_NAME`), since it survives a promotion.
 - `agent_start` first, then launch in a later message exactly as its `Launch:` line says: the row must exist before the agent starts, and the hooks pair the agent with it by the name in the `description` and in the prompt's first line, ``You are agent `<name>`.``.
 - A workflow name in place of the kind starts a [workflow](workflows.md) run; after each gesture, `agent_report` leads with the run's next step.
-- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. Remove the worktree and its branch once the work is committed on the main checkout; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
+- Only a kind that works in a worktree gets one, when the human allows worktrees; `WORKTREE_REQUIRED` gives the `git worktree add` command. `agent_step committed` removes the worktree and its branch once the work is committed on the main checkout, keeping a branch with commits of its own; an agent's own branch (`deliver` target `own`) stays until a PR holds its commit. `rucher sessions clean` removes those left behind.
 
 ### Promoting an agent
 
-An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept), keeping its name, its history and its previous report beside the new one. It continues as a fork, keeping its context, or cold, briefed with its kept report; an agent that ran cold stays cold.
+An agent can continue under another kind (research into plan or implement, a validated plan into implement, a review into implement to fix the findings it kept). As a fork it is the same agent, keeping its name, its context and its history, its previous report beside the new one. Cold, a new agent starts and the old one closes: the new one has its own name (the old one numbered, `sso` then `sso-2`, or `new_name`), its own run and its own journal, and starts from the old one's report, plan or kept findings, attached as the main would; the old one's report stays readable. An agent that ran cold is always promoted cold.
 
 1. For implement, `WORKTREE_REQUIRED` from a first `agent_promote` gives the worktree command; without worktrees, pass `worktree: false`. A review promoted to implement takes the worktree of the agent it reviewed instead.
-2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true` and a `mission` to continue cold. Its result says how to continue.
+2. `agent_promote(name, kind, worktree, base_commit)`, plus `cold: true`, a `mission` and optionally `new_name` to start a new cold agent. Its result says how to continue.
 3. Fork: `SendMessage` it the `message` line `agent_promote` returned and the task; for implement, also the answers, the worktree, and to adjust the plan to the answers first.
-4. Cold: launch `rucher:<root>` with ``You are agent `<name>`.`` and the report path; the brief gives the rest.
+4. Cold: launch the new agent as the result's `Launch:` line says, `rucher:<root>` with ``You are agent `<new name>`.`` and the report path; the brief gives the rest.
 
 ## When an agent finishes
 
