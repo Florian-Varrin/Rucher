@@ -61,6 +61,7 @@ import {
   RucherError,
   success,
   type Transport,
+  type PermissionScope,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
@@ -553,12 +554,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       decision: 'allow' | 'deny';
       reason?: string;
       answers?: Record<string, string>;
+      scope?: PermissionScope;
     }) => ({
       resolved: runners.resolvePermission(
         params.id,
         params.decision === 'allow',
         params.reason,
         params.answers,
+        params.scope,
       ),
     }),
     'config.show': (params: { workspace?: string }) => {

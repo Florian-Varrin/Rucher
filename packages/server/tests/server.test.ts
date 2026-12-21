@@ -248,7 +248,13 @@ test('a permission goes to every client and the first answer wins', async () => 
   const late = await connect(server);
   const { runners } = await late.request('state.snapshot', {});
   expect(runners[0]?.permissions).toEqual([
-    { id: request.id, tool: 'Bash', input: { command: 'ask pnpm add ioredis' } },
+    {
+      id: request.id,
+      tool: 'Bash',
+      input: { command: 'ask pnpm add ioredis' },
+      cause: 'mode',
+      sessionGrants: ['Bash(pnpm add:*)'],
+    },
   ]);
   expect((await seenByFirst).id).toBe(request.id);
   const resolved = next(first, 'permission.resolved');

@@ -121,7 +121,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const { io, harness } = await boot();
   const input = typed(io, [
     ['hello', 'echo: hello'],
-    ['ask rm -rf build', '? (y/n)'],
+    ['ask rm -rf build', '? (y/s/n)'],
     ['y', 'allowed'],
     ['/quit'],
   ]);
@@ -131,7 +131,7 @@ test('chat creates a server session, talks to its main, answers a permission', a
   const output = io.output.join('');
   expect(output).toContain('session cache (shop)');
   expect(output).toContain('echo: hello');
-  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/n)');
+  expect(output).toContain('allow Bash {"command":"ask rm -rf build"}? (y/s/n)');
   expect(harness.runners[0]?.sent.map((sent) => sent.text)).toEqual(['hello', 'ask rm -rf build']);
 
   io.output.length = 0;

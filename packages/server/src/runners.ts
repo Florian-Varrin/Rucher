@@ -4,7 +4,6 @@ import {
   type CarnetStore,
   type EnqueueMainContextInput,
   contextSettings,
-  permissionModeSetting,
   interfaceById,
   journalPermission,
   listWorkspaces,
@@ -12,7 +11,6 @@ import {
   prepareServerNew,
   prepareServerResume,
   prepareServerTakeOver,
-  serverPermissionRule,
   type ServerStart,
   type Session,
   type SessionKind,
@@ -31,12 +29,19 @@ import {
   type InterfaceId,
   ProtocolError,
   RucherError,
+  type PermissionScope,
   type Runner,
   type RunnerInfo,
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
-import { type Emit, forwardStream, gaugeView, Permissions } from './runner-events.ts';
+import {
+  type Emit,
+  forwardStream,
+  gaugeView,
+  harnessPermissionMode,
+  Permissions,
+} from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
@@ -106,7 +111,6 @@ export class Runners {
     this.permissions = new Permissions(
       options.emit,
       {
-        rule: (call) => serverPermissionRule(options.store.forSession(call.session), call),
         journal: (call, verdict) => {
           journalPermission(options.store.forSession(call.session), call, verdict);
         },
@@ -314,7 +318,7 @@ export class Runners {
       mcp: { url: this.options.mcpUrl(), token },
       access: 'main' as const,
       roots: start.roots,
-      permissionMode: permissionModeSetting(carnet),
+      permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
@@ -560,8 +564,9 @@ export class Runners {
     allow: boolean,
     reason?: string,
     answers?: Record<string, string>,
+    scope?: PermissionScope,
   ): boolean {
-    return this.permissions.resolve(id, allow, reason, answers);
+    return this.permissions.resolve(id, allow, reason, answers, scope);
   }
 
   async close(reference: string): Promise<SessionSummary> {

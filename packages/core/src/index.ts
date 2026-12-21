@@ -267,19 +267,11 @@ export {
 } from './main-context.ts';
 export { type AgentWorktree, createAgentWorktree } from './code/agent-worktree.ts';
 export {
-  type OwnPlaces,
-  PERMISSION_RULES,
-  type PermissionRule,
-  permissionRule,
-  READ_ONLY_TOOLS,
-} from './permission-rules.ts';
-export {
   type GuardVerdict,
   guardServerCall,
   journalPermission,
   PERMISSION_USAGE,
   type PermissionVerdict,
-  serverPermissionRule,
   type ServerToolCall,
 } from './server-permissions.ts';
 export {

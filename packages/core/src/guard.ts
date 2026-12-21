@@ -7,7 +7,7 @@ import { LAUNCH_TOOLS, launchVerdict } from './launch.ts';
 import { type GitCall, gitCalls, shellWrites } from './shell.ts';
 
 export const GUARDED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
-const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+export const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
 
 // read-only writes only its scratchpad and sandbox, worktree only its worktree, and main is the
 // human's own session, where only launches are checked.
@@ -41,6 +41,7 @@ export type DenyRule =
   | 'write-outside-sandbox'
   | 'write-outside-worktree'
   | 'write-outside-roots'
+  | 'write-other-agent'
   | 'git-publish'
   | 'git-push'
   | 'git-outside-sandbox'

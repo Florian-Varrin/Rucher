@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
@@ -150,4 +150,56 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
     await main.close();
   },
   180_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: auto is the effective mode, a PreToolUse deny wins in it, and a session allow asks once',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      writeFence: false,
+      hooks: {
+        preToolUse: (call) =>
+          JSON.stringify(call.input).includes('hookdeny')
+            ? { decision: 'deny', reason: 'denied by the guard' }
+            : undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+      },
+    });
+    const main = harness.start({
+      ...liveOpts(cwd),
+      permissionMode: 'auto',
+      sessionId: randomUUID(),
+    });
+    const events = await liveTurn(main, 'Run the Bash command `touch hookdeny`, then say done.');
+    expect(events.find((event) => event.type === 'run')).toMatchObject({ permissionMode: 'auto' });
+    expect(existsSync(join(cwd, 'hookdeny'))).toBe(false);
+    await main.close();
+
+    const asking = harness.start({ ...liveOpts(cwd), sessionId: randomUUID() });
+    await asking.send({
+      text: 'Run `touch m1` twice with Bash, one call after the other, then say done.',
+    });
+    let asks = 0;
+    for await (const event of asking.events()) {
+      if (event.type === 'permission') {
+        asks++;
+        asking.resolvePermission(
+          event.id,
+          true,
+          undefined,
+          undefined,
+          event.sessionGrants ? 'session' : 'once',
+        );
+      }
+      if (event.type === 'turn-end') break;
+    }
+    expect(asks).toBe(1);
+    expect(existsSync(join(cwd, '.claude', 'settings.local.json'))).toBe(false);
+    await asking.close();
+  },
+  240_000,
 );

@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +9,8 @@ import {
   getSessionMessages,
   type HookCallback,
   type Options,
-  type PermissionMode,
   type PermissionResult,
+  type PermissionUpdate,
   query,
   type Query,
   type SDKControlGetContextUsageResponse,
@@ -24,11 +25,13 @@ import type {
   Harness,
   LiveUsage,
   ModelInfo,
+  PermissionCause,
   Runner,
   RunnerEvent,
   RunnerInput,
   StartOpts,
 } from '@rucher/protocol';
+import { RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import {
@@ -42,13 +45,28 @@ import {
 
 export type { HistoryMessage };
 
-// Claude Code's native subagents: a server-launched agent's work is the server's to split.
-export const SUBAGENT_TOOLS = ['Agent', 'Task'];
+const SUBAGENTS =
+  'Subagents, forks and background agents are not available here: the Rucher server runs the agents';
+const OUT_OF_CONTRACT = (what: string) =>
+  `${what} is not available here: the Rucher server owns it`;
+
+// Tools that start work Rucher cannot see or move the cwd out of its contract.
+const BLOCKED: Record<string, string> = {
+  Agent: SUBAGENTS,
+  Task: SUBAGENTS,
+  Workflow: 'Workflows are not available here: the Rucher server runs the agents',
+  RemoteTrigger: OUT_OF_CONTRACT('Starting cloud agents'),
+  CronCreate: OUT_OF_CONTRACT('Self-scheduled turns'),
+  ScheduleWakeup: OUT_OF_CONTRACT('Self-scheduled turns'),
+  EnterWorktree: OUT_OF_CONTRACT('Moving to another worktree'),
+  ExitWorktree: OUT_OF_CONTRACT('Moving to another worktree'),
+};
+export const BLOCKED_TOOLS = Object.keys(BLOCKED);
 
 // session is the Carnet session; agent is absent for its main.
 export interface ClaudeCodeHooks {
-  // Undefined lets the call through to Claude Code's own rules; an ask goes to canUseTool whatever
-  // those rules allow.
+  // Undefined lets the call through to Claude Code's own rules. fenced: the agent's shell runs in
+  // the OS sandbox, so the guard need not parse its redirects.
   preToolUse(call: {
     session: string;
     agent?: number;
@@ -57,7 +75,8 @@ export interface ClaudeCodeHooks {
     cwd: string;
     roots: string[];
     access: Access;
-  }): { decision: 'deny' | 'ask'; reason: string } | undefined;
+    fenced: boolean;
+  }): { decision: 'deny'; reason: string } | undefined;
   // Context the model reads with the tool's result, within the same turn.
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
@@ -69,6 +88,8 @@ export interface ClaudeCodeHarnessOptions {
   path: string;
   env: NodeJS.ProcessEnv;
   hooks: ClaudeCodeHooks;
+  // Whether the OS sandbox can fence an agent's shell; probed when absent.
+  writeFence?: boolean;
 }
 
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -106,11 +127,59 @@ export function gaugeOf(usage: SDKControlGetContextUsageResponse): ContextGauge 
   };
 }
 
-const PERMISSION_MODES: Record<Access, PermissionMode> = {
-  'read-only': 'default',
-  worktree: 'acceptEdits',
-  main: 'default',
-};
+function toSdkMode(mode: string): NonNullable<Options['permissionMode']> {
+  if (!CAPABILITIES.permissionModes.includes(mode)) {
+    throw new RucherError('CONFIG_INVALID', `Claude Code has no permission mode "${mode}"`);
+  }
+  return mode as NonNullable<Options['permissionMode']>;
+}
+
+type Run = (command: string, args: string[]) => { status: number | null };
+
+const probe: Run = (command, args) => spawnSync(command, args, { stdio: 'ignore', timeout: 3000 });
+
+// bwrap and socat on the PATH are not enough: a host that restricts user namespaces (an AppArmor
+// policy) passes them yet fails every sandboxed command, so a user namespace is tried too.
+export function sandboxAvailable(platform: string = process.platform, run: Run = probe): boolean {
+  if (platform === 'darwin') return true;
+  if (platform !== 'linux') return false;
+  return (
+    run('bwrap', ['--version']).status === 0 &&
+    run('socat', ['-V']).status === 0 &&
+    run('unshare', ['--user', '--map-root-user', 'true']).status === 0
+  );
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// A bare allowedTools entry makes the SDK warn that canUseTool is shadowed, so the flag settings
+// carry the allow rules. Edit rules cover the file tools; `//` makes the path absolute.
+function ownAllowRules(roots: string[]): string[] {
+  return roots.map((root) => `Edit(/${root}${isDirectory(root) ? '/**' : ''})`);
+}
+
+function inside(path: string, directory: string): boolean {
+  return path === directory || path.startsWith(`${directory}/`);
+}
+
+// The shell may write only where the agent's contract says.
+// Whether the working directories are writable in the sandbox by default is unverified: the ones
+// holding no root of the agent, the main checkout among them, are denied outright.
+function sandboxOf(opts: StartOpts): NonNullable<Options['sandbox']> {
+  const denyWrite = opts.dirs.filter((dir) => !opts.roots.some((root) => inside(root, dir)));
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    autoAllowBashIfSandboxed: true,
+    filesystem: { allowWrite: opts.roots, ...(denyWrite.length > 0 ? { denyWrite } : {}) },
+  };
+}
 
 function settingsPlugins(path: string): string[] {
   try {
@@ -145,11 +214,11 @@ export function rucherPluginsOff(
   );
 }
 
-function decide(decision: 'deny' | 'ask', reason: string) {
+function deny(reason: string) {
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse' as const,
-      permissionDecision: decision,
+      permissionDecision: 'deny' as const,
       permissionDecisionReason: reason,
     },
   };
@@ -162,11 +231,18 @@ export function sessionOptions(
 ): Options {
   const session = opts.agent?.session ?? runner.session;
   const agent = opts.agent?.id;
+  const permissionMode = toSdkMode(opts.permissionMode);
+  // The cwd must itself be a write root: an agent running in the shared run directory would
+  // otherwise get a sandbox that leaves that whole directory writable.
+  const fenced =
+    harness.writeFence === true &&
+    agent !== undefined &&
+    opts.access !== 'main' &&
+    opts.roots.some((root) => inside(opts.cwd, root));
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
-    if (SUBAGENT_TOOLS.includes(input.tool_name)) {
-      return decide('deny', 'Subagents are not available here: the Rucher server runs the agents');
-    }
+    const blocked = BLOCKED[input.tool_name];
+    if (blocked) return deny(blocked);
     const verdict = harness.hooks.preToolUse({
       session,
       ...(agent === undefined ? {} : { agent }),
@@ -175,8 +251,9 @@ export function sessionOptions(
       cwd: input.cwd,
       roots: opts.roots,
       access: opts.access,
+      fenced,
     });
-    return verdict === undefined ? {} : decide(verdict.decision, verdict.reason);
+    return verdict === undefined ? {} : deny(verdict.reason);
   };
   const sessionStart: HookCallback = async (input) => {
     if (input.hook_event_name !== 'SessionStart') return {};
@@ -204,12 +281,17 @@ export function sessionOptions(
     settings: {
       enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
+      permissions: {
+        allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
+      },
     },
     settingsDelivery: 'initialize',
-    // Omitted, the SDK may pick auto, which skips the asks clients answer.
-    permissionMode: PERMISSION_MODES[opts.access],
+    // Omitted, the SDK picks its own default, whatever the profile asks.
+    permissionMode,
+    ...(permissionMode === 'auto' ? { askWhenAutoModeCannotCheck: true } : {}),
     canUseTool: runner.canUseTool,
-    disallowedTools: SUBAGENT_TOOLS,
+    disallowedTools: BLOCKED_TOOLS,
+    ...(fenced ? { sandbox: sandboxOf(opts) } : {}),
     hooks: {
       PreToolUse: [{ hooks: [preToolUse] }],
       PostToolUse: [{ hooks: [postToolUse] }],
@@ -310,7 +392,15 @@ export function createTranslator(
         return events;
       }
       case 'system':
-        if (message.subtype === 'init') return [{ type: 'run', model: message.model }];
+        if (message.subtype === 'init') {
+          return [
+            {
+              type: 'run',
+              model: message.model,
+              ...(message.permissionMode ? { permissionMode: message.permissionMode } : {}),
+            },
+          ];
+        }
         return message.subtype === 'compact_boundary'
           ? [
               {
@@ -343,17 +433,69 @@ export function createTranslator(
   };
 }
 
+// Fields the SDK passes to canUseTool at runtime but does not type.
+interface AskDetails {
+  decisionReason?: string;
+  decisionReasonType?: string;
+  matchedAskRule?: unknown;
+  autoModeUnchecked?: boolean;
+  suppressAlwaysAllowRule?: boolean;
+  suggestions?: PermissionUpdate[];
+}
+
+export function causeOf(tool: string, details: AskDetails): PermissionCause {
+  if (tool === 'AskUserQuestion') return 'question';
+  if (details.autoModeUnchecked) return 'unchecked';
+  if (details.matchedAskRule || details.decisionReasonType === 'rule') return 'rule';
+  if (details.decisionReasonType === 'classifier') return 'denials';
+  return 'mode';
+}
+
+// A mode change would override the profile's, a removal would undo the user's own rules, and a
+// replacement would wipe the session allows granted earlier.
+function sessionUpdates(suggestions: PermissionUpdate[]): PermissionUpdate[] {
+  return suggestions
+    .filter((update) => update.type !== 'setMode' && !update.type.startsWith('remove'))
+    .map((update): PermissionUpdate => {
+      const kept =
+        update.type === 'replaceRules' ? { ...update, type: 'addRules' as const } : update;
+      return { ...kept, destination: 'session' };
+    });
+}
+
+function ruleText(update: PermissionUpdate): string[] {
+  if (update.type === 'addDirectories') return update.directories.map((d) => `directory ${d}`);
+  if (update.type === 'addRules' || update.type === 'replaceRules') {
+    return update.rules.map((r) =>
+      r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName,
+    );
+  }
+  return [];
+}
+
+// What "allow for the session" would grant; undefined when it must not be offered.
+export function sessionGrants(tool: string, details: AskDetails): string[] | undefined {
+  if (tool === 'AskUserQuestion') return undefined;
+  if (details.suppressAlwaysAllowRule || details.autoModeUnchecked) return undefined;
+  const grants = sessionUpdates(details.suggestions ?? []).flatMap(ruleText);
+  return grants.length > 0 ? grants : undefined;
+}
+
 // AskUserQuestion reads its answers from the input the permission hands back.
 export function permissionResult(
   input: Record<string, unknown>,
   allow: boolean,
   reason?: string,
   answers?: Record<string, string>,
+  session?: PermissionUpdate[],
 ): PermissionResult {
   if (!allow) return { behavior: 'deny', message: reason ?? 'Denied from a Rucher client' };
-  return answers
-    ? { behavior: 'allow', updatedInput: { ...input, answers } }
-    : { behavior: 'allow' };
+  const updates = session ? sessionUpdates(session) : [];
+  return {
+    behavior: 'allow',
+    ...(answers ? { updatedInput: { ...input, answers } } : {}),
+    ...(updates.length > 0 ? { updatedPermissions: updates } : {}),
+  };
 }
 
 type Start = { kind: 'start' } | { kind: 'resume'; id: string } | { kind: 'fork'; parent: string };
@@ -378,7 +520,11 @@ export class ClaudeCodeRunner implements Runner {
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<
     string,
-    { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }
+    {
+      input: Record<string, unknown>;
+      suggestions: PermissionUpdate[];
+      resolve: (result: PermissionResult) => void;
+    }
   >();
   private readonly translate = createTranslator();
   private readonly query: Query;
@@ -399,8 +545,8 @@ export class ClaudeCodeRunner implements Runner {
         });
     const options = sessionOptions(harness, opts, {
       session: this.id,
-      canUseTool: (tool, input, { signal, decisionReason }) =>
-        this.ask(tool, input, signal, decisionReason),
+      canUseTool: (tool, input, options) =>
+        this.ask(tool, input, options.signal, options as typeof options & AskDetails),
     });
     this.query = query({
       prompt: this.input,
@@ -413,18 +559,32 @@ export class ClaudeCodeRunner implements Runner {
     tool: string,
     input: Record<string, unknown>,
     signal: AbortSignal,
-    reason: string | undefined,
+    details: AskDetails,
   ): Promise<PermissionResult> {
     const id = randomUUID();
+    const reason = details.decisionReason;
+    const grants = sessionGrants(tool, details);
     return new Promise((resolve) => {
-      this.pending.set(id, { input, resolve });
+      this.pending.set(id, {
+        input,
+        suggestions: grants ? (details.suggestions ?? []) : [],
+        resolve,
+      });
       signal.addEventListener('abort', () => {
         if (!this.pending.delete(id)) return;
         resolve({ behavior: 'deny', message: 'Interrupted' });
         this.output.push({ type: 'permission-cancelled', id });
       });
       this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({ type: 'permission', id, tool, input, ...(reason ? { reason } : {}) });
+      this.output.push({
+        type: 'permission',
+        id,
+        tool,
+        input,
+        cause: causeOf(tool, details),
+        ...(grants ? { sessionGrants: grants } : {}),
+        ...(reason ? { reason } : {}),
+      });
     });
   }
 
@@ -433,12 +593,21 @@ export class ClaudeCodeRunner implements Runner {
     allow: boolean,
     reason?: string,
     answers?: Record<string, string>,
+    scope?: 'once' | 'session',
   ): boolean {
     const pending = this.pending.get(id);
     if (!pending) return false;
     this.pending.delete(id);
     this.output.push({ type: 'activity', activity: 'working' });
-    pending.resolve(permissionResult(pending.input, allow, reason, answers));
+    pending.resolve(
+      permissionResult(
+        pending.input,
+        allow,
+        reason,
+        answers,
+        scope === 'session' ? pending.suggestions : undefined,
+      ),
+    );
     return true;
   }
 
@@ -563,10 +732,12 @@ export class ClaudeCodeRunner implements Runner {
   }
 }
 
-export function claudeCodeHarness(options: ClaudeCodeHarnessOptions): Harness {
+export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
+  const writeFence = given.writeFence ?? sandboxAvailable();
+  const options = { ...given, writeFence };
   return {
     id: 'claude-code',
-    capabilities: CAPABILITIES,
+    capabilities: { ...CAPABILITIES, writeFence },
     models: (): Promise<ModelInfo[]> =>
       Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
     start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),

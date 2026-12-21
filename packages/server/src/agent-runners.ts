@@ -5,7 +5,6 @@ import {
   type CarnetStore,
   type AgentLiveResources,
   contextSettings,
-  permissionModeSetting,
   endedContext,
   prepareAgentStart,
   type Session,
@@ -24,7 +23,13 @@ import {
   type RunnerInfo,
   type StartOpts,
 } from '@rucher/protocol';
-import { type Emit, forwardStream, gaugeView, type Permissions } from './runner-events.ts';
+import {
+  type Emit,
+  forwardStream,
+  gaugeView,
+  harnessPermissionMode,
+  type Permissions,
+} from './runner-events.ts';
 import type { Tokens } from './tokens.ts';
 
 export const STOPPED_BY_RESTART = 'stopped: server restarted';
@@ -284,7 +289,7 @@ export class AgentRunners {
       mcp: { url: this.options.mcpUrl(), token },
       access: prepared.access,
       roots: prepared.roots,
-      permissionMode: permissionModeSetting(carnet),
+      permissionMode: harnessPermissionMode(carnet, harness, this.options.log),
       ...(compactAt && harness.capabilities.setCompactAt ? { compactAt } : {}),
     };
     let runner: Runner;
