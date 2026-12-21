@@ -166,6 +166,7 @@ export const claudeCodeHooks: HarnessHooks = {
       cwd: text(data, 'cwd'),
       description: ownTaskDescription(data, agentId),
       agent_transcript_path: text(data, 'agent_transcript_path'),
+      stop_hook_active: data.stop_hook_active === true,
       transcript_path: text(data, 'transcript_path'),
     };
   },

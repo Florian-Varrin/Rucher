@@ -190,6 +190,8 @@ import {
   pendingPlanAgent,
   requestLaunch,
   agentTurnEnded,
+  nudgeSubagent,
+  stopNudge,
   stopSubagent,
   unpairedAgent,
 } from './subagents.ts';
@@ -652,6 +654,10 @@ export class Carnet {
       names?: string[],
       usage?: TranscriptUsage,
     ) => this.write(() => stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+    // The reason to keep a stopping agent going, when its end is not declared yet.
+    nudgeSubagent: (session: string, harnessAgentId: string, names?: string[]) =>
+      this.write(() => nudgeSubagent(this.ctx, session, harnessAgentId, names)),
+    stopNudge: (id: number) => stopNudge(getAgentById(this.ctx, id)),
     // The end of a turn of an agent the server runs, which needs no pairing.
     turnEnded: (id: number, usage?: TranscriptUsage) =>
       this.write(() => {

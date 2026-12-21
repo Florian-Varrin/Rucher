@@ -81,6 +81,8 @@ export interface ClaudeCodeHooks {
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
+  // A reason keeps the agent going instead of stopping; its main is never held.
+  stop(session: string, agent: number | undefined): string | undefined;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -269,6 +271,11 @@ export function sessionOptions(
       ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
       : {};
   };
+  const stop: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'Stop' || input.stop_hook_active) return {};
+    const reason = harness.hooks.stop(session, agent);
+    return reason ? { decision: 'block', reason } : {};
+  };
   return {
     pathToClaudeCodeExecutable: harness.path,
     cwd: opts.cwd,
@@ -296,6 +303,7 @@ export function sessionOptions(
       PreToolUse: [{ hooks: [preToolUse] }],
       PostToolUse: [{ hooks: [postToolUse] }],
       SessionStart: [{ hooks: [sessionStart] }],
+      Stop: [{ hooks: [stop] }],
     },
     mcpServers: {
       rucher: {

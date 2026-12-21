@@ -239,7 +239,7 @@ export {
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
-export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
+export { PAIRING_WINDOW_MILLISECONDS, STOP_NUDGE, STOPPED_NOTE } from './subagents.ts';
 export {
   type AgentEffect,
   agentCallContext,

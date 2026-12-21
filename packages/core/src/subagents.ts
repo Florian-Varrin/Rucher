@@ -12,6 +12,8 @@ import type { TranscriptUsage } from './harnesses/registry.ts';
 
 export const PAIRING_WINDOW_MILLISECONDS = 60_000;
 export const STOPPED_NOTE = 'turn ended without agent_done, waiting';
+export const STOP_NUDGE =
+  'Call agent_done with your report as your last tool action, then reply with one line. If you are waiting on a background task, call agent_update with what you wait on and stop.';
 
 export function byHarnessAgentId(
   ctx: Ctx,
@@ -204,6 +206,21 @@ export function stopSubagent(
   repairByName(ctx, session, harnessAgentId, names);
   const agent = byHarnessAgentId(ctx, session, harnessAgentId);
   return agent && agentTurnEnded(ctx, agent, usage);
+}
+
+/** What keeps a stopping agent going once: it is still running with its end not yet declared. */
+export function stopNudge(agent: Agent | undefined): string | undefined {
+  return agent?.status === 'running' && !agent.pendingStatus ? STOP_NUDGE : undefined;
+}
+
+export function nudgeSubagent(
+  ctx: Ctx,
+  session: string,
+  harnessAgentId: string,
+  names: string[] = [],
+): string | undefined {
+  repairByName(ctx, session, harnessAgentId, names);
+  return stopNudge(byHarnessAgentId(ctx, session, harnessAgentId));
 }
 
 /** The end of an agent's turn, whatever runs it: its pending end is published, else it is noted stopped. */

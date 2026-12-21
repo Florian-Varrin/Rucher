@@ -12,7 +12,7 @@ export interface RunServerOptions {
   version: string;
 }
 
-function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
+export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
   return {
     preToolUse: ({ session, agent, tool, input, cwd, access, fenced }) =>
       guardServerCall(store.forSession(session), {
@@ -34,6 +34,8 @@ function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
       if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },
+    stop: (session, agent) =>
+      agent === undefined ? undefined : store.forSession(session).agents.stopNudge(agent),
   };
 }
 

@@ -41,6 +41,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -73,6 +74,7 @@ test('a fork resumes its parent as a new conversation, cut at forkAt when given'
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const opts = {
@@ -108,6 +110,7 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -163,6 +166,7 @@ test('an ask is relayed with its cause and session grants, and a session allow k
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -257,6 +261,7 @@ test('the mode setting reaches the SDK and the init event reports the effective 
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   expect(harness.capabilities.writeFence).toBe(true);
@@ -284,6 +289,7 @@ test('images alone are sent without an empty text block', async () => {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({

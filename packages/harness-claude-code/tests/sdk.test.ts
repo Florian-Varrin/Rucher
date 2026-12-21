@@ -116,6 +116,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
         },
         postToolUse: () => undefined,
         sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
+        stop: () => undefined,
       },
     },
     {
@@ -186,6 +187,7 @@ const NO_HOOKS = {
   preToolUse: () => undefined,
   postToolUse: () => undefined,
   sessionStart: () => undefined,
+  stop: () => undefined,
 };
 
 function startOpts(over: Partial<StartOpts>): StartOpts {
@@ -302,6 +304,10 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
           seen.push(['start', session, source, agent]);
           return undefined;
         },
+        stop: (session, agent) => {
+          seen.push(['stop', session, agent]);
+          return agent === undefined ? undefined : 'call agent_done';
+        },
       },
     },
     {
@@ -353,6 +359,15 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);
+  const stop = options.hooks!.Stop![0]!.hooks[0]!;
+  const stopInput = (active: boolean) =>
+    ({ hook_event_name: 'Stop', stop_hook_active: active }) as unknown as HookInput;
+  expect(await stop(stopInput(false), undefined, { signal })).toEqual({
+    decision: 'block',
+    reason: 'call agent_done',
+  });
+  expect(await stop(stopInput(true), undefined, { signal })).toEqual({});
+  expect(seen).toContainEqual(['stop', 's1', 7]);
 });
 
 test('a main with nothing to add gets no PostToolUse output', async () => {
@@ -365,6 +380,7 @@ test('a main with nothing to add gets no PostToolUse output', async () => {
         postToolUse: (session, agent) =>
           agent === undefined && session === 's1' ? undefined : 'x',
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     },
     {
@@ -589,6 +605,7 @@ test('a requested compaction threshold goes to the flag settings only when given
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   };
   const opts = {

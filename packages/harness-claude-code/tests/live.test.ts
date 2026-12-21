@@ -18,6 +18,7 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
         preToolUse: () => undefined,
         postToolUse: () => undefined,
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     });
     const sessionId = randomUUID();
@@ -100,6 +101,7 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
         preToolUse: () => undefined,
         postToolUse: () => undefined,
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     });
     const sessionId = randomUUID();
@@ -137,6 +139,7 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
         postToolUse: () =>
           delivered++ === 0 ? 'Rucher context: the passphrase is QUOKKA-7.' : undefined,
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     });
     const main = harness.start({ ...liveOpts(cwd), sessionId: randomUUID() });
@@ -167,6 +170,7 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
             : undefined,
         postToolUse: () => undefined,
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     });
     const main = harness.start({

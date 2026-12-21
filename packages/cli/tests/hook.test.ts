@@ -10,6 +10,7 @@ import {
   migrations,
   openCarnet,
   rulesVersion,
+  STOP_NUDGE,
   STOPPED_NOTE,
   SUBAGENT_RULES,
 } from '@rucher/core';
@@ -122,16 +123,17 @@ test('subagent hooks keep a fork that stopped without agent_done running', () =>
   carnet.agents.start(SESSION, { name: 'lost', task: 't', kind: 'plan' });
   carnet.close();
   const io = makeIo({ env });
-  const payload = (event: string) =>
+  const payload = (event: string, active = false) =>
     JSON.stringify({
       session_id: SESSION,
       cwd: root,
       agent_id: 'a1',
       agent_type: 'fork',
       hook_event_name: event,
+      stop_hook_active: active,
     });
   expect(subagentStart(payload('SubagentStart'), io)).toBe(0);
-  expect(subagentStop(payload('SubagentStop'), io)).toBe(0);
+  expect(subagentStop(payload('SubagentStop', true), io)).toBe(0);
   expect(io.errors).toEqual([]);
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'lost')).toMatchObject({
@@ -223,7 +225,12 @@ test('a stop names its fork even when the starts arrived in the wrong order', ()
     { id: 'id-memory', description: 'memory' },
     { id: 'id-launch', description: 'launch' },
   ];
-  expect(subagentStop(event('SubagentStop', 'id-memory', { background_tasks: tasks }), io)).toBe(0);
+  expect(
+    subagentStop(
+      event('SubagentStop', 'id-memory', { background_tasks: tasks, stop_hook_active: true }),
+      io,
+    ),
+  ).toBe(0);
   expect(io.errors).toEqual([]);
   const after = openCarnet({ cwd: root, env });
   expect(after.agents.get(SESSION, 'memory')).toMatchObject({
@@ -418,4 +425,65 @@ test('a fork paired by a guess between siblings gets the agent_brief hint, not a
   expect(startContext(last)).toBe(
     forkStartContext({ name: 'bravo', kind: 'implement', kindDef: builtIn('implement') }),
   );
+});
+
+test('a first stop of a running fork is blocked once, then noted waiting', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'nudged', task: 't', kind: 'plan' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = (name: string, agentId: string, active = false) =>
+    JSON.stringify({
+      session_id: SESSION,
+      cwd: root,
+      agent_id: agentId,
+      agent_type: 'fork',
+      hook_event_name: name,
+      stop_hook_active: active,
+    });
+  subagentStart(event('SubagentStart', 'a1'), io);
+  expect(subagentStop(event('SubagentStop', 'a1'), io)).toBe(0);
+  expect(io.output.map((line) => JSON.parse(line))).toEqual([
+    expect.objectContaining({ hookSpecificOutput: expect.anything() }),
+    { decision: 'block', reason: STOP_NUDGE },
+  ]);
+  const during = openCarnet({ cwd: root, env });
+  expect(during.agents.get(SESSION, 'nudged')).toMatchObject({ status: 'running', note: null });
+  during.close();
+  const before = io.output.length;
+  subagentStop(event('SubagentStop', 'a1', true), io);
+  expect(io.output).toHaveLength(before);
+  const after = openCarnet({ cwd: root, env });
+  expect(after.agents.get(SESSION, 'nudged')).toMatchObject({ note: STOPPED_NOTE });
+  after.close();
+});
+
+test('a stop of a fork that is not running, or not a fork, is never blocked', () => {
+  const { root, env } = workspace();
+  const carnet = openCarnet({ cwd: root, env });
+  carnet.sessions.upsertFromHook({ session_id: SESSION, cwd: root, source: 'startup' });
+  carnet.agents.start(SESSION, { name: 'pending', task: 't', kind: 'plan' });
+  carnet.agents.start(SESSION, { name: 'asking', task: 't', kind: 'plan' });
+  carnet.close();
+  const io = makeIo({ env });
+  const event = (name: string, agentId: string) =>
+    JSON.stringify({
+      session_id: SESSION,
+      cwd: root,
+      agent_id: agentId,
+      hook_event_name: name,
+    });
+  subagentStart(event('SubagentStart', 'p1'), io);
+  subagentStart(event('SubagentStart', 'p2'), io);
+  const setup = openCarnet({ cwd: root, env });
+  setup.agents.update(SESSION, 'asking', { status: 'answer' });
+  setup.agents.update(SESSION, 'pending', { status: 'review' });
+  setup.close();
+  const before = io.output.length;
+  subagentStop(event('SubagentStop', 'p1'), io);
+  subagentStop(event('SubagentStop', 'p2'), io);
+  subagentStop(event('SubagentStop', 'stranger'), io);
+  expect(io.output).toHaveLength(before);
 });
