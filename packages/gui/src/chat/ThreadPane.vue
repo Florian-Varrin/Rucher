@@ -301,6 +301,7 @@ defineExpose({ followBottom: () => follow.reset() });
   <ol
     ref="scroller"
     class="thread"
+    tabindex="-1"
     role="log"
     aria-live="polite"
     :aria-label="`Thread of ${targetName}`"

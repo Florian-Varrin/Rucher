@@ -14,7 +14,6 @@ import {
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { createCenter } from '../src/center/center.ts';
 import JobsPanel from '../src/desk/JobsPanel.vue';
 import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
 import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
@@ -306,17 +305,6 @@ async function renderPanel(desk: ReturnType<typeof createDesk>, name = 'cache'):
   return renderToString(createSSRApp(JobsPanel, { desk, chat: createChat(), session }));
 }
 
-test('the center holds one view and goes back to the chat', () => {
-  const center = createCenter();
-  expect(center.state.view).toEqual({ type: 'chat' });
-  center.open({ type: 'triage', session: 's1', agent: 'plan' });
-  expect(center.state.view).toEqual({ type: 'triage', session: 's1', agent: 'plan' });
-  center.open({ type: 'report', session: 's1', agent: null });
-  expect(center.state.view).toEqual({ type: 'report', session: 's1', agent: null });
-  center.close();
-  expect(center.state.view).toEqual({ type: 'chat' });
-});
-
 test('the jobs panel lists what the server says waits, then each open job', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
@@ -425,12 +413,12 @@ test('a launch request being prepared is a line, not a waiting row', async () =>
 
 test('asking the main and launching both show the main, a refusal moves nothing', async () => {
   const selected: unknown[] = [];
-  const on = (agent: string | null) =>
+  const on = (session: string) =>
     ({
-      state: { selected: { session: 's1', agent } },
+      state: { selected: { session, agent: null } },
       select: (target: unknown) => selected.push(target),
     }) as never;
-  const desk = on('plan');
+  const desk = on('s2');
   const launcher = (step: string, result: unknown) =>
     ({
       state: { session: 's1', step },
@@ -445,43 +433,8 @@ test('asking the main and launching both show the main, a refusal moves nothing'
   ]);
   await submitLaunch(desk, launcher('proposal', null));
   await submitLaunch(desk, launcher('request', null));
-  await submitLaunch(on(null), launcher('proposal', { agent: { name: 'audit' } }));
+  await submitLaunch(on('s1'), launcher('proposal', { agent: { name: 'audit' } }));
   expect(selected).toHaveLength(2);
-});
-
-test('an open agent that closes gives way to the main, one not listed yet stays selected', async () => {
-  const { platform } = recordingPlatform();
-  let listed = true;
-  const desk = createDesk({
-    ...platform,
-    async connect() {
-      const transport = await platform.connect();
-      return {
-        ...transport,
-        onLine: (listener) =>
-          transport.onLine((line) => {
-            const message = JSON.parse(line);
-            for (const workspace of listed ? [] : (message.result?.workspaces ?? [])) {
-              for (const session of workspace.sessions ?? []) session.agents = [];
-            }
-            listener(JSON.stringify(message));
-          }),
-      };
-    },
-  });
-  await desk.start();
-  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  desk.select({ session: session.id, agent: 'not-listed' });
-  await desk.refresh();
-  expect(desk.state.selected).toEqual({ session: session.id, agent: 'not-listed' });
-  const agent = session.agents[0]!.name;
-  desk.select({ session: session.id, agent });
-  await desk.refresh();
-  expect(desk.state.selected).toEqual({ session: session.id, agent });
-  listed = false;
-  await desk.refresh();
-  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
-  desk.stop();
 });
 
 test('the launcher opens on the session, with its workspace', async () => {

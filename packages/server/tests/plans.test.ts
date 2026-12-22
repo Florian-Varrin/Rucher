@@ -398,3 +398,27 @@ test('a message sent while the runner closes carries the changes once', async ()
   await expect.poll(() => read('ttl').at(-1)).toBe('two');
   expect(withPlanEdit('ttl')).toHaveLength(1);
 });
+
+test('a saved version reaches clients, from a client or from the session', async () => {
+  const { client, id, planned, save, say, show } = await boot();
+  await planned();
+  const moved: string[] = [];
+  client.on('changes', ({ changes }) =>
+    moved.push(...changes.filter((change) => change.entity === 'agent').map((each) => each.op)),
+  );
+  const version = async () => {
+    const { items } = await client.request('pending.list', { session: id });
+    return items.find((item) => item.agent === 'ttl')?.version;
+  };
+  expect(await version()).toBe(1);
+  moved.length = 0;
+  await save(EDITED, 1);
+  await expect.poll(() => moved).toContain('update');
+  expect(await version()).toBe(2);
+
+  await say(`call plan_save ${JSON.stringify({ name: 'ttl', content: FIRST, base: 2 })}`);
+  await expect.poll(async () => (await show()).version).toBe(3);
+  await expect.poll(version).toBe(3);
+  const { summary } = await client.request('agent.report', { session: id, agent: 'ttl' });
+  expect(summary?.document).toContain('1. add a ttl');
+});

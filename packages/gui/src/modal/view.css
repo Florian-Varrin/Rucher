@@ -1,0 +1,56 @@
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reading {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.reading:focus {
+  outline: none;
+}
+p {
+  margin: 0;
+}
+h3 {
+  margin: 14px 0 4px;
+  font-size: var(--fs-s);
+  color: var(--muted);
+}
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--fs);
+}
+.reading > :deep(.markdown) {
+  white-space: normal;
+}
+.reading :deep(.markdown p) {
+  white-space: pre-wrap;
+}
+.error {
+  color: var(--danger);
+}
+.stale,
+.notice {
+  color: var(--accent);
+}
+footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+.keys {
+  margin-left: auto;
+}

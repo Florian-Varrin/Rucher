@@ -29,9 +29,22 @@ export function lineParts(line: string): { text: string; code: boolean }[] {
     .filter((part) => part.text !== '');
 }
 
+// Control, format, separator and ignorable characters, lone surrogates, the blank braille cell and any
+// space but the plain one; the line break, the tab and an emoji's joiner and variation selector aside.
+const HIDDEN =
+  /(?![\n\t ]|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})|(?<=\p{Extended_Pictographic})\uFE0F)[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+
+// What draws nothing, passes for a space or reorders what is drawn shows as its escape: a command reads as it runs.
+export function visible(text: string): string {
+  return text.replace(HIDDEN, (char) => {
+    const hex = char.codePointAt(0)!.toString(16);
+    return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+  });
+}
+
 // The line as plain text, for a status row.
 export function plainLine(line: string): string {
-  return line.replaceAll('`', '');
+  return visible(line.replaceAll('`', ''));
 }
 
 // The call whole, as the harness gave it.

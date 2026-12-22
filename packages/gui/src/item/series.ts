@@ -6,8 +6,9 @@ export const ARM_MS = 400;
 // Whether what was read still holds: the words and what each key would send. The ways to put an
 // item off come and go with other agents, so they do not count.
 export function sameChoice(shown: PendingItem, listed: PendingItem): boolean {
-  const choice = ({ text, note, options, freeText, question, detail, thread }: PendingItem) =>
-    JSON.stringify([
+  const choice = (item: PendingItem) => {
+    const { text, note, options, freeText, question, detail, thread, version } = item;
+    return JSON.stringify([
       text,
       note,
       options.filter((option) => option.role !== LATER),
@@ -15,8 +16,15 @@ export function sameChoice(shown: PendingItem, listed: PendingItem): boolean {
       question,
       detail?.type === 'raw' ? detail.text : null,
       thread,
+      version,
     ]);
+  };
   return choice(shown) === choice(listed);
+}
+
+// A key held on the last answer would also answer what opens after it.
+export function isHeldPick(event: KeyboardEvent): boolean {
+  return event.repeat && /^(Enter|[a1-9])$/.test(event.key);
 }
 
 // The next item still waiting after `current`, going round; null when it is the only one.

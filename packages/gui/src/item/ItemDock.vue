@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import type { PendingItem, PendingOption } from '@rucher/protocol';
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
-import { isHeldPick } from '../center/center.ts';
 import { targetRuns } from '../chat/activity.ts';
 import { gutterLabel } from '../chat/gutter.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { workItems } from '../chat/thread.ts';
 import ThreadItem from '../chat/ThreadItem.vue';
-import { lineParts } from '../chat/tools.ts';
+import { lineParts, visible } from '../chat/tools.ts';
 import type { Desk } from '../desk/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import TextEditor from '../ui/TextEditor.vue';
 import OptionList from './OptionList.vue';
 import QuestionForm from './QuestionForm.vue';
+import { heldCall } from './raw.ts';
 import { optionRows } from './rows.ts';
-import { asksForm, digitRow, recommendedRow } from './series.ts';
+import { asksForm, digitRow, isHeldPick, recommendedRow } from './series.ts';
 import { CHANGED_NOTICE, GONE_NOTICE, type Series } from './store.ts';
 
 // One waiting item, in place of the composer: what the server says of it and what it offers.
@@ -27,6 +27,8 @@ const props = defineProps<{
   item: PendingItem;
   // What the composer holds meanwhile.
   kept: string;
+  // The plan this item is about has an edit neither saved nor discarded.
+  unsaved?: 'here' | 'elsewhere' | undefined;
 }>();
 const emit = defineEmits<{ edit: [item: PendingItem]; detail: [item: PendingItem] }>();
 const state = props.series.state;
@@ -35,6 +37,11 @@ const root = ref<HTMLElement | null>(null);
 const field = ref<InstanceType<typeof TextEditor> | null>(null);
 const rows = computed(() => optionRows(props.item));
 const form = computed(() => asksForm(props.item));
+const held = computed(() =>
+  props.item.detail?.type === 'raw'
+    ? heldCall(props.item.text, props.item.detail.text)
+    : { text: visible(props.item.text), raw: null },
+);
 const active = computed({
   get: () => {
     const at = rows.value.findIndex((row) => row.id === state.option);
@@ -97,10 +104,15 @@ onMounted(() => {
   if (!form.value) void nextTick(focus);
 });
 
+// Approving would freeze the plan without the edit.
+const waits = (option: PendingOption): boolean =>
+  props.unsaved !== undefined && (option.role === 'act' || option.role === 'edit');
+
 function pick(index: number): void {
   const row = rows.value[index];
   if (!row || locked.value || Date.now() < state.armedAt) return;
   active.value = index;
+  if (waits(row.option)) return;
   if (row.option.role === 'edit') emit('edit', props.item);
   else if (row.option.ask.length > 0) {
     asking.value = row.option;
@@ -115,7 +127,7 @@ const asked = computed(() => asking.value?.ask.every((ask) => fieldValue(ask).tr
 
 function sendAsked(): void {
   const option = asking.value;
-  if (!option || !asked.value) return;
+  if (!option || !asked.value || waits(option)) return;
   const fields = Object.fromEntries(option.ask.map((ask) => [ask.field, fieldValue(ask).trim()]));
   void props.series.reply({ option: option.id, fields });
 }
@@ -234,15 +246,15 @@ defineExpose({ focus });
     </header>
     <div ref="about" class="about" @scroll="measure">
       <p id="item-text" class="text" data-testid="item-text">
-        <template v-for="(part, index) in lineParts(item.text)" :key="index"
+        <template v-for="(part, index) in lineParts(held.text)" :key="index"
           ><code v-if="part.code">{{ part.text }}</code
           ><template v-else>{{ part.text }}</template></template
         >
       </p>
       <p v-if="item.note" id="item-note" class="note wrap" data-testid="item-note">
-        {{ item.note }}
+        {{ visible(item.note) }}
       </p>
-      <pre v-if="item.detail?.type === 'raw'" data-testid="item-raw">{{ item.detail.text }}</pre>
+      <pre v-if="held.raw" data-testid="item-raw">{{ held.raw }}</pre>
 
       <div v-if="target && thread" class="thread" data-testid="item-thread">
         <ol role="log" aria-live="polite">
@@ -358,6 +370,10 @@ defineExpose({ focus });
       />
     </div>
 
+    <p v-if="unsaved" class="stale" role="alert" data-testid="item-unsaved">
+      Unsaved edit of this plan<template v-if="unsaved === 'elsewhere'"> in another window</template
+      >: approving waits until it is saved or discarded · Ctrl+O
+    </p>
     <p v-if="state.error" class="error" role="alert" data-testid="item-error">{{ state.error }}</p>
     <p v-if="state.frozen" class="stale" role="alert" data-testid="item-stale">
       {{ state.frozen === 'gone' ? GONE_NOTICE : CHANGED_NOTICE }}

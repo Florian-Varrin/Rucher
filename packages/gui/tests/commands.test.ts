@@ -53,7 +53,6 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     canStream: true,
     running: false,
     canCompact: false,
-    canDropAgent: false,
     canResume: false,
     canArchive: false,
     canCreateSession: true,
@@ -68,9 +67,8 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     toggleJobs: record('jobs-panel'),
     canCloseSession: false,
     closeSession: record('close'),
-    selectMain: record('main'),
     openDetail: record('detail'),
-    moveAgent: record('agent'),
+    modalOpen: false,
     moveSession: record('session'),
     openPending: record('pending'),
     next: (args) => Promise.resolve(record('next')(args) ?? null),
@@ -79,7 +77,6 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     toggleVim: record('vim'),
     stop: record('stop'),
     compact: record('compact'),
-    dropAgent: record('drop'),
     resume: record('resume'),
     archive: record('archive'),
     createSession: record('new'),
@@ -124,9 +121,6 @@ test('every key of the scheme runs its command', () => {
     ['NumpadEnter', { ctrlKey: true }, 'send'],
     ['KeyT', { altKey: true }, 'tree'],
     ['KeyD', { altKey: true }, 'jobs-panel'],
-    ['KeyM', { altKey: true }, 'main'],
-    ['ArrowUp', { altKey: true }, 'agent-1'],
-    ['ArrowDown', { altKey: true }, 'agent1'],
     ['ArrowUp', { altKey: true, shiftKey: true }, 'session-1'],
     ['ArrowDown', { altKey: true, shiftKey: true }, 'session1'],
     ['KeyN', { altKey: true }, 'pending'],
@@ -193,18 +187,17 @@ test('Stop exists only while the target runs, on Alt+X and never on Esc', () => 
 });
 
 test('the palette lists the available commands with their keys', () => {
-  const rows = listed(COMMANDS, host({ canCompact: true, canDropAgent: true }));
+  const rows = listed(COMMANDS, host({ canCompact: true }));
   const ids = rows.map((command) => command.id);
   expect(ids).not.toContain('palette');
   expect(ids).not.toContain('workspaces');
   expect(ids).toEqual(
-    expect.arrayContaining(['launch', 'compact', 'drop-agent', 'sessions', 'editors', 'config']),
+    expect.arrayContaining(['launch', 'compact', 'sessions', 'editors', 'config']),
   );
   const keys = Object.fromEntries(rows.map((command) => [command.id, keysOf(command)]));
   expect(keys['launch']).toBe('Alt+L');
   expect(keys['session-next']).toBe('Alt+Shift+↓');
   expect(keys['compact']).toBeUndefined();
-  expect(rows.find((command) => command.id === 'drop-agent')?.confirm).toBeTruthy();
   expect(ids).not.toContain('archive');
 });
 
@@ -284,8 +277,8 @@ test('a modified key is left to the app shortcuts, not the tree rows', async () 
   expect(hasModifier(key('KeyN'))).toBe(false);
   const target = host();
   dispatch(COMMANDS, key('KeyN', { altKey: true }), target, free);
-  dispatch(COMMANDS, key('ArrowUp', { altKey: true }), target, free);
-  expect(target.calls).toEqual(['pending', 'agent-1']);
+  dispatch(COMMANDS, key('ArrowUp', { altKey: true, shiftKey: true }), target, free);
+  expect(target.calls).toEqual(['pending', 'session-1']);
 });
 
 test('/compact [focus] asks the server to compact, and reaches no model as text', async () => {

@@ -246,6 +246,8 @@ export const ReportSummarySchema = z.object({
   options: z.array(NextOptionSchema),
   // The report's opening, when it holds none of the contract sections.
   excerpt: lines.optional(),
+  // For a client only: what the agent handed in, whole, in markdown (a plan as answered).
+  document: z.string().optional(),
   // Why its environment stopped it, and what it tried.
   blocked: lines.optional(),
   next: z.string().optional(),

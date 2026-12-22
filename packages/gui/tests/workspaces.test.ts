@@ -106,7 +106,7 @@ test('the open tabs, the active one and the selections survive a restart', async
   const first = await setup(storage);
   first.workspaces.open('shop-docs');
   first.workspaces.activate('shop-docs');
-  first.workspaces.reveal({ session: DOCS, agent: 'docs-plan' });
+  first.workspaces.reveal({ session: DOCS, agent: null });
   await nextTick();
   first.desk.stop();
 
@@ -152,10 +152,10 @@ test('a broken stored value falls back to the first run', async () => {
 
 test('revealing a target opens its workspace, activates it and selects the target', async () => {
   const { workspaces, desk } = await setup();
-  workspaces.reveal({ session: DOCS, agent: 'docs-plan' });
+  workspaces.reveal({ session: DOCS, agent: null });
   expect(workspaces.opened.value).toEqual(['shop', 'shop-docs']);
   expect(workspaces.active.value).toBe('shop-docs');
-  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
   expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS });
   desk.stop();
 });
@@ -223,8 +223,6 @@ test('switching tabs moves the selection to the tab and brings back its last ses
   workspaces.activate('shop-docs');
   await nextTick();
   expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
-  desk.select({ session: DOCS, agent: 'docs-plan' });
-  await nextTick();
   workspaces.activate('shop');
   await nextTick();
   expect(desk.state.selected).toEqual(shop);

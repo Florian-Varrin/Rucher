@@ -320,6 +320,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     detail: agent.reportPath
       ? { type: type === 'plan' ? 'plan' : 'report', agent: agent.name }
       : null,
+    ...(type === 'plan' ? { version: scope.carnet.plans.latest(agent.id)?.n ?? 0 } : {}),
     at: agent.statusSince,
   };
 }

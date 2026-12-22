@@ -1,24 +1,7 @@
-import { nextTick } from 'vue';
-import type { Center } from '../center/center.ts';
 import { treeOf } from '../tree/tree.ts';
 import type { LaunchProposalView } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk } from './store.ts';
-
-// Reads an agent's report over the session's view, carrying out `pick` when given. The session is
-// selected, never the agent, and the report opens once the selection settled, since a new selection
-// closes it.
-export async function openReport(
-  desk: Pick<Desk, 'select'>,
-  center: Pick<Center, 'open'>,
-  session: string,
-  agent: string,
-  pick?: string,
-): Promise<void> {
-  desk.select({ session, agent: null });
-  await nextTick();
-  center.open({ type: 'report', session, agent, pick });
-}
 
 export function launchAgent(
   launcher: Pick<Launcher, 'open'>,
@@ -42,7 +25,7 @@ export function spawnAgent(
 }
 
 // Asks the main or launches, by the step shown; either way the main's thread tells what follows.
-// Selecting the main again would close an open card or discussion.
+// Selecting it again would leave an open item.
 export async function submitLaunch(
   desk: Pick<Desk, 'state' | 'select'>,
   launcher: Pick<Launcher, 'state' | 'ask' | 'launch'>,
@@ -50,10 +33,7 @@ export async function submitLaunch(
   const { session, step } = launcher.state;
   const result = step === 'request' ? await launcher.ask() : await launcher.launch();
   if (result === null || !session) return;
-  const { selected } = desk.state;
-  if (selected?.session !== session || selected.agent !== null) {
-    desk.select({ session, agent: null });
-  }
+  if (desk.state.selected?.session !== session) desk.select({ session, agent: null });
 }
 
 export function openLaunchProposal(
@@ -66,4 +46,25 @@ export function openLaunchProposal(
     item.sessions.some((candidate) => candidate.id === session),
   );
   return launcher.openProposal(session, owner?.name || null, proposal);
+}
+
+// The launch proposal a gesture just made, once the state holds it.
+export async function openMadeProposal(
+  desk: Pick<Desk, 'state' | 'refresh'>,
+  launcher: Pick<Launcher, 'openProposal'>,
+  session: string,
+  id: number,
+): Promise<void> {
+  const find = () =>
+    treeOf(desk.state)
+      .flatMap((item) => item.sessions)
+      .find((candidate) => candidate.id === session)
+      ?.view?.proposals.find((item) => item.id === id);
+  let proposal = find();
+  if (!proposal) {
+    await desk.refresh();
+    proposal = find();
+  }
+  if (!proposal) throw new Error(`Launch proposal ${id} is not in the state; see the jobs panel.`);
+  await openLaunchProposal(desk, launcher, session, proposal);
 }

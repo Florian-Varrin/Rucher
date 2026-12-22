@@ -10,7 +10,7 @@ export interface NextExtras {
   repo?: string;
 }
 
-// The calls of the report card: the agent's report with its options, and the option picked.
+// An agent's report with its options, and an option carried out.
 export function createReport(desk: Pick<Desk, 'request' | 'refresh'>) {
   return {
     async load(session: string, agent: string | null): Promise<ReportSummaryData | null> {
@@ -46,13 +46,6 @@ export function createReport(desk: Pick<Desk, 'request' | 'refresh'>) {
     async modify(session: string, agent: string, text: string): Promise<string> {
       await desk.request('agent.modify', { session, agent, text });
       return `${agent} revises its work.`;
-    },
-    async promotion(
-      session: string,
-      kind: string,
-    ): Promise<Pick<MethodResult<'launch.suggest'>, 'repos' | 'forkUnavailable'>> {
-      const { repos, forkUnavailable } = await desk.request('launch.suggest', { session, kind });
-      return { repos, forkUnavailable };
     },
   };
 }

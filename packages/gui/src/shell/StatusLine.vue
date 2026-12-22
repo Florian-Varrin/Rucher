@@ -15,18 +15,13 @@ const props = defineProps<{
 }>();
 const state = props.desk.state;
 
-const agent = computed(() => {
-  const name = state.selected?.agent;
-  return name ? props.session.view?.agents.find((item) => item.name === name) : undefined;
-});
-const run = computed(() =>
-  agent.value
-    ? agent.value.runTag
-    : (props.session.view?.runTag ??
-      state.sessions.find((item) => item.id === props.session.id)?.runTag),
+const run = computed(
+  () =>
+    props.session.view?.runTag ??
+    state.sessions.find((item) => item.id === props.session.id)?.runTag,
 );
 const context = computed(() => {
-  const gauge = contextOf(state, props.session.id, agent.value?.name ?? null);
+  const gauge = contextOf(state, props.session.id, null);
   return gauge ? contextText(gauge) : null;
 });
 

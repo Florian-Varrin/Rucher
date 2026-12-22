@@ -62,6 +62,8 @@ export const PendingItemSchema = z.object({
   options: z.array(PendingOptionSchema),
   // What a text does; null: the item takes none.
   freeText: z.string().nullable(),
+  // plan only: the version of the plan it is about, 0 before the first one.
+  version: z.number().int().min(0).optional(),
   // session-question only.
   question: PermissionQuestionSchema.optional(),
   // While it is discussed.

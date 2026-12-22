@@ -152,7 +152,10 @@ export function editPlan(
   if (!content.trim()) throw new RucherError('INVALID_INPUT', 'A plan cannot be saved empty');
   const current = firstVersion(carnet, agent)!;
   if (same(content, current)) return { version: current.n };
-  return { version: carnet.plans.save(agent.id, author, content, current.n).n };
+  const { n } = carnet.plans.save(agent.id, author, content, current.n);
+  // Versions are outside the changes feed: rewriting the agent puts its update there.
+  carnet.agents.setEffort(agent.id, agent.effort);
+  return { version: n };
 }
 
 export interface PlanUpdate {

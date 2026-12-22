@@ -11,8 +11,6 @@ import type { Client } from '@rucher/protocol';
 import { permissionAnswers } from '../src/desk/permission.ts';
 import { createSeries } from '../src/item/store.ts';
 import { createReport } from '../src/report/store.ts';
-import { createTriage } from '../src/triage/store.ts';
-import { queued, routeDecision, toRoute } from '../src/triage/triage.ts';
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 
@@ -149,49 +147,6 @@ test('a series answers one item after the other through the server', async () =>
   series.skip();
   expect(kept).toEqual(['typed, then answered elsewhere']);
   expect(series.state.item?.id ?? null).not.toBe(next);
-  await closed(client);
-});
-
-test('the triage card decides, routes, and the server launches the planned agent', async () => {
-  const { client, sessions } = await seeded();
-  const session = sessions.get('deps')!;
-  const target = { session, agent: 'cache-check' };
-  const triage = createTriage({ request: client.request.bind(client) as never });
-  let listed = await triage.list(session, 'cache-check');
-  expect(listed.routes).toEqual([
-    'send back',
-    'in main',
-    'implement',
-    'promote implement',
-    'plan',
-    'research',
-  ]);
-  expect(queued(listed.findings).map((finding) => finding.n)).toEqual([1, 2, 3]);
-  await triage.decide(
-    session,
-    'cache-check',
-    [1, 2].map((n) => ({ n, decision: 'fix' as const })),
-  );
-  await triage.decide(session, 'cache-check', [
-    { n: 3, decision: 'ignored', reason: 'named once' },
-  ]);
-  listed = await triage.list(session, 'cache-check');
-  const routing = toRoute(listed.findings);
-  const spawned = routing[1]!;
-  const name = await triage.agentName(session, 'implement', spawned.text);
-  expect(name).toEqual(expect.any(String));
-  const decisions = routing.map((finding) => {
-    return routeDecision(finding, { route: finding.recommendedRoute!, name: name ?? '' });
-  });
-  expect(decisions).toEqual([
-    { n: 1, decision: 'sent' },
-    { n: 2, decision: 'spawned', agent: name, kind: 'implement' },
-  ]);
-  const result = await triage.decide(session, 'cache-check', decisions);
-  expect([result.outcome, result.sent]).toEqual(['closed', [1]]);
-  expect(result.launched.length + result.proposals.length).toBe(1);
-  const findings = await client.request('findings.list', { ...target, all: true });
-  expect(findings.findings.find((finding) => finding.n === 2)?.spawnName).toBe(name);
   await closed(client);
 });
 

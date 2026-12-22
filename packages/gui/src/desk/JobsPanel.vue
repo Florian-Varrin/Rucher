@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
 import { computed, ref } from 'vue';
-import type { Center } from '../center/center.ts';
+import type { Notice } from '../shell/notice.ts';
 import { activityLine, agentWorks, contextOf, isCompacting, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
@@ -15,10 +15,12 @@ import type { Desk } from './store.ts';
 const props = defineProps<{
   desk: Desk;
   chat: Chat;
-  center?: Center | undefined;
+  notice?: Notice | undefined;
   // The session in view.
   session?: TreeSession | undefined;
   current?: string | null | undefined;
+  // The agent whose thread is being read.
+  viewing?: string | undefined;
 }>();
 const emit = defineEmits<{ open: [item: PendingItem]; agent: [name: string] }>();
 const state = props.desk.state;
@@ -60,7 +62,7 @@ function row(agent: AgentView) {
       .filter(Boolean)
       .join(' · '),
     unread: props.chat.seen.unread(threadKey({ session, agent: agent.name })),
-    selected: state.selected?.session === session && state.selected.agent === agent.name,
+    selected: props.viewing === agent.name,
   };
 }
 
@@ -93,8 +95,8 @@ function move(event: KeyboardEvent): void {
     tabindex="-1"
     @keydown="move"
   >
-    <p v-if="center?.state.notice" class="notice" role="status" data-testid="desk-notice">
-      {{ center.state.notice }}
+    <p v-if="notice?.state.text" class="notice" role="status" data-testid="desk-notice">
+      {{ notice.state.text }}
     </p>
     <template v-if="session">
       <section aria-labelledby="waiting-title">

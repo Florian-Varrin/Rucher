@@ -136,13 +136,13 @@ export interface CommandHost {
   readonly composing: boolean;
   readonly hasSession: boolean;
   readonly canOpenPending: boolean;
-  // A waiting item is open and has more to read than it shows.
+  // An open item or an unsaved plan edit has more to read.
   readonly canOpenDetail: boolean;
+  readonly modalOpen: boolean;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
   readonly canCompact: boolean;
-  readonly canDropAgent: boolean;
   readonly canResume: boolean;
   readonly canArchive: boolean;
   readonly canCreateSession: boolean;
@@ -157,8 +157,6 @@ export interface CommandHost {
   toggleJobs(): void;
   readonly canCloseSession: boolean;
   closeSession(): void;
-  selectMain(): void;
-  moveAgent(delta: 1 | -1): void;
   moveSession(delta: 1 | -1): void;
   openPending(): void;
   openDetail(): void;
@@ -170,7 +168,6 @@ export interface CommandHost {
   toggleVim(): void;
   stop(): void;
   compact(focus?: string): void;
-  dropAgent(): void;
   resume(): void;
   archive(): void;
   createSession(): void;
@@ -186,6 +183,8 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     keys: [{ code: 'KeyK', mod: true }],
     unlisted: true,
     modal: true,
+    // Under the open modal the palette could take no key.
+    when: (host) => !host.modalOpen,
     run: (host) => host.togglePalette(),
   },
   {
@@ -257,27 +256,6 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     keys: [alt('KeyD')],
     when: (host) => host.sessionsView,
     run: (host) => host.toggleJobs(),
-  },
-  {
-    id: 'main',
-    label: "Go to the session's chat",
-    keys: [alt('KeyM')],
-    when: (host) => host.sessionsView && host.hasSession,
-    run: (host) => host.selectMain(),
-  },
-  {
-    id: 'agent-previous',
-    label: 'Previous agent',
-    keys: [alt('ArrowUp')],
-    when: (host) => host.sessionsView && host.hasSession,
-    run: (host) => host.moveAgent(-1),
-  },
-  {
-    id: 'agent-next',
-    label: 'Next agent',
-    keys: [alt('ArrowDown')],
-    when: (host) => host.sessionsView && host.hasSession,
-    run: (host) => host.moveAgent(1),
   },
   {
     id: 'session-previous',
@@ -384,13 +362,6 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     confirm: 'Confirm: close and stop its agents',
     when: (host) => host.canCloseSession,
     run: (host) => host.closeSession(),
-  },
-  {
-    id: 'drop-agent',
-    label: 'Drop agent',
-    confirm: 'Confirm: drop this agent',
-    when: (host) => host.canDropAgent,
-    run: (host) => host.dropAgent(),
   },
   {
     id: 'archive',

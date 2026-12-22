@@ -1,7 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { closesPanel } from '../src/center/center.ts';
 import Definition from '../src/editors/Definition.vue';
 import { newDraft } from '../src/editors/draft.ts';
 import { createEditors } from '../src/editors/store.ts';
@@ -27,12 +26,6 @@ test('the vim store reads and persists the one global toggle', () => {
   expect(storage.data.get(VIM_KEY)).toBe('off');
   expect(createVim(memory()).on).toBe(false);
   expect(createVim(undefined).on).toBe(false);
-});
-
-test('a prevented Esc does not close a panel', () => {
-  expect(
-    closesPanel({ key: 'Escape', target: null, defaultPrevented: true } as KeyboardEvent),
-  ).toBe(false);
 });
 
 test('the text editor renders a host for the shared field', async () => {

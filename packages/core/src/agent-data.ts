@@ -67,10 +67,10 @@ export function agentReportData(
   const found = nextAgent(carnet, session, name);
   if (!found) return null;
   const data = reportSummaryData(summarizeReport(carnet, session, found));
-  // The human validates from the whole plan; the main's outline keeps the steps only.
-  if (data.plan)
-    data.plan = { ...data.plan, document: reportDocument(carnet, session, found).text };
-  return data;
+  // A client reads the whole of it; the summary alone is what a model gets.
+  const document = reportDocument(carnet, session, found).text;
+  if (data.plan) data.plan = { ...data.plan, document };
+  return { ...data, document };
 }
 
 export function questionsData(carnet: Carnet, session: string, name: string, all = false) {

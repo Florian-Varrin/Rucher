@@ -80,6 +80,8 @@ export interface Chat {
   attach: (client: Client) => void;
   thread(target: ThreadTarget): Thread;
   open(target: ThreadTarget): Promise<void>;
+  // The thread read over the one in view: both are read again after a lost connection.
+  over(target: ThreadTarget | null): void;
   // A read-only transcript has no live stream: it is read again while shown. null stops.
   follow(target: ThreadTarget | null): void;
   // The chunk of history before the oldest entry shown, `limit` entries; one at a time.
@@ -141,6 +143,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   let client: Client | undefined;
   let counter = 0;
   let shown: ThreadTarget | null = null;
+  let above: ThreadTarget | null = null;
   let followed: ThreadTarget | null = null;
   let followTimer: ReturnType<typeof setInterval> | undefined;
   // By threadKey: the history pull in flight, and whether another was asked meanwhile.
@@ -348,7 +351,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   }
 
   async function chatOpen(target: ThreadTarget): Promise<void> {
-    shown = target;
+    if (!above || threadKey(above) !== threadKey(target)) shown = target;
     const current = thread(target);
     const used = client;
     if (!used || current.history !== 'none') return;
@@ -358,7 +361,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     } catch (error) {
       current.history = 'none';
       if (client !== used) {
-        if (shown && threadKey(shown) === threadKey(target)) await chatOpen(target);
+        const kept = [shown, above].some((each) => each && threadKey(each) === threadKey(target));
+        if (kept) await chatOpen(target);
       } else failed(target, error);
     }
   }
@@ -434,10 +438,13 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           event.via,
         );
       });
-      if (reconnected && shown) void chatOpen(shown);
+      if (reconnected) for (const each of [shown, above]) if (each) void chatOpen(each);
     },
     thread,
     open: chatOpen,
+    over(target) {
+      above = target;
+    },
     follow(target) {
       clearInterval(followTimer);
       followTimer = undefined;

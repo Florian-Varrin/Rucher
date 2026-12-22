@@ -44,7 +44,6 @@ const props = defineProps<{
   references: References;
   commands?: readonly SlashCommand[] | undefined;
   session: TreeSession | null;
-  agent: NonNullable<TreeSession['view']>['agents'][number] | null;
   target: Target | null;
   thread: Thread | undefined;
   targetName: string;
@@ -61,7 +60,6 @@ const emit = defineEmits<{ sent: [] }>();
 const state = props.desk.state;
 
 const session = computed(() => props.session);
-const agent = computed(() => props.agent);
 const target = computed(() => props.target);
 const thread = computed(() => props.thread);
 const targetName = computed(() => props.targetName);
@@ -75,9 +73,7 @@ const summary = computed(() => state.sessions.find((item) => item.id === session
 const canWrite = computed(
   () => session.value?.can.message === true || session.value?.can.takeOver === true,
 );
-const failed = computed(
-  () => !agent.value && session.value?.view?.turn === 'failed' && !running.value,
-);
+const failed = computed(() => session.value?.view?.turn === 'failed' && !running.value);
 const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
 const working = computed(() =>
   (state.snapshot?.runners ?? []).flatMap((item) =>
@@ -677,11 +673,6 @@ const queueNote = computed(() => (running.value ? `(${targetName.value} working)
 function stop(): void {
   if (target.value) void props.chat.interrupt(target.value);
 }
-defineExpose({
-  notify: (text: string) => {
-    routeNotice.value = text;
-  },
-});
 </script>
 
 <template>

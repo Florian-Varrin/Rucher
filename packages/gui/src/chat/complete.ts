@@ -3,7 +3,7 @@ import type { HarnessCommands } from './store.ts';
 import type { SlashCommand } from '../shell/slash.ts';
 import type { AgentView } from '../desk/status.ts';
 import { statusEmoji } from '../desk/status.ts';
-import { typedForm } from '../report/options.ts';
+import { typedForm } from '../report/typed.ts';
 
 export interface Row {
   // What the row writes in place of the word being typed.

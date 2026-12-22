@@ -1,34 +1,9 @@
 import { expect, test } from 'vite-plus/test';
-import { type FindingData, memoryTransportPair } from '@rucher/protocol';
+import { memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { openReport } from '../src/desk/actions.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { permissionAnswers } from '../src/desk/permission.ts';
-import { currentFinding, endLine, queued, routeDecision, routeText } from '../src/triage/triage.ts';
-
-function finding(n: number, patch: Partial<FindingData> = {}): FindingData {
-  return {
-    n,
-    total: 4,
-    severity: 'to_fix',
-    location: null,
-    text: `Finding ${n}`,
-    fix: null,
-    decision: null,
-    reason: null,
-    route: null,
-    spawnName: null,
-    spawnKind: null,
-    spawnedAgent: null,
-    deliveredAt: null,
-    deferredThisRound: false,
-    order: null,
-    recommendedRoute: null,
-    routeOptions: [],
-    ...patch,
-  };
-}
 
 test("the main's question is answered by index, multi-select as a list, free text first", () => {
   const asked = [
@@ -49,69 +24,6 @@ test("the main's question is answered by index, multi-select as a list, free tex
     0: 'Redis',
     1: 'only sessions',
   });
-});
-
-test("pass 1 follows the server's order, a picked block first", () => {
-  const deciding = queued([finding(1, { order: 2 }), finding(2), finding(3, { order: 1 })]);
-  expect(deciding.map((item) => item.n)).toEqual([3, 1]);
-  expect(currentFinding(deciding, null)?.n).toBe(3);
-  expect(currentFinding(deciding, 1)?.n).toBe(1);
-  expect(currentFinding(deciding, 2)?.n).toBe(3);
-});
-
-test("pass 2 records the decision of the server's route", () => {
-  const routed = finding(1, {
-    routeOptions: [
-      { route: 'in main', label: 'in this session', decision: 'fixed' },
-      { route: 'plan', decision: 'spawned', kind: 'plan' },
-      { route: 'ignore', decision: 'ignored' },
-    ],
-  });
-  expect(routeText(routed, 'in main')).toBe('in this session');
-  expect(routeText(routed, 'plan')).toBe('plan');
-  expect(routeDecision(routed, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
-  expect(routeDecision(routed, { route: 'ignore', reason: ' noise ' })).toEqual({
-    n: 1,
-    decision: 'ignored',
-    reason: 'noise',
-  });
-  expect(routeDecision(routed, { route: 'plan', name: 'guard' })).toEqual({
-    n: 1,
-    decision: 'spawned',
-    agent: 'guard',
-    kind: 'plan',
-  });
-  expect(() => routeDecision(routed, { route: 'send back' })).toThrow('cannot take the route');
-});
-
-test('the end of a triage reads in one line, with what is left to the supervisor', () => {
-  const result = {
-    outcome: 'closed',
-    note: '1 sent, 1 fixed, 0 ignored',
-    findings: [finding(1, { decision: 'sent' }), finding(2, { decision: 'fixed' })],
-    sent: [1],
-    launched: [],
-    proposals: [],
-    planned: [],
-    askedMain: true,
-    deferred: 0,
-  };
-  expect(endLine('review', result as never)).toBe(
-    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Sent back: 1. In this session: 2; it is asked to fix them.',
-  );
-  const more = { ...result, sent: [], launched: ['guard'], proposals: [4], askedMain: false };
-  expect(endLine('review', more as never)).toBe(
-    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Launched: guard. Launch proposals ready in Waiting: 1. In this session: 2; it was not asked: tell it yourself.',
-  );
-  expect(
-    endLine('review', {
-      ...result,
-      outcome: 'deferred',
-      deferred: 2,
-      sent: [],
-      findings: [],
-    } as never),
-  ).toBe('2 deferred: review stays open.');
 });
 
 function mockPlatform(): Platform {
@@ -178,14 +90,4 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   expect(view().agents.map((item) => item.name)).not.toContain('redis-review');
-});
-
-test('a report opens over the session: it is selected, never the agent', async () => {
-  const selected: unknown[] = [];
-  const opened: unknown[] = [];
-  const desk = { select: (target: unknown) => selected.push(target) };
-  const center = { open: (view: unknown) => opened.push(view) };
-  await openReport(desk, center, 's1', 'plan');
-  expect(selected).toEqual([{ session: 's1', agent: null }]);
-  expect(opened).toEqual([{ type: 'report', session: 's1', agent: 'plan', pick: undefined }]);
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import type { MethodResult, PendingItem } from '@rucher/protocol';
+import type { PendingItem } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk, Target } from '../desk/store.ts';
 import ItemDock from '../item/ItemDock.vue';
@@ -25,12 +25,17 @@ const props = defineProps<{
   // What `/` offers on top of the harness's own commands.
   commands?: readonly SlashCommand[] | undefined;
   series?: Series | undefined;
+  // A plan edit not saved yet, whose modal is closed.
+  unsaved?: string | undefined;
+  // The open item's plan has an unsaved edit.
+  unsavedItem?: 'here' | 'elsewhere' | undefined;
 }>();
 const emit = defineEmits<{
   palette: [];
   edit: [item: PendingItem];
   detail: [item: PendingItem];
   pending: [];
+  plan: [];
 }>();
 const state = props.desk.state;
 
@@ -43,36 +48,27 @@ const session = computed(() => {
   }
   return null;
 });
-const agent = computed(() => {
-  const name = state.selected?.agent;
-  return name ? (session.value?.view?.agents.find((item) => item.name === name) ?? null) : null;
-});
 const target = computed<Target | null>(() =>
-  session.value ? { session: session.value.id, agent: agent.value?.name ?? null } : null,
+  session.value ? { session: session.value.id, agent: null } : null,
 );
 const sessionName = computed(() => session.value?.name ?? '');
-const targetName = computed(() => agent.value?.name ?? sessionName.value);
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
 const summary = computed(() =>
   props.desk.state.sessions.find((item) => item.id === session.value?.id),
 );
-const run = computed(() => {
-  if (agent.value) return agent.value.runTag;
-  return session.value?.view?.runTag ?? summary.value?.runTag ?? null;
-});
+const run = computed(() => session.value?.view?.runTag ?? summary.value?.runTag ?? null);
 const archived = computed(() => session.value?.age === 'archived');
 const item = computed(() => {
   const current = props.series?.state;
-  return current && current.session === session.value?.id && !agent.value ? current.item : null;
+  return current && current.session === session.value?.id ? current.item : null;
 });
-const waiting = computed(() => (agent.value ? 0 : (session.value?.pending.length ?? 0)));
+const waiting = computed(() => session.value?.pending.length ?? 0);
 const jobTitle = (job: number) => session.value?.view?.jobs.find((one) => one.id === job)?.title;
 const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
 defineExpose({ focusItem: () => itemDock.value?.focus() });
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
-const recipient = computed(() => (interactive.value ? sessionName.value : targetName.value));
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
@@ -108,7 +104,6 @@ const compacting = computed(
 );
 const compactFocus = ref('');
 const threadPane = ref<InstanceType<typeof ThreadPane> | null>(null);
-const composerPane = ref<InstanceType<typeof ComposerPane> | null>(null);
 const canCompact = computed(() => served.value && runner.value?.compact === true);
 
 async function compact(): Promise<void> {
@@ -145,7 +140,7 @@ async function takeOver(): Promise<void> {
 
 async function attachToServer(written: Target): Promise<void> {
   try {
-    await attachForMain(props.desk, written, () => target.value);
+    await attachForMain(props.desk, written);
     takeOverError.value = null;
   } catch (error) {
     if (session.value?.id === written.session) takeOverError.value = (error as Error).message;
@@ -153,33 +148,11 @@ async function attachToServer(written: Target): Promise<void> {
   }
 }
 
-type Popover = 'brief' | 'references' | 'menu';
+type Popover = 'references' | 'menu';
 const popover = ref<Popover | null>(null);
-const brief = ref<MethodResult<'agent.context'> | null>(null);
-
-watch(
-  () => (state.selected?.agent ? [state.selected.session, state.selected.agent] : null),
-  async (selected) => {
-    brief.value = null;
-    if (!selected) return;
-    try {
-      const loaded = await props.desk.agentContext(selected[0]!, selected[1]!);
-      const current = state.selected;
-      if (current?.session === selected[0] && current?.agent === selected[1]) brief.value = loaded;
-    } catch {
-      brief.value = null;
-    }
-  },
-  { immediate: true },
-);
 
 function toggle(which: Popover): void {
-  confirmDrop.value = false;
   popover.value = popover.value === which ? null : which;
-}
-
-function back(): void {
-  if (session.value) props.desk.select({ session: session.value.id, agent: null });
 }
 
 function closePopover(event: KeyboardEvent): void {
@@ -193,31 +166,9 @@ function openPalette(): void {
   emit('palette');
 }
 
-const confirmDrop = ref(false);
-
-async function dropAgent(): Promise<void> {
-  const current = target.value;
-  if (!current?.agent || !served.value) return;
-  if (!confirmDrop.value) {
-    confirmDrop.value = true;
-    return;
-  }
-  confirmDrop.value = false;
-  popover.value = null;
-  try {
-    await props.desk.closeAgent(current.session, current.agent);
-    back();
-  } catch (error) {
-    composerPane.value?.notify(String((error as Error)?.message ?? error));
-  }
-}
-
 watch(
   () => (target.value ? threadKey(target.value) : null),
-  () => {
-    popover.value = null;
-    confirmDrop.value = false;
-  },
+  () => (popover.value = null),
 );
 
 function setMode(mode: StreamMode): void {
@@ -229,20 +180,9 @@ function setMode(mode: StreamMode): void {
   <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
     <header>
       <slot name="lead" />
-      <button
-        v-if="agent"
-        type="button"
-        class="back"
-        data-testid="chat-back"
-        :title="sessionName"
-        @click="back"
-      >
-        ← {{ sessionName }}
-      </button>
       <h2 id="chat-title">
         <template v-if="session">
-          <span class="target">{{ targetName }}</span>
-          <span v-if="agent" class="kind">{{ agent.kind }}</span>
+          <span class="target">{{ sessionName }}</span>
           <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
           <span class="state" :class="session.activity" data-testid="chat-activity-state">{{
             sessionState(session)
@@ -263,33 +203,6 @@ function setMode(mode: StreamMode): void {
           >
             {{ mode }}
           </button>
-        </div>
-        <div v-if="agent" class="pop">
-          <button
-            type="button"
-            class="chip"
-            :aria-expanded="popover === 'brief'"
-            data-testid="agent-brief"
-            @click="toggle('brief')"
-          >
-            brief
-          </button>
-          <div
-            v-if="popover === 'brief'"
-            class="popover wide brief"
-            role="dialog"
-            aria-label="Agent brief"
-          >
-            <p v-if="brief?.mission" data-testid="agent-mission">{{ brief.mission }}</p>
-            <p v-else-if="brief?.task" data-testid="agent-mission">{{ brief.task }}</p>
-            <p v-else class="muted">No brief.</p>
-            <ul v-if="brief?.attachments.length" data-testid="agent-attachments">
-              <li v-for="(part, index) in brief.attachments" :key="index">
-                {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
-                }}{{ part.missing ? ' · missing' : '' }}
-              </li>
-            </ul>
-          </div>
         </div>
         <div class="pop">
           <button
@@ -325,7 +238,7 @@ function setMode(mode: StreamMode): void {
               type="button"
               role="menuitem"
               data-testid="compact"
-              :aria-label="`Compact ${targetName}`"
+              :aria-label="`Compact ${sessionName}`"
               :disabled="state.connection !== 'open' || compacting"
               @click="compact"
             >
@@ -339,16 +252,6 @@ function setMode(mode: StreamMode): void {
               placeholder="Compact focus"
               aria-label="Optional compact focus"
             />
-            <button
-              v-if="agent && served"
-              type="button"
-              role="menuitem"
-              class="danger"
-              data-testid="drop-agent"
-              @click="dropAgent"
-            >
-              {{ confirmDrop ? 'Confirm: drop this agent' : 'Drop this agent' }}
-            </button>
           </div>
         </div>
       </div>
@@ -396,8 +299,8 @@ function setMode(mode: StreamMode): void {
         :chat="chat"
         :target="target"
         :thread="thread"
-        :target-name="targetName"
-        :agent="agent !== null"
+        :target-name="sessionName"
+        :agent="false"
         :interactive="interactive"
         :served="served"
         :running="running"
@@ -406,6 +309,7 @@ function setMode(mode: StreamMode): void {
         :job-title="jobTitle"
       />
       <ItemDock
+        :unsaved="unsavedItem"
         v-if="item && series"
         :key="series.state.revision"
         ref="itemDock"
@@ -427,21 +331,28 @@ function setMode(mode: StreamMode): void {
       >
         {{ waiting }} waiting on you <span>· Alt+N to open</span>
       </button>
+      <button
+        v-if="!item && unsaved"
+        type="button"
+        class="count"
+        data-testid="unsaved-plan"
+        @click="emit('plan')"
+      >
+        Unsaved plan edit of {{ unsaved }} <span>· Ctrl+O to reopen</span>
+      </button>
       <!-- Hidden, not removed: what is being written comes back, images included. -->
       <div v-show="!item" class="composer-pane">
         <ComposerPane
-          ref="composerPane"
           :desk="desk"
           :chat="chat"
           :launcher="launcher"
           :references="references"
           :commands="commands"
           :session="session"
-          :agent="agent"
           :target="target"
           :thread="thread"
-          :target-name="targetName"
-          :recipient="recipient"
+          :target-name="sessionName"
+          :recipient="sessionName"
           :interactive="interactive"
           :served="served"
           :running="running"
@@ -487,7 +398,6 @@ h2 {
 .target {
   font-family: var(--mono);
 }
-.kind,
 .state {
   font-size: var(--fs-s, 11px);
   font-weight: normal;
@@ -501,17 +411,6 @@ h2 {
   font-size: var(--fs-s, 11px);
   font-weight: normal;
   color: var(--muted, #9c9c96);
-}
-.back {
-  all: unset;
-  cursor: pointer;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--accent, #f59e0b);
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .head-tools {
   margin-left: auto;
@@ -571,25 +470,6 @@ h2 {
   font-family: var(--sans);
   padding: 0;
 }
-.brief {
-  gap: 6px;
-  padding: 8px;
-  font-family: var(--sans);
-  font-size: var(--fs, 12px);
-  max-height: 50vh;
-  overflow-y: auto;
-}
-.brief p {
-  margin: 0;
-  white-space: pre-wrap;
-}
-.brief ul {
-  margin: 0;
-  padding-left: 16px;
-}
-.brief .muted {
-  color: var(--muted, #9c9c96);
-}
 .menu button {
   all: unset;
   cursor: pointer;
@@ -608,9 +488,6 @@ h2 {
 .menu button:disabled {
   opacity: 0.5;
   cursor: default;
-}
-.menu .danger {
-  color: var(--danger, #f87171);
 }
 kbd {
   font-family: var(--mono);

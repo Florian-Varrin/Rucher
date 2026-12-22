@@ -1,0 +1,194 @@
+import { reactive } from 'vue';
+import type { MethodResult } from '@rucher/protocol';
+import type { Desk } from '../desk/store.ts';
+import { droppedEdit, type LineDiff, lineDiff } from './diff.ts';
+import { changed, type Modal, type PlanEdit, planKey } from './store.ts';
+
+export type Plan = MethodResult<'plan.show'>;
+
+// A supervisor's or the session's edit that the current version does not hold.
+export interface Dropped {
+  author: Plan['author'];
+  version: number;
+  content: string;
+  lines: LineDiff;
+}
+
+// The last run of edits made after a version of the agent, when the agent handed in over it.
+export function coveredRun(versions: Plan['versions']): { from: number; edit: number } | null {
+  if (versions.at(-1)?.author !== 'agent') return null;
+  const edit = versions.findLastIndex((version) => version.author !== 'agent');
+  if (edit < 0) return null;
+  const from = versions.slice(0, edit).findLastIndex((version) => version.author === 'agent');
+  return from < 0 ? null : { from: versions[from]!.n, edit: versions[edit]!.n };
+}
+
+interface ErrorData {
+  code?: unknown;
+  version?: number;
+  content?: string;
+}
+
+export function createPlanView(
+  desk: Pick<Desk, 'request'>,
+  modal: Pick<Modal, 'state'>,
+  session: string,
+  agent: string,
+) {
+  const key = planKey(session, agent);
+  const state = reactive({
+    plan: null as Plan | null,
+    questions: [] as MethodResult<'questions.list'>['questions'],
+    dropped: null as Dropped | null,
+    // Lines the latest edit changed against the agent's own last version.
+    edited: null as { author: Plan['author']; lines: LineDiff } | null,
+    error: null as string | null,
+    // Said once a newer version replaced what was being read.
+    updated: null as string | null,
+    saving: false,
+    // A first Esc on a changed text: the next one discards it.
+    leaving: false,
+  });
+  const edit = (): PlanEdit | undefined => modal.state.edits[key];
+
+  async function show(version?: number): Promise<Plan> {
+    return desk.request('plan.show', {
+      session,
+      agent,
+      ...(version === undefined ? {} : { version }),
+    });
+  }
+
+  let reading = 0;
+  // The version this view wrote: its arrival is no news.
+  let written: number | null = null;
+
+  async function load(): Promise<void> {
+    const turn = ++reading;
+    try {
+      const plan = await show();
+      const run = coveredRun(plan.versions);
+      let dropped: Dropped | null = null;
+      if (run) {
+        const [before, made] = await Promise.all([show(run.from), show(run.edit)]);
+        const lines = droppedEdit(before.content, made.content, plan.content);
+        if (lines.added.length + lines.removed.length > 0) {
+          dropped = { author: made.author, version: made.version, content: made.content, lines };
+        }
+      }
+      let edited: { author: Plan['author']; lines: LineDiff } | null = null;
+      const own = plan.versions.findLast((version) => version.author === 'agent');
+      if (plan.author !== 'agent' && own) {
+        const base = await show(own.n);
+        edited = { author: plan.author, lines: lineDiff(base.content, plan.content) };
+      }
+      const { questions } = await desk.request('questions.list', { session, agent, all: true });
+      if (turn !== reading) return;
+      const news = plan.version !== written && plan.version !== state.plan?.version;
+      if (state.plan && news && !edit()) {
+        state.updated = `Version ${plan.version}, by ${plan.author}, replaced what you read.`;
+      }
+      Object.assign(state, { plan, dropped, edited, questions, error: null });
+    } catch (error) {
+      if (turn === reading) state.error = (error as Error).message;
+    }
+  }
+
+  function open(beside?: string): void {
+    const { plan } = state;
+    if (!plan || plan.frozen) return;
+    const current = edit();
+    state.leaving = false;
+    state.updated = null;
+    if (current && changed(current)) return;
+    modal.state.edits[key] = {
+      session,
+      agent,
+      text: beside ?? plan.content,
+      base: plan.version,
+      original: plan.content,
+      ...(beside === undefined
+        ? {}
+        : { refused: { version: plan.version, content: plan.content }, restored: true }),
+    };
+  }
+
+  function write(text: string): void {
+    const current = edit();
+    if (!current || current.text === text) return;
+    current.text = text;
+    state.leaving = false;
+  }
+
+  function discard(): void {
+    delete modal.state.edits[key];
+    state.leaving = false;
+    state.error = null;
+  }
+
+  return {
+    state,
+    edit,
+    load,
+    start: (): void => open(),
+    // The dropped edit's text, beside the current version it would replace.
+    restore(): void {
+      if (state.dropped) open(state.dropped.content);
+    },
+    write,
+    discard,
+    // True when this layer took the Esc.
+    escape(): boolean {
+      const current = edit();
+      if (!current) return false;
+      if (changed(current) && !state.leaving) state.leaving = true;
+      else discard();
+      return true;
+    },
+    async save(): Promise<void> {
+      const current = edit();
+      if (!current || state.saving) return;
+      if (!changed(current) && !current.refused) return discard();
+      const sent = current.text;
+      state.saving = true;
+      state.leaving = false;
+      state.error = null;
+      try {
+        const { version } = await desk.request('plan.save', {
+          session,
+          agent,
+          content: sent,
+          base: current.base,
+        });
+        written = version;
+        const now = edit();
+        // Typed during the save: the edit stays open over what was just saved.
+        if (now && now.text !== sent) {
+          Object.assign(now, {
+            base: version,
+            original: sent,
+            refused: undefined,
+            restored: undefined,
+          });
+        } else delete modal.state.edits[key];
+        modal.state.saved = { session, agent, version };
+      } catch (error) {
+        const data = (error as { data?: ErrorData }).data;
+        const now = edit();
+        if (data?.code === 'PLAN_CHANGED' && now) {
+          now.base = data.version!;
+          now.refused = { version: data.version!, content: data.content! };
+          now.restored = undefined;
+        }
+        state.error = (error as Error).message;
+      } finally {
+        state.saving = false;
+      }
+      const failure = state.error;
+      await load();
+      state.error = failure ?? state.error;
+    },
+  };
+}
+
+export type PlanView = ReturnType<typeof createPlanView>;

@@ -66,6 +66,8 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
   });
   const answered = new Set<string>();
   const visited = new Set<string>();
+  // The plan versions the person saved, by session and agent.
+  const saves = new Map<string, number>();
 
   const key = (item: string): string => `${state.session}/${item}`;
   const listed = (): Map<string, PendingItem> =>
@@ -146,6 +148,14 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
   const lost = (item: PendingItem): boolean =>
     state.option !== null && !item.options.some((option) => option.id === state.option);
 
+  // Changed by nothing but the plan the person just saved.
+  function ownSave(item: PendingItem): boolean {
+    if (item.version === undefined) return false;
+    if (saves.get(`${state.session}/${item.agent}`) !== item.version) return false;
+    const rest = (of: PendingItem): PendingItem => ({ ...of, text: '', version: undefined });
+    return sameChoice(rest(state.item!), rest(item));
+  }
+
   // Follows the list, without ever putting other options under the person's keys.
   function sync(): void {
     if (state.session === null || state.busy) return;
@@ -155,7 +165,8 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
       const current = state.item.id;
       const item = waiting.get(current);
       if (!item) state.frozen = 'gone';
-      else if (!sameChoice(state.item, item) || lost(item)) state.frozen = 'changed';
+      else if (lost(item) || (!sameChoice(state.item, item) && !ownSave(item)))
+        state.frozen = 'changed';
       else {
         state.item = item;
         state.frozen = null;
@@ -223,6 +234,10 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     },
     leave,
     sync,
+    saved(session: string, agent: string, version: number): void {
+      saves.set(`${session}/${agent}`, version);
+      sync();
+    },
     reply(input: ReplyInput): Promise<void> {
       return run(async (session, item) => {
         const written = state.typed[key(item)]?.text;

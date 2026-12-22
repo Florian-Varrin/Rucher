@@ -90,7 +90,7 @@ export function createWorkspaces(
     state.selected[name] = { session: target.session };
   }
 
-  function reveal(target: Target): void {
+  function reveal(target: Target & { agent: null }): void {
     const name = workspaceOf(target.session);
     if (name) {
       open(name);

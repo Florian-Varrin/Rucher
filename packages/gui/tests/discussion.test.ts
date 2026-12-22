@@ -1,8 +1,6 @@
 import { expect, test } from 'vite-plus/test';
-import { type Client, type EventName, type Thread } from '@rucher/protocol';
+import { type Client, type EventName } from '@rucher/protocol';
 import { createChat, threadKey } from '../src/chat/store.ts';
-import { createDiscussions } from '../src/discussion/store.ts';
-import { plannedLine } from '../src/triage/triage.ts';
 
 function fakeClient(answers: Record<string, unknown> = {}) {
   const calls: { method: string; params: unknown }[] = [];
@@ -25,17 +23,6 @@ function fakeClient(answers: Record<string, unknown> = {}) {
   };
   return { client, calls, emit };
 }
-
-const thread = (patch: Partial<Thread> = {}): Thread => ({
-  id: 7,
-  agent: 'plan',
-  item: 'question',
-  n: 2,
-  total: 3,
-  openedAt: '2026-01-01T00:00:00Z',
-  proposal: null,
-  ...patch,
-});
 
 test('a thread has its own conversation, apart from its agent', async () => {
   const { client, calls, emit } = fakeClient();
@@ -93,41 +80,4 @@ test('a thread has its own conversation, apart from its agent', async () => {
     method: 'chat.interrupt',
     params: { target: { to: 'thread', id: 7 } },
   });
-});
-
-test('a thread opens, is found, and the server settles it', async () => {
-  const { client, calls } = fakeClient({
-    'discussion.open': { thread: thread() },
-    'discussion.list': { threads: [thread()] },
-  });
-  const request = client.request.bind(client) as never;
-  const discussions = createDiscussions({ request });
-
-  expect((await discussions.open('s1', 'plan', 'question', 2)).id).toBe(7);
-  expect(calls.at(-1)).toEqual({
-    method: 'discussion.open',
-    params: { session: 's1', agent: 'plan', item: 'question', n: 2 },
-  });
-  expect((await discussions.find('s1', 'plan', 7))?.n).toBe(2);
-  expect(await discussions.find('s1', 'plan', 8)).toBeUndefined();
-
-  await discussions.settle('s1', 7, 'accept');
-  expect(calls.at(-1)).toEqual({
-    method: 'discussion.settle',
-    params: { session: 's1', thread: 7, settle: 'accept' },
-  });
-});
-
-test('a settlement gives back the agents nobody launched, worded for the supervisor', async () => {
-  const planned = [
-    { name: 'fix-cart', kind: 'implement', n: [1, 2] },
-    { name: 'fix-names', kind: 'research', n: [3] },
-  ];
-  const { client } = fakeClient({ 'discussion.settle': { planned } });
-  const discussions = createDiscussions({ request: client.request.bind(client) as never });
-
-  const result = await discussions.settle('s1', 7, 'accept');
-  expect(plannedLine(result.planned)).toBe(
-    'Not launched: ask the session to start fix-cart (implement, findings 1, 2); fix-names (research, finding 3).',
-  );
 });

@@ -158,11 +158,13 @@ test('a Stop button with its key shows beside Send only while the target runs', 
   const view = desk.state
     .snapshot!.workspaces.flatMap((item) => item.sessions)
     .find((item) => item.interface === 'rucher' && item.agents.length > 0)!;
-  const agent = view.agents[0]!.name;
-  desk.state.selected = { session: view.id, agent };
-  desk.state.activities[`${view.id}/${agent}`] = 'idle';
+  desk.state.selected = { session: view.id, agent: null };
+  const runner = desk.state.snapshot!.runners.find(
+    (item) => item.session === view.id && item.agent == null,
+  )!;
+  runner.activity = 'idle';
   expect(await renderChat(desk)).not.toContain('data-testid="interrupt"');
-  desk.state.activities[`${view.id}/${agent}`] = 'working';
+  runner.activity = 'working';
   const html = await renderChat(desk);
   expect(html).toMatch(/<button[^>]*data-testid="interrupt"[^>]*aria-keyshortcuts="Alt\+X"/);
   expect(html).not.toContain('<kbd>esc</kbd>');

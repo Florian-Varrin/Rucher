@@ -485,39 +485,30 @@ test('vim motions are off until the composer toggle turns them on', async () => 
   expect(html).not.toContain('data-testid="vim-mode"');
 });
 
-test("the session's thread goes by its name, an agent's by the agent's", async () => {
+test("the session's thread goes by its name", async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
-  const agent = session.view!.agents[0]!.name;
   const chat = createChat();
-  const render = async (name: string | null) => {
-    desk.select({ session: session.id, agent: name });
-    const reply = { id: 'a1', role: 'assistant' as const, text: 'Done.', at: null, context: [] };
-    loadHistory(chat.thread({ session: session.id, agent: name }), {
-      messages: [reply],
-      start: 0,
-      total: 1,
-    });
-    return renderToString(
-      createSSRApp(ChatView, {
-        desk,
-        chat,
-        launcher: createLauncher(),
-        references: createReferences(),
-      }),
-    );
-  };
-  const main = await render(null);
-  expect(main).toMatch(/class="target"[^>]*>cache</);
-  expect(main).toMatch(/class="gutter" title="cache"[^>]*>cache</);
-  expect(main).toContain('→ cache');
-  expect(main).toContain('Send to cache');
-  expect(main).not.toContain('data-testid="chat-back"');
-  const own = await render(agent);
-  expect(own).toContain(`→ ${agent}`);
-  expect(own).toContain(`title="${agent}"`);
-  expect(own).toContain('← cache');
+  desk.select({ session: session.id, agent: null });
+  const reply = { id: 'a1', role: 'assistant' as const, text: 'Done.', at: null, context: [] };
+  loadHistory(chat.thread({ session: session.id, agent: null }), {
+    messages: [reply],
+    start: 0,
+    total: 1,
+  });
+  const html = await renderToString(
+    createSSRApp(ChatView, {
+      desk,
+      chat,
+      launcher: createLauncher(),
+      references: createReferences(),
+    }),
+  );
+  expect(html).toMatch(/class="target"[^>]*>cache</);
+  expect(html).toMatch(/class="gutter" title="cache"[^>]*>cache</);
+  expect(html).toContain('→ cache');
+  expect(html).toContain('Send to cache');
   desk.stop();
 });
 
@@ -941,7 +932,7 @@ test('the composer shows on every session a message can reach', async () => {
   desk.stop();
 });
 
-test('attached from an agent, the main shows even when its message then fails', async () => {
+test('a terminal session is attached even when its message then fails', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), {
     attach: (client) => {
@@ -955,9 +946,8 @@ test('attached from an agent, the main shows even when its message then fails', 
   });
   await desk.start();
   const session = desk.state.sessions.find((item) => item.name === 'term-free')!.id;
-  const written = { session, agent: 'redis-plan' };
   const main = { session, agent: null };
-  desk.select(written);
+  desk.select(main);
   const result = await chat.submit(main, 'go on', {
     agents: ['redis-plan'],
     workspace: 'shop',
@@ -965,17 +955,13 @@ test('attached from an agent, the main shows even when its message then fails', 
     images: [],
     launcher: { open: () => Promise.resolve(), setName: () => {} },
     mainOnly: true,
-    attach: () => attachForMain(desk, written, () => desk.state.selected),
+    attach: () => attachForMain(desk, main),
     beforeSend: () => expect(desk.state.selected).toEqual(main),
   });
   expect(result).toBe('failed');
   expect(desk.state.selected).toEqual(main);
   expect(JSON.stringify(chat.thread(main).items)).toContain('the main is closing');
 
-  const elsewhere = { session: desk.state.sessions[0]!.id, agent: null };
-  desk.select(elsewhere);
-  await attachForMain(desk, written, () => desk.state.selected);
-  expect(desk.state.selected).toEqual(elsewhere);
   desk.stop();
 });
 

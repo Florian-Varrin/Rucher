@@ -1,16 +1,11 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { createSSRApp } from 'vue';
-import { renderToString } from 'vue/server-renderer';
 import { memoryTransportPair, type NextOptionData } from '@rucher/protocol';
-import { createCenter } from '../src/center/center.ts';
 import { type CompletionData, harnessName, ranked, suggest } from '../src/chat/complete.ts';
-import { openReport } from '../src/desk/actions.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { typedForm, typedOption } from '../src/report/options.ts';
+import { typedForm, typedOption } from '../src/report/typed.ts';
 import { createReport } from '../src/report/store.ts';
-import ReportCard from '../src/report/ReportCard.vue';
 import type { Command } from '../src/shell/commands.ts';
 import { slashCall, slashCommands } from '../src/shell/slash.ts';
 
@@ -194,34 +189,19 @@ function mockPlatform(): Platform {
   };
 }
 
-test('an action opens the report card with its option, whatever card the agent has', async () => {
+test('a typed action is carried out through the option the server lists', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const survey = view.agents.find((item) => item.name === 'redis-survey')!;
-  const center = createCenter();
-  await openReport(desk, center, view.id, survey.name, 'inject');
-  expect(center.state.view).toEqual({
-    type: 'report',
-    session: view.id,
-    agent: 'redis-survey',
-    pick: 'inject',
-  });
-  expect(center.state.asked).toBe(1);
-
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
   const report = createReport(desk);
-  const { options } = (await report.load(view.id, 'redis-survey'))!;
+  const { options } = (await report.load(session, 'redis-survey'))!;
   const picked = typedOption(options, 'inject')!;
-  expect((await report.next(view.id, 'redis-survey', picked)).done).toBe(
+  expect((await report.next(session, 'redis-survey', picked)).done).toBe(
     'redis-survey injected (1 line).',
   );
-  expect(await report.modify(view.id, 'redis-bench', 'go on')).toBe(
+  expect(await report.modify(session, 'redis-bench', 'go on')).toBe(
     'redis-bench revises its work.',
   );
-  const html = await renderToString(
-    createSSRApp(ReportCard, { desk, session: view.id, agent: 'redis-review', pick: 'apply' }),
-  );
-  expect(html).toContain('data-testid="report-card"');
   desk.stop();
 });
 

@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import CenterView from './center/CenterView.vue';
-import { centerCard, closesCenter, createCenter } from './center/center.ts';
-import { composerFocused, focusComposer, submitComposer } from './center/gestures.ts';
+import { composerFocused, focusComposer, submitComposer } from './chat/focus.ts';
 import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
@@ -17,7 +15,7 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout, leaveSide } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openLaunchProposal, openReport, spawnAgent } from './desk/actions.ts';
+import { openLaunchProposal, openMadeProposal, spawnAgent } from './desk/actions.ts';
 import { createSeries } from './item/store.ts';
 import { launchActions } from './launch/commands.ts';
 import type { AgentView } from './desk/status.ts';
@@ -39,6 +37,10 @@ import {
 import { requestedProposals } from './launch/launch.ts';
 import { slashCommands } from './shell/slash.ts';
 import { createReport } from './report/store.ts';
+import { typedOption } from './report/typed.ts';
+import Modal from './modal/Modal.vue';
+import { createModal } from './modal/store.ts';
+import { createNotice } from './shell/notice.ts';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
@@ -58,7 +60,8 @@ const desk = createDesk(currentPlatform(), {
     editors.attach(client);
   },
 });
-const center = createCenter();
+const modal = createModal();
+const notice = createNotice();
 const series = createSeries({
   desk,
   chat,
@@ -125,8 +128,27 @@ const selectedThread = computed(() =>
 );
 const openedItem = computed(() => {
   const current = series.state;
-  if (current.session !== selectedSession.value?.id || state.selected?.agent) return undefined;
+  if (current.session !== selectedSession.value?.id) return undefined;
   return current.item ?? undefined;
+});
+const unsaved = computed(() => modal.unsaved(selectedSession.value?.id));
+const unsavedItem = computed(() => {
+  const session = selectedSession.value?.id;
+  const about = openedItem.value?.detail;
+  return session && about?.type === 'plan' ? modal.pending(session, about.agent) : undefined;
+});
+watch(
+  () => modal.state.saved,
+  (saved) => saved && series.saved(saved.session, saved.agent, saved.version),
+);
+// What Ctrl+O reads: the open item's detail, else an unsaved plan edit.
+const readable = computed(() => {
+  const session = selectedSession.value?.id;
+  if (!session) return undefined;
+  const about = openedItem.value?.detail;
+  if (about && about.type !== 'raw') return { type: about.type, session, agent: about.agent };
+  const edit = unsaved.value;
+  return edit ? { type: 'plan' as const, session, agent: edit.agent } : undefined;
 });
 const sessionsOfWorkspace = computed(() =>
   (treeOf(state).find((item) => item.name === workspace.value)?.sessions ?? []).filter(
@@ -165,8 +187,10 @@ const host: CommandHost = {
     return openedItem.value !== undefined || (selectedSession.value?.pending.length ?? 0) > 0;
   },
   get canOpenDetail() {
-    const type = openedItem.value?.detail?.type;
-    return view.current === 'sessions' && type !== undefined && type !== 'raw';
+    return view.current === 'sessions' && readable.value !== undefined;
+  },
+  get modalOpen() {
+    return modal.state.view !== null;
   },
   get canModify() {
     return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
@@ -175,18 +199,15 @@ const host: CommandHost = {
     return served.value !== null && selectedThread.value !== undefined;
   },
   get running() {
-    return served.value !== null && targetRuns(state, served.value.session, served.value.agent);
+    return served.value !== null && targetRuns(state, served.value.session, null);
   },
   get canCompact() {
     return (
       served.value !== null &&
-      runnerOf(state, served.value.session, served.value.agent)?.compact === true &&
-      !isCompacting(state, served.value.session, served.value.agent) &&
+      runnerOf(state, served.value.session, null)?.compact === true &&
+      !isCompacting(state, served.value.session, null) &&
       chat.threads[threadKey(served.value)]?.compactAsked !== true
     );
-  },
-  get canDropAgent() {
-    return served.value?.agent != null;
   },
   get canResume() {
     return selectedSession.value?.can.resume === true;
@@ -210,7 +231,6 @@ const host: CommandHost = {
   },
   focusComposer() {
     series.leave();
-    center.close();
     void focusComposer();
   },
   get composing() {
@@ -230,16 +250,6 @@ const host: CommandHost = {
   closeSession() {
     if (state.selected) desk.closeSession(state.selected.session).catch(fail);
   },
-  selectMain() {
-    if (state.selected) desk.select({ session: state.selected.session, agent: null });
-  },
-  moveAgent(delta) {
-    const selected = state.selected;
-    if (!selected) return;
-    const names = [null, ...(selectedSession.value?.view?.agents.map((item) => item.name) ?? [])];
-    const next = step(names, selected.agent, delta);
-    if (next !== undefined) desk.select({ session: selected.session, agent: next });
-  },
   moveSession(delta) {
     const list = sessionsOfWorkspace.value.map((item) => item.id);
     const next = step(list, state.selected?.session, delta);
@@ -248,15 +258,12 @@ const host: CommandHost = {
     }
   },
   openPending() {
-    const session = selectedSession.value;
-    if (!session) return;
-    const opened = openedItem.value !== undefined;
-    center.close();
-    if (opened) series.skip();
+    if (!selectedSession.value) return;
+    if (openedItem.value !== undefined) series.skip();
     else open();
   },
   openDetail() {
-    if (openedItem.value) detail(openedItem.value);
+    if (readable.value) modal.open(readable.value);
   },
   async next(args) {
     const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
@@ -269,9 +276,16 @@ const host: CommandHost = {
     if (typeof found === 'string') return found;
     const { session, agent } = found;
     const item = selectedSession.value?.pending.find((one) => one.agent === agent.name);
-    if (action || !item) await openReport(desk, center, session, agent.name, action);
-    else open(item.id);
-    return null;
+    if (!action) {
+      if (!item) return `${agent.name} has nothing to answer.`;
+      open(item.id);
+      return null;
+    }
+    try {
+      return await carry(session, agent.name, action, item?.id);
+    } catch (error) {
+      return (error as Error).message;
+    }
   },
   async modify(args) {
     const [, name, text] = /^(\S+)\s+([\s\S]+)$/.exec(args) ?? [];
@@ -279,7 +293,7 @@ const host: CommandHost = {
     const found = waitingAgent(name);
     if (typeof found === 'string') return found;
     try {
-      center.finish(await createReport(desk).modify(found.session, found.agent.name, text));
+      notice.show(await createReport(desk).modify(found.session, found.agent.name, text));
       return null;
     } catch (error) {
       return (error as Error).message;
@@ -297,14 +311,6 @@ const host: CommandHost = {
   compact(focus) {
     if (state.selected) void chat.compact(state.selected, focus, host.running);
   },
-  dropAgent() {
-    const target = state.selected;
-    if (!target?.agent) return;
-    desk
-      .closeAgent(target.session, target.agent)
-      .then(() => desk.select({ session: target.session, agent: null }))
-      .catch(fail);
-  },
   resume() {
     if (state.selected) desk.resumeSession(state.selected.session).catch(fail);
   },
@@ -321,18 +327,36 @@ const host: CommandHost = {
 function open(item?: string): void {
   const session = selectedSession.value?.id;
   if (!session) return;
-  desk.select({ session, agent: null });
-  center.close();
   series.open(session, item);
   void nextTick(() => chatView.value?.focusItem());
 }
 
-function detail(item: PendingItem): void {
-  const session = selectedSession.value?.id;
-  const about = item.detail;
-  if (!session || !about || about.type === 'raw') return;
-  const type = about.type === 'triage' ? 'triage' : 'report';
-  center.open({ type, session, agent: about.agent });
+// An action typed after an agent's name. One that asks something first opens the item instead.
+async function carry(
+  session: string,
+  agent: string,
+  typed: string,
+  item: string | undefined,
+): Promise<string | null> {
+  const report = createReport(desk);
+  const options = (await report.load(session, agent))?.options ?? [];
+  const option = typedOption(options, typed);
+  if (!option) return `${typed} is not offered now.`;
+  const asks = option.type === 'promote' || (option.type === 'send-back' && !option.round);
+  if (!asks) {
+    const result = await report.next(session, agent, option);
+    if (result.proposal) {
+      await openMadeProposal(desk, launcher, session, result.proposal);
+      return null;
+    }
+    if (!['questions', 'triage', 'promote'].includes(result.open ?? '')) {
+      notice.show(result.done);
+      return null;
+    }
+  }
+  if (!item) return `${agent} has nothing to answer.`;
+  open(item);
+  return null;
 }
 
 function editProposal(item: PendingItem): void {
@@ -343,31 +367,24 @@ function editProposal(item: PendingItem): void {
   void openLaunchProposal(desk, launcher, session.id, proposal);
 }
 
-async function openItemsOf(session: string, agent: string, thread?: number): Promise<void> {
-  await desk.refresh().catch(fail);
-  if (selectedSession.value?.id !== session) return;
-  const item = selectedSession.value.pending.find(
-    (one) => one.agent === agent && (thread === undefined || one.thread?.id === thread),
-  );
-  if (item) open(item.id);
-}
-
 watch(
   () => JSON.stringify(selectedSession.value?.pending),
   () => {
     if (series.state.session === selectedSession.value?.id) series.sync();
   },
 );
+// What is read, like what is answered, belongs to the session in view.
 watch(
-  () => [state.selected?.session, state.selected?.agent],
-  ([session, agent]) => {
-    if (session !== series.state.session || agent) series.leave();
+  () => state.selected?.session,
+  (session) => {
+    if (session !== series.state.session) series.leave();
+    if (modal.state.view && modal.state.view.session !== session) modal.close();
   },
 );
 watch(
   () => series.state.item?.id,
   (current, before) => {
-    if (!current && before && !center.state.view.type.startsWith('report')) {
+    if (!current && before) {
       void focusComposer();
     }
   },
@@ -375,7 +392,13 @@ watch(
 
 function openAgent(name: string): void {
   const session = state.selected?.session;
-  if (session) desk.select({ session, agent: name });
+  if (session) modal.open({ type: 'thread', session, agent: name });
+}
+
+// The element the modal opened from is gone.
+function returnFocus(): void {
+  if (openedItem.value) chatView.value?.focusItem();
+  else void focusComposer();
 }
 
 const dismissals = computed(() =>
@@ -440,7 +463,6 @@ watch(
   },
   { immediate: true },
 );
-const panel = computed(() => centerCard(center.state.view) !== null);
 for (const side of ['left', 'right'] as const) {
   watch(
     () => layout.hidden[side],
@@ -460,26 +482,13 @@ watch(
       .find((item) => item.id === wanted.session);
     if (!session) return;
     state.opening = null;
+    modal.close();
     workspaces.reveal({ session: session.id, agent: null });
     const item = session.pending.find((one) => one.agent === wanted.agent);
     if (item) void nextTick(() => open(item.id));
   },
 );
 
-watch(
-  () => [state.selected?.session, state.selected?.agent],
-  () => {
-    if (closesCenter(center.state.view, state.selected)) center.close();
-  },
-);
-watch(
-  () => center.state.view.type,
-  (type, before) => {
-    if (type !== 'chat' || before === 'chat') return;
-    if (openedItem.value) void nextTick(() => chatView.value?.focusItem());
-    else void focusComposer();
-  },
-);
 watch(workspace, (name) => {
   if (editors.state.open && editors.state.workspace !== name) void editors.setWorkspace(name);
 });
@@ -555,44 +564,14 @@ onUnmounted(() => {
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
       <main class="center" data-testid="panel-center">
         <div class="stage">
-          <CenterView
-            v-if="panel"
-            :desk="desk"
-            :launcher="launcher"
-            :center="center"
-            @items="openItemsOf"
-          >
-            <template #lead>
-              <button
-                type="button"
-                class="toggle"
-                data-testid="toggle-sessions"
-                :aria-label="layout.hidden.left ? 'Show sessions' : 'Hide sessions'"
-                title="Sessions (Alt+S)"
-                @click="layout.toggle('left')"
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM8 4v12" /></svg>
-              </button>
-            </template>
-            <template #trail>
-              <button
-                type="button"
-                class="toggle"
-                data-testid="toggle-jobs"
-                :aria-label="layout.hidden.right ? 'Show jobs' : 'Hide jobs'"
-                title="Jobs (Alt+D)"
-                @click="layout.toggle('right')"
-              >
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
-              </button>
-            </template>
-          </CenterView>
           <Chat
-            v-show="!panel"
             ref="chatView"
             :series="series"
+            :unsaved="unsaved?.agent"
+            :unsaved-item="unsavedItem"
             @edit="editProposal"
-            @detail="detail"
+            @detail="host.openDetail"
+            @plan="host.openDetail"
             @pending="open()"
             :desk="desk"
             :chat="chat"
@@ -632,7 +611,7 @@ onUnmounted(() => {
           :desk="desk"
           :session="selectedSession"
           :workspace="workspaces.active.value"
-          :composing="!panel && !openedItem"
+          :composing="!openedItem"
         />
       </main>
       <Splitter
@@ -651,9 +630,10 @@ onUnmounted(() => {
           ref="jobsView"
           :desk="desk"
           :chat="chat"
-          :center="center"
+          :notice="notice"
           :session="selectedSession"
           :current="openedItem?.id"
+          :viewing="modal.state.view?.type === 'thread' ? modal.state.view.agent : undefined"
           @open="(item) => open(item.id)"
           @agent="openAgent"
         />
@@ -679,6 +659,7 @@ onUnmounted(() => {
       :workspace="workspace"
       @close="view.set('sessions')"
     />
+    <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"
       :actions="paletteActions"

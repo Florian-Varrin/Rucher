@@ -5,7 +5,16 @@ import type { PendingItem, PendingOption } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import ItemDock from '../src/item/ItemDock.vue';
 import { optionRows } from '../src/item/rows.ts';
-import { ARM_MS, asksForm, digitRow, recommendedRow, skipped } from '../src/item/series.ts';
+import {
+  ARM_MS,
+  asksForm,
+  digitRow,
+  isHeldPick,
+  recommendedRow,
+  skipped,
+} from '../src/item/series.ts';
+import { heldCall } from '../src/item/raw.ts';
+import { plainLine } from '../src/chat/tools.ts';
 import { createSeries } from '../src/item/store.ts';
 
 const option = (id: string, extra: Partial<PendingOption> = {}): PendingOption => ({
@@ -324,4 +333,105 @@ test('a discussed item shows its thread and what the agent proposes', async () =
   );
   expect(html).toContain('It leaks a socket.');
   expect(html).toContain('fix it');
+});
+
+test('a held key picks nothing, a held arrow still moves', () => {
+  const held = (key: string, repeat = true) => isHeldPick({ key, repeat } as KeyboardEvent);
+  expect(['Enter', '1', 'a'].map((key) => held(key))).toEqual([true, true, true]);
+  expect(held('ArrowDown')).toBe(false);
+  expect(held('Enter', false)).toBe(false);
+});
+
+test('a held call reads once: its input leaves out what the line quotes', () => {
+  const raw = (input: object) => JSON.stringify(input, null, 2);
+  expect(heldCall('runs `ls -a`', raw({ command: 'ls -a' }))).toEqual({
+    text: 'runs `ls -a`',
+    raw: null,
+  });
+  expect(heldCall('runs `ls -a`', raw({ command: 'ls -a\n', why: 'look' }))).toEqual({
+    text: 'runs `ls -a`',
+    raw: 'why: look',
+  });
+  const two = 'pnpm test # quick check\nrm -rf ~/work';
+  expect(heldCall('runs `pnpm test # quick check rm -rf ~/work`', raw({ command: two }))).toEqual({
+    text: 'runs',
+    raw: two,
+  });
+  const long = 'echo one\necho two && echo three';
+  expect(heldCall('runs `echo one echo…`', raw({ command: long }))).toEqual({
+    text: 'runs',
+    raw: long,
+  });
+  expect(heldCall('uses a tool', raw({ count: 2 }))).toEqual({
+    text: 'uses a tool',
+    raw: raw({ count: 2 }),
+  });
+  expect(heldCall('uses a tool', 'not JSON')).toEqual({ text: 'uses a tool', raw: 'not JSON' });
+});
+
+test("the person's own plan save leaves the item answerable, another one's does not", () => {
+  const { series, listed } = world([]);
+  const plan = (version: number) =>
+    item('p', { detail: { type: 'plan', agent: 'cart' }, version, text: `v${version}` });
+  listed.push(plan(1));
+  series.open('s1');
+  listed[0] = plan(2);
+  series.sync();
+  expect(series.state.frozen).toBe('changed');
+  series.saved('s1', 'cart', 2);
+  expect([series.state.frozen, series.state.item?.text]).toEqual([null, 'v2']);
+  listed[0] = plan(3);
+  series.sync();
+  expect(series.state.frozen).toBe('changed');
+});
+
+test('a plan item with an unsaved edit says its approval waits', async () => {
+  const html = await renderToString(
+    createSSRApp(ItemDock, {
+      desk: { state: { runners: [], snapshot: null } },
+      chat: {},
+      series: { state: { ids: ['a'], typed: {} }, textOf: () => '' },
+      session: 's1',
+      item: item('a', { type: 'plan' }),
+      kept: '',
+      unsaved: 'here',
+    } as never),
+  );
+  expect(html).toContain('data-testid="item-unsaved"');
+});
+
+test('a held call shows what would not be drawn, and never counts it as quoted', () => {
+  const hidden = {
+    control: ['\u001b', '\\u001b'],
+    backspace: ['\u0008', '\\u0008'],
+    carriage: ['\r', '\\u000d'],
+    zeroWidth: ['\u200b', '\\u200b'],
+    direction: ['\u202e', '\\u202e'],
+    joiner: ['\u200d', '\\u200d'],
+    separator: ['\u2028', '\\u2028'],
+    paragraph: ['\u2029', '\\u2029'],
+    filler: ['\u3164', '\\u3164'],
+    selector: ['\ufe00', '\\ufe00'],
+    emojiSelector: ['\ufe0f', '\\ufe0f'],
+    farSelector: ['\u{e0101}', '\\u{e0101}'],
+    braille: ['\u2800', '\\u2800'],
+    noBreakSpace: ['\u00a0', '\\u00a0'],
+    wideSpace: ['\u3000', '\\u3000'],
+    surrogate: ['\ud800', '\\ud800'],
+  } as const;
+  for (const [char, shown] of Object.values(hidden)) {
+    const command = `ls ${char}x`;
+    const held = heldCall(`runs \`${command}\``, JSON.stringify({ command }));
+    expect(held.raw).toContain(shown);
+    expect(`${held.text}${held.raw}`).not.toContain(char);
+    expect(plainLine(`runs \`${command}\``)).toBe(`runs ls ${shown}x`);
+  }
+  const plain = 'echo é 👩‍💻 ❤\ufe0f ❤\ufe0f\u200d🔥 ✓';
+  expect(heldCall(`runs \`${plain}\``, JSON.stringify({ command: plain }))).toEqual({
+    text: `runs \`${plain}\``,
+    raw: null,
+  });
+  expect(heldCall('runs `ls`', JSON.stringify({ command: 'ls', why: 'a\nb: c' })).raw).toBe(
+    'why: "a\\nb: c"',
+  );
 });

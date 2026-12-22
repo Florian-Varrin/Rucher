@@ -391,8 +391,17 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     return agent;
   }
 
+  const plans = new Map<string, string>();
+
   return (method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
+      case 'plan.show': {
+        const content = plans.get(String(params.agent)) ?? '## Plan\n\n1. Cache the products.';
+        return { version: 1, author: 'agent', content, frozen: false, versions: [] };
+      }
+      case 'plan.save':
+        plans.set(String(params.agent), String(params.content));
+        return { version: 1 };
       case 'agent.context': {
         const agent = agentNamed(params.agent);
         return {
