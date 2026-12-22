@@ -122,6 +122,33 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   });
 });
 
+test('a message sent during a turn waits above the composer, then enters where it was read', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const main = { session: desk.state.selected!.session, agent: null };
+  await chat.open(main);
+  const thread = chat.thread(main);
+  const at = (text: string) =>
+    thread.items.findIndex((item) => item.kind === 'message' && item.text === text);
+
+  await chat.send(main, { to: 'main' }, 'add a test', { working: [] });
+  await chat.send(main, { to: 'main' }, 'and the docs', { working: [] });
+  await chat.send(main, { to: 'main' }, 'never mind', { working: [] });
+  expect(thread.queued.map((item) => item.text)).toEqual(['and the docs', 'never mind']);
+  expect(at('and the docs')).toBe(-1);
+  await chat.withdraw(main, thread.queued[1]!.id);
+  expect(thread.queued.map((item) => item.text)).toEqual(['and the docs']);
+
+  await until(() => at('Mocked reply to: add a test') >= 0);
+  expect(thread.queued).toEqual([]);
+  expect(thread.items[at('and the docs') - 1]).toMatchObject({ kind: 'tools' });
+  expect(at('and the docs')).toBeGreaterThan(at('add a test'));
+  expect(at('and the docs')).toBeLessThan(at('Mocked reply to: add a test'));
+  expect(at('never mind')).toBe(-1);
+  desk.stop();
+});
+
 test('assistant markdown is escaped and keeps a small subset', () => {
   expect(markdownBlocks('**bold** <script>')).toEqual([
     { type: 'text', text: '**bold** <script>' },

@@ -14,7 +14,7 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
-  // Only on a line the human just sent: history shows an [image] marker in the text.
+  // Only on a line sent from this client: history shows an [image] marker in the text.
   images?: ChatImage[];
 }
 
@@ -73,8 +73,16 @@ type HistoryEntry = HistoryPage['messages'][number];
 // The messages-only view of the main hides reasoning and tools; an agent's thread shows them.
 export type StreamMode = 'full' | 'messages';
 
+// Sent while the runner works, and not read by the model yet: apart from the items.
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  images?: ChatImage[];
+}
+
 export interface Thread {
   items: ThreadItem[];
+  queued: QueuedMessage[];
   mode: StreamMode;
   history: 'none' | 'loading' | 'loaded';
   // Entries before the oldest one loaded, and in the whole conversation: null from a server that
@@ -96,12 +104,15 @@ export interface Thread {
 export type ChatEvent =
   | ({ type: 'delta' } & EventPayload<'chat.delta'>)
   | ({ type: 'message' } & EventPayload<'chat.message'>)
+  | ({ type: 'queued' } & EventPayload<'chat.queued'>)
+  | ({ type: 'withdrawn' } & EventPayload<'chat.withdrawn'>)
   | ({ type: 'reasoning' } & EventPayload<'chat.reasoning'>)
   | ({ type: 'tool' } & EventPayload<'chat.tool'>);
 
 export function newThread(mode: StreamMode): Thread {
   return {
     items: [],
+    queued: [],
     mode,
     history: 'none',
     start: null,
@@ -218,8 +229,26 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       const item = message(thread, event.messageId, event.role);
       item.text = event.text;
       item.streaming = false;
+      const sent = thread.queued.findIndex((each) => each.id === event.messageId);
+      if (sent >= 0) thread.queued.splice(sent, 1);
       break;
     }
+    case 'queued':
+      if (!thread.queued.some((each) => each.id === event.messageId)) {
+        thread.queued.push({ id: event.messageId, text: event.text });
+      }
+      break;
+    case 'withdrawn':
+      thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
+      removeItem(thread, event.messageId);
+      if (event.reason === 'stopped') {
+        addNotice(
+          thread,
+          `unread-${event.messageId}`,
+          `Never read, its runner stopped: ${event.text}`,
+        );
+      }
+      break;
     case 'reasoning': {
       const item = message(thread, event.messageId, 'assistant');
       const duration = event.durationMs ?? null;
@@ -277,22 +306,23 @@ export function addUserMessage(
   });
 }
 
+// The server's text marks each image with a line: this client shows the ones it sent instead.
+export function showSent(thread: Thread, id: string, text: string, images: ChatImage[]): void {
+  const item = findMessage(thread, id) ?? thread.queued.find((each) => each.id === id);
+  if (item) Object.assign(item, { text, images });
+}
+
 export function addNotice(thread: Thread, id: string, text: string): void {
   thread.items.push({ kind: 'notice', id, text });
 }
 
-// Delivered with the human's message, the lines go before the message this client just sent.
 export function addContext(
   thread: Thread,
   id: string,
   lines: string[],
   via: ContextItem['via'],
 ): void {
-  const item: ContextItem = { kind: 'context', id, lines, via };
-  const last = thread.items.at(-1);
-  if (via === 'prompt' && last?.kind === 'message' && last.role === 'user') {
-    thread.items.splice(-1, 0, item);
-  } else thread.items.push(item);
+  thread.items.push({ kind: 'context', id, lines, via });
 }
 
 interface EntryItems {
@@ -360,13 +390,19 @@ function toolIds(items: ThreadItem[]): Set<string> {
   );
 }
 
-// Whether the live stream already shows the entry: a message by its place among the live
-// messages, matched from the newest after the ones already matched, calls by their ids, thinking
-// by its text.
+function merges(text: string, message: MessageItem): boolean {
+  return message.role === 'user' && text.includes(`${message.text}\n`);
+}
+
+// Whether the live stream already shows the entry: a human's message by its id, any other by its
+// place among the live messages, matched from the newest after the ones already matched, calls by
+// their ids, thinking by its text.
 function liveHas(items: ThreadItem[], skip: number) {
-  const keys = items
-    .filter((item): item is MessageItem => item.kind === 'message' && item.text !== '')
-    .map((item) => `${item.role}\n${item.text}`);
+  const ids = new Set(items.map((item) => item.id));
+  const messages = items.filter(
+    (item): item is MessageItem => item.kind === 'message' && item.text !== '',
+  );
+  const keys = messages.map((item) => `${item.role}\n${item.text}`);
   const tools = toolIds(items);
   const thoughts = items.flatMap((item) =>
     item.kind === 'message' && item.reasoning ? [item.reasoning.text] : [],
@@ -376,6 +412,13 @@ function liveHas(items: ThreadItem[], skip: number) {
   const shown = ({ entry, key }: EntryItems): boolean => {
     if (entry.kind === 'agent') return logged.has(entry.id);
     if (entry.text !== '') {
+      if (entry.role === 'user' && ids.has(entry.id)) {
+        const place = messages.findLastIndex((item) => item.id === entry.id);
+        if (place >= 0) next = Math.min(next, place - 1);
+        // Messages read together are one entry, under the last one's id.
+        while (next >= 0 && merges(entry.text, messages[next]!)) next--;
+        return true;
+      }
       if (next < 0 || keys[next] !== key) return false;
       next--;
       return true;
@@ -430,6 +473,12 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   const added = fresh({ ...thread, items: live }, kept);
   thread.items = [...added.flatMap((each) => each.items), ...live];
   markHistory(thread, added);
+  if (page.queued) {
+    const known = new Map(thread.queued.map((each) => [each.id, each]));
+    thread.queued = page.queued.map(
+      ({ messageId, text }) => known.get(messageId) ?? { id: messageId, text },
+    );
+  }
   thread.history = 'loaded';
   thread.start = page.start ?? null;
   thread.total = page.total ?? null;

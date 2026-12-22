@@ -5,6 +5,7 @@ import { AsyncQueue } from '@rucher/core';
 let stream = new AsyncQueue<unknown>();
 let prompted: AsyncIterable<unknown> | undefined;
 let contextUsage: unknown;
+const cancellable = new Set<string>();
 const queries: { options: Record<string, unknown> }[] = [];
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -24,6 +25,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
         return Promise.resolve();
       },
       close: () => stream.close(),
+      cancelAsyncMessage: (id: string) => Promise.resolve(cancellable.has(id)),
       getContextUsage: () => Promise.resolve(contextUsage),
     };
   },
@@ -329,4 +331,67 @@ test('images alone are sent without an empty text block', async () => {
   const second = (await sent.next()).value as { message: { content: { type: string }[] } };
   expect(second.message.content.map((block) => block.type)).toEqual(['image', 'text']);
   await runner.close();
+});
+
+test('a message is delivered where the stream says the model reads it, once, or taken back', async () => {
+  stream = new AsyncQueue<unknown>();
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  });
+  const runner = harness.start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  expect(queries.at(-1)?.options).toMatchObject({ extraArgs: { 'replay-user-messages': null } });
+  const [first, folded, merged, gone] = [
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+    '00000000-0000-4000-8000-000000000003',
+    '00000000-0000-4000-8000-000000000004',
+  ] as const;
+  for (const id of [first, folded, merged, gone]) await runner.send({ id, text: id });
+  cancellable.add(gone);
+  expect(await runner.withdraw!(gone)).toBe(true);
+  expect(await runner.withdraw!(folded)).toBe(false);
+
+  const replay = (uuid: string) => ({
+    type: 'user',
+    uuid,
+    isReplay: true,
+    parent_tool_use_id: null,
+    message: { role: 'user', content: 'x' },
+  });
+  stream.push(replay(first));
+  stream.push({
+    type: 'user',
+    uuid: 'r1',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+  });
+  stream.push(replay(folded));
+  stream.push({ type: 'system', subtype: 'status', user_message_uuids: [first, folded] });
+  stream.push({ type: 'system', subtype: 'status', user_message_uuids: [merged] });
+  stream.push(replay(gone));
+  stream.close();
+  const seen: string[] = [];
+  for await (const event of runner.events()) {
+    if (event.type === 'delivered') seen.push(event.id);
+    if (event.type === 'tool') seen.push(event.status);
+  }
+  expect(seen).toEqual([first, 'done', folded, merged]);
+  expect(await runner.withdraw!(first)).toBe(false);
 });

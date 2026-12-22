@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server as NetServer, type Socket } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
@@ -406,9 +407,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.send': async (params: ChatSendParams) => ({
       accepted: await runners.send(
         params.session,
-        { text: params.text, ...(params.images?.length ? { images: params.images } : {}) },
+        {
+          id: params.messageId ?? randomUUID(),
+          text: params.text,
+          ...(params.images?.length ? { images: params.images } : {}),
+        },
         params.target,
       ),
+    }),
+    'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
+      withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
     }),
     'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
       interrupted: await runners.interrupt(params.session, params.target),
@@ -431,6 +439,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(params.before === undefined ? {} : { before: params.before }),
         ...(params.after === undefined ? {} : { after: params.after }),
       };
+      // Called once the transcript is read, so what the model read meanwhile no longer waits.
+      const waiting = (agent?: string, thread?: number) =>
+        params.before === undefined && params.after === undefined
+          ? { queued: runners.queued(session.id, agent, thread) }
+          : {};
       const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
       const timed = (page: HistoryPage) =>
         page.messages.map((message) => ({ ...message, at: message.at ?? null }));
@@ -444,14 +457,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           discussion.settledAt,
           query,
         );
-        return { ...page, messages: timed(page) };
+        return { ...page, messages: timed(page), ...waiting(agent.name, discussion.id) };
       }
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
         const page = agent.harnessRef
           ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
           : { messages: [], start: 0, total: 0 };
-        return { ...page, messages: timed(page) };
+        return { ...page, messages: timed(page), ...waiting(agent.name) };
       }
       const lines = carnet.agentLines.list(session.id, AGENT_LINES_HISTORY);
       const ref = session.harnessRef ?? session.id;
@@ -466,7 +479,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         query,
         HISTORY_MAX,
       );
-      return { ...page, messages };
+      return { ...page, messages, ...waiting() };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);

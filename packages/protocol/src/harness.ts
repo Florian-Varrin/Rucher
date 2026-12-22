@@ -79,6 +79,8 @@ export interface Harness {
 }
 
 export interface RunnerInput {
+  // A uuid: with `capabilities.delivery`, the runner reports the message `delivered` under it.
+  id?: string;
   text: string;
   images?: { mediaType: string; data: string }[];
 }
@@ -101,6 +103,8 @@ export interface Runner {
     scope?: PermissionScope,
   ): boolean;
   compact?(focus?: string): Promise<void>;
+  // Takes back a message the model has not read; false when it is too late.
+  withdraw?(id: string): Promise<boolean>;
   setEffort?(effort: Effort): Promise<void>;
   readUsage?(): Promise<LiveUsage>;
 }
@@ -108,6 +112,8 @@ export interface Runner {
 export type RunnerEvent =
   | { type: 'delta'; messageId: string; text: string }
   | { type: 'message'; messageId: string; role: 'assistant' | 'user'; text: string }
+  // The model reads this message now: the events before it came first, the ones after it next.
+  | { type: 'delivered'; id: string }
   | { type: 'reasoning'; messageId: string; text: string; durationMs?: number }
   | {
       type: 'tool';

@@ -423,3 +423,51 @@ test('an entry keeps the time the transcript recorded', () => {
   expect(entry(transcriptRecord(raw)!)).toMatchObject({ id: 'u2', at: '2026-12-06T10:00:00.000Z' });
   expect(entry(user('hi'))).not.toHaveProperty('at');
 });
+
+test('a message read during a turn is an entry at its place, under the uuid it was sent with', () => {
+  const midTurn = (uuid: string, parentUuid: string, source: string, prompt: string, extra = {}) =>
+    transcriptRecord({
+      type: 'attachment',
+      uuid,
+      parentUuid,
+      timestamp: '2026-12-22T10:00:00.000Z',
+      attachment: {
+        type: 'queued_command',
+        commandMode: 'prompt',
+        source_uuid: source,
+        prompt,
+        ...extra,
+      },
+    })!;
+  const assistant = (uuid: string, parentUuid: string, text: string) =>
+    transcriptRecord({
+      type: 'assistant',
+      uuid,
+      parentUuid,
+      message: { content: [{ type: 'text', text }] },
+    })!;
+  const go = transcriptRecord({
+    type: 'user',
+    uuid: 'u1',
+    parentUuid: null,
+    message: { content: 'go' },
+  })!;
+  const transcript = [
+    go,
+    midTurn('x1', 'u1', 'q1', 'also the docs'),
+    midTurn('x2', 'x1', 'q2', 'note', { commandMode: 'task-notification' }),
+    assistant('a1', 'x2', 'Both.'),
+  ];
+  const entries = (records: Parameters<typeof historyEntries>[0]) =>
+    historyEntries(withTranscriptEvents(records, transcript)).map(({ id, text }) => [id, text]);
+  const expected = [
+    ['u1', 'go'],
+    ['q1', 'also the docs'],
+    ['a1', 'Both.'],
+  ];
+  expect(entries([go, transcript[3]!])).toEqual(expected);
+  // As the SDK gives it: already there, under the uuid it was sent with.
+  const given = { ...transcript[1]!, uuid: 'q1' };
+  delete given.sourceUuid;
+  expect(entries([go, given, transcript[3]!])).toEqual(expected);
+});

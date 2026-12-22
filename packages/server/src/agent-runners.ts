@@ -33,6 +33,7 @@ import {
   harnessPermissionMode,
   type Permissions,
 } from './runner-events.ts';
+import { type Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -53,6 +54,8 @@ interface AgentLive {
   usage: TranscriptUsage | undefined;
   // The turn in progress, until its usage event.
   turnTokens?: number | undefined;
+  // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
+  goesOn: boolean;
   context?: ContextGaugeView;
   closing?: Promise<void>;
   // A new conversation that has received nothing: there is none to resume.
@@ -74,6 +77,7 @@ export interface AgentRunnersOptions {
   mcpUrl: () => string;
   emit: Emit;
   permissions: Permissions;
+  outbox: Outbox;
   changed: () => void;
   log: (line: string) => void;
   main: (session: Session) => MainState;
@@ -282,7 +286,12 @@ export class AgentRunners {
       void this.guarded(id, 'did not start', async () => {
         const { carnet, agent } = this.locate(id);
         if (agent.status === 'closed') return;
-        await this.begin(carnet, agent, waiting.messages);
+        try {
+          await this.begin(carnet, agent, waiting.messages);
+        } catch (error) {
+          this.options.outbox.stopped({ session, agent: agent.name });
+          throw error;
+        }
       });
     }
   }
@@ -348,6 +357,7 @@ export class AgentRunners {
       since: new Date().toISOString(),
       usage: undefined,
       unsent: sessionId !== undefined,
+      goesOn: false,
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -393,9 +403,66 @@ export class AgentRunners {
     this.options.changed();
   }
 
+  // Whether a message sent now is read after something else: its turn, its brief or a message.
+  private mustWait(agent: Agent): boolean {
+    if (!this.options.harness.capabilities.delivery) return false;
+    if (this.deferred.has(agent.id)) return true;
+    if (this.options.outbox.unread({ session: agent.session, agent: agent.name })) return true;
+    const live = this.live.get(agent.id);
+    if (live && !live.closing) return live.activity !== 'idle' || live.briefing !== undefined;
+    return !agent.harnessRef;
+  }
+
+  // Clients follow a human's message, which has an id, until the agent reads it.
+  private async tracked(
+    agent: Agent,
+    input: RunnerInput,
+    thread: number | undefined,
+    send: () => Promise<void>,
+  ): Promise<void> {
+    if (input.id === undefined) return send();
+    const conversation = { session: agent.session, agent: agent.name };
+    const at = new Date().toISOString();
+    this.options.outbox.add(
+      { ...conversation, thread, messageId: input.id, text: shownText(input), at },
+      this.mustWait(agent),
+    );
+    try {
+      await send();
+    } catch (error) {
+      this.options.outbox.remove(conversation, input.id, 'failed');
+      throw error;
+    }
+  }
+
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  async send(id: number, message: string | RunnerInput): Promise<void> {
+  send(id: number, message: string | RunnerInput): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
+    if (input.id === undefined) return this.forward(id, input);
+    return this.tracked(this.locate(id).agent, input, undefined, () => this.forward(id, input));
+  }
+
+  /** Takes back a message still waiting; false when the agent has read it, or is about to. */
+  async withdraw(agent: Agent, messageId: string): Promise<boolean> {
+    const { outbox } = this.options;
+    const conversation = { session: agent.session, agent: agent.name };
+    if (!outbox.has(conversation, messageId)) return false;
+    const waiting = this.deferred.get(agent.id);
+    if (waiting) {
+      waiting.messages = waiting.messages.filter((message) => message.id !== messageId);
+      outbox.remove(conversation, messageId, 'withdrawn');
+      return true;
+    }
+    const live = this.live.get(agent.id);
+    if (!live?.runner.withdraw || !(await live.runner.withdraw(messageId))) return false;
+    outbox.remove(conversation, messageId, 'withdrawn');
+    if (live.goesOn && !outbox.waits(conversation)) {
+      this.endTurn(this.locate(agent.id).carnet, live);
+    }
+    return true;
+  }
+
+  private async forward(id: number, input: RunnerInput): Promise<void> {
     // Looked up again after each wait: another message may have started the runner meanwhile. A
     // start lists its runner before it first yields, so none starts twice.
     for (;;) {
@@ -456,6 +523,18 @@ export class AgentRunners {
     // Taken before any await, so two first messages to different threads cannot both pass.
     this.threads.set(agent.id, discussion.id);
     const fresh = answering === undefined;
+    await this.tracked(agent, input, discussion.id, () =>
+      this.answerIn(carnet, agent, discussion, input, fresh),
+    );
+  }
+
+  private async answerIn(
+    carnet: Carnet,
+    agent: Agent,
+    discussion: Discussion,
+    input: RunnerInput,
+    fresh: boolean,
+  ): Promise<void> {
     let ref: string | undefined;
     try {
       // A message while the thread's own turn runs joins that turn, once its start is recorded.
@@ -471,7 +550,7 @@ export class AgentRunners {
       }
       const current = fresh ? discussion : (carnet.discussions.byId(discussion.id) ?? discussion);
       const text = carnet.discussions.message(current, input.text);
-      await this.send(agent.id, { ...input, text });
+      await this.forward(agent.id, { ...input, text });
     } catch (error) {
       if (fresh) {
         if (ref !== undefined) carnet.discussions.undoTurn(discussion.id, ref);
@@ -591,6 +670,9 @@ export class AgentRunners {
     try {
       const { carnet, agent } = this.locate(id);
       if (agent.deferred) carnet.agents.setDeferred(id, false);
+      if (!this.live.has(id)) {
+        this.options.outbox.stopped({ session: agent.session, agent: agent.name });
+      }
     } catch {
       // The row may already be gone.
     }
@@ -621,6 +703,8 @@ export class AgentRunners {
       if (waiting.session !== session) continue;
       this.deferred.delete(id);
       try {
+        const agent = carnet.agents.byId(id);
+        if (agent) this.options.outbox.stopped({ session, agent: agent.name });
         carnet.agents.setDeferred(id, false);
       } catch {
         // The row may already be gone.
@@ -674,6 +758,7 @@ export class AgentRunners {
 
   private release(live: AgentLive): void {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
+    this.options.outbox.stopped({ session: live.session, agent: live.name });
     if (live.unsent) this.forgetConversation(live);
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
@@ -733,6 +818,23 @@ export class AgentRunners {
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
 
+  private endTurn(carnet: Carnet, live: AgentLive): void {
+    live.goesOn = false;
+    live.activity = 'idle';
+    this.endThread(live.id);
+    this.status(live);
+    // Held messages continue its work: this end is not the agent's.
+    if (this.held.has(live.id)) {
+      void this.deliver(live.id, this.takeHeld(live.id));
+      return;
+    }
+    try {
+      this.turnEnded(carnet, live);
+    } catch (error) {
+      this.options.log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
+    }
+  }
+
   private async consume(carnet: Carnet, live: AgentLive): Promise<void> {
     const { emit, permissions, log } = this.options;
     try {
@@ -778,20 +880,16 @@ export class AgentRunners {
             this.setContext(carnet, live, gauge);
             break;
           }
-          case 'turn-end':
-            live.activity = 'idle';
-            this.endThread(live.id);
-            this.status(live);
-            // Held messages continue its work: this end is not the agent's.
-            if (this.held.has(live.id)) {
-              void this.deliver(live.id, this.takeHeld(live.id));
-              break;
-            }
-            try {
-              this.turnEnded(carnet, live);
-            } catch (error) {
-              log(`agent ${live.name} turn end failed: ${(error as Error).message}`);
-            }
+          case 'turn-end': {
+            const conversation = { session: live.session, agent: live.name };
+            this.options.outbox.turnEnded(conversation);
+            if (this.options.outbox.waits(conversation)) live.goesOn = true;
+            else this.endTurn(carnet, live);
+            break;
+          }
+          case 'delivered':
+            live.goesOn = false;
+            this.options.outbox.read({ session: live.session, agent: live.name }, event.id);
             break;
         }
       }

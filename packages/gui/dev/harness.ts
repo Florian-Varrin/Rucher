@@ -68,6 +68,9 @@ class ScriptedRunner implements Runner {
 
   private readonly stepMs: number;
   private briefed: boolean;
+  private busy = false;
+  // Sent during a turn: read after its next tool result, else as the next turn's prompt.
+  private readonly waiting: RunnerInput[] = [];
 
   constructor(id: string, stepMs: number, transcripts: Transcripts, agent: boolean) {
     this.id = id;
@@ -80,8 +83,35 @@ class ScriptedRunner implements Runner {
   }
 
   send(input: RunnerInput): Promise<void> {
-    this.transcript.push({ id: randomUUID(), role: 'user', text: input.text });
+    if (this.busy) {
+      this.waiting.push(input);
+      return Promise.resolve();
+    }
+    return this.take(input);
+  }
+
+  withdraw(id: string): Promise<boolean> {
+    const index = this.waiting.findIndex((input) => input.id === id);
+    if (index >= 0) this.waiting.splice(index, 1);
+    return Promise.resolve(index >= 0);
+  }
+
+  private read(input: RunnerInput): void {
+    this.transcript.push({ id: input.id ?? randomUUID(), role: 'user', text: input.text });
+    if (input.id) this.output.push({ type: 'delivered', id: input.id });
+  }
+
+  private turnEnds(reason: 'done' | 'interrupted'): void {
+    this.output.push({ type: 'turn-end', reason });
+    this.busy = false;
+    const next = this.waiting.shift();
+    if (next) void this.take(next);
+  }
+
+  private take(input: RunnerInput): Promise<void> {
+    this.busy = true;
     this.output.push({ type: 'activity', activity: 'working' });
+    this.read(input);
     const messageId = randomUUID();
     const said = input.text.replace(/^<rucher-context>\n[\s\S]*?\n<\/rucher-context>\n\n/, '');
     const question = /^question (.+)$/s.exec(said)?.[1];
@@ -182,6 +212,7 @@ class ScriptedRunner implements Runner {
                 ],
               }),
           },
+          { wait: 0, run: () => this.waiting.splice(0).forEach((input) => this.read(input)) },
         );
       }
     }
@@ -286,7 +317,7 @@ class ScriptedRunner implements Runner {
           autoCompact: true,
         },
       },
-      { wait: 0, event: { type: 'turn-end', reason: 'done' } },
+      { wait: 0, run: () => this.turnEnds('done') },
     ];
   }
 
@@ -326,7 +357,7 @@ class ScriptedRunner implements Runner {
     this.timers.clear();
     for (const id of this.pending.keys()) this.output.push({ type: 'permission-cancelled', id });
     this.pending.clear();
-    this.output.push({ type: 'turn-end', reason: 'interrupted' });
+    if (this.busy) this.turnEnds('interrupted');
     return Promise.resolve();
   }
 
@@ -374,6 +405,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       cost: false,
       compact: true,
       reasoning: true,
+      delivery: true,
       setCompactAt: false,
       effort: () => [],
     },

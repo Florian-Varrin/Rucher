@@ -136,6 +136,7 @@ import {
 } from '@rucher/carnet';
 import {
   deliverMainContext,
+  restoreMainContext,
   type EnqueueMainContextInput,
   enqueueMainContext,
   listDecisions,
@@ -945,6 +946,8 @@ export class Carnet {
     pending: (session: string) => pendingMainContext(this.ctx, session),
     deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
       this.write(() => deliverMainContext(this.ctx, session, via, ids)),
+    restore: (session: string, ids: readonly number[]) =>
+      this.write(() => restoreMainContext(this.ctx, session, ids)),
     list: (session: string, options?: ListMainContextOptions) =>
       listMainContext(this.ctx, session, options),
   };

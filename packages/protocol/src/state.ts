@@ -297,6 +297,8 @@ export const HarnessCapabilitiesSchema = z.object({
   compact: z.boolean(),
   // The model's thinking reaches the stream.
   reasoning: z.boolean(),
+  // Reports when the model reads each message, and withdraws one it has not read.
+  delivery: z.boolean(),
   // Honours `StartOpts.compactAt`.
   setCompactAt: z.boolean(),
 });

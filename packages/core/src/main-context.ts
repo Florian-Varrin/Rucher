@@ -137,6 +137,7 @@ export function queueForMain(
 const EVENT_VIA = { message: 'prompt', tool: 'tool-result', compaction: 'compaction' } as const;
 
 export interface MainContextDelivery {
+  ids: number[];
   text: string;
   lines: string[];
   via: (typeof EVENT_VIA)[MainContextVia];
@@ -162,5 +163,6 @@ export function takeMainContext(
   );
   if (marked.length === 0) return undefined;
   const { text, lines } = marked.length === pending.length ? built : renderMainContext(marked);
-  return { text, lines, via: EVENT_VIA[via], at: marked[0]!.deliveredAt! };
+  const ids = marked.map((item) => item.id);
+  return { ids, text, lines, via: EVENT_VIA[via], at: marked[0]!.deliveredAt! };
 }

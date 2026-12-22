@@ -74,6 +74,8 @@ import {
   ChatInterruptResultSchema,
   ChatSendParamsSchema,
   ChatSendResultSchema,
+  ChatWithdrawParamsSchema,
+  ChatWithdrawResultSchema,
   ConfigShowParamsSchema,
   PermissionResolveParamsSchema,
   QueueReorderParamsSchema,
@@ -186,6 +188,7 @@ export const METHODS = {
 
   // One method for every target, so @agent needs nothing new.
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
+  'chat.withdraw': finalMethod(ChatWithdrawParamsSchema, ChatWithdrawResultSchema),
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
   'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
   'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),

@@ -109,6 +109,7 @@
             "cost": true,
             "compact": true,
             "reasoning": true,
+            "delivery": true,
             "setCompactAt": true
           }
         }

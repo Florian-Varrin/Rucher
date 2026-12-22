@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { type DiscussionSettlement, LATER, type Thread } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import QueuedMessages from '../chat/QueuedMessages.vue';
 import ThreadItem from '../chat/ThreadItem.vue';
 import { gutterLabel } from '../chat/gutter.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
@@ -32,7 +33,8 @@ const target = computed(() => ({
   agent: props.agent,
   thread: props.thread,
 }));
-const messages = computed(() => workItems(props.chat.thread(target.value).items));
+const thread = computed(() => props.chat.thread(target.value));
+const messages = computed(() => workItems(thread.value.items));
 const info = ref<Thread | null>(null);
 const text = ref('');
 const busy = ref(false);
@@ -174,6 +176,12 @@ onUnmounted(unwatch);
         </button>
       </div>
     </div>
+
+    <QueuedMessages
+      :messages="thread.queued"
+      :name="agent"
+      @withdraw="(id) => chat.withdraw(target, id)"
+    />
 
     <form class="free" @submit.prevent="send">
       <TextEditor

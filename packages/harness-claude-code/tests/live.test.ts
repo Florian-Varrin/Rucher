@@ -238,3 +238,49 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
   },
   180_000,
 );
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: a message sent during a tool call is delivered after its result, and history agrees',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), sessionId });
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+    await main.send({
+      id: first,
+      text: 'Run the Bash command `sleep 4; echo one`, then say done.',
+    });
+    const seen: string[] = [];
+    let withdrawn: boolean | undefined;
+    for await (const event of main.events()) {
+      if (event.type === 'permission') main.resolvePermission(event.id, true);
+      if (event.type === 'delivered') seen.push(event.id);
+      if (event.type === 'tool') seen.push(event.status);
+      if (event.type === 'tool' && event.status === 'started') {
+        await main.send({ id: second, text: 'Also say bravo.' });
+        await main.send({ id: third, text: 'Also say golf.' });
+        setTimeout(() => void main.withdraw!(third).then((done) => (withdrawn = done)), 1000);
+      }
+      if (event.type === 'turn-end') break;
+    }
+    expect(seen).toEqual([first, 'started', 'done', second]);
+    expect(withdrawn).toBe(true);
+    await main.close();
+    const { messages } = await claudeHistory(sessionId, cwd, { limit: 50 });
+    const human = messages.filter((message) => message.role === 'user');
+    expect(human.map((message) => message.id)).toEqual([first, second]);
+    expect(human[1]!.at).toBeTruthy();
+    expect(messages.indexOf(human[1]!)).toBeLessThan(messages.length - 1);
+  },
+  180_000,
+);

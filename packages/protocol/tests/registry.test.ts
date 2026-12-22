@@ -53,6 +53,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'agent.next',
     'queue.reorder',
     'chat.send',
+    'chat.withdraw',
     'chat.interrupt',
     'chat.compact',
     'chat.history',

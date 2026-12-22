@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { connect as connectSocket } from 'node:net';
@@ -6,6 +7,7 @@ import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontex
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
 import {
+  PROTOCOL_VERSION,
   type Client,
   type EventName,
   type EventPayload,
@@ -172,7 +174,11 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   expect(runner.opts.systemAppend).toContain('cache');
 
   const reasoning = next(client, 'chat.reasoning');
-  const reply = next(client, 'chat.message');
+  const reply = next(
+    client,
+    'chat.message',
+    (payload) => payload.kind !== 'agent' && payload.role === 'assistant',
+  );
   expect(
     await client.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' }),
   ).toEqual({ accepted: true });
@@ -430,6 +436,7 @@ test('agents, reports, questions and findings read through the socket, and answe
     messages: [],
     start: 0,
     total: 0,
+    queued: [],
   });
 });
 
@@ -698,7 +705,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
   stops.unshift(() => Promise.resolve(void socket.destroy()));
   const send = (id: number, method: string, params: unknown) =>
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  send(1, 'initialize', { protocolVersion: 3, client: { name: 'raw' } });
+  send(1, 'initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
   await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
   const result = lines.findIndex((line) => line.id === 2);
@@ -872,7 +879,11 @@ test('a runner that never stops is released once the close times out', async () 
     attachedTo: null,
   });
   expect((await client.request('server.status', {})).runners).toBe(0);
-  const reply = next(client, 'chat.message');
+  const reply = next(
+    client,
+    'chat.message',
+    (payload) => payload.kind !== 'agent' && payload.role === 'assistant',
+  );
   await client.request('chat.send', { session: 'stuck', target: { to: 'main' }, text: 'back' });
   expect((await reply).text).toBe('echo: back');
 });
@@ -1111,7 +1122,7 @@ test('a client on another protocol is refused with the server version and its lo
   const idle = await rawInitialize(server, 1);
   expect(idle.error).toMatchObject({
     code: -32001,
-    data: { server: 3, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
+    data: { server: PROTOCOL_VERSION, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
   });
 
   await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
@@ -1139,3 +1150,72 @@ async function rawInitialize(
     );
   });
 }
+
+test("a message sent during the main's turn is queued, and told where the main reads it", async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'queue', kind: 'active' });
+  const runner = harness.runners.at(-1)!;
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`queued ${event.text}`));
+  client.on('chat.withdrawn', (event) => events.push(`${event.reason} ${event.text}`));
+  client.on('chat.message', (event) => {
+    if (event.kind !== 'agent') events.push(`${event.role} ${event.text}`);
+  });
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
+  const send = (text: string, messageId: string) =>
+    client.request('chat.send', { session: 'queue', target: { to: 'main' }, text, messageId });
+  const waiting = async () =>
+    (await client.request('chat.history', { session: 'queue' })).queued?.map((item) => item.text);
+  const turn = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === null)
+      ?.activity;
+
+  await send('ask first', ids[0]);
+  runner.holding = true;
+  await send('second', ids[1]);
+  await send('third', ids[2]);
+  await send('fourth', ids[3]);
+  expect(events).toEqual(['user ask first', 'queued second', 'queued third', 'queued fourth']);
+  expect(await waiting()).toEqual(['second', 'third', 'fourth']);
+
+  await runner.read('mid-turn');
+  const withdraw = (messageId: string) =>
+    client.request('chat.withdraw', { session: 'queue', messageId });
+  expect(await withdraw(ids[2])).toEqual({ withdrawn: true });
+  expect(await withdraw(ids[1])).toEqual({ withdrawn: false });
+  expect(events.slice(4)).toEqual(['user second', 'withdrawn third']);
+
+  runner.report({ type: 'turn-end', reason: 'done' });
+  expect(await turn()).toBe('working');
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(events).toContain('assistant echo: fourth'));
+  expect(events.slice(6)).toEqual(['user fourth', 'assistant echo: fourth']);
+  await vi.waitFor(async () => expect(await turn()).toBe('idle'));
+  expect(await waiting()).toEqual([]);
+
+  await send('ask again', randomUUID());
+  await send('unread', randomUUID());
+  await client.request('session.close', { session: 'queue' });
+  await vi.waitFor(() => expect(events.at(-1)).toBe('stopped unread'));
+});
+
+test('a turn that waits on a message taken back ends with it', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'back', kind: 'active' });
+  const runner = harness.runners.at(-1)!;
+  const messageId = randomUUID();
+  await client.request('chat.send', { session: 'back', target: { to: 'main' }, text: 'ask go' });
+  runner.holding = true;
+  await client.request('chat.send', {
+    session: 'back',
+    target: { to: 'main' },
+    text: 'more',
+    messageId,
+  });
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await client.request('chat.withdraw', { session: 'back', messageId });
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners.map((item) => item.activity)).toEqual(['idle']);
+});

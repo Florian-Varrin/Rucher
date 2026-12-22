@@ -247,6 +247,7 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
   });
   await done;
   expect(events.filter((event) => event !== 'chat.delta')).toEqual([
+    'chat.message',
     'chat.reasoning',
     'chat.tool Read:started',
     'chat.tool Read:done',
@@ -296,7 +297,7 @@ test('an agent launched from a client runs its own thread, and its launch reache
   const replies: string[] = [];
   const waiters: (() => void)[] = [];
   client.on('chat.message', (event) => {
-    if (event.agent !== 'cache-lib') return;
+    if (event.agent !== 'cache-lib' || event.kind === 'agent' || event.role === 'user') return;
     replies.push(event.text);
     waiters.shift()?.();
   });

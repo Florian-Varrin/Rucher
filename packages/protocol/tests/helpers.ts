@@ -43,13 +43,13 @@ export function fakeServer(transport: Transport, handlers: Record<string, Handle
 export const NO_REPLY = Symbol('no reply');
 
 export const INITIALIZE: Handler = () => ({
-  protocolVersion: 3,
+  protocolVersion: 4,
   server: { name: 'rucher', version: '0.4.0' },
 });
 
 export const STATUS = {
   version: '0.4.0',
-  protocolVersion: 3,
+  protocolVersion: 4,
   pid: 4242,
   startedAt: '2026-12-05T09:00:00.000Z',
   socketPath: '/run/user/1000/rucher/server.sock',

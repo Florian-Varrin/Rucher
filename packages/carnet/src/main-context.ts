@@ -110,6 +110,14 @@ export function deliverMainContext(
   return pending.map((item) => ({ ...item, deliveredAt: at, via }));
 }
 
+// Back to pending, for a delivery that never reached the main.
+export function restoreMainContext(ctx: Ctx, session: string, ids: readonly number[]): void {
+  const restore = ctx.db.prepare(
+    'UPDATE main_context SET delivered_at = NULL, via = NULL WHERE session = ? AND id = ?',
+  );
+  for (const id of ids) restore.run(session, id);
+}
+
 export interface ListMainContextOptions {
   delivered?: boolean | undefined;
   limit?: number | undefined;

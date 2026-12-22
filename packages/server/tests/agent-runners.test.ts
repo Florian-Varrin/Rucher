@@ -302,7 +302,11 @@ test('Modify resumes a waiting agent; @agent and @all reach agents; close stops 
   expect(resumed.resumed).toBe(first.id);
   expect(resumed.sent.map((input) => input.text)).toEqual(['Look at the cron too']);
 
-  const echoed = next(client, 'chat.message', (payload) => payload.agent === 'look');
+  const echoed = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.startsWith('echo'),
+  );
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'all' },
@@ -671,7 +675,7 @@ test('chat.send carries images to the main and to an agent; a harness without im
     text: 'this one',
     images,
   });
-  expect(runner.sent.at(-1)).toEqual({ text: 'this one', images });
+  expect(runner.sent.at(-1)).toEqual({ id: expect.any(String), text: 'this one', images });
   await client.request('chat.send', { ...target, target: { to: 'main' }, text: 'plain' });
   expect(main.sent.at(-1)).not.toHaveProperty('images');
 });
@@ -708,7 +712,7 @@ test("a message with images to a fork deferred behind the main's turn reaches it
   await until(() => runnerOf(harness, agent.id) !== undefined, 'the fork');
   const fork = runnerOf(harness, agent.id)!;
   await until(() => fork.sent.length === 2, 'the fork messages');
-  expect(fork.sent[1]).toEqual({ text: 'with this', images });
+  expect(fork.sent[1]).toEqual({ id: expect.any(String), text: 'with this', images });
 });
 
 const LOOK = {
@@ -871,4 +875,41 @@ test('a thread opened after agent_done leaves the agent discussing, announced on
   const { agents } = await client.request('agent.list', { session: session.id });
   expect(agents.find((item) => item.name === 'ttl')?.status).toBe('discussing');
   expect(done).toMatchObject([{ agent: 'ttl', status: 'discussing' }]);
+});
+
+test("a message queued for an agent keeps its runner at its turn's end, and is told when read", async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`${event.agent} queued ${event.text}`));
+  client.on('chat.message', (event) => {
+    if (event.kind !== 'agent' && event.role === 'user')
+      events.push(`${event.agent} ${event.text}`);
+  });
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  await send('ask first');
+  runner.holding = true;
+  await send('second');
+  runner.report({ type: 'turn-end', reason: 'done' });
+  expect(
+    (await client.request('chat.history', { session: session.id, agent: 'look' })).queued,
+  ).toMatchObject([{ text: 'second' }]);
+  expect(runner.closed).toBe(false);
+  await runner.read('prompt');
+  await until(() => events.length === 3, 'the delivery');
+  expect(events).toEqual(['look ask first', 'look queued second', 'look second']);
 });

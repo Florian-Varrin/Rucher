@@ -135,6 +135,8 @@ export const ChatSendParamsSchema = z
     target: ChatTargetSchema,
     text: z.string(),
     images: z.array(ChatImageSchema).max(CHAT_IMAGES_MAX).optional(),
+    // The id its events carry, so the sender knows its own; the server makes one when absent.
+    messageId: z.uuid().optional(),
   })
   .refine(
     (params) =>
@@ -151,6 +153,15 @@ export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
 
 export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });
 export const ChatInterruptResultSchema = z.object({ interrupted: z.boolean() });
+
+// `agent` as the message's events carry it: absent for the main.
+export const ChatWithdrawParamsSchema = z.object({
+  session,
+  agent: z.string().min(1).optional(),
+  messageId: z.string().min(1),
+});
+// False when the model has read it, or is about to.
+export const ChatWithdrawResultSchema = z.object({ withdrawn: z.boolean() });
 
 export const ToolCallSchema = z.object({
   id: z.string(),
@@ -179,6 +190,15 @@ export const ChatMessageSchema = z.object({
   tools: z.array(ToolCallSchema).optional(),
 });
 
+// A message sent while its runner works, that the model has not read yet.
+export const QueuedMessageSchema = z.object({
+  messageId: z.string(),
+  // As the conversation will show it: an `[image]` line per image.
+  text: z.string(),
+  at: z.string(),
+});
+export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
+
 export const ChatHistoryParamsSchema = z
   .object({
     session,
@@ -204,6 +224,8 @@ export const ChatHistoryResultSchema = z.object({
   // Entries of the whole conversation before the first one returned, and in all.
   start: z.number().int().nonnegative().optional(),
   total: z.number().int().nonnegative().optional(),
+  // What waits for the model to read it, oldest first: only without a cursor.
+  queued: z.array(QueuedMessageSchema).optional(),
   // The cursor was not found: the answer is the newest chunk.
   restarted: z.literal(true).optional(),
 });
@@ -259,6 +281,8 @@ export const ChatDeltaEventSchema = z.object({
   messageId: z.string(),
   text: z.string(),
 });
+// A human's message comes when the model reads it: its place among the events is its place in the
+// conversation.
 export const ChatTextMessageEventSchema = z.object({
   ...fromChat,
   messageId: z.string(),
@@ -266,6 +290,14 @@ export const ChatTextMessageEventSchema = z.object({
   text: z.string(),
   // A line the server sent into the conversation, not words typed or answered.
   kind: z.literal('event').optional(),
+});
+export const ChatQueuedEventSchema = z.object({ ...fromChat, ...QueuedMessageSchema.shape });
+// The message never reaches the model: taken back, refused by the runner, or its runner stopped.
+export const ChatWithdrawnEventSchema = z.object({
+  ...fromChat,
+  messageId: z.string(),
+  text: z.string(),
+  reason: z.enum(['withdrawn', 'failed', 'stopped']),
 });
 // A line of the agents' log, in the conversation of the runner that emits it (the main's: no
 // `agent`), about the agent `about` names.

@@ -340,7 +340,40 @@ export function serveMock(
     emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
   }
 
+  type Sent = { id: string; text: string; shown: string };
+  // By conversation: what waits for its scripted turn to read it.
+  const unread = new Map<string, Sent[]>();
+  const playing = new Set<string>();
+
+  function read(from: Record<string, string>, sent: Sent): void {
+    emit('chat.message', { ...from, messageId: sent.id, role: 'user', text: sent.shown });
+  }
+
+  // Sent during a turn, a message is read after its next tool result, else as the next prompt.
+  function say(session: string, agent: string | null, sent: Sent): void {
+    const from = agent ? { session, agent } : { session };
+    const key = `${session}/${agent ?? ''}`;
+    if (playing.has(key)) {
+      unread.set(key, [...(unread.get(key) ?? []), sent]);
+      const at = new Date().toISOString();
+      emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at });
+      return;
+    }
+    if (!agent) tellMain(session);
+    read(from, sent);
+    play(session, agent, sent.text);
+  }
+
+  function readWaiting(session: string, agent: string | null): void {
+    const key = `${session}/${agent ?? ''}`;
+    const waiting = unread.get(key) ?? [];
+    unread.delete(key);
+    for (const sent of waiting) read(agent ? { session, agent } : { session }, sent);
+  }
+
   function play(session: string, agent: string | null, text: string): void {
+    const key = `${session}/${agent ?? ''}`;
+    playing.add(key);
     if (agent) setAgentActivity(session, agent, 'working');
     else setTurn(session, 'working');
     const steps = turn(agent ? { session, agent } : { session }, text, ++turns);
@@ -349,7 +382,16 @@ export function serveMock(
         () => {
           timers.delete(timer);
           emit(method, params);
+          if (method === 'chat.tool' && params.status !== 'started') readWaiting(session, agent);
           if (index < steps.length - 1) return;
+          playing.delete(key);
+          const [next, ...rest] = unread.get(key) ?? [];
+          if (next) {
+            unread.set(key, rest);
+            read(agent ? { session, agent } : { session }, next);
+            play(session, agent, next.text);
+            return;
+          }
           if (agent) setAgentActivity(session, agent, 'idle');
           else setTurn(session, null);
         },
@@ -361,12 +403,10 @@ export function serveMock(
 
   // Lines queued for the main go with the human's next message to it.
   let queued = [`agent ${RUNNING_AGENT.name} launched by the human (gui) · implement · cold`];
-  function toMain(session: string, text: string): void {
-    if (queued.length > 0) {
-      emit('main.context', { session, lines: queued, via: 'prompt', at: new Date().toISOString() });
-      queued = [];
-    }
-    play(session, null, text);
+  function tellMain(session: string): void {
+    if (queued.length === 0) return;
+    emit('main.context', { session, lines: queued, via: 'prompt', at: new Date().toISOString() });
+    queued = [];
   }
 
   function handle(method: string, params: Record<string, unknown>): unknown {
@@ -410,12 +450,32 @@ export function serveMock(
         const written = typeof params.text === 'string' ? params.text : '';
         const text = written || (images.length > 0 ? '[image]' : '');
         const target = params.target as ChatTarget;
+        const sent = {
+          id: typeof params.messageId === 'string' ? params.messageId : crypto.randomUUID(),
+          text,
+          shown: [written, ...images.map(() => '[image]')].filter(Boolean).join('\n'),
+        };
         queueMicrotask(() => {
-          if (target.to === 'agent') return play(session, target.name, text);
-          toMain(session, text);
-          if (target.to === 'all') play(session, RUNNING_AGENT.name, text);
+          if (target.to === 'agent') return say(session, target.name, sent);
+          say(session, null, sent);
+          if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
         });
         return { accepted: true };
+      }
+      case 'chat.withdraw': {
+        const agent = typeof params.agent === 'string' ? params.agent : null;
+        const key = `${String(params.session)}/${agent ?? ''}`;
+        const waiting = unread.get(key) ?? [];
+        const sent = waiting.find((item) => item.id === params.messageId);
+        if (!sent) return { withdrawn: false };
+        unread.set(
+          key,
+          waiting.filter((item) => item !== sent),
+        );
+        const from = { session: params.session, ...(agent ? { agent } : {}) };
+        const { id: messageId, shown } = sent;
+        emit('chat.withdrawn', { ...from, messageId, text: shown, reason: 'withdrawn' });
+        return { withdrawn: true };
       }
       case 'chat.history': {
         if (params.session !== sessions[0]!.id) {

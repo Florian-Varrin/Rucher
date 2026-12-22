@@ -78,8 +78,19 @@ test('a thread has its own conversation, apart from its agent', async () => {
   await chat.send(discussed, { to: 'thread', id: 7 }, 'why?', { working: [] });
   expect(calls.at(-1)).toEqual({
     method: 'chat.send',
-    params: { session: 's1', target: { to: 'thread', id: 7 }, text: 'why?' },
+    params: {
+      session: 's1',
+      target: { to: 'thread', id: 7 },
+      text: 'why?',
+      messageId: expect.any(String),
+    },
   });
+  const from = { session: 's1', agent: 'plan', thread: 7, messageId: 'q1', text: 'why?' };
+  emit('chat.queued', { ...from, at: '2026-01-01T00:00:00Z' });
+  expect(chat.thread(discussed).queued).toMatchObject([{ id: 'q1', text: 'why?' }]);
+  expect(chat.thread(agent).queued).toEqual([]);
+  emit('chat.message', { ...from, role: 'user' });
+  expect(chat.thread(discussed).queued).toEqual([]);
   expect(chat.thread(discussed).items.at(-1)).toMatchObject({ role: 'user', text: 'why?' });
   expect(chat.thread(agent).items).toHaveLength(1);
 

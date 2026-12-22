@@ -1,0 +1,131 @@
+import type { QueuedMessage, RunnerInput } from '@rucher/protocol';
+import type { Emit } from './runner-events.ts';
+
+/** The conversation a message goes to: an absent agent is the session's main. */
+export interface Conversation {
+  session: string;
+  agent?: string | undefined;
+}
+
+export interface OutboxMessage extends QueuedMessage, Conversation {
+  thread?: number | undefined;
+}
+
+interface Held extends OutboxMessage {
+  // Clients already have it in the conversation: it was sent to an idle runner.
+  shown: boolean;
+  onRead?: (() => void) | undefined;
+  onDrop?: (() => void) | undefined;
+}
+
+/** The message as `chat.history` gives it once read. */
+export function shownText({ text, images = [] }: RunnerInput): string {
+  return [text.trim(), ...images.map(() => '[image]')].filter(Boolean).join('\n');
+}
+
+function source({ session, agent, thread }: OutboxMessage) {
+  return {
+    session,
+    ...(agent === undefined ? {} : { agent }),
+    ...(thread === undefined ? {} : { thread }),
+  };
+}
+
+/**
+ * The human's messages the model has not read yet. One sent to an idle runner opens its next turn,
+ * so clients get it at once; one sent during a turn waits, and enters the conversation where the
+ * model reads it.
+ */
+export class Outbox {
+  private held: Held[] = [];
+
+  constructor(private readonly emit: Emit) {}
+
+  private of({ session, agent }: Conversation): Held[] {
+    return this.held.filter((item) => item.session === session && item.agent === agent);
+  }
+
+  private take(conversation: Conversation, messageId: string): Held | undefined {
+    const item = this.of(conversation).find((held) => held.messageId === messageId);
+    if (item) this.held = this.held.filter((held) => held !== item);
+    return item;
+  }
+
+  private show(item: OutboxMessage): void {
+    this.emit('chat.message', {
+      ...source(item),
+      messageId: item.messageId,
+      role: 'user',
+      text: item.text,
+    });
+  }
+
+  private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
+    item.onDrop?.();
+    this.emit('chat.withdrawn', {
+      ...source(item),
+      messageId: item.messageId,
+      text: item.text,
+      reason,
+    });
+  }
+
+  /** Any message its runner has not said it read, one already shown included. */
+  unread(conversation: Conversation): boolean {
+    return this.of(conversation).length > 0;
+  }
+
+  queued(conversation: Conversation, thread?: number): QueuedMessage[] {
+    return this.of(conversation)
+      .filter((item) => !item.shown && item.thread === thread)
+      .map(({ messageId, text, at }) => ({ messageId, text, at }));
+  }
+
+  /** Whether the runner goes on by itself after this turn, with a message it holds. */
+  waits(conversation: Conversation): boolean {
+    return this.of(conversation).some((item) => !item.shown);
+  }
+
+  has(conversation: Conversation, messageId: string): boolean {
+    return this.of(conversation).some((item) => item.messageId === messageId && !item.shown);
+  }
+
+  add(
+    message: OutboxMessage,
+    waits: boolean,
+    hooks: { onRead?: () => void; onDrop?: () => void } = {},
+  ): void {
+    this.held.push({ ...message, shown: !waits, ...hooks });
+    if (!waits) {
+      this.show(message);
+      return;
+    }
+    const { messageId, text, at } = message;
+    this.emit('chat.queued', { ...source(message), messageId, text, at });
+  }
+
+  read(conversation: Conversation, messageId: string): void {
+    const item = this.take(conversation, messageId);
+    if (!item || item.shown) return;
+    item.onRead?.();
+    this.show(item);
+  }
+
+  remove(conversation: Conversation, messageId: string, reason: 'withdrawn' | 'failed'): void {
+    const item = this.take(conversation, messageId);
+    if (item) this.drop(item, reason);
+  }
+
+  /** A turn's end settles what was shown, whatever the runner said of it. */
+  turnEnded(conversation: Conversation): void {
+    const shown = new Set(this.of(conversation).filter((item) => item.shown));
+    this.held = this.held.filter((item) => !shown.has(item));
+  }
+
+  /** Its runner stopped: nothing it held will be read. */
+  stopped(conversation: Conversation): void {
+    const items = new Set(this.of(conversation));
+    this.held = this.held.filter((item) => !items.has(item));
+    for (const item of items) if (!item.shown) this.drop(item, 'stopped');
+  }
+}

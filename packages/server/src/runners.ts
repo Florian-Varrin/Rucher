@@ -10,6 +10,7 @@ import {
   launchRequestLabel,
   journalPermission,
   listWorkspaces,
+  type MainContextDelivery,
   type MainContextVia,
   prepareServerNew,
   prepareServerResume,
@@ -37,6 +38,7 @@ import {
   ProtocolError,
   RucherError,
   type PermissionScope,
+  type QueuedMessage,
   type Runner,
   type RunnerInfo,
   type RunnerInput,
@@ -51,6 +53,7 @@ import {
   harnessPermissionMode,
   Permissions,
 } from './runner-events.ts';
+import { Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
@@ -69,6 +72,8 @@ interface Live {
   unstarted: boolean;
   // Its conversation exists on the harness: an agent can fork it.
   conversed: boolean;
+  // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
+  goesOn: boolean;
   context?: ContextGaugeView;
 }
 
@@ -131,6 +136,7 @@ export class Runners {
   private readonly closings = new Map<string, Promise<SessionSummary>>();
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
+  private readonly outbox: Outbox;
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -146,8 +152,10 @@ export class Runners {
         return session.name ?? session.id.slice(0, 8);
       },
     );
+    this.outbox = new Outbox(options.emit);
     this.agents = new AgentRunners({
       ...options,
+      outbox: this.outbox,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
       closing: (session) => this.closings.has(session),
@@ -213,16 +221,18 @@ export class Runners {
    * message of its own, which would make it answer.
    */
   mainContext(session: string, via: MainContextVia): string | undefined {
+    const delivery = this.takeContext(session, via);
+    if (delivery) this.tellContext(session, delivery);
+    return delivery?.text;
+  }
+
+  private tellContext(session: string, { lines, via, at }: MainContextDelivery): void {
+    this.options.emit('main.context', { session, lines, via, at });
+  }
+
+  private takeContext(session: string, via: MainContextVia): MainContextDelivery | undefined {
     try {
-      const delivery = takeMainContext(this.options.store.forSession(session), session, via);
-      if (!delivery) return undefined;
-      this.options.emit('main.context', {
-        session,
-        lines: delivery.lines,
-        via: delivery.via,
-        at: delivery.at,
-      });
-      return delivery.text;
+      return takeMainContext(this.options.store.forSession(session), session, via);
     } catch (error) {
       this.options.log(`session ${session} context not delivered: ${(error as Error).message}`);
       return undefined;
@@ -396,6 +406,7 @@ export class Runners {
       activity: 'idle',
       unstarted: created,
       conversed: start.resume,
+      goesOn: false,
     };
     this.live.set(session.id, live);
     void runner.harnessRef.then((ref) => {
@@ -455,12 +466,14 @@ export class Runners {
             break;
           }
           case 'turn-end':
-            live.activity = 'idle';
             live.conversed = true;
-            if (event.reason === 'failed') carnet.turn.fail(session);
-            else carnet.turn.end(session);
-            this.options.changed();
-            this.agents.mainIdle(session);
+            this.outbox.turnEnded({ session });
+            if (event.reason !== 'failed' && this.outbox.waits({ session })) live.goesOn = true;
+            else this.endTurn(carnet, live, event.reason === 'failed');
+            break;
+          case 'delivered':
+            live.goesOn = false;
+            this.outbox.read({ session }, event.id);
             break;
         }
       }
@@ -476,8 +489,18 @@ export class Runners {
     }
   }
 
+  private endTurn(carnet: Carnet, live: Live, failed = false): void {
+    live.goesOn = false;
+    live.activity = 'idle';
+    if (failed) carnet.turn.fail(live.session);
+    else carnet.turn.end(live.session);
+    this.options.changed();
+    this.agents.mainIdle(live.session);
+  }
+
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
+    this.outbox.stopped({ session: live.session });
     this.options.tokens.revoke(live.token);
     this.permissions.forget(live.runner);
     this.agents.mainIdle(live.session);
@@ -560,15 +583,68 @@ export class Runners {
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
     refuseClosing(live, session);
+    const conversation = { session: session.id };
+    const waits =
+      input.id !== undefined &&
+      this.options.harness.capabilities.delivery &&
+      (live.activity !== 'idle' || this.outbox.unread(conversation));
     live.activity = 'working';
     live.conversed = true;
     carnet.turn.start(session.id);
     this.options.changed();
-    const context = this.mainContext(session.id, 'message');
-    await live.runner.send({
-      ...input,
-      text: context ? `${context}\n\n${input.text}` : input.text,
-    });
+    const context = this.takeContext(session.id, 'message');
+    if (context && !waits) this.tellContext(session.id, context);
+    if (input.id !== undefined) {
+      this.outbox.add(
+        {
+          ...conversation,
+          messageId: input.id,
+          text: shownText(input),
+          at: new Date().toISOString(),
+        },
+        waits,
+        // The lines travel with the message: they reach the main with it, or not at all.
+        context && waits
+          ? {
+              onRead: () => this.tellContext(session.id, context),
+              onDrop: () => carnet.mainContext.restore(session.id, context.ids),
+            }
+          : {},
+      );
+    }
+    try {
+      await live.runner.send({
+        ...input,
+        text: context ? `${context.text}\n\n${input.text}` : input.text,
+      });
+    } catch (error) {
+      if (input.id !== undefined) this.outbox.remove(conversation, input.id, 'failed');
+      throw error;
+    }
+    return true;
+  }
+
+  /** What waits for the model to read it, in the main, an agent or a thread. */
+  queued(session: string, agent?: string, thread?: number): QueuedMessage[] {
+    return this.outbox.queued({ session, agent }, thread);
+  }
+
+  /** Takes back a message still waiting; false when the model has read it, or is about to. */
+  async withdraw(
+    reference: string,
+    agent: string | undefined,
+    messageId: string,
+  ): Promise<boolean> {
+    const { carnet, session } = this.resolve(reference);
+    if (agent !== undefined) {
+      return this.agents.withdraw(carnet.agents.require(session.id, agent), messageId);
+    }
+    const live = this.live.get(session.id);
+    const conversation = { session: session.id };
+    if (!live?.runner.withdraw || !this.outbox.has(conversation, messageId)) return false;
+    if (!(await live.runner.withdraw(messageId))) return false;
+    this.outbox.remove(conversation, messageId, 'withdrawn');
+    if (live.goesOn && !this.outbox.waits(conversation)) this.endTurn(carnet, live);
     return true;
   }
 

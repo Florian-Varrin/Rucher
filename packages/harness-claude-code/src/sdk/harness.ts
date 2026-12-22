@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, type UUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -112,6 +112,7 @@ const CAPABILITIES: Capabilities = {
   cost: true,
   compact: true,
   reasoning: true,
+  delivery: true,
   setCompactAt: true,
   effort: () => EFFORTS,
 };
@@ -316,6 +317,8 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
+    extraArgs: { 'replay-user-messages': null },
     env: {
       ...withoutSessionEnv(harness.env),
       ...opts.env,
@@ -450,6 +453,21 @@ export function createTranslator(
   };
 }
 
+// The sent messages the model has read by this point of the stream: its own replay, or a message
+// that names those its turn answers (all a merged batch or a slash command may give).
+export function readIds(message: SDKMessage): string[] {
+  const { type, uuid, isReplay, user_message_uuids } = message as {
+    type: string;
+    uuid?: string;
+    isReplay?: boolean;
+    user_message_uuids?: string[];
+  };
+  return [
+    ...(user_message_uuids ?? []),
+    ...(type === 'user' && isReplay && uuid !== undefined ? [uuid] : []),
+  ];
+}
+
 // Fields the SDK passes to canUseTool at runtime but does not type.
 interface AskDetails {
   decisionReason?: string;
@@ -544,6 +562,8 @@ export class ClaudeCodeRunner implements Runner {
       resolve: (result: PermissionResult) => void;
     }
   >();
+  // Messages sent with an id, until the model reads them.
+  private readonly unread = new Set<string>();
   private readonly translate = createTranslator();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
@@ -652,6 +672,11 @@ export class ClaudeCodeRunner implements Runner {
           this.turnUsage.clear();
           await this.readContext();
         }
+        for (const id of readIds(message)) {
+          if (!this.unread.delete(id)) continue;
+          this.output.push({ type: 'activity', activity: 'working' });
+          this.output.push({ type: 'delivered', id });
+        }
         for (const event of this.translate(message)) {
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
@@ -716,8 +741,22 @@ export class ClaudeCodeRunner implements Runner {
         ]
       : input.text;
     this.output.push({ type: 'activity', activity: 'working' });
-    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    if (input.id) this.unread.add(input.id);
+    this.input.push({
+      type: 'user',
+      message: { role: 'user', content },
+      parent_tool_use_id: null,
+      ...(input.id ? { uuid: input.id as UUID } : {}),
+    });
     return Promise.resolve();
+  }
+
+  async withdraw(id: string): Promise<boolean> {
+    if (!this.unread.has(id)) return false;
+    // The SDK has it without typing it.
+    const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
+    if (!(await query.cancelAsyncMessage(id))) return false;
+    return this.unread.delete(id);
   }
 
   async interrupt(): Promise<void> {

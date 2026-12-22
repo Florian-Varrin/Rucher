@@ -58,7 +58,9 @@ export class ConversationCache {
     const boundary = lastBoundary(lines);
     const tail = parse(lines.slice(boundary?.index ?? 0));
     // The SDK's records carry no time: the transcript's do.
-    const stamps = new Map(tail.map((record) => [record.uuid, record.timestamp]));
+    const stamps = new Map(
+      tail.map((record) => [record.sourceUuid ?? record.uuid, record.timestamp]),
+    );
     const sdk = (await sdkRecords()).map((record) => {
       const timestamp = stamps.get(record.uuid);
       return timestamp ? { ...record, timestamp } : record;

@@ -54,6 +54,8 @@ export interface EntryContext {
 export interface HistoryRecord {
   type: 'user' | 'assistant' | 'system';
   uuid: string;
+  // The uuid it was sent under, for a message read during a turn: its own row has another.
+  sourceUuid?: string;
   timestamp?: string;
   parentUuid?: string | null;
   logicalParentUuid?: string | null;
@@ -227,7 +229,9 @@ export function historyEntry(record: HistoryRecord, context?: EntryContext): His
     record.type === 'user'
       ? (() => {
           const classified = classifyUser(record);
-          return classified ? ({ id: record.uuid, role: 'user', ...classified } as const) : null;
+          return classified
+            ? ({ id: record.sourceUuid ?? record.uuid, role: 'user', ...classified } as const)
+            : null;
         })()
       : assistantEntry(record, context);
   return entry && record.timestamp ? { ...entry, at: record.timestamp } : entry;
@@ -241,6 +245,20 @@ export function historyEntries(
   return records.flatMap((record) => historyEntry(record, context) ?? []);
 }
 
+// A message read during a turn is no user row: Claude Code records it as an attachment.
+function readMidTurn(record: Record<string, unknown>): Partial<HistoryRecord> | null {
+  const attachment = record.attachment as Record<string, unknown> | undefined;
+  if (attachment?.type !== 'queued_command' || attachment.commandMode !== 'prompt') return null;
+  return {
+    ...(typeof attachment.source_uuid === 'string' ? { sourceUuid: attachment.source_uuid } : {}),
+    message: { role: 'user', content: attachment.prompt },
+    is_meta: attachment.isMeta === true,
+    ...(attachment.origin && typeof attachment.origin === 'object'
+      ? { origin: attachment.origin as NonNullable<HistoryRecord['origin']> }
+      : {}),
+  };
+}
+
 // Rows other than user and assistant only carry the parent chain.
 export function transcriptRecord(value: unknown): HistoryRecord | null {
   if (!value || typeof value !== 'object') return null;
@@ -251,6 +269,9 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
     typeof record.thinkingDurationMs === 'number'
       ? { thinkingDurationMs: Math.round(record.thinkingDurationMs) }
       : {};
+  const timestamp = typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {};
+  const midTurn = readMidTurn(record);
+  if (midTurn) return { type: 'user', uuid: record.uuid, parentUuid, ...timestamp, ...midTurn };
   if (record.type !== 'user' && record.type !== 'assistant') {
     return {
       type: 'system',
@@ -267,7 +288,7 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
     uuid: record.uuid,
     parentUuid,
     ...duration,
-    ...(typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {}),
+    ...timestamp,
     message: record.message,
     is_meta: record.isMeta === true || record.is_meta === true,
     isCompactSummary: record.isCompactSummary === true,
@@ -285,6 +306,12 @@ export function withTranscriptEvents(
   transcript: HistoryRecord[],
 ): HistoryRecord[] {
   const kept = new Set(sdk.map((record) => record.uuid));
+  // The SDK gives a message read during a turn under the uuid it was sent with.
+  const aliases = new Map(
+    transcript.flatMap(({ uuid, sourceUuid }) =>
+      sourceUuid !== undefined && kept.has(sourceUuid) ? [[uuid, sourceUuid] as const] : [],
+    ),
+  );
   const parents = new Map(transcript.map((record) => [record.uuid, record.parentUuid ?? null]));
   const anchors = new Map<string, string | null>();
   function anchorOf(uuid: string): string | null {
@@ -292,8 +319,9 @@ export function withTranscriptEvents(
     let current = parents.get(uuid) ?? null;
     let found: string | null = null;
     while (current !== null) {
-      if (kept.has(current)) {
-        found = current;
+      const shown = aliases.get(current) ?? current;
+      if (kept.has(shown)) {
+        found = shown;
         break;
       }
       const known = anchors.get(current);
@@ -310,7 +338,8 @@ export function withTranscriptEvents(
   }
   const extras = new Map<string, HistoryRecord[]>();
   for (const record of transcript) {
-    if (kept.has(record.uuid) || historyEntry(record)?.kind !== 'event') continue;
+    if (kept.has(record.uuid) || aliases.has(record.uuid)) continue;
+    if (historyEntry(record)?.kind !== 'event' && record.sourceUuid === undefined) continue;
     const anchor = anchorOf(record.uuid);
     if (anchor === null) continue;
     extras.set(anchor, [...(extras.get(anchor) ?? []), record]);

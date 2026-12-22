@@ -19,6 +19,7 @@ import {
   removeItem,
   resetThread,
   restartThread,
+  showSent,
   type StreamMode,
   type Thread,
 } from './thread.ts';
@@ -73,6 +74,8 @@ export interface Chat {
   // nothing to send. `beforeSend` runs once the input is known to go out, to clear what it came
   // from.
   submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
+  // Takes back a message the model has not read; one it is about to read stays.
+  withdraw(target: ThreadTarget, id: string): Promise<void>;
   interrupt(target: ThreadTarget): Promise<void>;
   compact(target: ThreadTarget, focus?: string): Promise<void>;
   setMode(target: ThreadTarget, mode: StreamMode): void;
@@ -102,6 +105,8 @@ export function createChat(): Chat {
   // By threadKey: the tokens of the last context gauge, and the older load in flight.
   const gauges = new Map<string, number>();
   const olders = new Map<string, symbol>();
+  // By message id: what the human wrote with images, which the server only marks in the text.
+  const pictured = new Map<string, { text: string; images: ChatImage[] }>();
 
   function thread(target: ThreadTarget): Thread {
     threads[threadKey(target)] ??= newThread('full');
@@ -114,7 +119,11 @@ export function createChat(): Chat {
     event: ChatEvent,
     discussion?: number,
   ): void {
-    applyEvent(thread({ session, agent: agent ?? null, thread: discussion }), event);
+    const target = thread({ session, agent: agent ?? null, thread: discussion });
+    applyEvent(target, event);
+    if (event.type !== 'message' && event.type !== 'queued') return;
+    const sent = pictured.get(event.messageId);
+    if (sent) showSent(target, event.messageId, sent.text, sent.images);
   }
 
   function failed(target: ThreadTarget, error: unknown): void {
@@ -218,6 +227,7 @@ export function createChat(): Chat {
   function resetThreads(): void {
     for (const each of Object.values(threads)) {
       endTurn(each);
+      each.queued = [];
       if (each.history === 'loaded') resetThread(each);
     }
   }
@@ -259,6 +269,12 @@ export function createChat(): Chat {
           { type: 'message', ...event },
           'thread' in event ? event.thread : undefined,
         ),
+      );
+      client.on('chat.queued', (event) =>
+        feed(event.session, event.agent, { type: 'queued', ...event }, event.thread),
+      );
+      client.on('chat.withdrawn', (event) =>
+        feed(event.session, event.agent, { type: 'withdrawn', ...event }, event.thread),
       );
       client.on('chat.reasoning', (event) =>
         feed(event.session, event.agent, { type: 'reasoning', ...event }, event.thread),
@@ -340,27 +356,26 @@ export function createChat(): Chat {
     async send(from, target, text, recipients, images = []) {
       if (!client) return true;
       const reach = reached(from, target, recipients);
-      const optimistic: { target: ThreadTarget; id: string }[] = [];
-      for (const each of reach) {
-        const id = `sent-${++counter}`;
-        addUserMessage(thread(each), id, text, images);
-        optimistic.push({ target: each, id });
-      }
+      const messageId = crypto.randomUUID();
+      if (images.length > 0) pictured.set(messageId, { text, images });
+      // The conversations it goes to show it once the server says so; this one keeps a trace.
+      let trace: string | undefined;
       if (!reach.some((each) => threadKey(each) === threadKey(from))) {
         const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`.trimEnd();
-        const id = `sent-${++counter}`;
-        addUserMessage(thread(from), id, shown, images);
-        optimistic.push({ target: from, id });
+        trace = `sent-${++counter}`;
+        addUserMessage(thread(from), trace, shown, images);
       }
       try {
         await client.request('chat.send', {
           session: from.session,
           target,
           text,
+          messageId,
           ...(images.length > 0 ? { images } : {}),
         });
       } catch (error) {
-        for (const item of optimistic) removeItem(thread(item.target), item.id);
+        pictured.delete(messageId);
+        if (trace) removeItem(thread(from), trace);
         failed(from, error);
         return true;
       }
@@ -388,6 +403,17 @@ export function createChat(): Chat {
         submission.images,
       );
       return failed ? 'failed' : 'sent';
+    },
+    async withdraw(target, id) {
+      try {
+        await client?.request('chat.withdraw', {
+          session: target.session,
+          ...(target.agent === null ? {} : { agent: target.agent }),
+          messageId: id,
+        });
+      } catch (error) {
+        failed(target, error);
+      }
     },
     async interrupt(target) {
       try {

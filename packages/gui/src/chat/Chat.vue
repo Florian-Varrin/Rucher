@@ -44,6 +44,7 @@ import Composer from './Composer.vue';
 import { vimStore } from '../ui/vim.ts';
 import type { VimMode } from './composer.ts';
 import ReferencesPanel from '../references/References.vue';
+import QueuedMessages from './QueuedMessages.vue';
 import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 
@@ -699,13 +700,11 @@ function label(index: number): string {
   return gutterLabel(item, targetName.value, agent.value !== null, item.id === briefId.value);
 }
 
-// A sent line waits when the last thing in the thread is still the human's.
-const queueNote = computed(() => {
-  if (!running.value) return null;
-  const last = items.value.at(-1);
-  const waiting = last?.kind === 'message' && last.role === 'user';
-  return waiting ? `queued (${targetName.value} working)` : `(${targetName.value} working)`;
-});
+const queueNote = computed(() => (running.value ? `(${targetName.value} working)` : null));
+
+function withdraw(id: string): void {
+  if (target.value) void props.chat.withdraw(target.value, id);
+}
 
 function closePopover(event: KeyboardEvent): void {
   if (popover.value === null) return;
@@ -995,6 +994,7 @@ function setMode(mode: StreamMode): void {
           · ⚠ turn failed
         </span>
       </p>
+      <QueuedMessages :messages="thread?.queued ?? []" :name="targetName" @withdraw="withdraw" />
       <p v-if="imageNotice" class="hint" role="status" data-testid="image-notice">
         {{ imageNotice }}
       </p>

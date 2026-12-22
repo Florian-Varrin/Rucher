@@ -216,6 +216,7 @@ test('a thread resumes its agent, which stays discussing until the answer settle
     messages: [],
     start: 0,
     total: 0,
+    queued: [],
   });
 
   await client.request('chat.send', {

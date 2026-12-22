@@ -21,6 +21,9 @@ export class FakeRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
   readonly sent: RunnerInput[] = [];
+  // Keeps the messages sent with an id, as a harness does during a turn, until read() takes one.
+  holding = false;
+  readonly unread: RunnerInput[] = [];
   effort: Effort | undefined;
   closed = false;
   // Holds close() open, which then emits a late event as a real runner may.
@@ -55,9 +58,31 @@ export class FakeRunner implements Runner {
     this.output.push(event);
   }
 
+  // The model reads the oldest message kept: within the running turn, or as the next one's prompt.
+  async read(as: 'mid-turn' | 'prompt'): Promise<void> {
+    const input = this.unread.shift()!;
+    if (as === 'prompt') return this.take(input);
+    this.output.push({ type: 'delivered', id: input.id! });
+  }
+
+  withdraw(id: string): Promise<boolean> {
+    const index = this.unread.findIndex((input) => input.id === id);
+    if (index >= 0) this.unread.splice(index, 1);
+    return Promise.resolve(index >= 0);
+  }
+
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
+    if (this.holding && input.id !== undefined) {
+      this.unread.push(input);
+      return;
+    }
+    return this.take(input);
+  }
+
+  private async take(input: RunnerInput): Promise<void> {
     this.output.push({ type: 'activity', activity: 'working' });
+    if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
     const text = input.text.replace(/^<rucher-context>[\s\S]*?<\/rucher-context>\s*/, '');
     // Each line of "queue" asks its own permission in the same turn.
@@ -285,6 +310,7 @@ export function fakeHarness(): FakeHarness {
       cost: false,
       compact: true,
       reasoning: true,
+      delivery: true,
       setCompactAt: false,
       effort: () => ['low', 'medium', 'high'],
     },

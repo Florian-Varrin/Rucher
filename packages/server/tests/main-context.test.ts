@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -260,4 +261,34 @@ test('a line leaves the queue once, whatever the route, even across a server res
   expect(after).toContain('agent second launched');
   expect(after).not.toContain('first');
   expect(again.channel.context(session.id, 'compaction')).toBeUndefined();
+});
+
+test('lines sent with a queued message are told when it is read, and wait again if it is taken back', async () => {
+  const { client, session, main } = await boot();
+  const told: string[][] = [];
+  client.on('main.context', (event) => told.push(event.lines));
+  const send = (text: string, messageId: string) =>
+    client.request('chat.send', { session: session.id, target: { to: 'main' }, text, messageId });
+  await send('ask first', randomUUID());
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  main.holding = true;
+  const messageId = randomUUID();
+  await send('second', messageId);
+  expect(main.sent.at(-1)?.text).toContain('agent look launched');
+  await client.request('chat.withdraw', { session: session.id, messageId });
+  expect(told).toEqual([]);
+
+  const context = next(client, 'main.context');
+  await send('third', randomUUID());
+  expect(main.sent.at(-1)?.text).toContain('agent look launched');
+  await main.read('mid-turn');
+  expect((await context).lines[0]).toContain('agent look launched');
+  expect(told).toHaveLength(1);
 });

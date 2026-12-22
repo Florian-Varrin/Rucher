@@ -238,8 +238,8 @@ test('a failed call reads its first line, and its input is shown whole', () => {
 
 test("the main's context lines fold before the message they came with, live or from history", () => {
   const thread = newThread('messages');
-  addUserMessage(thread, 'u1', 'hello');
   addContext(thread, 'c1', ['agent a launched'], 'prompt');
+  addUserMessage(thread, 'u1', 'hello');
   addContext(thread, 'c2', ['agent a done'], 'tool-result');
   expect(thread.items.map((item) => item.id)).toEqual(['c1', 'u1', 'c2']);
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['context', 'message', 'context']);
@@ -834,4 +834,66 @@ test('older chunks keep an entry repeating a live text when the first chunk was 
     total: 5,
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h5', 'h6', 'h7', 'live1', 'live2']);
+});
+
+const say = (messageId: string, role: 'user' | 'assistant', text: string) =>
+  ({ type: 'message', session: 's1', messageId, role, text }) as const;
+const queue = (messageId: string, text: string) =>
+  ({ type: 'queued', session: 's1', messageId, text, at: '2026-01-01T00:00:00Z' }) as const;
+
+test('a queued message stays out of the thread until the model reads it, then takes that place', () => {
+  const thread = newThread('full');
+  applyEvent(thread, say('u1', 'user', 'go'));
+  applyEvent(thread, say('a1', 'assistant', 'Looking.'));
+  applyEvent(thread, queue('u2', 'also the docs'));
+  applyEvent(thread, queue('u3', 'and the changelog'));
+  applyEvent(thread, say('a2', 'assistant', 'Still looking.'));
+  expect(thread.items.map((item) => item.id)).toEqual(['u1', 'a1', 'a2']);
+  expect(thread.queued.map((item) => item.id)).toEqual(['u2', 'u3']);
+
+  applyEvent(thread, say('u2', 'user', 'also the docs'));
+  applyEvent(thread, say('a3', 'assistant', 'The docs too.'));
+  expect(thread.items.map((item) => item.id)).toEqual(['u1', 'a1', 'a2', 'u2', 'a3']);
+  expect(thread.queued.map((item) => item.id)).toEqual(['u3']);
+
+  const withdrawn = { type: 'withdrawn', session: 's1', messageId: 'u3', text: 'x' } as const;
+  applyEvent(thread, { ...withdrawn, reason: 'withdrawn' });
+  expect(thread.queued).toEqual([]);
+  expect(thread.items).toHaveLength(5);
+  applyEvent(thread, queue('u4', 'last'));
+  applyEvent(thread, { ...withdrawn, messageId: 'u4', text: 'last', reason: 'stopped' });
+  expect(thread.items.at(-1)).toMatchObject({
+    kind: 'notice',
+    text: expect.stringMatching(/last$/),
+  });
+});
+
+test('history joins the live thread by the ids of the messages, read together or with images', () => {
+  const thread = newThread('full');
+  applyEvent(thread, say('u1', 'user', 'go'));
+  applyEvent(thread, say('a1', 'assistant', 'Done.'));
+  applyEvent(thread, say('u2', 'user', 'one'));
+  applyEvent(thread, say('u3', 'user', 'two'));
+  applyEvent(thread, say('a2', 'assistant', 'Both.'));
+  addUserMessage(thread, 'u4', '', [{ mediaType: 'image/png', data: 'QQ==' }]);
+  const entry = (id: string, role: 'user' | 'assistant', text: string) => ({
+    id,
+    role,
+    text,
+    at: null,
+    context: [],
+  });
+  loadHistory(thread, {
+    messages: [
+      entry('h0', 'assistant', 'Before.'),
+      entry('u1', 'user', 'go'),
+      entry('h1', 'assistant', 'Done.'),
+      entry('u3', 'user', 'one\ntwo'),
+      entry('h2', 'assistant', 'Both.'),
+      entry('u4', 'user', '[image]'),
+    ],
+    queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z' }],
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
+  expect(thread.queued).toEqual([{ id: 'u5', text: 'later' }]);
 });
