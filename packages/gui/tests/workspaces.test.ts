@@ -177,7 +177,7 @@ test('the tabs show each open workspace with its badge and a close button', asyn
   expect(html).toContain('data-testid="workspace-tab-shop"');
   expect(html).toContain('data-testid="workspace-tab-shop-docs"');
   expect(html).toContain('data-testid="workspace-close-shop-docs"');
-  expect(html).toMatch(/1 !/);
+  expect(html).toMatch(/data-testid="workspace-badge"[^>]*>1</);
   expect(html).toContain('aria-selected="true"');
   desk.stop();
 });

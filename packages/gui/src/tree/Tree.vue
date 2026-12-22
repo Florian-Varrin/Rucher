@@ -1,31 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue';
-import {
-  activityLine,
-  agentWorks,
-  COMPACTING,
-  contextOf,
-  isCompacting,
-  runnerOf,
-} from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { statusLine } from '../desk/context.ts';
-import { type AgentView, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import {
-  agentMeta,
   groupSessions,
+  hasModifier,
   holderMark,
   isOpen,
-  mainRunTag,
   readGroups,
+  rowState,
+  SESSION_FILTERS,
+  type SessionFilter,
   sessionUnread,
   timeLabel,
   treeOf,
-  workspaceChoice,
   type TreeSession,
+  workspaceChoice,
   writeGroups,
-  hasModifier,
 } from './tree.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
@@ -37,20 +28,23 @@ const sessions = computed(
   () => treeOf(state).find((workspace) => workspace.name === workspaceName.value)?.sessions ?? [],
 );
 const filter = ref('');
+const show = ref<SessionFilter>('all');
 const grouped = computed(() =>
-  groupSessions(sessions.value, filter.value, state.selected?.session ?? null),
+  groupSessions(sessions.value, filter.value, state.selected?.session ?? null, show.value),
 );
 const root = ref<HTMLElement | null>(null);
 
 const groups = reactive(readGroups(globalThis.localStorage));
-const folded = reactive(new Set<string>());
 
 type Entry =
   | { type: 'session'; session: TreeSession; level: 1 | 2 }
   | { type: 'past' }
   | { type: 'dormant' };
 
-const pastOpen = computed(() => isOpen(groups, workspaceName.value, 'past'));
+// A filter shows its matches, folded or not.
+const pastOpen = computed(
+  () => show.value !== 'all' || isOpen(groups, workspaceName.value, 'past'),
+);
 
 // A flat list: the past group is a header with its sessions one level below.
 const entries = computed<Entry[]>(() => {
@@ -114,54 +108,28 @@ async function createSession(): Promise<void> {
   }
 }
 
-// From agent.status while its runner works, worded from what its thread shows.
-function agentActivity(session: string, agent: string): string | null {
-  return activityLine(
-    props.chat.threads[threadKey({ session, agent })],
-    agentWorks(state, session, agent),
-    runnerOf(state, session, agent)?.permissions[0],
-    isCompacting(state, session, agent),
-  );
-}
-
-async function resume(session: string): Promise<void> {
+async function act(run: () => Promise<void>): Promise<void> {
   try {
-    await props.desk.resumeSession(session);
+    await run();
   } catch (error) {
     state.error = (error as Error).message;
   }
 }
 
-// Closing stops the session's agents: the first press asks, the second closes.
-const confirmClose = ref<string | null>(null);
+// A row has no button: the key asks in the row, then a second press acts.
+const confirm = ref<{ session: string; key: 'c' | 'a' } | null>(null);
+const CONFIRMS = {
+  c: 'Press c again to close and stop its agents',
+  a: 'Press a again to archive and clean its worktrees',
+} as const;
 
-async function close(session: string): Promise<void> {
-  if (confirmClose.value !== session) {
-    confirmClose.value = session;
+function ask(session: string, key: 'c' | 'a', run: () => Promise<void>): void {
+  if (confirm.value?.session !== session || confirm.value.key !== key) {
+    confirm.value = { session, key };
     return;
   }
-  confirmClose.value = null;
-  try {
-    await props.desk.closeSession(session);
-  } catch (error) {
-    state.error = (error as Error).message;
-  }
-}
-
-// Archiving cleans the session for good: the first press asks, the second archives.
-const confirmArchive = ref<string | null>(null);
-
-async function archive(session: string): Promise<void> {
-  if (confirmArchive.value !== session) {
-    confirmArchive.value = session;
-    return;
-  }
-  confirmArchive.value = null;
-  try {
-    await props.desk.archiveSession(session);
-  } catch (error) {
-    state.error = (error as Error).message;
-  }
+  confirm.value = null;
+  void act(run);
 }
 
 function isUnread(session: string, agent: string | null): boolean {
@@ -169,98 +137,31 @@ function isUnread(session: string, agent: string | null): boolean {
 }
 
 function rowUnread(session: TreeSession): boolean {
-  return sessionUnread(session, showChildren(session), (agent) => isUnread(session.id, agent));
+  return sessionUnread(session, (agent) => isUnread(session.id, agent));
 }
 
-function dotTitle(session: TreeSession): string {
-  return `${session.activity} · ${session.mode}`;
-}
-
-function isSelected(session: string, agent: string | null): boolean {
-  return state.selected?.session === session && state.selected.agent === agent;
-}
-
-function inSession(session: string): boolean {
+function isSelected(session: string): boolean {
   return state.selected?.session === session;
 }
 
-function hasChildren(session: TreeSession): boolean {
-  return (session.view?.agents.length ?? 0) > 0;
-}
-
-function showChildren(session: TreeSession): boolean {
-  return hasChildren(session) && inSession(session.id) && !folded.has(session.id);
-}
-
-// The session row stands for its main, and for the open agent while its row is folded away.
-function isHighlighted(session: TreeSession): boolean {
-  return isSelected(session.id, null) || (inSession(session.id) && !showChildren(session));
-}
-
-function toggleSession(session: TreeSession, open?: boolean): void {
-  const shouldOpen = open ?? folded.has(session.id);
-  if (shouldOpen) folded.delete(session.id);
-  else folded.add(session.id);
-}
-
 function selectSession(session: TreeSession): void {
-  folded.delete(session.id);
   props.desk.select({ session: session.id, agent: null });
 }
 
-function details(session: string, agent: AgentView): { id: string; text: string }[] {
-  const meta = agentMeta(agent);
-  const shows = agent.status === 'running' || isCompacting(state, session, agent.name);
-  const activity = shows ? agentActivity(session, agent.name) : null;
-  return [
-    { id: 'tree-meta', text: meta },
-    { id: 'tree-activity', text: activity ?? '' },
-  ].filter((part) => part.text);
-}
-
-function mainDetails(session: TreeSession): { id: string; text: string }[] {
-  const run = mainRunTag(
-    session.view,
-    state.sessions.find((item) => item.id === session.id),
-  );
-  return [
-    { id: 'tree-main-run', text: run ?? '' },
-    {
-      id: 'tree-main-context',
-      text: statusLine({ gauge: contextOf(state, session.id, null) }),
-    },
-    {
-      id: 'tree-main-activity',
-      text: isCompacting(state, session.id, null)
-        ? COMPACTING
-        : mainLine(session.view ?? { main: null, turn: null }).text,
-    },
-  ].filter((part) => part.text);
-}
-
 // One tab stop for the whole tree: the selected item, or the first row.
-const selectedRendered = computed(() => {
-  const target = state.selected;
-  if (!target) return false;
-  return entries.value.some(
-    (entry) =>
-      entry.type === 'session' &&
-      entry.session.id === target.session &&
-      (target.agent === null ||
-        (showChildren(entry.session) &&
-          entry.session.view?.agents.some((agent) => agent.name === target.agent))),
-  );
-});
+const selectedRendered = computed(() =>
+  entries.value.some(
+    (entry) => entry.type === 'session' && entry.session.id === state.selected?.session,
+  ),
+);
 
-function tabIndex(session: string | null, agent: string | null, first = false): 0 | -1 {
-  if (selectedRendered.value) return session !== null && isSelected(session, agent) ? 0 : -1;
+function tabIndex(session: string | null, first = false): 0 | -1 {
+  if (selectedRendered.value) return session !== null && isSelected(session) ? 0 : -1;
   return first ? 0 : -1;
 }
 
 function items(): HTMLElement[] {
-  return [...(root.value?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].filter(
-    (item) => item.offsetParent !== null,
-  );
+  return [...(root.value?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
 }
 
 function key(
@@ -273,8 +174,7 @@ function key(
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
-  if (event.key !== 'c') confirmClose.value = null;
-  if (event.key !== 'a') confirmArchive.value = null;
+  if (event.key !== 'c' && event.key !== 'a') confirm.value = null;
   switch (event.key) {
     case 'ArrowDown':
       focus(current + 1);
@@ -303,16 +203,16 @@ function key(
       openNew();
       break;
     case 'r':
-      if (session?.can.resume) void resume(session.id);
-      else return;
+      if (!session?.can.resume) return;
+      void act(() => props.desk.resumeSession(session.id));
       break;
     case 'c':
-      if (session?.can.close) void close(session.id);
-      else return;
+      if (!session?.can.close) return;
+      ask(session.id, 'c', () => props.desk.closeSession(session.id));
       break;
     case 'a':
-      if (session?.can.archive) void archive(session.id);
-      else return;
+      if (!session?.can.archive) return;
+      ask(session.id, 'a', () => props.desk.archiveSession(session.id));
       break;
     default:
       return;
@@ -325,17 +225,8 @@ function key(
 <template>
   <nav class="tree" aria-label="Sessions" data-testid="tree">
     <div class="top">
-      <button type="button" class="find" data-testid="tree-find" @click="emit('palette')">
-        <span>find a session…</span><kbd>ctrl+k</kbd>
-      </button>
-      <div class="tools">
-        <input
-          v-model="filter"
-          type="search"
-          placeholder="filter"
-          aria-label="Filter sessions by name"
-          data-testid="tree-filter"
-        />
+      <div class="title">
+        <h2>Sessions</h2>
         <button
           type="button"
           class="new"
@@ -346,6 +237,37 @@ function key(
           @click="openNew"
         >
           + session
+        </button>
+      </div>
+      <div class="search">
+        <input
+          v-model="filter"
+          type="search"
+          placeholder="Search sessions"
+          aria-label="Filter sessions by name"
+          data-testid="tree-filter"
+        />
+        <button
+          type="button"
+          class="find"
+          data-testid="tree-find"
+          aria-label="Find a session"
+          title="Find a session (Ctrl+K)"
+          @click="emit('palette')"
+        >
+          <kbd>ctrl+k</kbd>
+        </button>
+      </div>
+      <div class="filters" role="group" aria-label="Sessions shown">
+        <button
+          v-for="choice in SESSION_FILTERS"
+          :key="choice.id"
+          type="button"
+          :aria-pressed="show === choice.id"
+          :data-testid="`tree-show-${choice.id}`"
+          @click="show = choice.id"
+        >
+          {{ choice.label }}
         </button>
       </div>
       <form
@@ -373,7 +295,7 @@ function key(
         </p>
       </form>
     </div>
-    <ul ref="root" role="tree" aria-label="Sessions and agents">
+    <ul ref="root" role="tree" aria-label="Sessions">
       <template
         v-for="entry in entries"
         :key="entry.type === 'session' ? entry.session.id : entry.type"
@@ -384,14 +306,15 @@ function key(
           aria-level="1"
           :aria-expanded="pastOpen"
           aria-label="Past sessions"
-          :tabindex="tabIndex(null, null, entry === entries[0])"
+          :tabindex="tabIndex(null, entry === entries[0])"
           data-testid="tree-group-past"
           aria-keyshortcuts="n"
           @keydown.self="key($event, togglePast)"
         >
           <div class="row group" @click="togglePast()">
-            <span class="chevron" aria-hidden="true">{{ pastOpen ? '▾' : '▸' }}</span>
-            <span class="label">Past ({{ grouped.past.length }})</span>
+            <span aria-hidden="true">{{ pastOpen ? '▾' : '▸' }}</span>
+            <span class="name">Past</span>
+            <span>{{ grouped.past.length }}</span>
           </div>
         </li>
         <li
@@ -403,8 +326,8 @@ function key(
           data-testid="tree-dormant"
           @keydown.self="key($event, null, () => emit('palette', true))"
         >
-          <div class="row group dormant" @click="emit('palette', true)">
-            <span class="label">{{ grouped.dormant.length }} dormant</span>
+          <div class="row group" @click="emit('palette', true)">
+            <span class="name">{{ grouped.dormant.length }} dormant</span>
           </div>
         </li>
         <template v-else>
@@ -414,35 +337,21 @@ function key(
             role="treeitem"
             :aria-level="entry.level"
             :class="{ indented: entry.level === 2 }"
-            :aria-expanded="hasChildren(session) ? showChildren(session) : undefined"
-            :aria-selected="isSelected(session.id, null)"
-            :aria-label="`Session ${session.title}${rowUnread(session) ? ', unread' : ''}`"
-            :tabindex="tabIndex(session.id, null, entry === entries[0])"
+            :aria-selected="isSelected(session.id)"
+            :aria-label="`Session ${session.title}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
+            :tabindex="tabIndex(session.id, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
             aria-keyshortcuts="r c a"
-            @keydown.self="
-              key(
-                $event,
-                (open) => toggleSession(session, open),
-                () => selectSession(session),
-                session,
-              )
-            "
+            @keydown.self="key($event, null, () => selectSession(session), session)"
+            @blur="confirm = null"
           >
             <div
               class="row session"
-              :class="{ selected: isHighlighted(session) }"
+              :class="{ selected: isSelected(session.id) }"
               @click="selectSession(session)"
             >
               <div class="line">
-                <span
-                  class="dot"
-                  :class="session.activity"
-                  :title="dotTitle(session)"
-                  data-testid="tree-attach"
-                  aria-hidden="true"
-                ></span>
-                <span class="name">{{ session.title }}</span>
+                <span class="name" :title="session.title">{{ session.title }}</span>
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
@@ -453,7 +362,7 @@ function key(
                 <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
                 <template v-for="mark in [holderMark(session)]" :key="mark?.text">
                   <span
-                    v-if="mark"
+                    v-if="mark && session.holder !== 'server'"
                     class="holder"
                     role="img"
                     :title="mark.title"
@@ -462,128 +371,33 @@ function key(
                     >{{ mark.text }}</span
                   >
                 </template>
-                <span class="actions">
-                  <button
-                    v-if="session.can.resume"
-                    type="button"
-                    class="session-action"
-                    tabindex="-1"
-                    :data-testid="`resume-session-${session.name}`"
-                    :aria-label="`Resume ${session.title}`"
-                    @click.stop="resume(session.id)"
-                  >
-                    Resume
-                  </button>
-                  <button
-                    v-if="session.can.archive"
-                    type="button"
-                    class="session-action"
-                    tabindex="-1"
-                    :data-testid="`archive-session-${session.name}`"
-                    :aria-label="
-                      confirmArchive === session.id
-                        ? `Archive ${session.title} and clean its worktrees?`
-                        : `Archive ${session.title}`
-                    "
-                    @click.stop="archive(session.id)"
-                    @blur="confirmArchive = null"
-                  >
-                    {{
-                      confirmArchive === session.id ? 'Archive and clean its worktrees?' : 'Archive'
-                    }}
-                  </button>
-                  <button
-                    v-if="session.can.close"
-                    type="button"
-                    class="session-action"
-                    tabindex="-1"
-                    :data-testid="`close-session-${session.name}`"
-                    :aria-label="
-                      confirmClose === session.id
-                        ? `Close ${session.title} and stop its agents?`
-                        : `Close ${session.title}`
-                    "
-                    @click.stop="close(session.id)"
-                    @blur="confirmClose = null"
-                  >
-                    {{ confirmClose === session.id ? 'Close and stop its agents?' : 'Close' }}
-                  </button>
-                </span>
+              </div>
+              <div class="line state" :class="rowState(session).tone">
+                <span
+                  class="dot"
+                  :class="rowState(session).tone"
+                  :title="`${session.activity} · ${session.mode}`"
+                  data-testid="tree-attach"
+                  aria-hidden="true"
+                ></span>
+                <span
+                  class="name"
+                  :data-testid="session.waiting > 0 ? 'tree-waiting' : 'tree-state'"
+                  >{{ rowState(session).text }}</span
+                >
                 <span class="time" data-testid="tree-time">{{
                   timeLabel(session.lastActiveAt)
                 }}</span>
-                <span
-                  v-if="session.view?.waiting.length"
-                  class="badge"
-                  :aria-label="`${session.view.waiting.length} waiting on supervisor`"
-                  data-testid="tree-waiting"
-                  >{{ session.view.waiting.length }} !</span
-                >
               </div>
               <div
-                class="main"
-                data-testid="tree-main-details"
-                :title="
-                  mainDetails(session)
-                    .map((part) => part.text)
-                    .join(' · ')
-                "
+                v-if="confirm?.session === session.id"
+                class="confirm"
+                role="alert"
+                data-testid="tree-confirm"
               >
-                <template v-for="(part, index) in mainDetails(session)" :key="part.id"
-                  ><template v-if="index > 0"> · </template
-                  ><span :data-testid="part.id">{{ part.text }}</span></template
-                >
+                {{ CONFIRMS[confirm.key] }}
               </div>
             </div>
-            <ul v-if="showChildren(session)" role="group">
-              <li
-                v-for="agent in session.view?.agents ?? []"
-                :key="agent.id"
-                role="treeitem"
-                aria-level="3"
-                :aria-selected="isSelected(session.id, agent.name)"
-                :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${isUnread(session.id, agent.name) ? ', unread' : ''}`"
-                :tabindex="tabIndex(session.id, agent.name)"
-                :data-testid="`tree-agent-${agent.name}`"
-                :data-status="agent.status"
-                @keydown.self="
-                  key($event, null, () => desk.select({ session: session.id, agent: agent.name }))
-                "
-              >
-                <div
-                  class="row agent"
-                  :class="{ selected: isSelected(session.id, agent.name) }"
-                  @click="desk.select({ session: session.id, agent: agent.name })"
-                >
-                  <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-                  <span class="kind" :title="agent.kind" data-testid="tree-kind"
-                    >[{{ agent.abbr }}]</span
-                  >
-                  <span class="name mono">{{ agent.name }}</span>
-                  <span
-                    v-if="isUnread(session.id, agent.name)"
-                    class="unread"
-                    title="Unread messages"
-                    data-testid="tree-unread"
-                    aria-hidden="true"
-                  ></span>
-                  <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
-                    agent.actionText
-                  }}</span>
-                  <template v-for="parts in [details(session.id, agent)]" :key="agent.id">
-                    <span v-if="parts.length" class="details" data-testid="tree-details">
-                      <template v-for="(part, index) in parts" :key="part.id"
-                        ><template v-if="index > 0"> · </template
-                        ><span :data-testid="part.id">{{ part.text }}</span></template
-                      >
-                    </span>
-                  </template>
-                </div>
-                <div v-if="agent.note" class="activity" data-testid="tree-note">
-                  {{ agent.note }}
-                </div>
-              </li>
-            </ul>
           </li>
         </template>
       </template>
@@ -595,66 +409,55 @@ function key(
 .tree {
   height: 100%;
   overflow: auto;
-  background: var(--panel, #131417);
-  font-size: var(--fs, 12px);
+  background: var(--panel);
+  font-size: var(--fs-l);
 }
 .top {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border, #2c2e34);
+  gap: 8px;
+  padding: 12px 12px 8px;
 }
-.find {
+.title,
+.search,
+.filters {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  font: inherit;
-  padding: 5px 8px;
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 4px;
-  background: var(--panel-2, #17181b);
-  color: var(--muted, #9c9c96);
-  cursor: pointer;
+  gap: 6px;
 }
-.find:hover {
-  border-color: var(--border-strong, #3a3c43);
+h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+}
+button {
+  padding: 3px 8px;
+}
+.new,
+.find,
+.filters button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.new:hover:not(:disabled),
+.find:hover,
+.filters button:hover {
+  color: var(--fg);
+}
+.filters button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--fg);
 }
 kbd {
   font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  color: var(--muted-2, #85857f);
-}
-.tools {
-  display: flex;
-  gap: 6px;
-}
-.tools input {
-  flex: 1;
-  min-width: 0;
-}
-input,
-.new-session button {
-  font: inherit;
-  padding: 4px 6px;
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 4px;
-  background: var(--panel-2, #17181b);
-  color: var(--fg, #e6e6e3);
-}
-.new {
-  font: inherit;
-  padding: 4px 8px;
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 4px;
-  background: none;
-  color: var(--accent, #f59e0b);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.new:disabled {
-  opacity: 0.5;
-  cursor: default;
+  font-size: var(--fs-xs);
 }
 .new-session {
   display: flex;
@@ -668,188 +471,94 @@ input,
 .new-session .error {
   flex-basis: 100%;
   margin: 0;
-  font-size: var(--fs-s, 11px);
-  color: var(--danger, #f87171);
+  color: var(--danger);
 }
 ul {
   list-style: none;
   margin: 0;
-  padding: 0;
-}
-[role='tree'] {
-  padding: 4px 0;
+  padding: 0 6px 8px;
 }
 [role='treeitem']:focus-visible {
   outline: none;
 }
 [role='treeitem']:focus-visible > .row {
-  outline: 1px solid var(--accent, #f59e0b);
-  outline-offset: -1px;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 5px 12px;
-  border-radius: 5px;
-  margin: 0 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
   cursor: pointer;
-  white-space: nowrap;
-  color: var(--fg-2, #c8c8c3);
 }
-.row:hover {
-  background: var(--panel-2, #17181b);
-}
+.row:hover,
 .row.selected {
-  background: var(--panel-2, #1c1d21);
-  color: var(--fg, #e6e6e3);
+  background: var(--selected);
 }
-.row.session {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 1px;
-}
-.line {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.main {
-  padding-left: 15px;
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.line,
 .group {
-  padding-top: 12px;
-  text-transform: uppercase;
-  font-size: var(--fs-xs, 10px);
-  letter-spacing: 0.06em;
-  color: var(--muted, #9c9c96);
-}
-.chevron {
-  width: 1em;
-}
-.session .name,
-.mono {
-  font-family: var(--mono);
-}
-.agent .name {
-  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session .line:first-child .name {
+  font-weight: 500;
+}
+.state {
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.state.waiting {
+  color: var(--accent);
 }
 .dot {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--muted-2);
+}
+.dot.waiting {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.dot.running {
+  border-color: var(--fg-2);
+  background: var(--fg-2);
+}
+.time {
+  color: var(--muted);
+}
+.unread {
   width: 7px;
   height: 7px;
   flex: none;
   border-radius: 50%;
-  background: var(--muted-2, #85857f);
+  background: var(--unread);
 }
-.dot.running {
-  background: var(--ok, #4ade80);
-}
-.dot.waiting {
-  background: var(--warning, #f59e0b);
-}
-.unread {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--unread, #60a5fa);
-}
-.dormant {
-  text-transform: none;
-  letter-spacing: 0;
-}
-.indented .row.session {
-  padding-left: 24px;
-}
-.holder {
-  flex: none;
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  color: var(--muted-2, #85857f);
-}
+.holder,
 .tmp {
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  padding: 0 4px;
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 3px;
-  color: var(--muted, #9c9c96);
-}
-.time {
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  color: var(--muted-2, #85857f);
-}
-.actions {
-  display: none;
-  gap: 6px;
-}
-.row:hover .actions,
-.row:focus-within .actions {
-  display: inline-flex;
-}
-.session-action {
-  font: inherit;
-  font-size: var(--fs-s, 11px);
-  border: none;
-  background: none;
-  color: var(--muted, #9c9c96);
-  cursor: pointer;
-  padding: 0;
-}
-.session-action:hover {
-  color: var(--accent, #f59e0b);
-}
-.badge {
-  min-width: 1.4em;
-  padding: 0 5px;
-  text-align: center;
-  border-radius: 1em;
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  background: var(--accent, #f59e0b);
-  color: #0e0f11;
-}
-[role='group'] [role='group'] {
-  padding-left: 14px;
-}
-.mark {
-  width: 1.2em;
-  flex: none;
-  text-align: center;
-}
-.hold,
-.kind {
   flex: none;
   font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
+  font-size: var(--fs-xs);
+  color: var(--muted);
 }
-.details {
-  flex: 1 1 0;
-  min-width: 0;
-  text-align: right;
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  overflow: hidden;
-  text-overflow: ellipsis;
+.confirm {
+  font-size: var(--fs);
+  color: var(--warning);
 }
-.activity {
-  padding: 0 10px 3px 38px;
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.group {
+  color: var(--muted);
+}
+.indented .row {
+  padding-left: 26px;
 }
 </style>

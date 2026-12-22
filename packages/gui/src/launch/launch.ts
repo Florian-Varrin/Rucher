@@ -253,20 +253,10 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
   };
 }
 
-export function readyProposals(
-  view: { proposals: readonly LaunchProposalView[] } | null,
-): LaunchProposalView[] {
-  return (view?.proposals ?? []).filter((proposal) => proposal.status === 'ready');
-}
-
 export function requestedProposals(
   view: { proposals: readonly LaunchProposalView[] } | null,
 ): LaunchProposalView[] {
   return (view?.proposals ?? []).filter((proposal) => proposal.status === 'requested');
-}
-
-export function readyLine(proposal: LaunchProposalView): string {
-  return `launch proposal ready · ${proposal.fields?.name ?? proposal.id}`;
 }
 
 export function requestedLine(proposal: LaunchProposalView): string {

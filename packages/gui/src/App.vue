@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { PendingItem } from '@rucher/protocol';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
-import { centerCard, closesCenter, createCenter, dockedReport } from './center/center.ts';
+import {
+  centerCard,
+  closesCenter,
+  createCenter,
+  dockedPermission,
+  dockedReport,
+} from './center/center.ts';
 import { composerFocused, focusComposer, submitComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
@@ -14,16 +21,17 @@ import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
 import Palette from './palette/Palette.vue';
 import { foundSession, foundSessions } from './palette/search.ts';
-import { createLayout } from './layout/layout.ts';
+import { createLayout, leaveSide } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openGesture, openLaunchProposal, spawnAgent } from './desk/actions.ts';
+import { openGesture, openItem, spawnAgent } from './desk/actions.ts';
 import { launchActions } from './launch/commands.ts';
-import { readyProposals } from './launch/launch.ts';
 import { type AgentView, cardOf } from './desk/status.ts';
-import Desk from './desk/Desk.vue';
+import JobsPanel from './desk/JobsPanel.vue';
+import PermissionCard from './desk/PermissionCard.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
+import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import VersionGate from './shell/VersionGate.vue';
 import {
@@ -35,6 +43,7 @@ import {
   listed,
   step,
 } from './shell/commands.ts';
+import { requestedProposals } from './launch/launch.ts';
 import { slashCommands } from './shell/slash.ts';
 import { createReport } from './report/store.ts';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
@@ -100,9 +109,8 @@ function revealFound(session: string, resume: boolean): void {
   workspaces.reveal({ session, agent: null });
   if (resume) desk.resumeSession(session).catch(fail);
 }
-const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
-const deskView = ref<InstanceType<typeof Desk> | null>(null);
+const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
 
 const selectedSession = computed(() =>
   treeOf(state)
@@ -113,12 +121,10 @@ const served = computed(() => (selectedSession.value?.served === true ? state.se
 const selectedThread = computed(() =>
   state.selected ? chat.threads[threadKey(state.selected)] : undefined,
 );
-const pendingAgent = computed(
-  () =>
-    selectedSession.value?.view?.waiting.find(
-      (item) => item.name === state.selected?.agent && cardOf(item),
-    ) ?? selectedSession.value?.view?.waiting[0],
-);
+const pendingItem = computed(() => {
+  const items = selectedSession.value?.pending ?? [];
+  return items.find((item) => item.agent === state.selected?.agent) ?? items[0];
+});
 const sessionsOfWorkspace = computed(() =>
   (treeOf(state).find((item) => item.name === workspace.value)?.sessions ?? []).filter(
     (item) => item.age === 'recent' || item.age === 'past',
@@ -152,11 +158,7 @@ const host: CommandHost = {
     return state.selected !== null;
   },
   get canOpenPending() {
-    return (
-      served.value !== null &&
-      (pendingAgent.value !== undefined ||
-        readyProposals(selectedSession.value?.view ?? null).length > 0)
-    );
+    return served.value !== null && pendingItem.value !== undefined;
   },
   get canModify() {
     return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
@@ -184,6 +186,9 @@ const host: CommandHost = {
   get canArchive() {
     return selectedSession.value?.can.archive === true;
   },
+  get canCloseSession() {
+    return selectedSession.value?.can.close === true;
+  },
   get canCreateSession() {
     return Boolean(workspace.value) && state.connection === 'open';
   },
@@ -203,8 +208,19 @@ const host: CommandHost = {
     return composerFocused();
   },
   sendMessage: submitComposer,
-  focusTree: () => treeView.value?.focus(),
-  focusDesk: () => deskView.value?.focus(),
+  focusTree() {
+    layout.hidden.left = false;
+    void nextTick(() => treeView.value?.focus());
+  },
+  focusDesk() {
+    layout.hidden.right = false;
+    void nextTick(() => jobsView.value?.focus());
+  },
+  toggleSessions: () => layout.toggle('left'),
+  toggleJobs: () => layout.toggle('right'),
+  closeSession() {
+    if (state.selected) desk.closeSession(state.selected.session).catch(fail);
+  },
   selectMain() {
     if (state.selected) desk.select({ session: state.selected.session, agent: null });
   },
@@ -224,14 +240,7 @@ const host: CommandHost = {
   },
   openPending() {
     const session = selectedSession.value;
-    const agent = pendingAgent.value;
-    const proposal = readyProposals(session?.view ?? null)[0];
-    if (session && proposal) {
-      void openLaunchProposal(desk, launcher, session.id, proposal);
-      return;
-    }
-    if (!session || !agent) return;
-    void openGesture(desk, center, session.id, agent, session.served, cardOf(agent) ?? 'report');
+    if (session && pendingItem.value) open(pendingItem.value);
   },
   async next(args) {
     const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
@@ -291,6 +300,25 @@ const host: CommandHost = {
   show: (next) => view.set(next),
 };
 
+function open(item: PendingItem): void {
+  const session = selectedSession.value;
+  if (session) void openItem(desk, center, launcher, session, item);
+}
+
+function openAgent(name: string): void {
+  const session = state.selected?.session;
+  if (session) desk.select({ session, agent: name });
+}
+
+const dismissals = computed(() =>
+  requestedProposals(selectedSession.value?.view ?? null).map((proposal) => ({
+    id: `dismiss-request-${proposal.id}`,
+    label: `Dismiss launch request ${proposal.id}`,
+    confirm: `Confirm: dismiss launch request ${proposal.id}`,
+    run: () => void desk.dismissProposal(state.selected!.session, proposal.id).catch(fail),
+  })),
+);
+
 const launchPalette = computed(() =>
   host.canLaunch && served.value
     ? launchActions(launcher.state.kinds, launcher.state.workflows).map((action) => ({
@@ -300,12 +328,6 @@ const launchPalette = computed(() =>
       }))
     : [],
 );
-
-function openProposal(id: number): void {
-  const session = selectedSession.value;
-  const proposal = session?.view?.proposals.find((item) => item.id === id);
-  if (session && proposal) void openLaunchProposal(desk, launcher, session.id, proposal);
-}
 
 watch(
   () => [state.connection, workspace.value] as const,
@@ -318,6 +340,7 @@ watch(
 const paletteActions = computed(() => [
   ...sessionActions.value,
   ...launchPalette.value,
+  ...dismissals.value,
   ...listed(COMMANDS, host).map((command) => ({
     id: command.id,
     label: command.label,
@@ -348,6 +371,53 @@ watch(
 );
 const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(() => centerCard(center.state.view) !== null);
+const asked = computed(() => {
+  const view = dockedPermission(center.state.view, state.selected);
+  if (!view) return null;
+  for (const runner of state.snapshot?.runners ?? []) {
+    const permission = runner.permissions.find((item) => item.id === view.id);
+    if (runner.session === view.session && permission) {
+      return { permission, who: runner.agent ?? selectedSession.value?.name ?? '' };
+    }
+  }
+  return null;
+});
+const dock = ref<HTMLElement | null>(null);
+watch(
+  () => [center.state.view.type, asked.value === null] as const,
+  ([type, gone]) => {
+    if (type === 'permission' && gone) center.close();
+  },
+);
+watch(
+  () => center.state.asked,
+  () => void nextTick(() => dock.value?.focus()),
+);
+
+for (const side of ['left', 'right'] as const) {
+  watch(
+    () => layout.hidden[side],
+    (hidden) => {
+      if (hidden) leaveSide(side, document);
+    },
+  );
+}
+
+// What a notification or the launch asked for: its session, then what waits there.
+watch(
+  () => [state.opening, state.snapshot, state.connection] as const,
+  ([wanted]) => {
+    if (!wanted || state.connection !== 'open') return;
+    const session = treeOf(state)
+      .flatMap((item) => item.sessions)
+      .find((item) => item.id === wanted.session);
+    if (!session) return;
+    state.opening = null;
+    workspaces.reveal({ session: session.id, agent: null });
+    const item = session.pending.find((one) => one.agent === wanted.agent);
+    if (item) void openItem(desk, center, launcher, session, item);
+  },
+);
 
 // A closed agent's line has nothing left to open.
 function openLogged(name: string): void {
@@ -429,7 +499,12 @@ onUnmounted(() => {
       </ul>
     </div>
     <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
-      <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
+      <div
+        v-show="!layout.hidden.left"
+        class="panel"
+        :style="{ width: `${layout.widths.left}px` }"
+        data-testid="panel-left"
+      >
         <Tree
           ref="treeView"
           :desk="desk"
@@ -438,46 +513,128 @@ onUnmounted(() => {
           @palette="openPalette"
         />
       </div>
-      <Splitter :layout="layout" side="left" label="Resize the tree" />
-      <main class="panel center" data-testid="panel-center">
-        <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center" />
-        <Chat
-          v-show="!panel"
+      <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
+      <main class="center" data-testid="panel-center">
+        <div class="stage">
+          <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center">
+            <template #lead>
+              <button
+                type="button"
+                class="toggle"
+                data-testid="toggle-sessions"
+                :aria-label="layout.hidden.left ? 'Show sessions' : 'Hide sessions'"
+                title="Sessions (Alt+S)"
+                @click="layout.toggle('left')"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM8 4v12" /></svg>
+              </button>
+            </template>
+            <template #trail>
+              <button
+                type="button"
+                class="toggle"
+                data-testid="toggle-jobs"
+                :aria-label="layout.hidden.right ? 'Show jobs' : 'Hide jobs'"
+                title="Jobs (Alt+D)"
+                @click="layout.toggle('right')"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
+              </button>
+            </template>
+          </CenterView>
+          <Chat
+            v-show="!panel"
+            :desk="desk"
+            :chat="chat"
+            :launcher="launcher"
+            :references="references"
+            :commands="slash"
+            @palette="openPalette()"
+            @agent="openLogged"
+          >
+            <template #lead>
+              <button
+                type="button"
+                class="toggle"
+                data-testid="toggle-sessions"
+                :aria-label="layout.hidden.left ? 'Show sessions' : 'Hide sessions'"
+                title="Sessions (Alt+S)"
+                @click="layout.toggle('left')"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM8 4v12" /></svg>
+              </button>
+            </template>
+            <template #trail>
+              <button
+                type="button"
+                class="toggle"
+                data-testid="toggle-jobs"
+                :aria-label="layout.hidden.right ? 'Show jobs' : 'Hide jobs'"
+                title="Jobs (Alt+D)"
+                @click="layout.toggle('right')"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
+              </button>
+            </template>
+            <template #dock>
+              <ReportDock
+                v-if="docked"
+                :desk="desk"
+                :chat="chat"
+                :launcher="launcher"
+                :center="center"
+                :session="docked.session"
+                :agent="docked.agent"
+                :pick="docked.pick"
+              />
+              <div
+                v-else-if="asked"
+                ref="dock"
+                class="dock"
+                tabindex="-1"
+                data-testid="permission-dock"
+                @keydown.esc="center.close()"
+              >
+                <PermissionCard
+                  :key="asked.permission.id"
+                  :desk="desk"
+                  :permission="asked.permission"
+                  :who="asked.who"
+                />
+                <button type="button" @click="center.close()">Close</button>
+              </div>
+            </template>
+          </Chat>
+        </div>
+        <StatusLine
+          v-if="selectedSession"
+          :desk="desk"
+          :session="selectedSession"
+          :workspace="workspaces.active.value"
+          :composing="!panel"
+        />
+      </main>
+      <Splitter
+        v-show="!layout.hidden.right"
+        :layout="layout"
+        side="right"
+        label="Resize the jobs panel"
+      />
+      <div
+        v-show="!layout.hidden.right"
+        class="panel"
+        :style="{ width: `${layout.widths.right}px` }"
+        data-testid="panel-right"
+      >
+        <JobsPanel
+          ref="jobsView"
           :desk="desk"
           :chat="chat"
-          :launcher="launcher"
-          :references="references"
-          :commands="slash"
-          @palette="openPalette()"
-          @agent="openLogged"
-        >
-          <template #dock>
-            <ReportDock
-              v-if="docked"
-              :desk="desk"
-              :chat="chat"
-              :launcher="launcher"
-              :center="center"
-              :session="docked.session"
-              :agent="docked.agent"
-              :pick="docked.pick"
-            />
-          </template>
-        </Chat>
-      </main>
-      <Splitter :layout="layout" side="right" label="Resize the Desk" />
-      <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
-        <div class="side">
-          <Desk
-            ref="deskView"
-            :desk="desk"
-            :workspace="workspaces.active.value ?? ''"
-            :opened="workspaces.opened.value"
-            :reveal="revealed"
-            :center="center"
-            @proposal="openProposal"
-          />
-        </div>
+          :center="center"
+          :session="selectedSession"
+          @open="open"
+          @agent="openAgent"
+        />
       </div>
     </div>
     <p
@@ -516,31 +673,32 @@ onUnmounted(() => {
 <style>
 :root {
   color-scheme: dark;
-  --bg: #0e0f11;
+  --bg: #131417;
   --panel: #131417;
-  --panel-2: #17181b;
-  --panel-3: #1c1d21;
-  --border: #2c2e34;
-  --border-strong: #3a3c43;
-  --fg: #e6e6e3;
-  --fg-2: #c9c9c4;
-  --muted: #9c9c96;
+  --panel-2: #1b1d21;
+  --panel-3: #1f2126;
+  --border: #25272d;
+  --border-strong: #3a3d45;
+  --fg: #e9e9e6;
+  --fg-2: #c4c4bf;
+  --muted: #a3a39d;
   --muted-2: #85857f;
-  --accent: #f59e0b;
+  --focus: #7aa7e0;
+  --accent: #f5a524;
   --on-accent: #1a1204;
   --danger: #f87171;
-  --warning: #f59e0b;
+  --warning: #f5a524;
   --ok: #4ade80;
   --unread: #60a5fa;
-  --hover: #1c1d21;
-  --selected: #23242a;
-  --field: #0e0f11;
+  --hover: #1f2126;
+  --selected: #25272d;
+  --field: #1b1d21;
   --sans: Inter, system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --fs-xs: 11px;
-  --fs-s: 12px;
-  --fs: 13px;
-  --fs-l: 14px;
+  --fs-xs: 13px;
+  --fs-s: 13px;
+  --fs: 14px;
+  --fs-l: 15px;
   --fs-xl: 16px;
   line-height: 1.45;
   font-family: var(--sans);
@@ -584,7 +742,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--focus);
   outline-offset: 0;
 }
 ::selection {
@@ -627,22 +785,42 @@ dialog::backdrop {
   min-height: 0;
 }
 .panel {
-  flex: none;
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 180px;
+  max-width: max(180px, 28vw);
   overflow: hidden;
-}
-.side {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.side > :first-child {
-  flex: 1;
-  min-height: 0;
 }
 .center {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 320px;
+}
+.stage {
+  flex: 1;
+  min-height: 0;
+}
+.toggle {
+  flex: none;
+  display: flex;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.toggle:hover {
+  color: var(--fg);
+}
+.toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.dock {
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
 }
 .empty {
   margin: auto;

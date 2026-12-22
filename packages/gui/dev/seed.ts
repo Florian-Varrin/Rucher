@@ -156,7 +156,14 @@ function writeReport(root: string, name: string, text: string): string {
 }
 
 function seedCards(carnet: Carnet, session: string, root: string): void {
-  carnet.agents.start(session, { name: 'cache-keys', task: 'Plan the cache', kind: 'plan' });
+  const { id: cache } = carnet.jobs.open(session, 'Cache the product reads');
+  const { id: redis } = carnet.jobs.open(session, 'Keep Redis within bounds');
+  carnet.agents.start(session, {
+    name: 'cache-keys',
+    task: 'Plan the cache',
+    kind: 'plan',
+    job: cache,
+  });
   carnet.questions.add(session, 'cache-keys', [
     {
       text: 'Which Redis client?',
@@ -174,7 +181,12 @@ function seedCards(carnet: Carnet, session: string, root: string): void {
       '## Understanding\n\nProduct reads hit Postgres on every request.\n\n## Plan\n\n1. Add the Redis client\n2. Cache the product reads\n3. Invalidate on write\n',
     ),
   });
-  carnet.agents.start(session, { name: 'redis-client', task: 'Add the cache', kind: 'implement' });
+  carnet.agents.start(session, {
+    name: 'redis-client',
+    task: 'Add the cache',
+    kind: 'implement',
+    job: cache,
+  });
   carnet.agents.update(session, 'redis-client', {
     status: 'apply',
     reportPath: writeReport(
@@ -183,7 +195,12 @@ function seedCards(carnet: Carnet, session: string, root: string): void {
       '## Done\n\n- `src/cache.ts`: the client and a read-through helper\n\n## Risks\n\nNone known.\n\n## Commit message\n\nCache the product reads in Redis\n',
     ),
   });
-  carnet.agents.start(session, { name: 'pool-size', task: 'Size the pool', kind: 'research' });
+  carnet.agents.start(session, {
+    name: 'pool-size',
+    task: 'Size the pool',
+    kind: 'research',
+    job: redis,
+  });
   carnet.agents.finish(session, 'pool-size', {
     reportPath: writeReport(
       root,
@@ -193,7 +210,12 @@ function seedCards(carnet: Carnet, session: string, root: string): void {
     hasQuestions: false,
     recommendedThen: { then: 'promote implement', reason: 'the change is one setting' },
   });
-  carnet.agents.start(session, { name: 'redis-ping', task: 'Measure Redis', kind: 'research' });
+  carnet.agents.start(session, {
+    name: 'redis-ping',
+    task: 'Measure Redis',
+    kind: 'research',
+    job: redis,
+  });
   carnet.agents.finish(session, 'redis-ping', {
     reportPath: writeReport(
       root,
@@ -208,6 +230,7 @@ function seedCards(carnet: Carnet, session: string, root: string): void {
     task: 'Review the cache',
     kind: 'review',
     target: 'redis-client',
+    job: cache,
   });
   carnet.findings.replace(session, 'cache-check', [
     {

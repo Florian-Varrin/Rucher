@@ -341,7 +341,7 @@ defineExpose({ followBottom: () => follow.reset() });
   display: flex;
   flex-direction: column;
   gap: 12px;
-  font-size: var(--fs-l, 13px);
+  font-size: var(--fs-xl);
   background: var(--bg, #131417);
 }
 .new-marker {
@@ -423,7 +423,7 @@ defineExpose({ followBottom: () => follow.reset() });
   }
 }
 button:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

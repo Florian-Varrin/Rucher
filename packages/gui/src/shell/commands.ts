@@ -151,6 +151,10 @@ export interface CommandHost {
   sendMessage(): void;
   focusTree(): void;
   focusDesk(): void;
+  toggleSessions(): void;
+  toggleJobs(): void;
+  readonly canCloseSession: boolean;
+  closeSession(): void;
   selectMain(): void;
   moveAgent(delta: 1 | -1): void;
   moveSession(delta: 1 | -1): void;
@@ -226,17 +230,30 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   },
   {
     id: 'tree',
-    label: 'Focus the tree',
+    label: 'Focus the sessions',
     keys: [alt('KeyT')],
     when: (host) => host.sessionsView,
     run: (host) => host.focusTree(),
   },
   {
     id: 'desk',
-    label: 'Focus the Desk',
-    keys: [alt('KeyD')],
+    label: 'Focus the jobs panel',
     when: (host) => host.sessionsView,
     run: (host) => host.focusDesk(),
+  },
+  {
+    id: 'toggle-sessions',
+    label: 'Show or hide the sessions panel',
+    keys: [alt('KeyS')],
+    when: (host) => host.sessionsView,
+    run: (host) => host.toggleSessions(),
+  },
+  {
+    id: 'toggle-jobs',
+    label: 'Show or hide the jobs panel',
+    keys: [alt('KeyD')],
+    when: (host) => host.sessionsView,
+    run: (host) => host.toggleJobs(),
   },
   {
     id: 'main',
@@ -305,7 +322,6 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   {
     id: 'stream',
     label: 'Toggle the stream mode',
-    keys: [alt('KeyS')],
     slash: { name: 'stream', explain: 'switch between messages and the full stream' },
     when: (host) => host.canStream,
     run: (host) => host.toggleStream(),
@@ -351,6 +367,13 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     label: 'Resume',
     when: (host) => host.canResume,
     run: (host) => host.resume(),
+  },
+  {
+    id: 'close-session',
+    label: 'Close session',
+    confirm: 'Confirm: close and stop its agents',
+    when: (host) => host.canCloseSession,
+    run: (host) => host.closeSession(),
   },
   {
     id: 'drop-agent',

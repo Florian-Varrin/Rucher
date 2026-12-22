@@ -10,7 +10,6 @@ import {
   groupOf,
   launchOptions,
   moveActive,
-  readyProposals,
   sameChain,
   requestedProposals,
   requestedLine,
@@ -307,11 +306,6 @@ test('a ready proposal fills the form, and the launch carries the proposal', () 
     proposal: 7,
   });
   expect(createParams(SESSION, form, suggestion)).not.toHaveProperty('proposal');
-  expect(
-    readyProposals({
-      proposals: [proposal, { ...proposal, id: 8, status: 'requested', fields: null }],
-    }),
-  ).toHaveLength(1);
   expect(
     requestedProposals({ proposals: [{ ...proposal, status: 'requested', fields: null }] }),
   ).toHaveLength(1);

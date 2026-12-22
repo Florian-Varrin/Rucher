@@ -36,7 +36,7 @@ const label = computed(() => thoughtLabel(props.work.thoughts));
   gap: 0.2rem;
 }
 .thought {
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   color: var(--muted, #9c9c96);
 }
 .thought summary {
@@ -44,7 +44,7 @@ const label = computed(() => thoughtLabel(props.work.thoughts));
   width: fit-content;
 }
 .thought summary:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
 }
 .thought p {
   white-space: pre-wrap;

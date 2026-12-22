@@ -24,7 +24,7 @@ export const editorTheme = EditorView.theme({
   },
   '&:not(.cm-focused) .cm-fat-cursor': {
     background: 'none !important',
-    outline: '1px solid var(--accent, #f59e0b)',
+    outline: '1px solid var(--focus)',
   },
   '.cm-vim-panel': { padding: '0 10px', fontFamily: 'var(--mono)', fontSize: 'var(--fs-s, 11px)' },
   '.cm-tooltip.cm-tooltip-autocomplete': {

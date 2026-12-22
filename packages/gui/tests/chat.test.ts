@@ -11,7 +11,6 @@ import {
 import { contextOf } from '../src/chat/activity.ts';
 import ChatView from '../src/chat/Chat.vue';
 import ToolGroup from '../src/chat/ToolGroup.vue';
-import TreeView from '../src/tree/Tree.vue';
 import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
@@ -22,7 +21,7 @@ import { loadHistory, workItems } from '../src/chat/thread.ts';
 import { longConversation, pageHistory } from '../src/mock/history.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { contextGauge, statusLine } from '../src/desk/context.ts';
+import { contextGauge, contextText } from '../src/desk/context.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 
@@ -249,18 +248,11 @@ test('the context gauge reads against the threshold, and suggests compaction onl
   ).toEqual({ text: 'ctx 90k', warning: null });
 });
 
-test('the status line joins the model, the context against its total and the effort', () => {
-  const gauge = { tokens: 100_000, window: 1_000_000, autoCompact: false, compactSuggested: false };
-  expect(statusLine({ model: 'claude-opus-4-20250514', effort: 'high', gauge })).toBe(
-    'opus-4 · ctx 100k/1.0M (10%) · effort high',
-  );
-  expect(statusLine({ gauge: { ...gauge, window: undefined, compactAt: 200_000 } })).toBe(
-    'ctx 100k/200k (50%)',
-  );
-  expect(statusLine({ model: 'opus', gauge: { ...gauge, window: undefined } })).toBe(
-    'opus · ctx 100k',
-  );
-  expect(statusLine({ effort: 'low' })).toBe('effort low');
+test('the status line reads the context against its total', () => {
+  const gauge = { tokens: 100_000, window: 200_000, autoCompact: false, compactSuggested: false };
+  expect(contextText(gauge)).toBe('ctx 100k/200k');
+  expect(contextText({ ...gauge, window: undefined, compactAt: 367_000 })).toBe('ctx 100k/367k');
+  expect(contextText({ ...gauge, window: undefined })).toBe('ctx 100k');
 });
 
 test("an agent's thread streams apart from the main's, and @all reaches both", async () => {
@@ -987,7 +979,7 @@ test('attached from an agent, the main shows even when its message then fails', 
   desk.stop();
 });
 
-test('a compaction shows from the click to its line, in the thread, the tree and the button', async () => {
+test('a compaction shows from the click to its line, in the thread and the button', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), { attach: chat.attach });
   await desk.start();
@@ -1003,14 +995,12 @@ test('a compaction shows from the click to its line, in the thread, the tree and
         references: createReferences(),
       }),
     );
-    const tree = await renderToString(createSSRApp(TreeView, { desk, chat }));
     return {
       button: /<button[^>]*data-testid="compact"[^>]*>[^<]*/.exec(chatHtml)![0],
       chat: chatHtml,
-      tree,
     };
   };
-  // The mock's session waits for a permission, which its row says first.
+  // A held permission would be the activity shown.
   desk.state.snapshot!.runners.find((runner) => !runner.agent)!.permissions = [];
   expect((await render()).button).not.toContain('Compacting…');
 
@@ -1023,7 +1013,6 @@ test('a compaction shows from the click to its line, in the thread, the tree and
   const during = await render();
   expect(during.button).toMatch(/ disabled[\s\S]*Compacting…/);
   expect(during.chat).toMatch(/class="work"[^>]*>compacting…/);
-  expect(during.tree).toMatch(/data-testid="tree-main-activity"[^>]*>compacting…/);
 
   await until(() => desk.state.compactions[`${session}/`] === false);
   await until(() => thread.items.some((item) => item.kind === 'event'));

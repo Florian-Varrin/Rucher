@@ -212,6 +212,7 @@ function setMode(mode: StreamMode): void {
 <template>
   <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
     <header>
+      <slot name="lead" />
       <button
         v-if="agent"
         type="button"
@@ -335,6 +336,7 @@ function setMode(mode: StreamMode): void {
           </div>
         </div>
       </div>
+      <slot name="trail" />
     </header>
 
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
@@ -424,6 +426,7 @@ function setMode(mode: StreamMode): void {
 }
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
@@ -438,6 +441,8 @@ h2 {
   font-size: var(--fs-l, 13px);
   font-weight: 600;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .target {
   font-family: var(--mono);
@@ -590,7 +595,7 @@ kbd {
   font-size: var(--fs-s, 11px);
 }
 button:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

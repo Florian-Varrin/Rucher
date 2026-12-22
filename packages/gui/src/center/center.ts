@@ -5,6 +5,8 @@ export type CenterView =
   | { type: 'questions' | 'triage'; session: string; agent: string }
   // The discussion of one item with its agent.
   | { type: 'thread'; session: string; agent: string; thread: number }
+  // A permission or a question of the session, docked like a report.
+  | { type: 'permission'; session: string; id: string }
   // agent null: the first one waiting. pick: the option to carry out, as it is typed.
   | { type: 'report'; session: string; agent: string | null; pick?: string | undefined };
 
@@ -40,7 +42,7 @@ export function closesCenter(
   selected: { session: string; agent: string | null } | null | undefined,
 ): boolean {
   if (view.type === 'chat') return false;
-  if (view.type === 'report' && selected) {
+  if ((view.type === 'report' || view.type === 'permission') && selected) {
     return selected.session !== view.session || selected.agent !== null;
   }
   return true;
@@ -52,6 +54,15 @@ export function dockedReport(
   selected: { session: string; agent: string | null } | null | undefined,
 ): Extract<CenterView, { type: 'report' }> | null {
   return view.type === 'report' && selected?.session === view.session && selected.agent === null
+    ? view
+    : null;
+}
+
+export function dockedPermission(
+  view: CenterView,
+  selected: { session: string; agent: string | null } | null | undefined,
+): Extract<CenterView, { type: 'permission' }> | null {
+  return view.type === 'permission' && selected?.session === view.session && selected.agent === null
     ? view
     : null;
 }

@@ -116,7 +116,7 @@ onMounted(() => {
             borderRadius: '6px',
             background: 'var(--field)',
           },
-          '&.cm-focused': { outline: '1px solid var(--accent)' },
+          '&.cm-focused': { outline: '1px solid var(--focus)' },
         }),
         hint.of(placeholderText(props.placeholder ?? '')),
         attributes(),

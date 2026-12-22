@@ -72,7 +72,7 @@ function key(event: KeyboardEvent): void {
 <style scoped>
 .splitter {
   flex: none;
-  width: 5px;
+  width: 1px;
   cursor: col-resize;
   background: var(--border);
   background-clip: content-box;
@@ -81,7 +81,7 @@ function key(event: KeyboardEvent): void {
 }
 .splitter:hover,
 .splitter:focus-visible {
-  background-color: var(--accent);
+  background-color: var(--focus);
   outline: none;
 }
 </style>

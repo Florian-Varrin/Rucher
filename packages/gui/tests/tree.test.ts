@@ -8,11 +8,10 @@ import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
 import TreeView from '../src/tree/Tree.vue';
 import {
-  agentMeta,
   groupSessions,
   holderMark,
   isOpen,
-  mainRunTag,
+  rowState,
   readGroups,
   sessionUnread,
   timeLabel,
@@ -76,6 +75,8 @@ function row(
     archivedAt: null,
     temp: false,
     lastActiveAt: null,
+    waiting: 0,
+    pending: [],
     view: null,
   };
 }
@@ -102,6 +103,16 @@ test('a pinned dormant session joins the main list instead of the dormant count'
   const grouped = groupSessions([row('a', 'recent'), row('old', 'dormant')], '', 'old');
   expect(grouped.recent.map((item) => item.name)).toEqual(['a', 'old']);
   expect(grouped.dormant).toEqual([]);
+});
+
+test('a session the status view leaves out takes the waiting list read for it', () => {
+  const [workspace] = treeOf({
+    snapshot: null,
+    sessions: [summary('a', { waitingCount: 1 })],
+    unviewed: { 'id-a-0000': [{ id: 'permission:p1' } as never] },
+  });
+  expect(workspace!.sessions[0]!.pending).toEqual([{ id: 'permission:p1' }]);
+  expect(workspace!.sessions[0]!.waiting).toBe(1);
 });
 
 test('treeOf carries the activity, the age, the tmp marker and the last activity', () => {
@@ -170,81 +181,49 @@ function mockPlatform(): Platform {
   };
 }
 
-test('an agent held by a review shows its review in the tree', async () => {
+test('the tree lists sessions only, each with its state and no button', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const agent = sessionView.agents[0]!;
-  Object.assign(agent, { blocked: true, blockedOn: 'held-review', actionText: '→ held-review' });
-  desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
   desk.stop();
-  const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
-  expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
+  expect(html).not.toContain('tree-agent-');
+  expect(html).toMatch(/data-testid="tree-waiting"[^>]*>\d+ waiting</);
+  const list = html.slice(html.indexOf('role="tree"'));
+  expect(list).not.toContain('<button');
 });
 
-test('the session row carries its main, only agents show under it, with their name-row details', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  Object.assign(sessionView, { runTag: 'cc·opus-4·high' });
-  Object.assign(sessionView.agents[0]!, {
-    status: 'running',
-    origin: 'redis-plan',
-    runTag: 'cc·sonnet-4',
-    actionText: 'from redis-plan',
+test('a row says what waits first, and the filters keep the waiting or the running ones', () => {
+  const state = (patch: Partial<TreeSession>) => rowState({ ...row('a', 'recent'), ...patch });
+  expect(state({ waiting: 2, activity: 'running' })).toEqual({
+    text: '2 waiting',
+    tone: 'waiting',
   });
-  desk.state.contexts[`${sessionView.id}/`] = {
-    tokens: 100_000,
-    window: 1_000_000,
-    compactSuggested: false,
-  } as never;
-  desk.select({ session: sessionView.id, agent: null });
-  const html = await renderToString(
-    createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
-  );
-  desk.stop();
-  const text = (fragment: string) =>
-    fragment
-      .replace(/<!--.*?-->/g, '')
-      .replace(/<[^>]*>/g, '')
-      .replace(/\s+/g, ' ');
-  const main = html.slice(html.indexOf('data-testid="tree-main-details"'));
-  expect(main).toMatch(/data-testid="tree-main-run"[^>]*>cc·opus-4·high/);
-  expect(text(main.slice(0, main.indexOf('</div>')))).toMatch(
-    /cc·opus-4·high · ctx 100k\/1\.0M \(10%\) · \S/,
-  );
-  expect(html).not.toContain('aria-label="Main"');
-  const children = html.slice(html.indexOf('role="group"'));
-  expect(children).toMatch(/^role="group"[^>]*>(<!--.*?-->)*<li[^>]*data-testid="tree-agent-/);
-  const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
-  const details = row.slice(row.indexOf('data-testid="tree-details"'), row.indexOf('</li>'));
-  expect(details).toMatch(/data-testid="tree-meta"[^>]*>cc·sonnet-4 · from redis-plan</);
-  expect(text(details.slice(0, details.indexOf('</span></div>')))).toContain(
-    'cc·sonnet-4 · from redis-plan',
-  );
-});
-
-test('an agent meta line joins the run tag, the workflow step and a running agent origin', () => {
-  const agent = {
-    status: 'running',
-    blocked: false,
-    runTag: 'cc·sonnet-4·low',
-    step: { run: 1, index: 1, of: 5, workflow: 'ship' },
-    actionText: 'from plan',
-  } as never;
-  expect(agentMeta(agent)).toBe('cc·sonnet-4·low · ship 2/5 · from plan');
-  expect(agentMeta({ ...(agent as object), status: 'review', step: null } as never)).toBe(
-    'cc·sonnet-4·low',
-  );
-  expect(agentMeta({ status: 'review', blocked: false, runTag: null, step: null } as never)).toBe(
-    '',
-  );
-  expect(mainRunTag(null, undefined)).toBeNull();
-  expect(mainRunTag(null, { runTag: 'gb' })).toBe('gb');
-  expect(mainRunTag({ runTag: 'cc' }, { runTag: 'gb' })).toBe('cc');
+  expect(state({ activity: 'running' })).toEqual({ text: 'running', tone: 'running' });
+  expect(state({ view: { turn: 'failed' } as never })).toEqual({
+    text: 'turn failed',
+    tone: 'waiting',
+  });
+  expect(state({ waiting: 2, view: { turn: 'failed' } as never })).toEqual({
+    text: '2 waiting · turn failed',
+    tone: 'waiting',
+  });
+  expect(state({})).toEqual({ text: 'idle', tone: 'idle' });
+  const working = { ...row('busy', 'recent'), waiting: 1, view: { running: [{}] } as never };
+  expect(groupSessions([working], '', null, 'running').recent).toEqual([working]);
+  const sessions = [
+    { ...row('asks', 'recent'), waiting: 1 },
+    row('runs', 'past', 'running'),
+    row('rests', 'recent'),
+    row('gone', 'dormant'),
+  ];
+  const names = (show: 'waiting' | 'running') => {
+    const groups = groupSessions(sessions, '', 'rests', show);
+    return [...groups.recent, ...groups.past, ...groups.dormant].map((item) => item.name);
+  };
+  expect(names('waiting')).toEqual(['asks']);
+  expect(names('running')).toEqual(['runs']);
 });
 
 test('the tree shows recent sessions, a folded past group and a dormant counter', async () => {
@@ -255,7 +234,7 @@ test('the tree shows recent sessions, a folded past group and a dormant counter'
   );
   desk.stop();
   expect(html).toContain('data-testid="tree-session-cache"');
-  expect(html).toContain('Past (3)');
+  expect(html).toMatch(/>Past<\/span><span[^>]*>3</);
   expect(html).not.toContain('data-testid="tree-session-old-search"');
   expect(html).not.toContain('data-testid="tree-session-legacy-import"');
   expect(html).toMatch(/data-testid="tree-dormant"[\s\S]*?2 dormant/);
@@ -263,7 +242,7 @@ test('the tree shows recent sessions, a folded past group and a dormant counter'
   expect(html).not.toContain('archive-session-cache');
 });
 
-test('the dot carries the activity and an idle session offers Archive', async () => {
+test('the dot carries the activity', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const created = await desk.createSession('shop', 'fresh');
@@ -271,12 +250,11 @@ test('the dot carries the activity and an idle session offers Archive', async ()
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
   desk.stop();
-  expect(html).toContain('data-testid="archive-session-fresh"');
   expect(html).toMatch(/class="waiting dot"[^>]*title="waiting · server"/);
   expect(created.name).toBe('fresh');
 });
 
-test('the session row is unread for its main, and for its agents only while they have no row', async () => {
+test('the session row is unread for its main and for its agents', async () => {
   const chat = createChat();
   const desk = createDesk(
     {
@@ -295,10 +273,9 @@ test('the session row is unread for its main, and for its agents only while they
   await desk.start();
   const session = treeOf(desk.state)[0]!.sessions[0]!;
   const agent = session.view!.agents[0]!.name;
-  expect(sessionUnread(session, true, (name) => name === agent)).toBe(false);
-  expect(sessionUnread(session, false, (name) => name === agent)).toBe(true);
-  expect(sessionUnread(session, true, (name) => name === null)).toBe(true);
-  expect(sessionUnread({ view: null }, false, () => false)).toBe(false);
+  expect(sessionUnread(session, (name) => name === agent)).toBe(true);
+  expect(sessionUnread(session, (name) => name === null)).toBe(true);
+  expect(sessionUnread({ view: null }, () => false)).toBe(false);
 
   const render = () => renderToString(createSSRApp(TreeView, { desk, chat }));
   const before = await render();
@@ -308,7 +285,7 @@ test('the session row is unread for its main, and for its agents only while they
   chat.seen.arrived(key, '2026-01-01T10:01:00.000Z');
   const after = await render();
   expect(after.match(/data-testid="tree-unread"/g)).toHaveLength(1);
-  expect(after).toMatch(new RegExp(`Agent ${agent}, [a-z]+, [a-z]+, unread`));
+  expect(after).toMatch(/aria-label="Session [^"]*, unread"/);
   const badges = (html: string) => html.match(/data-testid="tree-waiting"[^<]*/g);
   expect(badges(after)).toEqual(badges(before));
   desk.stop();
@@ -324,26 +301,4 @@ test('each session says where it runs, once the server tells it', () => {
   expect(text('none', { takeOver: true })).toBe('detached');
   expect(text('none')).toBeUndefined();
   expect(text(null)).toBeUndefined();
-});
-
-test('an agent row shows its kind tag, the whole kind in its tooltip and its label', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const [builtIn, custom] = view.agents;
-  Object.assign(builtIn!, { kind: 'implement', abbr: 'im', status: 'running' });
-  Object.assign(custom!, { kind: 'security-audit', abbr: 'sa', status: 'review' });
-  desk.select({ session: view.id, agent: null });
-  const html = await renderToString(createSSRApp(TreeView, { desk, chat: createChat() }));
-  desk.stop();
-  for (const [agent, tag] of [
-    [builtIn!, 'im'],
-    [custom!, 'sa'],
-  ] as const) {
-    expect(html).toContain(`aria-label="Agent ${agent.name}, ${agent.kind}, ${agent.status}"`);
-    const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
-    expect(row).toMatch(
-      new RegExp(`^[^\\n]*?title="${agent.kind}"[^>]*data-testid="tree-kind"[^>]*>\\[${tag}\\]<`),
-    );
-  }
 });

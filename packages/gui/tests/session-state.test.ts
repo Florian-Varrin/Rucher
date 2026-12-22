@@ -9,7 +9,7 @@ import { serveMock } from '../src/mock/server.ts';
 import Palette from '../src/palette/Palette.vue';
 import { foundSession, foundSessions } from '../src/palette/search.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { sessionIcons, sessionState } from '../src/desk/status.ts';
+import { sessionState } from '../src/desk/status.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createDesk, firstSession } from '../src/desk/store.ts';
 import { createWorkspaces } from '../src/workspaces/store.ts';
@@ -47,8 +47,6 @@ test('the activity reads from the session, with its age once idle and past recen
   expect(sessionState({ activity: 'running', age: 'past' })).toBe('running');
   expect(sessionState({ activity: 'idle', age: 'recent' })).toBe('idle');
   expect(sessionState({ activity: 'idle', age: 'dormant' })).toBe('idle · dormant');
-  expect(sessionIcons(null, 0, 'waiting')).toBe('⏸');
-  expect(sessionIcons(null, 0, 'running')).toBe('');
 });
 
 test('archiving a session asks the server, drops it from the lists and moves the selection', async () => {

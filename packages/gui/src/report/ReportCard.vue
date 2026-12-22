@@ -592,14 +592,14 @@ pre {
   margin-top: 0.3rem;
   padding: 0.3rem 0.5rem;
   font-family: var(--mono);
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   background: var(--field);
   border-radius: 4px;
   overflow-x: auto;
 }
 .path {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
 }
 .options {
   list-style: none;
@@ -629,7 +629,7 @@ pre {
 .card:focus .options button.active,
 .options button:focus {
   background: var(--selected);
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .recommended {
@@ -637,7 +637,7 @@ pre {
 }
 kbd {
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-s);
   color: var(--muted);
   margin-right: 0.3rem;
 }
@@ -683,7 +683,7 @@ kbd {
   cursor: pointer;
 }
 button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
 }
 .error {
   color: var(--danger);

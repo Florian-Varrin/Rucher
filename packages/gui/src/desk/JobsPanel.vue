@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import type { PendingItem } from '@rucher/protocol';
+import { computed, ref } from 'vue';
+import type { Center } from '../center/center.ts';
+import { activityLine, agentWorks, contextOf, isCompacting, runnerOf } from '../chat/activity.ts';
+import { type Chat, threadKey } from '../chat/store.ts';
+import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
+import type { TreeSession } from '../tree/tree.ts';
+import AgentRow from './AgentRow.vue';
+import { contextGauge } from './context.ts';
+import { jobGroups, waitingLines } from './jobs.ts';
+import { type AgentView, statusEmoji, stepLabel } from './status.ts';
+import type { Desk } from './store.ts';
+
+const props = defineProps<{
+  desk: Desk;
+  chat: Chat;
+  center?: Center | undefined;
+  // The session in view.
+  session?: TreeSession | undefined;
+}>();
+const emit = defineEmits<{ open: [item: PendingItem]; agent: [name: string] }>();
+const state = props.desk.state;
+
+const view = computed(() => props.session?.view ?? null);
+const pending = computed(() => props.session?.pending ?? []);
+const jobs = computed(() => jobGroups(view.value));
+const requested = computed(() => requestedProposals(view.value));
+const root = ref<HTMLElement | null>(null);
+
+function itemOf(agent: string): PendingItem | undefined {
+  return pending.value.find((item) => item.agent === agent);
+}
+
+function row(agent: AgentView) {
+  const session = props.session!.id;
+  const item = itemOf(agent.name);
+  const thread = props.chat.threads[threadKey({ session, agent: agent.name })];
+  const compacting = isCompacting(state, session, agent.name);
+  const live =
+    agent.status === 'running' || compacting || item?.type === 'permission'
+      ? activityLine(
+          thread,
+          agentWorks(state, session, agent.name),
+          runnerOf(state, session, agent.name)?.permissions[0],
+          compacting,
+        )
+      : null;
+  const gauge = contextOf(state, session, agent.name);
+  const tokens = agent.contextTokens ?? gauge?.tokens;
+  const warning = gauge && contextGauge(gauge, !agentWorks(state, session, agent.name)).warning;
+  return {
+    mark: item?.type === 'permission' ? '⏸' : statusEmoji(agent.status),
+    what: live ?? (item ? null : agent.note) ?? agent.actionText ?? agent.status,
+    waits: item !== undefined,
+    context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
+    warning: warning ?? null,
+    title: [agent.kind, stepLabel(agent), agent.actionText, agent.note, warning]
+      .filter(Boolean)
+      .join(' · '),
+    unread: props.chat.seen.unread(threadKey({ session, agent: agent.name })),
+    selected: state.selected?.session === session && state.selected.agent === agent.name,
+  };
+}
+
+function rows(): HTMLElement[] {
+  return [...(root.value?.querySelectorAll<HTMLElement>('button.row') ?? [])];
+}
+
+function focus(): void {
+  (rows()[0] ?? root.value)?.focus();
+}
+
+defineExpose({ focus });
+
+function move(event: KeyboardEvent): void {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+  if (!step) return;
+  const all = rows();
+  all[all.indexOf(event.target as HTMLElement) + step]?.focus();
+  event.preventDefault();
+}
+</script>
+
+<template>
+  <aside
+    ref="root"
+    class="jobs"
+    data-testid="jobs"
+    aria-label="Waiting on supervisor and jobs"
+    tabindex="-1"
+    @keydown="move"
+  >
+    <p v-if="center?.state.notice" class="notice" role="status" data-testid="desk-notice">
+      {{ center.state.notice }}
+    </p>
+    <template v-if="session">
+      <section aria-labelledby="waiting-title">
+        <h2 id="waiting-title" :class="{ waits: pending.length > 0 }">
+          <span data-testid="waiting-title">{{
+            pending.length > 0 ? 'Waiting on supervisor' : 'Nothing waiting'
+          }}</span>
+          <span v-if="pending.length > 0" data-testid="waiting-count">{{ pending.length }}</span>
+        </h2>
+        <ul data-testid="waiting">
+          <li v-for="item in pending" :key="item.id">
+            <button
+              type="button"
+              class="row"
+              :data-testid="`item-${item.id}`"
+              :data-type="item.type"
+              @click="emit('open', item)"
+            >
+              <span class="work">{{ waitingLines(item).work }}</span>
+              <span class="what">{{ waitingLines(item).what }}</span>
+            </button>
+          </li>
+        </ul>
+        <p
+          v-for="proposal in requested"
+          :key="proposal.id"
+          class="requested"
+          :data-testid="`launch-proposal-requested-${proposal.id}`"
+        >
+          {{ requestedLine(proposal) }}
+        </p>
+      </section>
+      <section v-if="jobs.length > 0" aria-labelledby="jobs-title">
+        <h2 id="jobs-title">Jobs</h2>
+        <div v-for="job in jobs" :key="job.key" class="job" :data-testid="`job-${job.key}`">
+          <h3 :title="job.title">{{ job.title }}</h3>
+          <ul>
+            <AgentRow
+              v-for="agent in job.agents"
+              :key="agent.id"
+              :agent="agent"
+              v-bind="row(agent)"
+              @open="emit('agent', agent.name)"
+            />
+            <li
+              v-for="done in job.finished"
+              :key="done.name"
+              class="finished"
+              :data-testid="`finished-${done.name}`"
+            >
+              <span class="mark" aria-label="finished">✓</span>
+              <span class="kind">[{{ done.abbr }}]</span>
+              <span class="name">{{ done.name }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </template>
+  </aside>
+</template>
+
+<style scoped>
+.jobs {
+  height: 100%;
+  overflow-y: auto;
+  padding: 12px 8px;
+  background: var(--panel);
+  font-size: var(--fs-l);
+}
+h2 {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 0 8px 8px;
+  font-size: var(--fs-l);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+h2.waits {
+  color: var(--accent);
+}
+section + section {
+  margin-top: 16px;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+.row:hover {
+  background: var(--selected);
+}
+.row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.work,
+.what,
+h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work {
+  font-weight: 500;
+}
+.what {
+  color: var(--muted);
+}
+h3 {
+  margin: 0;
+  padding: 0 8px;
+  font-size: var(--fs-l);
+  font-weight: 500;
+}
+.job {
+  padding-bottom: 12px;
+}
+.finished {
+  display: flex;
+  gap: 6px;
+  padding: 3px 8px;
+  color: var(--muted);
+}
+.mark {
+  flex: none;
+  width: 20px;
+  text-align: center;
+}
+.kind {
+  font-family: var(--mono);
+  font-size: var(--fs);
+}
+.requested,
+.notice {
+  margin: 4px 0;
+  padding: 0 8px;
+  color: var(--muted);
+}
+.notice {
+  margin-bottom: 10px;
+  color: var(--fg);
+}
+</style>

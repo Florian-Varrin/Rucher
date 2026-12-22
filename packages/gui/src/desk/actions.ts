@@ -1,10 +1,10 @@
-import { nextTick, ref } from 'vue';
+import { nextTick } from 'vue';
 import type { Center } from '../center/center.ts';
 import { type AgentView, type Card, cardOf } from './status.ts';
-import { treeOf } from '../tree/tree.ts';
-import type { LaunchProposalView } from '@rucher/protocol';
+import { type TreeSession, treeOf } from '../tree/tree.ts';
+import type { LaunchProposalView, PendingItem } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
-import type { Desk, Target } from './store.ts';
+import type { Desk } from './store.ts';
 
 // Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
 // the proposal opens once the selection settled, since a new selection closes the questions and triage
@@ -25,63 +25,43 @@ export async function openGesture(
   else center.open({ type: gesture, session, agent: agent.name });
 }
 
-export function reorderedQueue(waiting: string[], agent: string, delta: number): string[] | null {
-  const at = waiting.indexOf(agent);
-  const next = at + delta;
-  if (at < 0 || next < 0 || next >= waiting.length) return null;
-  const order = [...waiting];
-  const [moved] = order.splice(at, 1);
-  order.splice(next, 0, moved!);
-  return order;
-}
-
-// A keyboard reorder mode over the waiting queue: arrows move the focused agent, Enter or Esc leave.
-export function createReorder(
-  desk: Pick<Desk, 'pinWaiting'>,
-  queue: () => { session: string; waiting: string[] } | null,
-) {
-  const active = ref(false);
-
-  async function move(agent: string, delta: number): Promise<boolean> {
-    const current = queue();
-    const order = current && reorderedQueue(current.waiting, agent, delta);
-    if (!current || !order) return false;
-    try {
-      await desk.pinWaiting(current.session, order);
-      return true;
-    } catch {
-      return false;
-    }
+// Opens what waits, in the session's view; a terminal session's items are answered in its terminal.
+export async function openItem(
+  desk: Pick<Desk, 'select' | 'state'>,
+  center: Pick<Center, 'open'>,
+  launcher: Pick<Launcher, 'openProposal'>,
+  session: Pick<TreeSession, 'id' | 'served' | 'view'>,
+  item: PendingItem,
+): Promise<void> {
+  const main = { session: session.id, agent: null };
+  if (!session.served) {
+    desk.select(main);
+    return;
   }
-
-  // Returns whether the key was taken, so the caller stops its default.
-  function key(name: string, agent: string): boolean {
-    if (!active.value) return false;
-    if (name === 'ArrowUp' || name === 'ArrowDown') {
-      void move(agent, name === 'ArrowUp' ? -1 : 1);
-      return true;
-    }
-    if (name === 'Escape' || name === 'Enter') {
-      active.value = false;
-      return true;
-    }
-    return false;
+  if (item.type === 'proposal') {
+    const proposal = session.view?.proposals.find((one) => `proposal:${one.id}` === item.id);
+    desk.select(main);
+    if (proposal) await openLaunchProposal(desk, launcher, session.id, proposal);
+    return;
   }
-
-  return {
-    active,
-    toggle: () => (active.value = !active.value),
-    move,
-    key,
-  };
-}
-
-export function revealTarget(
-  desk: Pick<Desk, 'select'>,
-  reveal: ((target: Target) => void) | undefined,
-  session: string,
-): void {
-  (reveal ?? desk.select)({ session, agent: null });
+  if (item.type === 'permission' || item.type === 'session-question') {
+    desk.select(main);
+    await nextTick();
+    const id = item.id.slice('permission:'.length);
+    center.open({ type: 'permission', session: session.id, id });
+    return;
+  }
+  const agent = session.view?.agents.find((one) => one.name === item.agent);
+  if (!agent) return;
+  if (item.thread) {
+    desk.select(main);
+    await nextTick();
+    center.open({ type: 'thread', session: session.id, agent: agent.name, thread: item.thread.id });
+    return;
+  }
+  const card =
+    item.type === 'question' ? 'questions' : item.type === 'finding' ? 'triage' : 'report';
+  await openGesture(desk, center, session.id, agent, true, card);
 }
 
 export function launchAgent(

@@ -101,15 +101,8 @@ export function createWorkspaces(
   }
 
   function badge(name: string): number {
-    const view = desk.state.snapshot?.workspaces.find((item) => item.workspace === name);
-    if (!view) return 0;
-    const ids = new Set(view.sessions.map((session) => session.id));
-    const permissions = (desk.state.snapshot?.runners ?? [])
-      .filter((runner) => ids.has(runner.session))
-      .reduce((total, runner) => total + runner.permissions.length, 0);
-    return (
-      view.sessions.reduce((total, session) => total + session.waiting.length, 0) + permissions
-    );
+    const sessions = treeOf(desk.state).find((item) => item.name === name)?.sessions ?? [];
+    return sessions.reduce((total, session) => total + session.waiting, 0);
   }
 
   // A dormant or archived session is outside the tree unless selected: it belongs to the active tab

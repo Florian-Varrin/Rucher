@@ -70,16 +70,36 @@ export function readWidths(
   return widths;
 }
 
-// The side panels' widths, kept from one opening to the next.
+export type Hidden = Record<Side, boolean>;
+
+export function readHidden(storage: Pick<Storage, 'getItem'> | undefined, key = KEY): Hidden {
+  try {
+    const saved = JSON.parse(storage?.getItem(key) ?? 'null') as {
+      hidden?: Partial<Hidden>;
+    } | null;
+    return { left: saved?.hidden?.left === true, right: saved?.hidden?.right === true };
+  } catch {
+    return { left: false, right: false };
+  }
+}
+
+// The side panels' widths and whether they show, kept from one opening to the next.
 export function createLayout(
   storage: Storage | undefined = globalThis.localStorage,
   key = KEY,
   panels: Panels = PANELS,
 ) {
   const widths = reactive(readWidths(storage, key, panels));
-  watch(widths, (value) => storage?.setItem(key, JSON.stringify(value)));
+  const hidden = reactive(readHidden(storage, key));
+  watch([widths, hidden], () =>
+    storage?.setItem(key, JSON.stringify({ ...widths, hidden: { ...hidden } })),
+  );
   return {
     widths,
+    hidden,
+    toggle(side: Side) {
+      hidden[side] = !hidden[side];
+    },
     panels,
     resize(side: Side, width: number) {
       widths[side] = clamp(side, width, panels);
@@ -88,6 +108,24 @@ export function createLayout(
       widths[side] = panels[side].initial;
     },
   };
+}
+
+const SHOW_BUTTONS: Record<Side, string> = { left: 'toggle-sessions', right: 'toggle-jobs' };
+
+// Hiding a panel that holds the focus drops it to the page body: it moves out first.
+export function leaveSide(
+  side: Side,
+  page: Pick<Document, 'activeElement' | 'querySelectorAll'>,
+): void {
+  const all = (testid: string) => [
+    ...page.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`),
+  ];
+  const active = page.activeElement;
+  const panel = [...all(`panel-${side}`), ...all(`splitter-${side}`)];
+  if (!panel.some((element) => element.contains(active))) return;
+  [...all('composer'), ...all(SHOW_BUTTONS[side])]
+    .find((element) => element.getClientRects().length > 0)
+    ?.focus();
 }
 
 export type Layout = ReturnType<typeof createLayout>;

@@ -8,6 +8,7 @@ import {
   lockSelection,
   PANELS,
   readWidths,
+  leaveSide,
 } from '../src/layout/layout.ts';
 
 function memoryStorage(initial: Record<string, string> = {}): Storage {
@@ -66,4 +67,34 @@ test('lockSelection disables selection during a drag and restores the previous s
   expect(style).toEqual({ userSelect: 'none', webkitUserSelect: 'none', cursor: 'col-resize' });
   restore();
   expect(style).toEqual({ userSelect: 'text', webkitUserSelect: '', cursor: 'pointer' });
+});
+
+test('hiding a panel that holds the focus moves it to the composer, else to the show button', () => {
+  for (const [side, button] of [
+    ['left', 'toggle-sessions'],
+    ['right', 'toggle-jobs'],
+  ] as const) {
+    const focused: string[] = [];
+    const element = (name: string, shown = true, holds: unknown = null) => ({
+      contains: (node: unknown) => node === holds,
+      getClientRects: () => (shown ? [{}] : []),
+      focus: () => focused.push(name),
+    });
+    const inside = {};
+    const leave = (active: unknown, composer: boolean) => {
+      const found: Record<string, unknown[]> = {
+        [`panel-${side}`]: [element('panel', true, inside)],
+        composer: [element('composer', composer)],
+        [button]: [element('hidden', false), element('button')],
+      };
+      leaveSide(side, {
+        activeElement: active,
+        querySelectorAll: (selector: string) => found[/"(.*)"/.exec(selector)![1]!] ?? [],
+      } as never);
+    };
+    leave({}, true);
+    leave(inside, true);
+    leave(inside, false);
+    expect(focused).toEqual(['composer', 'button']);
+  }
 });

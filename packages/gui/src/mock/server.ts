@@ -28,6 +28,7 @@ import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with {
 import workflowsShow from '@rucher/protocol/fixtures/workflows.show.json' with { type: 'json' };
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
+import { withPending } from './pending.ts';
 import { longConversation, pageHistory } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
@@ -133,6 +134,7 @@ const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) =>
     name,
     workspace: 'shop',
     activity: 'idle',
+    waitingCount: 0,
     age,
     archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
     attachedTo: null,
@@ -300,11 +302,8 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
 // A server answering from the protocol's fixtures, in the page: states without a real server.
 // It plays resolving a permission, a scripted turn of the main, a launch, a new session, the
 // references and the gestures of `gestures.ts`.
-export function serveMock(
-  transport: Transport,
-  state: Snapshot = withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot)),
-  stepMs = 150,
-): void {
+export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150): void {
+  const state = given ?? withDocs(withAgent(structuredClone(snapshot.response.result) as Snapshot));
   const emit = (method: string, params: Record<string, unknown>) =>
     transport.send(encodeLine(notification(method, params)));
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -523,10 +522,11 @@ export function serveMock(
           ...state,
           workspaces: state.workspaces.map((workspace) => ({
             ...workspace,
-            sessions: workspace.sessions.map((view) => ({
-              ...view,
-              attachable: attachableOf(view.agents),
-            })),
+            sessions: workspace.sessions.map((view) => {
+              const shown = { ...view, attachable: attachableOf(view.agents) };
+              // A state a caller gives is served as it is.
+              return given ? shown : withPending(shown, state.runners);
+            }),
           })),
         };
       case 'state.subscribe':

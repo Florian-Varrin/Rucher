@@ -1,6 +1,5 @@
 import type { ContextGaugeView } from '@rucher/protocol';
 import { formatTokens } from '../launch/launch.ts';
-import { shortModel } from './status.ts';
 
 export interface ContextGaugeText {
   text: string;
@@ -15,21 +14,8 @@ export function contextGauge(gauge: ContextGaugeView, idle: boolean): ContextGau
   return { text: `ctx ${used}${limit}`, warning };
 }
 
-export interface StatusParts {
-  model?: string | null | undefined;
-  effort?: string | null | undefined;
-  gauge?: ContextGaugeView | undefined;
-}
-
-// `opus · ctx 100k/1.0M (10%) · effort high`: what is unknown is left out.
-export function statusLine({ model, effort, gauge }: StatusParts): string {
-  const total = gauge && (gauge.window ?? gauge.compactAt);
-  const context =
-    gauge &&
-    `ctx ${formatTokens(gauge.tokens)}${
-      total ? `/${formatTokens(total)} (${Math.round((gauge.tokens / total) * 100)}%)` : ''
-    }`;
-  return [model && shortModel(model), context, effort && `effort ${effort}`]
-    .filter(Boolean)
-    .join(' · ');
+// `ctx 84k/200k`: the total is the window, else the compaction threshold.
+export function contextText(gauge: ContextGaugeView): string {
+  const total = gauge.window ?? gauge.compactAt;
+  return `ctx ${formatTokens(gauge.tokens)}${total ? `/${formatTokens(total)}` : ''}`;
 }

@@ -100,7 +100,7 @@ const opens = computed(
 
 <style scoped>
 .tools {
-  font-size: 0.85rem;
+  font-size: var(--fs-s);
   color: var(--muted, #9c9c96);
 }
 .head {
@@ -117,7 +117,7 @@ const opens = computed(
   cursor: default;
 }
 .head:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
 }
 .chevron {
   width: 0.8em;

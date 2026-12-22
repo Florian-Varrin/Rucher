@@ -289,7 +289,7 @@ ul {
   box-shadow: inset 0 0 0 1px var(--border, #2c2e34);
 }
 .row:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
 }
 .abbr {
   color: var(--muted, #9c9c96);

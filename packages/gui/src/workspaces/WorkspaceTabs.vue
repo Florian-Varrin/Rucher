@@ -83,8 +83,13 @@ function onKey(event: KeyboardEvent, name: string): void {
           @keydown="onKey($event, name)"
         >
           <span class="label">{{ name }}</span>
-          <span v-if="workspaces.badge(name) > 0" class="badge" data-testid="workspace-badge">
-            {{ workspaces.badge(name) }} !
+          <span
+            v-if="workspaces.badge(name) > 0"
+            class="badge"
+            title="waiting on supervisor"
+            data-testid="workspace-badge"
+          >
+            {{ workspaces.badge(name) }}
           </span>
         </button>
         <button
@@ -144,14 +149,11 @@ function onKey(event: KeyboardEvent, name: string): void {
 .tab {
   display: flex;
   align-items: center;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 4px 4px 0 0;
+  border-bottom: 2px solid transparent;
   color: var(--muted, #9c9c96);
 }
 .tab.active {
-  background: var(--panel, #17181b);
-  border-color: var(--border, #2c2e34);
+  border-bottom: 2px solid var(--fg);
   color: var(--fg, #e6e6e3);
 }
 .tab button,

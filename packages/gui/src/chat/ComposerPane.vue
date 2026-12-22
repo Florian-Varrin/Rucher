@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRef, watch } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
-import { contextGauge, statusLine } from '../desk/context.ts';
+import { contextGauge } from '../desk/context.ts';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
@@ -86,7 +86,6 @@ const working = computed(() =>
 );
 
 const composer = ref<InstanceType<typeof Composer> | null>(null);
-const vimMode = ref<VimMode>('insert');
 function toggleVim(): void {
   vimStore.toggle();
   composer.value?.focus();
@@ -110,15 +109,6 @@ const gauge = computed(
 const compactWarning = computed(() =>
   gauge.value ? contextGauge(gauge.value, !running.value).warning : null,
 );
-const status = computed(() => {
-  const view = session.value?.view;
-  return statusLine({
-    model: agent.value ? agent.value.model : (view?.model ?? summary.value?.model),
-    effort: agent.value ? agent.value.effort : (view?.effort ?? summary.value?.effort),
-    gauge: gauge.value,
-  });
-});
-
 const draft = toRef(props.chat.field, 'text');
 const images = ref<PendingImage[]>([]);
 const imageNotice = ref<string | null>(null);
@@ -703,7 +693,6 @@ defineExpose({
   </p>
   <p v-if="canWrite" class="queue" data-testid="queue">
     <span class="arrow">→ {{ recipient }}</span>
-    <span v-if="status" data-testid="status-line"> · {{ status }}</span>
     <span v-if="compactWarning" class="warn" data-testid="compact-warning">
       · {{ compactWarning }}</span
     >
@@ -769,7 +758,7 @@ defineExpose({
       :suggest="suggestFor"
       :disabled="state.connection !== 'open'"
       :claim="claim"
-      @mode="vimMode = $event"
+      @mode="vimStore.mode = $event"
       @keydown="key"
     />
     <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
@@ -812,9 +801,6 @@ defineExpose({
         >
           vim
         </button>
-        <span v-if="vimStore.on" class="vim" data-testid="vim-mode">{{
-          vimMode.toUpperCase()
-        }}</span>
         <button
           v-if="desk.platform.id === 'tauri' && imagesAccepted"
           type="button"
@@ -883,7 +869,7 @@ defineExpose({
   background: var(--panel, #17181b);
 }
 .composer:focus-within {
-  border-color: var(--accent, #f59e0b);
+  border-color: var(--focus);
 }
 kbd {
   font-family: var(--mono);
@@ -999,15 +985,6 @@ kbd {
   justify-content: space-between;
   padding: 4px 8px;
 }
-.vim {
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  letter-spacing: 0.06em;
-  color: var(--muted, #9c9c96);
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 3px;
-  padding: 0 5px;
-}
 .modes {
   display: flex;
   align-items: center;
@@ -1049,7 +1026,7 @@ kbd {
   cursor: default;
 }
 button:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

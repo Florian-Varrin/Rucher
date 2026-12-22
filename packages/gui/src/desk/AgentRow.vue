@@ -1,189 +1,157 @@
 <script setup lang="ts">
-import type { PendingPermission } from '@rucher/protocol';
-import type { ContextGaugeText } from './context.ts';
-import PermissionCard from './PermissionCard.vue';
-import { type AgentView, cardOf, statusEmoji, stepLabel } from './status.ts';
-import type { Desk } from './store.ts';
+import { computed } from 'vue';
+import type { AgentView } from './status.ts';
 
-defineProps<{
-  desk: Desk;
+const props = defineProps<{
   agent: AgentView;
-  permissions: readonly PendingPermission[];
-  // The session runs in the server, so its gestures go through it.
-  served: boolean;
-  context?: ContextGaugeText | undefined;
-  reordering?: boolean | undefined;
+  mark: string;
+  // What it does or waits for.
+  what: string;
+  waits: boolean;
+  context: string | null;
+  warning: string | null;
+  title: string;
+  unread: boolean;
+  selected: boolean;
 }>();
-const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [delta: number] }>();
+const emit = defineEmits<{ open: [] }>();
+
+// The tag's last part is the effort: a narrow row cuts what comes before it.
+const tag = computed(() => {
+  const text = props.agent.runTag ?? '';
+  const at = text.lastIndexOf('·');
+  return at < 0 ? { head: '', tail: text } : { head: text.slice(0, at), tail: text.slice(at) };
+});
 </script>
 
 <template>
   <li :data-testid="`agent-${agent.name}`" :data-status="agent.status">
-    <button type="button" class="agent" :aria-label="`Act on ${agent.name}`" @click="emit('act')">
-      <span class="icon" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
-      <span class="text">
-        <span class="line">
-          <span v-if="agent.pinned" aria-label="pinned">📌</span>
-          <strong class="name">{{ agent.name }}</strong>
-          <span class="kind">[{{ agent.abbr }}]</span>
-          <span v-if="agent.runTag" class="run">{{ agent.runTag }}</span>
-          <span v-if="stepLabel(agent)" class="run">{{ stepLabel(agent) }}</span>
-          <span
-            v-if="context"
-            class="context"
-            :class="{ warn: context.warning }"
-            :title="context.warning ?? undefined"
-            :data-testid="`context-${agent.name}`"
-            >{{ context.text }}</span
-          >
-        </span>
-        <span v-if="agent.actionText" class="action">{{ agent.actionText }}</span>
+    <button
+      type="button"
+      class="row agent"
+      :class="{ selected }"
+      :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${unread ? ', unread' : ''}`"
+      :title="title"
+      @click="emit('open')"
+    >
+      <span class="line">
+        <span class="mark" aria-hidden="true">{{ mark }}</span>
+        <span class="kind">[{{ agent.abbr }}]</span>
+        <span class="name">{{ agent.name }}</span>
+        <span
+          v-if="unread"
+          class="unread"
+          data-testid="agent-unread"
+          title="Unread messages"
+          aria-hidden="true"
+        ></span>
+        <span class="what" :class="{ waits }" data-testid="agent-what">{{ what }}</span>
+      </span>
+      <span class="line second">
+        <span class="tag"
+          ><span class="head">{{ tag.head }}</span
+          ><span class="tail">{{ tag.tail }}</span></span
+        >
+        <span
+          v-if="context"
+          class="context"
+          :class="{ warn: warning }"
+          :data-testid="`context-${agent.name}`"
+          >{{ context }}</span
+        >
       </span>
     </button>
-    <p v-if="context?.warning" class="note warn">{{ context.warning }}</p>
-    <p v-if="agent.note" class="note">{{ agent.note }}</p>
-    <div v-if="reordering" class="gestures">
-      <button
-        type="button"
-        :data-testid="`pin-up-${agent.name}`"
-        :aria-label="`Move ${agent.name} up`"
-        @click="emit('move', -1)"
-      >
-        ↑
-      </button>
-      <button
-        type="button"
-        :data-testid="`pin-down-${agent.name}`"
-        :aria-label="`Move ${agent.name} down`"
-        @click="emit('move', 1)"
-      >
-        ↓
-      </button>
-    </div>
-    <div v-else-if="served && !agent.blocked" class="gestures">
-      <button
-        v-if="cardOf(agent) === 'questions'"
-        type="button"
-        :data-testid="`answer-${agent.name}`"
-        :aria-label="`Answer ${agent.name}'s questions`"
-        @click="emit('answer')"
-      >
-        answer
-      </button>
-      <button
-        v-if="cardOf(agent) === 'triage'"
-        type="button"
-        :data-testid="`triage-${agent.name}`"
-        :aria-label="`Triage ${agent.name}'s findings`"
-        @click="emit('triage')"
-      >
-        triage
-      </button>
-      <button
-        v-if="cardOf(agent)"
-        type="button"
-        :data-testid="`next-${agent.name}`"
-        :aria-label="`Next action of ${agent.name}`"
-        @click="emit('next')"
-      >
-        next
-      </button>
-    </div>
-    <PermissionCard
-      v-for="permission in permissions"
-      :key="permission.id"
-      :desk="desk"
-      :permission="permission"
-      :who="agent.name"
-    />
   </li>
 </template>
 
 <style scoped>
-li {
-  padding: 2px 0;
-}
-.agent {
-  all: unset;
-  box-sizing: border-box;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  width: 100%;
-  padding: 5px 6px;
-  cursor: pointer;
-  border-radius: 5px;
-}
-.agent:hover {
-  background: var(--hover);
-}
-.agent:focus-visible {
-  outline: 2px solid var(--accent);
-}
-.icon {
-  flex: none;
-}
-.text {
+.row {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+.row:hover,
+.row.selected {
+  background: var(--selected);
+}
+.row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .line {
   display: flex;
-  gap: 6px;
   align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.mark {
+  flex: none;
+  width: 20px;
+  text-align: center;
+}
+.kind {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--muted);
+  font-size: var(--fs);
 }
 .name {
-  font-family: var(--mono);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
-  color: var(--fg);
 }
-.kind,
-.run,
-.context {
-  font-family: var(--mono);
-  font-size: var(--fs-s);
+.what {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--fs);
   color: var(--muted);
 }
-.context {
-  margin-left: auto;
+.what.waits {
+  color: var(--accent);
 }
-.action {
+.second {
+  padding-left: 26px;
+  font-size: var(--fs);
   color: var(--muted);
-  font-size: var(--fs-s);
 }
-.context.warn,
-.note.warn {
+.tag {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tail {
+  flex: none;
+}
+.context {
+  flex: none;
+}
+.warn {
   color: var(--warning);
 }
-.note {
-  margin: 0 0 0 30px;
-  font-size: var(--fs-s);
-  font-style: italic;
-  color: var(--muted);
-}
-.gestures {
-  display: flex;
-  gap: 2px;
-  margin: 0 0 2px 24px;
-}
-.gestures button {
-  font: inherit;
-  font-size: var(--fs-s);
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  border-radius: 4px;
-  padding: 1px 6px;
-  cursor: pointer;
-}
-.gestures button:hover {
-  background: var(--hover);
-  color: var(--fg);
-}
-.gestures button:focus-visible {
-  outline: 2px solid var(--accent);
+.unread {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--unread);
 }
 </style>

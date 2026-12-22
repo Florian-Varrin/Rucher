@@ -121,7 +121,7 @@ function contextLabel(lines: string[]): string {
 .markdown :deep(pre) {
   overflow: auto;
   font-family: var(--mono);
-  font-size: var(--fs, 12px);
+  font-size: var(--fs);
   background: var(--panel-2, #1c1d21);
   border: 1px solid var(--border, #2c2e34);
   border-radius: 4px;
@@ -167,7 +167,7 @@ function contextLabel(lines: string[]): string {
   color: var(--fg-2, #c9c9c4);
 }
 .agent-line:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
 }
 .agent .gutter {
   color: var(--fg-2, #c9c9c4);

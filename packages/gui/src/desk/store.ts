@@ -9,6 +9,7 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PendingItem,
   PROTOCOL_VERSION,
   protocolMismatch,
   type ProtocolMismatchData,
@@ -39,6 +40,8 @@ export interface DeskState {
   error: string | null;
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
+  // What waits in the sessions the snapshot leaves out, those with no agent, by session.
+  unviewed: Record<string, PendingItem[]>;
   // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
   activities: Record<string, string>;
   // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
@@ -47,6 +50,8 @@ export interface DeskState {
   // Whether each runner compacts, once an event said it, by `session/agent`.
   compactions: Record<string, boolean>;
   selected: Target | null;
+  // What the platform asked to open, until the app did.
+  opening: Target | null;
   compact: boolean;
   harnesses: string[];
   warning: string | null;
@@ -74,7 +79,6 @@ export interface Desk {
   closeSession(session: string): Promise<void>;
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
-  pinWaiting(session: string, agents: string[]): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
@@ -140,10 +144,12 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     error: null,
     snapshot: null,
     sessions: [],
+    unviewed: {},
     activities: {},
     contexts: {},
     compactions: {},
     selected: null,
+    opening: null,
     compact: false,
     harnesses: [],
     warning: null,
@@ -193,8 +199,24 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
     platform.setWaiting?.(waitingCount());
   });
+  async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
+    const viewed = new Set(
+      (state.snapshot?.workspaces ?? []).flatMap((item) => item.sessions.map((one) => one.id)),
+    );
+    const waiting = sessions.filter((item) => item.waitingCount > 0 && !viewed.has(item.id));
+    const lists = await Promise.all(
+      waiting.map(async ({ id }) => [
+        id,
+        (await connected().request('pending.list', { session: id })).items,
+      ]),
+    );
+    state.unviewed = Object.fromEntries(lists);
+  }
+
   const refreshSessions = coalesced(async () => {
-    state.sessions = (await connected().request('session.list', {})).sessions;
+    const { sessions } = await connected().request('session.list', {});
+    await readUnviewed(sessions).catch(fail);
+    state.sessions = sessions;
     if (!state.selected) selectFirst();
   });
 
@@ -465,7 +487,10 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     platform,
     async start() {
       stopped = false;
-      unsubscribeOpen ??= platform.onOpen?.((target) => this.select(target));
+      unsubscribeOpen ??= platform.onOpen?.((target) => {
+        state.opening = target;
+        this.select({ session: target.session, agent: null });
+      });
       await connect();
     },
     stop() {
@@ -513,11 +538,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       await client.request('session.archive', { session });
       if (state.selected?.session === session) state.selected = null;
       await Promise.all([refresh(), refreshSessions()]);
-    },
-    async pinWaiting(session, agents) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('queue.reorder', { session, agents });
-      await refresh();
     },
     async find(params) {
       return connected().request('find', params);

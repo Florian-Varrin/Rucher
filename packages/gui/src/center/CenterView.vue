@@ -22,6 +22,7 @@ const sessionName = computed(() => {
 <template>
   <section v-if="card" class="center-view" data-testid="center-view">
     <header>
+      <slot name="lead" />
       <button
         type="button"
         class="back"
@@ -35,6 +36,7 @@ const sessionName = computed(() => {
         {{ card.type }}<template v-if="card.agent"> · {{ card.agent }}</template>
       </h2>
       <span v-if="sessionName" class="session">{{ sessionName }}</span>
+      <slot name="trail" />
     </header>
     <div class="body">
       <QuestionsCard
