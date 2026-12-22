@@ -126,6 +126,28 @@ test('history goes before the live items, without the messages they already hold
   expect(thread.history).toBe('loaded');
 });
 
+test('a reply line draws nothing and does not stop the match with the live stream', () => {
+  const thread = newThread('messages');
+  addUserMessage(thread, 'sent-1', 'hello');
+  applyEvent(thread, { type: 'delta', session, messageId: 'm1', text: 'hi there' });
+  endTurn(thread);
+  const entry = (id: string, role: 'user' | 'assistant', body: string) => ({
+    id,
+    role,
+    text: body,
+    at: null,
+    context: [],
+  });
+  loadHistory(thread, {
+    messages: [
+      entry('h1', 'user', 'hello'),
+      entry('h2', 'assistant', 'hi there'),
+      { ...entry('r1', 'assistant', 'go on → cart'), kind: 'reply' as const },
+    ],
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['sent-1', 'm1']);
+});
+
 test('a later history load appends events the live stream never sent', () => {
   const thread = newThread('full');
   loadHistory(thread, {

@@ -150,6 +150,13 @@ import {
   requireLaunchProposal,
   requireReadyLaunchProposal,
 } from '@rucher/carnet';
+import {
+  directLine,
+  reply,
+  type ReplyHost,
+  type ReplyInput,
+  settleReplies,
+} from './actions/reply.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -435,6 +442,15 @@ export class Carnet {
     update: (id: string, input: UpdateReplyLineInput) =>
       this.write(() => updateReplyLine(this.ctx, id, input)),
     purge: (olderThanDays?: number) => this.write(() => purgeReplyLines(this.ctx, olderThanDays)),
+  };
+
+  // The supervisor's answer to a waiting item, through the gesture that item calls for.
+  readonly supervisor = {
+    reply: (session: string, input: ReplyInput, host: ReplyHost) =>
+      this.write(() => reply(this, session, input, host)),
+    direct: (session: string, agent: string, text: string) =>
+      this.write(() => directLine(this, session, agent, text)),
+    settle: (session: string) => this.write(() => settleReplies(this, session)),
   };
 
   readonly plans = {

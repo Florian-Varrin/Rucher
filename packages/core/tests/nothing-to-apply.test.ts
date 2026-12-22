@@ -116,13 +116,20 @@ test('each new end after a Modify checks the worktree again', () => {
   expectApplies();
 });
 
-test('questions come first, then Close once they are answered', () => {
+test('questions come first, then Resume with the answers, Close staying offered', () => {
   start();
   done({ questions: [{ text: 'Which store?', recommendation: 'Redis', alternatives: [] }] });
   expect(agent().status).toBe('answer');
   expect(options()[0]).toMatchObject({ type: 'answer', recommended: true });
   expect(types()).not.toContain('apply');
   carnet.agents.answer(SESSION, 'cart', [{ n: 1, answer: 'Redis' }]);
+  expect(options()[0]).toMatchObject({ type: 'resume', recommended: true });
+  expect(types()).toContain('close');
+  expect(types()).not.toContain('apply');
+
+  carnet.agents.next(SESSION, 'cart', { type: 'resume' }, undefined, { forkUnavailable: null });
+  expect(agent().status).toBe('running');
+  done();
   expectCloses();
 });
 

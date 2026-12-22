@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type AskedPermission,
   attentionNotice,
   type Carnet,
   compactedLabel,
@@ -49,6 +50,7 @@ interface Held extends PendingPermission {
   agent: RunnerAgent | undefined;
   runner: Runner;
   askedAt: number;
+  at: string;
 }
 
 function from(session: string, agent: string | undefined) {
@@ -104,6 +106,16 @@ export class Permissions {
       );
   }
 
+  // Those of the session and its agents, in the order asked.
+  asked(session: string): AskedPermission[] {
+    return [...this.held.values()]
+      .filter((held) => held.session === session)
+      .map(({ session: _session, agent, runner: _runner, askedAt: _askedAt, ...permission }) => ({
+        ...permission,
+        agent: agent?.name ?? null,
+      }));
+  }
+
   // Any held permission of the session, its agents included.
   pending(session: string): boolean {
     return [...this.held.values()].some((held) => held.session === session);
@@ -122,7 +134,8 @@ export class Permissions {
     const { type: _type, ...permission } = event;
     const askedAt = performance.now();
     this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
-    this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+    const at = new Date().toISOString();
+    this.held.set(event.id, { ...permission, session, agent, runner, askedAt, at });
     const who = agent?.name ?? this.sessionName(session);
     const asking = event.tool === 'AskUserQuestion';
     this.emit('attention', {

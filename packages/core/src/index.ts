@@ -334,6 +334,14 @@ export type {
   PromoteResult,
 } from './actions/launch.ts';
 export type { InjectInput, InjectResult } from './actions/report.ts';
+export {
+  replyLineView,
+  type ReplyHost,
+  type ReplyInput,
+  type ReplyOutcome,
+  type SessionText,
+} from './actions/reply.ts';
+export { type AskedPermission, nextOptionId, pendingItems } from './pending.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

@@ -1,0 +1,404 @@
+import { type Agent, deliverablesOf, DISCUSS, type Discussion } from '@rucher/carnet';
+import {
+  LATER,
+  type NextOptionData,
+  type PendingItem,
+  type PendingOption,
+  type PendingPermission,
+} from '@rucher/protocol';
+import {
+  applyMessage,
+  approveLabel,
+  ASK_LABELS,
+  askTitle,
+  commitMessage,
+  COMMIT_TEXT,
+  findingNote,
+  findingTitle,
+  FREE_TEXT,
+  handedTitle,
+  type HandedType,
+  NOTHING_TO_APPLY,
+  PENDING_LABELS,
+  proposalTitle,
+  proposedOutcome,
+  routeLabel,
+  SESSION_SPEAKER,
+  taskLabel,
+} from '@rucher/render';
+import { promotionNeeds } from './actions/next.ts';
+import { runsAgents } from './agent-runtime.ts';
+import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from './brief.ts';
+import type { Carnet } from './carnet.ts';
+import { findingRows } from './finding-routes.ts';
+import { findingsView } from './kinds.ts';
+import type { LaunchHost } from './launch-suggest.ts';
+import { nextOptions } from './next-options.ts';
+import { questionOptions } from './question-options.ts';
+import { extractSection, firstLines, readReport } from './report.ts';
+
+const EXCERPT_LINES = 8;
+
+/** A permission a runner holds, known to the process that runs it only. */
+export type AskedPermission = PendingPermission & { agent: string | null; at: string };
+
+interface Entry {
+  item: PendingItem;
+  later: boolean;
+}
+
+interface Scope {
+  carnet: Carnet;
+  session: string;
+  host: LaunchHost;
+  jobs: ReadonlyMap<number, { id: number; title: string }>;
+}
+
+function option(
+  id: string,
+  label: string,
+  extra: Partial<Omit<PendingOption, 'id' | 'label'>> = {},
+): PendingOption {
+  return { id, label, recommended: false, role: 'act', turn: false, ask: [], ...extra };
+}
+
+const LATER_OPTION = option('later', PENDING_LABELS.later, { role: 'later' });
+const DISCUSS_OPTION = option(DISCUSS, PENDING_LABELS.discuss, { role: 'discuss' });
+
+function jobOf(scope: Scope, job: number | string | null | undefined) {
+  return typeof job === 'number' ? (scope.jobs.get(job) ?? null) : null;
+}
+
+function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
+  const agent = asked.agent ? scope.carnet.agents.get(scope.session, asked.agent) : undefined;
+  const who = asked.agent ?? SESSION_SPEAKER;
+  const base = {
+    id: `permission:${asked.id}`,
+    author: asked.agent ? ('agent' as const) : ('session' as const),
+    agent: asked.agent,
+    job: jobOf(scope, agent?.job),
+    note: asked.reason ?? null,
+    at: asked.at,
+  };
+  if (asked.question) {
+    const { questions } = asked.question;
+    const single = questions.length === 1 ? questions[0]! : undefined;
+    return {
+      ...base,
+      type: 'session-question',
+      title: askTitle(who),
+      text: questions.map((question) => question.text).join('\n'),
+      options: single?.options.map((item, index) => option(`label:${index}`, item.label)) ?? [],
+      freeText: single ? FREE_TEXT.own : null,
+      question: asked.question,
+      detail: null,
+    };
+  }
+  return {
+    ...base,
+    type: 'permission',
+    title: askTitle(who),
+    text: asked.line,
+    options: [
+      option('allow', PENDING_LABELS.allow),
+      ...(asked.sessionGrants?.length
+        ? [option('allow-session', PENDING_LABELS.allowSession)]
+        : []),
+      option('deny', PENDING_LABELS.deny, { role: 'close' }),
+    ],
+    freeText: FREE_TEXT.deny,
+    detail: { type: 'raw', text: JSON.stringify(asked.raw, null, 2) ?? '' },
+  };
+}
+
+function threadOf(discussion: Discussion | undefined): PendingItem['thread'] {
+  if (!discussion) return undefined;
+  const { id, proposal } = discussion;
+  return { id, proposal: proposal ? proposedOutcome(proposal) : null };
+}
+
+// Once the agent proposes an outcome, the thread is all that is left to settle.
+function discussedOptions(discussion: Discussion, options: PendingOption[]): PendingOption[] {
+  const { proposal } = discussion;
+  if (proposal) {
+    const turn = 'decision' in proposal && proposal.decision === 'fixed';
+    return [option('accept', PENDING_LABELS.accept, { recommended: true, turn }), LATER_OPTION];
+  }
+  return options.filter((item) => item.role !== 'discuss');
+}
+
+function questionEntries(scope: Scope, agent: Agent): Entry[] {
+  const { carnet, session } = scope;
+  const open = carnet.questions.list(session, agent.name, true);
+  const discussions = carnet.discussions.openOf(agent.id);
+  return open.map((question) => {
+    const discussion = discussions.find(
+      (item) => item.item === 'question' && item.n === question.n,
+    );
+    const options = [
+      ...questionOptions(question).flatMap((item, index) =>
+        item.answer === null || item.answer === LATER
+          ? []
+          : [option(`answer:${index}`, item.label, { recommended: item.recommended })],
+      ),
+      DISCUSS_OPTION,
+      LATER_OPTION,
+    ];
+    const thread = threadOf(discussion);
+    return {
+      later: false,
+      item: {
+        id: `question:${agent.id}:${question.n}`,
+        type: 'question',
+        author: 'agent',
+        agent: agent.name,
+        job: jobOf(scope, agent.job),
+        title: askTitle(agent.name),
+        text: question.text,
+        note: question.context,
+        options: discussion ? discussedOptions(discussion, options) : options,
+        freeText: discussion ? FREE_TEXT.thread(agent.name) : FREE_TEXT.answer(agent.name),
+        ...(thread ? { thread } : {}),
+        detail: agent.reportPath ? { type: 'report', agent: agent.name } : null,
+        at: agent.statusSince,
+      },
+    };
+  });
+}
+
+function findingEntries(scope: Scope, agent: Agent): Entry[] {
+  const { carnet, session } = scope;
+  const view = findingsView(carnet, session, agent.name);
+  const discussions = carnet.discussions.openOf(agent.id);
+  const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  const origin = target && target.status !== 'closed' ? target.name : undefined;
+  return findingRows(view.open, view.all, view)
+    .sort((left, right) => left.n - right.n)
+    .map((finding) => {
+      const discussion = discussions.find(
+        (item) => item.item === 'finding' && item.n === finding.n,
+      );
+      const options = [
+        ...finding.routeOptions
+          .filter((route) => route.decision !== 'ignored')
+          .map((route) =>
+            option(`route:${route.route}`, routeLabel(route.label ?? route.route), {
+              recommended: route.route === finding.recommendedRoute,
+              turn: route.decision === 'fixed',
+            }),
+          ),
+        option('dismiss', PENDING_LABELS.dismiss, { role: 'close' }),
+        DISCUSS_OPTION,
+        LATER_OPTION,
+      ];
+      const thread = threadOf(discussion);
+      return {
+        later: finding.decision === 'deferred' && !discussion,
+        item: {
+          id: `finding:${agent.id}:${finding.n}`,
+          type: 'finding',
+          author: 'agent',
+          agent: agent.name,
+          job: jobOf(scope, agent.job),
+          title: findingTitle(agent.name, finding.n, finding.total),
+          text: finding.text,
+          note: findingNote(finding.location, finding.fix),
+          options: discussion ? discussedOptions(discussion, options) : options,
+          freeText: discussion
+            ? FREE_TEXT.thread(agent.name)
+            : FREE_TEXT.finding(origin ?? SESSION_SPEAKER.toLowerCase()),
+          ...(thread ? { thread } : {}),
+          detail: { type: 'triage', agent: agent.name },
+          at: agent.statusSince,
+        },
+      };
+    });
+}
+
+export const nextOptionId = ({ type, kind, after, target }: NextOptionData): string =>
+  ['next', type, kind ?? after ?? target].filter(Boolean).join(':');
+
+function promotionAsk(scope: Scope, agent: Agent, next: NextOptionData): PendingOption['ask'] {
+  let needs: ReturnType<typeof promotionNeeds>;
+  try {
+    needs = promotionNeeds(scope.carnet, scope.session, agent, next, scope.host);
+  } catch {
+    // The reply says why it cannot start; the list still shows.
+    return [];
+  }
+  return [
+    ...(needs.repos
+      ? [{ field: 'repo' as const, label: ASK_LABELS.repo, choices: needs.repos }]
+      : []),
+    ...(needs.mission ? [{ field: 'mission' as const, label: ASK_LABELS.mission }] : []),
+  ];
+}
+
+function nextPendingOption(
+  scope: Scope,
+  agent: Agent,
+  next: NextOptionData,
+  approve: { several: boolean } | undefined,
+): PendingOption {
+  const label =
+    approve && next.type === 'promote'
+      ? approveLabel(approve.several ? next.kind : undefined)
+      : next.label;
+  const role =
+    next.type === 'close'
+      ? 'close'
+      : next.type === 'later' || next.type === 'later-after'
+        ? 'later'
+        : 'act';
+  const ask =
+    next.type === 'promote'
+      ? promotionAsk(scope, agent, next)
+      : next.type === 'send-back' && !next.round
+        ? [{ field: 'text' as const, label: ASK_LABELS.rework(next.target!) }]
+        : [];
+  return option(nextOptionId(next), label, {
+    recommended: next.recommended,
+    role,
+    turn: next.type === 'apply' || next.type === 'commit' || next.type === 'summarize',
+    ask,
+  });
+}
+
+function excerpt(agent: Agent, type: HandedType): string {
+  if (type === 'commit') return COMMIT_TEXT;
+  if (type === 'blocked') return agent.blockedCause ?? '';
+  const report = readReport(agent.reportPath);
+  const names =
+    type === 'plan'
+      ? ['understanding', ...PLAN_SECTIONS]
+      : type === 'apply'
+        ? ['done']
+        : FOR_MAIN_SECTIONS;
+  const section = report === undefined ? undefined : extractSection(report, names);
+  return firstLines(section, EXCERPT_LINES).join('\n') || (agent.task ?? '');
+}
+
+function handedType(agent: Agent, options: readonly NextOptionData[]): HandedType {
+  if (agent.status === 'blocked') return 'blocked';
+  if (agent.status === 'test') return 'commit';
+  if (options.some((item) => item.type === 'apply')) return 'apply';
+  return deliverablesOf(agent).includes('plan') ? 'plan' : 'report';
+}
+
+function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData[]): PendingItem {
+  const type = handedType(agent, options);
+  const promotions = options.filter((item) => item.type === 'promote');
+  const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
+  return {
+    id: `agent:${agent.id}`,
+    type,
+    author: 'agent',
+    agent: agent.name,
+    job: jobOf(scope, agent.job),
+    title: handedTitle(agent.name, type),
+    text: excerpt(agent, type),
+    note: agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null),
+    options: options.map((next) => nextPendingOption(scope, agent, next, approve)),
+    freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
+    detail: agent.reportPath
+      ? { type: type === 'plan' ? 'plan' : 'report', agent: agent.name }
+      : null,
+    at: agent.statusSince,
+  };
+}
+
+function agentEntries(scope: Scope, agent: Agent): Entry[] {
+  const options = nextOptions(scope.carnet, scope.session, agent);
+  const later = agent.later === 'plain';
+  const entries = options.some((item) => item.type === 'answer')
+    ? questionEntries(scope, agent)
+    : options.some((item) => item.type === 'triage')
+      ? findingEntries(scope, agent)
+      : options.length > 0
+        ? [{ item: handedItem(scope, agent, options), later: false }]
+        : [];
+  return later ? entries.map((entry) => ({ ...entry, later })) : entries;
+}
+
+function proposalEntries(scope: Scope): Entry[] {
+  return scope.carnet.launchProposals
+    .open(scope.session)
+    .filter((proposal) => proposal.status === 'ready' && proposal.fields)
+    .map((proposal) => {
+      const fields = proposal.fields!;
+      return {
+        later: proposal.laterAt !== null,
+        item: {
+          id: `proposal:${proposal.id}`,
+          type: 'proposal',
+          author: 'session',
+          agent: null,
+          job: jobOf(scope, fields.job),
+          title: proposalTitle(fields.name),
+          text: taskLabel(fields.task),
+          note: proposal.problem,
+          options: [
+            option('launch', PENDING_LABELS.launch, { recommended: true }),
+            option('edit', PENDING_LABELS.edit, { role: 'edit' }),
+            option('dismiss', PENDING_LABELS.dismiss, { role: 'close' }),
+            LATER_OPTION,
+          ],
+          freeText: FREE_TEXT.proposal,
+          detail: { type: 'raw', text: fields.mission ?? fields.task },
+          at: proposal.createdAt,
+        },
+      };
+    });
+}
+
+// In a session the server does not run, only what Carnet completes alone: the rest needs whoever
+// runs it.
+function recordOnly(item: PendingItem): PendingItem {
+  const answers = item.type === 'question';
+  // A routed finding would be recorded with nobody told: it stays for the session's own triage.
+  const kept = item.options.filter((entry) =>
+    answers ? entry.role !== 'discuss' : entry.role === 'close' || entry.role === 'later',
+  );
+  const { thread, ...rest } = item;
+  return {
+    ...rest,
+    options: kept.map((entry) => ({ ...entry, turn: false, ask: [] })),
+    freeText: answers && !thread ? item.freeText : null,
+  };
+}
+
+// The session already has that gesture's text, so the item does not wait.
+function actedOn(item: PendingItem, acting: readonly string[]): boolean {
+  if (item.type === 'apply') return acting.includes(applyMessage(item.agent!));
+  if (item.type === 'commit') return acting.includes(commitMessage(item.agent!));
+  return false;
+}
+
+/** What waits on the supervisor in a session, as one ordered list. It writes nothing. */
+export function pendingItems(
+  carnet: Carnet,
+  session: string,
+  permissions: readonly AskedPermission[],
+  host: LaunchHost = { forkUnavailable: null },
+  acting: readonly string[] = [],
+): PendingItem[] {
+  const row = carnet.sessions.require(session);
+  const jobs = new Map(carnet.jobs.list(session).map(({ id, title }) => [id, { id, title }]));
+  const scope: Scope = { carnet, session, host, jobs };
+  const asked = [
+    ...permissions.filter((item) => !item.question),
+    ...permissions.filter((item) => item.question),
+  ].map((item) => permissionItem(scope, item));
+  const entries = [
+    ...carnet.status
+      .session(row)
+      .waiting.flatMap((view) => agentEntries(scope, carnet.agents.require(session, view.name))),
+    ...proposalEntries(scope),
+  ];
+  const items = [
+    ...asked,
+    ...entries.filter((entry) => !entry.later).map((entry) => entry.item),
+    ...entries.filter((entry) => entry.later).map((entry) => entry.item),
+  ].filter((item) => !actedOn(item, acting));
+  return runsAgents(carnet, session) ? items : items.map(recordOnly);
+}

@@ -104,6 +104,7 @@ export function findingsSentMessage(review: string, findings: readonly Finding[]
     const location = finding.location ? ` ${finding.location}` : '';
     const entry = [`${finding.n}. [${finding.severity}]${location}: ${finding.text}`];
     if (finding.fix) entry.push(`   Proposed fix: ${finding.fix}`);
+    if (finding.reason) entry.push(`   The supervisor adds: ${finding.reason}`);
     return entry;
   });
   return [

@@ -17,4 +17,6 @@ export * from './agents/mission.ts';
 export * from './references.ts';
 export * from './status/symbols.ts';
 export * from './agents/wake.ts';
+export * from './agents/pending.ts';
+export * from './agents/reply.ts';
 export * from './main-context.ts';

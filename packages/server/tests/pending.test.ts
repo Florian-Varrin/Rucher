@@ -1,0 +1,573 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, expect, test } from 'vite-plus/test';
+import type { MethodParams, PendingItem, ReplyLine } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { bootHost } from './bare-host.ts';
+
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const IMPLEMENTED = '## Done\n\n- carts expire\n\n## Commit message\n\nExpire carts\n';
+
+async function boot() {
+  const host = await bootHost();
+  cleanups.push(() => host.stop());
+  const client = await connectOrSpawn({
+    socketPath: host.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'cart',
+    kind: 'active',
+  });
+  const id = session.id;
+  const lines = new Map<string, ReplyLine>();
+  client.on('reply.changed', (payload) => lines.set(payload.line.id, payload.line));
+  await client.request('state.subscribe', {});
+
+  const list = async () => (await client.request('pending.list', { session: id })).items;
+  const find = async (match: (item: PendingItem) => boolean) => {
+    await expect.poll(async () => (await list()).some(match)).toBe(true);
+    return (await list()).find(match)!;
+  };
+  const of = (agent: string, type: PendingItem['type']) =>
+    find((item) => item.agent === agent && item.type === type);
+  const reply = (item: string, extra: Partial<MethodParams<'pending.reply'>> = {}) =>
+    client.request('pending.reply', { session: id, item, ...extra });
+  const say = (text: string, name?: string) =>
+    client.request('chat.send', {
+      session: id,
+      target: name ? { to: 'agent', name } : { to: 'main' },
+      text,
+    });
+  const main = () => host.harness.runners.findLast((runner) => !runner.opts.agent)!;
+  const turns = () =>
+    host.harness.runners.filter((runner) => !runner.opts.agent).flatMap((runner) => runner.sent)
+      .length;
+  const launch = async (name: string, kind: string, extra: { target?: string } = {}) => {
+    await client.request('agent.create', {
+      session: id,
+      name,
+      task: `Work on ${name}`,
+      kind,
+      mode: 'cold',
+      mission: `Work on ${name}`,
+      ...extra,
+    });
+    await expect.poll(() => runnerOf(name)?.sent.length ?? 0).toBeGreaterThan(0);
+  };
+  const runnerOf = (name: string) =>
+    host.harness.runners.findLast((runner) =>
+      runner.sent[0]?.text.startsWith(`You are agent \`${name}\``),
+    );
+  const handIn = async (name: string, text: string, extra: Record<string, unknown> = {}) => {
+    const done = new Promise<void>((resolve) => {
+      const off = client.on('agent.done', (payload) => {
+        if (payload.agent !== name) return;
+        off();
+        resolve();
+      });
+    });
+    const call = JSON.stringify({ name, report_path: host.write(name, text), ...extra });
+    await say(`call agent_done ${call}`, name);
+    await done;
+  };
+  const lineState = (line: ReplyLine | null) => lines.get(line!.id)?.state;
+  return {
+    host,
+    client,
+    id,
+    list,
+    find,
+    of,
+    reply,
+    say,
+    main,
+    turns,
+    launch,
+    runnerOf,
+    handIn,
+    lineState,
+  };
+}
+
+const byLabel = (item: PendingItem, label: string) => {
+  const option = item.options.find((entry) => entry.label === label);
+  expect(option, `${label}: ${item.options.map((entry) => entry.label).join(', ')}`).toBeDefined();
+  return option!.id;
+};
+
+test('four kinds of items are answered in a row by following next, with no turn of the session', async () => {
+  const { id, client, list, of, reply, say, turns, launch, handIn, lineState, runnerOf } =
+    await boot();
+  await launch('ttl', 'plan');
+  await handIn('ttl', '## Understanding\n\nCarts never expire.\n', {
+    questions: [{ text: 'Which client?', recommendation: 'ioredis' }],
+  });
+  await launch('stuck', 'research');
+  await handIn('stuck', '', {
+    blocked: { on: 'environment', cause: 'redis is down', tried: 'ping' },
+  });
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nOne gap.\n', {
+    findings: [{ severity: 'blocking', text: 'expiry never set' }],
+  });
+  await launch('busy', 'research');
+  await say('ask pnpm add ioredis', 'busy');
+  const permission = await of('busy', 'permission');
+
+  const first = await list();
+  expect(await list()).toEqual(first);
+  expect(first[0]).toEqual(permission);
+  expect(first.map((item) => item.type)).toEqual(['permission', 'question', 'blocked', 'finding']);
+  const view = (await client.request('state.snapshot', {})).workspaces
+    .flatMap((workspace) => workspace.sessions)
+    .find((session) => session.id === id)!;
+  expect(view.pending).toEqual(first);
+  expect(view.waitingCount).toBe(4);
+  const { sessions } = await client.request('session.list', {});
+  expect(sessions[0]!.waitingCount).toBe(4);
+
+  const before = turns();
+  const denied = await reply(permission.id, { text: 'use the lockfile' });
+  expect(denied.line).toMatchObject({ sent: 'use the lockfile', state: 'done' });
+  expect(denied.next).toBe(first[1]!.id);
+
+  const answered = await reply(denied.next!, { text: 'node-redis' });
+  expect(answered.line!.text).toBe('node-redis → ttl · all answered');
+  expect(answered.next).toBe(first[2]!.id);
+
+  const resumed = await reply(answered.next!, { text: 'redis is back' });
+  expect(resumed.line).toMatchObject({ to: { type: 'agent', name: 'stuck' }, state: 'sent' });
+  // The answered plan waits again, ahead of the finding.
+  expect(resumed.next).toBe((await list())[0]!.id);
+  expect((await list()).map((item) => item.type)).toEqual(['plan', 'finding']);
+
+  const routed = await reply(first[3]!.id, { text: 'set it in the store' });
+  expect(routed.line!.to).toEqual({ type: 'agent', name: 'cart' });
+  expect(routed.line!.sent).toContain('The supervisor adds: set it in the store');
+  expect(turns()).toBe(before);
+
+  await handIn('stuck', '## For the main\n\nIt answers.\n');
+  await expect.poll(() => lineState(resumed.line)).toBe('done');
+
+  await expect(reply(permission.id, { option: 'allow' })).rejects.toMatchObject({
+    data: { code: 'PENDING_GONE' },
+  });
+});
+
+test('a finding is dismissed, discussed or put off, and an option not offered is refused', async () => {
+  const { of, find, reply, launch, handIn, list, runnerOf, lineState } = await boot();
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nThree gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'rename the constant' },
+      { severity: 'suggestion', text: 'drop the log' },
+    ],
+  });
+  const first = await of('cart-check', 'finding');
+  await expect(reply(first.id, { option: 'launch' })).rejects.toMatchObject({
+    data: { code: 'OPTION_NOT_OFFERED' },
+  });
+
+  const later = await reply(first.id, { option: byLabel(first, 'Later') });
+  expect(later.line!.text).toBe('Later → cart-check');
+  const second = await find((item) => item.id === later.next);
+  expect((await list()).at(-1)!.id).toBe(first.id);
+
+  const discussed = await reply(second.id, { option: byLabel(second, 'Discuss') });
+  expect(discussed.thread).toBeDefined();
+  expect((await find((item) => item.id === second.id)).thread).toEqual({
+    id: discussed.thread,
+    proposal: null,
+  });
+
+  const third = await find((item) => item.id === discussed.next);
+  const dismissed = await reply(third.id, { option: byLabel(third, 'Dismiss') });
+  expect(dismissed.line!.text).toBe('Dismiss → cart-check');
+  expect(lineState(dismissed.line)).toBe('done');
+});
+
+test('Apply turns the session and leaves held messages held; a text asks for changes', async () => {
+  const { client, id, of, reply, say, main, turns, launch, handIn, runnerOf, lineState } =
+    await boot();
+  await launch('cart', 'implement');
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+
+  await say('ask go');
+  main().holding = true;
+  await say('later on');
+  await client.request('chat.interrupt', { session: id, target: { to: 'main' } });
+  main().holding = false;
+
+  const item = await of('cart', 'apply');
+  const before = turns();
+  const applied = await reply(item.id, { option: byLabel(item, 'Apply') });
+  expect(applied.line).toMatchObject({
+    text: 'Apply → session is applying cart',
+    to: { type: 'session', name: null },
+    sent: 'Apply cart.',
+  });
+  await expect.poll(turns).toBe(before + 1);
+  const { queued } = await client.request('chat.history', { session: id });
+  expect(queued?.map((message) => message.text)).toEqual(['later on']);
+
+  const changed = await reply(item.id, { text: 'add a test' });
+  expect(changed.line).toMatchObject({ sent: 'add a test', state: 'sent' });
+  expect(turns()).toBe(before + 1);
+  await handIn('cart', IMPLEMENTED);
+  await expect.poll(() => lineState(changed.line)).toBe('done');
+});
+
+test('a proposal is put off, talked about with the session, or dismissed', async () => {
+  const { client, id, of, find, reply, turns, launch, handIn, list } = await boot();
+  await launch('digest', 'research');
+  await handIn('digest', '## For the main\n\nThey never do.\n');
+  const item = await of('digest', 'report');
+  const spawn = item.options.find((option) => option.id.startsWith('next:spawn'));
+  const request = await client.request('launch.request', {
+    session: id,
+    instruction: 'Expire carts',
+  });
+  await client.request('launch.prepare', {
+    session: id,
+    proposal: request.proposal,
+    name: 'expiry',
+    task: 'Expire carts',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Expire carts',
+  });
+  expect(spawn).toBeUndefined();
+  const proposal = await find((entry) => entry.type === 'proposal');
+
+  const before = turns();
+  expect((await reply(proposal.id, { option: 'edit' })).line).toBeNull();
+  await reply(proposal.id, { option: 'later' });
+  expect((await list()).at(-1)!.id).toBe(proposal.id);
+  expect(turns()).toBe(before);
+
+  const told = await reply(proposal.id, { text: 'use the other repo' });
+  expect(told.line!.sent).toBe(
+    `About launch proposal ${request.proposal} (expiry): use the other repo`,
+  );
+  await expect.poll(turns).toBe(before + 1);
+
+  await reply(proposal.id, { option: 'dismiss' });
+  expect((await list()).some((entry) => entry.type === 'proposal')).toBe(false);
+});
+
+// Every type of item, and what brings one up in a fresh session.
+type Booted = Awaited<ReturnType<typeof boot>>;
+
+async function implemented({ launch, handIn, runnerOf }: Booted, extra: object = {}) {
+  await launch('cart', 'implement', extra);
+  writeFileSync(join(runnerOf('cart')!.opts.cwd, 'cart.ts'), 'export {};\n');
+  await handIn('cart', IMPLEMENTED);
+}
+
+async function reviewed(booted: Booted) {
+  await implemented(booted);
+  await booted.launch('cart-check', 'review', { target: 'cart' });
+  await booted.handIn('cart-check', '## Verdict\n\nOne gap.\n', {
+    findings: [{ severity: 'blocking', text: 'expiry never set' }],
+  });
+}
+
+async function discussed(booted: Booted, type: 'question' | 'finding', proposal: object) {
+  const { of, reply, find } = booted;
+  const item = await of(type === 'question' ? 'ttl' : 'cart-check', type);
+  const { thread } = await reply(item.id, { option: 'discuss' });
+  await reply(item.id, {
+    text: `call discussion_propose ${JSON.stringify({ name: item.agent, item: type, n: 1, ...proposal })}`,
+  });
+  expect(thread).toBeDefined();
+  return find((entry) => entry.id === item.id && !!entry.thread?.proposal);
+}
+
+const SCENARIOS: Record<string, (booted: Booted) => Promise<PendingItem>> = {
+  permission: async ({ launch, say, of }) => {
+    await launch('busy', 'research');
+    await say('ask pnpm add ioredis', 'busy');
+    return of('busy', 'permission');
+  },
+  'session-question': async ({ say, find }) => {
+    await say(
+      `use AskUserQuestion ${JSON.stringify({ questions: [{ question: 'Keep it?', header: 'Keep', options: [{ label: 'keep' }] }] })}`,
+    );
+    return find((item) => item.type === 'session-question');
+  },
+  question: async ({ launch, handIn, of }) => {
+    await launch('ttl', 'plan');
+    await handIn('ttl', '## Understanding\n\nCarts never expire.\n', {
+      questions: [{ text: 'Which client?', recommendation: 'ioredis' }],
+    });
+    return of('ttl', 'question');
+  },
+  'question proposal': async (booted) => {
+    await SCENARIOS.question!(booted);
+    return discussed(booted, 'question', { answer: 'ioredis' });
+  },
+  finding: async (booted) => {
+    await reviewed(booted);
+    return booted.of('cart-check', 'finding');
+  },
+  'finding proposal': async (booted) => {
+    await reviewed(booted);
+    return discussed(booted, 'finding', { decision: 'fixed' });
+  },
+  plan: async ({ launch, handIn, of }) => {
+    await launch('busy', 'research');
+    await launch('ttl', 'plan');
+    await handIn('ttl', '## Understanding\n\nCarts never expire.\n\n## Plan\n\n1. Expire them.\n');
+    return of('ttl', 'plan');
+  },
+  report: async ({ launch, handIn, of }) => {
+    await launch('digest', 'research');
+    await handIn('digest', '## For the main\n\nThey never do.\n');
+    return of('digest', 'report');
+  },
+  apply: async (booted) => {
+    await implemented(booted);
+    return booted.of('cart', 'apply');
+  },
+  commit: async (booted) => {
+    await implemented(booted);
+    await booted.say('call agent_step {"name":"cart","step":"applied"}');
+    return booted.of('cart', 'commit');
+  },
+  blocked: async ({ launch, handIn, of }) => {
+    await launch('stuck', 'research');
+    await handIn('stuck', '', {
+      blocked: { on: 'environment', cause: 'redis is down', tried: 'ping' },
+    });
+    return of('stuck', 'blocked');
+  },
+  proposal: async ({ client, id, find }) => {
+    const { proposal } = await client.request('launch.request', {
+      session: id,
+      instruction: 'Expire carts',
+    });
+    await client.request('launch.prepare', {
+      session: id,
+      proposal,
+      name: 'expiry',
+      task: 'Expire carts',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Expire carts',
+    });
+    return find((item) => item.type === 'proposal');
+  },
+};
+
+// A text starts a turn only where it is for the session.
+const TEXT_TURNS = new Set(['proposal']);
+
+async function turnsOf(booted: Booted, item: PendingItem, extra: object): Promise<number> {
+  const before = booted.turns();
+  await booted.reply(item.id, extra);
+  await booted.list();
+  return booted.turns() - before;
+}
+
+const fieldsOf = (option: PendingItem['options'][number]) =>
+  Object.fromEntries(option.ask.map((ask) => [ask.field, ask.choices?.[0] ?? 'Do it']));
+
+test.each(Object.keys(SCENARIOS))(
+  '%s: a turn of the session exactly when the option says so',
+  async (name) => {
+    const setUp = async () => {
+      const booted = await boot();
+      return { booted, item: await SCENARIOS[name]!(booted) };
+    };
+    const first = await setUp();
+    expect(first.item.options.length).toBeGreaterThan(0);
+    for (const option of first.item.options) {
+      const { booted, item } = await setUp();
+      const turns = await turnsOf(booted, item, { option: option.id, fields: fieldsOf(option) });
+      expect(turns, `${name}: ${option.label}`).toBe(option.turn ? 1 : 0);
+    }
+    if (first.item.freeText === null) return;
+    const { booted, item } = await setUp();
+    expect(await turnsOf(booted, item, { text: 'look again' }), `${name}: a text`).toBe(
+      TEXT_TURNS.has(name) ? 1 : 0,
+    );
+  },
+  30_000,
+);
+
+test('several questions of the session are answered at once, by index', async () => {
+  const { host, say, find, reply } = await boot();
+  await say(
+    `use AskUserQuestion ${JSON.stringify({
+      questions: ['One?', 'Two?'].map((question) => ({
+        question,
+        header: question,
+        options: [{ label: 'yes' }],
+      })),
+    })}`,
+  );
+  const item = await find((entry) => entry.type === 'session-question');
+  expect(item).toMatchObject({ options: [], freeText: null });
+  await reply(item.id, { answers: { '0': 'yes', '1': 'no' } });
+  expect(host.harness.runners.flatMap((runner) => [...runner.answers.values()])).toContainEqual({
+    '0': 'yes',
+    '1': 'no',
+  });
+});
+
+test('Allow for the session is handed to the runner as such', async () => {
+  const booted = await boot();
+  const item = await SCENARIOS.permission!(booted);
+  await booted.reply(item.id, { option: byLabel(item, 'Allow for the session') });
+  expect(booted.host.harness.runners.flatMap((runner) => [...runner.scopes.values()])).toEqual([
+    'session',
+  ]);
+});
+
+test('an item the session is applying waits again once its turn or its text is gone', async () => {
+  const booted = await boot();
+  const { client, id, list, find, reply, say, main, turns } = booted;
+  await implemented(booted);
+  const item = await booted.of('cart', 'apply');
+  const apply = { option: byLabel(item, 'Apply') };
+  const listed = async () => (await list()).some((entry) => entry.id === item.id);
+  const back = () => find((entry) => entry.id === item.id);
+  const stop = () => client.request('chat.interrupt', { session: id, target: { to: 'main' } });
+  const sizes: number[] = [];
+  client.on('pending.changed', (payload) => sizes.push(payload.items.length));
+  await say('hello');
+  main().holding = true;
+
+  // Its turn runs.
+  await reply(item.id, apply);
+  await expect(reply(item.id, apply)).rejects.toMatchObject({ data: { code: 'PENDING_GONE' } });
+  expect(await listed()).toBe(false);
+  await expect.poll(() => sizes.at(-1)).toBe(0);
+  await stop();
+  await back();
+  await expect.poll(() => sizes.at(-1)).toBe(1);
+
+  // It is queued, then withdrawn.
+  await say('ask go');
+  await reply(item.id, apply);
+  expect(await listed()).toBe(false);
+  const queued = (await client.request('chat.history', { session: id })).queued!;
+  await client.request('chat.withdraw', { session: id, messageId: queued[0]!.messageId });
+  await back();
+
+  // It is queued, then held by a Stop: the next Apply replaces it.
+  await reply(item.id, apply);
+  await stop();
+  await back();
+  main().holding = false;
+  const before = turns();
+  await reply(item.id, apply);
+  await expect.poll(turns).toBe(before + 1);
+  expect((await client.request('chat.history', { session: id })).queued ?? []).toEqual([]);
+});
+
+test('the list is told once it changes, even when no client heard of it before', async () => {
+  const booted = await boot();
+  await booted.say('hello');
+  const runner = booted.main();
+  booted.client.close();
+  runner.report({
+    type: 'permission',
+    id: 'late',
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run',
+    raw: {},
+    toolCallId: 'call-late',
+  });
+  const client = await connectOrSpawn({
+    socketPath: booted.host.socketPath,
+    clientInfo: { name: 'late' },
+  });
+  cleanups.unshift(() => client.close());
+  const list = async () =>
+    (await client.request('pending.list', { session: booted.id })).items.length;
+  await expect.poll(list).toBe(1);
+  const sizes: number[] = [];
+  client.on('pending.changed', (payload) => sizes.push(payload.items.length));
+  runner.report({ type: 'permission-cancelled', id: 'late' });
+  await expect.poll(() => sizes).toEqual([0]);
+});
+
+test('a line fails only for what happened after it, and gets what was sent', async () => {
+  const booted = await boot();
+  const { list, of, reply, say, launch, handIn, lineState, client, id } = booted;
+  await implemented(booted);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nTwo gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'rename the constant' },
+    ],
+  });
+  await say('call agent_step {"name":"cart","step":"applying"}');
+  await launch('stuck', 'research');
+  await handIn('stuck', '', { blocked: { on: 'environment', cause: 'down', tried: 'ping' } });
+  const lines = async () =>
+    (await client.request('chat.history', { session: id })).messages.flatMap(
+      (message) => message.reply ?? [],
+    );
+
+  await say('any news?', 'stuck');
+  const first = await of('cart-check', 'finding');
+  const held = await reply(first.id, { option: 'route:send back' });
+  expect(held.line!.text).toContain('goes with the others');
+  await reply((await list()).find((item) => item.type === 'blocked')!.id, { option: 'next:later' });
+  expect((await lines()).find((line) => line.sent === 'any news?')!.state).toBe('sent');
+
+  const second = await of('cart-check', 'finding');
+  await reply(second.id, { option: 'dismiss' });
+  const sent = (await lines()).find((line) => line.item === first.id)!;
+  expect(sent.sent).toContain('expiry never set');
+  expect(sent.sent).toContain('end with `agent_done`');
+  expect(sent.text).not.toContain('goes with the others');
+  expect(lineState(held.line)).toBe('sent');
+});
+
+test('a held line leaves with its round, however the round ends', async () => {
+  const booted = await boot();
+  const { client, id, of, reply, launch, handIn } = booted;
+  await implemented(booted);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nTwo gaps.\n', {
+    findings: [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'rename the constant' },
+    ],
+  });
+  const first = await of('cart-check', 'finding');
+  const held = await reply(first.id, { option: 'route:send back' });
+  expect(held.line).toMatchObject({ sent: null, state: 'sent' });
+  await client.request('findings.decide', {
+    session: id,
+    agent: 'cart-check',
+    decisions: [{ n: 2, decision: 'ignored', reason: 'fine as it is' }],
+  });
+  const line = async () =>
+    (await client.request('chat.history', { session: id })).messages
+      .flatMap((message) => message.reply ?? [])
+      .find((entry) => entry.id === held.line!.id)!;
+  await expect.poll(async () => (await line()).sent).toContain('expiry never set');
+  expect((await line()).text).toBe('Send back → cart');
+});

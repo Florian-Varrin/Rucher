@@ -1178,8 +1178,6 @@ test('a method with no handler yet answers NOT_SUPPORTED', async () => {
   const client = await connect(server);
   const session = 'cache';
   const calls = [
-    client.request('pending.list', { session }),
-    client.request('pending.reply', { session, item: 'proposal:1' }),
     client.request('plan.show', { session, agent: 'cache-plan' }),
     client.request('plan.save', { session, agent: 'cache-plan', content: 'x', base: 1 }),
   ];

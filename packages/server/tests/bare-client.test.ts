@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vite-plus/test';
-import type { Client, EventName, EventPayload, NextType } from '@rucher/protocol';
+import type { Client, EventName, EventPayload, NextType, PendingItem } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { bootHost } from './bare-host.ts';
 
@@ -140,19 +140,27 @@ async function bare() {
 }
 
 test('a bare client drives a session end to end', async () => {
-  const {
-    host,
-    client,
-    id,
-    attention,
-    running,
-    handIn,
-    options,
-    pick,
-    view,
-    sessionView,
-    launchProposal,
-  } = await bare();
+  const { host, client, id, attention, running, handIn } = await bare();
+  const list = async () => (await client.request('pending.list', { session: id })).items;
+  // The first item of that title once the server lists it.
+  const waiting = async (title: string, type?: string) => {
+    const match = async () =>
+      (await list()).find((item) => item.title === title && (!type || item.type === type));
+    await expect.poll(match).toBeDefined();
+    return (await match())!;
+  };
+  const reply = (item: string, extra: { option?: string; text?: string }) =>
+    client.request('pending.reply', { session: id, item, ...extra });
+  const choose = async (item: PendingItem, label: string) => {
+    const option = item.options.find((entry) => entry.label === label);
+    expect(
+      option,
+      `${label} on ${item.title}: ${item.options.map((o) => o.label).join(', ')}`,
+    ).toBeDefined();
+    return reply(item.id, { option: option!.id });
+  };
+  const changed: number[] = [];
+  client.on('pending.changed', (payload) => changed.push(payload.items.length));
 
   // A launch with a chain the server suggests.
   const asked = { session: id, kind: 'implement', mode: 'cold' as const, task: 'Expire carts' };
@@ -180,26 +188,18 @@ test('a bare client drives a session end to end', async () => {
   await running(implement);
 
   // A tool permission, worded by the server.
-  const permission = next(client, 'permission.requested');
   const replied = next(client, 'chat.message', (payload) => payload.text === 'allowed');
   await client.request('chat.send', {
     session: id,
     target: { to: 'agent', name: implement },
     text: 'ask pnpm add ioredis',
   });
-  const request = await permission;
-  expect(request).toMatchObject({
-    agent: implement,
-    line: 'runs `ask pnpm add ioredis`',
-    category: 'run',
-  });
-  expect(await client.request('permission.resolve', { id: request.id, decision: 'allow' })).toEqual(
-    { resolved: true },
-  );
+  const permission = await waiting(`${implement} asks`, 'permission');
+  expect(permission.text).toBe('runs `ask pnpm add ioredis`');
+  expect((await choose(permission, 'Allow')).line).toMatchObject({ state: 'done' });
   await replied;
 
-  // A question of the main, answered by index.
-  const question = next(client, 'permission.requested', (payload) => !!payload.question);
+  // A question of the session.
   await client.request('chat.send', {
     session: id,
     target: { to: 'main' },
@@ -207,14 +207,8 @@ test('a bare client drives a session end to end', async () => {
       questions: [{ question: 'Keep it?', header: 'Keep', options: [{ label: 'keep' }] }],
     })}`,
   });
-  const prompt = await question;
-  const [shown] = prompt.question!.questions;
-  expect(shown).toMatchObject({ text: 'Keep it?', header: 'Keep', multiSelect: false });
-  await client.request('permission.resolve', {
-    id: prompt.id,
-    decision: 'allow',
-    answers: { '0': shown!.options[0]!.label },
-  });
+  const prompt = await waiting('The session asks', 'session-question');
+  await choose(prompt, 'keep');
   expect(host.harness.runners.flatMap((runner) => [...runner.answers.values()])).toContainEqual({
     '0': 'keep',
   });
@@ -235,52 +229,37 @@ test('a bare client drives a session end to end', async () => {
       { text: 'Which TTL?', recommendation: '300 seconds' },
     ],
   });
-  expect((await options('look'))[0]).toMatchObject({ type: 'answer', recommended: true });
-  expect(await pick('look', 'answer')).toMatchObject({ open: 'questions' });
-  const { thread } = await client.request('discussion.open', {
-    session: id,
-    agent: 'look',
-    item: 'question',
-    n: 1,
-  });
-  await client.request('chat.send', {
-    session: id,
-    target: { to: 'thread', id: thread.id },
+  const client1 = await waiting('look asks', 'question');
+  const discussed = await choose(client1, 'Discuss');
+  expect(discussed.thread).toBeDefined();
+  await reply(client1.id, {
     text: `call discussion_propose ${JSON.stringify({ name: 'look', item: 'question', n: 1, answer: 'ioredis' })}`,
   });
   await expect
-    .poll(async () => (await client.request('discussion.list', { session: id })).threads[0])
-    .toMatchObject({ proposal: { answer: 'ioredis' } });
-  await client.request('discussion.settle', { session: id, thread: thread.id, settle: 'accept' });
-  const { questions } = await client.request('questions.list', { session: id, agent: 'look' });
-  expect(questions.map((item) => item.n)).toEqual([2]);
-  const recommended = questions[0]!.options.find((option) => option.recommended)!;
-  expect(
-    await client.request('questions.answer', {
-      session: id,
-      agent: 'look',
-      answers: [{ n: 2, answer: recommended.answer! }],
-    }),
-  ).toMatchObject({ open: 0 });
+    .poll(async () => (await list()).find((item) => item.id === client1.id)?.thread?.proposal)
+    .toBe('ioredis');
+  const settled = await choose(await waiting('look asks', 'question'), 'Accept');
+  const ttl = (await list()).find((item) => item.id === settled.next)!;
+  expect(ttl.text).toBe('Which TTL?');
+  await choose(ttl, '300 seconds');
 
   // Later, after an agent still at work: the item waits for it, then comes back first.
-  const after = (await options('look')).find(
-    (item) => item.type === 'later-after' && item.after === implement,
-  )!;
-  await client.request('agent.next', { session: id, agent: 'look', option: after });
-  expect(await view('look')).toMatchObject({ later: 'after', blockedOn: implement });
+  await choose(await waiting('look handed in its plan'), `Later, after ${implement}`);
+  expect((await list()).some((item) => item.agent === 'look')).toBe(false);
   await handIn(implement, IMPLEMENTED);
-  expect(await view('look')).toMatchObject({ recalled: true });
-  expect((await sessionView()).waiting[0]!.name).toBe('look');
-  await pick('look', 'later');
-  expect(await view('look')).toMatchObject({ later: 'plain' });
-  expect((await sessionView()).waiting.at(-1)!.name).toBe('look');
-  await pick('look', 'close');
+  await expect.poll(async () => (await list())[0]!.agent).toBe('look');
+  await choose((await list())[0]!, 'Later');
+  expect((await list()).at(-1)!.agent).toBe('look');
+  await choose((await list()).at(-1)!, 'Close');
 
   // The chain's next step, then a triage: one finding goes back, one starts a fix agent.
-  const spawned = await pick(implement, 'spawn');
-  expect(spawned).toMatchObject({ open: 'proposal' });
-  const review = (await launchProposal(spawned.proposal!)).agent.name;
+  await choose(await waiting(`${implement} handed in its report`), 'Spawn review');
+  await expect.poll(async () => (await list()).some((item) => item.type === 'proposal')).toBe(true);
+  const proposal = (await list()).find((item) => item.type === 'proposal')!;
+  await choose(proposal, 'Launch');
+  const review = (await client.request('agent.list', { session: id })).agents.find(
+    (agent) => agent.kind === 'review',
+  )!.name;
   await running(review);
   await handIn(review, '## Verdict\n\nTwo gaps.\n', {
     findings: [
@@ -288,27 +267,17 @@ test('a bare client drives a session end to end', async () => {
       { severity: 'to_fix', text: 'rename the constant' },
     ],
   });
-  expect(await pick(review, 'triage')).toMatchObject({ open: 'triage' });
-  const { findings } = await client.request('findings.list', { session: id, agent: review });
-  const [gap, nit] = findings;
-  const back = gap!.routeOptions.find((option) => option.decision === 'sent')!;
-  const fix = nit!.routeOptions.find((option) => option.decision === 'spawned')!;
+  const gap = await waiting(`${review} · finding 1 of 2`);
   const reworking = next(
     client,
     'chat.message',
     (payload) => payload.agent === implement && payload.text.includes('expiry never set'),
   );
-  const decided = await client.request('findings.decide', {
-    session: id,
-    agent: review,
-    decisions: [
-      { n: gap!.n, decision: back.decision },
-      { n: nit!.n, decision: fix.decision, kind: fix.kind, agent: 'ttl-name' },
-    ],
-  });
-  expect(decided).toMatchObject({ outcome: 'looping', sent: [gap!.n] });
-  expect(decided).toMatchObject({ launched: ['ttl-name'], proposals: [] });
-  await running('ttl-name');
+  const held = await choose(gap, 'Send back');
+  expect(held.line!.text).toBe(`Send back → ${implement} · goes with the others`);
+  const nit = (await list()).find((item) => item.id === held.next)!;
+  await choose(nit, 'Implement');
+  await running('rename-constant');
   await reworking;
 
   // The loop: the target hands in again, the reviewer resumes, and nothing is left.
@@ -318,20 +287,29 @@ test('a bare client drives a session end to end', async () => {
     'agent.status',
     (payload) => payload.agent === review && payload.activity === 'working',
   );
-  await pick(implement, 'back');
+  await choose(
+    await waiting(`${implement} handed in its report`),
+    `Back to ${review} (round 1 of 3)`,
+  );
   await resumed;
   await handIn(review, '## Verdict\n\nFixed.\n');
-  await pick(review, 'close');
+  await choose(await waiting(`${review} handed in its report`), 'Close');
   const { summary } = await client.request('agent.report', { session: id, agent: implement });
   expect(summary!.step!.run.status).toBe('done');
 
-  // The main's history tells what the agents did, and the server said when to look.
+  // The main's history tells what the agents did and what was replied, and the server said when
+  // to look.
   const history = await client.request('chat.history', { session: id });
   const lines = history.messages.filter((message) => message.kind === 'agent');
   expect(lines.map((line) => line.about)).toEqual(
     expect.arrayContaining([implement, 'look', review]),
   );
+  const replies = history.messages.flatMap((message) => message.reply ?? []);
+  expect(replies.map((line) => line.text)).toEqual(
+    expect.arrayContaining([`Send back → ${implement}`, '300 seconds → look · all answered']),
+  );
   expect(attention).toEqual(expect.arrayContaining(['permission', 'question', 'waiting']));
+  expect(changed.length).toBeGreaterThan(0);
 });
 
 test('a bare client summarizes a report, and runs a loop on a report to its end', async () => {

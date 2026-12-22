@@ -398,6 +398,8 @@ function entryItems(entry: HistoryEntry): EntryItems {
   const text = entry.text;
   const time = entry.at ? { at: entry.at } : {};
   const key = `${entry.role}\n${text}`;
+  // Reply lines are not drawn yet.
+  if (entry.kind === 'reply') return { entry, key, at: entry.at, items: [] };
   if (entry.kind === 'agent') {
     const item: AgentItem = {
       kind: 'agent',
@@ -473,6 +475,7 @@ function liveHas(items: ThreadItem[], skip: number) {
   let next = keys.length - 1 - skip;
   const logged = new Set(items.filter((item) => item.kind === 'agent').map((item) => item.id));
   const shown = ({ entry, key }: EntryItems): boolean => {
+    if (entry.kind === 'reply') return true;
     if (entry.kind === 'agent') return logged.has(entry.id);
     if (entry.text !== '') {
       if (entry.role === 'user' && ids.has(entry.id)) {

@@ -1,6 +1,7 @@
 import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protocol';
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
+  answersMessage,
   applyLabel,
   applyMessage,
   commitLabel,
@@ -21,7 +22,7 @@ import {
   modifiedContext,
   promotedContext,
 } from '../main-context.ts';
-import { nextOptions } from '../next-options.ts';
+import { answeredSinceEnd, nextOptions } from '../next-options.ts';
 import { promotionIsCold, reviewedWorktree } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
@@ -125,13 +126,14 @@ function spawnProposal(
   });
 }
 
-function promoteOutcome(
+/** What a promotion still needs from the supervisor before it starts. */
+export function promotionNeeds(
   carnet: Carnet,
   session: string,
   agent: Agent,
   pick: NextPick,
   host: LaunchHost,
-): NextOutcome {
+): { repos: string[] | null; mission: boolean } {
   const kind = pick.kind!;
   const suggestion = carnet.suggestLaunch(session, { kind }, host);
   const pickRepo =
@@ -143,10 +145,24 @@ function promoteOutcome(
     ? pick.mode === 'cold'
     : suggestion.forkUnavailable !== null ||
       promotionIsCold(agent, { kind }, carnet.kindDefinition(kind));
-  const needsMission = cold && !pick.mission?.trim() && !agent.mission;
-  if (pickRepo || needsMission) {
+  return {
+    repos: pickRepo ? suggestion.repos : null,
+    mission: cold && !pick.mission?.trim() && !agent.mission,
+  };
+}
+
+function promoteOutcome(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  pick: NextPick,
+  host: LaunchHost,
+): NextOutcome {
+  const kind = pick.kind!;
+  const needs = promotionNeeds(carnet, session, agent, pick, host);
+  if (needs.repos || needs.mission) {
     return outcome(
-      pickRepo
+      needs.repos
         ? `Pick the repo ${agent.name} continues in.`
         : `${agent.name} goes cold: say what it does.`,
       { open: 'promote' },
@@ -168,6 +184,19 @@ function promoteOutcome(
       contexts: [promotedContext(result.agent, result.cold, result.replaced)],
     },
   );
+}
+
+function resumeOutcome(carnet: Carnet, session: string, agent: Agent): NextOutcome {
+  if (agent.status === 'blocked') {
+    const resumed = carnet.agents.step(session, { name: agent.name, step: 'answered' });
+    return outcome(`${agent.name} resumes.`, { effects: resumed.effects });
+  }
+  const text = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const result = carnet.agents.modify(session, agent.name, text);
+  return outcome(`${agent.name} resumes.`, {
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, text)],
+  });
 }
 
 function closeOutcome(carnet: Carnet, session: string, agent: Agent, reason?: string): NextOutcome {
@@ -256,10 +285,8 @@ export function nextAction(
         agent,
         agent.status === 'blocked' ? (agent.blockedCause ?? undefined) : undefined,
       );
-    case 'resume': {
-      const resumed = carnet.agents.step(session, { name, step: 'answered' });
-      return outcome(`${name} resumes.`, { effects: resumed.effects });
-    }
+    case 'resume':
+      return resumeOutcome(carnet, session, agent);
     case 'back': {
       const looper = option.target!;
       const resumed = carnet.agents.step(session, {

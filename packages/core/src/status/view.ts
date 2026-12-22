@@ -116,19 +116,22 @@ export function enrichAgent(agent: AgentView): EnrichedAgentView {
 export function enrichStatusView(
   view: StatusView,
   capabilities: ViewCapabilities,
+  pendingOf?: (session: string) => PendingItem[],
 ): EnrichedStatusView {
   return {
     ...view,
     sessions: view.sessions.map(({ reported, ...session }): EnrichedSessionView => {
       const byId = new Map(session.agents.map((agent) => [agent.id, enrichAgent(agent)]));
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
+      const pending = pendingOf?.(session.id);
       return {
         ...session,
         title: sessionTitle(session),
         runTag: runTag(session),
         can: sessionCan(session, capabilities),
         holder: sessionHolder(session),
-        pending: [],
+        pending: pending ?? [],
+        waitingCount: pending?.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),

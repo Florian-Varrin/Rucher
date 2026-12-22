@@ -41,6 +41,10 @@ import {
   runStepData,
   runsAgents,
   triagedContexts,
+  replyLineView,
+  type ReplyOutcome,
+  type Session,
+  type StoredReplyLine,
   withoutSessionEnv,
   workflowsListData,
   workflowsShowData,
@@ -81,7 +85,7 @@ import { definitionHandlers } from './definitions.ts';
 import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
-import { mainHistory } from './history-lines.ts';
+import { type KeptLine, mainHistory, replyEntry } from './history-lines.ts';
 import { Relay } from './relay.ts';
 import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
@@ -167,6 +171,15 @@ function absolutePath(path: string): void {
   }
 }
 
+// What moves a waiting list outside Carnet's changes feed.
+const PENDING_EVENTS: ReadonlySet<EventName> = new Set([
+  'permission.requested',
+  'permission.resolved',
+  'chat.queued',
+  'chat.withdrawn',
+  'chat.message',
+]);
+
 type Handler = (params: never, connection: Connection) => unknown;
 
 // A result with what the connection gets right after it.
@@ -201,7 +214,106 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let relay: Relay;
   let harness: Harness;
 
+  // The list each session's clients were last told, to send it only when it differs.
+  const told = new Map<string, string>();
+  const moved = new Set<string>();
+  let stopping: Promise<void> | undefined;
+
+  function markMoved(event: EventName, payload: object): void {
+    const sessions =
+      event === 'changes'
+        ? (payload as EventPayload<'changes'>).changes.flatMap((change) => change.session ?? [])
+        : PENDING_EVENTS.has(event)
+          ? [(payload as { session: string }).session]
+          : [];
+    if (sessions.length === 0) return;
+    if (moved.size === 0) setImmediate(flushMoved);
+    for (const session of sessions) moved.add(session);
+  }
+
+  function flushMoved(): void {
+    const sessions = [...moved];
+    moved.clear();
+    if (stopping) return;
+    for (const id of sessions) {
+      try {
+        const { carnet, session } = runners.resolve(id);
+        for (const line of carnet.supervisor.settle(session.id)) tellReply(session.id, line);
+        // With nobody to tell, the next client reads the list afresh.
+        if (![...connections].some((connection) => connection.client)) {
+          told.delete(session.id);
+          continue;
+        }
+        const items = runners.pending(carnet, session);
+        const text = JSON.stringify(items);
+        if (text === told.get(session.id)) continue;
+        told.set(session.id, text);
+        broadcast('pending.changed', { session: session.id, items }, true);
+      } catch (error) {
+        log.write(`session ${id} waiting list not read: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  function tellReply(session: string, line: StoredReplyLine): void {
+    broadcast('reply.changed', { session, line: replyLineView(line) }, true);
+  }
+
+  function failReply(carnet: Carnet, line: StoredReplyLine | null): void {
+    if (!line) return;
+    const failed = carnet.replies.update(line.id, { state: 'failed' });
+    if (failed) tellReply(failed.session, failed);
+  }
+
+  async function sendReply(params: ParsedMethodParams<'pending.reply'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    runners.refuseWhileClosing(session);
+    const { session: _session, ...input } = params;
+    const outcome = carnet.supervisor.reply(session.id, input, {
+      ...runners.launchHost(session),
+      permissions: runners.asked(session.id),
+      acting: runners.acting(carnet, session.id),
+      resolvePermission: (...answer) => runners.resolvePermission(...answer),
+    });
+    tellMain(connection, carnet, session.id, outcome.contexts);
+    for (const line of outcome.updated) tellReply(session.id, line);
+    if (outcome.line) tellReply(session.id, outcome.line);
+    await carryOut(outcome.effects);
+    try {
+      const type = outcome.items.find((entry) => entry.id === params.item)?.type;
+      for (const { text, label } of outcome.toSession) {
+        // An earlier one the session never read would double it.
+        if (type === 'apply' || type === 'commit') runners.withdrawServerText(session.id, text);
+        await runners.sendServerText(session.id, text, label);
+      }
+      if (outcome.toThread) {
+        const { id, text } = outcome.toThread;
+        await runners.send(session.id, { id: randomUUID(), text }, { to: 'thread', id });
+      }
+    } catch (error) {
+      failReply(carnet, outcome.line);
+      throw error;
+    }
+    return {
+      line: outcome.line && replyLineView(carnet.replies.get(outcome.line.id) ?? outcome.line),
+      next: nextItem(carnet, session, outcome, params.item),
+      ...(outcome.thread === undefined ? {} : { thread: outcome.thread }),
+    };
+  }
+
+  function nextItem(
+    carnet: Carnet,
+    session: Session,
+    { items }: ReplyOutcome,
+    item: string,
+  ): string | null {
+    const waiting = new Set(runners.pending(carnet, session).map((entry) => entry.id));
+    const after = items.slice(items.findIndex((entry) => entry.id === item) + 1);
+    return after.find((entry) => waiting.has(entry.id))?.id ?? null;
+  }
+
   function broadcast<E extends EventName>(event: E, payload: EventPayload<E>, all: boolean): void {
+    markMoved(event, payload as object);
     const line = encodeLine(notification(event, payload as Record<string, unknown>));
     for (const connection of connections) {
       if (connection.client && (all || connection.subscribed)) connection.transport.send(line);
@@ -302,12 +414,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const overlays = runners.overlays();
       return store!.read(() => {
         const capabilities = { compact: runners.compactAvailable() };
-        const workspaces = names.map((name) =>
-          enrichStatusView(
-            store!.workspace(name).status.view({ all: true, overlays }),
-            capabilities,
-          ),
-        );
+        const workspaces = names.map((name) => {
+          const carnet = store!.workspace(name);
+          return enrichStatusView(carnet.status.view({ all: true, overlays }), capabilities, (id) =>
+            runners.pending(carnet, carnet.sessions.require(id)),
+          );
+        });
         relay.poll((event, payload) => broadcast(event, payload, false));
         return {
           at: new Date().toISOString(),
@@ -409,17 +521,30 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'chat.send': async (params: ChatSendParams) => {
       const messageId = params.messageId ?? randomUUID();
-      const state = await runners.send(
-        params.session,
-        {
-          id: messageId,
-          text: params.text,
-          ...(params.images?.length ? { images: params.images } : {}),
-        },
-        params.target,
-        params.mode,
-      );
-      return { accepted: true, messageId, state };
+      let line: StoredReplyLine | null = null;
+      const { target } = params;
+      // Written first, so it stands where it was sent, not where the agent's turn ended.
+      if (target.to === 'agent') {
+        const { carnet, session } = runners.resolve(params.session);
+        line = carnet.supervisor.direct(session.id, target.name, params.text || '[image]');
+        tellReply(session.id, line);
+      }
+      try {
+        const state = await runners.send(
+          params.session,
+          {
+            id: messageId,
+            text: params.text,
+            ...(params.images?.length ? { images: params.images } : {}),
+          },
+          target,
+          params.mode,
+        );
+        return { accepted: true, messageId, state };
+      } catch (error) {
+        failReply(runners.resolve(params.session).carnet, line);
+        throw error;
+      }
     },
     'chat.edit': async (params: MethodParams<'chat.edit'>) => ({
       edited: await runners.edit(params.session, params.messageId, params.text, params.images),
@@ -481,7 +606,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : { messages: [], start: 0, total: 0 };
         return { ...page, messages: timed(page), ...waiting(agent.name) };
       }
-      const lines = carnet.agentLines.list(session.id, AGENT_LINES_HISTORY);
+      const lines: KeptLine[] = [
+        ...carnet.agentLines.list(session.id, AGENT_LINES_HISTORY),
+        ...carnet.replies.list(session.id).map((line) => replyEntry(replyLineView(line))),
+      ].sort((left, right) => left.at.localeCompare(right.at));
       const ref = session.harnessRef ?? session.id;
       const { page, messages } = await mainHistory(
         async (extra) => {
@@ -774,6 +902,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
     },
+    'pending.list': (params: { session: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return { items: runners.pending(carnet, session) };
+    },
+    'pending.reply': (params: ParsedMethodParams<'pending.reply'>, connection) =>
+      sendReply(params, connection),
     'permission.resolve': (params: {
       id: string;
       decision: 'allow' | 'deny';
@@ -995,7 +1129,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   );
   idle.unref();
 
-  let stopping: Promise<void> | undefined;
   let resolveStopped!: () => void;
   const stopped = new Promise<void>((resolve) => {
     resolveStopped = resolve;

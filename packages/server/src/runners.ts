@@ -4,6 +4,9 @@ import {
   COMPACT_LABEL,
   gitCleanup,
   type AgentRuntime,
+  type AskedPermission,
+  type LaunchHost,
+  pendingItems,
   type Carnet,
   type CarnetStore,
   type EnqueueMainContextInput,
@@ -40,6 +43,7 @@ import {
   type HarnessInfo,
   type InterfaceId,
   type LaunchRequest,
+  type PendingItem,
   ProtocolError,
   RucherError,
   type PermissionScope,
@@ -93,6 +97,8 @@ interface Live extends CompactionState {
   // Its turn ended, but a forced message the harness holds opens the next one.
   goesOn: boolean;
   queue: QueueState;
+  // The server's texts the running turn has read.
+  acting: Set<string>;
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
   context?: ContextGaugeView;
@@ -265,6 +271,45 @@ export class Runners {
     }
   }
 
+  asked(session: string): AskedPermission[] {
+    return this.permissions.asked(session);
+  }
+
+  /** What waits on the supervisor in a session, as one ordered list. */
+  pending(carnet: Carnet, session: Session): PendingItem[] {
+    return pendingItems(
+      carnet,
+      session.id,
+      this.asked(session.id),
+      this.launchHost(session),
+      this.acting(carnet, session.id),
+    );
+  }
+
+  /** The texts the running turn has read, and those that follow it on their own. */
+  acting(carnet: Carnet, session: string): string[] {
+    const live = this.live.get(session);
+    if (!live) return [];
+    const follows = live.activity !== 'idle' && !live.queue.held;
+    return [...live.acting, ...(follows ? carnet.queue.list(session).map((row) => row.text) : [])];
+  }
+
+  withdrawServerText(session: string, text: string): void {
+    const { carnet } = this.resolve(session);
+    for (const row of carnet.queue.list(session)) {
+      if (row.kind === 'server' && row.text === text) {
+        this.queue.remove(carnet, row, 'withdrawn');
+      }
+    }
+  }
+
+  launchHost(session: Session): LaunchHost {
+    return {
+      forkUnavailable: this.forkUnavailable(session),
+      efforts: (model) => this.options.harness.capabilities.effort(model),
+    };
+  }
+
   // Why this session's main cannot be forked now; null when it can.
   forkUnavailable(session: Session): string | null {
     const { harness } = this.options;
@@ -435,6 +480,7 @@ export class Runners {
       conversed: start.resume,
       goesOn: false,
       queue: queueState(),
+      acting: new Set(),
       reconciled: Promise.resolve(),
     };
     this.live.set(session.id, live);
@@ -558,6 +604,8 @@ export class Runners {
   }
 
   private readRow(carnet: Carnet, live: Live, id: string): void {
+    const row = this.queue.waiting(carnet, live.session, id);
+    if (row?.kind === 'server') live.acting.add(row.text);
     const context = live.queue.contexts.get(id);
     live.queue.contexts.delete(id);
     if (context) this.tellContext(live.session, context);
@@ -591,6 +639,7 @@ export class Runners {
 
   // The next queued message goes out, unless the queue is held: else the turn is over.
   private goOn(carnet: Carnet, live: Live, failed = false): void {
+    live.acting.clear();
     if (live.queue.held || !this.dispatch(carnet, live)) this.endTurn(carnet, live, failed);
   }
 
@@ -691,6 +740,7 @@ export class Runners {
 
   private endTurn(carnet: Carnet, live: Live, failed = false): void {
     live.goesOn = false;
+    live.acting.clear();
     live.activity = 'idle';
     if (failed) carnet.turn.fail(live.session);
     else carnet.turn.end(live.session);
@@ -853,8 +903,10 @@ export class Runners {
     this.working(carnet, live);
     const context = this.contextFor(session.id, message.text);
     if (context) this.tellContext(session.id, context);
-    if (server) this.queue.show(session.id, message, server.label);
-    else {
+    if (server) {
+      live.acting.add(message.text);
+      this.queue.show(session.id, message, server.label);
+    } else {
       const at = new Date().toISOString();
       this.outbox.add(
         { ...conversation, messageId: message.id, text: shownText(message), at },
@@ -1146,7 +1198,7 @@ export class Runners {
       const state = states.get(session.id)!;
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities),
-        waitingCount: waiting.get(session.id)!,
+        waitingCount: this.pending(carnet, session).length,
       });
     });
   }

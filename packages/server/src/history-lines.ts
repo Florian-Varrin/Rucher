@@ -1,4 +1,5 @@
 import type { AgentLine } from '@rucher/core';
+import type { ReplyLine } from '@rucher/protocol';
 
 interface Timed {
   at: string | null;
@@ -14,6 +15,24 @@ export interface AgentEntry {
   context: string[];
 }
 
+export interface ReplyEntry {
+  id: string;
+  role: 'assistant';
+  text: string;
+  at: string;
+  kind: 'reply';
+  reply: ReplyLine;
+  context: string[];
+}
+
+// What Carnet keeps of a conversation and the transcript does not.
+export type KeptLine = AgentLine | ReplyEntry;
+
+export function replyEntry(line: ReplyLine): ReplyEntry {
+  const { id, text, at } = line;
+  return { id, role: 'assistant', text, at, kind: 'reply', reply: line, context: [] };
+}
+
 export interface PageEdges {
   // Entries before the page, and in all, as the harness counts them.
   start: number;
@@ -25,7 +44,8 @@ export interface PageEdges {
   cut?: boolean;
 }
 
-function entryOf(line: AgentLine): AgentEntry {
+function entryOf(line: KeptLine): AgentEntry | ReplyEntry {
+  if ('reply' in line) return line;
   return {
     id: line.id,
     role: 'assistant',
@@ -44,9 +64,9 @@ function entryOf(line: AgentLine): AgentEntry {
  */
 export function mergeAgentLines<T extends Timed>(
   messages: readonly T[],
-  lines: readonly AgentLine[],
+  lines: readonly KeptLine[],
   edges: PageEdges,
-): (T | AgentEntry)[] {
+): (T | AgentEntry | ReplyEntry)[] {
   if (messages.length === 0) return edges.total === 0 ? lines.map(entryOf) : [];
   const firstAt = messages.find((message) => message.at !== null)?.at ?? null;
   const lowest = edges.cut || edges.start === 0 || firstAt === null ? '' : firstAt;
@@ -55,7 +75,7 @@ export function mergeAgentLines<T extends Timed>(
   const inRange = lines.filter(
     (line) => line.at >= lowest && (highest === null || line.at < highest),
   );
-  const merged: (T | AgentEntry)[] = [];
+  const merged: (T | AgentEntry | ReplyEntry)[] = [];
   let next = 0;
   for (const message of messages) {
     if (message.at !== null) {
@@ -88,7 +108,7 @@ type Reader<T extends Timed & { id: string }> = (query: HistoryQueryParams) => P
 // The conversation entry an agent line follows: the latest one not later than it.
 async function anchorOf<T extends Timed & { id: string }>(
   read: Reader<T>,
-  line: AgentLine,
+  line: KeptLine,
   chunk: number,
 ): Promise<string | null> {
   let before: string | undefined;
@@ -110,10 +130,10 @@ async function anchorOf<T extends Timed & { id: string }>(
  */
 export async function mainHistory<T extends Timed & { id: string }>(
   read: Reader<T>,
-  lines: readonly AgentLine[],
+  lines: readonly KeptLine[],
   query: HistoryQueryParams,
   chunk: number,
-): Promise<{ page: Page<T>; messages: (T | AgentEntry)[] }> {
+): Promise<{ page: Page<T>; messages: (T | AgentEntry | ReplyEntry)[] }> {
   const cursor = query.before ?? query.after;
   const index = cursor === undefined ? -1 : lines.findIndex((line) => line.id === cursor);
   let kept = lines;

@@ -143,11 +143,13 @@ test("the agents' log reaches the main's chat as lines, then the history, and a 
   const main = await client.request('chat.history', { session: session.id });
   expect(main.messages.map((entry) => entry.text)).toEqual([
     'launched · plan',
+    expect.stringMatching(/^call agent_done .* → ttl$/),
     expect.stringMatching(/^finished · 1 question to answer · report /),
     'closed',
   ]);
   expect(main.messages.map((entry) => [entry.kind, entry.about])).toEqual([
     ['agent', 'ttl'],
+    ['reply', undefined],
     ['agent', 'ttl'],
     ['agent', 'ttl'],
   ]);
