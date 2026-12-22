@@ -11,6 +11,13 @@ export function focusComposer(): Promise<void> {
   );
 }
 
+const composerForm = (): HTMLFormElement | null =>
+  document.activeElement?.closest('[data-testid="composer"]')?.closest('form') ?? null;
+
+export const composerFocused = (): boolean => composerForm() !== null;
+
+export const submitComposer = (): void => composerForm()?.requestSubmit();
+
 export function createGestures(desk: Desk, launcher: Launcher, center: Center) {
   return {
     // The launch proposal a gesture made, once the state holds it.

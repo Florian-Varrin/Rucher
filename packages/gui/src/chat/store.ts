@@ -45,10 +45,14 @@ export interface Submission {
   working: readonly string[];
   images: ChatImage[];
   launcher: Pick<Launcher, 'open' | 'setName'>;
+  // A session to attach before the message goes: it throws when it cannot be, and nothing is sent.
+  attach?: (() => Promise<void>) | undefined;
+  // The message goes to the main whole, whatever it starts with.
+  mainOnly?: boolean | undefined;
   beforeSend(): void;
 }
 
-export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed';
+export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed' | 'refused';
 
 export interface Chat {
   // By threadKey: the main's under its session id.
@@ -74,7 +78,7 @@ export interface Chat {
     images?: ChatImage[],
   ): Promise<boolean>;
   // What the human typed in a thread: `/kind` opens the launcher, anything else is sent. 'empty':
-  // nothing to send. `beforeSend` runs once the input is known to go out, to clear what it came
+  // nothing to send; 'refused': the session could not be attached. `beforeSend` runs once the input is known to go out, to clear what it came
   // from.
   submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
   // Takes back a message the model has not read; one it is about to read stays.
@@ -403,11 +407,18 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         return 'launched';
       }
       if (!routed.text && submission.images.length === 0) return 'empty';
+      if (submission.attach) {
+        try {
+          await submission.attach();
+        } catch {
+          return 'refused';
+        }
+      }
       submission.beforeSend();
       const failed = await chat.send(
         from,
-        routed.target,
-        routed.text,
+        submission.mainOnly ? { to: 'main' } : routed.target,
+        submission.mainOnly ? input.trim() : routed.text,
         { working: submission.working },
         submission.images,
       );

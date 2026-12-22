@@ -3,6 +3,10 @@ import { memoryTransportPair, type ReportSummaryData } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { firstOption, movedOption } from '../src/report/options.ts';
+import ReportCard from '../src/report/ReportCard.vue';
 import { markdownBlocks } from '../src/report/markdown.ts';
 import { createReport } from '../src/report/store.ts';
 
@@ -118,4 +122,31 @@ test('a plan reads as blocks, a fence nested in a list item kept as code', () =>
   expect(markdownBlocks('```\nopen')).toEqual([
     { type: 'code', lang: '', text: 'open', indent: 0 },
   ]);
+});
+
+test('the card opens on the recommended option, else the first', () => {
+  const plain = { recommended: false };
+  expect(firstOption([plain, { recommended: true }])).toBe(1);
+  expect(firstOption([plain, plain])).toBe(0);
+  expect(firstOption([])).toBe(0);
+});
+
+test('the arrows, Home and End move among the options and stop at the ends', () => {
+  expect(movedOption('ArrowDown', 0, 3)).toBe(1);
+  expect(movedOption('ArrowRight', 2, 3)).toBe(2);
+  expect(movedOption('ArrowUp', 0, 3)).toBe(0);
+  expect(movedOption('ArrowLeft', 2, 3)).toBe(1);
+  expect(movedOption('Home', 2, 3)).toBe(0);
+  expect(movedOption('End', 0, 3)).toBe(2);
+  expect(movedOption('a', 1, 3)).toBeNull();
+  expect(movedOption('ArrowDown', 0, 0)).toBeNull();
+});
+
+test('the card itself takes the focus, so a click on its text keeps its keys', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const html = await renderToString(createSSRApp(ReportCard, { desk, session, agent: null }));
+  expect(html).toMatch(/<section[^>]*tabindex="-1"[^>]*data-testid="report-card"/);
+  desk.stop();
 });

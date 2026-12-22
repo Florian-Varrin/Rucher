@@ -6,7 +6,7 @@ import {
   type StatusView,
   type SessionState,
 } from '@rucher/carnet';
-import type { Attachable, SessionCan } from '@rucher/protocol';
+import type { Attachable, SessionCan, SessionHolder } from '@rucher/protocol';
 import { agentAction, runTag, sessionTitle, taskLabel } from '@rucher/render';
 
 export interface ViewCapabilities {
@@ -30,6 +30,7 @@ export type EnrichedSessionView = Omit<
   title: string;
   runTag: string | null;
   can: SessionCan;
+  holder: SessionHolder;
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
   blocked: EnrichedAgentView[];
@@ -41,6 +42,11 @@ export type EnrichedStatusView = Omit<StatusView, 'sessions'> & { sessions: Enri
 type CanInput = Pick<Session, 'mode' | 'attachedTo' | 'status'> &
   Pick<SessionState, 'activity' | 'age'>;
 
+export function sessionHolder(session: Pick<Session, 'attachedTo'>): SessionHolder {
+  if (session.attachedTo === null) return 'none';
+  return session.attachedTo.kind === 'server' ? 'server' : 'terminal';
+}
+
 export function sessionCan(session: CanInput, capabilities: ViewCapabilities): SessionCan {
   const live = session.age !== 'archived';
   const served = session.mode === 'server';
@@ -51,7 +57,7 @@ export function sessionCan(session: CanInput, capabilities: ViewCapabilities): S
     close: served && session.attachedTo?.kind === 'server',
     // As the archive itself decides: a session nothing runs for archives whatever waits in it.
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
-    message: served && held && live,
+    message: served && live,
     compact: served && held && live && capabilities.compact,
   };
 }
@@ -60,11 +66,12 @@ export function sessionExtras(
   session: Session,
   state: Pick<SessionState, 'activity' | 'age'>,
   capabilities: ViewCapabilities,
-): { title: string; runTag: string | null; can: SessionCan } {
+): { title: string; runTag: string | null; can: SessionCan; holder: SessionHolder } {
   return {
     title: sessionTitle(session),
     runTag: runTag(session),
     can: sessionCan({ ...session, ...state }, capabilities),
+    holder: sessionHolder(session),
   };
 }
 
@@ -113,6 +120,7 @@ export function enrichStatusView(
         title: sessionTitle(session),
         runTag: runTag(session),
         can: sessionCan(session, capabilities),
+        holder: sessionHolder(session),
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),

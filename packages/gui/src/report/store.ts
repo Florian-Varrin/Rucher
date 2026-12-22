@@ -42,8 +42,10 @@ export function createReport(desk: Pick<Desk, 'request' | 'refresh'>) {
       await desk.refresh();
       return result;
     },
-    async modify(session: string, agent: string, text: string): Promise<void> {
+    // The line that says it was sent.
+    async modify(session: string, agent: string, text: string): Promise<string> {
       await desk.request('agent.modify', { session, agent, text });
+      return `${agent} revises its work.`;
     },
     async promotion(
       session: string,

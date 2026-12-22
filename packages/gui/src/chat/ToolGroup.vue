@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
+import { folds, toggleInPlace } from './folds.ts';
 import {
   failureDetail,
   failureText,
@@ -11,7 +12,7 @@ import {
 } from './tools.ts';
 
 const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
-const open = ref(false);
+const open = computed(() => folds.open.tools);
 
 interface Line {
   tool: ToolCall;
@@ -62,7 +63,7 @@ const opens = computed(
       :aria-label="`${tools.length} tool calls: ${summary}`"
       data-testid="tool-group-toggle"
       :disabled="!opens"
-      @click="open = !open"
+      @click="toggleInPlace('tools', $event.currentTarget as Element)"
     >
       <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
       <span class="summary" data-testid="tool-group-summary">{{ summary }}</span>

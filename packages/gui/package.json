@@ -20,6 +20,7 @@
     "browser:install": "playwright-mcp install-browser chromium"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "catalog:",
     "@codemirror/commands": "catalog:",
     "@codemirror/language": "catalog:",
     "@codemirror/search": "catalog:",

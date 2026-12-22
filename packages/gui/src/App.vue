@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
 import { centerCard, closesCenter, createCenter, dockedReport } from './center/center.ts';
-import { focusComposer } from './center/gestures.ts';
+import { composerFocused, focusComposer, submitComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
@@ -20,7 +20,7 @@ import { currentPlatform } from './platform/index.ts';
 import { openGesture, openLaunchProposal, spawnAgent } from './desk/actions.ts';
 import { launchActions } from './launch/commands.ts';
 import { readyProposals } from './launch/launch.ts';
-import { cardOf } from './desk/status.ts';
+import { type AgentView, cardOf } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
@@ -35,6 +35,8 @@ import {
   listed,
   step,
 } from './shell/commands.ts';
+import { slashCommands } from './shell/slash.ts';
+import { createReport } from './report/store.ts';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
@@ -127,6 +129,14 @@ function fail(error: unknown): void {
   state.error = (error as Error).message;
 }
 
+// The agent a typed name means, `@` or not, or why it cannot be acted on.
+function waitingAgent(typed: string): { session: string; agent: AgentView } | string {
+  const name = typed.replace(/^@/, '');
+  const session = selectedSession.value;
+  const agent = session?.view?.waiting.find((item) => item.name === name);
+  return session && agent ? { session: session.id, agent } : `${name} does not wait on you.`;
+}
+
 const host: CommandHost = {
   get sessionsView() {
     return view.current === 'sessions';
@@ -135,7 +145,8 @@ const host: CommandHost = {
     return view.current === 'sessions' && served.value !== null;
   },
   get canMessage() {
-    return view.current === 'sessions' && served.value !== null;
+    const can = selectedSession.value?.can;
+    return view.current === 'sessions' && (can?.message === true || can?.takeOver === true);
   },
   get hasSession() {
     return state.selected !== null;
@@ -146,6 +157,9 @@ const host: CommandHost = {
       (pendingAgent.value !== undefined ||
         readyProposals(selectedSession.value?.view ?? null).length > 0)
     );
+  },
+  get canModify() {
+    return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
   },
   get canStream() {
     return served.value !== null && selectedThread.value !== undefined;
@@ -183,6 +197,10 @@ const host: CommandHost = {
     center.close();
     void focusComposer();
   },
+  get composing() {
+    return composerFocused();
+  },
+  sendMessage: submitComposer,
   focusTree: () => treeView.value?.focus(),
   focusDesk: () => deskView.value?.focus(),
   selectMain() {
@@ -213,6 +231,32 @@ const host: CommandHost = {
     if (!session || !agent) return;
     void openGesture(desk, center, session.id, agent, session.served, cardOf(agent) ?? 'report');
   },
+  async next(args) {
+    const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
+    if (!name) {
+      host.openPending();
+      return null;
+    }
+    if (rest.length > 0) return 'One action at a time: /next [agent] [action].';
+    const found = waitingAgent(name);
+    if (typeof found === 'string') return found;
+    const { session, agent } = found;
+    const card = action ? 'report' : (cardOf(agent) ?? 'report');
+    await openGesture(desk, center, session, agent, true, card, action);
+    return null;
+  },
+  async modify(args) {
+    const [, name, text] = /^(\S+)\s+([\s\S]+)$/.exec(args) ?? [];
+    if (!name || !text) return 'Say who and what: /modify <agent> <changes>.';
+    const found = waitingAgent(name);
+    if (typeof found === 'string') return found;
+    try {
+      center.finish(await createReport(desk).modify(found.session, found.agent.name, text));
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  },
   toggleStream() {
     const target = state.selected;
     const thread = selectedThread.value;
@@ -222,8 +266,8 @@ const host: CommandHost = {
   stop() {
     if (state.selected) void chat.interrupt(state.selected);
   },
-  compact() {
-    if (state.selected) void chat.compact(state.selected);
+  compact(focus) {
+    if (state.selected) void chat.compact(state.selected, focus);
   },
   dropAgent() {
     const target = state.selected;
@@ -280,6 +324,8 @@ const paletteActions = computed(() => [
     run: () => command.run(host),
   })),
 ]);
+
+const slash = computed(() => slashCommands(COMMANDS, host));
 
 function onKey(event: KeyboardEvent): void {
   const command = dispatch(COMMANDS, event, host, {
@@ -399,6 +445,7 @@ onUnmounted(() => {
           :chat="chat"
           :launcher="launcher"
           :references="references"
+          :commands="slash"
           @palette="openPalette()"
           @agent="openLogged"
         >
@@ -411,6 +458,7 @@ onUnmounted(() => {
               :center="center"
               :session="docked.session"
               :agent="docked.agent"
+              :pick="docked.pick"
             />
           </template>
         </Chat>

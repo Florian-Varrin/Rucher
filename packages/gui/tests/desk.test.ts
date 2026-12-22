@@ -128,6 +128,8 @@ test('a new session is created active in its workspace, listed and selected', as
     'old-search',
     'legacy-import',
     'spike-cache',
+    'term-open',
+    'term-free',
     'ttl',
   ]);
   expect(desk.state.selected).toEqual({ session: session.id, agent: null });

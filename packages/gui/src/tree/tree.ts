@@ -3,6 +3,7 @@ import type {
   SessionActivity,
   SessionAge,
   SessionCan,
+  SessionHolder,
   SessionSummary,
 } from '@rucher/protocol';
 import { type AgentView, type SessionView, stepLabel } from '../desk/status.ts';
@@ -15,6 +16,8 @@ export interface TreeSession {
   mode: Mode;
   served: boolean;
   can: SessionCan;
+  // Null when the server does not say.
+  holder: SessionHolder | null;
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
@@ -55,6 +58,7 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       mode: summary.mode,
       served: summary.mode === 'server',
       can: summary.can,
+      holder: summary.holder ?? null,
       activity: summary.activity,
       age: summary.age,
       archivedAt: summary.archivedAt,
@@ -72,6 +76,7 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       mode: view.mode,
       served: view.mode === 'server',
       can: view.can,
+      holder: view.holder ?? null,
       activity: view.activity,
       age: view.age,
       archivedAt: view.archivedAt,
@@ -81,6 +86,21 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
     });
   }
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
+}
+
+const HOLDER_MARKS: Record<SessionHolder, { text: string; title: string }> = {
+  server: { text: 'gui', title: 'Attached to the server: write to it here' },
+  terminal: { text: 'terminal', title: 'Open in a terminal: read-only here' },
+  none: { text: 'detached', title: 'Attached to nothing: a message here attaches it' },
+};
+
+// Where the session runs; none for one held by nothing that can no longer be attached.
+export function holderMark(
+  session: Pick<TreeSession, 'holder' | 'can'>,
+): { text: string; title: string } | null {
+  if (!session.holder) return null;
+  if (session.holder === 'none' && !session.can.message && !session.can.takeOver) return null;
+  return HOLDER_MARKS[session.holder];
 }
 
 // The run tag of the session's main: the status view first, else the session list.

@@ -285,7 +285,11 @@ import {
   suggestLaunch,
 } from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
-import { prepareProposal, requestLaunchProposal } from './actions/launch-proposals.ts';
+import {
+  prepareProposal,
+  proposeLaunch,
+  requestLaunchProposal,
+} from './actions/launch-proposals.ts';
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -859,6 +863,9 @@ export class Carnet {
     // The main's gesture: checks the fields, then keeps the proposal ready for the human.
     prepare: (session: string, id: number, fields: LaunchProposalFields, host?: LaunchHost) =>
       this.write(() => prepareProposal(this, session, id, fields, host)),
+    // The main's own idea of a launch: checked the same way, ready with no request from the human.
+    propose: (session: string, fields: LaunchProposalFields, host?: LaunchHost) =>
+      this.write(() => proposeLaunch(this, session, fields, host)),
     ready: (session: string, id: number, fields: LaunchProposalFields, problem?: string) =>
       this.write(() => readyLaunchProposal(this.ctx, session, id, fields, problem)),
     consume: (session: string, id: number, agentId: number) =>

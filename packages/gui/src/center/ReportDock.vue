@@ -13,6 +13,7 @@ const props = defineProps<{
   center: Center;
   session: string;
   agent: string | null;
+  pick?: string | undefined;
 }>();
 const gestures = createGestures(props.desk, props.launcher, props.center);
 </script>
@@ -24,6 +25,8 @@ const gestures = createGestures(props.desk, props.launcher, props.center);
     :desk="desk"
     :session="session"
     :agent="agent"
+    :pick="pick"
+    :asked="center.state.asked"
     @close="center.close()"
     @done="(line) => center.finish(line)"
     @answer="(next) => center.open({ type: 'questions', session, agent: next })"

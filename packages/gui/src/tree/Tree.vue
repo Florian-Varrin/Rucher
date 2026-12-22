@@ -8,6 +8,7 @@ import type { Desk } from '../desk/store.ts';
 import {
   agentMeta,
   groupSessions,
+  holderMark,
   isOpen,
   mainRunTag,
   readGroups,
@@ -439,6 +440,17 @@ function key(
                   aria-hidden="true"
                 ></span>
                 <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
+                <template v-for="mark in [holderMark(session)]" :key="mark?.text">
+                  <span
+                    v-if="mark"
+                    class="holder"
+                    role="img"
+                    :title="mark.title"
+                    :aria-label="mark.title"
+                    data-testid="tree-holder"
+                    >{{ mark.text }}</span
+                  >
+                </template>
                 <span class="actions">
                   <button
                     v-if="session.can.resume"
@@ -744,6 +756,12 @@ ul {
 }
 .indented .row.session {
   padding-left: 24px;
+}
+.holder {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--fs-xs, 10px);
+  color: var(--muted-2, #85857f);
 }
 .tmp {
   font-family: var(--mono);

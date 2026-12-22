@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { folds, toggleInPlace } from './folds.ts';
 import { thoughtLabel, type WorkItem } from './thread.ts';
 import ToolGroup from './ToolGroup.vue';
 import type { ToolCall } from './tools.ts';
@@ -10,8 +11,18 @@ const label = computed(() => thoughtLabel(props.work.thoughts));
 
 <template>
   <div class="work" data-testid="work">
-    <details v-if="work.thoughts.length > 0" class="thought" data-testid="thought">
-      <summary data-testid="thought-summary">{{ label }}</summary>
+    <details
+      v-if="work.thoughts.length > 0"
+      class="thought"
+      :open="folds.open.thoughts"
+      data-testid="thought"
+    >
+      <summary
+        data-testid="thought-summary"
+        @click.prevent="toggleInPlace('thoughts', $event.currentTarget as Element)"
+      >
+        {{ label }}
+      </summary>
       <p v-for="(thought, index) in work.thoughts" :key="index">{{ thought.text }}</p>
     </details>
     <ToolGroup v-if="work.tools.length > 0" :tools="work.tools" :waiting="waiting" />

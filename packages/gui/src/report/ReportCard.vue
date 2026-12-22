@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import TextEditor from '../ui/TextEditor.vue';
-import { computed, nextTick, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { AgentMode, NextOptionData, ReportSummaryData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import { statusEmoji } from '../desk/status.ts';
 import { markdownBlocks } from './markdown.ts';
+import { firstOption, movedOption, typedOption } from './options.ts';
 import { createReport } from './store.ts';
 
 // agent null: the first agent waiting on the supervisor, as /rucher:next without a name.
@@ -16,6 +17,10 @@ const props = defineProps<{
   agent: string | null;
   // Under the main's chat: the report folds away until asked for.
   dock?: boolean;
+  // An option already chosen, as it is typed: carried out once the report is read.
+  pick?: string | undefined;
+  // Changes when the card is asked for again while it shows.
+  asked?: number | undefined;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -61,6 +66,8 @@ const state = reactive({
 const expanded = ref(!props.dock);
 const name = computed(() => state.summary?.agent.name ?? props.agent);
 const options = computed(() => state.summary?.options ?? []);
+// The option Enter validates, wherever the focus is in the card.
+const active = ref(0);
 // Its own title repeats the card's.
 const planBlocks = computed(() => {
   const document = state.summary?.plan?.document;
@@ -72,14 +79,20 @@ const planBlocks = computed(() => {
 async function focusFirst(): Promise<void> {
   await nextTick();
   const target = root.value?.querySelector<HTMLElement>(
-    'button.recommended, [data-autofocus], .done button',
+    '.options button.active, [data-autofocus], .done button',
   );
-  (target?.querySelector<HTMLElement>('.cm-content') ?? target)?.focus();
+  (target?.querySelector<HTMLElement>('.cm-content') ?? target ?? root.value)?.focus();
+}
+
+function backToOptions(): void {
+  state.step = { type: 'options' };
+  void focusFirst();
 }
 
 async function load(): Promise<void> {
   try {
     state.summary = await report.load(props.session, props.agent);
+    active.value = firstOption(options.value);
     state.error = null;
   } catch (error) {
     state.error = (error as Error).message;
@@ -164,8 +177,7 @@ function sendModify(): Promise<void> | undefined {
   if (!text || !agent) return;
   state.modify = '';
   return run(async () => {
-    await report.modify(props.session, agent, text);
-    return { type: 'done', line: `${agent} revises its work.` };
+    return { type: 'done', line: await report.modify(props.session, agent, text) };
   });
 }
 
@@ -178,22 +190,49 @@ function shortcut(event: KeyboardEvent): void {
   if (state.step.type !== 'options' || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
   if (isTyping(target)) return;
-  const option = options.value[Number(event.key) - 1];
+  const next = movedOption(event.key, active.value, options.value.length);
+  if (next !== null) {
+    event.preventDefault();
+    active.value = next;
+    void focusFirst();
+    return;
+  }
+  // On a button, Enter is its own click.
+  const chosen =
+    event.key === 'Enter' && target === root.value ? active.value : Number(event.key) - 1;
+  const option = options.value[chosen];
   if (option) {
     event.preventDefault();
     void pick(option);
   }
 }
 
-onMounted(() => {
-  void load().then(focusFirst);
-});
+async function show(): Promise<void> {
+  await load();
+  if (props.pick && state.summary) {
+    const option = typedOption(options.value, props.pick);
+    if (option) return pick(option);
+    state.error = `${props.pick} is not offered now.`;
+  }
+  await focusFirst();
+}
+
+onMounted(show);
+watch(
+  () => props.asked,
+  () => {
+    if (state.busy) return;
+    state.step = { type: 'options' };
+    void show();
+  },
+);
 </script>
 
 <template>
   <section
     ref="root"
     :class="['card', { dock }]"
+    tabindex="-1"
     data-testid="report-card"
     aria-labelledby="report-title"
     @keydown="shortcut"
@@ -330,10 +369,12 @@ onMounted(() => {
         <li v-for="(option, index) in options" :key="option.label">
           <button
             type="button"
-            :class="{ recommended: option.recommended }"
+            :class="{ recommended: option.recommended, active: index === active }"
+            :tabindex="index === active ? 0 : -1"
             :data-testid="`report-option-${option.type}`"
             :aria-keyshortcuts="String(index + 1)"
             :disabled="state.busy"
+            @focus="active = index"
             @click="pick(option)"
           >
             <kbd aria-hidden="true">{{ index + 1 }}</kbd> {{ option.label
@@ -430,7 +471,7 @@ onMounted(() => {
         >
           Promote
         </button>
-        <button type="button" @click="state.step = { type: 'options' }">Back</button>
+        <button type="button" @click="backToOptions">Back</button>
       </div>
     </form>
 
@@ -458,7 +499,7 @@ onMounted(() => {
         >
           Send back
         </button>
-        <button type="button" @click="state.step = { type: 'options' }">Back</button>
+        <button type="button" @click="backToOptions">Back</button>
       </div>
     </form>
 
@@ -577,6 +618,15 @@ pre {
 }
 .options button:hover {
   background: var(--hover);
+}
+.card:focus {
+  outline: none;
+}
+.card:focus .options button.active,
+.options button:focus {
+  background: var(--selected);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .recommended {
   border-color: var(--accent) !important;

@@ -15,6 +15,7 @@ import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
+import { attachForMain } from '../src/chat/attach.ts';
 import { createChat, FOLLOW_MS, HISTORY_CHUNK } from '../src/chat/store.ts';
 import { loadHistory, workItems } from '../src/chat/thread.ts';
 import { longConversation, pageHistory } from '../src/mock/history.ts';
@@ -800,4 +801,122 @@ test('a tool group sums calls up by category, whatever the tool, and shows its f
     }),
   );
   expect(waiting).toContain('waiting for your permission');
+});
+
+test('a detached terminal session is attached before its message, whole and to the main', async () => {
+  const chat = createChat();
+  const calls: string[] = [];
+  const desk = createDesk(mockPlatform(), {
+    attach: (client) => {
+      const request = client.request.bind(client);
+      client.request = ((method: never, params: never) => {
+        calls.push(method);
+        return request(method, params);
+      }) as typeof client.request;
+      chat.attach(client);
+    },
+  });
+  await desk.start();
+  const idOf = (name: string) => desk.state.sessions.find((item) => item.name === name)!.id;
+  const cleared: string[] = [];
+  const submission = (session: string) => ({
+    agents: ['redis-plan'],
+    workspace: 'shop',
+    working: [],
+    images: [],
+    launcher: { open: () => Promise.resolve(), setName: () => {} },
+    mainOnly: true,
+    attach: () => desk.resumeSession(session, { takeOver: true }),
+    beforeSend: () => void cleared.push(session),
+  });
+
+  const free = idOf('term-free');
+  expect(await chat.submit({ session: free, agent: null }, '/agent', submission(free))).toBe(
+    'launched',
+  );
+  expect(calls).not.toContain('session.resume');
+  calls.length = 0;
+  const text = '@redis-plan go on';
+  expect(await chat.submit({ session: free, agent: null }, text, submission(free))).toBe('sent');
+  expect(calls.filter((name) => name === 'session.resume' || name === 'chat.send')).toEqual([
+    'session.resume',
+    'chat.send',
+  ]);
+  expect(chat.thread({ session: free, agent: null }).items).toContainEqual(
+    expect.objectContaining({ role: 'user', text }),
+  );
+  expect(desk.state.sessions.find((item) => item.id === free)).toMatchObject({
+    mode: 'server',
+    holder: 'server',
+  });
+
+  calls.length = 0;
+  const refusing = {
+    ...submission(free),
+    attach: () => Promise.reject(new Error('Session is still open in process 4242')),
+  };
+  expect(await chat.submit({ session: free, agent: null }, 'hello', refusing)).toBe('refused');
+  expect(calls).not.toContain('chat.send');
+  expect(cleared).toEqual([free]);
+  desk.stop();
+});
+
+test('the composer shows on every session a message can reach', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const render = (name: string) => {
+    const session = desk.state.sessions.find((item) => item.name === name)!.id;
+    desk.select({ session, agent: null });
+    return renderToString(
+      createSSRApp(ChatView, {
+        desk,
+        chat,
+        launcher: createLauncher(),
+        references: createReferences(),
+      }),
+    );
+  };
+  expect(await render('term-free')).toContain('data-testid="send"');
+  expect(await render('old-search')).toContain('data-testid="send"');
+  expect(await render('term-open')).not.toContain('data-testid="send"');
+  desk.stop();
+});
+
+test('attached from an agent, the main shows even when its message then fails', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), {
+    attach: (client) => {
+      const request = client.request.bind(client);
+      client.request = ((method: string, params: never) =>
+        method === 'chat.send'
+          ? Promise.reject(new Error('the main is closing'))
+          : request(method as never, params)) as typeof client.request;
+      chat.attach(client);
+    },
+  });
+  await desk.start();
+  const session = desk.state.sessions.find((item) => item.name === 'term-free')!.id;
+  const written = { session, agent: 'redis-plan' };
+  const main = { session, agent: null };
+  desk.select(written);
+  const result = await chat.submit(main, 'go on', {
+    agents: ['redis-plan'],
+    workspace: 'shop',
+    working: [],
+    images: [],
+    launcher: { open: () => Promise.resolve(), setName: () => {} },
+    mainOnly: true,
+    attach: () => attachForMain(desk, written, () => desk.state.selected),
+    beforeSend: () => expect(desk.state.selected).toEqual(main),
+  });
+  expect(result).toBe('failed');
+  expect(desk.state.selected).toEqual(main);
+  expect(JSON.stringify(chat.thread(main).items)).toContain('the main is closing');
+
+  const elsewhere = { session: desk.state.sessions[0]!.id, agent: null };
+  desk.select(elsewhere);
+  await attachForMain(desk, written, () => desk.state.selected);
+  expect(desk.state.selected).toEqual(elsewhere);
+  desk.stop();
 });

@@ -313,6 +313,7 @@ export {
   type EnrichedStatusView,
   sessionCan,
   sessionExtras,
+  sessionHolder,
   type ViewCapabilities,
 } from './status/view.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';

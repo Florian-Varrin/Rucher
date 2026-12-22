@@ -161,6 +161,12 @@ test('Escape closes a panel, any other key does not', () => {
   expect(
     closesPanel({ key: 'Escape', target: { tagName: 'INPUT' } } as unknown as KeyboardEvent),
   ).toBe(false);
+  expect(
+    closesPanel({
+      key: 'Escape',
+      target: { tagName: 'INPUT', type: 'radio' },
+    } as unknown as KeyboardEvent),
+  ).toBe(true);
 });
 
 test('a selection change closes the panels, but a report stays under the main', () => {

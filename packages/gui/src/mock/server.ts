@@ -105,12 +105,13 @@ function withCan(session: Session): Session {
   const live = session.age !== 'archived';
   const served = session.mode === 'server';
   const held = session.attachedTo !== null;
+  session.holder = !held ? 'none' : session.attachedTo?.kind === 'server' ? 'server' : 'terminal';
   session.can = {
     resume: served && !held && live,
     takeOver: !served && !held && live,
     close: served && session.attachedTo?.kind === 'server',
     archive: live && (session.activity === 'idle' || !held),
-    message: served && held && live,
+    message: served && live,
     compact: false,
   };
   return session;
@@ -135,6 +136,26 @@ const AGED_SESSIONS: Session[] = AGED.map(([name, age], index) =>
     archivedAt: age === 'archived' ? '2026-04-01T09:00:00.000Z' : null,
     attachedTo: null,
     lastActiveAt: `2026-05-0${index + 1}T09:00:00.000Z`,
+  }),
+);
+// Terminal sessions: one still open there, one the server can take over.
+const TERMINAL_SESSIONS: Session[] = (['term-open', 'term-free'] as const).map((name, index) =>
+  withCan({
+    ...structuredClone(DOCS_SESSION),
+    id: `00000000-0000-4000-8000-00000000020${index}`,
+    name,
+    title: name,
+    workspace: 'shop',
+    activity: 'idle',
+    age: 'past',
+    interface: 'claude-code',
+    mode: 'interactive',
+    waitingCount: 0,
+    attachedTo:
+      name === 'term-open'
+        ? { kind: 'interactive', pid: 4242, pidStart: '1', at: '2026-05-01T09:00:00.000Z' }
+        : null,
+    lastActiveAt: `2026-05-0${index + 1}T08:00:00.000Z`,
   }),
 );
 const AGED_TASKS = new Map<string, string>(AGED.map(([name, , task]) => [name, task]));
@@ -293,6 +314,7 @@ export function serveMock(
     ),
     structuredClone(DOCS_SESSION),
     ...structuredClone(AGED_SESSIONS),
+    ...structuredClone(TERMINAL_SESSIONS),
   ] as Session[];
   const references = (structuredClone(refList.response.result.references) as Reference[]).filter(
     (reference) => reference.scope === 'session',
@@ -536,6 +558,11 @@ export function serveMock(
         const session = sessions.find((item) => item.id === params.session);
         if (!session) throw new Error(`No session ${String(params.session)}`);
         if (session.age === 'archived') throw new Error(`Session ${session.name} is archived`);
+        if (session.mode === 'interactive' && params.takeOver !== true) {
+          throw new Error(`Session ${session.name} belongs to a terminal`);
+        }
+        session.mode = 'server';
+        session.interface = 'rucher';
         session.attachedTo = { kind: 'server' };
         if (session.age !== 'recent') session.age = 'recent';
         withCan(session);

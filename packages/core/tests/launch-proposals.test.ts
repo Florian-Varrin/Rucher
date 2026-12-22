@@ -266,3 +266,37 @@ test('a proposal prepared again drops the problem it had', () => {
   carnet.launchProposals.ready(SESSION, id, PREPARED, 'No repo');
   expect(carnet.launchProposals.dismiss(SESSION, id).problem).toBe('No repo');
 });
+
+test("the main's own proposal is ready at once, and revised like any other", () => {
+  const { carnet } = withSession();
+  const proposal = carnet.launchProposals.propose(SESSION, PREPARED);
+  expect(proposal).toMatchObject({
+    id: 1,
+    status: 'ready',
+    request: { instruction: 'Find where the reads are slow.' },
+    fields: PREPARED,
+  });
+  expect(carnet.status.session(carnet.sessions.require(SESSION)).activity).toBe('waiting');
+  expect(carnet.agents.list(SESSION)).toEqual([]);
+  carnet.launchProposals.prepare(SESSION, 1, { ...PREPARED, kind: 'plan' });
+  expect(carnet.launchProposals.require(SESSION, 1).fields).toMatchObject({ kind: 'plan' });
+  expect(carnet.agents.create(SESSION, { proposal: 1 }).agent.name).toBe('redis-cache');
+});
+
+test('a proposal the checks refuse leaves no row', () => {
+  const { carnet } = withSession();
+  expect(() =>
+    carnet.launchProposals.propose(SESSION, { ...PREPARED, mission: undefined }),
+  ).toThrow(/runs cold.*pass a mission.*call launch_propose again/s);
+  expect(carnet.launchProposals.open(SESSION)).toEqual([]);
+
+  carnet.launchProposals.propose(SESSION, PREPARED);
+  expect(() => carnet.launchProposals.propose(SESSION, PREPARED)).toThrow(
+    /Another launch proposal already has the name redis-cache/,
+  );
+  carnet.agents.create(SESSION, { proposal: 1 });
+  expect(() => carnet.launchProposals.propose(SESSION, PREPARED)).toThrow(
+    /An open agent already has the name redis-cache/,
+  );
+  expect(carnet.launchProposals.open(SESSION)).toEqual([]);
+});

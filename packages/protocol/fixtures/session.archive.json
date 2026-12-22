@@ -25,6 +25,7 @@
         "harness": "claude-code",
         "model": "opus",
         "attachedTo": null,
+        "holder": "none",
         "title": "cache [rucher]",
         "runTag": "cc·opus",
         "waitingCount": 0,

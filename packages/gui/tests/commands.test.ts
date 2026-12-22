@@ -1,4 +1,6 @@
 import { expect, test } from 'vite-plus/test';
+import type { Client } from '@rucher/protocol';
+import { createChat } from '../src/chat/store.ts';
 import {
   COMMANDS,
   type CommandHost,
@@ -10,6 +12,7 @@ import {
   matchKey,
   step,
 } from '../src/shell/commands.ts';
+import { slashCall, slashCommands } from '../src/shell/slash.ts';
 
 function key(code: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent {
   let prevented = false;
@@ -42,8 +45,10 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     sessionsView: true,
     canLaunch: true,
     canMessage: true,
+    composing: true,
     hasSession: true,
     canOpenPending: true,
+    canModify: true,
     canStream: true,
     running: false,
     canCompact: false,
@@ -55,12 +60,15 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     cycleWorkspace: record('cycle'),
     launch: record('launch'),
     focusComposer: record('composer'),
+    sendMessage: record('send'),
     focusTree: record('tree'),
     focusDesk: record('desk'),
     selectMain: record('main'),
     moveAgent: record('agent'),
     moveSession: record('session'),
     openPending: record('pending'),
+    next: (args) => Promise.resolve(record('next')(args) ?? null),
+    modify: (args) => Promise.resolve(record('modify')(args) ?? null),
     toggleStream: record('stream'),
     toggleVim: record('vim'),
     stop: record('stop'),
@@ -105,6 +113,9 @@ test('every key of the scheme runs its command', () => {
     ['Tab', { ctrlKey: true, shiftKey: true }, 'cycle-1'],
     ['KeyL', { altKey: true }, 'launch'],
     ['KeyI', { altKey: true }, 'composer'],
+    ['Enter', { ctrlKey: true }, 'send'],
+    ['Enter', { metaKey: true }, 'send'],
+    ['NumpadEnter', { ctrlKey: true }, 'send'],
     ['KeyT', { altKey: true }, 'tree'],
     ['KeyD', { altKey: true }, 'desk'],
     ['KeyM', { altKey: true }, 'main'],
@@ -191,6 +202,23 @@ test('the palette lists the available commands with their keys', () => {
   expect(ids).not.toContain('archive');
 });
 
+test('Ctrl+Enter sends from the message field only, and a bare Enter never does', () => {
+  const inField = { typing: true, modal: false };
+  const composing = host();
+  dispatch(COMMANDS, key('Enter', { ctrlKey: true }), composing, inField);
+  expect(composing.calls).toEqual(['send']);
+  for (const init of [{}, { shiftKey: true }]) {
+    const event = key('Enter', init);
+    expect(dispatch(COMMANDS, event, composing, inField)).toBeNull();
+    expect(event.defaultPrevented).toBe(false);
+  }
+  const elsewhere = host({ composing: false });
+  const event = key('Enter', { ctrlKey: true });
+  expect(dispatch(COMMANDS, event, elsewhere, inField)).toBeNull();
+  expect(event.defaultPrevented).toBe(false);
+  expect(listed(COMMANDS, host()).map((command) => command.id)).not.toContain('send');
+});
+
 test('every key of the scheme is unique', () => {
   const seen = new Map<string, string>();
   for (const command of COMMANDS) {
@@ -243,4 +271,31 @@ test('a modified key is left to the app shortcuts, not the tree rows', async () 
   dispatch(COMMANDS, key('KeyN', { altKey: true }), target, free);
   dispatch(COMMANDS, key('ArrowUp', { altKey: true }), target, free);
   expect(target.calls).toEqual(['pending', 'agent-1']);
+});
+
+test('/compact [focus] asks the server to compact, and reaches no model as text', async () => {
+  const requests: [string, unknown][] = [];
+  const chat = createChat();
+  chat.attach({
+    on: () => () => {},
+    request: (method: string, params: unknown) => {
+      requests.push([method, params]);
+      return Promise.resolve({ compacted: true });
+    },
+  } as unknown as Client);
+  const target = { session: 's1', agent: null };
+  const over = { compact: (focus?: string) => void chat.compact(target, focus) };
+  const commands = slashCommands(COMMANDS, host({ ...over, canCompact: true }));
+  for (const typed of ['/compact', '/compact the cache']) {
+    const call = slashCall(typed, commands);
+    if (call?.type !== 'run') throw new Error('not run');
+    expect(call.command.routed).toBe(false);
+    expect(await call.command.run(call.args)).toBeNull();
+  }
+  const main = { session: 's1', target: { to: 'main' } };
+  expect(requests).toEqual([
+    ['chat.compact', main],
+    ['chat.compact', { ...main, focus: 'the cache' }],
+  ]);
+  expect(slashCall('/compact', slashCommands(COMMANDS, host(over)))?.type).toBe('notice');
 });

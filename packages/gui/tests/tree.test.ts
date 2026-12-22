@@ -10,6 +10,7 @@ import TreeView from '../src/tree/Tree.vue';
 import {
   agentMeta,
   groupSessions,
+  holderMark,
   isOpen,
   mainRunTag,
   readGroups,
@@ -69,6 +70,7 @@ function row(
       message: false,
       compact: false,
     },
+    holder: null,
     activity,
     age,
     archivedAt: null,
@@ -253,7 +255,7 @@ test('the tree shows recent sessions, a folded past group and a dormant counter'
   );
   desk.stop();
   expect(html).toContain('data-testid="tree-session-cache"');
-  expect(html).toContain('Past (1)');
+  expect(html).toContain('Past (3)');
   expect(html).not.toContain('data-testid="tree-session-old-search"');
   expect(html).not.toContain('data-testid="tree-session-legacy-import"');
   expect(html).toMatch(/data-testid="tree-dormant"[\s\S]*?2 dormant/);
@@ -310,4 +312,16 @@ test('the session row is unread for its main, and for its agents only while they
   const badges = (html: string) => html.match(/data-testid="tree-waiting"[^<]*/g);
   expect(badges(after)).toEqual(badges(before));
   desk.stop();
+});
+
+test('each session says where it runs, once the server tells it', () => {
+  const can = (patch: Partial<TreeSession['can']>) => ({ ...row('a', 'recent').can, ...patch });
+  const text = (holder: TreeSession['holder'], patch: Partial<TreeSession['can']> = {}) =>
+    holderMark({ holder, can: can(patch) })?.text;
+  expect(text('server')).toBe('gui');
+  expect(text('terminal')).toBe('terminal');
+  expect(text('none', { message: true })).toBe('detached');
+  expect(text('none', { takeOver: true })).toBe('detached');
+  expect(text('none')).toBeUndefined();
+  expect(text(null)).toBeUndefined();
 });

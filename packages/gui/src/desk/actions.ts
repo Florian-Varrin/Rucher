@@ -16,11 +16,13 @@ export async function openGesture(
   agent: AgentView,
   served: boolean,
   gesture: Card | null = served ? cardOf(agent) : null,
+  pick?: string,
 ): Promise<void> {
   if (!gesture) return;
   desk.select({ session, agent: null });
   await nextTick();
-  center.open({ type: gesture, session, agent: agent.name });
+  if (gesture === 'report') center.open({ type: gesture, session, agent: agent.name, pick });
+  else center.open({ type: gesture, session, agent: agent.name });
 }
 
 export function reorderedQueue(waiting: string[], agent: string, delta: number): string[] | null {

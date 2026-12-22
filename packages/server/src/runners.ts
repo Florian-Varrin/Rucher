@@ -94,7 +94,7 @@ export interface RunnersOptions {
 export function sessionSummary(
   session: Session,
   state: SessionState,
-  extras: Pick<SessionSummary, 'title' | 'runTag' | 'waitingCount' | 'can'>,
+  extras: Pick<SessionSummary, 'title' | 'runTag' | 'waitingCount' | 'can' | 'holder'>,
 ): SessionSummary {
   return {
     ...extras,

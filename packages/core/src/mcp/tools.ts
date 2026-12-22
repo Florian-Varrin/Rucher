@@ -3,6 +3,7 @@ import {
   type Deliver,
   type DeliverLevel,
   type DeliverTarget,
+  type LaunchProposalFields,
   type Mode,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
@@ -40,6 +41,7 @@ import { AGENT_STEPS } from '../steps.ts';
 import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
 import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
 import { agentResources } from '../resources.ts';
+import type { LaunchHost } from '../launch-suggest.ts';
 
 export interface ToolOutput {
   text: string;
@@ -208,7 +210,7 @@ const agentCreate = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, when asked. Launch an agent: the server runs it, a fork once your turn ends.',
+    'Main only, when the supervisor asked for this launch (a triage route counts), or for a running workflow step; else launch_propose. The server runs the agent, a fork once your turn ends.',
   schema: launchSchema.extend({
     worktree: z.literal(false).optional().describe('Worktree kinds: false for none'),
     repo,
@@ -223,64 +225,101 @@ const agentCreate = defineTool({
   },
 });
 
+const proposalSchema = z.object({
+  name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
+  task: z.string().min(1).describe('One-line label of the task'),
+  kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
+  workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+  mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
+  model: z.string().min(1).optional(),
+  harness: z.enum(HARNESSES).optional(),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  repo,
+  then: launchFields.then,
+  target: launchFields.target,
+  mission: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+    ),
+  attachments: launchFields.attachments,
+  deliver,
+});
+
+function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFields {
+  return {
+    name: args.name,
+    task: args.task,
+    kind: args.kind,
+    workflowRun: args.workflow_run,
+    then: args.then,
+    target: args.target,
+    mode: args.mode,
+    model: args.model,
+    harness: args.harness,
+    effort: args.effort,
+    repo: args.repo,
+    mission: args.mission,
+    attachments: args.attachments,
+    deliver: deliverInput(args.deliver),
+  };
+}
+
+function launchHost(sessionId: string, runtime: AgentRuntime | undefined): LaunchHost {
+  return {
+    forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
+    ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+  };
+}
+
+function proposalReadyText(id: number): string {
+  return `Launch proposal ${id} is ready for the supervisor. Do not launch it.`;
+}
+
 const launchPrepare = defineTool({
   name: 'launch_prepare',
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    'Main only, for a launch request. Prepare the launch proposal for the supervisor, who launches or dismisses it: never launch it yourself.',
-  schema: z.object({
+    'Main only, for a launch request, or to revise an open launch proposal. Prepare it for the supervisor, who launches or dismisses it: never launch it yourself.',
+  schema: proposalSchema.extend({
     proposal: z.number().int().min(1).describe('The launch request number'),
-    name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
-    task: z.string().min(1).describe('One-line label of the task'),
-    kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
-    workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
-    mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
-    model: z.string().min(1).optional(),
-    harness: z.enum(HARNESSES).optional(),
-    effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
-    repo,
-    then: launchFields.then,
-    target: launchFields.target,
-    mission: z
-      .string()
-      .min(1)
-      .optional()
-      .describe(
-        'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
-      ),
-    attachments: launchFields.attachments,
-    deliver,
   }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
     const proposal = carnet.launchProposals.prepare(
       sessionId,
       args.proposal,
-      {
-        name: args.name,
-        task: args.task,
-        kind: args.kind,
-        workflowRun: args.workflow_run,
-        then: args.then,
-        target: args.target,
-        mode: args.mode,
-        model: args.model,
-        harness: args.harness,
-        effort: args.effort,
-        repo: args.repo,
-        mission: args.mission,
-        attachments: args.attachments,
-        deliver: deliverInput(args.deliver),
-      },
-      {
-        forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
-        ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
-      },
+      proposalFields(args),
+      launchHost(sessionId, runtime),
     );
-    return {
-      text: `Launch proposal ${proposal.id} is ready for the supervisor. Do not launch it.`,
-    };
+    return { text: proposalReadyText(proposal.id) };
+  },
+});
+
+const launchPropose = defineTool({
+  name: 'launch_propose',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    "Main only. Propose a launch the supervisor did not ask for: your idea, a report's Spawn, or when unclear. They launch or dismiss it. When they asked for it: agent_create.",
+  schema: proposalSchema.extend({
+    kind: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('A kind or a workflow; required unless workflow_run is given'),
+  }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const proposal = carnet.launchProposals.propose(
+      sessionId,
+      proposalFields(args),
+      launchHost(sessionId, runtime),
+    );
+    return { text: proposalReadyText(proposal.id) };
   },
 });
 
@@ -915,6 +954,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
   agentCreate,
   launchPrepare,
+  launchPropose,
   agentModify,
   agentUpdate,
   agentDone,

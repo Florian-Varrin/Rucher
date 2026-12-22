@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { sessionCan } from '../src/index.ts';
+import { sessionCan, sessionHolder } from '../src/index.ts';
 
 const base = {
   mode: 'server',
@@ -11,15 +11,21 @@ const base = {
 const server = { kind: 'server' } as const;
 const holder = { kind: 'interactive', pid: 1, pidStart: 'x', at: 'now' } as const;
 
-test('a server session no process holds can resume, not take a message', () => {
+test('a server session no process holds can resume, and a message reopens it', () => {
   expect(sessionCan(base, { compact: true })).toEqual({
     resume: true,
     takeOver: false,
     close: false,
     archive: true,
-    message: false,
+    message: true,
     compact: false,
   });
+});
+
+test('the holder says where a session runs', () => {
+  expect(sessionHolder({ attachedTo: server })).toBe('server');
+  expect(sessionHolder({ attachedTo: holder })).toBe('terminal');
+  expect(sessionHolder({ attachedTo: null })).toBe('none');
 });
 
 test('a session the server holds takes messages and closes; compact follows the harness', () => {

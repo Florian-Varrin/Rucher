@@ -128,6 +128,8 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
 export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_set: "The Main line is the main's own; clients read it from the changes feed",
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
+  launch_propose:
+    "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",
   session_new: 'A client names a session at session.create',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:

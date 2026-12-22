@@ -42,6 +42,7 @@
               "attachedTo": {
                 "kind": "server"
               },
+              "holder": "server",
               "title": "cache [rucher]",
               "runTag": "cc·opus",
               "waitingCount": 0,

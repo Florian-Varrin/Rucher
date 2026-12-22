@@ -1,3 +1,5 @@
+import type { Slash } from './slash.ts';
+
 // A chord names a key by its QWERTY code and matches the typed character (see matchKey). `mod` is Ctrl or Cmd; `shift: 'any'` accepts both.
 export interface Chord {
   code: string;
@@ -12,10 +14,12 @@ export interface Command<Host> {
   keys?: Chord[];
   // The palette asks a second pick before running it.
   confirm?: string;
-  // Not offered by the palette: it is the palette's own key.
+  // Not offered by the palette: it makes no sense from there.
   unlisted?: boolean;
   // Stays live while a dialog or the palette is open.
   modal?: boolean;
+  // Offered by the composer's `/` too.
+  slash?: Slash<Host>;
   when?: (host: Host) => boolean;
   run: (host: Host, event?: KeyboardEvent) => void;
 }
@@ -128,8 +132,11 @@ export interface CommandHost {
   readonly sessionsView: boolean;
   readonly canLaunch: boolean;
   readonly canMessage: boolean;
+  // The message field holds the focus.
+  readonly composing: boolean;
   readonly hasSession: boolean;
   readonly canOpenPending: boolean;
+  readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
   readonly canCompact: boolean;
@@ -141,16 +148,21 @@ export interface CommandHost {
   cycleWorkspace(delta: 1 | -1): void;
   launch(): void;
   focusComposer(): void;
+  sendMessage(): void;
   focusTree(): void;
   focusDesk(): void;
   selectMain(): void;
   moveAgent(delta: 1 | -1): void;
   moveSession(delta: 1 | -1): void;
   openPending(): void;
+  // `[agent] [action]`; why it could not, or null.
+  next(args: string): Promise<string | null>;
+  // `<agent> <text>`; why it could not, or null.
+  modify(args: string): Promise<string | null>;
   toggleStream(): void;
   toggleVim(): void;
   stop(): void;
-  compact(): void;
+  compact(focus?: string): void;
   dropAgent(): void;
   resume(): void;
   archive(): void;
@@ -181,6 +193,13 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'launch',
     label: 'Launch an agent or workflow',
     keys: [alt('KeyL')],
+    slash: {
+      name: 'agent',
+      args: '[kind] [name] [task]',
+      explain: 'launch an agent',
+      params: ['kind'],
+      routed: true,
+    },
     when: (host) => host.canLaunch,
     run: (host) => host.launch(),
   },
@@ -190,6 +209,17 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     keys: [alt('KeyI'), { code: 'KeyI' }, { code: 'Slash' }],
     when: (host) => host.canMessage,
     run: (host) => host.focusComposer(),
+  },
+  {
+    id: 'send',
+    label: 'Send the message',
+    keys: [
+      { code: 'Enter', mod: true },
+      { code: 'NumpadEnter', mod: true },
+    ],
+    unlisted: true,
+    when: (host) => host.composing,
+    run: (host) => host.sendMessage(),
   },
   {
     id: 'tree',
@@ -244,13 +274,36 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'pending',
     label: 'Open the pending action',
     keys: [alt('KeyN')],
+    slash: {
+      name: 'next',
+      args: '[agent] [action]',
+      explain: 'open what waits on you, or act on it',
+      params: ['agent', 'action'],
+      run: (host, args) => host.next(args),
+    },
     when: (host) => host.canOpenPending,
     run: (host) => host.openPending(),
+  },
+  {
+    id: 'modify',
+    label: 'Ask an agent for changes',
+    // Its text is typed after it: the composer only.
+    unlisted: true,
+    slash: {
+      name: 'modify',
+      args: '<agent> <changes>',
+      explain: 'send a waiting agent back to work',
+      params: ['agent'],
+      run: (host, args) => host.modify(args),
+    },
+    when: (host) => host.canModify,
+    run: () => {},
   },
   {
     id: 'stream',
     label: 'Toggle the stream mode',
     keys: [alt('KeyS')],
+    slash: { name: 'stream', explain: 'switch between messages and the full stream' },
     when: (host) => host.canStream,
     run: (host) => host.toggleStream(),
   },
@@ -258,18 +311,29 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'vim',
     label: 'Toggle vim',
     keys: [alt('KeyV')],
+    slash: { name: 'vim', explain: 'turn vim keys on or off' },
     run: (host) => host.toggleVim(),
   },
   {
     id: 'stop',
     label: 'Stop',
     keys: [alt('KeyX')],
+    slash: { name: 'stop', explain: 'stop what runs in this chat' },
     when: (host) => host.running,
     run: (host) => host.stop(),
   },
   {
     id: 'compact',
     label: 'Compact',
+    slash: {
+      name: 'compact',
+      args: '[focus]',
+      explain: 'summarize the conversation, keeping the focus',
+      run: (host, args) => {
+        host.compact(args || undefined);
+        return null;
+      },
+    },
     when: (host) => host.canCompact,
     run: (host) => host.compact(),
   },

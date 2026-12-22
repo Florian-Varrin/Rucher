@@ -169,49 +169,40 @@ export function targetOptions(suggestion: Suggestion | null, current: string | n
   return current && !targets.includes(current) ? [...targets, current] : targets;
 }
 
+export const LAUNCH_GROUPS = ['Agents', 'Workflows'] as const;
+export type LaunchGroup = (typeof LAUNCH_GROUPS)[number];
+
 export interface LaunchOption {
+  // Empty: the main chooses.
   name: string;
-  group: 'Agents' | 'Workflows';
   hint: string;
-  layer: string;
+  layer: string | null;
 }
 
-export interface LaunchGroup {
-  group: LaunchOption['group'];
-  options: LaunchOption[];
-}
-
-// The optional selector of the first step: the kinds then the workflows, filtered by name.
+// The rows of the first step's list: leaving the choice to the main, then the group's own.
 export function launchOptions(
   kinds: readonly KindRow[],
   workflows: readonly WorkflowRow[],
-  query: string,
-): LaunchGroup[] {
-  const needle = query.trim().toLowerCase();
-  const keep = (option: LaunchOption) => !needle || option.name.toLowerCase().includes(needle);
-  const groups: LaunchGroup[] = [
-    {
-      group: 'Agents',
-      options: kinds.map((row) => ({
-        name: row.name,
-        group: 'Agents' as const,
-        hint: '',
-        layer: row.layer,
-      })),
-    },
-    {
-      group: 'Workflows',
-      options: workflows.map((row) => ({
-        name: row.name,
-        group: 'Workflows' as const,
-        hint: (row.steps ?? []).join(' › '),
-        layer: row.layer,
-      })),
-    },
-  ];
-  return groups
-    .map((item) => ({ ...item, options: item.options.filter(keep) }))
-    .filter((item) => item.options.length > 0);
+  group: LaunchGroup,
+): LaunchOption[] {
+  const rows =
+    group === 'Agents'
+      ? kinds.map((row) => ({ name: row.name, hint: '', layer: row.layer }))
+      : workflows.map((row) => ({
+          name: row.name,
+          hint: (row.steps ?? []).join(' › '),
+          layer: row.layer,
+        }));
+  return [{ name: '', hint: '', layer: null }, ...rows];
+}
+
+export function groupOf(
+  pick: string,
+  kinds: readonly Pick<KindRow, 'name'>[],
+  workflows: readonly Pick<WorkflowRow, 'name'>[],
+): LaunchGroup {
+  const isKind = kinds.some((row) => row.name === pick);
+  return !isKind && workflows.some((row) => row.name === pick) ? 'Workflows' : 'Agents';
 }
 
 // The next index of a list the arrows walk, stopping at its ends.

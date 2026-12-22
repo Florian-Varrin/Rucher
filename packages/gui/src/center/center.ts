@@ -5,8 +5,8 @@ export type CenterView =
   | { type: 'questions' | 'triage'; session: string; agent: string }
   // The discussion of one item with its agent.
   | { type: 'thread'; session: string; agent: string; thread: number }
-  // agent null: the first one waiting.
-  | { type: 'report'; session: string; agent: string | null };
+  // agent null: the first one waiting. pick: the option to carry out, as it is typed.
+  | { type: 'report'; session: string; agent: string | null; pick?: string | undefined };
 
 // The views that take the chat's place; a report docks under it.
 export function centerCard(
@@ -23,7 +23,10 @@ const NOTICE_MS = 6000;
 export function closesPanel(event: KeyboardEvent): boolean {
   if (event.key !== 'Escape' || event.defaultPrevented) return false;
   const target = event.target as HTMLElement | null;
-  return target?.tagName !== 'TEXTAREA' && target?.tagName !== 'INPUT';
+  if (target?.tagName === 'INPUT') {
+    return ['radio', 'checkbox'].includes((target as HTMLInputElement).type);
+  }
+  return target?.tagName !== 'TEXTAREA';
 }
 
 // A report is read under the main's chat, so selecting that main keeps it; any other selection leaves.
@@ -49,8 +52,10 @@ export function dockedReport(
 }
 
 export function createCenter() {
-  const state = reactive<{ view: CenterView; notice: string | null }>({
+  const state = reactive<{ view: CenterView; asked: number; notice: string | null }>({
     view: { type: 'chat' },
+    // Counts the openings: a view asked again while it shows takes the focus back.
+    asked: 0,
     notice: null,
   });
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +63,7 @@ export function createCenter() {
     state,
     open(view: CenterView): void {
       state.view = view;
+      state.asked++;
     },
     close(): void {
       state.view = { type: 'chat' };

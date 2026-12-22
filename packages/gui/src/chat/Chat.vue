@@ -16,6 +16,7 @@ import {
   targetRuns,
   workingRow,
 } from './activity.ts';
+import { attachForMain } from './attach.ts';
 import { type Draft, draftLabel, landsHere, PUSH_NOTICE, stillWritten } from './drafts.ts';
 import { createFollow } from './follow.ts';
 import {
@@ -42,6 +43,9 @@ import {
 } from './paging.ts';
 import { type StreamMode, type ViewItem, visibleItems, workItems } from './thread.ts';
 import { useUnread } from './unread.ts';
+import { createReport } from '../report/store.ts';
+import { type SlashCommand, slashCall } from '../shell/slash.ts';
+import { suggest } from './complete.ts';
 import Composer from './Composer.vue';
 import NewMarker from './NewMarker.vue';
 import { vimStore } from '../ui/vim.ts';
@@ -56,6 +60,8 @@ const props = defineProps<{
   chat: Chat;
   launcher: Launcher;
   references: References;
+  // What `/` offers on top of the harness's own commands.
+  commands?: readonly SlashCommand[] | undefined;
 }>();
 const emit = defineEmits<{ palette: []; agent: [name: string] }>();
 const state = props.desk.state;
@@ -90,7 +96,10 @@ const run = computed(() => {
 const archived = computed(() => session.value?.age === 'archived');
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
-const locked = computed(() => archived.value || detached.value);
+const canWrite = computed(
+  () => session.value?.can.message === true || session.value?.can.takeOver === true,
+);
+const recipient = computed(() => (interactive.value ? sessionName.value : targetName.value));
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
@@ -195,6 +204,11 @@ let paging: IntersectionObserver | undefined;
 let observer: ResizeObserver | undefined;
 let mutations: MutationObserver | undefined;
 let editorChord = false;
+const placeholder = computed(() =>
+  interactive.value
+    ? `write to ${sessionName.value} · Ctrl+Enter sends and moves this session to the server, for good`
+    : `write to ${targetName.value} · @ for an agent · / for commands · Ctrl+Enter sends`,
+);
 const canCompact = computed(() => served.value && runner.value?.compact === true);
 
 const unread = useUnread({
@@ -385,8 +399,11 @@ watch(
 
 const imagesAccepted = computed(
   () =>
-    (target.value && capabilitiesOf(state, target.value.session, target.value.agent)?.images) ===
-    true,
+    (target.value &&
+      (
+        capabilitiesOf(state, target.value.session, target.value.agent) ??
+        state.snapshot?.harnesses?.find((item) => item.id === summary.value?.harness)?.capabilities
+      )?.images) === true,
 );
 
 async function paste(event: ClipboardEvent): Promise<void> {
@@ -488,6 +505,7 @@ watch(
     epoch++;
     images.value = [];
     imageNotice.value = null;
+    routeNotice.value = null;
   },
 );
 
@@ -575,48 +593,69 @@ function restoreImages(pending: PendingImage[]): void {
     imageNotice.value = `${dropped} image(s) pasted meanwhile were left out: limits.`;
 }
 
-async function send(): Promise<void> {
-  if (!target.value || !served.value) return;
-  if (!draft.value.trim() && images.value.length > 0) {
-    follow.reset();
-    const pending = images.value;
-    const attached = toChatImages(pending);
-    draft.value = '';
-    images.value = [];
-    imageNotice.value = null;
-    const to =
-      target.value.agent === null
-        ? { to: 'main' as const }
-        : { to: 'agent' as const, name: target.value.agent };
-    const sent = target.value;
-    const failed = await props.chat.send(sent, to, '', { working: working.value }, attached);
-    if (failed && target.value && threadKey(target.value) === threadKey(sent)) {
-      restoreImages(pending);
-    }
-    return;
-  }
-  const text = draft.value;
-  const pending = images.value;
-  const sent = target.value;
-  const result = await props.chat.submit(sent, text, {
-    agents: agentNames.value,
-    workspace: summary.value?.workspace ?? null,
-    working: working.value,
-    images: toChatImages(pending),
-    launcher: props.launcher,
-    beforeSend() {
-      draft.value = '';
-      follow.reset();
-      images.value = [];
-      imageNotice.value = null;
+const report = createReport(props.desk);
+const suggestFor = (text: string) =>
+  suggest(text, {
+    commands: props.commands ?? [],
+    kinds: props.launcher.state.kinds.map((kind) => kind.name),
+    agents: served.value ? (session.value?.view?.agents ?? []) : [],
+    waiting: session.value?.view?.waiting ?? [],
+    async options(name) {
+      if (!session.value) return [];
+      return (await report.load(session.value.id, name))?.options ?? [];
     },
   });
-  if (result === 'launched') {
-    routeNotice.value = null;
-    draft.value = '';
-  } else if (result === 'failed' && target.value && threadKey(target.value) === threadKey(sent)) {
-    if (!draft.value) draft.value = text;
-    restoreImages(pending);
+
+// From Enter until the text leaves the composer: attaching or a command may take a while.
+let sending = false;
+
+async function send(): Promise<void> {
+  const shown = target.value;
+  if (!shown || !canWrite.value || sending) return;
+  const call = slashCall(draft.value, props.commands ?? []);
+  routeNotice.value = call?.type === 'notice' ? call.text : null;
+  if (call?.type === 'notice') return;
+  if (call && !call.command.routed) {
+    const typed = draft.value;
+    sending = true;
+    const notice = await call.command.run(call.args).finally(() => (sending = false));
+    if (notice) routeNotice.value = notice;
+    else if (draft.value === typed) draft.value = '';
+    return;
+  }
+  const moves = session.value!.can.takeOver;
+  // A terminal session's agents are its terminal's: only its main moves to the server.
+  const from = moves ? { session: shown.session, agent: null } : shown;
+  const text = draft.value;
+  const pending = images.value;
+  const here = () => target.value !== null && threadKey(target.value) === threadKey(from);
+  sending = true;
+  try {
+    const result = await props.chat.submit(from, text, {
+      agents: agentNames.value,
+      workspace: summary.value?.workspace ?? null,
+      working: working.value,
+      images: toChatImages(pending),
+      launcher: props.launcher,
+      ...(moves ? { mainOnly: true, attach: () => attachToServer(shown) } : {}),
+      beforeSend() {
+        sending = false;
+        if (draft.value === text) draft.value = '';
+        if (!here()) return;
+        follow.reset();
+        images.value = [];
+        imageNotice.value = null;
+      },
+    });
+    if (result === 'launched') {
+      routeNotice.value = null;
+      draft.value = '';
+    } else if (result === 'failed' && here()) {
+      if (!draft.value) draft.value = text;
+      restoreImages(pending);
+    }
+  } finally {
+    sending = false;
   }
 }
 
@@ -676,11 +715,16 @@ async function takeOver(): Promise<void> {
     return;
   }
   confirmTakeOver.value = false;
+  await attachToServer({ session: session.value.id, agent: null }).catch(() => {});
+}
+
+async function attachToServer(written: Target): Promise<void> {
   try {
-    await props.desk.resumeSession(session.value.id, { takeOver: true });
+    await attachForMain(props.desk, written, () => target.value);
     takeOverError.value = null;
   } catch (error) {
-    takeOverError.value = (error as Error).message;
+    if (session.value?.id === written.session) takeOverError.value = (error as Error).message;
+    throw error;
   }
 }
 
@@ -892,7 +936,7 @@ function setMode(mode: StreamMode): void {
               role="menuitem"
               data-testid="compact"
               :aria-label="`Compact ${targetName}`"
-              :disabled="state.connection !== 'open' || locked"
+              :disabled="state.connection !== 'open'"
               @click="compact"
             >
               Compact
@@ -924,12 +968,14 @@ function setMode(mode: StreamMode): void {
     <p v-else-if="archived" class="empty" data-testid="chat-archived">
       Archived: cleaned, cannot be resumed.
     </p>
-    <template v-else-if="interactive">
-      <p class="empty" data-testid="chat-interactive">
-        This session runs in its own terminal: the transcript is read-only here.
-        <template v-if="!session.can.takeOver"> It is attached to that terminal.</template>
+    <template v-else>
+      <p v-if="interactive" class="empty" data-testid="chat-interactive">
+        This session belongs to a terminal.
+        <template v-if="!session.can.takeOver">
+          It is attached to that terminal: the transcript is read-only here.</template
+        >
         <template v-else-if="state.connection === 'open'">
-          It is detached: the server can take it over, for good.
+          It is detached: a message moves it to the server, for good.
           <button
             type="button"
             data-testid="take-over-session"
@@ -940,40 +986,14 @@ function setMode(mode: StreamMode): void {
           </button>
         </template>
       </p>
-      <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
+      <p
+        v-if="interactive && takeOverError"
+        class="hint"
+        role="alert"
+        data-testid="take-over-error"
+      >
         {{ takeOverError }}
       </p>
-      <div v-if="above" class="jump">
-        <button
-          type="button"
-          data-testid="new-jump"
-          aria-label="Go to the new messages"
-          @click="toMarker"
-        >
-          New ↑
-        </button>
-      </div>
-      <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
-        <li
-          v-if="(thread?.start ?? 0) > 0"
-          ref="spacer"
-          class="spacer"
-          :style="{ height: `${spacerHeight}px` }"
-          data-testid="thread-spacer"
-        >
-          <span class="sr">{{ spacerLabel }}</span>
-          <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
-            >Loading earlier messages…</span
-          >
-        </li>
-        <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-        <template v-for="(item, index) in items" :key="item.id">
-          <NewMarker v-if="marker?.id === item.id" :fading="fading" />
-          <ThreadItem :item="item" :label="label(index)" :waiting="waitingOn" />
-        </template>
-      </ol>
-    </template>
-    <template v-else>
       <p v-if="detached" class="empty" data-testid="chat-detached">
         <template v-if="dormant">Dormant: resuming brings it back. </template>
         This server session is detached.
@@ -1021,7 +1041,7 @@ function setMode(mode: StreamMode): void {
           />
         </template>
         <li
-          v-if="workRow"
+          v-if="served && workRow"
           class="working"
           :class="{ waiting: workRow.waiting }"
           data-testid="thread-working"
@@ -1030,15 +1050,15 @@ function setMode(mode: StreamMode): void {
           <span class="work">{{ workRow.text }}</span>
         </li>
       </ol>
-      <slot name="dock" />
+      <slot v-if="served" name="dock" />
       <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
         {{ editorNotice }}
       </p>
       <p v-if="routeNotice" class="hint" role="status" data-testid="route-notice">
         {{ routeNotice }}
       </p>
-      <p class="queue" data-testid="queue">
-        <span class="arrow">→ {{ targetName }}</span>
+      <p v-if="canWrite" class="queue" data-testid="queue">
+        <span class="arrow">→ {{ recipient }}</span>
         <span v-if="status" data-testid="status-line"> · {{ status }}</span>
         <span v-if="compactWarning" class="warn" data-testid="compact-warning">
           · {{ compactWarning }}</span
@@ -1056,6 +1076,7 @@ function setMode(mode: StreamMode): void {
         {{ imageNotice }}
       </p>
       <form
+        v-if="canWrite"
         class="composer"
         @submit.prevent="send"
         @dragover="over"
@@ -1079,10 +1100,10 @@ function setMode(mode: StreamMode): void {
           ref="composer"
           v-model="draft"
           :vim="vimStore.on"
-          :label="`Message to ${targetName}`"
-          :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
-          :disabled="state.connection !== 'open' || locked"
-          @send="send"
+          :label="`Message to ${recipient}`"
+          :placeholder="placeholder"
+          :suggest="suggestFor"
+          :disabled="state.connection !== 'open'"
           @mode="vimMode = $event"
           @keydown="key"
         />
@@ -1093,7 +1114,7 @@ function setMode(mode: StreamMode): void {
             <button
               type="button"
               data-testid="draft-send"
-              :disabled="state.connection !== 'open' || locked"
+              :disabled="state.connection !== 'open'"
               @click="sendDraft(item)"
             >
               Send
@@ -1160,12 +1181,11 @@ function setMode(mode: StreamMode): void {
             <button
               type="submit"
               data-testid="send"
-              :aria-label="`Send to ${targetName}`"
-              :disabled="
-                (!draft.trim() && images.length === 0) || state.connection !== 'open' || locked
-              "
+              :aria-label="`Send to ${recipient}`"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              :disabled="(!draft.trim() && images.length === 0) || state.connection !== 'open'"
             >
-              Send ↵
+              Send <kbd>Ctrl+Enter</kbd>
             </button>
           </span>
         </div>

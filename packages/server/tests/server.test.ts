@@ -819,6 +819,26 @@ test('a failed reopen keeps an existing session that has no conversation yet', a
   store.close();
 });
 
+test('a message to a detached server session reopens it', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'detached',
+    kind: 'active',
+  });
+  const closed = await client.request('session.close', { session: 'detached' });
+  expect(closed.session).toMatchObject({ holder: 'none', can: { message: true } });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'go on',
+  });
+  const listed = (await client.request('session.list', { workspace: 'shop' })).sessions;
+  expect(listed.find((item) => item.id === session.id)).toMatchObject({ holder: 'server' });
+  expect(harness.runners.at(-1)!.sent.at(-1)!.text).toContain('go on');
+});
+
 test('an agent on a closed session reopens its main, and starts even when the main cannot', async () => {
   const { server, harness, env } = await boot();
   const client = await connect(server);

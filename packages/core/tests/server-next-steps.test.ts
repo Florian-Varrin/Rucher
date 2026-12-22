@@ -16,3 +16,9 @@ test('every next-action part that launches or messages an agent has a server wor
     }
   }
 });
+
+test('a Spawn goes through a proposal, a workflow step launches', () => {
+  expect(NEXT_ACTIONS.spawn?.option_server).toContain('`launch_propose`');
+  expect(NEXT_ACTIONS.spawn?.option_server).not.toContain('agent_create');
+  expect(NEXT_ACTIONS.spawn?.workflow_server).toContain('`agent_create`');
+});

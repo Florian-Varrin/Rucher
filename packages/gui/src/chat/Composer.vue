@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { history, historyKeymap, defaultKeymap, insertNewline } from '@codemirror/commands';
+import {
+  acceptCompletion,
+  autocompletion,
+  closeCompletion,
+  type CompletionContext,
+  type CompletionResult,
+  completionStatus,
+  moveCompletionSelection,
+} from '@codemirror/autocomplete';
+import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
+import type { Suggested } from './complete.ts';
 import { escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
@@ -13,10 +23,10 @@ const props = defineProps<{
   disabled: boolean;
   placeholder: string;
   label: string;
+  suggest?: ((text: string) => Promise<Suggested | null>) | undefined;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
-  send: [];
   mode: [mode: VimMode];
 }>();
 
@@ -49,6 +59,56 @@ function watchMode(): void {
   const cm = view && getCM(view);
   cm?.on('vim-mode-change', (event: { mode: VimMode }) => emit('mode', event.mode));
   emit('mode', modeOf());
+}
+
+async function source(context: CompletionContext): Promise<CompletionResult | null> {
+  if (props.vim && modeOf() !== 'insert') return null;
+  const found = await props.suggest?.(context.state.sliceDoc(0, context.pos)).catch(() => null);
+  if (!found || context.aborted) return null;
+  if (found.complete && found.rows.length === 1) return null;
+  return {
+    from: found.from,
+    filter: false,
+    options: found.rows.map((row) => ({ label: row.label, detail: row.detail, apply: row.insert })),
+  };
+}
+
+const popup = autocompletion({
+  override: [source],
+  activateOnTypingDelay: 0,
+  activateOnCompletion: () => true,
+  interactionDelay: 0,
+  defaultKeymap: false,
+  icons: false,
+  aboveCursor: true,
+});
+
+// Whether the open popup took the key; closed, every key is the editor's or the app's.
+function popupKey(event: KeyboardEvent, editor: EditorView): boolean {
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return false;
+  }
+  if (completionStatus(editor.state) !== 'active') return false;
+  switch (event.key) {
+    case 'ArrowDown':
+      return moveCompletionSelection(true)(editor);
+    case 'ArrowUp':
+      return moveCompletionSelection(false)(editor);
+    case 'Escape':
+      return closeCompletion(editor);
+    case 'Tab':
+    case 'Enter':
+      return acceptCompletion(editor);
+    default:
+      return false;
+  }
+}
+
+function capture(event: KeyboardEvent): void {
+  if (view && popupKey(event, view)) {
+    event.preventDefault();
+    event.stopPropagation();
+  } else leaveOnTab(event);
 }
 
 const escape = Prec.highest(
@@ -94,18 +154,7 @@ onMounted(() => {
       extensions: [
         escape,
         vimSlot.of(props.vim ? vim() : []),
-        Prec.high(
-          keymap.of([
-            {
-              key: 'Enter',
-              run: () => {
-                emit('send');
-                return true;
-              },
-            },
-            { key: 'Shift-Enter', run: insertNewline },
-          ]),
-        ),
+        popup,
         history(),
         keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
         ...baseExtensions,
@@ -168,5 +217,5 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="editor" @keydown.capture="leaveOnTab" />
+  <div ref="host" class="editor" @keydown.capture="capture" />
 </template>

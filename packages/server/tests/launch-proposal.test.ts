@@ -281,6 +281,25 @@ test('agent.create with a proposal takes the stored cold mode when the client om
   expect(created).toMatchObject({ mode: 'cold', agent: { name: 'expiry', kind: 'research' } });
 });
 
+test("the main's own proposal shows in the snapshot and launches when the human confirms", async () => {
+  const harness = fakeHarness();
+  const { client } = await boot(harness);
+  const SESSION = await serverSession(client);
+  await client.request('chat.send', {
+    session: SESSION,
+    target: { to: 'main' },
+    text: `call launch_propose ${JSON.stringify({ name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
+  });
+  await vi.waitFor(async () => {
+    expect((await proposalsOf(client, SESSION))?.proposals).toMatchObject([
+      { id: 1, status: 'ready', label: 'Find where carts expire.' },
+    ]);
+  });
+  expect((await proposalsOf(client, SESSION))?.agents).toEqual([]);
+  const created = await client.request('agent.create', { session: SESSION, proposal: 1 });
+  expect(created.agent.name).toBe('expiry');
+});
+
 test('a launch request queues behind a main at work, and a dismissed proposal goes', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);

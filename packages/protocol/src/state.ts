@@ -139,6 +139,10 @@ export const AttachedToSchema = z
   ])
   .nullable();
 
+// Where a session runs, in a word: in the server, in a terminal, or nowhere (detached).
+export const SessionHolderSchema = z.enum(['server', 'terminal', 'none']);
+export type SessionHolder = z.infer<typeof SessionHolderSchema>;
+
 // What a client may do with a session, from its mode, its holder and its age.
 export const SessionCanSchema = z.object({
   // A server session no process holds.
@@ -148,7 +152,7 @@ export const SessionCanSchema = z.object({
   // The server holds it and its runners can close.
   close: z.boolean(),
   archive: z.boolean(),
-  // A message can be sent to its main.
+  // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
 });
@@ -166,6 +170,8 @@ export const SessionViewSchema = z.object({
   status: z.enum(['running', 'idle']),
   mode: ModeSchema,
   attachedTo: AttachedToSchema,
+  // Absent on an older server.
+  holder: SessionHolderSchema.optional(),
   title: z.string(),
   // The main's harness, model and effort, as a short tag.
   runTag: z.string().nullable(),
@@ -209,6 +215,8 @@ export const SessionSummarySchema = z.object({
   model: z.string().nullable(),
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
+  // Absent on an older server.
+  holder: SessionHolderSchema.optional(),
   lastActiveAt: z.string().optional(),
   title: z.string(),
   runTag: z.string().nullable(),
