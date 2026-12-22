@@ -7,6 +7,7 @@ import {
   type EnqueueMainContextInput,
   contextSettings,
   interfaceById,
+  launchRequestLabel,
   journalPermission,
   listWorkspaces,
   type MainContextVia,
@@ -17,6 +18,7 @@ import {
   type Session,
   type SessionKind,
   type SessionState,
+  sessionExtras,
   sessionFiles,
   takeMainContext,
 } from '@rucher/core';
@@ -29,15 +31,19 @@ import {
   type ContextGaugeView,
   type Harness,
   type HarnessId,
+  type HarnessInfo,
   type InterfaceId,
+  type LaunchRequest,
   ProtocolError,
   RucherError,
   type PermissionScope,
   type Runner,
   type RunnerInfo,
+  type RunnerInput,
   type SessionSummary,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
+import { harnessInfo } from './harness-info.ts';
 import {
   type Emit,
   forwardStream,
@@ -45,6 +51,7 @@ import {
   harnessPermissionMode,
   Permissions,
 } from './runner-events.ts';
+import type { HistoryReader } from './history.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
@@ -75,11 +82,17 @@ export interface RunnersOptions {
   // After a Carnet write, so subscribers see it without waiting for the next poll.
   changed: () => void;
   log: (line: string) => void;
+  history: HistoryReader;
   closeTimeoutMs?: number | undefined;
 }
 
-export function sessionSummary(session: Session, state: SessionState): SessionSummary {
+export function sessionSummary(
+  session: Session,
+  state: SessionState,
+  extras: Pick<SessionSummary, 'title' | 'runTag' | 'waitingCount' | 'can'>,
+): SessionSummary {
   return {
+    ...extras,
     id: session.id,
     name: session.name,
     workspace: session.workspace,
@@ -100,17 +113,22 @@ export function sessionSummary(session: Session, state: SessionState): SessionSu
   };
 }
 
-function refuseClosing(live: Live, session: Session): void {
-  if (!live.closing) return;
-  throw new ProtocolError(
+function closingError(session: Session): ProtocolError {
+  return new ProtocolError(
     ERROR_CODES.INVALID_PARAMS,
     `Session ${session.name ?? session.id} is closing: session.resume once it is closed`,
   );
 }
 
+function refuseClosing(live: Live, session: Session): void {
+  if (live.closing) throw closingError(session);
+}
+
 // The sessions this server drives: one runner per session for its main, and one per working agent.
 export class Runners {
   private readonly live = new Map<string, Live>();
+  // Until the main has stopped too: an agent started meanwhile would outlive its session.
+  private readonly closings = new Map<string, Promise<SessionSummary>>();
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
 
@@ -128,6 +146,7 @@ export class Runners {
       ...options,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
+      closing: (session) => this.closings.has(session),
       openMain: (session) => {
         if (session.mode !== 'server' || this.live.has(session.id)) return;
         try {
@@ -141,6 +160,13 @@ export class Runners {
 
   get size(): number {
     return this.live.size + this.agents.size;
+  }
+
+  get busy(): number {
+    return (
+      [...this.live.values()].filter((live) => live.activity === 'working').length +
+      this.agents.busy
+    );
   }
 
   private mainState(session: Session): MainState {
@@ -163,9 +189,15 @@ export class Runners {
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
+    forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
+    efforts: (model) => this.options.harness.capabilities.effort(model),
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };
+
+  inThread(agent: number): boolean {
+    return this.agents.isAnsweringThread(agent);
+  }
 
   /** The main's last gauge; undefined until its runner ends a turn. */
   context(session: string): ContextGaugeView | undefined {
@@ -207,8 +239,8 @@ export class Runners {
     return this.options.harness.capabilities.compact;
   }
 
-  harnesses(): HarnessId[] {
-    return [this.options.harness.id];
+  harnesses(): HarnessInfo[] {
+    return [harnessInfo(this.options.harness)];
   }
 
   ids(): string[] {
@@ -229,6 +261,7 @@ export class Runners {
         permissions: this.permissions.of(live.session, undefined),
         ...(live.context ? { context: live.context } : {}),
         compact: this.compactAvailable() && typeof live.runner.compact === 'function',
+        images: this.options.harness.capabilities.images,
       })),
       ...this.agents.info(),
     ];
@@ -457,33 +490,68 @@ export class Runners {
   /** A message to the main, an agent of the session, or the main and every agent at work. */
   async send(
     reference: string,
-    text: string,
+    message: string | RunnerInput,
     target: ChatTarget = { to: 'main' },
   ): Promise<boolean> {
+    const input = typeof message === 'string' ? { text: message } : message;
+    if (input.images?.length && !this.options.harness.capabilities.images) {
+      throw new ProtocolError(
+        ERROR_CODES.INVALID_PARAMS,
+        `${this.options.harness.id} does not take images`,
+      );
+    }
     switch (target.to) {
       case 'main':
-        return this.sendMain(reference, text);
+        return this.sendMain(reference, input);
       case 'agent': {
         const { carnet, session } = this.resolve(reference);
-        await this.agents.send(carnet.agents.require(session.id, target.name).id, text);
+        const agent = carnet.agents.require(session.id, target.name);
+        this.agents.refuseDuringThread(agent);
+        await this.agents.send(agent.id, input);
         return true;
       }
       case 'all': {
-        const { session } = this.resolve(reference);
+        const { carnet, session } = this.resolve(reference);
         const working = this.agents.working(session.id);
-        await this.sendMain(session.id, text);
-        for (const id of working) await this.agents.send(id, text);
+        // Refused before anything is sent: a broadcast reaches everyone or nobody.
+        for (const agent of carnet.agents.list(session.id)) this.agents.refuseDuringThread(agent);
+        await this.sendMain(session.id, input);
+        // A thread may have opened while the main took it.
+        for (const id of working) {
+          if (!this.agents.isAnsweringThread(id)) await this.agents.send(id, input);
+        }
         return true;
       }
-      case 'thread':
-        throw new ProtocolError(
-          ERROR_CODES.NOT_SUPPORTED,
-          'Messages to a thread come with the discussions in the server',
-        );
+      case 'thread': {
+        const { carnet, session } = this.resolve(reference);
+        const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
+        await this.agents.sendThread(carnet, agent, discussion, input);
+        return true;
+      }
     }
   }
 
-  private async sendMain(reference: string, text: string): Promise<boolean> {
+  /** Stores the human's launch request, then has the main prepare its proposal. */
+  async request(reference: string, request: LaunchRequest): Promise<number> {
+    const { carnet, session } = this.resolve(reference);
+    const { proposal, text } = carnet.launchProposals.request(session.id, request);
+    try {
+      await this.sendMain(session.id, { text });
+    } catch (error) {
+      carnet.launchProposals.dismiss(session.id, proposal.id);
+      throw error;
+    }
+    this.options.emit('chat.message', {
+      session: session.id,
+      messageId: `launch-request-${proposal.id}`,
+      role: 'user',
+      kind: 'event',
+      text: launchRequestLabel(proposal.id, request.instruction),
+    });
+    return proposal.id;
+  }
+
+  private async sendMain(reference: string, input: RunnerInput): Promise<boolean> {
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
@@ -493,7 +561,10 @@ export class Runners {
     carnet.turn.start(session.id);
     this.options.changed();
     const context = this.mainContext(session.id, 'message');
-    await live.runner.send({ text: context ? `${context}\n\n${text}` : text });
+    await live.runner.send({
+      ...input,
+      text: context ? `${context}\n\n${input.text}` : input.text,
+    });
     return true;
   }
 
@@ -510,7 +581,9 @@ export class Runners {
         return interrupted;
       }
       case 'thread':
-        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to interrupt');
+        return this.agents.interrupt(
+          carnet.discussions.requireThread(session.id, target.id).agent.id,
+        );
       case 'main':
         return this.interruptMain(session);
     }
@@ -539,7 +612,10 @@ export class Runners {
         return compacted;
       }
       case 'thread':
-        throw new ProtocolError(ERROR_CODES.NOT_SUPPORTED, 'A thread has no runner to compact');
+        throw new ProtocolError(
+          ERROR_CODES.NOT_SUPPORTED,
+          'A thread cannot be compacted: compact its agent',
+        );
       case 'main':
         return this.compactMain(session, focus);
     }
@@ -576,14 +652,28 @@ export class Runners {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean {
     return this.permissions.resolve(id, allow, reason, answers, scope);
   }
 
+  /** Refuses what would start an agent of a session that is closing. */
+  refuseWhileClosing(session: Session): void {
+    if (this.closings.has(session.id)) throw closingError(session);
+  }
+
   async close(reference: string): Promise<SessionSummary> {
     const { carnet, session } = this.resolve(reference);
+    let closing = this.closings.get(session.id);
+    if (!closing) {
+      closing = this.stopSession(carnet, session).finally(() => this.closings.delete(session.id));
+      this.closings.set(session.id, closing);
+    }
+    return closing;
+  }
+
+  private async stopSession(carnet: Carnet, session: Session): Promise<SessionSummary> {
     const live = this.live.get(session.id);
     if (!live) {
       await this.agents.closeSession(carnet, session.id);
@@ -616,14 +706,27 @@ export class Runners {
 
   // A permission waiting on a runner is known to this server only.
   summaries(carnet: Carnet, sessions: readonly Session[]): SessionSummary[] {
+    const waiting = new Map(
+      sessions.map((session) => [session.id, carnet.status.waitingCount(session)]),
+    );
     const overlays = new Map(
       sessions.map((session) => [
         session.id,
-        { permissionPending: this.permissions.pending(session.id) },
+        {
+          permissionPending: this.permissions.pending(session.id),
+          agentWaiting: waiting.get(session.id)! > 0,
+        },
       ]),
     );
     const states = carnet.sessions.states(sessions, overlays);
-    return sessions.map((session) => sessionSummary(session, states.get(session.id)!));
+    const capabilities = { compact: this.compactAvailable() };
+    return sessions.map((session) => {
+      const state = states.get(session.id)!;
+      return sessionSummary(session, state, {
+        ...sessionExtras(session, state, capabilities),
+        waitingCount: waiting.get(session.id)!,
+      });
+    });
   }
 
   overlays(): Map<string, { permissionPending: boolean }> {

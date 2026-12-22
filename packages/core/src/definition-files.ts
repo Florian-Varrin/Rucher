@@ -7,6 +7,7 @@ import {
   kindDirectories,
   kindRoot,
   type KindRegistry,
+  kindMerged,
   kindSnapshot,
   type Layered,
   type LayerProblem,
@@ -17,9 +18,16 @@ import {
   requireWorkflow,
   type WorkflowRegistry,
   WORKFLOWS_DIRECTORY,
+  workflowMerged,
   workflowSnapshot,
 } from '@rucher/config';
-import { type DefinitionLayer, RucherError } from '@rucher/protocol';
+import {
+  type DefinitionLayer,
+  type KindDraftDefinition,
+  RucherError,
+  type WorkflowDraftDefinition,
+} from '@rucher/protocol';
+import { kindSources } from './catalog-data.ts';
 import { removeFile, rucherPaths, writeFileAtomic } from '@rucher/system';
 
 export type DefinitionCategory = 'kinds' | 'workflows';
@@ -144,15 +152,53 @@ function draftFile(
   return { path, source: formatFrontmatter(meta, draft.body), created: existing === undefined };
 }
 
-/** Every problem of the layers; with a draft, the problems it would bring once written. */
-export function checkDefinitions(
+/**
+ * Every problem of the layers; with a draft, the problems it would bring once written and the
+ * definition it merges to, null when a layer above masks it or it cannot be read.
+ */
+export function checkDraft(
   env: NodeJS.ProcessEnv,
   workspace: DefinitionOwner | null,
   category: DefinitionCategory,
   draft?: DefinitionDraft,
-): DefinitionProblem[] {
-  if (!draft) return problemsOf(registries(env, workspace, category), category, false);
-  return draftProblems(env, workspace, category, draftFile(env, workspace, category, draft));
+): {
+  problems: DefinitionProblem[];
+  resolved: KindDraftDefinition | WorkflowDraftDefinition | null;
+  sources: Record<string, string | null> | null;
+} {
+  if (!draft) {
+    return {
+      problems: problemsOf(registries(env, workspace, category), category, false),
+      resolved: null,
+      sources: null,
+    };
+  }
+  const file = draftFile(env, workspace, category, draft);
+  const found = registries(env, workspace, category, file);
+  return {
+    problems: newProblems(env, workspace, category, file, found),
+    ...mergedDraft(found, category, file, draft),
+  };
+}
+
+function mergedDraft(
+  found: Registries,
+  category: DefinitionCategory,
+  file: DraftFile,
+  draft: DefinitionDraft,
+): {
+  resolved: KindDraftDefinition | WorkflowDraftDefinition | null;
+  sources: Record<string, string | null> | null;
+} {
+  const none = { resolved: null, sources: null };
+  const registry = found[category] as Layered<never>;
+  const own = registry.all.find((definition) => definition.path === file.path);
+  if (!own || registry.top.get(draft.name) !== own) return none;
+  const merged = registry.merged.get(own);
+  if (!merged) return none;
+  return category === 'kinds'
+    ? { resolved: kindMerged(merged as never), sources: kindSources(merged as never) }
+    : { resolved: workflowMerged(merged as never), sources: null };
 }
 
 function draftProblems(
@@ -161,10 +207,20 @@ function draftProblems(
   category: DefinitionCategory,
   file: DraftFile,
 ): DefinitionProblem[] {
+  return newProblems(env, workspace, category, file, registries(env, workspace, category, file));
+}
+
+function newProblems(
+  env: NodeJS.ProcessEnv,
+  workspace: DefinitionOwner | null,
+  category: DefinitionCategory,
+  file: DraftFile,
+  withDraft: Registries,
+): DefinitionProblem[] {
   const key = (problem: DefinitionProblem) =>
     JSON.stringify([problem.layer, problem.path, problem.name, problem.message]);
   const known = new Set(problemsOf(registries(env, workspace, category), category, true).map(key));
-  return problemsOf(registries(env, workspace, category, file), category, true).filter(
+  return problemsOf(withDraft, category, true).filter(
     (problem) => problem.path === file.path || !known.has(key(problem)),
   );
 }

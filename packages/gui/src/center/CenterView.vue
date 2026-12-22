@@ -3,16 +3,19 @@ import { computed } from 'vue';
 import type { Chat } from '../chat/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk } from '../desk/store.ts';
+import ThreadView from '../discussion/ThreadView.vue';
 import QuestionsCard from '../questions/QuestionsCard.vue';
 import TriageCard from '../triage/TriageCard.vue';
 import type { Center } from './center.ts';
 import { createGestures } from './gestures.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher; center: Center }>();
-const gestures = createGestures(props.desk, props.chat, props.launcher, props.center);
+const gestures = createGestures(props.desk, props.launcher, props.center);
 const view = computed(() => props.center.state.view);
 const card = computed(() =>
-  view.value.type === 'questions' || view.value.type === 'triage' ? view.value : null,
+  view.value.type === 'questions' || view.value.type === 'triage' || view.value.type === 'thread'
+    ? view.value
+    : null,
 );
 const sessionName = computed(
   () => props.desk.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
@@ -38,7 +41,18 @@ const sessionName = computed(
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"
-        @discuss="gestures.toMain(card.session)"
+        @discuss="(thread) => gestures.openThread(card!.session, thread)"
+      />
+      <ThreadView
+        v-else-if="card.type === 'thread'"
+        :key="`thread-${card.thread}`"
+        :desk="desk"
+        :chat="chat"
+        :session="card.session"
+        :agent="card.agent"
+        :thread="card.thread"
+        @back="(item) => center.open({ type: item, session: card!.session, agent: card!.agent })"
+        @close="center.close()"
       />
       <TriageCard
         v-else
@@ -47,8 +61,8 @@ const sessionName = computed(
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"
-        @discuss="gestures.toMain(card.session)"
-        @in-main="(text) => gestures.askMain(card!.session, text)"
+        @discuss="(thread) => gestures.openThread(card!.session, thread)"
+        @proposal="(id) => gestures.openProposal(card!.session, id)"
       />
     </div>
   </section>

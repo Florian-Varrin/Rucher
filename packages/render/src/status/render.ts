@@ -92,7 +92,9 @@ export function agentAction(agent: AgentView): string | null {
     return agent.origin ? `from ${agent.origin}` : null;
   }
   const detail = actionDetail(agent);
-  return detail ? `${agent.action} · ${detail}` : agent.action;
+  const text = detail ? `${agent.action} · ${detail}` : agent.action;
+  if (agent.later === 'plain') return `${text} · later`;
+  return agent.recalled ? `${text} · back from ${agent.laterAfter}` : text;
 }
 
 function labelOf(agent: AgentView, tag: string | null): string {
@@ -164,7 +166,7 @@ export function renderStatus(view: StatusView): string {
 
 export function renderReportHeader(agent: AgentView): string {
   const emoji = agent.status === 'closed' ? '' : `${statusEmoji(agent.status)} `;
-  const tag = runTag(agent);
+  const tag = runTag({ ...agent, context: null });
   return `${agent.name} ${kindTag(agent.abbr)} ${tag ? `${tag} ` : ''}${emoji}→ ${agent.gesture}`;
 }
 

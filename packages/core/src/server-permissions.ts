@@ -30,7 +30,7 @@ export interface PermissionVerdict {
   actor: 'rule' | 'human';
   rule?: string | undefined;
   reason?: string | undefined;
-  answers?: Record<string, string> | undefined;
+  answers?: Record<string, string | string[]> | undefined;
   scope?: PermissionScope | undefined;
   latencyMs: number;
 }

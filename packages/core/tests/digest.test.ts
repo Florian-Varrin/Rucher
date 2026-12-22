@@ -80,6 +80,9 @@ test('the digest keeps under its ceiling and says how many lines it left out', (
     n: 1,
     total: 2,
     openedAt: '2026-10-31T15:42:00.000Z',
+    settledAt: null,
+    proposal: null,
+    startedAtRef: null,
   }));
   const digest = sessionDigest(view, discussions) ?? '';
   expect(digest.length).toBeLessThanOrEqual(2000);

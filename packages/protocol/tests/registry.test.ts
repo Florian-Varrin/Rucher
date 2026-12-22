@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
+  ChatMessageSchema,
   EVENTS,
   isEventName,
   isMethodName,
@@ -37,6 +38,9 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.close',
     'session.archive',
     'launch.suggest',
+    'launch.request',
+    'launch.prepare',
+    'launch.dismiss',
     'agent.create',
     'agent.list',
     'agent.context',
@@ -45,6 +49,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'agent.inject',
     'agent.modify',
     'agent.close',
+    'agent.later',
+    'agent.next',
     'queue.reorder',
     'chat.send',
     'chat.interrupt',
@@ -54,6 +60,9 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'questions.answer',
     'findings.list',
     'findings.decide',
+    'discussion.open',
+    'discussion.list',
+    'discussion.settle',
     'permission.resolve',
     'kinds.list',
     'kinds.show',
@@ -174,4 +183,17 @@ test('no source still names the server by its old name', () => {
       'cadre',
     );
   }
+});
+
+test("a history entry may be a line of the agents' log, about an agent", () => {
+  const entry = {
+    id: 'line-1',
+    role: 'assistant',
+    text: 'finished · apply',
+    at: '2026-12-06T10:00:01.000Z',
+    kind: 'agent',
+    about: 'cache-tests',
+    context: [],
+  };
+  expect(ChatMessageSchema.safeParse(entry).success).toBe(true);
 });

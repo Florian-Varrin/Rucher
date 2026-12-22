@@ -12,6 +12,19 @@
     "jsonrpc": "2.0",
     "id": 50,
     "result": {
+      "defaults": {
+        "abbr": "",
+        "mode": "fork",
+        "access": ["read-only"],
+        "target": "none",
+        "produces": ["report"],
+        "supervisor": [],
+        "then": [],
+        "deliver": {
+          "level": "apply",
+          "target": "main"
+        }
+      },
       "kinds": [
         {
           "name": "research",
@@ -22,6 +35,7 @@
           "abbr": "rs",
           "mode": "fork",
           "access": ["read-only"],
+          "target": "none",
           "problems": false
         },
         {
@@ -33,6 +47,7 @@
           "abbr": "pl",
           "mode": "fork",
           "access": ["read-only"],
+          "target": "none",
           "problems": false
         },
         {
@@ -44,6 +59,7 @@
           "abbr": "im",
           "mode": "fork",
           "access": ["worktree"],
+          "target": "none",
           "problems": false
         },
         {
@@ -55,6 +71,7 @@
           "abbr": "rv",
           "mode": "cold",
           "access": ["read-only"],
+          "target": "required",
           "problems": false
         },
         {
@@ -66,6 +83,7 @@
           "abbr": "fr",
           "mode": "fork",
           "access": ["read-only", "worktree"],
+          "target": "none",
           "problems": false
         },
         {
@@ -77,6 +95,7 @@
           "abbr": "mg",
           "mode": "cold",
           "access": ["worktree"],
+          "target": "none",
           "problems": false
         },
         {
@@ -88,6 +107,7 @@
           "abbr": null,
           "mode": null,
           "access": null,
+          "target": null,
           "problems": false
         }
       ]

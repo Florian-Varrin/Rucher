@@ -15,6 +15,7 @@ import {
 import {
   type AgentMode,
   DEFAULT_HARNESS,
+  KIND_ALIASES,
   type KindAccess,
   type KindCatalog,
   type KindDefinition,
@@ -26,7 +27,7 @@ import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
-import { endRunsOf } from './workflow-runs.ts';
+import { endRunsOf, getRun } from './workflow-runs.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
@@ -64,8 +65,6 @@ export function agentAccess(agent: Pick<Agent, 'name' | 'kindDef' | 'worktree'>)
   return accessOf(kindDefOf(agent), agent.worktree);
 }
 
-// Words that still read as a built-in kind, beside each kind's name and abbr.
-const KIND_ALIASES = ['impl', 'implementation', 'planning', 'analyze', 'analysis', 'an'];
 const NAME_SEPARATOR = /[-_.\s]+/;
 
 function segmentsOf(text: string): string[] {
@@ -136,6 +135,9 @@ export interface Agent {
   worktree: string | null;
   sandbox: string | null;
   queueOrder: number | null;
+  // Put off: to the end of the queue, or until `laterAfter` has handed in or closed (then recalled).
+  later: 'plain' | 'after' | 'recalled' | null;
+  laterAfter: string | null;
   harnessAgentId: string | null;
   pendingStatus: AgentStatus | null;
   doneAt: string | null;
@@ -231,6 +233,8 @@ export interface AgentRow {
   worktree: string | null;
   sandbox: string | null;
   queue_order: number | null;
+  later: 'plain' | 'after' | 'recalled' | null;
+  later_after: string | null;
   harness_agent_id: string | null;
   pending_status: AgentStatus | null;
   done_at: string | null;
@@ -270,6 +274,8 @@ export function toAgent(row: AgentRow): Agent {
     worktree: row.worktree,
     sandbox: row.sandbox,
     queueOrder: row.queue_order,
+    later: row.later ?? null,
+    laterAfter: row.later_after ?? null,
     harnessAgentId: row.harness_agent_id,
     pendingStatus: row.pending_status,
     doneAt: row.done_at,
@@ -296,19 +302,21 @@ export function toAgent(row: AgentRow): Agent {
 export const REPORTING_NOTE = 'reporting';
 export const PUBLISH_FALLBACK_MILLISECONDS = 120_000;
 
-// A pin and a waiting age belong to one status: both reset when it changes.
+// A pin, a Later and a waiting age belong to one status: all reset when it changes.
 function statusChangeSql(next: string): string {
   return `status_since = CASE WHEN status = ${next} THEN status_since ELSE ? END,
-    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END`;
+    queue_order = CASE WHEN status = ${next} THEN queue_order ELSE NULL END,
+    later = CASE WHEN status = ${next} THEN later ELSE NULL END,
+    later_after = CASE WHEN status = ${next} THEN later_after ELSE NULL END`;
 }
 
 function statusChangeArgs(next: string, at: string): string[] {
-  return [next, at, next];
+  return [next, at, next, next, next];
 }
 
 // Closing ends every pending step too: a stray pending_status would reopen the agent on the next read.
-const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, blocked_on = NULL,
-  status_since = ?, updated_at = ?`;
+const CLOSE_SET = `status = 'closed', pending_status = NULL, queue_order = NULL, later = NULL,
+  later_after = NULL, blocked_on = NULL, status_since = ?, updated_at = ?`;
 
 // `where` is a constant SQL clause; its values are bound through `params`, never inlined.
 export function closeAgentsWhere(
@@ -415,24 +423,35 @@ export function requireAgent(ctx: Ctx, session: string, name: string): Agent {
 }
 
 // A target is a finished diff: a running agent is still moving, a closed one is already in main.
-function checkTarget(ctx: Ctx, session: string, target: string): void {
-  if (mainTargetRange(target) !== undefined) return;
+// A loop step works with any open agent, whatever it hands in.
+function checkTarget(ctx: Ctx, session: string, target: string, anyAgent = false): string | null {
+  if (mainTargetRange(target) !== undefined) return null;
   const agent = getAgent(ctx, session, target);
-  if (!agent || agentAccess(agent) !== 'worktree') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`,
-    );
+  if (!agent || (!anyAgent && agentAccess(agent) !== 'worktree')) {
+    return `Target "${target}" is no agent of this session working in a worktree; use its name, or main[:<range>]`;
   }
-  if (agent.status === 'running') {
-    throw new RucherError('INVALID_TARGET', `Target "${target}" is still running`);
-  }
+  if (agent.status === 'running') return `Target "${target}" is still running`;
   if (agent.status === 'closed') {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `Target "${target}" is closed; target main[:<range>] instead`,
-    );
+    return `Target "${target}" is closed; target main[:<range>] instead`;
   }
+  return null;
+}
+
+/** Why this kind cannot take the given target; null when it can. */
+export function targetProblem(
+  ctx: Ctx,
+  session: string,
+  kind: string,
+  kindDef: Pick<KindDefinition, 'target'>,
+  raw: string | undefined,
+  anyAgent = false,
+): string | null {
+  const target = raw?.trim() || null;
+  if (kindDef.target === 'required' && !target) {
+    return `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`;
+  }
+  if (kindDef.target === 'none' && target) return `A ${kind} agent takes no target`;
+  return target ? checkTarget(ctx, session, target, anyAgent) : null;
 }
 
 /** The checked target an agent of this kind takes, or null when none was given. */
@@ -442,19 +461,11 @@ function targetFor(
   kind: string,
   kindDef: KindDefinition,
   raw: string | undefined,
+  anyAgent = false,
 ): string | null {
-  const target = raw?.trim() || null;
-  if (kindDef.target === 'required' && !target) {
-    throw new RucherError(
-      'INVALID_TARGET',
-      `A ${kind} agent needs a target: an agent with a worktree, or main[:<range>]`,
-    );
-  }
-  if (kindDef.target === 'none' && target) {
-    throw new RucherError('INVALID_TARGET', `A ${kind} agent takes no target`);
-  }
-  if (target) checkTarget(ctx, session, target);
-  return target;
+  const problem = targetProblem(ctx, session, kind, kindDef, raw, anyAgent);
+  if (problem) throw new RucherError('INVALID_TARGET', problem);
+  return raw?.trim() || null;
 }
 
 export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): Agent {
@@ -470,7 +481,14 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       `A ${kind} agent is read-only and takes no worktree: start ${name} with a kind whose access allows worktree, or promote it with agent_promote`,
     );
   }
-  const target = targetFor(ctx, session, kind, kindDef, input.target);
+  const run = input.workflowRun === undefined ? undefined : getRun(ctx, input.workflowRun);
+  const previous = run?.agentId == null ? undefined : getAgentById(ctx, run.agentId);
+  const onLoop =
+    input.stepIndex !== undefined &&
+    !!run?.workflow.steps[input.stepIndex]?.loop &&
+    !!previous &&
+    input.target?.trim() === previous.name;
+  const target = targetFor(ctx, session, kind, kindDef, input.target, onLoop);
   if (input.sandbox)
     checkSandbox(ctx, session, name, accessOf(kindDef, input.worktree), input.sandbox);
   const existing = getAgent(ctx, session, name);
@@ -608,7 +626,7 @@ function checkSandbox(
 
 // Cleared once the folder is gone, so a later agent may take the same path.
 // The agent's conversation on its harness, to resume it there.
-export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string): Agent {
+export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string | null): Agent {
   agentById(ctx, id);
   ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
   return agentById(ctx, id);
@@ -907,7 +925,8 @@ export function promoteAgent(
     .prepare(
       `UPDATE agents SET kind = ?, target = ?, promoted_from = ?, status = 'running',
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
-         base_commit = COALESCE(?, base_commit), queue_order = NULL, status_since = ?, updated_at = ?,
+         base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
+         later_after = NULL, status_since = ?, updated_at = ?,
          kind_def = ?, produced = NULL, recommended_then = NULL,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
@@ -1012,6 +1031,24 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
     own: row.own === 1,
     pr: row.pr === 1,
   }));
+}
+
+/**
+ * Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. Its
+ * pin ends: the latest gesture wins.
+ */
+export function setAgentLater(
+  ctx: Ctx,
+  id: number,
+  later: 'plain' | 'after',
+  after: string | null,
+): Agent {
+  ctx.db
+    .prepare(
+      'UPDATE agents SET later = ?, later_after = ?, queue_order = NULL, updated_at = ? WHERE id = ?',
+    )
+    .run(later, after, nowIso(ctx), id);
+  return agentById(ctx, id);
 }
 
 export function reorderQueue(ctx: Ctx, session: string, names: string[]): Agent[] {

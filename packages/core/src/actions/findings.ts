@@ -9,6 +9,7 @@ import { requireOpenAgent, step as stepAgent } from './agents.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { findingsSentMessage } from '@rucher/render';
 import { syncDiscussionStatus } from './discussions.ts';
+import { openRound } from '../loop.ts';
 
 export type TriageInput = Omit<DecisionInput, 'decision'> & {
   decision: FindingDecision | typeof DISCUSS;
@@ -153,10 +154,7 @@ export function decideAndClose(
   let round: DecideResult['round'];
   let promoteTo: string | undefined;
   if (sendsBack && step?.loop && agent.status !== 'closed') {
-    round = { used: step.loop.used + 1, rounds: step.loop.rounds };
-    carnet.runs.setStatus(step.run.id, 'looping', round.used);
-    const status = (carnet.agents.byId(agent.id) ?? agent).status;
-    carnet.agents.update(session, name, { status, blockedOn: agent.target });
+    round = openRound(carnet, session, agent, step);
     outcome = 'looping';
   } else if (count('promoted') > 0 && agent.status !== 'closed') {
     outcome = 'promoting';

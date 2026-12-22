@@ -1,4 +1,10 @@
-import type { Deliver, DeliverLevel, DeliverTarget, Mode } from '@rucher/protocol';
+import {
+  ChainStepSchema,
+  type Deliver,
+  type DeliverLevel,
+  type DeliverTarget,
+  type Mode,
+} from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
 import { archiveSession } from '../actions/sessions.ts';
@@ -6,7 +12,7 @@ import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
 import { EVENT_TYPES } from '@rucher/carnet';
 import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
-import { DISCUSS } from '@rucher/carnet';
+import { DISCUSS, DISCUSSION_ITEMS } from '@rucher/carnet';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '@rucher/carnet';
 import {
   answerQuestionsText,
@@ -31,7 +37,7 @@ import { type AgentStatus, OPEN_AGENT_STATUSES, USER_ACTION_STATUSES } from '@ru
 import { EMOJI } from '@rucher/render';
 import { renderAgentLine, renderAgentListLine, renderTableLine } from '@rucher/render';
 import { AGENT_STEPS } from '../steps.ts';
-import { resourcesLine, resourcesText, stepText } from '@rucher/render';
+import { discussionLabel, resourcesLine, resourcesText, stepText } from '@rucher/render';
 import { type AgentEffect, type AgentRuntime, runsAgents } from '../agent-runtime.ts';
 import { agentResources } from '../resources.ts';
 
@@ -111,6 +117,12 @@ const launchFields = {
     .describe('A kind (research, plan, implement, review, free…) or a workflow'),
   from: z.string().min(1).optional().describe('--from: workflow step to start at'),
   workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+  then: z
+    .array(ChainStepSchema)
+    .optional()
+    .describe(
+      'With a kind (not a workflow): the steps after it, fixed now, as an inline workflow: {kind, via spawn|promote, loop?: {rounds?, exhausted?}, mode?, run?}',
+    ),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
@@ -141,6 +153,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     kind: args.kind,
     from: args.from,
     workflowRun: args.workflow_run,
+    then: args.then,
     target: args.target,
     baseCommit: args.base_commit,
     cold: args.cold,
@@ -207,6 +220,67 @@ const agentCreate = defineTool({
       repo: args.repo,
     });
     return { text: createAgentText(carnet, sessionId, result), effects: result.effects };
+  },
+});
+
+const launchPrepare = defineTool({
+  name: 'launch_prepare',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    'Main only, for a launch request. Prepare the launch proposal for the supervisor, who launches or dismisses it: never launch it yourself.',
+  schema: z.object({
+    proposal: z.number().int().min(1).describe('The launch request number'),
+    name: agentName.describe('Short task name, no path, no kind word; kept on promotion'),
+    task: z.string().min(1).describe('One-line label of the task'),
+    kind: z.string().min(1).optional().describe('A kind or a workflow, unless the human chose'),
+    workflow_run: z.number().int().min(1).optional().describe('Next step of this run'),
+    mode: z.enum(['fork', 'cold']).optional().describe('The default comes from the kind'),
+    model: z.string().min(1).optional(),
+    harness: z.enum(HARNESSES).optional(),
+    effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+    repo,
+    then: launchFields.then,
+    target: launchFields.target,
+    mission: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'A few lines: goal, what was settled, what to return. Required when cold; sources go in attachments',
+      ),
+    attachments: launchFields.attachments,
+    deliver,
+  }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const proposal = carnet.launchProposals.prepare(
+      sessionId,
+      args.proposal,
+      {
+        name: args.name,
+        task: args.task,
+        kind: args.kind,
+        workflowRun: args.workflow_run,
+        then: args.then,
+        target: args.target,
+        mode: args.mode,
+        model: args.model,
+        harness: args.harness,
+        effort: args.effort,
+        repo: args.repo,
+        mission: args.mission,
+        attachments: args.attachments,
+        deliver: deliverInput(args.deliver),
+      },
+      {
+        forkUnavailable: runtime?.forkUnavailable?.(sessionId) ?? null,
+        ...(runtime?.efforts ? { efforts: (model) => runtime.efforts!(model) } : {}),
+      },
+    );
+    return {
+      text: `Launch proposal ${proposal.id} is ready for the supervisor. Do not launch it.`,
+    };
   },
 });
 
@@ -341,6 +415,35 @@ const agentDone = defineTool({
         ? `${outcome} once you stop; reply now with one line that carries no results`
         : outcome;
     return { text: ignored ? `${text}\n${ignored}` : text };
+  },
+});
+
+const discussionPropose = defineTool({
+  name: 'discussion_propose',
+  access: 'write',
+  caller: 'agent',
+  modes: SERVER_ONLY,
+  description:
+    'In a discussion thread only: propose the outcome agreed with the supervisor, who confirms it. A question takes an answer, a finding a decision (ignored needs a reason). Then end your turn.',
+  schema: z.object({
+    name: agentName,
+    item: z.enum(DISCUSSION_ITEMS),
+    n: z.number().int().min(1),
+    answer: z.string().min(1).optional().describe('A question: the answer'),
+    decision: z.enum(FINDING_DECISIONS).optional().describe('A finding: the decision'),
+    reason: z.string().min(1).optional().describe('A finding: why'),
+  }),
+  run: (carnet, sessionId, args) => {
+    const discussion = carnet.discussions.proposeOutcome(sessionId, args.name, {
+      item: args.item,
+      n: args.n,
+      answer: args.answer,
+      decision: args.decision,
+      reason: args.reason,
+    });
+    return {
+      text: `${discussionLabel(discussion)} proposal recorded: end your turn, the supervisor confirms it`,
+    };
   },
 });
 
@@ -650,7 +753,7 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed.",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (a workflow loop's round: the agent hands its deliverable back to the agent before it; note = what you add), later (put a waiting agent off to the end of the queue), later_after (put it off until `after` has handed in or closed: it then comes back first).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),
@@ -658,6 +761,7 @@ const agentStep = defineTool({
     link: z.string().optional(),
     note: z.string().optional().describe('Journal note; the reason for dropped'),
     next: z.enum(OPEN_AGENT_STATUSES).optional().describe('Next status override, e.g. running'),
+    after: agentName.optional().describe('The running or blocked agent a later_after waits on'),
   }),
   run: (carnet, sessionId, args) => {
     const result = carnet.agents.step(sessionId, args);
@@ -810,9 +914,11 @@ const logRead = defineTool({
 export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
   agentCreate,
+  launchPrepare,
   agentModify,
   agentUpdate,
   agentDone,
+  discussionPropose,
   agentDrop,
   agentStep,
   agentList,

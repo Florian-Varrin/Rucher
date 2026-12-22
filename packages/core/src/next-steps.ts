@@ -12,7 +12,7 @@ import {
 import { delivery } from './code/deliver.ts';
 import { interfaceById } from './harnesses/registry.ts';
 import { extractSection, planSteps, readReport } from './report.ts';
-import { loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
+import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 
 // Sent findings and resumed work reach a target that is still a fork waiting on the human.
@@ -69,7 +69,11 @@ export function keptToPromote(carnet: Carnet, session: string, agent: Agent): st
   return promotionsOf(agent, carnet.kinds())[0];
 }
 
-function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStepsInput {
+function nextStepsInput(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+): NextStepsInput & { held: boolean } {
   const step = runStepOf(carnet, agent);
   const loopStep = step && step.run.workflow.steps[step.index + 1];
   const blockedOnOpen =
@@ -82,22 +86,31 @@ function nextStepsInput(carnet: Carnet, session: string, agent: Agent): NextStep
       ? applicableThen(agent, thenContext(carnet, session, agent, { ...step, backTo: agent }))
       : undefined;
   const view = carnet.status.agent(agent);
+  // A held target offers only its work in progress: no apply, no promotion, no new step.
+  const held = heldBy(carnet, session, agent.name) !== undefined;
+  const awaited = view.awaiting ? carnet.agents.get(session, view.awaiting) : undefined;
   return {
+    held,
     agent,
     step,
     awaitingReview: view.awaiting ?? undefined,
+    awaitingKind: awaited && !mayProduce(awaited, 'findings') ? awaited.kind : undefined,
     discussions: carnet.discussions.openOf(agent.id),
     blockedOnOpen,
     openQuestions: carnet.questions.list(session, agent.name, true).length,
     toDecide: carnet.findings
       .list(session, agent.name, 'open')
       .filter((finding) => finding.decision !== 'fix' && !finding.deferredThisRound).length,
-    applicable: applicableThen(agent, thenContext(carnet, session, agent, step)),
+    applicable: held ? [] : applicableThen(agent, thenContext(carnet, session, agent, step)),
     resumedApplicable: resumed,
     nextLoopRounds: loopStep ? loopRounds(carnet, loopStep) : undefined,
     promoteTo: keptToPromote(carnet, session, agent),
     worktreeKinds: worktreeKinds(carnet),
-    delivery: delivery(carnet, agent),
+    running: carnet.agents
+      .list(session)
+      .filter((other) => other.status === 'running' && other.name !== agent.name)
+      .map((other) => other.name),
+    delivery: held ? undefined : delivery(carnet, agent),
     server: runsAgents(carnet, session),
   };
 }
@@ -111,7 +124,7 @@ export function nextSteps(carnet: Carnet, session: string, agent: Agent): string
 export function nextThen(carnet: Carnet, session: string, agent: Agent): string[] {
   if (['closed', 'running', 'blocked'].includes(agent.status)) return [];
   const input = nextStepsInput(carnet, session, agent);
-  if (input.awaitingReview) return [];
+  if (input.awaitingReview || input.held) return [];
   const { step } = input;
   if (step?.current && step.loop && agent.blockedOn) {
     if (input.blockedOnOpen) return [];

@@ -1,5 +1,8 @@
 import * as z from 'zod/v4';
+import { AttachmentInputSchema } from './attachments.ts';
+import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
+import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
@@ -14,6 +17,16 @@ export const TableItemSchema = z.object({
   status: z.string().nullable(),
   updatedAt: z.string(),
 });
+
+// An agent's place in its workflow run.
+export const AgentRunStepSchema = z.object({
+  run: z.number().int().positive(),
+  // Zero-based.
+  index: count,
+  of: count,
+  workflow: z.string(),
+});
+export type AgentRunStep = z.infer<typeof AgentRunStepSchema>;
 
 export const AgentViewSchema = z.object({
   id: z.number().int().positive(),
@@ -33,6 +46,12 @@ export const AgentViewSchema = z.object({
   blockedCause: z.string().nullable(),
   note: z.string().nullable(),
   pinned: z.boolean(),
+  // Put off to the end of the queue, or until an agent has handed in.
+  later: z.enum(['plain', 'after', 'recalled']).nullable(),
+  // The agent a Later waits on; the item comes back first once it has handed in or closed.
+  laterAfter: z.string().nullable(),
+  // Back from a Later after an agent: at the head of waiting on the supervisor.
+  recalled: z.boolean(),
   promotedFrom: z.string().nullable(),
   origin: z.string().optional(),
   reportPath: z.string().nullable(),
@@ -41,40 +60,71 @@ export const AgentViewSchema = z.object({
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
+  context: z.string().nullable().optional(),
+  // The workflow run it belongs to.
+  step: AgentRunStepSchema.nullable(),
+  // What the supervisor does next on it, or what it waits on, as a line.
+  actionText: z.string().nullable(),
+  // Its harness, context, model and effort, as a short tag.
+  runTag: z.string().nullable(),
 });
+
+export const AttachableSchema = z.object({
+  label: z.string(),
+  attachment: AttachmentInputSchema,
+});
+export type Attachable = z.infer<typeof AttachableSchema>;
+
+// What the main prepares for a launch: the fields of agent.create, but for the proposal id.
+export const LaunchProposalFieldsSchema = z.object({
+  name: z.string().min(1),
+  // The one-line label of the task, shown wherever the agent is listed.
+  task: z.string().min(1),
+  // A kind or a workflow.
+  kind: z.string().min(1).optional(),
+  workflowRun: z.number().int().positive().optional(),
+  then: z.array(ChainStepSchema).optional(),
+  mode: AgentModeSchema.optional(),
+  harness: z.enum(HARNESS_IDS).optional(),
+  model: z.string().min(1).optional(),
+  effort: EffortSchema.optional(),
+  repo: z.string().min(1).optional(),
+  target: z.string().min(1).optional(),
+  // Required when cold.
+  mission: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+  deliver: DeliverInputSchema.optional(),
+});
+export type LaunchProposalFields = z.infer<typeof LaunchProposalFieldsSchema>;
+
+export const LaunchRequestSchema = z.object({
+  instruction: z.string().min(1),
+  // The kind or the workflow the human chose; the main does not re-decide it.
+  kind: z.string().min(1).optional(),
+  target: z.string().min(1).optional(),
+  attachments: z.array(AttachmentInputSchema).optional(),
+});
+export type LaunchRequest = z.infer<typeof LaunchRequestSchema>;
+
+// requested: the main is preparing it; ready: waiting on the human to launch or dismiss.
+export const LaunchProposalViewSchema = z.object({
+  id: z.number().int().positive(),
+  status: z.enum(['requested', 'ready']),
+  request: LaunchRequestSchema,
+  // The request's instruction as one line, for a client to list it.
+  label: z.string(),
+  fields: LaunchProposalFieldsSchema.nullable(),
+  // Why the server did not launch it itself; for the supervisor to read, never part of the task.
+  problem: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type LaunchProposalView = z.infer<typeof LaunchProposalViewSchema>;
 
 export const SessionKindSchema = z.enum(['active', 'temp']);
 export const SessionActivitySchema = z.enum(['running', 'waiting', 'idle']);
 export type SessionActivity = z.infer<typeof SessionActivitySchema>;
 export const SessionAgeSchema = z.enum(['recent', 'past', 'dormant', 'archived']);
 export type SessionAge = z.infer<typeof SessionAgeSchema>;
-
-export const SessionViewSchema = z.object({
-  id: z.string(),
-  name: z.string().nullable(),
-  kind: SessionKindSchema,
-  activity: SessionActivitySchema,
-  age: SessionAgeSchema,
-  archivedAt: z.string().nullable(),
-  interface: z.string(),
-  harness: z.string().nullable().optional(),
-  model: z.string().nullable().optional(),
-  effort: z.string().nullable().optional(),
-  turn: TurnSchema.nullable(),
-  main: TableItemSchema.nullable(),
-  agents: z.array(AgentViewSchema),
-  waiting: z.array(AgentViewSchema),
-  blocked: z.array(AgentViewSchema),
-  running: z.array(AgentViewSchema),
-});
-
-export const StatusViewSchema = z.object({
-  at: z.string(),
-  workspace: z.string().nullable(),
-  sessions: z.array(SessionViewSchema),
-  kinds: z.array(z.object({ name: z.string(), abbr: z.string() })),
-});
-export type StatusViewData = z.infer<typeof StatusViewSchema>;
 
 // The process a session is attached to; an interactive holder is the harness process.
 export const AttachedToSchema = z
@@ -88,6 +138,62 @@ export const AttachedToSchema = z
     }),
   ])
   .nullable();
+
+// What a client may do with a session, from its mode, its holder and its age.
+export const SessionCanSchema = z.object({
+  // A server session no process holds.
+  resume: z.boolean(),
+  // A detached terminal session the server can take over for good.
+  takeOver: z.boolean(),
+  // The server holds it and its runners can close.
+  close: z.boolean(),
+  archive: z.boolean(),
+  // A message can be sent to its main.
+  message: z.boolean(),
+  compact: z.boolean(),
+});
+export type SessionCan = z.infer<typeof SessionCanSchema>;
+
+export const SessionViewSchema = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  kind: SessionKindSchema,
+  activity: SessionActivitySchema,
+  age: SessionAgeSchema,
+  archivedAt: z.string().nullable(),
+  interface: z.string(),
+  // Whether its process runs.
+  status: z.enum(['running', 'idle']),
+  mode: ModeSchema,
+  attachedTo: AttachedToSchema,
+  title: z.string(),
+  // The main's harness, model and effort, as a short tag.
+  runTag: z.string().nullable(),
+  // The agents waiting on the supervisor and the launch proposals ready for it.
+  waitingCount: count,
+  can: SessionCanSchema,
+  harness: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  effort: z.string().nullable().optional(),
+  turn: TurnSchema.nullable(),
+  main: TableItemSchema.nullable(),
+  agents: z.array(AgentViewSchema),
+  waiting: z.array(AgentViewSchema),
+  blocked: z.array(AgentViewSchema),
+  running: z.array(AgentViewSchema),
+  proposals: z.array(LaunchProposalViewSchema),
+  // What the session's agents hand on, to attach to a launch: a plan, a report, the For the main
+  // section.
+  attachable: z.array(AttachableSchema),
+});
+
+export const StatusViewSchema = z.object({
+  at: z.string(),
+  workspace: z.string().nullable(),
+  sessions: z.array(SessionViewSchema),
+  kinds: z.array(z.object({ name: z.string(), abbr: z.string() })),
+});
+export type StatusViewData = z.infer<typeof StatusViewSchema>;
 
 export const SessionSummarySchema = z.object({
   id: z.string(),
@@ -104,6 +210,10 @@ export const SessionSummarySchema = z.object({
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
   lastActiveAt: z.string().optional(),
+  title: z.string(),
+  runTag: z.string().nullable(),
+  waitingCount: count,
+  can: SessionCanSchema,
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
@@ -116,11 +226,41 @@ export type PermissionScope = z.infer<typeof PermissionScopeSchema>;
 // What "for the session" grants, as readable rule text; absent when the harness offers no such choice.
 export const SessionGrantsSchema = z.array(z.string());
 
+export const TOOL_CATEGORIES = ['read', 'edit', 'run', 'search', 'other'] as const;
+export const ToolCategorySchema = z.enum(TOOL_CATEGORIES);
+
+// A tool call in words, with the harness's own input.
+export const ToolFields = {
+  // The call in words, such as "reads `src/a.ts`".
+  line: z.string(),
+  category: ToolCategorySchema,
+  // The file or the pattern it works on, when it has one.
+  target: z.string().optional(),
+  // The harness's own input, whole.
+  raw: z.unknown(),
+};
+
+// What the harness's own question tool (AskUserQuestion) asks, as plain data.
+export const PermissionQuestionSchema = z.object({
+  questions: z.array(
+    z.object({
+      text: z.string(),
+      header: z.string(),
+      options: z.array(z.object({ label: z.string(), description: z.string().optional() })),
+      multiSelect: z.boolean(),
+    }),
+  ),
+});
+export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
+
 // A question the main still waits on, so a client that connects later can answer it.
 export const PendingPermissionSchema = z.object({
   id: z.string(),
   tool: z.string(),
-  input: z.unknown(),
+  ...ToolFields,
+  // The tool call it is about, to match the request to the call in the conversation.
+  toolCallId: z.string(),
+  question: PermissionQuestionSchema.optional(),
   reason: z.string().optional(),
   cause: PermissionCauseSchema.optional(),
   sessionGrants: SessionGrantsSchema.optional(),
@@ -137,6 +277,38 @@ export const ContextGaugeSchema = z.object({
 });
 export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 
+export const HarnessCapabilitiesSchema = z.object({
+  fork: z.boolean(),
+  resume: z.boolean(),
+  steer: z.boolean(),
+  permission: z.enum(['callback', 'hook']),
+  // The `StartOpts.permissionMode` values the harness accepts.
+  permissionModes: z.array(z.string()),
+  // Who creates the worktrees: the harness itself, or Rucher.
+  worktree: z.enum(['native', 'rucher']),
+  // How a conversation is taken up again.
+  recovery: z.array(z.string()),
+  multiRoot: z.boolean(),
+  writeFence: z.boolean(),
+  subagents: z.boolean(),
+  images: z.boolean(),
+  cost: z.boolean(),
+  // Compaction on demand, with an optional focus.
+  compact: z.boolean(),
+  // The model's thinking reaches the stream.
+  reasoning: z.boolean(),
+  // Honours `StartOpts.compactAt`.
+  setCompactAt: z.boolean(),
+});
+export type HarnessCapabilities = z.infer<typeof HarnessCapabilitiesSchema>;
+
+// A harness the server runs, with what it can do, whether or not an agent runs on it.
+export const HarnessInfoSchema = z.object({
+  id: z.enum(HARNESS_IDS),
+  capabilities: HarnessCapabilitiesSchema,
+});
+export type HarnessInfo = z.infer<typeof HarnessInfoSchema>;
+
 export const RunnerInfoSchema = z.object({
   session: z.string(),
   // The agent it runs; null for the session's main. Absent on an older server.
@@ -147,6 +319,8 @@ export const RunnerInfoSchema = z.object({
   // Unknown until the runner's first turn ends.
   context: ContextGaugeSchema.optional(),
   compact: z.boolean().optional(),
+  // The harness takes images in a message. Absent on an older server.
+  images: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

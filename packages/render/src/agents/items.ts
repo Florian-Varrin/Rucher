@@ -50,3 +50,41 @@ export function renderQuestions(questions: readonly Question[]): string {
   });
   return `## Questions\n\n${blocks.join('\n')}`;
 }
+
+function threadSubject(subject: Finding | Question | undefined): string {
+  if (!subject) return '';
+  if ('severity' in subject) return `\n${formatFinding(subject)}`;
+  const lines = [`\n${subject.text}`];
+  if (subject.context) lines.push(`Context: ${subject.context}`);
+  lines.push(`Recommendation: ${subject.recommendation}`);
+  if (subject.alternatives.length) lines.push(`Alternatives: ${subject.alternatives.join(' · ')}`);
+  return lines.join('\n');
+}
+
+// The block the server puts before the supervisor's words: a history keeps it apart as context.
+function serverPart(text: string): string {
+  return `<rucher-context>\n${text}\n</rucher-context>`;
+}
+
+/**
+ * The first message of a thread: the item and the rule of a discussion, then the supervisor's
+ * words.
+ */
+export function renderThreadOpening(
+  discussion: Discussion,
+  subject: Finding | Question | undefined,
+  text: string,
+): string {
+  const record =
+    discussion.item === 'finding' ? 'a decision (and its reason when it has one)' : 'an answer';
+  const opening = [
+    `The supervisor opens a discussion with you on ${discussion.item === 'finding' ? 'finding' : 'question'} ${discussionLabel(discussion)} of your hand-in.${threadSubject(subject)}`,
+    `Discuss only: change no file and settle nothing. Once an outcome is agreed, call discussion_propose with ${record}, then end your turn: the supervisor confirms it.`,
+  ].join('\n\n');
+  return `${serverPart(opening)}\n\n${text}`;
+}
+
+/** A later message of a thread, so an agent with several open tells which item it answers. */
+export function renderThreadMessage(discussion: Discussion, text: string): string {
+  return `${serverPart(`Re ${discussionLabel(discussion)}`)}\n\n${text}`;
+}

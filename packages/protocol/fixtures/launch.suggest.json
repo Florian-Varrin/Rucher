@@ -42,9 +42,27 @@
         "coldAbove": 180000
       },
       "suggestCold": true,
-      "mission": "Add a Redis cache to the product reads.\n\nYou are an implement agent. Attached: the plan of redis-plan, and docs/cache.md.",
-      "askMain": "Launch a cold implement agent for this task: Add a Redis cache to the product reads. Attached: the plan of redis-plan and docs/cache.md. Write its mission, then launch it: `agent_create` with `kind: implement`, `cold: true` and the attachments.",
-      "problems": []
+      "mission": "Add a Redis cache to the product reads.\n\nAttached: the plan of redis-plan and docs/cache.md.",
+      "problems": [],
+      "name": "add-redis-cache",
+      "label": "Add a Redis cache to the product reads",
+      "thenLabel": null,
+      "chains": [],
+      "targets": ["main", "redis-plan"],
+      "models": [
+        {
+          "id": "opus",
+          "label": "Opus",
+          "default": true
+        },
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku"
+        }
+      ]
     }
   }
 }

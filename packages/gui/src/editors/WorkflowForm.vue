@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import { AGENT_MODES, parseThen, WORKFLOW_VIAS, type WorkflowStep } from '@rucher/protocol';
-import { computed } from 'vue';
+import {
+  AGENT_MODES,
+  parseThen,
+  WORKFLOW_VIAS,
+  type WorkflowDraftDefinition,
+  type WorkflowStep,
+} from '@rucher/protocol';
 import Pills from '../ui/Pills.vue';
 import { chainText, VIA_NOTES } from './chain.ts';
 import StepCards from './StepCards.vue';
@@ -9,8 +14,9 @@ import { type StepForm, type WorkflowForm, workflowForm } from './draft.ts';
 const props = defineProps<{
   form: WorkflowForm;
   kinds: string[];
-  // The steps as they resolve now.
-  resolved: WorkflowStep[] | null;
+  // The steps as the draft resolves now, merged onto its base's.
+  resolved: WorkflowDraftDefinition['steps'] | null;
+  defaults: { loop: { back: string } } | null;
   extending: boolean;
   gestures: Record<string, string>;
 }>();
@@ -20,7 +26,7 @@ function toggle(on: boolean): void {
   if (on) {
     props.form.steps = props.extending
       ? (props.resolved ?? []).map(() => ({}))
-      : workflowForm({ steps: props.resolved ?? [{}] }).steps!;
+      : workflowForm({ steps: props.resolved?.length ? props.resolved : [{}] }).steps!;
   } else {
     delete props.form.steps;
   }
@@ -45,7 +51,7 @@ function move(index: number, by: -1 | 1): void {
 }
 
 function setLoop(step: StepForm, on: boolean): void {
-  if (on) step.loop = { back: 'resume source' };
+  if (on) step.loop = { back: props.defaults?.loop.back ?? '' };
   else delete step.loop;
   emit('changed');
 }
@@ -65,15 +71,6 @@ function baseLabel(index: number): string {
 function badThen(text: string | undefined): boolean {
   return Boolean(text?.trim()) && !parseThen(text!.trim());
 }
-
-const chain = computed(() =>
-  chainText(
-    (props.form.steps ?? []).map((step, index) => ({
-      ...props.resolved?.[index],
-      ...Object.fromEntries(Object.entries(step).filter(([, value]) => value !== undefined)),
-    })) as WorkflowStep[],
-  ),
-);
 
 function setStep(step: StepForm, key: 'kind' | 'via' | 'mode', value: string | string[]): void {
   (step as Record<string, unknown>)[key] = value === '' ? undefined : value;
@@ -95,10 +92,10 @@ function setStep(step: StepForm, key: 'kind' | 'via' | 'mode', value: string | s
     </label>
     <div v-if="form.steps === undefined" data-testid="inherited-steps">
       <p class="chain">{{ chainText(resolved ?? []) }}</p>
-      <StepCards :steps="resolved ?? []" :kinds="kinds" :gestures="gestures" />
+      <StepCards :steps="(resolved ?? []) as WorkflowStep[]" :kinds="kinds" :gestures="gestures" />
     </div>
     <template v-else>
-      <p class="chain" data-testid="chain-line">{{ chain }}</p>
+      <p class="chain" data-testid="chain-line">{{ chainText(resolved ?? []) }}</p>
       <p v-if="extending" class="hint">
         Steps merge with the base's by index: a field left empty keeps the base step's.
       </p>

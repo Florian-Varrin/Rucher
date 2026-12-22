@@ -1,11 +1,19 @@
-import { kindDefOf } from '@rucher/protocol';
+import { type AgentRunStep, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
-import { actionWord, deliverOf, gesturesOf, gestureWord } from '../end-steps.ts';
+import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
-import { getSession, listSessions, type Session, type SessionKind } from '../sessions.ts';
+import {
+  type AttachedTo,
+  getSession,
+  listSessions,
+  type Session,
+  type SessionKind,
+  type SessionStatus,
+} from '../sessions.ts';
 import {
   type ActivityOverlay,
   type AgeThresholds,
@@ -17,6 +25,7 @@ import {
 } from '../session-status.ts';
 import { getTable, type TableItem, tableIsAbout } from '../table.ts';
 import { getTurn, type Turn } from '../turn.ts';
+import { getRun, listRuns, loopHolds, type WorkflowRun } from '../workflow-runs.ts';
 import { type AgentStatus, isUserActionStatus, type KindInUse } from './model.ts';
 
 export interface FindingCounts {
@@ -52,6 +61,11 @@ export interface AgentView {
   blockedCause: string | null;
   note: string | null;
   pinned: boolean;
+  // Put off: to the end of the queue, or until `laterAfter` has handed in or closed.
+  later: 'plain' | 'after' | 'recalled' | null;
+  laterAfter: string | null;
+  // Its Later after an agent is over: it heads the queue.
+  recalled: boolean;
   promotedFrom: string | null;
   // The agent a cold promotion replaced, as "plan sso".
   origin?: string;
@@ -61,6 +75,17 @@ export interface AgentView {
   harness: string | null;
   model: string | null;
   effort: string | null;
+  context: string | null;
+  step: AgentRunStep | null;
+}
+
+export interface LaunchProposalView {
+  id: number;
+  status: 'requested' | 'ready';
+  request: LaunchProposal['request'];
+  fields: LaunchProposal['fields'];
+  problem: string | null;
+  createdAt: string;
 }
 
 export interface SessionView {
@@ -71,6 +96,12 @@ export interface SessionView {
   age: SessionAge;
   archivedAt: string | null;
   interface: string;
+  // The server or terminal process that runs it.
+  status: SessionStatus;
+  mode: Mode;
+  attachedTo: AttachedTo | null;
+  // What waits on the supervisor: the waiting agents and the launch proposals ready.
+  waitingCount: number;
   // The main agent's run.
   harness: string | null;
   model: string | null;
@@ -81,13 +112,17 @@ export interface SessionView {
   waiting: AgentView[];
   blocked: AgentView[];
   running: AgentView[];
+  // Launch requests the main is preparing, and the proposals it has ready for the human.
+  proposals: LaunchProposalView[];
+  // The agents with a report, and whether their kind produces a plan.
+  reported: { name: string; plan: boolean }[];
 }
 
 export interface StatusView {
   at: string;
   workspace: string | null;
   sessions: SessionView[];
-  // The kinds on screen, once each.
+  // The kinds in use, once each.
   kinds: KindInUse[];
 }
 
@@ -117,6 +152,8 @@ const ACTION_RANK: Record<string, number> = {
 const REST_RANK = Object.keys(ACTION_RANK).length;
 // The human already put these off once: they come back only when nothing else waits.
 const DEFERRED_RANK = REST_RANK + 1;
+// A plain Later goes after everything, even the deferred.
+const LATER_RANK = DEFERRED_RANK + 1;
 
 function detailOf(ctx: Ctx, agent: Agent, action: string): AgentDetail {
   const questions = () => listQuestions(ctx, agent.session, agent.name, true).length;
@@ -139,6 +176,29 @@ interface OpenAgents {
   names: ReadonlySet<string>;
   // Target name → the open review of it, until its triage closes it.
   reviews: ReadonlyMap<string, string>;
+  // Target name → the agent whose workflow loop holds it.
+  held: ReadonlyMap<string, Agent>;
+  runs: Map<number, WorkflowRun | undefined>;
+}
+
+// Deferring every finding is the human's choice to move on.
+function allDeferred(ctx: Ctx, agent: Agent): boolean {
+  const pending = listFindings(ctx, agent.session, agent.name, 'open');
+  return pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
+}
+
+function loopHeld(ctx: Ctx, agents: readonly Agent[]): Map<string, Agent> {
+  if (!agents.some((agent) => agent.workflowRun !== null)) return new Map();
+  const held = loopHolds(agents, listRuns(ctx, agents[0]!.session));
+  for (const [target, looper] of held) {
+    if (gesturesOf(looper).includes('triage') && allDeferred(ctx, looper)) held.delete(target);
+  }
+  return held;
+}
+
+/** The agents a workflow loop holds in a session, by name: the looper the run's step is on. */
+export function heldTargets(ctx: Ctx, session: string): Map<string, Agent> {
+  return loopHeld(ctx, listAgents(ctx, session));
 }
 
 function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
@@ -154,19 +214,41 @@ function openAgents(ctx: Ctx, agents: readonly Agent[]): OpenAgents {
     ) {
       continue;
     }
-    // Deferring every finding is the human's choice to move on.
-    const pending = listFindings(ctx, agent.session, agent.name, 'open');
-    const allDeferred =
-      pending.length > 0 && pending.every((finding) => finding.decision === 'deferred');
-    if (!allDeferred) reviews.set(agent.target, agent.name);
+    if (!allDeferred(ctx, agent)) reviews.set(agent.target, agent.name);
   }
-  return { names: new Set(agents.map((agent) => agent.name)), reviews };
+  return {
+    names: new Set(agents.map((agent) => agent.name)),
+    reviews,
+    held: loopHeld(ctx, agents),
+    runs: new Map(),
+  };
 }
 
-function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
+function stepOf(ctx: Ctx, agent: Agent, open: OpenAgents): AgentRunStep | null {
+  if (agent.workflowRun === null || agent.stepIndex === null) return null;
+  if (!open.runs.has(agent.workflowRun))
+    open.runs.set(agent.workflowRun, getRun(ctx, agent.workflowRun));
+  const run = open.runs.get(agent.workflowRun);
+  if (!run) return null;
+  return {
+    run: run.id,
+    index: agent.stepIndex,
+    of: run.workflow.steps.length,
+    workflow: run.name,
+  };
+}
+
+function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): AgentView {
+  const laterWaiting = agent.later === 'after';
+  const recalled = agent.later === 'recalled';
   const blocker = agent.blockedOn !== null && open.names.has(agent.blockedOn);
   // The next action is the review's triage, not this agent's own: it comes back once the review closes.
-  const awaited = !blocker && agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
+  const looper = open.held.get(agent.name);
+  // A loop's agent waits on the target (it was sent back to it): the target's own work comes first.
+  const loopHeld = looper && looper.blockedOn !== agent.name ? looper.name : undefined;
+  const reviewed = agent.status === 'apply' ? open.reviews.get(agent.name) : undefined;
+  const loopAwaited = isUserActionStatus(agent.status) ? loopHeld : undefined;
+  const awaited = blocker ? undefined : (reviewed ?? loopAwaited);
   const committed = deliverOf(agent)?.target === 'own' && hasAgentEvent(ctx, agent.id, 'committed');
   const action = actionWord(agent, committed);
   const origin = agent.context === 'cold' ? originOf(ctx, agent.id) : undefined;
@@ -179,13 +261,17 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     gesture: gestureWord(agent),
     action,
     detail: detailOf(ctx, agent, action),
-    blockedOn: awaited ?? agent.blockedOn,
+    // A blocker, a review or a loop comes before a Later: it is the hold that ends first.
+    blockedOn: awaited ?? (laterWaiting && !blocker ? agent.laterAfter : agent.blockedOn),
     awaiting: awaited ?? null,
     // Nothing releases a blocked agent: it waits only while its blocker is still open.
-    blocked: blocker || awaited !== undefined,
+    blocked: blocker || awaited !== undefined || laterWaiting,
     blockedCause: agent.status === 'blocked' ? agent.blockedCause : null,
     note: agent.note,
     pinned: agent.queueOrder !== null,
+    later: agent.later,
+    laterAfter: agent.laterAfter,
+    recalled,
     promotedFrom: agent.promotedFrom,
     ...(origin ? { origin: `${origin.kind} ${origin.agent}` } : {}),
     reportPath: agent.reportPath,
@@ -194,6 +280,8 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents): AgentView {
     harness: agent.harness,
     model: agent.model,
     effort: agent.effort,
+    context: agent.context,
+    step: withStep ? stepOf(ctx, agent, open) : null,
   };
 }
 
@@ -203,6 +291,8 @@ export function agentView(ctx: Ctx, agent: Agent): AgentView {
 }
 
 function rankOf(view: AgentView): number {
+  if (view.recalled) return -1;
+  if (view.later === 'plain') return LATER_RANK;
   if (view.status === 'answer') return ACTION_RANK.answer as number;
   // A discussion keeps the rank of the gesture it interrupted.
   if (view.status === 'discussing') {
@@ -244,11 +334,34 @@ function isWaitingOnSupervisor(view: AgentView, main: TableItem | null): boolean
   return isUserActionStatus(view.status) && !view.blocked && !tableIsAbout(main, view.name);
 }
 
-export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
+// One pass, with no workflow step: only the count is wanted.
+export function waitingCount(ctx: Ctx, session: Session): number {
   const all = listAgents(ctx, session.id);
   const open = openAgents(ctx, all);
   const main = getTable(ctx, session.id) ?? null;
-  return all.some((agent) => isWaitingOnSupervisor(toView(ctx, agent, open), main));
+  const agents = all.filter((agent) =>
+    isWaitingOnSupervisor(toView(ctx, agent, open, false), main),
+  );
+  return agents.length + readyProposalCount(openLaunchProposals(ctx, session.id));
+}
+
+function readyProposalCount(proposals: readonly LaunchProposal[]): number {
+  return proposals.filter((proposal) => proposal.status === 'ready').length;
+}
+
+export function hasWaitingAgent(ctx: Ctx, session: Session): boolean {
+  return waitingCount(ctx, session) > 0;
+}
+
+export function launchProposalView(proposal: LaunchProposal): LaunchProposalView {
+  return {
+    id: proposal.id,
+    status: proposal.status === 'ready' ? 'ready' : 'requested',
+    request: proposal.request,
+    fields: proposal.fields,
+    problem: proposal.problem,
+    createdAt: proposal.createdAt,
+  };
 }
 
 function buildSession(
@@ -270,14 +383,15 @@ function buildSession(
     .filter(({ view }) => isWaitingOnSupervisor(view, main))
     .sort(compareWaiting)
     .map(({ view }) => view);
+  const proposals = openLaunchProposals(ctx, session.id);
+  const waitingTotal = kind
+    ? waitingCount(ctx, session)
+    : waiting.length + readyProposalCount(proposals);
   const state = sessionState(
     ctx,
     session,
     thresholds,
-    {
-      ...overlay,
-      agentWaiting: kind ? hasWaitingAgent(ctx, session) : waiting.length > 0,
-    },
+    { ...overlay, agentWaiting: waitingTotal > 0 },
     days,
   );
   const agents = entries.map(({ view }) => view);
@@ -291,6 +405,10 @@ function buildSession(
       age: state.age,
       archivedAt: session.archivedAt,
       interface: session.interface,
+      status: session.status,
+      mode: session.mode,
+      attachedTo: session.attachedTo,
+      waitingCount: waitingTotal,
       harness: session.harness,
       model: session.model,
       effort: session.effort,
@@ -302,8 +420,12 @@ function buildSession(
       blocked: agents.filter((view) => view.blocked),
       // Running also takes any open agent no other section shows, so none drops off the board.
       running: agents.filter((view) => !view.blocked && !waitingIds.has(view.id)),
+      proposals: proposals.map(launchProposalView),
+      reported: all
+        .filter((agent) => agent.reportPath)
+        .map((agent) => ({ name: agent.name, plan: mayProduce(agent, 'plan') })),
     },
-    shown: all.length > 0 || main !== null,
+    shown: all.length > 0 || main !== null || proposals.length > 0,
   };
 }
 

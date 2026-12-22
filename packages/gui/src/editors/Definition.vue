@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import TextEditor from '../ui/TextEditor.vue';
 import {
   DEFINITION_LAYERS,
   DEFINITION_NAME,
   type KindDefinition,
+  type KindDraftDefinition,
   type WorkflowDefinition,
+  type WorkflowDraftDefinition,
 } from '@rucher/protocol';
 import { computed, ref, watch } from 'vue';
 import {
@@ -30,9 +33,6 @@ const shownKind = computed(() =>
 );
 const shownWorkflow = computed(() =>
   state.shown && 'workflow' in state.shown ? (state.shown.workflow as WorkflowDefinition) : null,
-);
-const sources = computed(() =>
-  state.shown && 'sources' in state.shown ? state.shown.sources : null,
 );
 const layer = computed(() => state.shown?.chain[0]?.layer ?? state.draft?.layer ?? null);
 const layers = computed<EditableLayer[]>(() =>
@@ -85,23 +85,26 @@ function changed(): void {
 
 const thenText = (items: readonly string[] | undefined): string => items?.join(' | ') ?? '';
 
-// What the kind resolves to as edited: the draft's fields, the inherited ones for what it leaves out.
+const resolvedKind = computed(() =>
+  state.category === 'kinds' && state.resolved
+    ? (state.resolved as KindDraftDefinition)
+    : shownKind.value,
+);
+const resolvedSteps = computed(() =>
+  state.category === 'workflows' && state.resolved
+    ? (state.resolved as WorkflowDraftDefinition).steps
+    : (shownWorkflow.value?.steps ?? null),
+);
+
+// What the kind resolves to as edited, merged by the server.
 const view = computed(() => {
-  const form = state.draft?.kind;
-  const base = shownKind.value;
-  const produces = form?.produces
-    ? form.produces.all
-      ? 'any, declared by the agent'
-      : form.produces.declared
-        ? `declared among ${form.produces.list.join(', ')}`
-        : form.produces.list.join(', ')
-    : producesText(base?.produces);
+  const base = resolvedKind.value;
   return {
-    abbr: form?.abbr ?? base?.abbr,
-    mode: form?.mode ?? base?.mode,
-    produces,
-    supervisor: form?.supervisor ?? base?.supervisor ?? [],
-    then: form?.then ?? base?.then ?? [],
+    abbr: base?.abbr,
+    mode: base?.mode,
+    produces: producesText(base?.produces),
+    supervisor: base?.supervisor ?? [],
+    then: base?.then ?? [],
   };
 });
 
@@ -232,7 +235,13 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
 
       <label v-if="state.raw != null && !state.draft" class="block">
         <span class="title">File</span>
-        <textarea v-model="state.raw" rows="16" data-testid="definition-raw" @input="changed" />
+        <TextEditor
+          v-model="state.raw"
+          label="File"
+          :rows="16"
+          testid="definition-raw"
+          @update:model-value="changed()"
+        />
       </label>
       <div v-if="state.raw != null && !state.draft" class="actions">
         <button
@@ -385,8 +394,9 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
         <KindForm
           v-if="state.draft.category === 'kinds'"
           :form="state.draft.kind"
-          :resolved="shownKind"
-          :sources="sources"
+          :resolved="resolvedKind as Record<string, unknown> | null"
+          :defaults="state.defaults.kinds"
+          :sources="state.sources"
           :kinds="state.kindNames"
           @changed="changed"
         />
@@ -394,7 +404,8 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           v-else
           :form="state.draft.workflow"
           :kinds="state.kindNames"
-          :resolved="shownWorkflow?.steps ?? null"
+          :resolved="resolvedSteps"
+          :defaults="state.defaults.workflows"
           :extending="state.draft.extends.trim() !== ''"
           :gestures="state.gestures"
           @changed="changed"
@@ -404,10 +415,11 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           <span class="title">
             {{ state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes (markdown)' }}
           </span>
-          <textarea
+          <TextEditor
             v-model="state.draft.body"
-            rows="10"
-            data-testid="draft-body"
+            :label="state.category === 'kinds' ? 'Prompt (markdown)' : 'Notes (markdown)'"
+            :rows="10"
+            testid="draft-body"
             :placeholder="state.draft.extends ? 'empty: the base\'s' : ''"
           />
         </label>
@@ -504,7 +516,7 @@ const displayName = computed(() => state.draft?.name || state.selected || '');
           <div class="muted">always: later · modify · close</div>
         </div>
         <p class="muted small">
-          Harness and model come from the config or the launch card. A launched agent keeps a
+          Harness and model come from the config or the launch proposal. A launched agent keeps a
           snapshot of its type.
         </p>
       </template>
@@ -600,8 +612,7 @@ h4 {
   flex-direction: column;
   gap: 6px;
 }
-.prompt,
-textarea {
+.prompt {
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--border, #2c2e34);
@@ -609,6 +620,10 @@ textarea {
   background: var(--panel, #17181b);
   color: var(--fg, #e6e6e3);
   white-space: pre-wrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs, 12px);
+}
+.block :deep(.cm-editor) {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--fs, 12px);
 }

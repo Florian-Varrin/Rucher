@@ -1,17 +1,64 @@
+import { launchRequestLabel } from '@rucher/core';
+import type { ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
+import { describeTool } from './tool-line.ts';
 
 export interface HistoryMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   kind?: 'event';
+  // The lines the server gave the main with this message, out of their tag.
+  context: string[];
+  // When the transcript recorded it, ISO.
+  at?: string;
+  reasoning?: string;
+  reasoningMs?: number;
+  tools?: HistoryTool[];
+}
+
+export interface HistoryTool {
+  id: string;
+  name: string;
+  line: string;
+  category: ToolCategory;
+  target?: string;
+  raw: unknown;
+  status: 'started' | 'done' | 'failed';
+  output?: unknown;
+  error?: string;
+}
+
+export interface HistoryPage {
+  messages: HistoryMessage[];
+  start: number;
+  total: number;
+  restarted?: true;
+}
+
+export interface HistoryQuery {
+  limit: number;
+  // The most entries an `after` page returns; the limit when absent.
+  afterMax?: number;
+  before?: string;
+  after?: string;
+}
+
+// What a record's entry needs from the rest of the transcript.
+export interface EntryContext {
+  results: Map<string, { failed: boolean; output: unknown; error?: string }>;
+  thinkingMs: Map<string, number>;
 }
 
 // The SDK's typed SessionMessage omits these fields, which its transcript reader returns.
 export interface HistoryRecord {
   type: 'user' | 'assistant' | 'system';
   uuid: string;
+  timestamp?: string;
   parentUuid?: string | null;
+  logicalParentUuid?: string | null;
+  subtype?: string;
+  thinkingDurationMs?: number;
   message?: unknown;
   is_meta?: boolean;
   isMeta?: boolean;
@@ -22,6 +69,8 @@ export interface HistoryRecord {
 
 const EVENT_MAX_CHARACTERS = 120;
 const INTERRUPTED = /^\[Request interrupted by user[^\]]*\]$/;
+const RUCHER_CONTEXT = /^<rucher-context>\n?([\s\S]*?)\n?<\/rucher-context>\s*/;
+const LAUNCH_REQUEST = /^Launch request \d+\./;
 const PEER_PREFIX = /^\s*Another Claude session sent a message:/;
 
 export function textOf(content: unknown): string {
@@ -31,6 +80,14 @@ export function textOf(content: unknown): string {
     .filter((block): block is { type: 'text'; text: string } => block?.type === 'text')
     .map((block) => block.text)
     .join('');
+}
+
+function imageMarkers(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block) => block?.type === 'image')
+    .map(() => '[image]')
+    .join('\n');
 }
 
 function tag(text: string, name: string): string | undefined {
@@ -64,26 +121,124 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
 
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
-  if (record.isCompactSummary) return { text: 'Conversation compacted', kind: 'event' };
-  const text = textOf((record.message as { content?: unknown } | undefined)?.content);
+  if (record.isCompactSummary) {
+    return { text: 'Chat context summarized', kind: 'event', context: [] };
+  }
+  const content = (record.message as { content?: unknown } | undefined)?.content;
+  const text = textOf(content);
   const origin = record.origin?.kind;
   const injected = origin !== undefined && origin !== 'human';
-  const human = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
-  if (!injected && INTERRUPTED.test(human)) return { text: 'Interrupted', kind: 'event' };
-  if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true)
-    return { text: human };
+  const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
+  const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
+  if (!injected && INTERRUPTED.test(human)) {
+    return { text: 'Interrupted', kind: 'event', context: [] };
+  }
+  const asked = typed.replace(RUCHER_CONTEXT, '');
+  const request = !injected ? LAUNCH_REQUEST.exec(asked) : null;
+  if (request)
+    return {
+      text: launchRequestLabel(Number(/\d+/.exec(request[0])![0]), asked.split('\n')[2] ?? ''),
+      kind: 'event',
+      context: [],
+    };
+  if (!injected && human !== '' && record.is_meta !== true && record.isMeta !== true) {
+    const context = RUCHER_CONTEXT.exec(human);
+    return {
+      text: context ? human.slice(context[0].length) : human,
+      context: context ? context[1]!.split('\n') : [],
+    };
+  }
   const label = eventLabel(text, record) ?? (injected ? `Message from ${origin}` : undefined);
-  return label === undefined ? null : { text: label, kind: 'event' };
+  return label === undefined ? null : { text: label, kind: 'event', context: [] };
 }
 
-export function historyEntry(record: HistoryRecord): HistoryMessage | null {
-  if (record.type === 'system') return null;
-  if (record.type === 'user') {
-    const classified = classifyUser(record);
-    return classified ? { id: record.uuid, role: 'user', ...classified } : null;
+function blocksOf(record: HistoryRecord): Record<string, unknown>[] {
+  const content = (record.message as { content?: unknown } | undefined)?.content;
+  return Array.isArray(content)
+    ? content.filter((block) => block && typeof block === 'object')
+    : [];
+}
+
+export function entryContext(
+  records: HistoryRecord[],
+  transcript: HistoryRecord[] = records,
+): EntryContext {
+  const results: EntryContext['results'] = new Map();
+  for (const record of records) {
+    if (record.type !== 'user') continue;
+    for (const block of blocksOf(record)) {
+      if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
+      const failed = block.is_error === true;
+      const error = failed ? textOf(block.content) : '';
+      results.set(block.tool_use_id, {
+        failed,
+        output: block.content,
+        ...(error === '' ? {} : { error }),
+      });
+    }
   }
+  const thinkingMs: EntryContext['thinkingMs'] = new Map();
+  for (const record of transcript) {
+    if (record.thinkingDurationMs !== undefined)
+      thinkingMs.set(record.uuid, record.thinkingDurationMs);
+  }
+  return { results, thinkingMs };
+}
+
+function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
+  const blocks = blocksOf(record);
   const text = textOf((record.message as { content?: unknown } | undefined)?.content);
-  return text === '' ? null : { id: record.uuid, role: 'assistant', text };
+  const reasoning = blocks
+    .flatMap((block) =>
+      block.type === 'thinking' && typeof block.thinking === 'string' ? [block.thinking] : [],
+    )
+    .join('\n\n')
+    .trim();
+  const tools: HistoryTool[] = blocks.flatMap((block) => {
+    if (block.type !== 'tool_use' || typeof block.id !== 'string') return [];
+    const result = context?.results.get(block.id);
+    const name = typeof block.name === 'string' ? block.name : 'tool';
+    return [
+      {
+        id: block.id,
+        name,
+        ...describeTool(name, block.input),
+        raw: block.input,
+        status: result === undefined ? 'started' : result.failed ? 'failed' : 'done',
+        ...(result === undefined ? {} : { output: result.output }),
+        ...(result?.error === undefined ? {} : { error: result.error }),
+      } satisfies HistoryTool,
+    ];
+  });
+  if (text === '' && reasoning === '' && tools.length === 0) return null;
+  const entry: HistoryMessage = { id: record.uuid, role: 'assistant', text, context: [] };
+  if (reasoning !== '') {
+    entry.reasoning = reasoning;
+    const duration = context?.thinkingMs.get(record.uuid);
+    if (duration !== undefined) entry.reasoningMs = duration;
+  }
+  if (tools.length > 0) entry.tools = tools;
+  return entry;
+}
+
+export function historyEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
+  if (record.type === 'system') return null;
+  const entry =
+    record.type === 'user'
+      ? (() => {
+          const classified = classifyUser(record);
+          return classified ? ({ id: record.uuid, role: 'user', ...classified } as const) : null;
+        })()
+      : assistantEntry(record, context);
+  return entry && record.timestamp ? { ...entry, at: record.timestamp } : entry;
+}
+
+export function historyEntries(
+  records: HistoryRecord[],
+  transcript: HistoryRecord[] = records,
+): HistoryMessage[] {
+  const context = entryContext(records, transcript);
+  return records.flatMap((record) => historyEntry(record, context) ?? []);
 }
 
 // Rows other than user and assistant only carry the parent chain.
@@ -92,13 +247,27 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
   const record = value as Record<string, unknown>;
   if (typeof record.uuid !== 'string' || record.isSidechain === true) return null;
   const parentUuid = typeof record.parentUuid === 'string' ? record.parentUuid : null;
+  const duration =
+    typeof record.thinkingDurationMs === 'number'
+      ? { thinkingDurationMs: Math.round(record.thinkingDurationMs) }
+      : {};
   if (record.type !== 'user' && record.type !== 'assistant') {
-    return { type: 'system', uuid: record.uuid, parentUuid };
+    return {
+      type: 'system',
+      uuid: record.uuid,
+      parentUuid,
+      ...(typeof record.logicalParentUuid === 'string'
+        ? { logicalParentUuid: record.logicalParentUuid }
+        : {}),
+      ...(typeof record.subtype === 'string' ? { subtype: record.subtype } : {}),
+    };
   }
   const mapped: HistoryRecord = {
     type: record.type,
     uuid: record.uuid,
     parentUuid,
+    ...duration,
+    ...(typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {}),
     message: record.message,
     is_meta: record.isMeta === true || record.is_meta === true,
     isCompactSummary: record.isCompactSummary === true,
@@ -148,4 +317,46 @@ export function withTranscriptEvents(
   }
   if (extras.size === 0) return sdk;
   return sdk.flatMap((record) => [record, ...(extras.get(record.uuid) ?? [])]);
+}
+
+// The records before the last compaction, oldest first. The SDK reader stops at that boundary, whose
+// parent link is null: the chain goes on through its logical parent.
+export function olderSegments(records: HistoryRecord[]): HistoryRecord[] {
+  const boundary = records.findLast((record) => record.subtype === 'compact_boundary');
+  if (!boundary) return [];
+  const byId = new Map(records.map((record) => [record.uuid, record]));
+  const chain: HistoryRecord[] = [];
+  const seen = new Set<string>();
+  let next = boundary.logicalParentUuid ?? null;
+  while (next !== null && !seen.has(next)) {
+    const record = byId.get(next);
+    if (!record) break;
+    seen.add(next);
+    chain.push(record);
+    next =
+      record.parentUuid ??
+      (record.subtype === 'compact_boundary' ? (record.logicalParentUuid ?? null) : null);
+  }
+  return chain.reverse();
+}
+
+export function pageOf(entries: HistoryMessage[], query: HistoryQuery): HistoryPage {
+  const total = entries.length;
+  const newest = (restarted?: true): HistoryPage => {
+    const start = Math.max(0, total - query.limit);
+    return { messages: entries.slice(start), start, total, ...(restarted ? { restarted } : {}) };
+  };
+  const cursor = query.before ?? query.after;
+  if (cursor === undefined) return newest();
+  const index = entries.findIndex((entry) => entry.id === cursor);
+  if (index < 0) return newest(true);
+  if (query.before !== undefined) {
+    const start = Math.max(0, index - query.limit);
+    return { messages: entries.slice(start, index), start, total };
+  }
+  return {
+    messages: entries.slice(index + 1, index + 1 + (query.afterMax ?? query.limit)),
+    start: index + 1,
+    total,
+  };
 }

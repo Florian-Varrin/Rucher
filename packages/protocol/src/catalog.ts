@@ -5,6 +5,11 @@ import {
   DEFINITION_NAME,
   DefinitionLayerSchema,
   KindDefinitionSchema,
+  KindDefaultsSchema,
+  KindDraftDefinitionSchema,
+  WorkflowDefaultsSchema,
+  WorkflowDraftDefinitionSchema,
+  KindTargetSchema,
   WorkflowDefinitionSchema,
 } from './kinds.ts';
 
@@ -43,10 +48,15 @@ export const KindRowSchema = z.object({
   abbr: z.string().nullable(),
   mode: AgentModeSchema.nullable(),
   access: z.array(AccessSchema).nullable(),
+  target: KindTargetSchema.nullable(),
   // A definition of this name in a layer above is invalid, so this one stands in for it.
   problems: z.boolean(),
 });
-export const KindsListResultSchema = z.object({ kinds: z.array(KindRowSchema) });
+export const KindsListResultSchema = z.object({
+  // What an editor starts a field from, whatever the definition.
+  defaults: KindDefaultsSchema,
+  kinds: z.array(KindRowSchema),
+});
 
 const KIND_FIELDS = [
   'abbr',
@@ -59,13 +69,15 @@ const KIND_FIELDS = [
   'contract',
 ] as const;
 
+const KindSourcesSchema = z.record(z.enum(KIND_FIELDS), z.string().nullable());
+
 export const KindsShowResultSchema = z.object({
   kind: KindDefinitionSchema.nullable(),
   path,
   // The definition first, then each base it extends.
   chain: z.array(ChainLinkSchema),
   // The definition of the chain each field comes from; null when none sets it.
-  sources: z.record(z.enum(KIND_FIELDS), z.string().nullable()),
+  sources: KindSourcesSchema,
   file: DefinitionFileSchema,
   // The file as written, so an unparsable definition can still be read.
   raw: z.string().nullable().optional(),
@@ -76,7 +88,10 @@ export const WorkflowRowSchema = z.object({
   ...definitionRow,
   steps: z.array(z.string()).nullable(),
 });
-export const WorkflowsListResultSchema = z.object({ workflows: z.array(WorkflowRowSchema) });
+export const WorkflowsListResultSchema = z.object({
+  defaults: WorkflowDefaultsSchema,
+  workflows: z.array(WorkflowRowSchema),
+});
 
 export const WorkflowsShowResultSchema = z.object({
   workflow: WorkflowDefinitionSchema.nullable(),
@@ -116,8 +131,20 @@ export const DefinitionProblemSchema = z.object({
   path,
   message: z.string(),
 });
-export const DefinitionCheckResultSchema = z.object({
+// `resolved` is the draft merged onto its bases as far as they read, even when it has problems:
+// a field of the draft that fails its schema is dropped, and a base that is missing or cyclic is
+// left out. Fields still missing are absent. It is null only without a draft, or when a
+// definition of the same name in a layer above masks the draft.
+// `sources` says which definition of the draft's chain each resolved field comes from, as
+// `kinds.show` does for a saved one; null with `resolved`.
+export const KindsCheckResultSchema = z.object({
   problems: z.array(DefinitionProblemSchema),
+  resolved: KindDraftDefinitionSchema.nullable(),
+  sources: KindSourcesSchema.nullable(),
+});
+export const WorkflowsCheckResultSchema = z.object({
+  problems: z.array(DefinitionProblemSchema),
+  resolved: WorkflowDraftDefinitionSchema.nullable(),
 });
 
 // Refused with the problems when the draft does not check. `raw` writes the file as typed, so an

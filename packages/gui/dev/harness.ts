@@ -1,11 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { AsyncQueue } from '@rucher/core';
-import type { Harness, Runner, RunnerEvent, RunnerInput, StartOpts } from '@rucher/protocol';
+import type {
+  Harness,
+  Runner,
+  RunnerEvent,
+  RunnerInput,
+  StartOpts,
+  ToolCategory,
+} from '@rucher/protocol';
 
 export interface TranscriptEntry {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  reasoning?: string;
+  reasoningMs?: number;
+  tools?: {
+    id: string;
+    name: string;
+    line: string;
+    category: ToolCategory;
+    raw: Record<string, string>;
+    status: 'done' | 'failed';
+    error?: string;
+  }[];
 }
 
 // By conversation id, for chat.history.
@@ -34,7 +52,7 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 
 // A scripted main or agent, so the dev server needs no model. Each turn streams: reasoning, then the
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
-// first, one of them failing; one that starts with "ask " asks a permission for that command, as
+// first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
 // AskUserQuestion. The server's `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
@@ -43,7 +61,7 @@ class ScriptedRunner implements Runner {
   private readonly output = new AsyncQueue<RunnerEvent>();
   private readonly pending = new Map<
     string,
-    (allow: boolean, answers?: Record<string, string>) => void
+    (allow: boolean, answers?: Record<string, string | string[]>) => void
   >();
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly transcript: TranscriptEntry[];
@@ -72,13 +90,19 @@ class ScriptedRunner implements Runner {
     if (command) this.briefed = true;
     if (command) {
       const id = randomUUID();
-      const tool = { id: `tool-${id}`, name: 'Bash', input: { command } };
+      const tool = {
+        id: `tool-${id}`,
+        name: 'Bash',
+        line: `runs \`${command}\``,
+        category: 'run' as const,
+        raw: { command },
+      };
       this.output.push({ type: 'tool', ...tool, status: 'started' });
       this.pending.set(id, (allow) => {
         this.output.push({
           type: 'tool',
           ...tool,
-          input: null,
+          raw: null,
           status: allow ? 'done' : 'failed',
           output: allow ? 'added 1 package' : 'denied by the user',
         });
@@ -89,7 +113,10 @@ class ScriptedRunner implements Runner {
         type: 'permission',
         id,
         tool: tool.name,
-        input: tool.input,
+        line: tool.line,
+        category: tool.category,
+        raw: tool.raw,
+        toolCallId: tool.id,
         cause: 'mode',
         sessionGrants: [`Bash(${command})`],
       });
@@ -97,24 +124,30 @@ class ScriptedRunner implements Runner {
     }
     const working = /^work\b/.test(said) || !this.briefed;
     this.briefed = true;
-    const steps: Step[] = [
-      {
-        wait: this.stepMs * 2,
-        event: {
-          type: 'reasoning',
-          messageId,
-          text: `The user wrote "${said.split('\n')[0]}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
-          durationMs: this.stepMs * 2,
-        },
-      },
-    ];
+    const steps: Step[] = this.think(
+      messageId,
+      `The user wrote "${said.split('\n')[0]}". ${working ? 'Check the cache first.' : 'Answer in kind.'}`,
+    );
     if (working) {
       for (const [index, call] of WORK.entries()) {
         const id = `${messageId}-${index}`;
+        if (index === 2) {
+          steps.push(
+            ...this.think(`${messageId}-2`, 'The search found the client: run the tests.'),
+          );
+        }
         steps.push(
           {
             wait: this.stepMs,
-            event: { type: 'tool', id, name: call.name, input: call.input, status: 'started' },
+            event: {
+              type: 'tool',
+              id,
+              name: call.name,
+              line: `uses ${call.name}`,
+              category: 'other',
+              raw: call.input,
+              status: 'started',
+            },
           },
           {
             wait: this.stepMs * 2,
@@ -122,10 +155,32 @@ class ScriptedRunner implements Runner {
               type: 'tool',
               id,
               name: call.name,
-              input: null,
+              line: `uses ${call.name}`,
+              category: 'other',
+              raw: null,
               status: call.failed ? 'failed' : 'done',
               output: call.output,
             },
+          },
+          {
+            wait: 0,
+            run: () =>
+              this.transcript.push({
+                id: randomUUID(),
+                role: 'assistant',
+                text: '',
+                tools: [
+                  {
+                    id,
+                    name: call.name,
+                    line: `uses ${call.name}`,
+                    category: 'other',
+                    raw: call.input,
+                    status: call.failed ? 'failed' : 'done',
+                    ...(call.failed ? { error: call.output } : {}),
+                  },
+                ],
+              }),
           },
         );
       }
@@ -135,6 +190,25 @@ class ScriptedRunner implements Runner {
       : `echo: ${said}`;
     this.play([...steps, ...this.reply(working ? randomUUID() : messageId, text)]);
     return Promise.resolve();
+  }
+
+  // The thinking arrives as an event and lands in the transcript as an entry of its own.
+  private think(messageId: string, text: string): Step[] {
+    const durationMs = this.stepMs * 2;
+    return [
+      { wait: durationMs, event: { type: 'reasoning', messageId, text, durationMs } },
+      {
+        wait: 0,
+        run: () =>
+          this.transcript.push({
+            id: randomUUID(),
+            role: 'assistant',
+            text: '',
+            reasoning: text,
+            reasoningMs: durationMs,
+          }),
+      },
+    ];
   }
 
   private ask(messageId: string, question: string): Promise<void> {
@@ -152,21 +226,44 @@ class ScriptedRunner implements Runner {
         },
       ],
     };
-    const tool = { id: `tool-${id}`, name: 'AskUserQuestion', input };
+    const tool = {
+      id: `tool-${id}`,
+      name: 'AskUserQuestion',
+      line: 'uses AskUserQuestion',
+      category: 'other' as const,
+      raw: input,
+    };
     this.output.push({ type: 'tool', ...tool, status: 'started' });
     this.pending.set(id, (allow, answers) => {
-      const answer = answers?.[question];
+      const picked = answers?.[0];
+      const answer = Array.isArray(picked) ? picked.join(', ') : picked;
       this.output.push({
         type: 'tool',
         ...tool,
-        input: null,
+        raw: null,
         status: allow ? 'done' : 'failed',
         output: answer ?? 'no answer',
       });
       this.play(this.reply(messageId, answer ? `You chose ${answer}.` : 'No answer: I hold off.'));
     });
     this.output.push({ type: 'activity', activity: 'waiting' });
-    this.output.push({ type: 'permission', id, tool: tool.name, input });
+    this.output.push({
+      type: 'permission',
+      id,
+      tool: tool.name,
+      line: tool.line,
+      category: tool.category,
+      raw: input,
+      toolCallId: tool.id,
+      question: {
+        questions: input.questions.map(({ question: text, header, options, multiSelect }) => ({
+          text,
+          header,
+          options,
+          multiSelect,
+        })),
+      },
+    });
     return Promise.resolve();
   }
 
@@ -213,7 +310,7 @@ class ScriptedRunner implements Runner {
     id: string,
     allow: boolean,
     _reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     _scope?: 'once' | 'session',
   ): boolean {
     const resolve = this.pending.get(id);
@@ -273,7 +370,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       multiRoot: true,
       writeFence: true,
       subagents: false,
-      images: false,
+      images: true,
       cost: false,
       compact: true,
       reasoning: true,
@@ -287,6 +384,29 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
 }
 
 export function scriptedHistory(transcripts: Transcripts) {
-  return (session: string, _cwd: string, limit: number): Promise<TranscriptEntry[]> =>
-    Promise.resolve((transcripts.get(session) ?? []).slice(-limit));
+  return (
+    session: string,
+    _cwd: string,
+    query: { limit: number; afterMax?: number; before?: string; after?: string },
+  ): Promise<{
+    messages: (TranscriptEntry & { context: string[] })[];
+    start: number;
+    total: number;
+  }> => {
+    const entries = transcripts.get(session) ?? [];
+    const total = entries.length;
+    const cursor = entries.findIndex((entry) => entry.id === (query.before ?? query.after));
+    const end = query.before !== undefined && cursor >= 0 ? cursor : total;
+    const begin =
+      query.after !== undefined && cursor >= 0 ? cursor + 1 : Math.max(0, end - query.limit);
+    const messages = entries.slice(
+      begin,
+      query.after !== undefined ? begin + (query.afterMax ?? query.limit) : end,
+    );
+    return Promise.resolve({
+      messages: messages.map((message) => ({ ...message, context: [] })),
+      start: begin,
+      total,
+    });
+  };
 }

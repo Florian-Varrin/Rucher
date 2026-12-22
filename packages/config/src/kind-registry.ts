@@ -4,8 +4,10 @@ import {
   GESTURE_DELIVERABLE,
   type KindAccess,
   type KindDefinition,
+  type KindDraftDefinition,
   KindDefinitionSchema,
   type KindFields,
+  KIND_DEFAULTS,
   KindFieldsSchema,
   parseThen,
   type Produces,
@@ -50,6 +52,16 @@ function kindFields(meta: Record<string, unknown>): KindFields {
       .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ` : '') + issue.message)
       .join('; '),
   );
+}
+
+function kindFieldsPartial(meta: Record<string, unknown>): KindFields {
+  const fields: Record<string, unknown> = {};
+  for (const [key, schema] of Object.entries(KindFieldsSchema.shape)) {
+    if (meta[key] === undefined) continue;
+    const parsed = schema.safeParse(meta[key]);
+    if (parsed.success) fields[key] = parsed.data;
+  }
+  return fields as KindFields;
 }
 
 function accessList(fields: KindFields): KindAccess[] {
@@ -217,6 +229,7 @@ export function loadKinds(
     })),
     directories: kindDirectories(userFolder, workspace),
     parse: (meta) => kindFields(meta),
+    parsePartial: kindFieldsPartial,
     merge: (base, child) => ({ ...base, ...child }),
     check: kindProblemsOf,
     checkAll: crossKindProblems,
@@ -242,13 +255,36 @@ export function kindSnapshot(resolved: Resolved<KindFields>): KindDefinition {
     abbr: fields.abbr,
     mode: fields.mode,
     access: accessList(fields),
-    target: fields.target ?? 'none',
+    target: fields.target ?? KIND_DEFAULTS.target,
     produces: fields.produces,
     ...(fields.supervisor ? { supervisor: fields.supervisor } : {}),
     ...(fields.then ? { then: fields.then } : {}),
     ...(fields.deliver ? { deliver: fields.deliver } : {}),
     contract: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
+}
+
+/** What a definition holds once merged with its bases, fields still missing left out. */
+export function kindMerged(resolved: Resolved<KindFields>): KindDraftDefinition {
+  const fields = resolved.value;
+  const root = kindRoot(resolved);
+  const defined = {
+    root,
+    abbr: fields.abbr,
+    mode: fields.mode,
+    access: fields.access === undefined ? undefined : accessList(fields),
+    produces: fields.produces,
+    supervisor: fields.supervisor,
+    then: fields.then,
+    deliver: fields.deliver,
+  };
+  return {
+    name: resolved.name,
+    layer: resolved.layer,
+    ...Object.fromEntries(Object.entries(defined).filter(([, value]) => value !== undefined)),
+    target: fields.target ?? KIND_DEFAULTS.target,
+    contract: resolved.chain.find((definition) => definition.body)?.body ?? '',
+  };
 }
 
 export function requireKind(kinds: KindRegistry, name: string): KindDefinition {

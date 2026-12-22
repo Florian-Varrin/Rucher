@@ -14,7 +14,7 @@ const props = defineProps<{
   session: string;
   agent: string | null;
 }>();
-const gestures = createGestures(props.desk, props.chat, props.launcher, props.center);
+const gestures = createGestures(props.desk, props.launcher, props.center);
 </script>
 
 <template>
@@ -28,7 +28,6 @@ const gestures = createGestures(props.desk, props.chat, props.launcher, props.ce
     @done="(line) => center.finish(line)"
     @answer="(next) => center.open({ type: 'questions', session, agent: next })"
     @triage="(next) => center.open({ type: 'triage', session, agent: next })"
-    @spawn="(preset) => gestures.spawn(session, preset)"
-    @in-main="(text) => gestures.askMain(session, text)"
+    @proposal="(id) => gestures.openProposal(session, id)"
   />
 </template>

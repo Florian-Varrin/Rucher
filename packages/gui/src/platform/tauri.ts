@@ -1,11 +1,13 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
 } from '@tauri-apps/plugin-notification';
 import type { Transport } from '@rucher/protocol';
-import type { Platform } from './platform.ts';
+import type { CliVersion, NativeImage, Notification, OpenTarget, Platform } from './platform.ts';
 
 type RelayEvent = { kind: 'line'; line: string } | { kind: 'close'; error?: string | null };
 
@@ -76,13 +78,46 @@ async function connect(): Promise<Transport> {
   };
 }
 
-async function notify(title: string, body: string): Promise<void> {
+async function notify({ title, body, target }: Notification): Promise<void> {
   try {
+    const clickable = await invoke<boolean | undefined>('notify', {
+      title,
+      body,
+      session: target?.session ?? null,
+      agent: target?.agent ?? null,
+    });
+    if (clickable) return;
     if (await isPermissionGranted()) sendNotification({ title, body });
     else if ((await requestPermission()) === 'granted') sendNotification({ title, body });
   } catch {
     // Notifications are best effort.
   }
+}
+
+// An event of the shell, until the returned function is called.
+function subscribe<T>(event: string, listener: (payload: T) => void): () => void {
+  let stopped = false;
+  const unlisten = listen<T>(event, (message) => listener(message.payload)).catch(() => () => {});
+  void unlisten.then((stop) => {
+    if (stopped) stop();
+  });
+  return () => {
+    stopped = true;
+    void unlisten.then((stop) => stop());
+  };
+}
+
+function onOpen(listener: (target: OpenTarget) => void): () => void {
+  const open = (target: { session?: string | null; agent?: string | null }) => {
+    const session = target.session;
+    if (session) listener({ session, agent: target.agent ?? null });
+  };
+  const stop = subscribe<{ session?: string | null; agent?: string | null }>('rucher://open', open);
+  // The launch argv, which came before the page listened.
+  void invoke<{ session?: string | null; agent?: string | null } | null>('take_pending_open')
+    .then((target) => target && open(target))
+    .catch(() => {});
+  return stop;
 }
 
 export function tauriPlatform(): Platform {
@@ -92,10 +127,20 @@ export function tauriPlatform(): Platform {
     async startServer() {
       await invoke<string>('rucher_start_server');
     },
-    notify(title, body) {
-      void notify(title, body);
+    version: () => getVersion(),
+    async cliVersion() {
+      return JSON.parse(await invoke<string>('rucher_cli_version')) as CliVersion;
+    },
+    notify(notification) {
+      void notify(notification);
+    },
+    onOpen,
+    onDrop: (listener) => subscribe<string[]>('rucher://drop', listener),
+    pickFiles: ({ images = false }) => invoke<string[]>('pick_files', { images }),
+    readImage: (path) => invoke<NativeImage>('read_image', { path }),
+    setWaiting(count) {
+      void invoke('set_tray_waiting', { count }).catch(() => {});
     },
     editText: (text) => invoke<string | null>('edit_text', { text }),
-    pickFile: () => Promise.resolve(null),
   };
 }

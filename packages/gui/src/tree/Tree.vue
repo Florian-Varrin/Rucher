@@ -2,9 +2,8 @@
 import { computed, nextTick, reactive, ref } from 'vue';
 import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
-import { agentAction, mainLine, statusEmoji } from '../desk/status.ts';
+import { type AgentView, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
-import { workflowsOf } from '../desk/workflows.ts';
 import {
   agentMeta,
   groupSessions,
@@ -16,12 +15,12 @@ import {
   workspaceChoice,
   type TreeSession,
   writeGroups,
+  hasModifier,
 } from './tree.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
 const emit = defineEmits<{ palette: [dormant?: boolean] }>();
 const state = props.desk.state;
-const workflows = workflowsOf(props.desk);
 
 const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
 const sessions = computed(
@@ -77,6 +76,14 @@ function openNew(): void {
       ?.focus(),
   );
 }
+
+// The tree's one tab stop: the selected row, else the first.
+function focus(): void {
+  const rows = items();
+  (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
+}
+
+defineExpose({ focus });
 
 function closeNew(): void {
   creating.open = false;
@@ -147,7 +154,7 @@ async function archive(session: string): Promise<void> {
 }
 
 function dotTitle(session: TreeSession): string {
-  return `${session.activity} · ${session.attached ?? 'detached'}`;
+  return `${session.activity} · ${session.mode}`;
 }
 
 function isSelected(session: string, agent: string | null): boolean {
@@ -175,6 +182,15 @@ function toggleSession(session: TreeSession, open?: boolean): void {
 function selectSession(session: TreeSession): void {
   folded.delete(session.id);
   props.desk.select({ session: session.id, agent: null });
+}
+
+function details(session: string, agent: AgentView): { id: string; text: string }[] {
+  const meta = agentMeta(agent);
+  const activity = agent.status === 'running' ? agentActivity(session, agent.name) : null;
+  return [
+    { id: 'tree-meta', text: meta },
+    { id: 'tree-activity', text: activity ?? '' },
+  ].filter((part) => part.text);
 }
 
 function mainText(session: TreeSession): string {
@@ -219,6 +235,7 @@ function key(
   select?: () => void,
   session?: TreeSession,
 ): void {
+  if (hasModifier(event)) return;
   const all = items();
   const current = all.indexOf(event.currentTarget as HTMLElement);
   const focus = (index: number) => all[Math.max(0, Math.min(all.length - 1, index))]?.focus();
@@ -252,15 +269,15 @@ function key(
       openNew();
       break;
     case 'r':
-      if (session?.served && session.attached == null) void resume(session.id);
+      if (session?.can.resume) void resume(session.id);
       else return;
       break;
     case 'c':
-      if (session?.served) void close(session.id);
+      if (session?.can.close) void close(session.id);
       else return;
       break;
     case 'a':
-      if (session?.activity === 'idle') void archive(session.id);
+      if (session?.can.archive) void archive(session.id);
       else return;
       break;
     default:
@@ -394,7 +411,7 @@ function key(
               <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
               <span class="actions">
                 <button
-                  v-if="session.served && session.attached == null"
+                  v-if="session.can.resume"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -405,7 +422,7 @@ function key(
                   Resume
                 </button>
                 <button
-                  v-if="session.activity === 'idle'"
+                  v-if="session.can.archive"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -423,7 +440,7 @@ function key(
                   }}
                 </button>
                 <button
-                  v-if="session.served"
+                  v-if="session.can.close"
                   type="button"
                   class="session-action"
                   tabindex="-1"
@@ -467,12 +484,12 @@ function key(
                 >
                   <span class="mark" aria-hidden="true">⚙</span>
                   <span class="name mono">main</span>
-                </div>
-                <div v-if="mainRun(session)" class="activity" data-testid="tree-main-run">
-                  {{ mainRun(session) }}
-                </div>
-                <div class="activity" data-testid="tree-main-activity">
-                  {{ mainText(session) }}
+                  <span class="details" data-testid="tree-main-details">
+                    <template v-if="mainRun(session)"
+                      ><span data-testid="tree-main-run">{{ mainRun(session) }}</span> ·
+                    </template>
+                    <span data-testid="tree-main-activity">{{ mainText(session) }}</span>
+                  </span>
                 </div>
               </li>
               <li
@@ -497,34 +514,16 @@ function key(
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
                   <span class="name mono">{{ agent.name }}</span>
                   <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
-                    agentAction(agent)
+                    agent.actionText
                   }}</span>
-                </div>
-                <div
-                  v-if="
-                    agentMeta(
-                      agent,
-                      workflows[agent.name],
-                      runnerOf(state, session.id, agent.name)?.harness,
-                    )
-                  "
-                  class="activity"
-                  data-testid="tree-meta"
-                >
-                  {{
-                    agentMeta(
-                      agent,
-                      workflows[agent.name],
-                      runnerOf(state, session.id, agent.name)?.harness,
-                    )
-                  }}
-                </div>
-                <div
-                  v-if="agent.status === 'running' && agentActivity(session.id, agent.name)"
-                  class="activity"
-                  data-testid="tree-activity"
-                >
-                  {{ agentActivity(session.id, agent.name) }}
+                  <template v-for="parts in [details(session.id, agent)]" :key="agent.id">
+                    <span v-if="parts.length" class="details" data-testid="tree-details">
+                      <template v-for="(part, index) in parts" :key="part.id"
+                        ><template v-if="index > 0"> · </template
+                        ><span :data-testid="part.id">{{ part.text }}</span></template
+                      >
+                    </span>
+                  </template>
                 </div>
                 <div v-if="agent.note" class="activity" data-testid="tree-note">
                   {{ agent.note }}
@@ -665,6 +664,9 @@ ul {
 .mono {
   font-family: var(--mono);
 }
+.agent .name {
+  flex: 0 1 auto;
+}
 .name {
   flex: 1;
   min-width: 0;
@@ -747,6 +749,15 @@ ul {
   font-family: var(--mono);
   font-size: var(--fs-s, 11px);
   color: var(--muted, #9c9c96);
+}
+.details {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .activity {
   padding: 0 10px 3px 38px;

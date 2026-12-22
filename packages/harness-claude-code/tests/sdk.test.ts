@@ -116,6 +116,7 @@ test('a main runs in default mode with the guard, the compact hook, no subagents
         },
         postToolUse: () => undefined,
         sessionStart: (_session, source) => (source === 'compact' ? 'digest' : undefined),
+        stop: () => undefined,
       },
     },
     {
@@ -186,6 +187,7 @@ const NO_HOOKS = {
   preToolUse: () => undefined,
   postToolUse: () => undefined,
   sessionStart: () => undefined,
+  stop: () => undefined,
 };
 
 function startOpts(over: Partial<StartOpts>): StartOpts {
@@ -215,6 +217,14 @@ test('the profile picks the mode, auto asks when the check is unavailable, bypas
       expect.objectContaining({ code: 'CONFIG_INVALID' }),
     );
   }
+});
+
+test('thinking is asked as a summary through the flag settings', () => {
+  const harness = { path: '/c', env: { CLAUDE_CONFIG_DIR: temp() }, hooks: NO_HOOKS };
+  expect(sessionOptions(harness, startOpts({}), runner).settings).toMatchObject({
+    showThinkingSummaries: true,
+  });
+  expect(sessionOptions(harness, startOpts({}), runner)).not.toHaveProperty('thinking');
 });
 
 test('an agent edits its own roots without an ask, and its shell is sandboxed when it can be', async () => {
@@ -302,6 +312,10 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
           seen.push(['start', session, source, agent]);
           return undefined;
         },
+        stop: (session, agent) => {
+          seen.push(['stop', session, agent]);
+          return agent === undefined ? undefined : 'call agent_done';
+        },
       },
     },
     {
@@ -353,6 +367,15 @@ test('an agent runner gives its Carnet session and agent id to every hook', asyn
     ['post', 's1', 7],
     ['start', 's1', 'compact', 7],
   ]);
+  const stop = options.hooks!.Stop![0]!.hooks[0]!;
+  const stopInput = (active: boolean) =>
+    ({ hook_event_name: 'Stop', stop_hook_active: active }) as unknown as HookInput;
+  expect(await stop(stopInput(false), undefined, { signal })).toEqual({
+    decision: 'block',
+    reason: 'call agent_done',
+  });
+  expect(await stop(stopInput(true), undefined, { signal })).toEqual({});
+  expect(seen).toContainEqual(['stop', 's1', 7]);
 });
 
 test('a main with nothing to add gets no PostToolUse output', async () => {
@@ -365,6 +388,7 @@ test('a main with nothing to add gets no PostToolUse output', async () => {
         postToolUse: (session, agent) =>
           agent === undefined && session === 's1' ? undefined : 'x',
         sessionStart: () => undefined,
+        stop: () => undefined,
       },
     },
     {
@@ -525,11 +549,18 @@ test("a client's answers reach AskUserQuestion through the allowed input", () =>
       },
     ],
   });
-  expect(sessionGrants('Bash', { suggestions })).toEqual(['Bash(npm test:*)', 'directory /x']);
-  expect(sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true })).toBeUndefined();
-  expect(sessionGrants('Bash', { suggestions, autoModeUnchecked: true })).toBeUndefined();
-  expect(sessionGrants('Bash', { suggestions: [] })).toBeUndefined();
-  expect(sessionGrants('AskUserQuestion', { suggestions })).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions, toolUseID: 't' })).toEqual([
+    'Bash(npm test:*)',
+    'directory /x',
+  ]);
+  expect(
+    sessionGrants('Bash', { suggestions, suppressAlwaysAllowRule: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(
+    sessionGrants('Bash', { suggestions, autoModeUnchecked: true, toolUseID: 't' }),
+  ).toBeUndefined();
+  expect(sessionGrants('Bash', { suggestions: [], toolUseID: 't' })).toBeUndefined();
+  expect(sessionGrants('AskUserQuestion', { suggestions, toolUseID: 't' })).toBeUndefined();
   expect(permissionResult(input, false, 'not now', { 'Which client?': 'ioredis' })).toEqual({
     behavior: 'deny',
     message: 'not now',
@@ -545,8 +576,27 @@ test('the translator keys streamed text and its message by the API message id', 
     { type: 'delta', messageId: 'msg_1', text: 'ng' },
     { type: 'reasoning', messageId: 'msg_1', text: 'A short answer.', durationMs: 700 },
     { type: 'message', messageId: 'msg_1', role: 'assistant', text: 'Pong' },
-    { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, status: 'started' },
-    { type: 'tool', id: 't1', name: 'Bash', input: null, status: 'done', output: 'a.ts' },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      raw: { command: 'ls' },
+      status: 'started',
+    },
+    {
+      type: 'tool',
+      id: 't1',
+      name: 'Bash',
+      line: 'runs `ls`',
+      category: 'run',
+      target: 'ls',
+      raw: null,
+      status: 'done',
+      output: 'a.ts',
+    },
     { type: 'compacted', trigger: 'auto', preTokens: 1 },
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
@@ -589,6 +639,7 @@ test('a requested compaction threshold goes to the flag settings only when given
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   };
   const opts = {

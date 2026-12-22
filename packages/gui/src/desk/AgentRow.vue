@@ -2,14 +2,7 @@
 import type { PendingPermission } from '@rucher/protocol';
 import type { ContextGaugeText } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
-import {
-  agentAction,
-  type AgentView,
-  gesturesOf,
-  rowGesture,
-  runTag,
-  statusEmoji,
-} from './status.ts';
+import { type AgentView, cardOf, statusEmoji, stepLabel } from './status.ts';
 import type { Desk } from './store.ts';
 
 defineProps<{
@@ -19,10 +12,6 @@ defineProps<{
   // The session runs in the server, so its gestures go through it.
   served: boolean;
   context?: ContextGaugeText | undefined;
-  harness?: string | undefined;
-  model?: string | null | undefined;
-  effort?: string | null | undefined;
-  workflow?: string | undefined;
   reordering?: boolean | undefined;
 }>();
 const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [delta: number] }>();
@@ -37,10 +26,8 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
           <span v-if="agent.pinned" aria-label="pinned">📌</span>
           <strong class="name">{{ agent.name }}</strong>
           <span class="kind">[{{ agent.abbr }}]</span>
-          <span v-if="runTag({ harness, model, effort })" class="run">{{
-            runTag({ harness, model, effort })
-          }}</span>
-          <span v-if="workflow" class="run">{{ workflow }}</span>
+          <span v-if="agent.runTag" class="run">{{ agent.runTag }}</span>
+          <span v-if="stepLabel(agent)" class="run">{{ stepLabel(agent) }}</span>
           <span
             v-if="context"
             class="context"
@@ -50,7 +37,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
             >{{ context.text }}</span
           >
         </span>
-        <span v-if="agentAction(agent)" class="action">{{ agentAction(agent) }}</span>
+        <span v-if="agent.actionText" class="action">{{ agent.actionText }}</span>
       </span>
     </button>
     <p v-if="context?.warning" class="note warn">{{ context.warning }}</p>
@@ -75,7 +62,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
     </div>
     <div v-else-if="served && !agent.blocked" class="gestures">
       <button
-        v-if="gesturesOf(agent).answer"
+        v-if="cardOf(agent) === 'questions'"
         type="button"
         :data-testid="`answer-${agent.name}`"
         :aria-label="`Answer ${agent.name}'s questions`"
@@ -84,7 +71,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
         answer
       </button>
       <button
-        v-if="gesturesOf(agent).triage"
+        v-if="cardOf(agent) === 'triage'"
         type="button"
         :data-testid="`triage-${agent.name}`"
         :aria-label="`Triage ${agent.name}'s findings`"
@@ -93,7 +80,7 @@ const emit = defineEmits<{ act: []; answer: []; triage: []; next: []; move: [del
         triage
       </button>
       <button
-        v-if="rowGesture(agent, served)"
+        v-if="cardOf(agent)"
         type="button"
         :data-testid="`next-${agent.name}`"
         :aria-label="`Next action of ${agent.name}`"

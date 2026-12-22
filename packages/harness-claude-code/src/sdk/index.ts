@@ -21,6 +21,8 @@ export {
   gaugeOf,
   permissionResult,
   type HistoryMessage,
+  type HistoryPage,
+  type HistoryQuery,
   rucherPluginsOff,
   sandboxAvailable,
   sessionGrants,

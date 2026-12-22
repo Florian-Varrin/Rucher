@@ -21,6 +21,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Never `BEGIN` by hand**: a nested `BEGIN` fails. Use `transaction` (`db/transaction.ts`), which joins an open transaction through a savepoint. A file written inside an action (report sections, sandbox removal) is not rolled back: actions write files last, or only files a retry rewrites the same (the reports folder, a promotion's kept report).
 - **A read never writes**: no publish, no session touch or row, no status line refresh. Each MCP tool declares `access`; `read-purity.test.ts` (core and cli) checks `total_changes()` is unchanged across every read tool and `rucher status`, `report`, `log`. A new read tool must be added there.
 - **A new Carnet table or data module updates two lists**: the exact table list of `core/tests/db.test.ts` and `LOW_LEVEL` in `core/tests/actions.test.ts`.
+- **A migration test at an old version compares trigger names without the newer tables'**: `CHANGE_TRIGGER_NAMES` follows the latest schema, so `schema-v26` and `schema-v27` drop the `launch_proposals_` ones.
 
 ## Agents and reports
 
@@ -58,6 +59,9 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Encoded Claude project folder names are prefixes of each other**: locate them by exact encoding, never by prefix glob.
 - **An interactive MCP call carries no caller identity**: a fork and the main are the same to a tool; tell them apart by the call's own semantics (a progress `agent_update` with `running` is a fork's).
 - **`getSessionMessages` drops some meta records**: peer hand-backs (`origin.kind: 'peer'`, `<agent-message from=…>`) carry `isMeta: true`, so the SDK leaves them out and the history puts them back from the transcript (`withTranscriptEvents`, `harness-claude-code/src/sdk/history.ts`); classify hand-backs before any "drop meta" rule. It also returns `origin`, `is_meta`, `isCompactSummary` and `timestamp` that `SessionMessage` does not type; a compact summary has `isMeta: false`.
+- **`getSessionMessages` stops at the last compaction**: every `compact_boundary` has `parentUuid: null` and a `logicalParentUuid` into the previous segment, so the older part is walked from the transcript (`olderSegments`) and cached per file.
+- **A transcript holds one record per content block**: a textless assistant record is thinking or a tool call, not empty.
+- **The 5.5 models default to `display: omitted` for thinking**: without `showThinkingSummaries` the reasoning text arrives empty.
 - **Claude Code refuses to resume a session it still runs in the background** ("running in the background … claude attach"). `rucher resume` checks `claude agents --json` first and attaches instead; a launch that never ran must not go through `finishLaunch`, which marks the session ended.
 
 ## CLI and tests
@@ -86,7 +90,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **`vp check` misses a changed result shape in tests that use `toMatchObject`**: grep an action's callers before changing what it returns.
 - **A protocol test that needs a method with no param validation uses a draft meant to stay one** (`plan.show`): a draft that goes final breaks it.
 - **A required field added to a final result breaks a newer client on an older server** of the same protocol version: `client.ts` checks results with `safeParse`. A new result field is optional, or comes with a version bump.
-- **Hand-written protocol fixtures can drift from the live data**: a server test that replays a fixture's request against the live handler catches it (`server/tests/launch-card.test.ts`).
+- **The server lives in the CLI, not in the desktop app**: the GUI restarts a server by spawning the installed `rucher`, so it checks `rucher version --json` first. A CLI older than the app is warned about, never restarted into; one too old to know `version` counts as older. A server of another protocol is reached through a probe connection that initializes with the server's own protocol version (status, stop).
+- **Hand-written protocol fixtures can drift from the live data**: a server test that replays a fixture's request against the live handler catches it (`server/tests/launch-proposal.test.ts`).
 - **The GUI mock's scripted turn ends on its last step**: a step added after `chat.message` makes a test that checks idle right after the reply racy; wait for idle.
 - **pnpm's release-age gate silently writes `minimumReleaseAgeExclude`** into `pnpm-workspace.yaml` for a dependency newer than the gate: pick an older version instead of keeping the entry.
 - **The Playwright MCP's file roots are the Claude Code session's roots**, the run directory in a Rucher session: a screenshot with no path lands in that root's `.playwright-mcp/`, and a path outside it (scratchpad, worktree) is refused. Give `.playwright-mcp/<name>.png` and move the file afterwards.
@@ -110,6 +115,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 
 ## Desktop shell and GUI
 
+- **WebKit (the Tauri webview on macOS and Linux) has no `overflow-anchor`**: a chunk of history prepended to the thread would move the reader, so `chat/paging.ts` adds the shift of the first visible row to `scrollTop` by hand.
 - **Tauri v2 `Channel::send` still succeeds after a page reload**: a failed send cannot detect a reloaded webview, so the relay closes the old page's connections on `PageLoadEvent::Started` (`src-tauri/src/lib.rs`). On Linux (webkitgtk) that event fires on WebKit's `Committed`, on the main thread: before the new page's scripts, after the old page's last IPC calls.
 - **Tauri async commands run concurrently**, and concurrent invokes may reach Rust out of order: relay sends go through one queue (`platform/tauri.ts`) to keep the line order.
 - **`tokio::fs::File::write_all` returning does not mean the data is in the file**: `flush()` before handing the file to another process, or it may read it empty.
@@ -128,3 +134,8 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Check the current branch before applying or committing**: after a release the checkout may be left on `staging`.
 - **Two forks reformatting the same Markdown table conflict on the whole table**: take one side and reapply the other's edits by hand.
 - **Merging duplicated commits:** a commit restoring a line to the merge base lets git keep the other side silently; diff the result against the source. `git patch-id` shows whether a conflicted side has anything left to keep.
+- **A key handler that consumes Esc calls `preventDefault`**: the global key dispatch (`shell/commands.ts`) skips an event already `defaultPrevented`, so a popover, card or dialog that took Esc is never followed by a second action. The composer lets Tab through by stopping it in a capture listener on its host, since CodeMirror and vim prevent the default of any key they handle.
+- **CodeMirror's `defaultKeymap` binds Alt+arrows (move/copy line)**: an editor field must filter them (`withoutAltArrows`), or they swallow the app's Alt+arrow shortcuts. The shared field of the vim-everywhere work must do the same.
+- **Key handlers that skip text fields must also skip contenteditable**: `isTyping` (`shell/commands.ts`) covers the CodeMirror fields, whose target is a `div`; a bare `TEXTAREA` or `INPUT` tag test lets a digit typed in a field pick a report option. `closesPanel` ignores an Esc the field already took (`defaultPrevented`).
+- **A `domEventHandlers` handler that calls `preventDefault` hides the key from lower-precedence handlers**: CodeMirror stops at a defaultPrevented event, so a `Prec.highest` Esc handler doing it starves vim (stuck modes). `ui/TextEditor.vue` flags the key and prevents the default from a bubble listener on its host instead.
+- **The agents' log lags by its quiet window and skips an unseen old session's first change**: `AgentFeed` reads a touched session 100 ms after its last change, so tests with a fast poll wait for the line instead of asserting right after the write. A session that existed before the server started is baselined by `prime` (and a non-`rucher` or archived one at its first quiet read, which swallows that read's changes).

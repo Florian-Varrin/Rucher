@@ -19,6 +19,7 @@ export type {
   HarnessId,
   Capabilities,
   ContextGauge,
+  ToolCategory,
   LiveUsage,
   Effort,
   ModelInfo,
@@ -36,7 +37,16 @@ export {
   handshake,
   type RequestOptions,
 } from './client.ts';
-export { ERROR_CODES, type ErrorName, type ErrorObject, ProtocolError } from './errors.ts';
+export {
+  ERROR_CODES,
+  type ErrorName,
+  type ErrorObject,
+  INVALID_RESULT,
+  invalidResultMethod,
+  ProtocolError,
+  type ProtocolMismatchData,
+  protocolMismatch,
+} from './errors.ts';
 export { RucherError, type RucherErrorCode } from './rucher-error.ts';
 export {
   ACCESSES,
@@ -60,6 +70,14 @@ export {
   kindDefOf,
   type KindCatalog,
   DEFAULT_DELIVER,
+  KIND_DEFAULTS,
+  KindDefaultsSchema,
+  KindDraftDefinitionSchema,
+  type KindDraftDefinition,
+  WORKFLOW_STEP_DEFAULTS,
+  WorkflowDefaultsSchema,
+  WorkflowDraftDefinitionSchema,
+  type WorkflowDraftDefinition,
   type Deliver,
   type DeliverInput,
   DeliverInputSchema,
@@ -80,6 +98,8 @@ export {
   SUPERVISOR_GESTURES,
   type SupervisorGesture,
   SupervisorGestureSchema,
+  type ChainStep,
+  ChainStepSchema,
   THEN_PRIMITIVES,
   ThenSchema,
   type ThenPrimitive,
@@ -123,6 +143,7 @@ export {
   METHODS,
   type MethodName,
   type MethodParams,
+  type ParsedMethodParams,
   type MethodResult,
   type Methods,
   ServerInfoSchema,
@@ -159,6 +180,7 @@ export { DEFAULT_HARNESS, HARNESS_IDS, type RunPair, RunPairSchema } from './run
 export { memoryTransportPair, type Transport } from './transport.ts';
 export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
+export * from './attachments.ts';
 export * from './catalog.ts';
 export * from './server.ts';
 export * from './state.ts';

@@ -1,46 +1,55 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { failureDetail, failureText, type ToolCall, toolDetail, toolLine } from './tools.ts';
+import {
+  failureDetail,
+  failureText,
+  lineParts,
+  plainLine,
+  rawText,
+  type ToolCall,
+  workSummary,
+} from './tools.ts';
 
 const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
 const open = ref(false);
 
 interface Line {
   tool: ToolCall;
-  verb: string;
-  target: string | null;
   mark: '' | '✗' | '⏸' | '…';
   failure: string | null;
-  // What the line cuts: the full input and error, shown once the group is open.
-  detail: string | null;
+  // What the line cuts: the whole input and error, shown once the group is open.
+  raw: string | null;
   error: string | null;
 }
 
 const lines = computed<Line[]>(() =>
   props.tools.map((tool) => {
-    const { verb, target } = toolLine(tool);
     const waiting = tool.status === 'started' && props.waiting(tool);
     const failure = tool.status === 'failed' ? failureText(tool.output) : null;
-    const detail = toolDetail(tool.input);
+    const raw = rawText(tool.raw);
     const error = tool.status === 'failed' ? failureDetail(tool.output) : null;
     return {
       tool,
-      verb,
-      target,
       mark: tool.status === 'failed' ? '✗' : waiting ? '⏸' : tool.status === 'started' ? '…' : '',
       failure,
-      detail: detail !== target ? detail : null,
+      raw,
       error: error !== failure ? error : null,
     };
   }),
 );
 
-// The group's line: the last call, with what needs an eye (a failure, a pending gesture) kept.
-const head = computed(() => lines.value.at(-1)!);
-const failed = computed(() => lines.value.filter((line) => line.mark === '✗').length);
+// The group's line sums the calls up, and keeps what needs an eye: the call running, a failure, a
+// pending gesture.
+const summary = computed(() => workSummary(props.tools));
+const running = computed(() => {
+  const tool = props.tools.at(-1);
+  return tool?.status === 'started' && !props.waiting(tool) ? plainLine(tool.line) : null;
+});
+const failed = computed(() => lines.value.filter((line) => line.mark === '✗'));
 const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸'));
 const opens = computed(
-  () => props.tools.length > 1 || head.value.detail !== null || head.value.error !== null,
+  () =>
+    props.tools.length > 1 || lines.value.some((line) => line.raw !== null || line.error !== null),
 );
 </script>
 
@@ -50,20 +59,18 @@ const opens = computed(
       type="button"
       class="head"
       :aria-expanded="opens ? open : undefined"
-      :aria-label="`${tools.length} tool calls, last: ${head.verb} ${head.target ?? ''}`"
+      :aria-label="`${tools.length} tool calls: ${summary}`"
       data-testid="tool-group-toggle"
       :disabled="!opens"
       @click="open = !open"
     >
       <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
-      <span class="verb">{{ head.verb }}</span>
-      <code v-if="head.target">{{ head.target }}</code>
-      <span v-if="head.mark === '…'" class="pending" aria-label="running">…</span>
-      <span v-if="tools.length > 1" class="count">+{{ tools.length - 1 }}</span>
-      <span v-if="failed > 0" class="failed" data-testid="tool-group-failed"
+      <span class="summary" data-testid="tool-group-summary">{{ summary }}</span>
+      <span v-if="running" class="pending" data-testid="tool-group-running">· {{ running }} …</span>
+      <span v-if="failed.length > 0" class="failed" data-testid="tool-group-failed"
         >✗
         {{
-          failed === 1 && head.mark === '✗' && head.failure ? head.failure : `${failed} failed`
+          failed.length === 1 && failed[0]!.failure ? failed[0]!.failure : `${failed.length} failed`
         }}</span
       >
       <span v-if="waitingLine" class="waiting" data-testid="tool-group-waiting"
@@ -73,13 +80,17 @@ const opens = computed(
     <ul v-if="open && opens" data-testid="tool-group-calls">
       <li v-for="line in lines" :key="line.tool.id" :data-status="line.tool.status">
         <div class="call">
-          <span class="verb">{{ line.verb }}</span>
-          <code v-if="line.target">{{ line.target }}</code>
+          <span class="line" data-testid="tool-line"
+            ><template v-for="(part, index) in lineParts(line.tool.line)" :key="index"
+              ><code v-if="part.code">{{ part.text }}</code
+              ><template v-else>{{ part.text }}</template></template
+            ></span
+          >
           <span v-if="line.mark === '✗'" class="failed">✗ {{ line.failure ?? 'failed' }}</span>
           <span v-else-if="line.mark === '⏸'" class="waiting">⏸</span>
           <span v-else-if="line.mark === '…'" class="pending">…</span>
         </div>
-        <pre v-if="line.detail" data-testid="tool-detail">{{ line.detail }}</pre>
+        <pre v-if="line.raw" data-testid="tool-detail">{{ line.raw }}</pre>
         <pre v-if="line.error" class="failed" data-testid="tool-error">{{ line.error }}</pre>
       </li>
     </ul>
@@ -110,13 +121,19 @@ const opens = computed(
 .chevron {
   width: 0.8em;
 }
-code {
-  font-family: var(--mono);
+.line {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.count {
-  font-size: 0.75rem;
+code {
+  font-family: var(--mono);
+}
+.summary {
+  flex: none;
+}
+.pending {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .failed {
   color: var(--danger, #f87171);

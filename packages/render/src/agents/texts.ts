@@ -26,6 +26,11 @@ export const ENVIRONMENT_RULE =
 export const RESOURCES_RULE =
   'When a Resources line shows you near a limit, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off.';
 
+export function loopRule(target: string | null): string {
+  const before = target ? `\`${target}\`` : 'the agent before you';
+  return `You are a step of a workflow loop with ${before}: the supervisor may send your work back to it for rounds of rework, and you resume once it hands in again. When you want another round, recommend \`resume source\` at \`agent_done\` with the reason; when nothing is left to rework, do not.`;
+}
+
 const article = (kind: string) => (/^[aeiou]/.test(kind) ? `an ${kind}` : `a ${kind}`);
 
 // Reaches a fork through its start hook, so the main never pastes contracts into launch prompts.
@@ -179,6 +184,12 @@ export interface StepTextInput {
   commit?: string | undefined;
   link?: string | undefined;
   untriaged: readonly string[];
+  // Put off until this agent has handed in or closed.
+  laterAfter?: string | undefined;
+  // A loop's round sent back: the agent before took it, with the message it was sent.
+  sentBack?:
+    | { target: string; round: { used: number; rounds: number }; message: string; server: boolean }
+    | undefined;
 }
 
 export function sandboxRemovedSuffix(removed: boolean): string {
@@ -203,6 +214,19 @@ export function stepText(result: StepTextInput): string {
       return `✅ ${agent.name} PR ${result.link}, closed${removed}`;
     case 'dropped':
       return `${agent.name} dropped, closed${removed}`;
+    case 'later':
+      return `${agent.name} put off to the end of the queue`;
+    case 'later_after':
+      return `${agent.name} put off until ${result.laterAfter} hands in or closes`;
+    case 'sent_back': {
+      const { sentBack } = result;
+      if (!sentBack) return `logged ${step}`;
+      const { round, target } = sentBack;
+      return [
+        `${agent.name}: round ${round.used} of ${round.rounds} sent back, stays open until ${target} finishes`,
+        sentBack.server ? `sent to ${target}` : `send to ${target}:\n${sentBack.message}`,
+      ].join('\n');
+    }
     default: {
       const { status } = result;
       if (status === 'closed') return `logged ${step} · ${agent.name} closed`;

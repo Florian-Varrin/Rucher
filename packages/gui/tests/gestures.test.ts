@@ -3,24 +3,11 @@ import { type FindingData, memoryTransportPair, type QuestionData } from '@ruche
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { openGesture } from '../src/desk/actions.ts';
-import { gesturesOf, rowGesture } from '../src/desk/status.ts';
+import { cardOf } from '../src/desk/status.ts';
 import { createDesk } from '../src/desk/store.ts';
-import {
-  askAnswers,
-  askedQuestions,
-  nextQuestion,
-  questionHeader,
-  questionOptions,
-} from '../src/questions/questions.ts';
-import {
-  inMainMessage,
-  plannedAgents,
-  recommendedRoute,
-  routeChoices,
-  routeDecision,
-  spawnName,
-  toDecide,
-} from '../src/triage/triage.ts';
+import { permissionAnswers } from '../src/desk/permission.ts';
+import { nextQuestion, questionHeader } from '../src/questions/questions.ts';
+import { currentFinding, queued, routeDecision } from '../src/triage/triage.ts';
 
 function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
   return {
@@ -32,6 +19,7 @@ function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
     alternatives: ['no'],
     answer: null,
     answeredAt: null,
+    options: [],
     ...patch,
   };
 }
@@ -52,21 +40,14 @@ function finding(n: number, patch: Partial<FindingData> = {}): FindingData {
     spawnedAgent: null,
     deliveredAt: null,
     deferredThisRound: false,
+    order: null,
+    recommendedRoute: null,
+    routeOptions: [],
     ...patch,
   };
 }
 
-test('a question offers its recommendation, its alternatives, then Later', () => {
-  expect(questionOptions(question(1))).toEqual([
-    { label: 'yes (Recommended)', answer: 'yes', recommended: true },
-    { label: 'no', answer: 'no', recommended: false },
-    { label: 'Later', answer: 'later', recommended: false },
-  ]);
-  expect(questionOptions(question(1, { alternatives: [] }))[1]).toEqual({
-    label: "I'll answer freely",
-    answer: null,
-    recommended: false,
-  });
+test('a question header counts its place', () => {
   expect(questionHeader(question(2))).toBe('Q 2/3');
 });
 
@@ -78,80 +59,56 @@ test('the next question skips the answered and those put off, a discussed one fi
   expect(nextQuestion(questions, [], new Set([2, 3]))).toBeUndefined();
 });
 
-test("AskUserQuestion's answers go by question text, multi-select joined, free text first", () => {
-  const input = {
-    questions: [
-      { question: 'Store?', header: 'Store', options: [{ label: 'Redis' }], multiSelect: false },
-      {
-        question: 'Which caches?',
-        header: 'Caches',
-        options: [{ label: 'A' }, { label: 'B' }],
-        multiSelect: true,
-      },
-    ],
-  };
-  const questions = askedQuestions(input)!;
-  expect(questions[0]!.options).toEqual([{ label: 'Redis', description: '' }]);
-  expect(askAnswers(questions, { 'Store?': ['Redis'] }, {})).toBeNull();
-  expect(askAnswers(questions, { 'Store?': ['Redis'], 'Which caches?': ['A', 'B'] }, {})).toEqual({
-    'Store?': 'Redis',
-    'Which caches?': 'A, B',
-  });
-  expect(
-    askAnswers(questions, { 'Store?': ['Redis'] }, { 'Which caches?': ' only sessions ' }),
-  ).toEqual({ 'Store?': 'Redis', 'Which caches?': 'only sessions' });
-  expect(askedQuestions({ command: 'ls' })).toBeNull();
-});
-
-test('pass 1 takes blocking first, deferred earlier last, and leaves this round deferred', () => {
-  const findings = [
-    finding(1, { severity: 'suggestion' }),
-    finding(2, { decision: 'deferred', severity: 'blocking' }),
-    finding(3, { severity: 'blocking' }),
-    finding(4, { decision: 'deferred', deferredThisRound: true }),
-    finding(5, { decision: 'fix' }),
-    finding(6, { decision: 'ignored' }),
+test("the main's question is answered by index, multi-select as a list, free text first", () => {
+  const asked = [
+    { text: 'Store?', header: 'Store', options: [{ label: 'Redis' }], multiSelect: false },
+    {
+      text: 'Which caches?',
+      header: 'Caches',
+      options: [{ label: 'A' }, { label: 'B' }],
+      multiSelect: true,
+    },
   ];
-  expect(toDecide(findings, []).map((item) => item.n)).toEqual([3, 1, 2]);
-  expect(toDecide(findings, [4]).map((item) => item.n)).toEqual([3, 1, 2, 4]);
+  expect(permissionAnswers(asked, { 0: ['Redis'] }, {})).toBeNull();
+  expect(permissionAnswers(asked, { 0: ['Redis'], 1: ['A', 'B'] }, {})).toEqual({
+    0: 'Redis',
+    1: ['A', 'B'],
+  });
+  expect(permissionAnswers(asked, { 0: ['Redis'] }, { 1: ' only sessions ' })).toEqual({
+    0: 'Redis',
+    1: 'only sessions',
+  });
 });
 
-test('pass 2 routes: the recommended one, decisions and the planned agents', () => {
-  const routes = ['send back', 'in main', 'implement', 'plan', 'research'];
-  expect(recommendedRoute(routes, finding(1, { route: 'plan' }), false)).toBe('plan');
-  expect(recommendedRoute(routes, finding(1, { route: 'plan' }), true)).toBe('send back');
-  expect(recommendedRoute(routes, finding(1, { route: 'gone' }), false)).toBe('send back');
-  expect(routeChoices(routes, 'plan')).toEqual(['plan', 'send back', 'in main', 'implement']);
-  expect(routeDecision(1, { route: 'send back' })).toEqual({ n: 1, decision: 'sent' });
-  expect(routeDecision(1, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
-  expect(routeDecision(1, { route: 'promote implement' })).toEqual({ n: 1, decision: 'promoted' });
-  expect(routeDecision(1, { route: 'ignore', reason: ' noise ' })).toEqual({
+test("pass 1 follows the server's order, a picked block first", () => {
+  const deciding = queued([finding(1, { order: 2 }), finding(2), finding(3, { order: 1 })]);
+  expect(deciding.map((item) => item.n)).toEqual([3, 1]);
+  expect(currentFinding(deciding, null)?.n).toBe(3);
+  expect(currentFinding(deciding, 1)?.n).toBe(1);
+  expect(currentFinding(deciding, 2)?.n).toBe(3);
+});
+
+test("pass 2 records the decision of the server's route", () => {
+  const routed = finding(1, {
+    routeOptions: [
+      { route: 'in main', decision: 'fixed' },
+      { route: 'plan', decision: 'spawned', kind: 'plan' },
+      { route: 'ignore', decision: 'ignored' },
+    ],
+  });
+  expect(routeDecision(routed, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
+  expect(routeDecision(routed, { route: 'ignore', reason: ' noise ' })).toEqual({
     n: 1,
     decision: 'ignored',
     reason: 'noise',
   });
-  expect(routeDecision(1, { route: 'plan', name: 'guard' })).toEqual({
+  expect(routeDecision(routed, { route: 'plan', name: 'guard' })).toEqual({
     n: 1,
     decision: 'spawned',
     agent: 'guard',
     kind: 'plan',
   });
-  expect(spawnName(finding(1, { location: 'src/Session Store.ts:40' }))).toBe('fix-session-store');
-  expect(spawnName(finding(7))).toBe('fix-7');
-  const kinds = new Set(['plan', 'impl']);
-  expect(spawnName(finding(2, { location: 'src/launch-plan.ts:9' }), kinds)).toBe('fix-launch');
-  expect(spawnName(finding(3, { location: 'plan.ts' }), kinds)).toBe('fix-3');
-  const spawned = { decision: 'spawned' as const, spawnName: 'guard', spawnKind: 'plan' };
-  expect(
-    plannedAgents([
-      finding(1, spawned),
-      finding(2, spawned),
-      finding(3, { ...spawned, spawnedAgent: 9 }),
-    ]),
-  ).toEqual([{ name: 'guard', kind: 'plan', n: [1, 2] }]);
-  expect(inMainMessage('check', [finding(2, { location: 'a.ts:1', fix: 'do it' })])).toBe(
-    'Fix in main, one at a time, these findings of check:\n2. [to_fix] a.ts:1: Finding 2 (fix: do it)',
-  );
+  expect(() => routeDecision(routed, { route: 'send back' })).toThrow('cannot take the route');
 });
 
 function mockPlatform(): Platform {
@@ -165,7 +122,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 
@@ -174,15 +130,12 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   await desk.start();
   const view = () => desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = (name: string) => view().agents.find((item) => item.name === name)!;
-  expect(gesturesOf(agent('redis-plan'))).toEqual({ answer: true, triage: false });
-  expect(gesturesOf(agent('redis-review'))).toEqual({ answer: false, triage: true });
-  expect(rowGesture(agent('redis-plan'), true)).toBe('questions');
-  expect(rowGesture(agent('redis-review'), true)).toBe('triage');
-  const quiet = { ...agent('redis-plan'), detail: {} };
-  expect(rowGesture(quiet, true)).toBe('report');
-  expect(rowGesture(quiet, false)).toBeNull();
-  expect(rowGesture({ ...quiet, blocked: true }, true)).toBeNull();
-  expect(rowGesture({ ...quiet, status: 'running' }, true)).toBeNull();
+  expect(cardOf(agent('redis-plan'))).toBe('questions');
+  expect(cardOf(agent('redis-review'))).toBe('triage');
+  const quiet = { ...agent('redis-plan'), status: 'review', action: 'validate' };
+  expect(cardOf(quiet)).toBe('report');
+  expect(cardOf({ ...quiet, blocked: true })).toBeNull();
+  expect(cardOf({ ...quiet, status: 'running' })).toBeNull();
   expect(
     desk.state.snapshot!.runners.map((runner) => [
       runner.agent,
@@ -236,13 +189,13 @@ test('a gesture opens in the main: the main is selected, never the agent', async
   const opened: unknown[] = [];
   const desk = { select: (target: unknown) => selected.push(target) };
   const center = { open: (view: unknown) => opened.push(view) };
-  const agent = (detail: object, patch: object = {}) =>
-    ({ name: 'plan', status: 'review', blocked: false, detail, ...patch }) as never;
+  const agent = (patch: object = {}) =>
+    ({ name: 'plan', status: 'review', action: 'validate', blocked: false, ...patch }) as never;
 
-  await openGesture(desk, center, 's1', agent({ questions: 2 }), true);
-  await openGesture(desk, center, 's1', agent({ findings: { pending: 1 } }), true);
-  await openGesture(desk, center, 's1', agent({}), true);
-  await openGesture(desk, center, 's1', agent({ questions: 2 }), true, 'report');
+  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true);
+  await openGesture(desk, center, 's1', agent({ action: 'triage' }), true);
+  await openGesture(desk, center, 's1', agent(), true);
+  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true, 'report');
   expect(selected).toEqual(Array(4).fill({ session: 's1', agent: null }));
   expect(opened).toEqual([
     { type: 'questions', session: 's1', agent: 'plan' },
@@ -251,8 +204,16 @@ test('a gesture opens in the main: the main is selected, never the agent', async
     { type: 'report', session: 's1', agent: 'plan' },
   ]);
 
-  await openGesture(desk, center, 's1', agent({}, { status: 'running' }), true);
-  await openGesture(desk, center, 's1', agent({}), false);
+  await openGesture(desk, center, 's1', agent({ status: 'running' }), true);
+  await openGesture(desk, center, 's1', agent(), false);
   expect(selected).toHaveLength(4);
   expect(opened).toHaveLength(4);
+});
+
+test('a discussing agent opens what is still to decide', () => {
+  const discussing = (detail: object) =>
+    ({ status: 'discussing', action: 'discuss', blocked: false, detail }) as never;
+  expect(cardOf(discussing({ questions: 1 }))).toBe('questions');
+  expect(cardOf(discussing({ findings: { pending: 2 } }))).toBe('triage');
+  expect(cardOf(discussing({}))).toBe('report');
 });

@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { enterPick, pickOutcome } from './confirm.ts';
 import { type FoundSession, MIN_QUERY } from './search.ts';
 
 export interface PaletteAction {
   id: string;
   label: string;
+  keys?: string | undefined;
+  // A second pick confirms: the row then shows this text.
+  confirm?: string | undefined;
   run: () => void;
 }
 
@@ -25,6 +29,7 @@ const found = ref<FoundSession[]>([]);
 const searching = ref(false);
 const searched = ref(false);
 const searchError = ref<string | null>(null);
+const armed = ref<string | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let token = 0;
 const field = ref<HTMLInputElement | null>(null);
@@ -78,7 +83,10 @@ function search(): void {
   }, SEARCH_DELAY_MS);
 }
 
-watch([query, everywhere], search);
+watch([query, everywhere], () => {
+  armed.value = null;
+  search();
+});
 onUnmounted(() => clearTimeout(timer));
 
 watch(
@@ -86,6 +94,7 @@ watch(
   async (open) => {
     if (!open) return;
     query.value = '';
+    armed.value = null;
     everywhere.value = false;
     found.value = [];
     searched.value = false;
@@ -97,6 +106,9 @@ watch(
 );
 
 function pick(action: PaletteAction): void {
+  const outcome = pickOutcome(action, armed.value);
+  armed.value = outcome.armed;
+  if (!outcome.run) return;
   emit('close');
   action.run();
 }
@@ -111,9 +123,10 @@ function key(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault();
     emit('close');
-  } else if (event.key === 'Enter' && filtered.value[0]) {
+  } else if (event.key === 'Enter') {
     event.preventDefault();
-    pick(filtered.value[0]);
+    const action = enterPick(filtered.value, armed.value);
+    if (action) pick(action);
   }
 }
 </script>
@@ -135,7 +148,8 @@ function key(event: KeyboardEvent): void {
       <ul>
         <li v-for="action in filtered" :key="action.id">
           <button type="button" :data-testid="`palette-${action.id}`" @click="pick(action)">
-            {{ action.label }}
+            <span class="label">{{ armed === action.id ? action.confirm : action.label }}</span>
+            <kbd v-if="action.keys" data-testid="palette-keys">{{ action.keys }}</kbd>
           </button>
         </li>
       </ul>
@@ -277,6 +291,16 @@ h3 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+li > button:not(.open):not(.resume) {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+kbd {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
 }
 button:hover,
 button:focus-visible {

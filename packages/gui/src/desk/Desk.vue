@@ -6,11 +6,11 @@ import { agentWorks, contextOf } from '../chat/activity.ts';
 import AgentRow from './AgentRow.vue';
 import { contextGauge } from './context.ts';
 import PermissionCard from './PermissionCard.vue';
+import { readyProposals, readyLine, requestedProposals, requestedLine } from '../launch/launch.ts';
 import { createReorder, openGesture, revealTarget } from './actions.ts';
 import { mainWaits, sessionIcons, strayPermissions, TURN_MARKS } from './status.ts';
-import type { AgentView } from './status.ts';
+import type { AgentView, Card } from './status.ts';
 import type { Desk, Target } from './store.ts';
-import { workflowsOf } from './workflows.ts';
 
 const props = defineProps<{
   desk: Desk;
@@ -40,20 +40,14 @@ const current = computed(() => {
 });
 const view = computed(() => current.value?.view ?? null);
 const runners = computed(() => state.snapshot?.runners ?? []);
-const workflows = workflowsOf(props.desk);
 const list = ref<HTMLElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 
 const ELSEWHERE_KEY = 'rucher.gui.elsewhere';
 const elsewhereOpen = ref(globalThis.localStorage?.getItem(ELSEWHERE_KEY) !== 'folded');
 function toggleElsewhere(): void {
   elsewhereOpen.value = !elsewhereOpen.value;
   globalThis.localStorage?.setItem(ELSEWHERE_KEY, elsewhereOpen.value ? 'open' : 'folded');
-}
-
-function runnerOfAgent(agent: string) {
-  return runners.value.find(
-    (runner) => runner.session === current.value?.id && (runner.agent ?? null) === agent,
-  );
 }
 
 watch(
@@ -152,26 +146,56 @@ const strays = computed(() =>
 
 const mainPermissions = computed(() => permissionsOf(null));
 const mainTurn = computed(() => (mainWaits(view.value) ? TURN_MARKS[view.value.turn] : null));
+const ready = computed(() => readyProposals(view.value));
+const requested = computed(() => requestedProposals(view.value));
 const waitingCount = computed(
   () =>
+    ready.value.length +
     (mainTurn.value ? 1 : 0) +
     mainPermissions.value.length +
     strays.value.length +
     (view.value?.waiting.length ?? 0),
 );
 
+// The first thing to act on, else the first button of the Desk.
+function focus(): void {
+  const target =
+    list.value?.querySelector<HTMLElement>('.main-wait, .agent') ??
+    root.value?.querySelector<HTMLElement>('button:not(:disabled)');
+  target?.focus();
+}
+
+defineExpose({ focus });
+
+const emit = defineEmits<{ proposal: [id: number] }>();
+
+async function dismissProposal(id: number): Promise<void> {
+  if (!current.value) return;
+  try {
+    await props.desk.dismissProposal(current.value.id, id);
+  } catch (error) {
+    state.error = (error as Error).message;
+  }
+}
+
+function next(): void {
+  const proposal = ready.value[0];
+  if (proposal) emit('proposal', proposal.id);
+  else if (view.value?.waiting[0]) act(view.value.waiting[0]);
+}
+
 function selectMain(): void {
   if (current.value) props.desk.select({ session: current.value.id, agent: null });
 }
 
-function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): void {
+function act(agent: AgentView, gesture?: Card): void {
   if (!current.value) return;
   void openGesture(props.desk, center, current.value.id, agent, current.value.served, gesture);
 }
 </script>
 
 <template>
-  <aside class="desk" data-testid="desk" aria-labelledby="desk-title">
+  <aside ref="root" class="desk" data-testid="desk" aria-labelledby="desk-title">
     <header>
       <h2 id="desk-title">Desk</h2>
       <span class="session" data-testid="desk-session">{{ current?.title ?? '' }}</span>
@@ -197,17 +221,46 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
               ⇅ reorder
             </button>
             <button
-              v-if="current.served && view?.waiting.length"
+              v-if="current.served && (view?.waiting.length || ready.length)"
               type="button"
               class="tool"
               data-testid="next-first"
-              aria-label="Next action of the first agent waiting"
-              @click="act(view.waiting[0]!, 'report')"
+              aria-label="Next action of the first item waiting"
+              @click="next"
             >
               next
             </button>
           </span>
         </h3>
+        <button
+          v-for="proposal in ready"
+          :key="`proposal-${proposal.id}`"
+          type="button"
+          class="main-wait"
+          :data-testid="`launch-proposal-ready-${proposal.id}`"
+          @click="emit('proposal', proposal.id)"
+        >
+          <span aria-hidden="true">🚀</span> {{ readyLine(proposal) }}
+          <span v-if="proposal.problem" class="muted" data-testid="launch-proposal-problem-row">
+            · {{ proposal.problem }}
+          </span>
+        </button>
+        <p
+          v-for="proposal in requested"
+          :key="`request-${proposal.id}`"
+          class="muted requested"
+          :data-testid="`launch-proposal-requested-${proposal.id}`"
+        >
+          {{ requestedLine(proposal) }}
+          <button
+            type="button"
+            class="tool"
+            :aria-label="`Dismiss launch request ${proposal.id}`"
+            @click="dismissProposal(proposal.id)"
+          >
+            dismiss
+          </button>
+        </p>
         <button
           v-if="mainTurn"
           type="button"
@@ -231,7 +284,7 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
           :permission="item.permission"
           :who="item.who"
         />
-        <p v-if="waitingCount === 0" class="muted">nothing</p>
+        <p v-if="waitingCount === 0 && requested.length === 0" class="muted">nothing</p>
         <p v-if="reordering" class="muted hint" role="status">
           ↑ ↓ move the focused agent · Enter or Esc done
         </p>
@@ -245,10 +298,6 @@ function act(agent: AgentView, gesture?: 'questions' | 'triage' | 'report'): voi
             :context="gaugeOf(agent.name)"
             :served="current.served"
             :reordering="reordering"
-            :harness="agent.harness ?? runnerOfAgent(agent.name)?.harness ?? undefined"
-            :model="agent.model"
-            :effort="agent.effort"
-            :workflow="workflows[agent.name] || undefined"
             @act="act(agent)"
             @answer="act(agent, 'questions')"
             @triage="act(agent, 'triage')"
@@ -395,6 +444,9 @@ ol {
 .hint {
   margin: 0 0 4px;
   font-size: var(--fs-s);
+}
+.requested {
+  margin: 0.2rem 0;
 }
 .main-wait {
   all: unset;

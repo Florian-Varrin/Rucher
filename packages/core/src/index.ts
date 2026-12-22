@@ -12,6 +12,7 @@ export {
   type ResolvedCarnet,
 } from './carnet.ts';
 export { CarnetStore } from './store.ts';
+export { AgentFeed, type FeedAttention, type FeedOutput } from './agent-feed.ts';
 export { type MoveOptions, type MoveResult, moveSession } from './move.ts';
 export {
   type FolderMove,
@@ -59,6 +60,7 @@ export {
   type LaunchHost,
   type LaunchSuggestInput,
   type LaunchSuggestion,
+  suggestAgentName,
   suggestLaunch,
 } from './launch-suggest.ts';
 export { pullRequestText } from './report.ts';
@@ -238,7 +240,7 @@ export {
   type ResumeContextOptions,
   sessionLabel,
 } from './resume.ts';
-export { PAIRING_WINDOW_MILLISECONDS, STOPPED_NOTE } from './subagents.ts';
+export { PAIRING_WINDOW_MILLISECONDS, STOP_NUDGE, STOPPED_NOTE } from './subagents.ts';
 export {
   type AgentEffect,
   agentCallContext,
@@ -251,6 +253,9 @@ export {
   prepareAgentStart,
   runsAgents,
 } from './agent-runtime.ts';
+export { type ProposalInput, threadView } from './actions/discussions.ts';
+export { type FixOutcome, launchFixes } from './actions/fixes.ts';
+export { type NextOutcome, type NextPick } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
@@ -297,6 +302,19 @@ export {
 export { DIGEST_MAX_CHARACTERS, sessionDigest } from '@rucher/render';
 export { labelStatusLine, renderStatusLine, STATUS_LINE_LABEL, stepText } from '@rucher/render';
 export { type StatusLineOptions, statusLinePath, writeStatusLine } from './status/line.ts';
+export {
+  attachableOf,
+  enrichAgent,
+  enrichProposal,
+  enrichStatusView,
+  type EnrichedAgentView,
+  type EnrichedProposalView,
+  type EnrichedSessionView,
+  type EnrichedStatusView,
+  sessionCan,
+  sessionExtras,
+  type ViewCapabilities,
+} from './status/view.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
 export type {
   AnswerResult,
@@ -359,7 +377,7 @@ export {
 } from '@rucher/config';
 export { gitCleanup, type GitCleanOptions } from './code/git-clean.ts';
 export {
-  checkDefinitions,
+  checkDraft,
   customizeDefinition,
   deleteDefinition,
   type DefinitionCategory,

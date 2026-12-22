@@ -1,7 +1,7 @@
 import { nextTick } from 'vue';
-import type { Chat } from '../chat/store.ts';
+import type { Thread } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
-import { spawnAgent } from '../desk/actions.ts';
+import { openLaunchProposal } from '../desk/actions.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Center } from './center.ts';
 
@@ -11,23 +11,35 @@ export function focusComposer(): Promise<void> {
   );
 }
 
-export function createGestures(desk: Desk, chat: Chat, launcher: Launcher, center: Center) {
-  // A discussion goes on in the main's chat: the server tells the main which item is open.
-  async function toMain(session: string): Promise<void> {
-    center.close();
-    desk.select({ session, agent: null });
-    await focusComposer();
-  }
-
+export function createGestures(desk: Desk, launcher: Launcher, center: Center) {
   return {
-    toMain,
-    async askMain(session: string, text: string): Promise<void> {
-      await chat.send({ session, agent: null }, { to: 'main' }, text, { working: [] });
-      await toMain(session);
-    },
-    async spawn(session: string, preset: Parameters<typeof spawnAgent>[3]): Promise<void> {
+    // The launch proposal a gesture made, once the state holds it.
+    async openProposal(session: string, id: number): Promise<void> {
+      const find = () =>
+        desk.state.snapshot?.workspaces
+          .flatMap((workspace) => workspace.sessions)
+          .find((candidate) => candidate.id === session)
+          ?.proposals.find((item) => item.id === id);
+      let proposal = find();
+      if (!proposal) {
+        try {
+          await desk.refresh();
+        } catch (error) {
+          center.finish((error as Error).message);
+          return;
+        }
+        proposal = find();
+      }
+      if (!proposal) {
+        center.finish(`Error: launch proposal ${id} is not in the state; see the Desk.`);
+        return;
+      }
       center.close();
-      await spawnAgent(desk, launcher, session, preset);
+      await openLaunchProposal(desk, launcher, session, proposal);
+    },
+    // A discussion opens in the center, where the card was.
+    openThread(session: string, thread: Thread): void {
+      center.open({ type: 'thread', session, agent: thread.agent, thread: thread.id });
     },
   };
 }

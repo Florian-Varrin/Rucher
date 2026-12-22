@@ -83,6 +83,7 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
   },
   later: {
     option: `- **Later:** nothing. The agent stays waiting.`,
+    after: `- **Later, after {{agent}}:** \`agent_step later_after\` with \`after: {{agent}}\`. The agent waits until {{agent}} has handed in or closed, then comes back first.`,
   },
   modify: {
     option: `- **Modify** (the question's free text): \`agent_step answered\` with \`next: running\`, then \`SendMessage\` the human's changes to the fork. It revises its work and finishes again, possibly with new questions.`,
@@ -126,6 +127,8 @@ Modify is the question's free text: \`agent_step answered\` with the human's cha
     option: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\`, then \`SendMessage\` it what to rework: it finishes again.`,
     option_server: `- **Send back to {{target}}:** \`agent_step answered\` on {{target}} with \`next: running\` and what to rework as \`note\`: the server sends it the note, and it finishes again.`,
     route: `- **Send back to {{target}},** only while it is not applied: the finding joins its list of fixes;`,
+    workflow: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something. It returns the message for {{target}}, which is back at work: \`SendMessage\` it that message. {{agent}} waits on {{target}}, then the loop goes on.`,
+    workflow_server: `- **Send back to {{target}}:** round {{round}} of {{rounds}}, \`agent_step sent_back\` on {{agent}}, with what to rework as \`note\` when the human adds something: the server sends {{target}} the report and the note, and {{agent}} waits on it.`,
   },
   spawn: {
     option: `- **Spawn {{kind}}:** launch a {{kind}} agent on this one (\`/rucher:start {{kind}} <name>\`); this agent keeps waiting for its own next action, which comes after.`,
@@ -177,9 +180,9 @@ Record each route: \`sent\`, \`fixed\` (in main), \`promoted\` (the reviewer kee
     worktree: `, in a worktree when the human allows one (without it, \`WORKTREE_REQUIRED\` gives the \`git worktree add\` command), or \`worktree: false\``,
     worktree_server: `, in a worktree the server makes (\`repo\` names it when the workspace has several repos), or \`worktree: false\` when the human wants none`,
     ask: `The agent it waited on is closed. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
-    back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
-    back_server: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it review again what changed since its findings. Its next triage sends findings back while rounds are left.`,
-    waiting: `Waits for {{agent}} to fix the findings it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
+    back: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`, then \`SendMessage\` it to check again what changed since its work was sent back. It sends work back again while rounds are left.`,
+    back_server: `- **Back to {{agent}}:** the workflow's loop, round {{round}} of {{rounds}} sent back: \`agent_step answered\` on {{agent}} with \`next: running\`: the server has it check again what changed since its work was sent back. It sends work back again while rounds are left.`,
+    waiting: `Waits for {{agent}} to rework what it was sent, round {{round}} of {{rounds}}: once {{agent}} finishes, its own next step resumes this agent. Nothing to do here until then. Once {{agent}} is closed, this agent offers Back itself.`,
     next: `Workflow run {{run}} goes on with its next step:`,
   },
 };

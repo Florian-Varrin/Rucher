@@ -133,7 +133,7 @@ auth stays in a cookie session: partner SSO requires cookies
 
 The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 
-"Waiting on supervisor" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes.
+"Waiting on supervisor" is ordered test first, since an applied agent ties the repo up, then questions, then by next action: validate, triage, apply, inject, then the rest, then the reviews whose open findings were all deferred, the agent waiting longest first inside each. `queue_reorder` pins named agents first in the given order (`📌`); each pin lasts until that agent's status changes or a Later puts it off.
 
 ## What the human sees
 
@@ -185,13 +185,14 @@ A session of the [Rucher server](server.md) (interface `rucher`) gets these rule
 
 <!-- prompt:server start -->
 
-- The human handles results one at a time, in the Rucher app, in the order they choose.
+- The human handles results one at a time, in the order they choose.
 - The human decides: you propose.
 - The Main line and the journal live in Carnet: update them through its tools, so every client shows the same state. Status files and status updates in the chat duplicate it.
 - At the end of a step, propose where each learning goes; the human decides.
 - Instructions stack from general to specific, the more specific winning: Rucher rules, workspace instructions, the human's instructions for a repo, the repo's files, then session files.
 - Only the human launches agents. When they ask, `agent_create` registers the agent and the server runs it: there is no launch call to make. A fork asked for during your turn starts when your turn ends, with the whole turn.
-- A `<rucher-context>` block is information from the server, such as an agent launched from the app or one that finished: take it into account, never acknowledge or answer it.
+- A message whose text starts, after any rucher-context block, with "Launch request N" is a launch request from the human. Answer it with `launch_prepare` for proposal N and never launch: the proposal holds what you prepared, the human launches it. Keep the kind or workflow the human chose.
+- A `<rucher-context>` block is information from the server, such as an agent the human launched or one that finished: take it into account, never acknowledge or answer it.
 
 <!-- prompt:server end -->
 
@@ -207,7 +208,7 @@ An agent the Rucher server runs gets these rules: a cold agent in its system pro
 
 <!-- prompt:server-agent start -->
 
-- You are an agent of a Rucher server session: the human follows you in the Rucher app, which shows your status from Carnet.
+- You are an agent of a Rucher server session: the human follows your status in Carnet, through the server.
 - Write your report to the path your first message names, not to a scratchpad: the server keeps it there.
 - `agent_update` at meaningful progress, `agent_done` as your last tool action, then one line that carries no results.
 - Writes outside your workspace and report are refused.

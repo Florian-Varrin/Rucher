@@ -31,10 +31,16 @@
         "blockedCause": null,
         "note": null,
         "pinned": false,
+        "later": null,
+        "laterAfter": null,
+        "recalled": false,
         "promotedFrom": "plan",
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
         "sandbox": null,
-        "target": null
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null
       },
       "mode": "fork"
     }

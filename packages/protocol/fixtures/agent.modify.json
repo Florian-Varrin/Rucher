@@ -28,10 +28,16 @@
         "blockedCause": null,
         "note": "writing src/cache.ts",
         "pinned": false,
+        "later": null,
+        "laterAfter": null,
+        "recalled": false,
         "promotedFrom": null,
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-client-13.md",
         "sandbox": null,
-        "target": null
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null
       }
     }
   }

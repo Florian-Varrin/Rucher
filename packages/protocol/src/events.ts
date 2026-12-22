@@ -2,6 +2,7 @@ import type * as z from 'zod/v4';
 import { AgentDoneEventSchema, AgentStatusEventSchema, MainContextEventSchema } from './agents.ts';
 import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
+  AttentionEventSchema,
   ChangesEventSchema,
   ChatDeltaEventSchema,
   ChatMessageEventSchema,
@@ -27,6 +28,7 @@ export const EVENTS = {
   'session.changed': finalEvent(SessionChangedEventSchema),
   'turn.changed': finalEvent(TurnChangedEventSchema),
   'journal.appended': finalEvent(JournalAppendedEventSchema),
+  attention: finalEvent(AttentionEventSchema),
 
   'chat.delta': finalEvent(ChatDeltaEventSchema),
   'chat.message': finalEvent(ChatMessageEventSchema),

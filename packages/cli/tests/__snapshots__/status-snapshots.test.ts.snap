@@ -18,9 +18,9 @@ Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 ❓ [pl] cache cc       validate · 1 question
-  2. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
-  3. 👀 [rs] auth cc        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
 Waiting on agents
   📥 [im] webhook cc  → webhook-qa
@@ -69,9 +69,9 @@ Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 ❓ [pl] cache cc       validate · 1 question
-  2. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
-  3. 👀 [rs] auth cc        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
 Waiting on agents
   📥 [im] webhook cc  → webhook-qa
@@ -114,9 +114,9 @@ exports[`rucher status snapshot, once > color 1`] = `
 [33m  ⏸ Step 1 — applying (waiting on supervisor)[39m
 
 [1mWaiting on supervisor[22m
-  1.📌 ❓ [pl] cache cc       validate · 1 question
-  2. 👀 [2m[rv][22m webhook-qa [2mcc[22m  triage · 1 finding (1 blocking) → webhook
-  3. 👀 [2m[rs][22m auth [2mcc[22m        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [2m[rs][22m auth [2mcc[22m             inject
 
 [1mWaiting on agents[22m
   📥 [2m[im][22m webhook [2mcc[22m  → webhook-qa
@@ -136,9 +136,9 @@ Main cc
   ⏸ Step 1 — applying (waiting on supervisor)
 
 Waiting on supervisor
-  1.📌 ❓ [pl] cache cc       validate · 1 question
-  2. 👀 [rv] webhook-qa cc  triage · 1 finding (1 blocking) → webhook
-  3. 👀 [rs] auth cc        inject
+  1.📌 ❓ [pl] cache cc            validate · 1 question
+  2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
+  3. 👀 [rs] auth cc             inject
 
 Waiting on agents
   📥 [im] webhook cc  → webhook-qa
@@ -177,9 +177,9 @@ Main cc
   ⏸ Step 1 — applying (waitin…
 
 Waiting on supervisor
-  1.📌 ❓ [pl] cache cc       v…
-  2. 👀 [rv] webhook-qa cc  tr…
-  3. 👀 [rs] auth cc        in…
+  1.📌 ❓ [pl] cache cc        …
+  2. 👀 [rv] webhook-qa cc·col…
+  3. 👀 [rs] auth cc          …
 
 Waiting on agents
   📥 [im] webhook cc  → webhoo…

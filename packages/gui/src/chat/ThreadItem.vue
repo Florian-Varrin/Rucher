@@ -1,21 +1,16 @@
 <script setup lang="ts">
-import { formatDuration, type StreamMode, type ThreadItem } from './thread.ts';
+import { imageUrl } from './images.ts';
+import type { ViewItem } from './thread.ts';
 import Markdown from './Markdown.vue';
-import ToolGroup from './ToolGroup.vue';
+import WorkBlock from './WorkBlock.vue';
 import type { ToolCall } from './tools.ts';
 
 defineProps<{
-  item: ThreadItem;
-  mode: StreamMode;
+  item: ViewItem;
   label: string;
   waiting: (tool: ToolCall) => boolean;
 }>();
 const emit = defineEmits<{ agent: [name: string] }>();
-
-function reasoningLabel(durationMs: number | null): string {
-  const duration = formatDuration(durationMs);
-  return duration ? `Reasoning · ${duration}` : 'Reasoning';
-}
 
 function contextLabel(lines: string[]): string {
   return `Context for the main · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
@@ -27,10 +22,14 @@ function contextLabel(lines: string[]): string {
     <span class="gutter">{{ label }}</span>
     <div class="body">
       <template v-if="item.kind === 'message'">
-        <details v-if="item.reasoning && mode === 'full'" class="reasoning" data-testid="reasoning">
-          <summary>{{ reasoningLabel(item.reasoning.durationMs) }}</summary>
-          <p>{{ item.reasoning.text }}</p>
-        </details>
+        <div v-if="item.images" class="images" data-testid="message-images">
+          <img
+            v-for="(image, index) in item.images"
+            :key="index"
+            :src="imageUrl(image)"
+            alt="attached image"
+          />
+        </div>
         <div
           v-if="item.text && item.role === 'user'"
           class="text user"
@@ -49,7 +48,7 @@ function contextLabel(lines: string[]): string {
           :text="item.text"
         />
       </template>
-      <ToolGroup v-else-if="item.kind === 'tools'" :tools="item.tools" :waiting="waiting" />
+      <WorkBlock v-else-if="item.kind === 'work'" :work="item" :waiting="waiting" />
       <details v-else-if="item.kind === 'context'" class="context" data-testid="context">
         <summary>{{ contextLabel(item.lines) }}</summary>
         <ul>
@@ -68,7 +67,7 @@ function contextLabel(lines: string[]): string {
       >
         {{ item.text }}
       </button>
-      <p v-else role="alert">{{ item.text }}</p>
+      <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     </div>
   </li>
 </template>
@@ -101,6 +100,18 @@ function contextLabel(lines: string[]): string {
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
+.images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.images img {
+  max-width: 160px;
+  max-height: 120px;
+  border-radius: 4px;
+  border: 1px solid var(--border, #2a2b30);
+}
 .text.user {
   color: var(--fg, #e6e6e3);
 }
@@ -122,22 +133,6 @@ function contextLabel(lines: string[]): string {
 .text.streaming::after {
   content: '▍';
   color: var(--accent, #f59e0b);
-}
-.reasoning {
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  margin-bottom: 0.3rem;
-}
-.reasoning summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.reasoning p {
-  white-space: pre-wrap;
-  border-left: 2px solid var(--border, #2c2e34);
-  margin: 0.3rem 0 0;
-  padding-left: 0.6rem;
-  font-style: italic;
 }
 .context {
   font-size: var(--fs-s, 11px);

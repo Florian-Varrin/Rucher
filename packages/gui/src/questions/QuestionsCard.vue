@@ -1,23 +1,27 @@
 <script setup lang="ts">
+import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import type { QuestionData } from '@rucher/protocol';
+import type { QuestionData, Thread } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { createDiscussions } from '../discussion/store.ts';
+import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import {
-  DISCUSS,
   LATER,
   nextQuestion,
   optionForKey,
   questionHeader,
   type QuestionOption,
-  questionOptions,
 } from './questions.ts';
+import { createQuestions } from './store.ts';
 
 const props = defineProps<{ desk: Desk; session: string; agent: string }>();
-const emit = defineEmits<{ close: []; discuss: [] }>();
+const emit = defineEmits<{ close: []; discuss: [thread: Thread] }>();
+const questions = createQuestions(props.desk);
+const discussions = createDiscussions(props.desk);
 
 const root = ref<HTMLElement | null>(null);
-const freeField = ref<HTMLTextAreaElement | null>(null);
+const freeField = ref<InstanceType<typeof TextEditor> | null>(null);
 const state = reactive({
   questions: [] as QuestionData[],
   discussing: [] as number[],
@@ -32,7 +36,7 @@ const state = reactive({
 });
 
 const current = computed(() => nextQuestion(state.questions, state.discussing, state.putOff));
-const options = computed(() => (current.value ? questionOptions(current.value) : []));
+const options = computed(() => current.value?.options ?? []);
 const open = computed(() => state.questions.filter((question) => question.answer === null));
 const recommendedOption = computed(() => options.value.find((option) => option.recommended));
 const offersFree = computed(() => options.value.some((option) => option.answer === null));
@@ -45,11 +49,7 @@ async function focusFirst(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    const result = await props.desk.request('questions.list', {
-      session: props.session,
-      agent: props.agent,
-      all: true,
-    });
+    const result = await questions.list(props.session, props.agent);
     state.questions = result.questions;
     state.discussing = result.discussing;
     state.error = null;
@@ -64,11 +64,7 @@ async function record(answer: string): Promise<boolean> {
   if (!question || state.busy) return false;
   state.busy = true;
   try {
-    const result = await props.desk.request('questions.answer', {
-      session: props.session,
-      agent: props.agent,
-      answers: [{ n: question.n, answer }],
-    });
+    const result = await questions.answer(props.session, props.agent, question.n, answer);
     if (answer === LATER) state.putOff.add(question.n);
     state.status = result.status;
     state.free = false;
@@ -99,19 +95,29 @@ async function answerFreely(): Promise<void> {
   if (text) await record(text);
 }
 
-// The human talks it over with the main; the item stays open until settled.
+// The supervisor talks it over with the agent in a thread; the item stays open until settled.
 async function discuss(): Promise<void> {
-  if (await record(DISCUSS)) emit('discuss');
+  const question = current.value;
+  if (!question || state.busy) return;
+  state.busy = true;
+  try {
+    emit('discuss', await discussions.open(props.session, props.agent, 'question', question.n));
+  } catch (error) {
+    state.error = (error as Error).message;
+  } finally {
+    state.busy = false;
+  }
 }
 
 function shortcut(event: KeyboardEvent): void {
   if (closesPanel(event)) {
+    event.preventDefault();
     emit('close');
     return;
   }
   if (state.free || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
-  if (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT') return;
+  if (isTyping(target)) return;
   const option = optionForKey(event.key, options.value);
   if (option) {
     event.preventDefault();
@@ -176,15 +182,15 @@ onMounted(() => {
       </p>
 
       <form class="free" @submit.prevent="answerFreely">
-        <textarea
+        <TextEditor
           v-if="state.free"
           ref="freeField"
           v-model="state.freeText"
-          rows="2"
-          aria-label="Your answer"
+          label="Your answer"
           placeholder="Your answer · Enter records it"
-          data-testid="question-free"
-          @keydown.enter.exact.prevent="answerFreely"
+          testid="question-free"
+          enter-submits
+          @submit="answerFreely"
         />
         <div class="actions">
           <button
@@ -208,10 +214,10 @@ onMounted(() => {
             type="button"
             data-testid="question-discuss"
             :disabled="state.busy"
-            title="Talk it over in the main's chat; the question stays open until settled"
+            title="Talk it over with the agent; the question stays open until settled"
             @click="discuss"
           >
-            Discuss with the main
+            Discuss with {{ agent }}
           </button>
         </div>
       </form>
@@ -296,11 +302,8 @@ kbd {
   color: var(--muted);
   margin-right: 4px;
 }
-.free textarea {
-  width: 100%;
-  box-sizing: border-box;
+.free .text-editor {
   margin-top: 8px;
-  padding: 6px;
 }
 .actions {
   display: flex;

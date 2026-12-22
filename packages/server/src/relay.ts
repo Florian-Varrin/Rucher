@@ -1,4 +1,4 @@
-import type { Change, CarnetStore, Turn } from '@rucher/core';
+import type { AgentFeed, Change, CarnetStore, Turn } from '@rucher/core';
 import type { EventName, EventPayload } from '@rucher/protocol';
 
 export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
@@ -9,7 +9,10 @@ export class Relay {
   private seq: number;
   private readonly turns = new Map<string, Turn | null>();
 
-  constructor(private readonly store: CarnetStore) {
+  constructor(
+    private readonly store: CarnetStore,
+    private readonly feed: AgentFeed,
+  ) {
     this.seq = store.lastSeq();
   }
 
@@ -37,14 +40,33 @@ export class Relay {
   }
 
   poll(notify: Notify): number {
+    const moved: Change[] = [];
     while (this.store.lastSeq() > this.seq) {
       const page = this.store.changesSince(this.seq);
       if (page.length === 0) break;
       this.seq = page.at(-1)!.seq;
       notify('changes', { changes: page });
       for (const change of page) this.derive(change, notify);
+      moved.push(...page);
     }
+    this.tell(moved, notify);
     return this.seq;
+  }
+
+  // The agents' log and what the supervisor must be called to, as this batch moved them.
+  private tell(page: readonly Change[], notify: Notify): void {
+    const { lines, attention } = this.feed.observe(page);
+    for (const line of lines) {
+      notify('chat.message', {
+        session: line.session,
+        messageId: line.id,
+        kind: 'agent',
+        about: line.agent,
+        text: line.text,
+        at: line.at,
+      });
+    }
+    for (const item of attention) notify('attention', item);
   }
 
   private derive(change: Change, notify: Notify): void {

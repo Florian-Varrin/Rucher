@@ -271,6 +271,14 @@ export function decideFindings(
   return listFindings(ctx, session, agent);
 }
 
+/** The findings of a review whose last decision came after a date. */
+export function findingsDecidedAfter(ctx: Ctx, reviewId: number, at: string): Set<number> {
+  const rows = ctx.db
+    .prepare('SELECT n FROM review_findings WHERE agent_id = ? AND decided_at > ?')
+    .all(reviewId, at) as { n: number }[];
+  return new Set(rows.map((row) => row.n));
+}
+
 export function endTriageRound(ctx: Ctx, session: string, agent: string): void {
   ctx.db
     .prepare('UPDATE review_findings SET deferred_this_round = 0 WHERE agent_id = ?')

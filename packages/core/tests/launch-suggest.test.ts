@@ -11,6 +11,7 @@ import { expect, test } from 'vite-plus/test';
 import * as z from 'zod/v4';
 import {
   type Carnet,
+  enrichStatusView,
   kindsListData,
   kindsShowData,
   type LaunchHost,
@@ -45,12 +46,11 @@ test("a fork takes the main's run and needs no mission", () => {
     runSource: "the main's",
     repos: [],
     mission: null,
-    askMain: null,
     problems: [],
   });
 });
 
-test('without a fork the card goes cold and pre-fills the mission from the task and attachments', () => {
+test('without a fork the proposal goes cold and pre-fills the mission from the task and attachments', () => {
   const { carnet, root } = withSession();
   carnet.agents.start(SESSION, { name: 'redis', task: 't', kind: 'plan' });
   const doc = join(root, 'api', 'cache.md');
@@ -75,11 +75,9 @@ test('without a fork the card goes cold and pre-fills the mission from the task 
   });
   expect(result.runSource).toMatch(/^run\.default \(/);
   expect(result.mission).toBe(
-    'Add a Redis cache to the product reads.\n\nYou are an implement agent. Attached: the plan of redis and api/cache.md.',
+    'Add a Redis cache to the product reads.\n\nAttached: the plan of redis and api/cache.md.',
   );
-  expect(result.askMain).toBe(
-    'Launch a cold implement agent for this task: Add a Redis cache to the product reads. Attached: the plan of redis and api/cache.md. Write its mission, then launch it: `agent_create` with `kind: implement`, `cold: true` and the attachments.',
-  );
+  expect(result.name).toBe('add-redis-cache');
   // A read stores no document.
   expect(carnet.references.list(SESSION, { all: true })).toEqual([]);
 });
@@ -133,14 +131,13 @@ test('a workflow suggests its first step; a run its next spawn with what the ste
   carnet.agents.promoteWith(SESSION, 'cart', { kind: 'implement', worktree: '/wt/cart' });
   finish('## Done\n\n- cart\n');
   const result = suggest(carnet, { workflowRun: 1, mode: 'cold', task: 'Review the cart' });
-  expect(result).toMatchObject({ kind: 'review', workflow: 'feature', stepIndex: 2 });
-  expect(result.mission).toMatch(
-    /^Review the cart\.\n\nYou are a review agent, step 3 of the feature workflow\./,
-  );
-  // The main is not told what Carnet attaches from the step before.
-  expect(result.askMain).toBe(
-    'Launch a cold review agent as step 3 of the feature workflow for this task: Review the cart. Write its mission, then launch it: `agent_create` with `workflow_run: 1` and `cold: true`.',
-  );
+  expect(result).toMatchObject({
+    kind: 'review',
+    workflow: 'feature',
+    stepIndex: 2,
+    problems: [],
+  });
+  expect(result.mission).toMatch(/^Review the cart\.\n\nStep 3 of the feature workflow\./);
 });
 
 test('a main above context.coldAbove suggests cold', () => {
@@ -168,6 +165,7 @@ test('the kinds and workflows reads match the protocol', () => {
     abbr: 'pl',
     mode: 'fork',
     access: ['read-only'],
+    target: 'none',
     problems: false,
   });
   const plan = kindsShowData(carnet.kinds(), 'plan');
@@ -189,4 +187,80 @@ test('the kinds and workflows reads match the protocol', () => {
   parses(WorkflowsShowResultSchema, feature);
   expect(feature.workflow?.steps[2]).toMatchObject({ kind: 'review', via: 'spawn' });
   expect(() => workflowsShowData(carnet.workflows(), 'nope')).toThrow(/No workflow named nope/);
+});
+
+test('targets are main and the open worktree agents at rest; none for a kind with no target', () => {
+  const { carnet, root } = withSession();
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
+  expect(suggest(carnet, { kind: 'plan' }).targets).toEqual([]);
+  carnet.agents.create(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'implement',
+    worktree: '/wt/cart',
+  });
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main']);
+  const path = join(root, 'cart.md');
+  writeFileSync(path, '## Done\n\n- cart\n');
+  carnet.agents.finishWith(SESSION, 'cart', { reportPath: path });
+  expect(suggest(carnet, { kind: 'review' }).targets).toEqual(['main', 'cart']);
+});
+
+test('attachable lists what each agent with a report hands on, a plan only from a kind that produces one', () => {
+  const { carnet, root } = withSession();
+  const finish = (name: string) => {
+    const path = join(root, `${name}.md`);
+    writeFileSync(path, '## Plan\n\n1. Step\n');
+    carnet.agents.finishWith(SESSION, name, { reportPath: path });
+  };
+  carnet.agents.create(SESSION, { name: 'redis', task: 't', kind: 'plan' });
+  carnet.agents.create(SESSION, { name: 'scan', task: 't', kind: 'research' });
+  const attachable = () =>
+    enrichStatusView(carnet.status.view({ all: true }), { compact: false }).sessions[0]!.attachable;
+  expect(attachable()).toEqual([]);
+  finish('redis');
+  finish('scan');
+  expect(attachable()).toEqual([
+    {
+      label: 'the plan of redis',
+      attachment: { type: 'deliverable', agent: 'redis', section: 'plan' },
+    },
+    {
+      label: 'the report of redis',
+      attachment: { type: 'deliverable', agent: 'redis', section: 'report' },
+    },
+    { label: 'For the main of redis', attachment: { type: 'for_main', agent: 'redis' } },
+    {
+      label: 'the report of scan',
+      attachment: { type: 'deliverable', agent: 'scan', section: 'report' },
+    },
+    { label: 'For the main of scan', attachment: { type: 'for_main', agent: 'scan' } },
+  ]);
+  const view = carnet.status.view({ all: true });
+  const archived = { ...view, sessions: [{ ...view.sessions[0]!, age: 'archived' as const }] };
+  expect(enrichStatusView(archived, { compact: false }).sessions[0]!.attachable).toEqual([]);
+});
+
+test('a cold launch with a blank mission is a problem; the mission left out is not', () => {
+  const { carnet } = withSession();
+  expect(suggest(carnet, { kind: 'review', mode: 'cold', target: 'main' }).problems).toEqual([]);
+  expect(
+    suggest(carnet, { kind: 'review', mode: 'cold', target: 'main', mission: ' ' }).problems,
+  ).toEqual([expect.stringMatching(/needs a mission/)]);
+  expect(
+    suggest(carnet, { kind: 'review', mode: 'cold', target: 'main', mission: 'Review it.' })
+      .problems,
+  ).toEqual([]);
+});
+
+test('name and label come from the task, else from the mission', () => {
+  const { carnet } = withSession();
+  expect(suggest(carnet, { kind: 'plan', task: 'Cache the reads. Quickly.' })).toMatchObject({
+    name: 'cache-reads-quickly',
+    label: 'Cache the reads.',
+  });
+  expect(
+    suggest(carnet, { kind: 'plan', mission: 'Index the orders table. Then report.' }),
+  ).toMatchObject({ name: 'index-orders-table', label: 'Index the orders table.' });
+  expect(suggest(carnet, { kind: 'plan' })).toMatchObject({ name: null, label: null });
 });

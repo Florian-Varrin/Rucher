@@ -1,0 +1,26 @@
+{
+  "method": "agent.next",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "method": "agent.next",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-client",
+      "option": {
+        "type": "spawn",
+        "kind": "review",
+        "workflowRun": 4
+      }
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 38,
+    "result": {
+      "done": "Spawn review: its launch proposal is ready.",
+      "open": "proposal",
+      "proposal": 3
+    }
+  }
+}

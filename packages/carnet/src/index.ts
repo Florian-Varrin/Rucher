@@ -1,4 +1,5 @@
 export * from './agent-json.ts';
+export * from './agent-lines.ts';
 export * from './agents.ts';
 export * from './changes.ts';
 export * from './context.ts';
@@ -14,6 +15,7 @@ export * from './discussions.ts';
 export * from './end-steps.ts';
 export * from './events.ts';
 export * from './findings.ts';
+export * from './launch-proposals.ts';
 export * from './main-context.ts';
 export * from './merge.ts';
 export * from './observed-run.ts';

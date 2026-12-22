@@ -38,7 +38,7 @@ A typical day:
 3. Let the main agent launch agents; handle their results one by one from "Waiting on supervisor".
 4. Quit when done; `rucher resume shop-auth` the next day; `rucher log --md` when you want the day's trace in a file.
 
-A server session runs without a Claude Code terminal: `rucher new shop-auth --interface rucher` opens `rucher server chat`, or the GUI (`packages/gui`) talks to the same server. See [the Rucher server](server.md).
+A server session runs without a Claude Code terminal: `rucher new shop-auth --interface rucher` opens it in the desktop app (`rucher-desktop`, or `rucher server chat` when the app is not on the PATH). See [the Rucher server](server.md).
 
 ## Shell completion
 

@@ -119,11 +119,19 @@ export function subagentStop(stdinText: string, io: Io): number {
       payload,
       io,
       (carnet) => {
+        const names = hooks.subagentNames(payload);
+        const nudge = payload.stop_hook_active
+          ? undefined
+          : carnet.agents.nudgeSubagent(payload.session_id, payload.agent_id, names);
+        if (nudge) {
+          io.stdout(`${JSON.stringify({ decision: 'block', reason: nudge })}\n`);
+          return;
+        }
         const transcript = payload.agent_transcript_path;
         carnet.agents.stopSubagent(
           payload.session_id,
           payload.agent_id,
-          hooks.subagentNames(payload),
+          names,
           transcript ? claudeTranscriptUsage(transcript) : undefined,
         );
       },

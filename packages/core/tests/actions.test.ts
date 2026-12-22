@@ -283,12 +283,14 @@ const CLI_SOURCE = join(import.meta.dirname, '..', '..', 'cli', 'src');
 
 // The data-access modules: one function per statement, reached through the facade's actions.
 const LOW_LEVEL = new Set([
+  'agent-lines.ts',
   'agents.ts',
   'changes.ts',
   'decisions.ts',
   'discussions.ts',
   'events.ts',
   'findings.ts',
+  'launch-proposals.ts',
   'main-context.ts',
   'merge.ts',
   'move.ts',

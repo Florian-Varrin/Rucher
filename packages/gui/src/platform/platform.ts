@@ -1,12 +1,47 @@
 import type { Transport } from '@rucher/protocol';
 
+export interface CliVersion {
+  version: string;
+  protocolVersion: number;
+}
+
+export interface OpenTarget {
+  session: string;
+  // null: the session's main.
+  agent: string | null;
+}
+
+export interface Notification {
+  title: string;
+  body: string;
+  // What a click on the notification opens.
+  target?: OpenTarget;
+}
+
+export interface NativeImage {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  data: string;
+  bytes: number;
+}
+
 // What the GUI asks of its host. `tauri` runs in the desktop shell; `web` in a plain browser,
 // where native gestures do nothing or fall back to what the browser offers.
 export interface Platform {
   readonly id: 'tauri' | 'web';
   connect(): Promise<Transport>;
   startServer(): Promise<void>;
-  notify(title: string, body: string): void;
+  // The app's own version, and what the installed CLI says of itself; the web host has neither.
+  version?(): Promise<string | null>;
+  cliVersion?(): Promise<CliVersion>;
+  notify(notification: Notification): void;
+  // The app is opened on a session or an agent: a notification click, or a second launch.
+  onOpen?(listener: (target: OpenTarget) => void): () => void;
+  // Paths dropped on the window; the web host has none, its drops are handled in the views.
+  onDrop?(listener: (paths: string[]) => void): () => void;
+  pickFiles?(options: { images?: boolean }): Promise<string[]>;
+  // Only a path that was dropped or picked can be read; the web host reads files in the page.
+  readImage?(path: string): Promise<NativeImage>;
+  // How many items wait on the supervisor, for the tray.
+  setWaiting?(count: number): void;
   editText(text: string): Promise<string | null>;
-  pickFile(): Promise<string | null>;
 }

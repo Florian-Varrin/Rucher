@@ -1,6 +1,12 @@
 import { RucherError } from '@rucher/protocol';
 import type { DatabaseSync } from 'node:sqlite';
-import { CHANGES_TABLE, changeTriggers, DISCUSSION_CHANGE_SOURCE } from './changes-schema.ts';
+import {
+  CHANGES_TABLE,
+  changeTriggers,
+  DISCUSSION_CHANGE_SOURCE,
+  LAUNCH_PROPOSAL_CHANGE_SOURCE,
+  type ChangeSource,
+} from './changes-schema.ts';
 import {
   SEARCH_BACKFILL,
   SEARCH_TABLES,
@@ -21,6 +27,16 @@ const DISPOSABLE_SESSION = `workspace IS NULL
   AND NOT EXISTS (SELECT 1 FROM notes WHERE notes.session = sessions.id OR notes.dropped_session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM note_citations WHERE note_citations.session = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM sessions AS child WHERE child.parent_id = sessions.id)`;
+
+// The launch table's feed source as v35 created it, frozen: v36 renames the table.
+const V35_LAUNCH_CARD_CHANGE_SOURCE: ChangeSource = {
+  table: 'launch_cards',
+  entity: 'launch_card',
+  id: '{r}.id',
+  session: '{r}.session',
+  workspace: '(SELECT workspace FROM sessions WHERE sessions.id = {r}.session)',
+  payload: "json_object('status', {r}.status)",
+};
 
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
@@ -977,6 +993,72 @@ CREATE INDEX sessions_harness_pid ON sessions(interface, harness_pid, hooked_at)
 ${SEARCH_TRIGGERS_V34}
 ${changeTriggers(V22_CHANGE_SOURCES.filter((source) => source.table === 'sessions'))}
 `,
+  // A launch the human asked of the main: the request, then the card the main prepared for it.
+  `
+CREATE TABLE launch_cards (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('requested', 'ready', 'launched', 'dismissed')),
+  request TEXT NOT NULL,
+  card TEXT,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX launch_cards_session ON launch_cards(session, status);
+${changeTriggers([V35_LAUNCH_CARD_CHANGE_SOURCE])}
+`,
+  // A launch proposal is what a launch card was called.
+  `
+DROP TRIGGER IF EXISTS launch_cards_changes_insert;
+DROP TRIGGER IF EXISTS launch_cards_changes_update;
+DROP TRIGGER IF EXISTS launch_cards_changes_delete;
+DROP INDEX launch_cards_session;
+ALTER TABLE launch_cards RENAME TO launch_proposals;
+ALTER TABLE launch_proposals RENAME COLUMN card TO fields;
+CREATE INDEX launch_proposals_session ON launch_proposals(session, status);
+UPDATE changes SET entity = 'launch_proposal' WHERE entity = 'launch_card';
+${changeTriggers([LAUNCH_PROPOSAL_CHANGE_SOURCE])}
+`,
+  // The agents' log in the main's chat: what changed on the agents, said once and kept a week.
+  `
+CREATE TABLE agent_lines (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  at TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX agent_lines_session ON agent_lines(session, at);
+`,
+  // A discussion is a thread with its agent: the agent's proposal, where the thread begins in the
+  // agent's transcript, and where each of its turns begins.
+  `
+ALTER TABLE discussions ADD COLUMN proposal TEXT;
+ALTER TABLE discussions ADD COLUMN started_at_ref TEXT;
+CREATE TABLE discussion_turns (
+  id INTEGER PRIMARY KEY,
+  discussion_id INTEGER NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  start_ref TEXT NOT NULL
+);
+CREATE INDEX discussion_turns_discussion ON discussion_turns(discussion_id);
+`,
+  // Later: an item put off to the end of the queue, or until a given agent has handed in. The agent
+  // waited on releases its waiting items when it leaves running or blocked, or closes.
+  `
+ALTER TABLE agents ADD COLUMN later TEXT CHECK (later IN ('plain', 'after', 'recalled'));
+ALTER TABLE agents ADD COLUMN later_after TEXT;
+CREATE TRIGGER agents_later_release AFTER UPDATE OF status ON agents
+WHEN NEW.status NOT IN ('running', 'blocked')
+BEGIN
+  UPDATE agents SET later = 'recalled'
+  WHERE session = NEW.session AND later = 'after' AND later_after = NEW.name;
+END;
+`,
+  // Why a proposal the server made was not launched, for the supervisor to read.
+  `ALTER TABLE launch_proposals ADD COLUMN problem TEXT;`,
+  // When a thread's turn ended: what the transcript records later is not the thread's.
+  `ALTER TABLE discussion_turns ADD COLUMN ended_at TEXT;`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

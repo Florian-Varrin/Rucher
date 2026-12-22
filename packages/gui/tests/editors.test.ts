@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { type Client } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { type RunningServer, startServer } from '@rucher/server';
@@ -10,6 +10,7 @@ import { seed, WORKSPACE } from '../dev/seed.ts';
 import {
   draftParams,
   kindFields,
+  kindFieldStart,
   kindForm,
   newDraft,
   workflowFields,
@@ -43,7 +44,7 @@ async function editorsOnServer() {
     env,
     version: '0.0.0-test',
     harness: () => scriptedHarness(),
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     idleMinutes: 0,
   });
   client = await connectOrSpawn({ socketPath: server.socketPath, clientInfo: { name: 't' } });
@@ -194,5 +195,31 @@ test('a workflow shows its chain on one line, and the gestures of its kinds', as
   expect(state.gestures.plan).toBe('question → plan');
   expect(Object.keys(state.gestures)).toEqual(
     expect.arrayContaining(['plan', 'implement', 'review']),
+  );
+});
+
+test('the defaults and the resolved draft come from the server', async () => {
+  const editors = await editorsOnServer();
+  const { state } = editors;
+  expect(state.defaults.kinds).toMatchObject({ mode: 'fork', target: 'none' });
+  expect(kindFieldStart('access', {}, state.defaults.kinds!)).toEqual(state.defaults.kinds!.access);
+  expect(kindFieldStart('abbr', { abbr: 'rv' }, state.defaults.kinds!)).toBe('rv');
+
+  editors.create('user');
+  Object.assign(state.draft!, { name: 'sec-review', extends: 'review', body: 'Review.' });
+  Object.assign(state.draft!.kind, { abbr: 'sr' });
+  editors.changed();
+  await vi.waitFor(() => expect(state.resolved).toMatchObject({ name: 'sec-review', abbr: 'sr' }));
+  expect(state.resolved).toMatchObject({ produces: ['findings'] });
+
+  await editors.setCategory('workflows');
+  expect(state.defaults.workflows).toEqual({ via: 'spawn', loop: { back: 'resume source' } });
+  editors.create('user');
+  Object.assign(state.draft!, { name: 'my-flow', extends: 'feature' });
+  editors.changed();
+  await vi.waitFor(() =>
+    expect(
+      (state.resolved as { steps: { kind: string }[] } | null)?.steps.map((s) => s.kind),
+    ).toEqual(['plan', 'implement', 'review']),
   );
 });

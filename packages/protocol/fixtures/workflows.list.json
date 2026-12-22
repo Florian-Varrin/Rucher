@@ -12,6 +12,12 @@
     "jsonrpc": "2.0",
     "id": 52,
     "result": {
+      "defaults": {
+        "via": "spawn",
+        "loop": {
+          "back": "resume source"
+        }
+      },
       "workflows": [
         {
           "name": "bugfix",

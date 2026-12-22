@@ -24,60 +24,18 @@ export const TURN_MARKS: Record<Turn, { emoji: string; label: string }> = {
   failed: { emoji: '⚠', label: 'turn failed' },
 };
 
-// `@rucher/render`'s runTag.
-const HARNESS_SHORT: Record<string, string> = { 'claude-code': 'cc', 'grok-build': 'gb' };
-
-export interface RunParts {
-  harness?: string | null | undefined;
-  model?: string | null | undefined;
-  effort?: string | null | undefined;
-}
-
-export function runTag(run: RunParts): string | null {
-  const harness = run.harness && (HARNESS_SHORT[run.harness] ?? run.harness);
-  const model = run.model && run.model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
-  const parts = [harness, model, run.effort].filter(Boolean);
-  return parts.length > 0 ? parts.join('·') : null;
+export function shortModel(model: string): string {
+  return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
 }
 
 export function statusEmoji(status: string): string {
   return STATUS_EMOJI[status] ?? '';
 }
 
-function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? '' : 's'}`;
-}
-
-function actionDetail(agent: AgentView): string | null {
-  const { questions = 0, findings } = agent.detail;
-  if (agent.action === 'validate' || agent.action === 'answer') {
-    if (questions > 0) return plural(questions, 'question');
-    return agent.status === 'answer' ? 'questions' : 'plan';
-  }
-  if (agent.action === 'unblock') return `environment: ${agent.blockedCause ?? '?'}`;
-  if (agent.action !== 'triage') return null;
-  const pending = findings?.pending ?? 0;
-  const deferred = findings?.deferred ?? 0;
-  const blocking = findings?.blocking ?? 0;
-  const onlyDeferred = deferred > 0 && deferred === pending;
-  const parts = [
-    onlyDeferred ? `${deferred} deferred` : null,
-    !onlyDeferred && pending > 0 ? plural(pending, 'finding') : null,
-    blocking > 0 ? `(${blocking} blocking)` : null,
-    agent.target ? `→ ${agent.target}` : null,
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(' ') : null;
-}
-
-// What the human does next on a waiting agent, what a blocked one waits on, what a running one is.
-export function agentAction(agent: AgentView): string | null {
-  if (agent.blocked) return `→ ${agent.blockedOn}`;
-  if (agent.status === 'running') {
-    if (agent.promotedFrom) return `promoted from ${agent.promotedFrom}`;
-    return agent.origin ? `from ${agent.origin}` : null;
-  }
-  const detail = actionDetail(agent);
-  return detail ? `${agent.action} · ${detail}` : agent.action;
+// The workflow step of an agent, as the supervisor reads it: "ship 2/5".
+export function stepLabel(agent: Pick<AgentView, 'step'>): string | null {
+  const { step } = agent;
+  return step ? `${step.workflow} ${step.index + 1}/${step.of}` : null;
 }
 
 export function mainLine(view: Pick<SessionView, 'main' | 'turn'>): {
@@ -94,21 +52,18 @@ export function mainLine(view: Pick<SessionView, 'main' | 'turn'>): {
   return { emoji: mark.emoji, text: main ? `${main.text} (${mark.label})` : mark.label };
 }
 
-// The cards an agent opens: its open questions come before any other gesture, as in interactive mode.
-export function gesturesOf(agent: AgentView): { answer: boolean; triage: boolean } {
-  const answer = (agent.detail.questions ?? 0) > 0;
-  return { answer, triage: !answer && (agent.detail.findings?.pending ?? 0) > 0 };
-}
+export type Card = 'questions' | 'triage' | 'report';
 
-// What a Waiting row opens: the first of its gesture buttons, or nothing when it shows none.
-export function rowGesture(
-  agent: AgentView,
-  served: boolean,
-): 'questions' | 'triage' | 'report' | null {
-  if (!served || agent.blocked || agent.status === 'running') return null;
-  const gestures = gesturesOf(agent);
-  if (gestures.answer) return 'questions';
-  return gestures.triage ? 'triage' : 'report';
+// The card a waiting agent opens, from the action the server computed; none while it works or is
+// blocked. A discussing agent opens what is still to decide.
+export function cardOf(agent: AgentView): Card | null {
+  if (agent.blocked || agent.status === 'running') return null;
+  if (agent.status === 'answer') return 'questions';
+  if (agent.action === 'discuss') {
+    if ((agent.detail.questions ?? 0) > 0) return 'questions';
+    return (agent.detail.findings?.pending ?? 0) > 0 ? 'triage' : 'report';
+  }
+  return agent.action === 'triage' ? 'triage' : 'report';
 }
 
 // Whether the main waits for the supervisor in its chat: its turn waits or failed.

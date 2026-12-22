@@ -47,6 +47,7 @@ export {
   kindBases,
   kindRoot,
   KINDS_DIRECTORY,
+  kindMerged,
   kindSnapshot,
   loadKinds,
   requireKind,
@@ -58,7 +59,9 @@ export {
   requireWorkflow,
   type WorkflowRegistry,
   WORKFLOWS_DIRECTORY,
+  workflowMerged,
   workflowSnapshot,
+  workflowStepProblems,
 } from './workflow-registry.ts';
 export {
   type Definition,

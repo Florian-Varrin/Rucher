@@ -1,6 +1,6 @@
 import type { FinalMethodName } from './methods.ts';
 
-// What a GUI does, a main does with a tool (parity): each final method names the action it calls
+// What a client does, a main does with a tool (parity): each final method names the action it calls
 // (a path on the Carnet facade, or `runners.<method>` on the server) and the MCP tool a server
 // main gets for it. A method with no tool says why.
 export interface ParityEntry {
@@ -11,7 +11,8 @@ export interface ParityEntry {
 
 const CLIENT = 'Client plumbing: a main has no use for it';
 const HUMAN = "The human's gesture on a session, never a main's";
-const KINDS = 'For the launch card; a main names a kind or a workflow and agent_create resolves it';
+const KINDS =
+  'For the launch proposal; a main names a kind or a workflow and agent_create resolves it';
 const EDITORS =
   "The editors' gesture; a main edits a definition file like any other, rucher kinds check checks it";
 
@@ -39,20 +40,38 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'launch.suggest': {
     action: 'suggestLaunch',
     tool: null,
-    reason: "The launch card's defaults; a main's agent_create resolves them as it launches",
+    reason: "The launch proposal's defaults; a main's agent_create resolves them as it launches",
+  },
+  'launch.request': {
+    action: 'runners.request',
+    tool: null,
+    reason: "The human's instruction to the main, which prepares the proposal",
+  },
+  'launch.prepare': { action: 'launchProposals.prepare', tool: 'launch_prepare' },
+  'launch.dismiss': {
+    action: 'launchProposals.dismiss',
+    tool: null,
+    reason: "The human's gesture on a proposal, never a main's",
   },
   'agent.create': { action: 'agents.create', tool: 'agent_create' },
   'agent.list': { action: 'status.session', tool: 'agent_list' },
   'agent.context': {
     action: 'loaded',
     tool: null,
-    reason: "The GUI's context panel; a main reads agent_brief",
+    reason: "A client's context panel; a main reads agent_brief",
   },
   'agent.report': { action: 'agents.summary', tool: 'agent_report' },
   'agent.promote': { action: 'agents.promoteWith', tool: 'agent_promote' },
   'agent.inject': { action: 'agents.inject', tool: 'agent_inject' },
   'agent.modify': { action: 'agents.modify', tool: 'agent_modify' },
   'agent.close': { action: 'agents.drop', tool: 'agent_drop' },
+  'agent.later': { action: 'agents.later', tool: 'agent_step' },
+  'agent.next': {
+    action: 'agents.next',
+    tool: null,
+    reason:
+      "The supervisor's pick among a waiting agent's options; a main takes the same steps with its own tools, as agent_report's next: text says",
+  },
   'queue.reorder': { action: 'agents.reorderQueue', tool: 'queue_reorder' },
   'chat.send': { action: 'runners.send', tool: null, reason: "The human's message to the main" },
   'chat.interrupt': { action: 'runners.interrupt', tool: null, reason: HUMAN },
@@ -62,6 +81,21 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'questions.answer': { action: 'agents.answer', tool: 'agent_answer' },
   'findings.list': { action: 'findings.list', tool: 'review_findings' },
   'findings.decide': { action: 'findings.decideAndClose', tool: 'review_decide' },
+  'discussion.open': {
+    action: 'discussions.openThread',
+    tool: null,
+    reason: 'A main opens a discussion with discuss in review_decide or agent_answer',
+  },
+  'discussion.list': {
+    action: 'discussions.listThreads',
+    tool: null,
+    reason: 'A main reads the discussions in review_findings and agent_questions',
+  },
+  'discussion.settle': {
+    action: 'discussions.settlement',
+    tool: null,
+    reason: 'A main settles a discussed item with agent_answer or review_decide',
+  },
   'permission.resolve': {
     action: 'runners.resolvePermission',
     tool: null,
@@ -96,5 +130,5 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   session_new: 'A client names a session at session.create',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:
-    "Code domain until step 5: apply steps stay the main's until the server applies; a client asks the main",
+    "Code domain until step 5: apply steps stay the main's until the server applies; a client's agent.next asks the main. Its later steps are agent.later, its sent_back step a client's agent.next send-back",
 };

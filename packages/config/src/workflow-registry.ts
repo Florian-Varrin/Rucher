@@ -5,7 +5,9 @@ import {
   WorkflowDefinitionSchema,
   type WorkflowFields,
   WorkflowFieldsSchema,
+  WorkflowStepSchema,
   type WorkflowStep,
+  type WorkflowDraftDefinition,
 } from '@rucher/protocol';
 import { parseFrontmatter } from './frontmatter.ts';
 import { kindDirectories, type KindRegistry } from './kind-registry.ts';
@@ -39,6 +41,23 @@ function workflowFields(meta: Record<string, unknown>): WorkflowFields {
   );
 }
 
+// A step keeps the fields that parse, so the steps after it keep their place.
+function workflowFieldsPartial(meta: Record<string, unknown>): WorkflowFields {
+  if (!Array.isArray(meta.steps)) return {};
+  const steps = meta.steps.map((step: unknown) => {
+    const fields: Record<string, unknown> = {};
+    if (step === null || typeof step !== 'object') return fields;
+    for (const [key, schema] of Object.entries(WorkflowStepSchema.shape)) {
+      const value = (step as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      const parsed = schema.safeParse(value);
+      if (parsed.success) fields[key] = parsed.data;
+    }
+    return fields;
+  });
+  return steps.length ? { steps } : {};
+}
+
 function builtIns(): { name: string; value: WorkflowFields; body: string }[] {
   return BUILT_IN_WORKFLOWS.map((workflow) => {
     const { meta, body } = parseFrontmatter(workflow.source);
@@ -70,7 +89,10 @@ function mergeSteps(
   return [...merged, ...child.slice(base.length)];
 }
 
-function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): string[] {
+export function workflowStepProblems(
+  steps: readonly WorkflowStep[],
+  kinds: KindRegistry,
+): string[] {
   const problems: string[] = [];
   // The step whose agent a promotion continues: its run is the agent's.
   let origin = 0;
@@ -121,14 +143,9 @@ function stepProblems(steps: readonly WorkflowStep[], kinds: KindRegistry): stri
       if (step.via !== 'spawn') {
         problems.push(`${label}: loop needs via spawn, a new agent looping with the one before`);
       }
-      const produces = kind.value.produces;
-      if (
-        parseThen(step.loop.back)?.primitive !== 'resume source' ||
-        !Array.isArray(produces) ||
-        !produces.includes('findings')
-      ) {
+      if (parseThen(step.loop.back)?.primitive !== 'resume source') {
         problems.push(
-          `${label}: loop back resume source on a kind that hands in findings: each round sends findings back`,
+          `${label}: loop back must be resume source: only it sends work back to the step before`,
         );
       }
       const exhausted = step.loop.exhausted;
@@ -157,6 +174,7 @@ export function loadWorkflows(
     builtIns: builtIns(),
     directories: definitionDirectories(WORKFLOWS_DIRECTORY, userFolder, workspace),
     parse: (meta) => workflowFields(meta),
+    parsePartial: workflowFieldsPartial,
     merge: (base, child) => {
       const steps = mergeSteps(base.steps, child.steps);
       return steps ? { steps } : {};
@@ -171,7 +189,7 @@ export function loadWorkflows(
         step.kind === undefined ? [`step ${index + 1}: kind is required`] : [],
       );
       if (kindless.length) return [...clash, ...kindless];
-      return [...clash, ...stepProblems(fields.steps as WorkflowStep[], kinds)];
+      return [...clash, ...workflowStepProblems(fields.steps as WorkflowStep[], kinds)];
     },
   });
 }
@@ -183,6 +201,16 @@ export function workflowSnapshot(resolved: Resolved<WorkflowFields>): WorkflowDe
     steps: resolved.value.steps,
     notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
   });
+}
+
+/** What a definition holds once merged with its bases, its steps as far as they are set. */
+export function workflowMerged(resolved: Resolved<WorkflowFields>): WorkflowDraftDefinition {
+  return {
+    name: resolved.name,
+    layer: resolved.layer,
+    steps: resolved.value.steps ?? [],
+    notes: resolved.chain.find((definition) => definition.body)?.body ?? '',
+  };
 }
 
 export function findWorkflow(

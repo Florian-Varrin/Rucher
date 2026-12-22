@@ -3,13 +3,14 @@ import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   createClient,
+  encodeLine,
   ERROR_CODES,
   handshake,
   memoryTransportPair,
   type MethodResult,
+  notification,
   type Transport,
 } from '@rucher/protocol';
-import agentListFixture from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -31,7 +32,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 
@@ -44,7 +44,7 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
   await desk.resolvePermission('perm-3', 'allow');
-  await desk.resolvePermission('perm-ask', 'allow', { 'Which cache store?': 'Redis' });
+  await desk.resolvePermission('perm-ask', 'allow', { 0: 'Redis' });
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 
@@ -59,7 +59,14 @@ test('a permission card offers allow for the session with its grants', async () 
   expect(html).toContain('data-testid="permission-allow-session"');
   expect(html).toContain('Bash(pnpm add:*)');
   expect(html).toContain('Asked by the permission mode');
-  const bare = { id: 'p', tool: 'Bash', input: { command: 'ls' } };
+  const bare = {
+    id: 'p',
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run' as const,
+    raw: { command: 'ls' },
+    toolCallId: 'toolu_p',
+  };
   const without = await renderToString(
     createSSRApp(PermissionCard, { desk, permission: bare, who: 'impl' }),
   );
@@ -68,6 +75,30 @@ test('a permission card offers allow for the session with its grants', async () 
   expect(desk.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
     card!.id,
   );
+});
+
+test("a question the main asks reads from the permission's question, not its raw input", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const asked = desk.state.snapshot!.runners[0]!.permissions.find(
+    (item) => item.id === 'perm-ask',
+  )!;
+  const html = await renderToString(
+    createSSRApp(PermissionCard, { desk, permission: asked, who: 'main' }),
+  );
+  expect(html).toContain('main asks');
+  expect(html).toContain('Which cache store for the sessions?');
+  expect(html).toContain('data-testid="ask-option-1-2"');
+  expect(html).toContain('data-testid="ask-answer"');
+  const plain = await renderToString(
+    createSSRApp(PermissionCard, {
+      desk,
+      permission: { ...asked, question: undefined },
+      who: 'main',
+    }),
+  );
+  expect(plain).not.toContain('ask-answer');
+  expect(plain).toContain('data-testid="permission-allow"');
 });
 
 test('the mock refuses what its fixtures do not play', async () => {
@@ -161,7 +192,6 @@ function recordingPlatform(options: { failures?: number } = {}) {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
   return { platform, connections, drop };
 }
@@ -267,12 +297,44 @@ test('the heartbeat reads the state again only when the feed moved without it', 
   desk.stop();
 });
 
-test('a new wait notifies for a server session only, not a terminal one', async () => {
+test('an attention event notifies with its target', async () => {
+  const notified: unknown[] = [];
+  let server!: Transport;
+  const desk = createDesk({
+    ...mockPlatform(),
+    connect() {
+      const [client, transport] = memoryTransportPair();
+      server = transport;
+      serveMock(transport);
+      return Promise.resolve(client);
+    },
+    notify: (notification) => notified.push(notification),
+  });
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const send = (params: Record<string, unknown>) =>
+    server.send(encodeLine(notification('attention', params)));
+  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on supervisor', body: 'plan' });
+  send({ session, reason: 'permission', title: 'Permission', body: 'main' });
+  await vi.waitFor(() => expect(notified).toHaveLength(2));
+  desk.stop();
+  expect(notified).toEqual([
+    { title: 'Waiting on supervisor', body: 'plan', target: { session, agent: 'plan' } },
+    { title: 'Permission', body: 'main', target: { session, agent: null } },
+  ]);
+});
+
+test('the tray counts what waits in server sessions only', async () => {
   const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
   const server = state.workspaces[0]!.sessions[0]!;
-  const terminal = { ...structuredClone(server), id: 'terminal', interface: 'claude-code' };
-  state.workspaces[0]!.sessions.push(terminal);
-  const notified: string[] = [];
+  server.waitingCount = 2;
+  state.workspaces[0]!.sessions.push({
+    ...structuredClone(server),
+    id: 'terminal',
+    mode: 'interactive',
+    waitingCount: 5,
+  });
+  const counts: number[] = [];
   const desk = createDesk({
     ...mockPlatform(),
     connect() {
@@ -280,16 +342,11 @@ test('a new wait notifies for a server session only, not a terminal one', async 
       serveMock(transport, state);
       return Promise.resolve(client);
     },
-    notify: (_title, body) => notified.push(body),
+    setWaiting: (count) => counts.push(count),
   });
   await desk.start();
-
-  const agent = agentListFixture.response.result.agents[0]!;
-  server.waiting.push({ ...agent, name: 'on-server' } as never);
-  terminal.waiting.push({ ...agent, name: 'in-terminal' } as never);
-  await desk.resolvePermission('perm-3', 'allow');
   desk.stop();
-  expect(notified).toEqual(['on-server']);
+  expect(counts.at(-1)).toBe(2);
 });
 
 async function renderDesk(
@@ -333,7 +390,14 @@ test('a permission of a running agent shows once, in Waiting under its agent nam
   const running = sessionView.agents.find((agent) => agent.status === 'running')!;
   expect(sessionView.waiting.map((agent) => agent.name)).not.toContain(running.name);
   runner.permissions = [];
-  const held = { id: 'perm-run', tool: 'Bash', input: { command: 'ls' } };
+  const held = {
+    id: 'perm-run',
+    tool: 'Bash',
+    line: 'runs `ls`',
+    category: 'run' as const,
+    raw: { command: 'ls' },
+    toolCallId: 'toolu_run',
+  };
   desk.state.snapshot!.runners.push({
     ...runner,
     agent: running.name,
@@ -474,14 +538,14 @@ test('an Elsewhere click reveals the target, or selects it without a reveal', ()
   expect(selected).toEqual([{ session: 's3', agent: null }]);
 });
 
-test('the launcher opens on the session, with its workspace and taken names', async () => {
+test('the launcher opens on the session, with its workspace', async () => {
   const calls: unknown[][] = [];
   const launcher = { open: (...args: unknown[]) => (calls.push(args), Promise.resolve()) };
-  await launchAgent(launcher as never, 's1', '', ['plan']);
-  await launchAgent(launcher as never, 's1', 'shop', []);
+  await launchAgent(launcher as never, 's1', '');
+  await launchAgent(launcher as never, 's1', 'shop');
   expect(calls).toEqual([
-    ['s1', null, {}, ['plan']],
-    ['s1', 'shop', {}, []],
+    ['s1', null, {}],
+    ['s1', 'shop', {}],
   ]);
 });
 
@@ -544,4 +608,54 @@ test('Elsewhere leaves out the workspaces not open in tabs', async () => {
   expect(open.html).toContain('data-testid="elsewhere-docs"');
   expect(closed.html).not.toContain('data-testid="elsewhere-docs"');
   expect(closed.html).toMatch(/Elsewhere · 0/);
+});
+
+test('a ready launch proposal waits on the human, a requested one is only a line', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const count = (html: string) => Number(/Waiting · (\d+)/.exec(html)![1]);
+  const before = count(await renderToString(createSSRApp(DeskView, { desk })));
+  const createdAt = '2026-01-01T00:00:00Z';
+  sessionView.proposals = [
+    {
+      id: 3,
+      status: 'ready',
+      request: { instruction: 'Audit the TTLs' },
+      label: 'Audit the TTLs',
+      problem: null,
+      fields: { name: 'ttl-audit', task: 'Audit the TTLs' },
+      createdAt,
+    },
+    {
+      id: 4,
+      status: 'requested',
+      request: { instruction: 'Bench it. Twice.' },
+      label: 'Bench it.',
+      problem: null,
+      fields: null,
+      createdAt,
+    },
+  ];
+  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  desk.stop();
+  expect(count(html)).toBe(before + 1);
+  expect(html).toContain('data-testid="launch-proposal-ready-3"');
+  expect(html).toContain('launch proposal ready · ttl-audit');
+  expect(html).toContain('main preparing · Bench it.');
+  expect(html).toContain('data-testid="launch-proposal-requested-4"');
+});
+
+test('selecting a detached server session never resumes it', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const detached = desk.state.sessions.find(
+    (item) => item.mode === 'server' && item.attachedTo == null,
+  );
+  expect(detached).toBeDefined();
+  desk.select({ session: detached!.id, agent: null });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(desk.state.selected?.session).toBe(detached!.id);
+  expect(desk.state.sessions.find((item) => item.id === detached!.id)?.attachedTo).toBeNull();
+  desk.stop();
 });

@@ -35,7 +35,25 @@
               "agents": [],
               "waiting": [],
               "blocked": [],
-              "running": []
+              "running": [],
+              "proposals": [],
+              "status": "idle",
+              "mode": "server",
+              "attachedTo": {
+                "kind": "server"
+              },
+              "title": "cache [rucher]",
+              "runTag": "cc·opus",
+              "waitingCount": 0,
+              "can": {
+                "resume": false,
+                "takeOver": false,
+                "close": true,
+                "archive": false,
+                "message": true,
+                "compact": false
+              },
+              "attachable": []
             }
           ],
           "kinds": []
@@ -51,11 +69,15 @@
             {
               "id": "perm-3",
               "tool": "Bash",
-              "input": {
+              "cause": "mode",
+              "sessionGrants": ["Bash(pnpm add:*)"],
+              "line": "runs `pnpm add ioredis`",
+              "category": "run",
+              "target": "pnpm add ioredis",
+              "raw": {
                 "command": "pnpm add ioredis"
               },
-              "cause": "mode",
-              "sessionGrants": ["Bash(pnpm add:*)"]
+              "toolCallId": "toolu_p1"
             }
           ],
           "context": {
@@ -65,7 +87,30 @@
             "autoCompact": true,
             "compactSuggested": false
           },
-          "compact": true
+          "compact": true,
+          "images": true
+        }
+      ],
+      "harnesses": [
+        {
+          "id": "claude-code",
+          "capabilities": {
+            "fork": true,
+            "resume": true,
+            "steer": true,
+            "permission": "callback",
+            "permissionModes": ["default", "auto", "acceptEdits", "plan"],
+            "worktree": "rucher",
+            "recovery": ["resume"],
+            "multiRoot": true,
+            "writeFence": true,
+            "subagents": false,
+            "images": true,
+            "cost": true,
+            "compact": true,
+            "reasoning": true,
+            "setCompactAt": true
+          }
         }
       ]
     }

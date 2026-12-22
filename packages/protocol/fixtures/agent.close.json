@@ -28,10 +28,16 @@
         "blockedCause": null,
         "note": "abandoned",
         "pinned": false,
+        "later": null,
+        "laterAfter": null,
+        "recalled": false,
         "promotedFrom": null,
         "reportPath": null,
         "sandbox": null,
-        "target": null
+        "target": null,
+        "step": null,
+        "actionText": null,
+        "runTag": null
       },
       "sandboxRemoved": false
     }

@@ -9,20 +9,23 @@ export interface RunParts {
   harness?: string | null | undefined;
   model?: string | null | undefined;
   effort?: string | null | undefined;
+  context?: string | null | undefined;
 }
 
 export function shortModel(model: string): string {
   return model.replace(/^claude-/, '').replace(/-\d{8}$/, '');
 }
 
-/** `harness·model·effort`, without the parts nobody knows; null when none is known. */
+/** `harness·context·model·effort`, without the parts nobody knows; null when none is known. */
 export function runTag(run: RunParts): string | null {
   const harness = run.harness && (HARNESS_SHORT[run.harness as HarnessId] ?? run.harness);
-  const parts = [harness, run.model && shortModel(run.model), run.effort].filter(Boolean);
+  const parts = [harness, run.context, run.model && shortModel(run.model), run.effort].filter(
+    Boolean,
+  );
   return parts.length > 0 ? parts.join('·') : null;
 }
 
 // A tag that starts with a known harness: one with no harness reads like the next word.
 export const RUN_TAG_PATTERN = new RegExp(
-  `(?:${Object.values(HARNESS_SHORT).join('|')})(?:·[^\\s·]+){0,2}`,
+  `(?:${Object.values(HARNESS_SHORT).join('|')})(?:·[^\\s·]+){0,3}`,
 );

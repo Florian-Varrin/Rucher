@@ -47,11 +47,19 @@ import {
   splitPassthrough,
   startLaunch,
 } from './commands/launch.ts';
+import { openInterface } from './commands/desktop.ts';
 import { pickSession } from './commands/picker.ts';
 import { refAdd, refList, refRemove } from './commands/ref.ts';
 import { reportOnce } from './commands/report.ts';
 import { runMcp } from './commands/mcp.ts';
-import { serverChat, serverRun, serverStart, serverStatus, serverStop } from './commands/server.ts';
+import {
+  serverChat,
+  serverRun,
+  serverStart,
+  serverStatus,
+  serverStop,
+  versionInfo,
+} from './commands/server.ts';
 import {
   sessionsClean,
   sessionsDemote,
@@ -667,7 +675,7 @@ async function newSession(
       if (passthrough.length > 0) {
         throw new CliError('Arguments after -- go to Claude Code, not to the Rucher server');
       }
-      process.exitCode = await serverChat(io, {
+      process.exitCode = await openInterface(io, {
         create: { workspace, name, temp: kind === 'temp' },
       });
       return;
@@ -732,7 +740,7 @@ const resumeCommand = defineCommand({
       reference = session.id;
       // A server session reopens in the server, never in a terminal harness.
       if (session.interface === 'rucher') {
-        process.exitCode = await serverChat(io, { session: session.id });
+        process.exitCode = await openInterface(io, { session: session.id });
         return;
       }
     } catch (error) {
@@ -1432,6 +1440,14 @@ const serverCommand = defineCommand({
   },
 });
 
+const versionCommand = defineCommand({
+  meta: { name: 'version', description: 'The CLI version and the protocol version it speaks' },
+  args: { json: { type: 'boolean', description: 'Print JSON' } },
+  run({ args }) {
+    process.exitCode = versionInfo(processIo(), args.json === true);
+  },
+});
+
 const mcpCommand = defineCommand({
   meta: { name: 'mcp', description: 'Run the Rucher MCP server over stdio' },
   run() {
@@ -1464,6 +1480,7 @@ export const main = defineCommand({
     hook: hookCommand,
     statusline: statusLineCommand,
     server: serverCommand,
+    version: versionCommand,
     mcp: mcpCommand,
   },
 });

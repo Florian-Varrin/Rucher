@@ -1,9 +1,11 @@
 import {
+  KIND_DEFAULTS,
   type KindFields,
   type KindsListResultSchema,
   type KindsShowResultSchema,
   type WorkflowsListResultSchema,
   type WorkflowsShowResultSchema,
+  WORKFLOW_STEP_DEFAULTS,
 } from '@rucher/protocol';
 import {
   type KindRegistry,
@@ -66,6 +68,7 @@ function rawOf(path: string | null | undefined): string | null {
 
 export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResultSchema> {
   return {
+    defaults: structuredClone(KIND_DEFAULTS),
     kinds: [...kinds.top.keys()].map((name) => {
       const resolved = kinds.resolved.get(name);
       const snapshot = resolved && kindSnapshot(resolved);
@@ -74,6 +77,7 @@ export function kindsListData(kinds: KindRegistry): z.infer<typeof KindsListResu
         abbr: snapshot?.abbr ?? null,
         mode: snapshot?.mode ?? null,
         access: snapshot?.access ?? null,
+        target: snapshot?.target ?? null,
         problems: kinds.problems.some((problem) => problem.name === name),
       };
     }),
@@ -99,6 +103,21 @@ function emptySources(): Record<(typeof KIND_SOURCE_KEYS)[number], string | null
   >;
 }
 
+/** The definition of the chain each field comes from; null when none sets it. */
+export function kindSources(
+  resolved: Resolved<KindFields>,
+): Record<(typeof KIND_SOURCE_KEYS)[number], string | null> {
+  const setBy = (key: keyof KindFields) =>
+    resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
+  return {
+    ...(Object.fromEntries(KIND_FIELDS.map((key) => [key, setBy(key)])) as Record<
+      (typeof KIND_FIELDS)[number],
+      string | null
+    >),
+    contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
+  };
+}
+
 export function kindsShowData(
   kinds: KindRegistry,
   name: string,
@@ -118,20 +137,11 @@ export function kindsShowData(
     };
   }
   const kind = requireKind(kinds, name);
-  const setBy = (key: keyof KindFields) =>
-    resolved.chain.find((definition) => definition.value?.[key] !== undefined)?.name ?? null;
-  const sources = Object.fromEntries(KIND_FIELDS.map((key) => [key, setBy(key)])) as Record<
-    (typeof KIND_FIELDS)[number],
-    string | null
-  >;
   return {
     kind,
     path: resolved.path ?? null,
     chain: chainOf(resolved),
-    sources: {
-      ...sources,
-      contract: resolved.chain.find((definition) => definition.body)?.name ?? null,
-    },
+    sources: kindSources(resolved),
     file: fileOf(resolved.chain[0]!),
     raw: rawOf(resolved.path),
     valid: true,
@@ -142,6 +152,7 @@ export function workflowsListData(
   workflows: WorkflowRegistry,
 ): z.infer<typeof WorkflowsListResultSchema> {
   return {
+    defaults: structuredClone(WORKFLOW_STEP_DEFAULTS),
     workflows: [...workflows.top.keys()].map((name) => {
       const resolved = workflows.resolved.get(name);
       return {

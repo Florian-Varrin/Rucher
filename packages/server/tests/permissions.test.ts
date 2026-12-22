@@ -46,7 +46,7 @@ async function boot(options: { autonomy?: string; modes?: string[] } = {}) {
     env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: () => Promise.resolve([]),
+    history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
@@ -183,19 +183,27 @@ test("a client's answers reach the main's AskUserQuestion and the journal", asyn
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'main' },
-    text: use('AskUserQuestion', { questions: [{ question, header: 'Client', options: [] }] }),
+    text: use('AskUserQuestion', {
+      questions: [{ question, header: 'Client', options: [{ label: 'ioredis' }] }],
+    }),
   });
   const request = await asked;
   expect(request.tool).toBe('AskUserQuestion');
+  expect(request.toolCallId).toBe(`call-${request.id}`);
+  expect(request.question).toEqual({
+    questions: [
+      { text: question, header: 'Client', options: [{ label: 'ioredis' }], multiSelect: false },
+    ],
+  });
   await client.request('permission.resolve', {
     id: request.id,
     decision: 'allow',
-    answers: { [question]: 'ioredis' },
+    answers: { 0: 'ioredis' },
   });
-  expect(harness.runners[0]!.answers.get(request.id)).toEqual({ [question]: 'ioredis' });
+  expect(harness.runners[0]!.answers.get(request.id)).toEqual({ 0: 'ioredis' });
   expect(decisions()[0]).toMatchObject({
     actor: 'human',
-    answer: { decision: 'allow', answers: { [question]: 'ioredis' } },
+    answer: { decision: 'allow', answers: { 0: 'ioredis' } },
   });
 });
 

@@ -1,4 +1,4 @@
-import { deliverText, RucherError } from '@rucher/protocol';
+import { deliverText, LATER, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Agent, agentAccess } from '@rucher/carnet';
@@ -20,13 +20,14 @@ import { type AnswerInput, type QuestionInput } from '@rucher/carnet';
 import { renderQuestions } from '@rucher/render';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { appendToReport, hasSection, readReport } from '../report.ts';
-import { type AgentStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
+import { type AgentStatus, isUserActionStatus, OPEN_AGENT_STATUSES } from '@rucher/carnet';
 import { tableIsAbout } from '@rucher/carnet';
-import { runStepOf } from '../workflow-steps.ts';
+import { requireNotHeld, runStepOf } from '../workflow-steps.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
-import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE, REVIEW_AGAIN_MESSAGE } from '@rucher/render';
+import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
+import { loopAgain, sendBackRound } from '../loop.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -168,9 +169,6 @@ export function finishWith(
   return { agent: finished, ignored };
 }
 
-// An answer that puts the question off rather than answering it.
-const LATER = 'later';
-
 export interface AnswerResult {
   agent: Agent;
   answered: number;
@@ -283,7 +281,7 @@ export function modify(carnet: Carnet, session: string, name: string, text: stri
   const runStep = runStepOf(carnet, agent);
   const looping = runStep?.current === true && runStep.run.status === 'looping';
   if (looping) carnet.runs.setStatus(runStep.run.id, 'running');
-  const message = looping ? `${REVIEW_AGAIN_MESSAGE}\n\n${text}` : text;
+  const message = looping ? `${loopAgain(carnet, agent, runStep)}\n\n${text}` : text;
   return {
     agent: updated,
     effects: runsAgents(carnet, session) ? [{ type: 'wake', agent: agent.id, message }] : [],
@@ -299,6 +297,9 @@ export const AGENT_STEPS = [
   'pushed',
   'pr',
   'dropped',
+  'sent_back',
+  'later',
+  'later_after',
 ] as const;
 export type AgentStep = (typeof AGENT_STEPS)[number];
 
@@ -309,6 +310,8 @@ export interface StepAgentInput {
   link?: string | undefined;
   note?: string | undefined;
   next?: OpenAgentStatus | undefined;
+  // The agent a later_after waits on.
+  after?: string | undefined;
 }
 
 export interface StepResult {
@@ -322,8 +325,28 @@ export interface StepResult {
   link?: string | undefined;
   // Applying: reviews of the agent still open.
   untriaged: string[];
+  // Later after an agent: the one it waits on.
+  laterAfter?: string | undefined;
+  // Sent back: the round, and what the agent before is sent.
+  sentBack?:
+    | {
+        target: string;
+        round: { used: number; rounds: number };
+        message: string;
+        server: boolean;
+      }
+    | undefined;
   effects: AgentEffect[];
 }
+
+const APPLY_STEPS: readonly AgentStep[] = [
+  'applying',
+  'applied',
+  'tested',
+  'committed',
+  'pushed',
+  'pr',
+];
 
 const DEFAULT_NEXT: Partial<Record<AgentStep, OpenAgentStatus>> = {
   applied: 'test',
@@ -358,17 +381,38 @@ function stepEffects(
   agent: Agent,
   current: Agent | ClosedAgent,
   input: StepAgentInput,
-  looping: boolean,
+  looping: string | undefined,
 ): AgentEffect[] {
   if (current.status === 'closed') return [{ type: 'close', agent: agent.id }];
   if (current.status !== 'running' || agent.status === 'running') return [];
   const message =
     agent.status === 'blocked'
       ? [ENVIRONMENT_FIXED_MESSAGE, input.note].filter(Boolean).join('\n\n')
-      : looping
-        ? REVIEW_AGAIN_MESSAGE
-        : (input.note ?? GO_ON_MESSAGE);
+      : (looping ?? input.note ?? GO_ON_MESSAGE);
   return [{ type: 'wake', agent: agent.id, message }];
+}
+
+/** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
+export function laterAgent(carnet: Carnet, session: string, name: string, after?: string): Agent {
+  const agent = requireOpenAgent(carnet, session, name);
+  if (!isUserActionStatus(agent.status)) {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${name} is not waiting on the supervisor: only a waiting item is put off`,
+    );
+  }
+  if (after === undefined) return carnet.agents.setLater(agent.id, 'plain');
+  if (after === name) {
+    throw new RucherError('INVALID_INPUT', `${name} cannot wait on itself`);
+  }
+  const awaited = requireOpenAgent(carnet, session, after);
+  if (awaited.status !== 'running' && awaited.status !== 'blocked') {
+    throw new RucherError(
+      'INVALID_STATUS',
+      `${after} is ${awaited.status}, not running or blocked: there is nothing to wait for`,
+    );
+  }
+  return carnet.agents.setLater(agent.id, 'after', after);
 }
 
 export function step(carnet: Carnet, session: string, input: StepAgentInput): StepResult {
@@ -378,7 +422,7 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
   const result = (
     current: Agent | ClosedAgent,
     extra: Partial<StepResult> = {},
-    looping = false,
+    looping?: string,
   ): StepResult => ({
     agent: current,
     step: input.step,
@@ -388,7 +432,24 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
     effects: server ? stepEffects(agent, current, input, looping) : [],
     ...extra,
   });
+  if (APPLY_STEPS.includes(input.step)) {
+    requireNotHeld(carnet, session, name, `${input.step}: it is applied once its loop ends`);
+  }
   switch (input.step) {
+    case 'sent_back': {
+      const sent = sendBackRound(carnet, session, name, note);
+      const { agent: looper, effects, ...round } = sent;
+      return result(looper, { sentBack: { ...round, server }, effects });
+    }
+    case 'later':
+    case 'later_after': {
+      if (input.step === 'later_after' && !input.after) {
+        throw new RucherError('INVALID_INPUT', 'The later_after step needs the agent to wait on');
+      }
+      const after = input.step === 'later_after' ? input.after : undefined;
+      const updated = laterAgent(carnet, session, name, after);
+      return result(updated, { laterAfter: after });
+    }
     case 'applying': {
       if (agentAccess(agent) !== 'worktree') {
         throw new RucherError(
@@ -476,9 +537,10 @@ export function step(carnet: Carnet, session: string, input: StepAgentInput): St
       const looping =
         runStep?.current === true && runStep.run.status === 'looping' && next === 'running';
       if (runStep && looping) carnet.runs.setStatus(runStep.run.id, 'running');
+      const again = runStep && looping ? loopAgain(carnet, agent, runStep) : undefined;
       // Once applied, the agent waits on the human under test, so the Main line lets it show there.
       if (next === 'running' || input.step !== 'answered') clearTableOf(carnet, session, name);
-      return result(updated, {}, looping);
+      return result(updated, {}, again);
     }
   }
 }

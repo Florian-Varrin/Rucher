@@ -1,6 +1,9 @@
 import { reactive } from 'vue';
-import type { ChatTarget, Client, MethodResult } from '@rucher/protocol';
+import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
+import type { Launcher } from '../launch/store.ts';
+import { createDrafts, type Drafts } from './drafts.ts';
+import { routeInput } from './route.ts';
 import {
   addContext,
   addNotice,
@@ -12,67 +15,131 @@ import {
   endTurn,
   loadHistory,
   newThread,
+  prependHistory,
   removeItem,
+  resetThread,
+  restartThread,
   type StreamMode,
   type Thread,
 } from './thread.ts';
 
-const HISTORY_LIMIT = 200;
+// The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
+export const HISTORY_CHUNK = 100;
 export const FOLLOW_MS = 5000;
+
+// A discussion thread is the chat of the agent about one item, apart from its own conversation.
+export interface ThreadTarget extends Target {
+  thread?: number | undefined;
+}
 
 export interface Recipients {
   // The agents a runner works for now: `@all` reaches them with the main.
   working: readonly string[];
 }
 
+export interface Submission {
+  agents: readonly string[];
+  workspace: string | null;
+  working: readonly string[];
+  images: ChatImage[];
+  launcher: Pick<Launcher, 'open' | 'setName'>;
+  beforeSend(): void;
+}
+
+export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed';
+
 export interface Chat {
   // By threadKey: the main's under its session id.
   threads: Record<string, Thread>;
+  // Messages set aside to send later, by thread key.
+  drafts: Drafts;
   attach: (client: Client) => void;
-  thread(target: Target): Thread;
-  open(target: Target): Promise<void>;
+  thread(target: ThreadTarget): Thread;
+  open(target: ThreadTarget): Promise<void>;
   // A read-only transcript has no live stream: it is read again while shown. null stops.
-  follow(target: Target | null): void;
+  follow(target: ThreadTarget | null): void;
+  // The chunk of history before the oldest entry shown, `limit` entries; one at a time.
+  // `beforeApply` runs right before the chunk goes in, for what must be measured at that moment.
+  loadOlder(target: ThreadTarget, limit: number, beforeApply?: () => void): Promise<void>;
   // From the open thread, to wherever the target sends it.
-  send(from: Target, target: ChatTarget, text: string, recipients: Recipients): Promise<void>;
-  interrupt(target: Target): Promise<void>;
-  compact(target: Target, focus?: string): Promise<void>;
-  setMode(target: Target, mode: StreamMode): void;
+  send(
+    from: ThreadTarget,
+    target: ChatTarget,
+    text: string,
+    recipients: Recipients,
+    images?: ChatImage[],
+  ): Promise<boolean>;
+  // What the human typed in a thread: `/kind` opens the launcher, anything else is sent. 'empty':
+  // nothing to send. `beforeSend` runs once the input is known to go out, to clear what it came
+  // from.
+  submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
+  interrupt(target: ThreadTarget): Promise<void>;
+  compact(target: ThreadTarget, focus?: string): Promise<void>;
+  setMode(target: ThreadTarget, mode: StreamMode): void;
 }
 
-export function threadKey(target: Target): string {
-  return target.agent === null ? target.session : `${target.session}/${target.agent}`;
+export function threadKey(target: ThreadTarget): string {
+  const base = target.agent === null ? target.session : `${target.session}/${target.agent}`;
+  return target.thread === undefined ? base : `${base}#${target.thread}`;
 }
 
-function chatTarget(target: Target): ChatTarget {
+function chatTarget(target: ThreadTarget): ChatTarget {
+  if (target.thread !== undefined) return { to: 'thread', id: target.thread };
   return target.agent === null ? { to: 'main' } : { to: 'agent', name: target.agent };
 }
 
 // The thread of each runner, the main's and every agent's, fed by the chat events as they come.
 export function createChat(): Chat {
   const threads = reactive<Record<string, Thread>>({});
+  const drafts = createDrafts();
   let client: Client | undefined;
   let counter = 0;
-  let shown: Target | null = null;
-  let followed: Target | null = null;
+  let shown: ThreadTarget | null = null;
+  let followed: ThreadTarget | null = null;
   let followTimer: ReturnType<typeof setInterval> | undefined;
   // By threadKey: the history pull in flight, and whether another was asked meanwhile.
   const pulls = new Map<string, { again: boolean }>();
+  // By threadKey: the tokens of the last context gauge, and the older load in flight.
+  const gauges = new Map<string, number>();
+  const olders = new Map<string, symbol>();
 
-  function thread(target: Target): Thread {
-    threads[threadKey(target)] ??= newThread(target.agent === null ? 'messages' : 'full');
+  function thread(target: ThreadTarget): Thread {
+    threads[threadKey(target)] ??= newThread('full');
     return threads[threadKey(target)]!;
   }
 
-  function feed(session: string, agent: string | undefined, event: ChatEvent): void {
-    applyEvent(thread({ session, agent: agent ?? null }), event);
+  function feed(
+    session: string,
+    agent: string | undefined,
+    event: ChatEvent,
+    discussion?: number,
+  ): void {
+    applyEvent(thread({ session, agent: agent ?? null, thread: discussion }), event);
   }
 
-  function failed(target: Target, error: unknown): void {
+  function failed(target: ThreadTarget, error: unknown): void {
     addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
   }
 
-  function reached(from: Target, target: ChatTarget, recipients: Recipients): Target[] {
+  // The valid kinds of a workspace, kept until the workspace changes.
+  let kindsCache: { workspace: string | null; names: string[] } | undefined;
+
+  async function kindsOf(workspace: string | null): Promise<string[]> {
+    if (kindsCache && kindsCache.workspace === workspace && kindsCache.names.length > 0) {
+      return kindsCache.names;
+    }
+    let names: string[] = [];
+    try {
+      const listed = await client?.request('kinds.list', workspace ? { workspace } : {});
+      names = listed?.kinds.filter((row) => row.valid).map((row) => row.name) ?? [];
+    } catch {
+      names = [];
+    }
+    kindsCache = { workspace, names };
+    return names;
+  }
+
+  function reached(from: ThreadTarget, target: ChatTarget, recipients: Recipients): ThreadTarget[] {
     const main = { session: from.session, agent: null };
     switch (target.to) {
       case 'main':
@@ -82,25 +149,29 @@ export function createChat(): Chat {
       case 'all':
         return [main, ...recipients.working.map((agent) => ({ session: from.session, agent }))];
       case 'thread':
-        return [];
+        return [from];
     }
   }
 
   async function load(
     used: Client,
-    target: Target,
-  ): Promise<MethodResult<'chat.history'>['messages']> {
-    const { messages } = await used.request('chat.history', {
+    target: ThreadTarget,
+    query: Pick<MethodParams<'chat.history'>, 'limit' | 'before' | 'after'>,
+  ): Promise<MethodResult<'chat.history'>> {
+    return used.request('chat.history', {
       session: target.session,
-      ...(target.agent === null ? {} : { agent: target.agent }),
-      limit: HISTORY_LIMIT,
+      ...(target.thread !== undefined
+        ? { thread: target.thread }
+        : target.agent === null
+          ? {}
+          : { agent: target.agent }),
+      ...query,
     });
-    return messages;
   }
 
   // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
   // them. A followed transcript takes every new entry, a live thread only the events.
-  function pull(target: Target): void {
+  function pull(target: ThreadTarget): void {
     const key = threadKey(target);
     const running = pulls.get(key);
     if (running) {
@@ -118,15 +189,23 @@ export function createChat(): Chat {
             const used = client;
             if (!used || current.history !== 'loaded') break;
             const follows = followed !== null && threadKey(followed) === key;
-            let messages: MethodResult<'chat.history'>['messages'];
+            const after = current.newest;
+            let page: MethodResult<'chat.history'>;
             try {
-              messages = await load(used, target);
+              // A rewritten transcript answers with its newest chunk, as large as a first load.
+              page = await load(
+                used,
+                target,
+                after === null ? { limit: HISTORY_CHUNK } : { after, limit: HISTORY_CHUNK },
+              );
             } catch (error) {
               if (!follows && client === used && !used.isClosed) failed(target, error);
               break;
             }
-            if (follows) appendHistory(current, messages);
-            else appendHistoryEvents(current, messages);
+            if (current.newest !== after || current.history !== 'loaded') continue;
+            if (page.restarted) restartThread(current, page);
+            else if (follows) appendHistory(current, page);
+            else appendHistoryEvents(current, page);
           } while (entry.again);
         } finally {
           pulls.delete(key);
@@ -139,21 +218,18 @@ export function createChat(): Chat {
   function resetThreads(): void {
     for (const each of Object.values(threads)) {
       endTurn(each);
-      if (each.history === 'loaded') {
-        each.items = [];
-        each.history = 'none';
-      }
+      if (each.history === 'loaded') resetThread(each);
     }
   }
 
-  async function chatOpen(target: Target): Promise<void> {
+  async function chatOpen(target: ThreadTarget): Promise<void> {
     shown = target;
     const current = thread(target);
     const used = client;
     if (!used || current.history !== 'none') return;
     current.history = 'loading';
     try {
-      loadHistory(current, await load(used, target));
+      loadHistory(current, await load(used, target, { limit: HISTORY_CHUNK }));
     } catch (error) {
       current.history = 'none';
       if (client !== used) {
@@ -162,8 +238,9 @@ export function createChat(): Chat {
     }
   }
 
-  return {
+  const chat: Chat = {
     threads,
+    drafts,
     attach: (connected) => {
       const reconnected = client !== undefined;
       client = connected;
@@ -173,16 +250,21 @@ export function createChat(): Chat {
         if (target && changes.some((change) => change.session === target.session)) pull(target);
       });
       client.on('chat.delta', (event) =>
-        feed(event.session, event.agent, { type: 'delta', ...event }),
+        feed(event.session, event.agent, { type: 'delta', ...event }, event.thread),
       );
       client.on('chat.message', (event) =>
-        feed(event.session, event.agent, { type: 'message', ...event }),
+        feed(
+          event.session,
+          event.agent,
+          { type: 'message', ...event },
+          'thread' in event ? event.thread : undefined,
+        ),
       );
       client.on('chat.reasoning', (event) =>
-        feed(event.session, event.agent, { type: 'reasoning', ...event }),
+        feed(event.session, event.agent, { type: 'reasoning', ...event }, event.thread),
       );
       client.on('chat.tool', (event) =>
-        feed(event.session, event.agent, { type: 'tool', ...event }),
+        feed(event.session, event.agent, { type: 'tool', ...event }, event.thread),
       );
       client.on('turn.changed', (event) => {
         if (event.turn !== 'working') {
@@ -199,6 +281,14 @@ export function createChat(): Chat {
           pull(target);
           pull({ session: event.session, agent: null });
         }
+      });
+      // A gauge reading below the last one follows a compaction, whose line the transcript holds.
+      client.on('context', (event) => {
+        const target = { session: event.session, agent: event.agent ?? null };
+        const key = threadKey(target);
+        const last = gauges.get(key);
+        gauges.set(key, event.tokens);
+        if (last !== undefined && event.tokens < last) pull(target);
       });
       client.on('main.context', (event) => {
         addContext(
@@ -221,27 +311,83 @@ export function createChat(): Chat {
         if (typeof document === 'undefined' || !document.hidden) pull(target);
       }, FOLLOW_MS);
     },
-    async send(from, target, text, recipients) {
-      if (!client) return;
+    async loadOlder(target, limit, beforeApply) {
+      const current = thread(target);
+      const used = client;
+      const before = current.oldest;
+      if (!used || current.history !== 'loaded' || current.older === 'loading') return;
+      if (before === null || !current.start) return;
+      const key = threadKey(target);
+      const token = Symbol('older');
+      olders.set(key, token);
+      current.older = 'loading';
+      try {
+        const page = await load(used, target, { limit, before });
+        if (current.history === 'loaded' && current.oldest === before) {
+          beforeApply?.();
+          if (page.restarted) restartThread(current, page);
+          else prependHistory(current, page);
+        }
+      } catch (error) {
+        if (client === used && !used.isClosed) failed(target, error);
+      } finally {
+        if (olders.get(key) === token) {
+          olders.delete(key);
+          current.older = 'idle';
+        }
+      }
+    },
+    async send(from, target, text, recipients, images = []) {
+      if (!client) return true;
       const reach = reached(from, target, recipients);
-      const optimistic: { target: Target; id: string }[] = [];
+      const optimistic: { target: ThreadTarget; id: string }[] = [];
       for (const each of reach) {
         const id = `sent-${++counter}`;
-        addUserMessage(thread(each), id, text);
+        addUserMessage(thread(each), id, text, images);
         optimistic.push({ target: each, id });
       }
       if (!reach.some((each) => threadKey(each) === threadKey(from))) {
-        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`;
+        const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`.trimEnd();
         const id = `sent-${++counter}`;
-        addUserMessage(thread(from), id, shown);
+        addUserMessage(thread(from), id, shown, images);
         optimistic.push({ target: from, id });
       }
       try {
-        await client.request('chat.send', { session: from.session, target, text });
+        await client.request('chat.send', {
+          session: from.session,
+          target,
+          text,
+          ...(images.length > 0 ? { images } : {}),
+        });
       } catch (error) {
         for (const item of optimistic) removeItem(thread(item.target), item.id);
         failed(from, error);
+        return true;
       }
+      return false;
+    },
+    async submit(from, input, submission) {
+      const { workspace, launcher } = submission;
+      const kinds = await kindsOf(workspace);
+      const routed = routeInput(input, from.agent, submission.agents, kinds);
+      if ('type' in routed) {
+        await launcher.open(from.session, workspace, {
+          task: routed.type === 'agent' ? routed.instructions : '',
+          pick: routed.kind ?? '',
+        });
+        launcher.setName(routed.name ?? '');
+        return 'launched';
+      }
+      if (!routed.text && submission.images.length === 0) return 'empty';
+      submission.beforeSend();
+      const failed = await chat.send(
+        from,
+        routed.target,
+        routed.text,
+        { working: submission.working },
+        submission.images,
+      );
+      return failed ? 'failed' : 'sent';
     },
     async interrupt(target) {
       try {
@@ -268,4 +414,5 @@ export function createChat(): Chat {
       thread(target).mode = mode;
     },
   };
+  return chat;
 }

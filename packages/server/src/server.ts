@@ -4,6 +4,7 @@ import { dirname, isAbsolute } from 'node:path';
 import * as z from 'zod/v4';
 import {
   type AgentEffect,
+  AgentFeed,
   agentFence,
   agentReportData,
   answeredContexts,
@@ -19,7 +20,9 @@ import {
   findingsData,
   injectedContext,
   kindsListData,
+  launchFixes,
   kindsShowData,
+  launchProposalView,
   launchedContext,
   type LaunchSuggestInput,
   listWorkspaces,
@@ -27,7 +30,11 @@ import {
   modifiedContext,
   openCarnetStore,
   promotedContext,
+  threadView,
   questionsData,
+  enrichAgent,
+  enrichProposal,
+  enrichStatusView,
   queueForMain,
   resolvedConfig,
   runStepData,
@@ -38,8 +45,10 @@ import {
   workflowsShowData,
 } from '@rucher/core';
 import {
+  type ChatSendParams,
   type ChatTarget,
   type ClientInfo,
+  type DiscussionItem,
   encodeLine,
   ERROR_CODES,
   type EventName,
@@ -53,6 +62,7 @@ import {
   METHODS,
   type MethodName,
   type MethodParams,
+  type ParsedMethodParams,
   notification,
   parseLine,
   PROTOCOL_VERSION,
@@ -66,20 +76,17 @@ import {
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
 import { definitionHandlers } from './definitions.ts';
+import { HISTORY_MAX, type HistoryPage, type HistoryReader, threadHistory } from './history.ts';
 import { createLog, type Log } from './log.ts';
 import { type McpListener, startMcpListener } from './mcp-listener.ts';
+import { mainHistory } from './history-lines.ts';
 import { Relay } from './relay.ts';
 import { STOPPED_BY_RESTART, stopRunningAgents } from './agent-runners.ts';
 import { Runners } from './runners.ts';
 import { Tokens } from './tokens.ts';
 
-export interface HistoryReader {
-  (
-    session: string,
-    cwd: string,
-    limit: number,
-  ): Promise<{ id: string; role: 'user' | 'assistant'; text: string; kind?: 'event' }[]>;
-}
+const HISTORY_CHUNK = 50;
+const AGENT_LINES_HISTORY = 2000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -99,6 +106,7 @@ export interface ServerOptions {
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
 export interface MainChannel {
   context(session: string, via: 'tool' | 'compaction'): string | undefined;
+  inThread(agent: number): boolean;
 }
 
 export interface HarnessStatus {
@@ -109,6 +117,8 @@ export interface HarnessStatus {
   source: string;
   warning: string | null;
 }
+
+export type { HistoryEntry, HistoryPage, HistoryReader } from './history.ts';
 
 export interface RunningServer {
   socketPath: string;
@@ -217,6 +227,39 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
   }
 
+  function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.agents.answer(session.id, params.agent, params.answers);
+    tellMain(connection, carnet, session.id, [
+      ...answeredContexts(result),
+      ...discussionContexts(result.discussing),
+    ]);
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    return answerResultData(carnet, result);
+  }
+
+  async function decideFindings(params: MethodParams<'findings.decide'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.findings.decideAndClose(
+      session.id,
+      params.agent,
+      params.decisions,
+      params.override === true,
+    );
+    const fixes = launchFixes(carnet, session.id, result, params.decisions, {
+      forkUnavailable: runners.forkUnavailable(session),
+      efforts: (model) => harness.capabilities.effort(model),
+    });
+    tellMain(connection, carnet, session.id, [
+      ...triagedContexts(result),
+      ...discussionContexts(result.discussing),
+      ...fixes.contexts,
+    ]);
+    await carryOut([...result.effects, ...fixes.effects]);
+    if (fixes.inMain) await runners.send(params.session, { text: fixes.inMain });
+    return decideResultData(carnet, result, fixes);
+  }
+
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
       connection.client = params.client;
@@ -254,8 +297,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
       const overlays = runners.overlays();
       return store!.read(() => {
+        const capabilities = { compact: runners.compactAvailable() };
         const workspaces = names.map((name) =>
-          store!.workspace(name).status.view({ all: true, overlays }),
+          enrichStatusView(
+            store!.workspace(name).status.view({ all: true, overlays }),
+            capabilities,
+          ),
         );
         relay.poll((event, payload) => broadcast(event, payload, false));
         return {
@@ -263,6 +310,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           seq: relay.position,
           workspaces,
           runners: runners.info(),
+          harnesses: runners.harnesses(),
         };
       });
     },
@@ -346,14 +394,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       sweepAged([runners.resolve(params.session).carnet.workspace!.name]);
       return { session: runners.resume(params.session, { takeOver: params.takeOver }) };
     },
-    'session.close': async (params: { session: string }) => ({
-      session: await runners.close(params.session),
-    }),
+    'session.close': async (params: { session: string }) => {
+      const closed = await runners.close(params.session);
+      const { carnet, session } = runners.resolve(params.session);
+      carnet.launchProposals.dismissOpen(session.id);
+      return { session: closed };
+    },
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
-    'chat.send': async (params: { session: string; target: ChatTarget; text: string }) => ({
-      accepted: await runners.send(params.session, params.text, params.target),
+    'chat.send': async (params: ChatSendParams) => ({
+      accepted: await runners.send(
+        params.session,
+        { text: params.text, ...(params.images?.length ? { images: params.images } : {}) },
+        params.target,
+      ),
     }),
     'chat.interrupt': async (params: { session: string; target: ChatTarget }) => ({
       interrupted: await runners.interrupt(params.session, params.target),
@@ -361,19 +416,57 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
       compacted: await runners.compact(params.session, params.target, params.focus),
     }),
-    'chat.history': async (params: { session: string; agent?: string; limit?: number }) => {
+    'chat.history': async (params: {
+      session: string;
+      agent?: string;
+      thread?: number;
+      limit?: number;
+      before?: string;
+      after?: string;
+    }) => {
       const { carnet, session } = runners.resolve(params.session);
-      const limit = params.limit ?? 50;
-      let messages: Awaited<ReturnType<HistoryReader>> = [];
+      const query = {
+        limit: Math.min(params.limit ?? HISTORY_CHUNK, HISTORY_MAX),
+        ...(params.after === undefined ? {} : { afterMax: HISTORY_MAX }),
+        ...(params.before === undefined ? {} : { before: params.before }),
+        ...(params.after === undefined ? {} : { after: params.after }),
+      };
+      const read = (ref: string, cwd: string, extra = query) => options.history(ref, cwd, extra);
+      const timed = (page: HistoryPage) =>
+        page.messages.map((message) => ({ ...message, at: message.at ?? null }));
+      if (params.thread !== undefined) {
+        const { discussion, agent } = carnet.discussions.thread(session.id, params.thread);
+        const page = await threadHistory(
+          options.history,
+          agent.harnessRef,
+          agentFence(carnet, agent).cwd,
+          carnet.discussions.turns(discussion.id),
+          discussion.settledAt,
+          query,
+        );
+        return { ...page, messages: timed(page) };
+      }
       if (params.agent !== undefined) {
         const agent = carnet.agents.require(session.id, params.agent);
-        if (agent.harnessRef) {
-          messages = await options.history(agent.harnessRef, agentFence(carnet, agent).cwd, limit);
-        }
-      } else if (session.cwd) {
-        messages = await options.history(session.harnessRef ?? session.id, session.cwd, limit);
+        const page = agent.harnessRef
+          ? await read(agent.harnessRef, agentFence(carnet, agent).cwd)
+          : { messages: [], start: 0, total: 0 };
+        return { ...page, messages: timed(page) };
       }
-      return { messages: messages.map((message) => ({ ...message, at: null })) };
+      const lines = carnet.agentLines.list(session.id, AGENT_LINES_HISTORY);
+      const ref = session.harnessRef ?? session.id;
+      const { page, messages } = await mainHistory(
+        async (extra) => {
+          const page: HistoryPage = session.cwd
+            ? await read(ref, session.cwd, extra)
+            : { messages: [], start: 0, total: 0 };
+          return { ...page, messages: timed(page) };
+        },
+        lines,
+        query,
+        HISTORY_MAX,
+      );
+      return { ...page, messages };
     },
     'agent.list': (params: { session: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -382,7 +475,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ? carnet.agents
               .list(session.id, { includeClosed: true })
               .map((agent) => carnet.status.agent(agent))
-          : carnet.status.session(session).agents,
+          : carnet.status.session(session).agents.map(enrichAgent),
       };
     },
     'agent.context': (params: { session: string; agent: string }) => {
@@ -408,21 +501,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
-    'agent.create': async (params: MethodParams<'agent.create'>, connection) => {
+    'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
       const forkUnavailable = runners.forkUnavailable(session);
-      const cold = params.mode === 'cold' || forkUnavailable !== null;
+      const stored =
+        params.proposal !== undefined
+          ? carnet.launchProposals.requireReady(session.id, params.proposal).fields
+          : null;
+      const mode = params.mode ?? stored?.mode;
+      const cold = mode === 'cold' || forkUnavailable !== null;
       const result = carnet.agents.create(session.id, {
         name: params.name,
         task: params.task,
         kind: params.kind,
         from: params.from,
         workflowRun: params.workflowRun,
+        then: params.then,
         target: params.target,
         baseCommit: params.baseCommit,
         worktree: params.worktree,
         cold: cold || undefined,
-        fork: !cold && params.mode === 'fork' ? true : undefined,
+        fork: !cold && mode === 'fork' ? true : undefined,
         model: params.model,
         harness: params.harness,
         effort: params.effort,
@@ -430,6 +530,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         attachments: params.attachments,
         deliver: params.deliver,
         repo: params.repo,
+        proposal: params.proposal,
       });
       tellMain(connection, carnet, session.id, [launchedContext(result.agent, result.cold)]);
       await carryOut(result.effects);
@@ -445,6 +546,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
         kind: params.kind,
         worktree: params.worktree,
@@ -505,6 +607,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
+    'agent.later': (params: { session: string; agent: string; after?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const agent = carnet.agents.later(session.id, params.agent, params.after);
+      return { agent: carnet.status.agent(agent) };
+    },
+    'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
+      const { label: _label, recommended: _recommended, ...pick } = params.option;
+      const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+      tellMain(connection, carnet, session.id, result.contexts);
+      await carryOut(result.effects);
+      if (result.toMain) await runners.send(params.session, { text: result.toMain });
+      return {
+        done: result.done,
+        ...(result.open ? { open: result.open } : {}),
+        ...(result.proposal ? { proposal: result.proposal } : {}),
+      };
+    },
     'queue.reorder': (params: { session: string; agents: string[] }) => {
       const { carnet, session } = runners.resolve(params.session);
       const pinned = carnet.agents
@@ -513,37 +637,44 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         .sort((left, right) => left.queueOrder! - right.queueOrder!);
       return { agents: pinned.map((agent) => agent.name) };
     },
-    'questions.answer': (
-      params: {
-        session: string;
-        agent: string;
-        answers: { n: number; answer: string }[];
-      },
+    'questions.answer': (params: MethodParams<'questions.answer'>, connection) =>
+      answerQuestions(params, connection),
+    'findings.decide': (params: MethodParams<'findings.decide'>, connection) =>
+      decideFindings(params, connection),
+    'discussion.settle': async (params: MethodParams<'discussion.settle'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const settled = carnet.discussions.settlement(session.id, params.thread, params.settle);
+      const target = { session: params.session, agent: settled.agent };
+      if (settled.item === 'question') {
+        const { agent } = answerQuestions({ ...target, answers: [settled.answer] }, connection);
+        return { agent, launched: [], proposals: [], planned: [], askedMain: false };
+      }
+      const { agent, launched, proposals, planned, askedMain } = await decideFindings(
+        { ...target, decisions: [settled.decision] },
+        connection,
+      );
+      return { agent, launched, proposals, planned, askedMain };
+    },
+    'discussion.open': (
+      params: { session: string; agent: string; item: DiscussionItem; n: number },
       connection,
     ) => {
       const { carnet, session } = runners.resolve(params.session);
-      const result = carnet.agents.answer(session.id, params.agent, params.answers);
-      tellMain(connection, carnet, session.id, [
-        ...answeredContexts(result),
-        ...discussionContexts(result.discussing),
-      ]);
-      relay.poll((event, payload) => broadcast(event, payload, false));
-      return answerResultData(carnet, result);
-    },
-    'findings.decide': async (params: MethodParams<'findings.decide'>, connection) => {
-      const { carnet, session } = runners.resolve(params.session);
-      const result = carnet.findings.decideAndClose(
+      const { discussion, opened } = carnet.discussions.openThread(
         session.id,
         params.agent,
-        params.decisions,
-        params.override === true,
+        params.item,
+        params.n,
       );
-      tellMain(connection, carnet, session.id, [
-        ...triagedContexts(result),
-        ...discussionContexts(result.discussing),
-      ]);
-      await carryOut(result.effects);
-      return decideResultData(carnet, result);
+      if (opened) tellMain(connection, carnet, session.id, discussionContexts([discussion]));
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { thread: threadView(discussion) };
+    },
+    'discussion.list': (params: { session: string; agent?: string }) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return {
+        threads: carnet.discussions.listThreads(session.id, params.agent).map(threadView),
+      };
     },
     'questions.list': (params: { session: string; agent: string; all?: boolean }) => {
       const { carnet, session } = runners.resolve(params.session);
@@ -553,7 +684,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const { carnet, session } = runners.resolve(params.session);
       return findingsData(carnet, session.id, params.agent, params.all);
     },
-    'launch.suggest': (params: LaunchSuggestInput & { session: string }) => {
+    'launch.suggest': async (params: LaunchSuggestInput & { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);
       const { session: _session, ...input } = params;
       const mainTokens =
@@ -562,7 +693,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         forkUnavailable: runners.forkUnavailable(session),
         mainTokens,
         efforts: (model) => harness.capabilities.effort(model),
+        models: await harness.models().catch(() => []),
       });
+    },
+    'launch.request': async (params: MethodParams<'launch.request'>) => {
+      const { session: reference, ...request } = params;
+      return { proposal: await runners.request(reference, request) };
+    },
+    'launch.prepare': (params: ParsedMethodParams<'launch.prepare'>) => {
+      const { session: reference, proposal, ...fields } = params;
+      const { carnet, session } = runners.resolve(reference);
+      const prepared = carnet.launchProposals.prepare(session.id, proposal, fields, {
+        forkUnavailable: runners.forkUnavailable(session),
+        efforts: (model) => harness.capabilities.effort(model),
+      });
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { proposal: enrichProposal(launchProposalView(prepared)) };
+    },
+    'launch.dismiss': (params: MethodParams<'launch.dismiss'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      carnet.launchProposals.dismiss(session.id, params.proposal);
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { proposal: params.proposal };
     },
     'kinds.list': (params: { workspace?: string }) =>
       kindsListData(definitions(env, workspaceOf(params.workspace, env)).kinds()),
@@ -595,7 +747,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       id: string;
       decision: 'allow' | 'deny';
       reason?: string;
-      answers?: Record<string, string>;
+      answers?: Record<string, string | string[]>;
       scope?: PermissionScope;
     }) => ({
       resolved: runners.resolvePermission(
@@ -647,7 +799,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         throw new ProtocolError(
           ERROR_CODES.PROTOCOL_MISMATCH,
           `Server speaks protocol ${PROTOCOL_VERSION}, this client ${version}`,
-          { server: PROTOCOL_VERSION, client: version },
+          {
+            server: PROTOCOL_VERSION,
+            client: version,
+            version: options.version,
+            runners: runners.size,
+            busy: runners.busy,
+          },
         );
       }
     }
@@ -734,10 +892,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
+    store.workspace(null).agentLines.purge();
     sweepAged();
-    relay = new Relay(store);
+    const feed = new AgentFeed(store, (line) => log.write(line));
+    feed.prime();
+    relay = new Relay(store, feed);
     harness = options.harness(store, {
       context: (session, via) => runners.mainContext(session, via),
+      inThread: (agent) => runners.inThread(agent),
     });
     runners = new Runners({
       store,
@@ -749,6 +911,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
+      history: options.history,
     });
     mcp = await startMcpListener(
       store,

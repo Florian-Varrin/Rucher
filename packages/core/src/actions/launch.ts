@@ -1,4 +1,4 @@
-import { type DeliverInput, RucherError } from '@rucher/protocol';
+import { type ChainStep, type DeliverInput, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
@@ -12,6 +12,7 @@ import {
   type PromoteAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { requireUntakenFindings } from './fix-proposals.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -19,21 +20,30 @@ import { kindBases } from '@rucher/config';
 import { reportPath, reportsDirectory } from '@rucher/system';
 import { keptReportPath } from '../report.ts';
 import { type WorkflowRun } from '@rucher/carnet';
-import { handedOn, loopSpent, planRunStart, type RunStep, runStepOf } from '../workflow-steps.ts';
+import {
+  handedOn,
+  loopSpent,
+  planRunStart,
+  requireNotHeld,
+  type RunStep,
+  runStepOf,
+} from '../workflow-steps.ts';
 import { requireOpenAgent } from './agents.ts';
 import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { promotedMessage } from '@rucher/render';
+import { promotedMessage, taskLabel } from '@rucher/render';
 
 export interface CreateAgentInput {
-  name: string;
-  task: string;
+  name?: string | undefined;
+  task?: string | undefined;
   // A kind or a workflow.
   kind?: string | undefined;
   from?: string | undefined;
   workflowRun?: number | undefined;
+  // The steps after `kind`, an inline workflow.
+  then?: readonly ChainStep[] | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
   // False: a worktree kind the human allows to run without one.
@@ -51,6 +61,8 @@ export interface CreateAgentInput {
   repo?: string | undefined;
   // The agent a cold promotion replaces.
   origin?: AgentOrigin | undefined;
+  // The ready launch proposal this launch carries out.
+  proposal?: number | undefined;
 }
 
 export interface CreateResult {
@@ -73,16 +85,49 @@ function withWorkspace<T>(workspace: ProvidedWorkspace | undefined, run: () => T
   }
 }
 
+function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput): CreateAgentInput {
+  if (input.proposal === undefined) return input;
+  const stored = carnet.launchProposals.requireReady(session, input.proposal).fields;
+  if (!stored) return input;
+  requireUntakenFindings(carnet, session, input.proposal, stored);
+  const mode = input.cold || input.fork ? undefined : stored.mode;
+  return {
+    ...input,
+    name: input.name || stored.name,
+    task: input.task || stored.task,
+    kind: input.kind ?? stored.kind,
+    workflowRun: input.workflowRun ?? stored.workflowRun,
+    then: input.then ?? stored.then,
+    target: input.target ?? stored.target,
+    harness: input.harness ?? stored.harness,
+    model: input.model ?? stored.model,
+    effort: input.effort ?? stored.effort,
+    mission: input.mission ?? stored.mission,
+    attachments: input.attachments ?? stored.attachments,
+    deliver: input.deliver ?? stored.deliver,
+    repo: input.repo ?? stored.repo,
+    cold: input.cold ?? (mode === 'cold' ? true : undefined),
+    fork: input.fork ?? (mode === 'fork' ? true : undefined),
+  };
+}
+
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
-  const runStart = planRunStart(carnet, session, input);
+  input = fromProposal(carnet, session, input);
+  const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
+  if (!input.name || !task) {
+    throw new RucherError('INVALID_INPUT', 'name and a task or a mission are required');
+  }
+  input = { ...input, task };
+  const named = input as CreateAgentInput & { name: string; task: string };
+  const runStart = planRunStart(carnet, session, named);
   const step = runStart?.workflow.steps[runStart.index];
-  const kind = step?.kind ?? input.kind;
+  const kind = step?.kind ?? named.kind;
   if (!kind) throw new RucherError('INVALID_KIND', KIND_REQUIRED);
   const definition = carnet.kindDefinition(kind);
   const server = runsAgents(carnet, session);
   let made: ProvidedWorkspace | undefined;
-  if (input.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
-    const place = { name: input.name, kind, base: input.baseCommit, repo: input.repo };
+  if (named.worktree === undefined && WORKSPACE_PROVIDER.needed(definition)) {
+    const place = { name: named.name, kind, base: named.baseCommit, repo: named.repo };
     if (!server) {
       throw new RucherError(
         'WORKTREE_REQUIRED',
@@ -91,22 +136,29 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
     }
     made = WORKSPACE_PROVIDER.provide(carnet, session, place);
   }
-  return withWorkspace(made, () =>
-    createAgent(carnet, session, input, {
+  return withWorkspace(made, () => {
+    const created = createAgent(carnet, session, named, {
       kind,
       definition,
       runStart,
-      worktree: made?.path ?? (input.worktree || undefined),
-      baseCommit: input.baseCommit ?? made?.base,
+      worktree: made?.path ?? (named.worktree || undefined),
+      baseCommit: named.baseCommit ?? made?.base,
       server,
-    }),
-  );
+    });
+    // Its own findings attachment may have marked it already.
+    if (
+      named.proposal !== undefined &&
+      carnet.launchProposals.require(session, named.proposal).status === 'ready'
+    )
+      carnet.launchProposals.launched(session, named.proposal, created.agent.id);
+    return created;
+  });
 }
 
 function createAgent(
   carnet: Carnet,
   session: string,
-  input: CreateAgentInput,
+  input: CreateAgentInput & { name: string; task: string },
   resolved: {
     kind: string;
     definition: KindDefinition;
@@ -123,6 +175,7 @@ function createAgent(
   const target =
     input.target ??
     (kindDef.target === 'required' && runStart?.previous ? runStart.previous.name : undefined);
+  if (target) requireNotHeld(carnet, session, target, `a new agent targeting it`);
   const launched = input.cold || input.fork;
   const cold =
     agentMode(kindDef, {
@@ -224,7 +277,7 @@ export interface PromoteResult {
 }
 
 // A cold agent has no conversation to resume as a fork.
-function promotionIsCold(
+export function promotionIsCold(
   current: Agent,
   input: PromoteInput,
   kindDef: KindDefinition | undefined,
@@ -249,6 +302,7 @@ export function promote(
   given: PromoteInput,
 ): PromoteResult {
   const current = requireOpenAgent(carnet, session, name);
+  requireNotHeld(carnet, session, name, 'its promotion');
   const definition = given.kind ? carnet.kindDefinition(given.kind) : undefined;
   const server = runsAgents(carnet, session);
   const step = runStepOf(carnet, current);
@@ -334,7 +388,7 @@ export function promote(
 }
 
 // A reviewer promoted to a worktree kind fixes its findings where the reviewed agent's work is.
-function reviewedWorktree(
+export function reviewedWorktree(
   carnet: Carnet,
   session: string,
   current: Agent,

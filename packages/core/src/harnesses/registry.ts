@@ -23,6 +23,8 @@ export interface HarnessSubagentPayload {
   cwd?: string | undefined;
   description?: string | undefined;
   agent_transcript_path?: string | undefined;
+  // Set when the stop follows a hook that already kept the agent going.
+  stop_hook_active?: boolean | undefined;
   // The main session's transcript, from which the subagent's own files are found at its start.
   transcript_path?: string | undefined;
 }

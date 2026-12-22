@@ -682,13 +682,16 @@ test('closing the implementer lets the loop reviewer resume', async () => {
   expect(reviewer()).toMatchObject({ blockedOn: 'cart' });
   expect(run(1).status).toBe('looping');
 
-  await call('agent_step', { name: 'cart', step: 'applied' });
-  expect(carnet.agents.require(SESSION, 'cart').status).toBe('test');
+  for (const step of ['applying', 'applied', 'committed'] as const) {
+    const refused = await call('agent_step', { name: 'cart', step, commit: 'abc123' });
+    expect(refused.text).toContain('TARGET_HELD');
+  }
+  expect(carnet.agents.require(SESSION, 'cart').status).toBe('apply');
   expect((await call('agent_report', { name: 'cart-check' })).text).toContain(
     'Nothing to do here until then',
   );
 
-  await call('agent_step', { name: 'cart', step: 'committed', commit: 'abc123' });
+  await call('agent_step', { name: 'cart', step: 'dropped' });
   expect(carnet.agents.require(SESSION, 'cart').status).toBe('closed');
   expect(reviewer()).toMatchObject({ status: 'review', blockedOn: 'cart' });
   expect(run(1).status).toBe('looping');

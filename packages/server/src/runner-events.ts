@@ -1,4 +1,5 @@
 import {
+  attentionNotice,
   type Carnet,
   permissionModeSetting,
   type PermissionVerdict,
@@ -70,14 +71,33 @@ export class Permissions {
   of(session: string, agent: string | undefined): PendingPermission[] {
     return [...this.held.values()]
       .filter((held) => held.session === session && held.agent?.name === agent)
-      .map(({ id, tool, input, reason, cause, sessionGrants }) => ({
-        id,
-        tool,
-        input,
-        ...(reason === undefined ? {} : { reason }),
-        ...(cause === undefined ? {} : { cause }),
-        ...(sessionGrants === undefined ? {} : { sessionGrants }),
-      }));
+      .map(
+        ({
+          id,
+          tool,
+          line,
+          category,
+          target,
+          raw,
+          toolCallId,
+          question,
+          reason,
+          cause,
+          sessionGrants,
+        }) => ({
+          id,
+          tool,
+          line,
+          category,
+          ...(target === undefined ? {} : { target }),
+          raw,
+          toolCallId,
+          ...(question === undefined ? {} : { question }),
+          ...(reason === undefined ? {} : { reason }),
+          ...(cause === undefined ? {} : { cause }),
+          ...(sessionGrants === undefined ? {} : { sessionGrants }),
+        }),
+      );
   }
 
   // Any held permission of the session, its agents included.
@@ -99,6 +119,15 @@ export class Permissions {
     const askedAt = performance.now();
     this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
     this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+    const asking = event.tool === 'AskUserQuestion';
+    this.emit('attention', {
+      ...from(session, agent?.name),
+      reason: asking ? 'question' : 'permission',
+      ...attentionNotice(
+        asking ? 'question' : 'permission',
+        asking ? (agent?.name ?? 'main') : agent ? `${agent.name} · ${event.tool}` : event.tool,
+      ),
+    });
   }
 
   cancel(id: string): void {
@@ -116,14 +145,14 @@ export class Permissions {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean {
     const held = this.held.get(id);
     const granted = allow ? scope : undefined;
     if (!held || !held.runner.resolvePermission(id, allow, reason, answers, granted)) return false;
     this.held.delete(id);
-    this.journal(callOf(held.session, held.agent, held.tool, held.input), {
+    this.journal(callOf(held.session, held.agent, held.tool, held.raw), {
       decision: allow ? 'allow' : 'deny',
       actor: 'human',
       ...(reason === undefined ? {} : { reason }),
@@ -185,15 +214,17 @@ export function forwardStream(
   session: string,
   agent: string | undefined,
   event: RunnerEvent,
+  thread?: number,
 ): boolean {
   const source = from(session, agent);
+  const chat = thread === undefined ? source : { ...source, thread };
   switch (event.type) {
     case 'delta':
-      emit('chat.delta', { ...source, messageId: event.messageId, text: event.text });
+      emit('chat.delta', { ...chat, messageId: event.messageId, text: event.text });
       return true;
     case 'message':
       emit('chat.message', {
-        ...source,
+        ...chat,
         messageId: event.messageId,
         role: event.role,
         text: event.text,
@@ -201,12 +232,12 @@ export function forwardStream(
       return true;
     case 'reasoning': {
       const { type: _type, ...reasoning } = event;
-      emit('chat.reasoning', { ...source, ...reasoning });
+      emit('chat.reasoning', { ...chat, ...reasoning });
       return true;
     }
     case 'tool': {
       const { type: _type, ...tool } = event;
-      emit('chat.tool', { ...source, ...tool });
+      emit('chat.tool', { ...chat, ...tool });
       return true;
     }
     case 'usage': {

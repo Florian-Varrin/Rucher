@@ -1,0 +1,119 @@
+import { type LaunchProposalFields, type LaunchRequest, RucherError } from '@rucher/protocol';
+import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
+import { launchRequestText } from '@rucher/render';
+import type { Carnet } from '../carnet.ts';
+import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
+
+function requireLive(carnet: Carnet, session: string) {
+  const row = carnet.sessions.require(session);
+  if (row.archivedAt) {
+    throw new RucherError('SESSION_ARCHIVED', `Session ${session} is archived`);
+  }
+  return row;
+}
+
+export interface LaunchRequested {
+  proposal: LaunchProposal;
+  // What the main is sent to prepare the proposal.
+  text: string;
+}
+
+function problemsError(problems: readonly string[]): RucherError {
+  return new RucherError('INVALID_INPUT', problems.join('\n'));
+}
+
+/** Stores the human's request and words it for the main. */
+export function requestLaunchProposal(
+  carnet: Carnet,
+  session: string,
+  request: LaunchRequest,
+): LaunchRequested {
+  const row = requireLive(carnet, session);
+  const problems: string[] = [];
+  let pick: { name: string; workflow: boolean } | undefined;
+  if (request.kind) {
+    const kinds = carnet.kinds();
+    if (kinds.top.has(request.kind)) pick = { name: request.kind, workflow: false };
+    else if (carnet.workflows(kinds).resolved.has(request.kind)) {
+      pick = { name: request.kind, workflow: true };
+    } else problems.push(`No kind or workflow named ${request.kind}`);
+  }
+  const attachments = missionAttachments(carnet, row, request.attachments ?? [], problems);
+  if (problems.length > 0) throw problemsError(problems);
+  const proposal = carnet.launchProposals.add(session, request);
+  return {
+    proposal,
+    text: launchRequestText({
+      proposal: proposal.id,
+      instruction: request.instruction,
+      pick,
+      attachments,
+      attachmentInputs: request.attachments,
+    }),
+  };
+}
+
+/** Checks what the main prepared as the launch proposal would show it, then keeps it as ready. */
+export function prepareProposal(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  given: LaunchProposalFields,
+  host: LaunchHost = { forkUnavailable: null },
+): LaunchProposal {
+  requireLive(carnet, session);
+  const { request } = carnet.launchProposals.require(session, id);
+  const problems: string[] = [];
+  // What the human chose is not the main's to change.
+  if (request.kind && given.kind && given.kind !== request.kind) {
+    problems.push(`The human chose ${request.kind}: keep it, not ${given.kind}`);
+  }
+  if (request.target && given.target && given.target !== request.target) {
+    problems.push(`The human chose ${request.target}: keep it, not ${given.target}`);
+  }
+  const fields: LaunchProposalFields = {
+    ...given,
+    kind: request.kind ?? given.kind,
+    target: request.target ?? given.target,
+    attachments:
+      given.attachments && given.attachments.length > 0 ? given.attachments : request.attachments,
+  };
+  const suggestion = carnet.suggestLaunch(
+    session,
+    {
+      kind: fields.kind,
+      workflowRun: fields.workflowRun,
+      then: fields.then,
+      mode: fields.mode,
+      harness: fields.harness,
+      model: fields.model,
+      effort: fields.effort,
+      repo: fields.repo,
+      target: fields.target,
+      task: fields.task,
+      attachments: fields.attachments,
+    },
+    host,
+  );
+  problems.push(...suggestion.problems);
+  if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
+    problems.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);
+  }
+  try {
+    checkAgentName(fields.name, carnet.kinds());
+  } catch (error) {
+    if (!(error instanceof RucherError)) throw error;
+    problems.push(error.message);
+  }
+  if (carnet.agents.list(session).some((agent) => agent.name === fields.name)) {
+    problems.push(`An open agent already has the name ${fields.name}`);
+  }
+  const heldByProposal = carnet.launchProposals
+    .open(session)
+    .some((other) => other.id !== id && other.fields?.name === fields.name);
+  if (heldByProposal) problems.push(`Another launch proposal already has the name ${fields.name}`);
+  if (problems.length > 0) {
+    throw problemsError([...problems, 'Fix them and call launch_prepare again.']);
+  }
+  return carnet.launchProposals.ready(session, id, fields);
+}

@@ -8,7 +8,6 @@ export interface FoundSession {
   name: string;
   age: SessionAge;
   snippet: string;
-  // A server session no process holds: the only one the GUI can bring back.
   resumable: boolean;
 }
 
@@ -19,13 +18,10 @@ export function foundSession(summary: SessionSummary, snippet = ''): FoundSessio
     name: summary.name ?? summary.id.slice(0, 8),
     age: summary.age,
     snippet,
-    resumable:
-      summary.mode === 'server' && summary.attachedTo == null && summary.age !== 'archived',
+    resumable: summary.can.resume,
   };
 }
 
 export function foundSessions(result: MethodResult<'find'>): FoundSession[] {
-  return result.sessions
-    .filter((item) => item.session.age !== 'archived')
-    .map((item) => foundSession(item.session, item.hits[0]?.snippet ?? ''));
+  return result.sessions.map((item) => foundSession(item.session, item.hits[0]?.snippet ?? ''));
 }

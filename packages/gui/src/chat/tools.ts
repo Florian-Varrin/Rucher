@@ -1,89 +1,49 @@
+import type { ToolCategory } from '@rucher/protocol';
+
 export type ToolStatus = 'started' | 'done' | 'failed';
 
+// A call as the server words it: the client knows no tool, only its line and its kind.
 export interface ToolCall {
   id: string;
   name: string;
-  input: unknown;
+  line: string;
+  category: ToolCategory;
+  target?: string;
+  raw: unknown;
   status: ToolStatus;
   output?: unknown;
 }
 
-const VERBS: Record<string, { done: string; doing: string }> = {
-  Read: { done: 'Read', doing: 'reads' },
-  Write: { done: 'Wrote', doing: 'writes' },
-  Edit: { done: 'Edited', doing: 'edits' },
-  MultiEdit: { done: 'Edited', doing: 'edits' },
-  NotebookEdit: { done: 'Edited', doing: 'edits' },
-  Bash: { done: 'Ran', doing: 'runs' },
-  Grep: { done: 'Searched', doing: 'searches' },
-  Glob: { done: 'Listed', doing: 'lists' },
-  WebFetch: { done: 'Fetched', doing: 'fetches' },
-  WebSearch: { done: 'Searched the web for', doing: 'searches the web for' },
-  Task: { done: 'Delegated', doing: 'delegates' },
-  Agent: { done: 'Delegated', doing: 'delegates' },
-};
-
-const MAX_TARGET = 80;
-
-function field(input: unknown, key: string): string | null {
-  const value = (input as Record<string, unknown> | null)?.[key];
-  return typeof value === 'string' && value !== '' ? value : null;
-}
+const MAX_LINE = 80;
 
 function shorten(text: string): string {
   const line = text.split('\n')[0]!.trim();
-  return line.length > MAX_TARGET ? `${line.slice(0, MAX_TARGET - 1)}…` : line;
+  return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line;
 }
 
-function fileName(path: string): string {
-  return path.split('/').filter(Boolean).at(-1) ?? path;
+// The server wraps what a call acts on in backticks: "reads `src/a.ts`".
+export function lineParts(line: string): { text: string; code: boolean }[] {
+  return line
+    .split(/`([^`]*)`/)
+    .map((text, index) => ({ text, code: index % 2 === 1 }))
+    .filter((part) => part.text !== '');
 }
 
-function pathOf(input: unknown): string | null {
-  return field(input, 'file_path') ?? field(input, 'notebook_path');
+// The line as plain text, for a status row.
+export function plainLine(line: string): string {
+  return line.replaceAll('`', '');
 }
 
-function textOf(input: unknown): string | null {
-  return (
-    field(input, 'command') ??
-    field(input, 'pattern') ??
-    field(input, 'url') ??
-    field(input, 'query') ??
-    field(input, 'description')
-  );
+// The call whole, as the harness gave it.
+export function rawText(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+  return text === '{}' ? null : text;
 }
 
-// What a call acts on, in a few words: a file name, a command, a pattern.
-export function toolTarget(input: unknown): string | null {
-  const path = pathOf(input);
-  if (path) return fileName(path);
-  const text = textOf(input);
-  return text ? shorten(text) : null;
-}
-
-// The same, whole: the full path, every line of the command.
-export function toolDetail(input: unknown): string | null {
-  return pathOf(input) ?? (textOf(input)?.trim() || null);
-}
-
-// MCP tools read as their own name: mcp__rucher__agent_list is agent_list.
-function toolName(name: string): string {
-  return name.startsWith('mcp__') ? (name.split('__').at(-1) ?? name) : name;
-}
-
-export function toolLine(tool: Pick<ToolCall, 'name' | 'input'>): {
-  verb: string;
-  target: string | null;
-} {
-  const verb = VERBS[tool.name]?.done ?? toolName(tool.name);
-  return { verb, target: toolTarget(tool.input) };
-}
-
-// The activity line while a call runs: "runs pnpm test".
-export function toolActivity(tool: Pick<ToolCall, 'name' | 'input'>): string {
-  const verb = VERBS[tool.name]?.doing ?? `uses ${toolName(tool.name)}`;
-  const target = toolTarget(tool.input);
-  return target ? `${verb} ${target}` : verb;
+function textBlock(block: unknown): string | null {
+  const text = (block as Record<string, unknown> | null)?.text;
+  return typeof text === 'string' && text !== '' ? text : null;
 }
 
 // A failed call's whole output.
@@ -93,7 +53,7 @@ export function failureDetail(output: unknown): string | null {
       ? output
       : Array.isArray(output)
         ? output
-            .map((block) => (typeof block === 'string' ? block : field(block, 'text')))
+            .map((block) => (typeof block === 'string' ? block : textBlock(block)))
             .filter((part): part is string => part !== null)
             .join('\n')
         : null;
@@ -104,4 +64,46 @@ export function failureDetail(output: unknown): string | null {
 export function failureText(output: unknown): string | null {
   const line = failureDetail(output)?.split('\n')[0];
   return line ? shorten(line) : null;
+}
+
+const SEGMENTS = 3;
+
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+// A stretch of calls in a few words: "Edited 3 files, explored 8 files, 7 searches +2". A file
+// counts once, as edited when it was also read; the segments come in order of first appearance.
+export function workSummary(tools: Pick<ToolCall, 'id' | 'category' | 'target'>[]): string {
+  const files = new Map<ToolCategory, Set<string>>();
+  const counts = new Map<ToolCategory, number>();
+  const order: ToolCategory[] = [];
+  for (const tool of tools) {
+    if (!order.includes(tool.category)) order.push(tool.category);
+    counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1);
+    const seen = files.get(tool.category) ?? new Set<string>();
+    seen.add(tool.target ?? `#${tool.id}`);
+    files.set(tool.category, seen);
+  }
+  for (const target of files.get('edit') ?? []) files.get('read')?.delete(target);
+  const phrases = order.flatMap((category): string[] => {
+    const n = counts.get(category) ?? 0;
+    const distinct = files.get(category)?.size ?? 0;
+    switch (category) {
+      case 'edit':
+        return [`edited ${count(distinct, 'file')}`];
+      case 'read':
+        return distinct > 0 ? [`explored ${count(distinct, 'file')}`] : [];
+      case 'search':
+        return [count(n, 'search', 'searches')];
+      case 'run':
+        return [`ran ${count(n, 'command')}`];
+      case 'other':
+        return [count(n, 'other call')];
+    }
+  });
+  const shown = phrases.slice(0, SEGMENTS).join(', ');
+  const rest = phrases.length - SEGMENTS;
+  const line = rest > 0 ? `${shown} +${rest}` : shown;
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }

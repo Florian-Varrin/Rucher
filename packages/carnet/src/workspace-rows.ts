@@ -13,6 +13,11 @@ export function sessionWorkspaceName(db: DatabaseSync, sessionId: string): strin
 export function archiveWorkspaceSessions(db: DatabaseSync, name: string, at: string): number {
   return transaction(db, () => {
     closeAgentsWhere(db, 'session IN (SELECT id FROM sessions WHERE workspace = ?)', [name], at);
+    db.prepare(
+      `UPDATE launch_proposals SET status = 'dismissed', updated_at = ?
+       WHERE session IN (SELECT id FROM sessions WHERE workspace = ?)
+         AND status IN ('requested', 'ready')`,
+    ).run(at, name);
     return Number(
       db
         .prepare(

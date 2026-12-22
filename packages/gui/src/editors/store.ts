@@ -1,13 +1,21 @@
 import { reactive } from 'vue';
-import type { Client, MethodResult } from '@rucher/protocol';
+import { type Client, DEFINITION_NAME, type MethodResult } from '@rucher/protocol';
 import type { DeskState } from '../desk/store.ts';
 import { type Category, type Draft, draftParams, type EditableLayer, newDraft } from './draft.ts';
+
+const RESOLVE_DELAY_MS = 200;
 
 export type KindRow = MethodResult<'kinds.list'>['kinds'][number];
 export type WorkflowRow = MethodResult<'workflows.list'>['workflows'][number];
 export type Row = KindRow | WorkflowRow;
 export type Shown = MethodResult<'kinds.show'> | MethodResult<'workflows.show'>;
 export type Problem = MethodResult<'kinds.check'>['problems'][number];
+export type KindDefaults = MethodResult<'kinds.list'>['defaults'];
+export type WorkflowDefaults = MethodResult<'workflows.list'>['defaults'];
+export type KindSources = NonNullable<MethodResult<'kinds.check'>['sources']>;
+export type Resolved =
+  | MethodResult<'kinds.check'>['resolved']
+  | MethodResult<'workflows.check'>['resolved'];
 
 export interface EditorsState {
   open: boolean;
@@ -25,6 +33,12 @@ export interface EditorsState {
   draft: Draft | null;
   // The file as written, when it cannot be parsed into a form.
   raw: string | null;
+  // The values a field starts from, as the lists give them.
+  defaults: { kinds: KindDefaults | null; workflows: WorkflowDefaults | null };
+  // The draft merged onto its bases, as the server resolves it; null without a draft.
+  resolved: Resolved;
+  // The definition of the draft's chain each kind field comes from.
+  sources: KindSources | null;
   // null until checked; emptied by any change to the draft.
   problems: Problem[] | null;
   busy: boolean;
@@ -60,6 +74,9 @@ export function createEditors(): Editors {
     shown: null,
     draft: null,
     raw: null,
+    defaults: { kinds: null, workflows: null },
+    resolved: null,
+    sources: null,
     problems: null,
     busy: false,
     notice: null,
@@ -68,6 +85,8 @@ export function createEditors(): Editors {
   let client: Client | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
   let gestureAsk = 0;
+  let resolveAsk = 0;
+  let resolveTimer: ReturnType<typeof setTimeout> | undefined;
 
   const scope = () => (state.workspace ? { workspace: state.workspace } : {});
 
@@ -84,12 +103,16 @@ export function createEditors(): Editors {
   }
 
   async function list(): Promise<void> {
-    const kinds = (await client!.request('kinds.list', scope())).kinds;
-    state.kindNames = kinds.filter((row) => row.valid).map((row) => row.name);
-    state.rows =
-      state.category === 'kinds'
-        ? kinds
-        : (await client!.request('workflows.list', scope())).workflows;
+    const listed = await client!.request('kinds.list', scope());
+    state.defaults.kinds = listed.defaults;
+    state.kindNames = listed.kinds.filter((row) => row.valid).map((row) => row.name);
+    if (state.category === 'kinds') {
+      state.rows = listed.kinds;
+    } else {
+      const workflows = await client!.request('workflows.list', scope());
+      state.defaults.workflows = workflows.defaults;
+      state.rows = workflows.workflows;
+    }
   }
 
   async function loadGestures(): Promise<void> {
@@ -117,7 +140,47 @@ export function createEditors(): Editors {
     );
   }
 
+  // The name only has to be valid for the server to merge the draft onto its bases.
+  async function resolve(): Promise<void> {
+    const draft = state.draft;
+    const ask = ++resolveAsk;
+    if (!draft) {
+      state.resolved = null;
+      state.sources = null;
+      return;
+    }
+    const params = draftParams(draft);
+    const named = { ...params, name: DEFINITION_NAME.test(params.name) ? params.name : 'draft' };
+    try {
+      if (draft.category === 'kinds') {
+        const { resolved, sources } = await client!.request('kinds.check', {
+          ...scope(),
+          draft: named,
+        });
+        if (ask !== resolveAsk) return;
+        state.resolved = resolved;
+        state.sources = sources;
+      } else {
+        const { resolved } = await client!.request('workflows.check', {
+          ...scope(),
+          draft: named,
+        });
+        if (ask !== resolveAsk) return;
+        state.resolved = resolved;
+        state.sources = null;
+      }
+    } catch {
+      if (ask !== resolveAsk) return;
+      state.resolved = null;
+      state.sources = null;
+    }
+  }
+
   function clearSelection(): void {
+    clearTimeout(resolveTimer);
+    resolveAsk++;
+    state.resolved = null;
+    state.sources = null;
     state.selected = null;
     state.shown = null;
     state.draft = null;
@@ -143,6 +206,7 @@ export function createEditors(): Editors {
     }
     if (shown.file && layer && layer !== 'built-in') {
       state.draft = newDraft(state.category, layer, { name, ...shown.file });
+      await resolve();
     } else if (shown.valid === false && shown.raw != null && layer && layer !== 'built-in') {
       state.raw = shown.raw;
     }
@@ -218,6 +282,7 @@ export function createEditors(): Editors {
       clearSelection();
       state.error = null;
       state.draft = newDraft(state.category, state.workspace ? layer : 'user');
+      void resolve();
     },
     async customize(layer, as) {
       await guarded(async () => {
@@ -235,6 +300,8 @@ export function createEditors(): Editors {
       state.problems = null;
       state.notice = null;
       void loadGestures();
+      clearTimeout(resolveTimer);
+      resolveTimer = setTimeout(() => void resolve(), RESOLVE_DELAY_MS);
     },
     async check() {
       let clean = false;

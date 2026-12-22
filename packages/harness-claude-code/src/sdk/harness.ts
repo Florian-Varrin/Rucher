@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -34,16 +33,18 @@ import type {
 import { RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
+import { ConversationCache } from './conversation.ts';
+import { answersByText, describeTool, questionOf, type ToolLine } from './tool-line.ts';
 import {
   type HistoryMessage,
+  type HistoryPage,
+  type HistoryQuery,
   type HistoryRecord,
-  historyEntry,
+  pageOf,
   textOf,
-  transcriptRecord,
-  withTranscriptEvents,
 } from './history.ts';
 
-export type { HistoryMessage };
+export type { HistoryMessage, HistoryPage, HistoryQuery };
 
 const SUBAGENTS =
   'Subagents, forks and background agents are not available here: the Rucher server runs the agents';
@@ -81,6 +82,8 @@ export interface ClaudeCodeHooks {
   postToolUse(session: string, agent: number | undefined): string | undefined;
   // Context after a compaction or a clear, as the interactive SessionStart hook gives it.
   sessionStart(session: string, source: string, agent: number | undefined): string | undefined;
+  // A reason keeps the agent going instead of stopping; its main is never held.
+  stop(session: string, agent: number | undefined): string | undefined;
 }
 
 export interface ClaudeCodeHarnessOptions {
@@ -269,6 +272,11 @@ export function sessionOptions(
       ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }
       : {};
   };
+  const stop: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'Stop' || input.stop_hook_active) return {};
+    const reason = harness.hooks.stop(session, agent);
+    return reason ? { decision: 'block', reason } : {};
+  };
   return {
     pathToClaudeCodeExecutable: harness.path,
     cwd: opts.cwd,
@@ -280,6 +288,8 @@ export function sessionOptions(
     // The flag tier: managed settings and CLAUDE_CODE_AUTO_COMPACT_WINDOW still win.
     settings: {
       enabledPlugins: rucherPluginsOff(harness.env, [opts.cwd, ...opts.dirs]),
+      // The 5.5 models send their thinking omitted unless asked for a summary.
+      showThinkingSummaries: true,
       ...(opts.compactAt ? { autoCompactWindow: opts.compactAt } : {}),
       permissions: {
         allow: ['mcp__rucher', ...(agent === undefined ? [] : ownAllowRules(opts.roots))],
@@ -296,6 +306,7 @@ export function sessionOptions(
       PreToolUse: [{ hooks: [preToolUse] }],
       PostToolUse: [{ hooks: [postToolUse] }],
       SessionStart: [{ hooks: [sessionStart] }],
+      Stop: [{ hooks: [stop] }],
     },
     mcpServers: {
       rucher: {
@@ -320,7 +331,7 @@ export function sessionOptions(
 export function createTranslator(
   now: () => number = Date.now,
 ): (message: SDKMessage) => RunnerEvent[] {
-  const tools = new Map<string, string>();
+  const tools = new Map<string, { name: string } & ToolLine>();
   const thoughts: number[] = [];
   let thinkingSince: number | undefined;
   let streaming: string | undefined;
@@ -359,12 +370,14 @@ export function createTranslator(
             }
           }
           if (block.type !== 'tool_use') continue;
-          tools.set(block.id, block.name);
+          const described = describeTool(block.name, block.input);
+          tools.set(block.id, { name: block.name, ...described });
           events.push({
             type: 'tool',
             id: block.id,
             name: block.name,
-            input: block.input,
+            ...described,
+            raw: block.input,
             status: 'started',
           });
         }
@@ -379,11 +392,15 @@ export function createTranslator(
         const events: RunnerEvent[] = [];
         for (const block of content) {
           if (block.type !== 'tool_result') continue;
+          const known = tools.get(block.tool_use_id);
           events.push({
             type: 'tool',
             id: block.tool_use_id,
-            name: tools.get(block.tool_use_id) ?? '',
-            input: null,
+            name: known?.name ?? '',
+            line: known?.line ?? 'uses a tool',
+            category: known?.category ?? 'other',
+            ...(known?.target === undefined ? {} : { target: known.target }),
+            raw: null,
             status: block.is_error ? 'failed' : 'done',
             output: block.content,
           });
@@ -441,6 +458,7 @@ interface AskDetails {
   autoModeUnchecked?: boolean;
   suppressAlwaysAllowRule?: boolean;
   suggestions?: PermissionUpdate[];
+  toolUseID: string;
 }
 
 export function causeOf(tool: string, details: AskDetails): PermissionCause {
@@ -564,6 +582,7 @@ export class ClaudeCodeRunner implements Runner {
     const id = randomUUID();
     const reason = details.decisionReason;
     const grants = sessionGrants(tool, details);
+    const question = tool === 'AskUserQuestion' ? questionOf(input) : null;
     return new Promise((resolve) => {
       this.pending.set(id, {
         input,
@@ -580,7 +599,10 @@ export class ClaudeCodeRunner implements Runner {
         type: 'permission',
         id,
         tool,
-        input,
+        ...describeTool(tool, input),
+        raw: input,
+        toolCallId: details.toolUseID,
+        ...(question ? { question } : {}),
         cause: causeOf(tool, details),
         ...(grants ? { sessionGrants: grants } : {}),
         ...(reason ? { reason } : {}),
@@ -592,7 +614,7 @@ export class ClaudeCodeRunner implements Runner {
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: 'once' | 'session',
   ): boolean {
     const pending = this.pending.get(id);
@@ -604,7 +626,7 @@ export class ClaudeCodeRunner implements Runner {
         pending.input,
         allow,
         reason,
-        answers,
+        answers && answersByText(pending.input, answers),
         scope === 'session' ? pending.suggestions : undefined,
       ),
     );
@@ -690,7 +712,7 @@ export class ClaudeCodeRunner implements Runner {
               data: image.data,
             },
           })),
-          { type: 'text' as const, text: input.text },
+          ...(input.text.trim() ? [{ type: 'text' as const, text: input.text }] : []),
         ]
       : input.text;
     this.output.push({ type: 'activity', activity: 'working' });
@@ -758,33 +780,17 @@ function transcriptPath(session: string, cwd: string): string | undefined {
   return undefined;
 }
 
-const DROPPED_ROW = /"isMeta":\s*true|"kind":\s*"peer"/;
-
-// Undefined when no row is of a kind the SDK drops, so there is nothing to merge.
-async function readTranscript(path: string): Promise<HistoryRecord[] | undefined> {
-  const text = await readFile(path, 'utf8');
-  if (!DROPPED_ROW.test(text)) return undefined;
-  return text.split('\n').flatMap((line) => {
-    try {
-      return transcriptRecord(JSON.parse(line) as unknown) ?? [];
-    } catch {
-      return [];
-    }
-  });
-}
+const conversations = new ConversationCache();
 
 export async function claudeHistory(
   session: string,
   cwd: string,
-  limit: number,
-): Promise<HistoryMessage[]> {
-  const messages = (await getSessionMessages(session, { dir: cwd })).filter(
-    (message) => message.parent_tool_use_id === null,
+  query: HistoryQuery,
+): Promise<HistoryPage> {
+  const entries = await conversations.entries(transcriptPath(session, cwd), async () =>
+    (await getSessionMessages(session, { dir: cwd }))
+      .filter((message) => message.parent_tool_use_id === null)
+      .map((message) => message as HistoryRecord),
   );
-  const path = transcriptPath(session, cwd);
-  const transcript = path ? await readTranscript(path) : undefined;
-  const records = transcript
-    ? withTranscriptEvents(messages as HistoryRecord[], transcript)
-    : (messages as HistoryRecord[]);
-  return records.flatMap((message) => historyEntry(message) ?? []).slice(-limit);
+  return pageOf(entries, query);
 }

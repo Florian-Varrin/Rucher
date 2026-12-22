@@ -4,11 +4,12 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
 import CenterView from '../src/center/CenterView.vue';
 import ReportDock from '../src/center/ReportDock.vue';
+import { createGestures } from '../src/center/gestures.ts';
 import { closesCenter, closesPanel, createCenter, dockedReport } from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
-import { optionForKey, questionOptions } from '../src/questions/questions.ts';
+import { optionForKey } from '../src/questions/questions.ts';
 import { currentFinding } from '../src/triage/triage.ts';
 import { createDesk } from '../src/desk/store.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -26,7 +27,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 
@@ -133,17 +133,11 @@ test('a report switches to questions or triage inside the center and back to the
 });
 
 test('a takes the recommended answer, digits pick by position', () => {
-  const options = questionOptions({
-    n: 1,
-    total: 1,
-    text: 'q',
-    context: null,
-    recommendation: 'ioredis',
-    alternatives: ['node-redis'],
-    answer: null,
-    answeredAt: null,
-    header: null,
-  } as never);
+  const options = [
+    { label: 'ioredis', answer: 'ioredis', recommended: true },
+    { label: 'node-redis', answer: 'node-redis', recommended: false },
+    { label: 'Later', answer: 'later', recommended: false },
+  ];
   expect(optionForKey('a', options)?.recommended).toBe(true);
   expect(optionForKey('2', options)?.label).toBe(options[1]!.label);
   expect(optionForKey('x', options)).toBeUndefined();
@@ -165,4 +159,17 @@ test('the report docks only under the main of its session', () => {
   expect(dockedReport(report, { session: 's2', agent: null })).toBeNull();
   expect(dockedReport({ type: 'chat' }, { session: 's1', agent: null })).toBeNull();
   expect(dockedReport(report, null)).toBeNull();
+});
+
+test('a launch proposal the state does not hold is read once more, then said missing', async () => {
+  const refresh = vi.fn(() => Promise.resolve());
+  const center = createCenter();
+  const gestures = createGestures(
+    { state: { snapshot: null }, refresh } as never,
+    createLauncher(),
+    center,
+  );
+  await gestures.openProposal('s1', 4);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(center.state.notice).toContain('launch proposal 4');
 });

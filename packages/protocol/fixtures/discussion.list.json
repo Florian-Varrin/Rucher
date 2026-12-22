@@ -1,0 +1,31 @@
+{
+  "method": "discussion.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "method": "discussion.list",
+    "params": {
+      "session": "0f8c1a2e-5b7d-4c3a-9e21-6d4f8a0b2c11",
+      "agent": "redis-plan"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 39,
+    "result": {
+      "threads": [
+        {
+          "id": 4,
+          "agent": "redis-plan",
+          "item": "question",
+          "n": 1,
+          "total": 2,
+          "openedAt": "2026-12-20T10:00:00.000Z",
+          "proposal": {
+            "answer": "ioredis"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import { Carnet, MEMORY_DB, openDatabase, REPORTING_NOTE, STOPPED_NOTE } from '../src/index.ts';
+import {
+  Carnet,
+  MEMORY_DB,
+  openDatabase,
+  REPORTING_NOTE,
+  STOP_NUDGE,
+  STOPPED_NOTE,
+} from '../src/index.ts';
 import { SESSION, tempDirectory, workspaceAt } from './helpers.ts';
 
 function setup() {
@@ -293,4 +300,23 @@ test('a fork paired with a sibling by start order is put back on its own agent b
   expect(carnet.agents.get(SESSION, 'alpha')?.harnessAgentId).toBe('id-a');
   expect(carnet.agents.confirmSubagent(SESSION, 'id-b', ['bravo'])?.name).toBe('bravo');
   expect(carnet.agents.confirmSubagent(SESSION, 'id-a', [])?.name).toBe('alpha');
+});
+
+test('only a running fork with no declared end is nudged on its stop', () => {
+  const { carnet } = setup();
+  for (const name of ['working', 'reporting', 'asking']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'plan' });
+  }
+  carnet.agents.pairSubagent(SESSION, 'id-working');
+  carnet.agents.pairSubagent(SESSION, 'id-reporting');
+  carnet.agents.pairSubagent(SESSION, 'id-asking');
+  carnet.agents.finish(SESSION, 'reporting', { reportPath: '/r.md', hasQuestions: false });
+  carnet.agents.update(SESSION, 'asking', { status: 'answer' });
+  expect(carnet.agents.nudgeSubagent(SESSION, 'id-working')).toBe(STOP_NUDGE);
+  expect(carnet.agents.nudgeSubagent(SESSION, 'id-reporting')).toBeUndefined();
+  expect(carnet.agents.nudgeSubagent(SESSION, 'id-asking')).toBeUndefined();
+  expect(carnet.agents.nudgeSubagent(SESSION, 'id-unknown')).toBeUndefined();
+  const id = carnet.agents.get(SESSION, 'working')!.id;
+  expect(carnet.agents.stopNudge(id)).toBe(STOP_NUDGE);
+  expect(carnet.agents.stopNudge(carnet.agents.get(SESSION, 'reporting')!.id)).toBeUndefined();
 });

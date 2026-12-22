@@ -17,6 +17,17 @@
 - A new write is a facade action (`Carnet` method in core, run under `transaction`) returning a typed result; its SQL is a function in Carnet, its file side is in core through system; MCP tools, CLI commands and hooks call it, never a low-level write function or SQL. Reads never write.
 - Package dependencies follow one direction: entry points (`cli`), then `mcp` and `harness-*`, then `core`, then `render`, then `carnet`, `config` and `system`, then `protocol`. The allowed imports per package are the `ALLOWED_IMPORTS` map in `vite.config.ts`; `vp check` fails on any other internal import (`import-js/no-restricted-paths`, the ESLint import plugin run by oxlint). A new package gets its entry there in the same change. The same file restricts OS modules, config writes and tool SDKs per package (`no-restricted-imports` overrides); an import that needs an exception is a design question, not a new entry.
 
+## Protocol
+
+- Any breaking protocol change (a removed or renamed field, a field made required, a changed shape or meaning) bumps `PROTOCOL_VERSION` (`packages/protocol/src/version.ts`). The handshake is the only guard: an unbumped change reaches clients as schema errors.
+- Server-side code (protocol, server, core, carnet, render, config, mcp, harness) never names a client (no "GUI", "app", "Desk", "on screen"): a client is a client. What the main prepares for a launch is a launch proposal, never a "card" (`protocol/tests/vocabulary.test.ts` greps for both).
+- `PROTOCOL_MISMATCH` carries the server's `version`, `runners` and `busy` so a client can decide on a restart without a second connection; the GUI relies on it (`docs/server.md`).
+
+## GUI
+
+- The client shows, the server decides: a `.vue` renders and calls one named action per human gesture; it never calls the protocol itself. The GUI's `.ts` (stores, composables) hold interface state, protocol calls and the formatting of server data, never a product decision. What is possible on a session or agent, the next action and the card it opens, launched agents and their instructions, names, defaults, validation and any text sent to an agent live in core (text in render) and reach clients as data. No harness tool format, code-domain word or constant copied from core, render or config in the GUI. Selecting is not resuming: a domain action needs a human gesture. Test: would a CLI or mobile client have to rewrite this logic to behave the same? Then it goes to the server.
+- `packages/gui/tests/architecture.test.ts` enforces it with debt lists (a file may hold at most its listed count of matches; an entry above the real count fails). The lists only shrink: a lane that removes a violation lowers its entry, and a new violation is never added to a list.
+
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.

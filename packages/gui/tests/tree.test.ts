@@ -34,6 +34,17 @@ function summary(name: string, patch: Partial<SessionSummary> = {}): SessionSumm
     harness: 'claude-code',
     model: null,
     attachedTo: null,
+    title: name,
+    runTag: null,
+    waitingCount: 0,
+    can: {
+      resume: true,
+      takeOver: false,
+      close: false,
+      archive: true,
+      message: false,
+      compact: false,
+    },
     ...patch,
   };
 }
@@ -47,8 +58,16 @@ function row(
     id: name,
     name,
     title: name,
+    mode: 'server',
     served: true,
-    attached: null,
+    can: {
+      resume: true,
+      takeOver: false,
+      close: false,
+      archive: true,
+      message: false,
+      compact: false,
+    },
     activity,
     age,
     archivedAt: null,
@@ -88,7 +107,6 @@ test('treeOf carries the activity, the age, the tmp marker and the last activity
     sessions: [
       summary('a', { activity: 'running', lastActiveAt: '2026-05-21T09:41:00.000Z' }),
       summary('b', { kind: 'temp', age: 'dormant' }),
-      summary('gone', { age: 'archived' }),
     ],
   });
   expect(
@@ -98,13 +116,6 @@ test('treeOf carries the activity, the age, the tmp marker and the last activity
     ['b', 'idle', 'dormant', true],
   ]);
   expect(workspace!.sessions[0]!.lastActiveAt).toBe('2026-05-21T09:41:00.000Z');
-});
-
-test('an archived session shows in the tree only while it is selected', () => {
-  const sessions = [summary('a'), summary('gone', { age: 'archived' })];
-  const selected = { session: 'id-gone-0000', agent: null };
-  const [workspace] = treeOf({ snapshot: null, sessions, selected });
-  expect(workspace!.sessions.map((item) => item.name)).toEqual(['a', 'gone']);
 });
 
 test('the time is HH:MM today and DD.MM otherwise', () => {
@@ -153,7 +164,6 @@ function mockPlatform(): Platform {
     startServer: () => Promise.resolve(),
     notify: () => {},
     editText: () => Promise.resolve(null),
-    pickFile: () => Promise.resolve(null),
   };
 }
 
@@ -162,7 +172,7 @@ test('an agent held by a review shows its review in the tree', async () => {
   await desk.start();
   const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = sessionView.agents[0]!;
-  Object.assign(agent, { blocked: true, blockedOn: 'held-review', awaiting: 'held-review' });
+  Object.assign(agent, { blocked: true, blockedOn: 'held-review', actionText: '→ held-review' });
   desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
@@ -172,27 +182,35 @@ test('an agent held by a review shows its review in the tree', async () => {
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
 });
 
-test('the main row carries the session run tag and the agent rows their second line', async () => {
+test('the main row carries the session run tag and the agent rows their name-row details', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  Object.assign(sessionView, { harness: 'claude-code', model: 'claude-opus-4', effort: 'high' });
+  Object.assign(sessionView, { runTag: 'cc·opus-4·high' });
   Object.assign(sessionView.agents[0]!, {
     status: 'running',
     origin: 'redis-plan',
-    harness: 'claude-code',
-    model: 'claude-sonnet-4',
-    effort: null,
+    runTag: 'cc·sonnet-4',
+    actionText: 'from redis-plan',
   });
   desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
   );
   desk.stop();
-  expect(html).toMatch(/data-testid="tree-main-run"[^>]*>\s*cc·opus-4·high/);
+  const text = (fragment: string) =>
+    fragment
+      .replace(/<!--.*?-->/g, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ');
+  const main = html.slice(html.indexOf('data-testid="tree-main-details"'));
+  expect(main).toMatch(/data-testid="tree-main-run"[^>]*>cc·opus-4·high/);
+  expect(text(main.slice(0, main.indexOf('</div>')))).toContain('cc·opus-4·high · ');
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
-  expect(row.slice(0, row.indexOf('</li>'))).toMatch(
-    /data-testid="tree-meta"[^>]*>\s*cc·sonnet-4 · from redis-plan/,
+  const details = row.slice(row.indexOf('data-testid="tree-details"'), row.indexOf('</li>'));
+  expect(details).toMatch(/data-testid="tree-meta"[^>]*>cc·sonnet-4 · from redis-plan</);
+  expect(text(details.slice(0, details.indexOf('</span></div>')))).toContain(
+    'cc·sonnet-4 · from redis-plan',
   );
 });
 
@@ -200,20 +218,20 @@ test('an agent meta line joins the run tag, the workflow step and a running agen
   const agent = {
     status: 'running',
     blocked: false,
-    origin: 'plan',
-    harness: null,
-    model: 'claude-sonnet-4',
-    effort: 'low',
+    runTag: 'cc·sonnet-4·low',
+    step: { run: 1, index: 1, of: 5, workflow: 'ship' },
+    actionText: 'from plan',
   } as never;
-  expect(agentMeta(agent, 'ship 2/5', 'claude-code')).toBe(
-    'cc·sonnet-4·low · ship 2/5 · from plan',
+  expect(agentMeta(agent)).toBe('cc·sonnet-4·low · ship 2/5 · from plan');
+  expect(agentMeta({ ...(agent as object), status: 'review', step: null } as never)).toBe(
+    'cc·sonnet-4·low',
   );
-  expect(agentMeta({ ...(agent as object), status: 'review' } as never, undefined, null)).toBe(
-    'sonnet-4·low',
+  expect(agentMeta({ status: 'review', blocked: false, runTag: null, step: null } as never)).toBe(
+    '',
   );
-  expect(agentMeta({ status: 'review', blocked: false } as never, undefined, undefined)).toBe('');
   expect(mainRunTag(null, undefined)).toBeNull();
-  expect(mainRunTag(null, { harness: 'grok-build', model: null } as never)).toBe('gb');
+  expect(mainRunTag(null, { runTag: 'gb' })).toBe('gb');
+  expect(mainRunTag({ runTag: 'cc' }, { runTag: 'gb' })).toBe('cc');
 });
 
 test('the tree shows recent sessions, a folded past group and a dormant counter', async () => {

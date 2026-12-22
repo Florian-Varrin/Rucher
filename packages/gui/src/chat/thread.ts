@@ -1,4 +1,4 @@
-import type { EventPayload, MethodResult } from '@rucher/protocol';
+import type { ChatImage, EventPayload, MethodResult } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -14,6 +14,8 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
+  // Only on a line the human just sent: history shows an [image] marker in the text.
+  images?: ChatImage[];
 }
 
 // Consecutive calls, shown as one line.
@@ -44,7 +46,7 @@ export interface EventItem {
   text: string;
 }
 
-// What happened on one of the session's agents, for this client only: the main is not told.
+// What happened on one of the session's agents: a line of the server's log, the main is not told.
 export interface AgentItem {
   kind: 'agent';
   id: string;
@@ -55,6 +57,19 @@ export interface AgentItem {
 
 export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem | EventItem | AgentItem;
 
+// A stretch of work between two texts, derived from the items: its thoughts, then its calls.
+export interface WorkItem {
+  kind: 'work';
+  id: string;
+  thoughts: Reasoning[];
+  tools: ToolCall[];
+}
+
+export type ViewItem = ThreadItem | WorkItem;
+
+export type HistoryPage = MethodResult<'chat.history'>;
+type HistoryEntry = HistoryPage['messages'][number];
+
 // The messages-only view of the main hides reasoning and tools; an agent's thread shows them.
 export type StreamMode = 'full' | 'messages';
 
@@ -62,6 +77,20 @@ export interface Thread {
   items: ThreadItem[];
   mode: StreamMode;
   history: 'none' | 'loading' | 'loaded';
+  // Entries before the oldest one loaded, and in the whole conversation: null from a server that
+  // does not page.
+  start: number | null;
+  total: number | null;
+  // History entry ids, the cursors of the next chunk before and of the next refresh after.
+  oldest: string | null;
+  newest: string | null;
+  // History entries received, whether shown or not.
+  loaded: number;
+  older: 'idle' | 'loading';
+  // Live messages, counted from the newest, that history entries already matched.
+  liveMatched: number;
+  // Ids of the items that came from the history, as against the live stream.
+  fromHistory: Set<string>;
 }
 
 export type ChatEvent =
@@ -71,7 +100,42 @@ export type ChatEvent =
   | ({ type: 'tool' } & EventPayload<'chat.tool'>);
 
 export function newThread(mode: StreamMode): Thread {
-  return { items: [], mode, history: 'none' };
+  return {
+    items: [],
+    mode,
+    history: 'none',
+    start: null,
+    total: null,
+    oldest: null,
+    newest: null,
+    loaded: 0,
+    older: 'idle',
+    liveMatched: 0,
+    fromHistory: new Set(),
+  };
+}
+
+// A thread read again from its history: what it held is dropped.
+export function resetThread(thread: Thread): void {
+  thread.items = [];
+  thread.history = 'none';
+  thread.start = null;
+  thread.total = null;
+  thread.oldest = null;
+  thread.newest = null;
+  thread.loaded = 0;
+  thread.older = 'idle';
+  thread.liveMatched = 0;
+  thread.fromHistory = new Set();
+}
+
+// A rewritten history is read again, the live stream's items kept.
+export function restartThread(thread: Thread, page: HistoryPage): void {
+  const history = thread.fromHistory;
+  const live = thread.items.filter((item) => !history.has(item.id));
+  resetThread(thread);
+  thread.items = live;
+  loadHistory(thread, page);
 }
 
 function findMessage(thread: Thread, id: string): MessageItem | undefined {
@@ -107,7 +171,25 @@ function findTool(thread: Thread, id: string): ToolCall | undefined {
   return undefined;
 }
 
-// A result carries no input or name: the started call keeps them.
+// A result carries no raw input: the started call keeps its own.
+export function mergeTool(thread: Thread, call: ToolCall): void {
+  const known = findTool(thread, call.id);
+  if (known) {
+    known.status = call.status;
+    if (call.output !== undefined) known.output = call.output;
+    if (call.raw !== null && call.raw !== undefined) {
+      known.raw = call.raw;
+      known.line = call.line;
+      known.category = call.category;
+      if (call.target !== undefined) known.target = call.target;
+    }
+    return;
+  }
+  const last = thread.items.at(-1);
+  if (last?.kind === 'tools') last.tools.push(call);
+  else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
+}
+
 export function applyEvent(thread: Thread, event: ChatEvent): void {
   switch (event.type) {
     case 'delta': {
@@ -117,6 +199,22 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
       break;
     }
     case 'message': {
+      if (event.kind === 'agent') {
+        if (!thread.items.some((item) => item.id === event.messageId)) {
+          thread.items.push({
+            kind: 'agent',
+            id: event.messageId,
+            at: event.at,
+            agent: event.about,
+            text: event.text,
+          });
+        }
+        break;
+      }
+      if (event.kind === 'event') {
+        thread.items.push({ kind: 'event', id: event.messageId, text: event.text });
+        break;
+      }
       const item = message(thread, event.messageId, event.role);
       item.text = event.text;
       item.streaming = false;
@@ -136,27 +234,18 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
         : { text: event.text, durationMs: duration };
       break;
     }
-    case 'tool': {
-      const known = findTool(thread, event.id);
-      if (known) {
-        known.status = event.status;
-        if (event.output !== undefined) known.output = event.output;
-        if (event.input !== null && event.input !== undefined) known.input = event.input;
-        if (event.name) known.name = event.name;
-        break;
-      }
-      const call: ToolCall = {
+    case 'tool':
+      mergeTool(thread, {
         id: event.id,
         name: event.name,
-        input: event.input,
+        line: event.line,
+        category: event.category,
+        ...(event.target === undefined ? {} : { target: event.target }),
+        raw: event.raw,
         status: event.status,
         ...(event.output === undefined ? {} : { output: event.output }),
-      };
-      const last = thread.items.at(-1);
-      if (last?.kind === 'tools') last.tools.push(call);
-      else thread.items.push({ kind: 'tools', id: `tools-${event.id}`, tools: [call] });
+      });
       break;
-    }
   }
 }
 
@@ -171,18 +260,21 @@ export function removeItem(thread: Thread, id: string): void {
   thread.items = thread.items.filter((item) => item.id !== id);
 }
 
-export function addUserMessage(thread: Thread, id: string, text: string): void {
-  thread.items.push({ kind: 'message', id, role: 'user', text, streaming: false, reasoning: null });
-}
-
-export function addAgentLine(
+export function addUserMessage(
   thread: Thread,
   id: string,
-  at: string,
-  agent: string,
   text: string,
+  images: ChatImage[] = [],
 ): void {
-  thread.items.push({ kind: 'agent', id, at, agent, text });
+  thread.items.push({
+    kind: 'message',
+    id,
+    role: 'user',
+    text,
+    streaming: false,
+    reasoning: null,
+    ...(images.length > 0 ? { images } : {}),
+  });
 }
 
 export function addNotice(thread: Thread, id: string, text: string): void {
@@ -203,106 +295,205 @@ export function addContext(
   } else thread.items.push(item);
 }
 
-const CONTEXT_BLOCK = /^<rucher-context>\n([\s\S]*?)\n<\/rucher-context>(?:\n\n)?/;
-
-// A message to the main the server prefixed with its queued lines.
-export function splitContext(text: string): { lines: string[]; text: string } | null {
-  const match = CONTEXT_BLOCK.exec(text);
-  if (!match) return null;
-  return { lines: match[1]!.split('\n'), text: text.slice(match[0].length) };
+interface EntryItems {
+  entry: HistoryEntry;
+  // The role and text as the live stream shows them.
+  key: string;
+  at: string | null;
+  items: ThreadItem[];
 }
 
-// Each entry's items, keyed by role and text as the live stream shows them.
-function historyItems(
-  messages: MethodResult<'chat.history'>['messages'],
-): { key: string; at: string | null; items: ThreadItem[] }[] {
-  return messages.map((entry) => {
-    const split = entry.role === 'user' && entry.kind !== 'event' ? splitContext(entry.text) : null;
-    const text = split ? split.text : entry.text;
-    const key = `${entry.role}\n${text}`;
-    if (entry.kind === 'event') {
-      return { key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
-    }
-    return {
-      key,
-      at: entry.at,
-      items: [
-        ...(split
-          ? [
-              {
-                kind: 'context',
-                id: `context-${entry.id}`,
-                lines: split.lines,
-                via: 'prompt',
-              } as const,
-            ]
-          : []),
-        {
-          kind: 'message',
-          id: entry.id,
-          role: entry.role,
-          text,
-          streaming: false,
-          reasoning: null,
-        },
-      ],
+function entryItems(entry: HistoryEntry): EntryItems {
+  const text = entry.text;
+  const key = `${entry.role}\n${text}`;
+  if (entry.kind === 'agent') {
+    const item: AgentItem = {
+      kind: 'agent',
+      id: entry.id,
+      at: entry.at ?? '',
+      agent: entry.about ?? '',
+      text,
     };
-  });
-}
-
-// History comes from the harness transcript, under other ids than the live stream: a live message
-// already there is dropped from the history's tail. The agent lines logged before any live line go
-// between the history entries by time.
-export function loadHistory(
-  thread: Thread,
-  messages: MethodResult<'chat.history'>['messages'],
-): void {
-  const live = thread.items;
-  const seen = new Set(
-    live
-      .filter((item): item is MessageItem => item.kind === 'message')
-      .map((item) => `${item.role}\n${item.text}`),
-  );
-  const entries = historyItems(messages);
-  let keep = entries.length;
-  while (keep > 0 && seen.has(entries[keep - 1]!.key)) keep--;
-  const lead = live.findIndex((item) => item.kind !== 'agent');
-  const early = (lead < 0 ? live : live.slice(0, lead)) as AgentItem[];
-  const items: ThreadItem[] = [];
-  let next = 0;
-  for (const entry of entries.slice(0, keep)) {
-    while (next < early.length && entry.at !== null && early[next]!.at < entry.at) {
-      items.push(early[next++]!);
-    }
-    items.push(...entry.items);
+    return { entry, key, at: entry.at, items: [item] };
   }
-  thread.items = [...items, ...live.slice(next)];
-  thread.history = 'loaded';
+  if (entry.kind === 'event') {
+    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
+  }
+  const items: ThreadItem[] = [];
+  if (entry.context.length > 0) {
+    items.push({ kind: 'context', id: `context-${entry.id}`, lines: entry.context, via: 'prompt' });
+  }
+  if (text !== '' || entry.reasoning) {
+    items.push({
+      kind: 'message',
+      id: entry.id,
+      role: entry.role,
+      text,
+      streaming: false,
+      reasoning: entry.reasoning
+        ? { text: entry.reasoning, durationMs: entry.reasoningMs ?? null }
+        : null,
+    });
+  }
+  if (entry.tools?.length) {
+    items.push({
+      kind: 'tools',
+      id: `tools-${entry.tools[0]!.id}`,
+      tools: entry.tools.map((tool): ToolCall => ({
+        id: tool.id,
+        name: tool.name,
+        line: tool.line,
+        category: tool.category,
+        ...(tool.target === undefined ? {} : { target: tool.target }),
+        raw: tool.raw,
+        status: tool.status,
+        ...(tool.error === undefined ? {} : { output: tool.error }),
+      })),
+    });
+  }
+  return { entry, key, at: entry.at, items };
 }
 
-// Events that land in the transcript after the first history load (agent finished, slash command).
-export function appendHistoryEvents(
-  thread: Thread,
-  messages: MethodResult<'chat.history'>['messages'],
-): void {
+function toolIds(items: ThreadItem[]): Set<string> {
+  return new Set(
+    items.flatMap((item) => (item.kind === 'tools' ? item.tools.map((c) => c.id) : [])),
+  );
+}
+
+// Whether the live stream already shows the entry: a message by its place among the live
+// messages, matched from the newest after the ones already matched, calls by their ids, thinking
+// by its text.
+function liveHas(items: ThreadItem[], skip: number) {
+  const keys = items
+    .filter((item): item is MessageItem => item.kind === 'message' && item.text !== '')
+    .map((item) => `${item.role}\n${item.text}`);
+  const tools = toolIds(items);
+  const thoughts = items.flatMap((item) =>
+    item.kind === 'message' && item.reasoning ? [item.reasoning.text] : [],
+  );
+  let next = keys.length - 1 - skip;
+  const logged = new Set(items.filter((item) => item.kind === 'agent').map((item) => item.id));
+  const shown = ({ entry, key }: EntryItems): boolean => {
+    if (entry.kind === 'agent') return logged.has(entry.id);
+    if (entry.text !== '') {
+      if (next < 0 || keys[next] !== key) return false;
+      next--;
+      return true;
+    }
+    if (entry.tools?.length) return entry.tools.every((tool) => tools.has(tool.id));
+    if (entry.reasoning) return thoughts.some((text) => text.includes(entry.reasoning!));
+    return false;
+  };
+  return { shown, matched: () => keys.length - 1 - next };
+}
+
+// What the thread does not show yet of an entry: its calls by id, the rest by item id.
+function fresh(thread: Thread, entries: EntryItems[]): EntryItems[] {
+  const ids = new Set(thread.items.map((item) => item.id));
+  const tools = toolIds(thread.items);
+  return entries
+    .map((each) => ({
+      ...each,
+      items: each.items.flatMap((item): ThreadItem[] => {
+        if (item.kind !== 'tools') return ids.has(item.id) ? [] : [item];
+        const calls = item.tools.filter((call) => !tools.has(call.id));
+        return calls.length > 0 ? [{ ...item, tools: calls }] : [];
+      }),
+    }))
+    .filter((each) => each.items.length > 0);
+}
+
+function markHistory(thread: Thread, entries: EntryItems[]): void {
+  for (const each of entries) for (const item of each.items) thread.fromHistory.add(item.id);
+}
+
+function received(thread: Thread, page: HistoryPage): void {
+  const last = page.messages.at(-1);
+  if (last) thread.newest = last.id;
+  thread.loaded += page.messages.length;
+  if (page.total !== undefined) thread.total = page.total;
+}
+
+// History comes from the harness transcript, under other ids than the live stream (the agents'
+// lines keep theirs): what the live stream already shows is dropped from the history's tail.
+export function loadHistory(thread: Thread, page: HistoryPage): void {
+  const entries = page.messages.map(entryItems);
+  let keep = entries.length;
+  if (thread.fromHistory.size === 0) {
+    const live = liveHas(thread.items, 0);
+    while (keep > 0 && live.shown(entries[keep - 1]!)) keep--;
+    thread.liveMatched = live.matched();
+  }
+  const kept = entries.slice(0, keep);
+  const placed = new Set(kept.flatMap((each) => each.items.map((item) => item.id)));
+  const live = thread.items.filter((item) => item.kind !== 'agent' || !placed.has(item.id));
+  const added = fresh({ ...thread, items: live }, kept);
+  thread.items = [...added.flatMap((each) => each.items), ...live];
+  markHistory(thread, added);
+  thread.history = 'loaded';
+  thread.start = page.start ?? null;
+  thread.total = page.total ?? null;
+  thread.oldest = page.messages[0]?.id ?? null;
+  thread.newest = page.messages.at(-1)?.id ?? null;
+  thread.loaded = page.messages.length;
+}
+
+// An older chunk goes before the history already shown; live events only ever append, so the two
+// never meet.
+export function prependHistory(thread: Thread, page: HistoryPage): void {
+  // A thread that streamed before it was opened may already show the newest of these entries, as
+  // long as no history was kept: later chunks end where the history begins.
+  const entries = page.messages.map(entryItems);
+  let keep = entries.length;
+  if (thread.fromHistory.size === 0) {
+    const live = liveHas(thread.items, thread.liveMatched);
+    while (keep > 0 && live.shown(entries[keep - 1]!)) keep--;
+    thread.liveMatched = live.matched();
+  }
+  const added = fresh(thread, entries.slice(0, keep));
+  thread.items = [...added.flatMap((each) => each.items), ...thread.items];
+  markHistory(thread, added);
+  thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
+  if (page.messages[0]) thread.oldest = page.messages[0].id;
+  thread.loaded += page.messages.length;
+  if (page.total !== undefined) thread.total = page.total;
+}
+
+// Entries that land in the transcript after the first history load (agent finished, slash
+// command), for a live thread: the rest it already has from the stream.
+export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
   const seen = new Set(thread.items.map((item) => item.id));
-  for (const entry of messages) {
-    if (entry.kind !== 'event' || seen.has(entry.id)) continue;
-    thread.items.push({ kind: 'event', id: entry.id, text: entry.text });
+  for (const entry of page.messages) {
+    if ((entry.kind !== 'event' && entry.kind !== 'agent') || seen.has(entry.id)) continue;
+    thread.items.push(...entryItems(entry).items);
+    thread.fromHistory.add(entry.id);
     seen.add(entry.id);
   }
+  received(thread, page);
 }
 
-// A transcript read again: only the entries not shown yet are added.
-export function appendHistory(
-  thread: Thread,
-  messages: MethodResult<'chat.history'>['messages'],
-): void {
-  const known = new Set(thread.items.map((item) => item.id));
-  const added = historyItems(messages)
-    .flatMap((entry) => entry.items)
-    .filter((item) => !known.has(item.id));
-  if (added.length > 0) thread.items.push(...added);
+// A followed transcript read again: the entries not shown yet are added, and the calls shown
+// take their status.
+export function appendHistory(thread: Thread, page: HistoryPage): void {
+  const entries = page.messages.map(entryItems);
+  for (const call of entries.flatMap((each) => each.items.flatMap(callsOf))) {
+    const known = findTool(thread, call.id);
+    if (!known) continue;
+    known.status = call.status;
+    if (call.output !== undefined) known.output = call.output;
+  }
+  const freshEntries = fresh(thread, entries);
+  markHistory(thread, freshEntries);
+  const added = freshEntries.flatMap((each) => each.items);
+  for (const item of added) {
+    if (item.kind === 'tools') for (const call of item.tools) mergeTool(thread, call);
+    else thread.items.push(item);
+  }
+  received(thread, page);
+}
+
+function callsOf(item: ThreadItem): ToolCall[] {
+  return item.kind === 'tools' ? item.tools : [];
 }
 
 // What the messages view keeps: the text of each message.
@@ -312,8 +503,41 @@ export function visibleItems(thread: Thread): ThreadItem[] {
     (item) =>
       item.kind !== 'tools' &&
       item.kind !== 'event' &&
-      (item.kind !== 'message' || item.text !== ''),
+      (item.kind !== 'message' || item.text !== '' || (item.images?.length ?? 0) > 0),
   );
+}
+
+function hasText(item: MessageItem): boolean {
+  return item.text !== '' || (item.images?.length ?? 0) > 0;
+}
+
+// Each stretch of work between two texts becomes one item: the thoughts, then the calls. A
+// message's thinking goes into the stretch just before it. Derived, so a stretch cut by a chunk
+// edge joins up once the older chunk is there.
+export function workItems(items: ThreadItem[]): ViewItem[] {
+  const view: ViewItem[] = [];
+  let run: WorkItem | null = null;
+  const open = (id: string): WorkItem => {
+    if (!run) {
+      run = { kind: 'work', id: `work-${id}`, thoughts: [], tools: [] };
+      view.push(run);
+    }
+    return run;
+  };
+  for (const item of items) {
+    if (item.kind === 'tools') {
+      open(item.id).tools.push(...item.tools);
+    } else if (item.kind === 'message' && item.role === 'assistant' && !hasText(item)) {
+      if (item.reasoning) open(item.id).thoughts.push(item.reasoning);
+    } else {
+      if (item.kind === 'message' && item.role === 'assistant' && item.reasoning) {
+        open(item.id).thoughts.push(item.reasoning);
+      }
+      run = null;
+      view.push(item);
+    }
+  }
+  return view;
 }
 
 export function runningTool(thread: Thread): ToolCall | undefined {
@@ -323,6 +547,17 @@ export function runningTool(thread: Thread): ToolCall | undefined {
     return item.tools.findLast((call) => call.status === 'started');
   }
   return undefined;
+}
+
+// "Thought 8s": the time of every thought summed, or just "Thought" when none was timed.
+export function thoughtLabel(thoughts: Reasoning[]): string {
+  const timed = thoughts.filter((thought) => thought.durationMs !== null);
+  if (timed.length === 0) return 'Thought';
+  const seconds = Math.round(timed.reduce((sum, thought) => sum + thought.durationMs!, 0) / 1000);
+  if (seconds < 1) return 'Thought <1s';
+  return seconds < 60
+    ? `Thought ${seconds}s`
+    : `Thought ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export function formatDuration(durationMs: number | null): string | null {

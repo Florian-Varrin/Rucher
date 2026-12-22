@@ -3,12 +3,14 @@ import type { RunnerEvent } from '@rucher/protocol';
 import { AsyncQueue } from '@rucher/core';
 
 let stream = new AsyncQueue<unknown>();
+let prompted: AsyncIterable<unknown> | undefined;
 let contextUsage: unknown;
 const queries: { options: Record<string, unknown> }[] = [];
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: (args: { options: Record<string, unknown> }) => {
+  query: (args: { options: Record<string, unknown>; prompt?: AsyncIterable<unknown> }) => {
     queries.push(args);
+    prompted = args.prompt;
     return {
       [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
       interrupt: () => {
@@ -39,6 +41,7 @@ test('an interrupt ends the turn as interrupted, not failed', async () => {
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -71,6 +74,7 @@ test('a fork resumes its parent as a new conversation, cut at forkAt when given'
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const opts = {
@@ -106,6 +110,7 @@ test("a read mid-turn gives the context and the turn's tokens so far, counted on
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -161,6 +166,7 @@ test('an ask is relayed with its cause and session grants, and a session allow k
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   const runner = harness.start({
@@ -240,10 +246,28 @@ test('an ask is relayed with its cause and session grants, and a session allow k
     'session',
   );
   expect(await once).toEqual({ behavior: 'allow' });
-  const question = canUseTool('AskUserQuestion', { questions: [] }, { signal, suggestions });
-  expect(await next()).toMatchObject({ cause: 'question' });
+  const asking = { questions: [{ question: 'Which?', header: 'H', options: [{ label: 'x' }] }] };
+  const question = canUseTool('AskUserQuestion', asking, {
+    signal,
+    suggestions,
+    toolUseID: 'toolu_1',
+  });
+  const questioned = await next();
+  expect(questioned).toMatchObject({
+    cause: 'question',
+    toolCallId: 'toolu_1',
+    question: {
+      questions: [{ text: 'Which?', header: 'H', options: [{ label: 'x' }], multiSelect: false }],
+    },
+  });
+  runner.resolvePermission(questioned.type === 'permission' ? questioned.id : '', true, undefined, {
+    0: 'x',
+  });
+  expect(await question).toEqual({
+    behavior: 'allow',
+    updatedInput: { ...asking, answers: { 'Which?': 'x' } },
+  });
   await runner.close();
-  await question;
 });
 
 test('the mode setting reaches the SDK and the init event reports the effective one', async () => {
@@ -255,6 +279,7 @@ test('the mode setting reaches the SDK and the init event reports the effective 
       preToolUse: () => undefined,
       postToolUse: () => undefined,
       sessionStart: () => undefined,
+      stop: () => undefined,
     },
   });
   expect(harness.capabilities.writeFence).toBe(true);
@@ -270,4 +295,38 @@ test('the mode setting reaches the SDK and the init event reports the effective 
       permissionMode: 'bypassPermissions',
     }),
   ).toThrow(expect.objectContaining({ code: 'CONFIG_INVALID' }));
+});
+
+test('images alone are sent without an empty text block', async () => {
+  stream = new AsyncQueue<unknown>();
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  });
+  const runner = harness.start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  const image = { mediaType: 'image/png', data: 'AA==' };
+  const sent = prompted![Symbol.asyncIterator]();
+  await runner.send({ text: '', images: [image] });
+  const first = (await sent.next()).value as { message: { content: { type: string }[] } };
+  expect(first.message.content.map((block) => block.type)).toEqual(['image']);
+  await runner.send({ text: 'look', images: [image] });
+  const second = (await sent.next()).value as { message: { content: { type: string }[] } };
+  expect(second.message.content.map((block) => block.type)).toEqual(['image', 'text']);
+  await runner.close();
 });

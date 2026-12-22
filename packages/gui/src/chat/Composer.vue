@@ -1,15 +1,11 @@
 <script setup lang="ts">
 import { history, historyKeymap, defaultKeymap, insertNewline } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
-import {
-  drawSelection,
-  EditorView,
-  keymap,
-  placeholder as placeholderText,
-} from '@codemirror/view';
+import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { escapeAction, type VimMode } from './composer.ts';
+import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
+import { escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
   modelValue: string;
@@ -17,12 +13,10 @@ const props = defineProps<{
   disabled: boolean;
   placeholder: string;
   label: string;
-  running: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
   send: [];
-  interrupt: [];
   mode: [mode: VimMode];
 }>();
 
@@ -65,11 +59,10 @@ const escape = Prec.highest(
       const pending = state
         ? state.inputState.keyBuffer.length > 0 || Boolean(state.inputState.operator)
         : false;
-      const action = escapeAction(state ? { mode: modeOf(), pending } : null, props.running);
+      const action = escapeAction(state ? { mode: modeOf(), pending } : null);
       if (action === 'vim') return false;
       event.preventDefault();
-      if (action === 'interrupt') emit('interrupt');
-      else editor.contentDOM.blur();
+      editor.contentDOM.blur();
       return true;
     },
     // A dropped file is a reference (the form's drop), not text to insert.
@@ -80,34 +73,6 @@ const escape = Prec.highest(
     },
   }),
 );
-
-const theme = EditorView.theme({
-  '&': { color: 'inherit', backgroundColor: 'transparent', fontSize: 'inherit' },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '1.5', maxHeight: '40vh', overflow: 'auto' },
-  '.cm-content': {
-    padding: '8px 10px 2px',
-    minHeight: '3em',
-    caretColor: 'var(--accent, #f59e0b)',
-  },
-  '.cm-line': { padding: '0' },
-  '.cm-placeholder': { color: 'var(--muted-2, #85857f)' },
-  '.cm-cursor': { borderLeftColor: 'var(--accent, #f59e0b)' },
-  '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground':
-    {
-      background: 'rgb(245 158 11 / 0.3)',
-    },
-  '.cm-fat-cursor': {
-    background: 'var(--accent, #f59e0b) !important',
-    color: '#1a1204 !important',
-  },
-  '&:not(.cm-focused) .cm-fat-cursor': {
-    background: 'none !important',
-    outline: '1px solid var(--accent, #f59e0b)',
-  },
-  '.cm-vim-panel': { padding: '0 10px', fontFamily: 'var(--mono)', fontSize: 'var(--fs-s, 11px)' },
-  '.cm-vim-panel input': { background: 'none', border: 'none', outline: 'none' },
-});
 
 function contentAttributes() {
   return EditorView.contentAttributes.of({
@@ -142,11 +107,8 @@ onMounted(() => {
           ]),
         ),
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        drawSelection(),
-        EditorState.allowMultipleSelections.of(true),
-        EditorView.lineWrapping,
-        theme,
+        keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
+        ...baseExtensions,
         hint.of(placeholderText(props.placeholder)),
         attributes.of(contentAttributes()),
         editable.of(editableState()),
@@ -206,5 +168,5 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="editor" />
+  <div ref="host" class="editor" @keydown.capture="leaveOnTab" />
 </template>

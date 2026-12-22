@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
-import { type Client, type EventName, type EventPayload, ProtocolError } from '@rucher/protocol';
+import {
+  type Client,
+  type EventName,
+  type EventPayload,
+  KIND_DEFAULTS,
+  ProtocolError,
+  WORKFLOW_STEP_DEFAULTS,
+} from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { serverLockPath } from '@rucher/system';
 import { type RunningServer, startServer } from '../src/index.ts';
@@ -31,16 +38,30 @@ function home(): NodeJS.ProcessEnv {
   };
 }
 
+const seen: { limit: number; afterMax?: number; before?: string; after?: string }[] = [];
+
 function options(env: NodeJS.ProcessEnv, harness = fakeHarness()) {
   return {
     env,
     version: '0.0.0-test',
     harness: () => harness,
-    history: (session: string) =>
-      Promise.resolve([
-        { id: 'm1', role: 'user' as const, text: `history of ${session}` },
-        { id: 'm2', role: 'user' as const, text: 'Agent cache finished', kind: 'event' as const },
-      ]),
+    history: (session: string, _cwd: string, query: { limit: number; before?: string }) => {
+      seen.push(query);
+      return Promise.resolve({
+        messages: [
+          { id: 'm1', role: 'user' as const, text: `history of ${session}`, context: [] },
+          {
+            id: 'm2',
+            role: 'user' as const,
+            text: 'Agent cache finished',
+            kind: 'event' as const,
+            context: [],
+          },
+        ],
+        start: 4,
+        total: 6,
+      });
+    },
     socketPath: join(env.RUCHER_HOME!, 'run', 'server.sock'),
     pollMs: 20,
     idleMinutes: 0,
@@ -99,6 +120,13 @@ test('status, workspace list and config show answer through the socket', async (
     harness: null,
   });
   expect(server.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  const [info] = status.harnesses;
+  expect(info).toMatchObject({
+    id: 'claude-code',
+    capabilities: { fork: true, images: false, permissionModes: ['default', 'auto'] },
+  });
+  expect(info!.capabilities).not.toHaveProperty('effort');
+  expect((await client.request('state.snapshot', {})).harnesses).toEqual(status.harnesses);
   const { workspaces } = await client.request('workspace.list', {});
   expect(workspaces).toEqual([expect.objectContaining({ name: 'shop', repos: ['shop-api'] })]);
   const config = await client.request('config.show', { workspace: 'shop' });
@@ -153,9 +181,26 @@ test('a created session runs its main: chat, turn, history, close', async () => 
 
   const history = await client.request('chat.history', { session: 'cache' });
   expect(history.messages).toEqual([
-    { id: 'm1', role: 'user', text: `history of ${session.id}`, at: null },
-    { id: 'm2', role: 'user', text: 'Agent cache finished', kind: 'event', at: null },
+    { id: 'm1', role: 'user', text: `history of ${session.id}`, context: [], at: null },
+    {
+      id: 'm2',
+      role: 'user',
+      text: 'Agent cache finished',
+      kind: 'event',
+      context: [],
+      at: null,
+    },
   ]);
+  expect(history).toMatchObject({ start: 4, total: 6 });
+  expect(seen.at(-1)).toEqual({ limit: 50 });
+
+  await client.request('chat.history', { session: 'cache', limit: 5000, before: 'm2' });
+  expect(seen.at(-1)).toEqual({ limit: 1000, before: 'm2' });
+  await client.request('chat.history', { session: 'cache', limit: 10, after: 'm1' });
+  expect(seen.at(-1)).toEqual({ limit: 10, afterMax: 1000, after: 'm1' });
+  await expect(
+    client.request('chat.history', { session: 'cache', before: 'm2', after: 'm1' }),
+  ).rejects.toBeInstanceOf(ProtocolError);
 
   await expect(
     client.request('chat.send', { session: 'cache', target: { to: 'thread', id: 1 }, text: 'x' }),
@@ -224,7 +269,13 @@ test('a scripted runner calls Carnet tools over its MCP URL with its token', asy
     target: { to: 'main' },
     text: 'call table_set {"text":"Scripted"}',
   });
-  expect(await tool).toMatchObject({ name: 'table_set', status: 'started' });
+  expect(await tool).toMatchObject({
+    name: 'table_set',
+    line: 'uses table_set',
+    category: 'other',
+    raw: { text: 'Scripted' },
+    status: 'started',
+  });
   expect((await reply).text).not.toContain('failed');
   const store = openCarnetStore({ env });
   expect(store.forSession(session.id).table.get(session.id)?.text).toBe('Scripted');
@@ -251,7 +302,10 @@ test('a permission goes to every client and the first answer wins', async () => 
     {
       id: request.id,
       tool: 'Bash',
-      input: { command: 'ask pnpm add ioredis' },
+      line: 'runs `ask pnpm add ioredis`',
+      category: 'run',
+      raw: { command: 'ask pnpm add ioredis' },
+      toolCallId: `call-${request.id}`,
       cause: 'mode',
       sessionGrants: ['Bash(pnpm add:*)'],
     },
@@ -315,6 +369,7 @@ test('subscribers get the changes feed and the events derived from it', async ()
       activity: expect.any(String),
       permissions: [expect.objectContaining({ tool: 'Bash' })],
       compact: true,
+      images: false,
     },
   ]);
   const late = await connect(server);
@@ -373,6 +428,8 @@ test('agents, reports, questions and findings read through the socket, and answe
   expect(answered).toMatchObject({ answered: 1, open: 0, status: 'review' });
   expect(await client.request('chat.history', { session: id, agent: 'cache' })).toEqual({
     messages: [],
+    start: 0,
+    total: 0,
   });
 });
 
@@ -409,7 +466,50 @@ test('the editors check, save and customize kinds and workflows in their layers'
   });
   expect(saved).toMatchObject({ name: 'security-review', layer: 'workspace', created: true });
   expect(readFileSync(saved.path, 'utf8')).toContain('extends: review');
-  expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({ problems: [] });
+  expect(await client.request('kinds.check', { workspace: 'shop' })).toEqual({
+    problems: [],
+    resolved: null,
+    sources: null,
+  });
+  const valid = await client.request('kinds.check', {
+    workspace: 'shop',
+    draft: { ...draft, name: 'security-audit', fields: { abbr: 'sa' } },
+  });
+  expect(valid.problems).toEqual([]);
+  expect(valid.sources).toMatchObject({
+    abbr: 'security-audit',
+    mode: 'review',
+    contract: 'security-audit',
+  });
+  expect(valid.resolved).toMatchObject({
+    name: 'security-audit',
+    layer: 'workspace',
+    abbr: 'sa',
+    mode: 'cold',
+    contract: 'Review the worktree for security.',
+  });
+  const flowDraft = {
+    layer: 'workspace' as const,
+    name: 'two-reviews',
+    fields: { steps: [{ kind: 'review' }, { kind: 'review' }] },
+    body: '',
+  };
+  const flowCheck = await client.request('workflows.check', {
+    workspace: 'shop',
+    draft: flowDraft,
+  });
+  expect(flowCheck.problems).not.toEqual([]);
+  expect(flowCheck.resolved).toMatchObject({ name: 'two-reviews', steps: flowDraft.fields.steps });
+  expect(await client.request('workflows.check', { workspace: 'shop' })).toEqual({
+    problems: [],
+    resolved: null,
+  });
+  expect((await client.request('kinds.list', { workspace: 'shop' })).defaults).toEqual(
+    KIND_DEFAULTS,
+  );
+  expect((await client.request('workflows.list', { workspace: 'shop' })).defaults).toEqual(
+    WORKFLOW_STEP_DEFAULTS,
+  );
 
   const masked = await client.request('workflows.customize', { name: 'feature', layer: 'user' });
   expect(masked.path).toBe(join(env.RUCHER_HOME!, 'config', 'workflows', 'feature.md'));
@@ -598,7 +698,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
   stops.unshift(() => Promise.resolve(void socket.destroy()));
   const send = (id: number, method: string, params: unknown) =>
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  send(1, 'initialize', { protocolVersion: 1, client: { name: 'raw' } });
+  send(1, 'initialize', { protocolVersion: 3, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
   await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
   const result = lines.findIndex((line) => line.id === 2);
@@ -816,6 +916,45 @@ test('chat.compact reaches the main, an agent and all, and refuses a thread', as
   ).rejects.toBeInstanceOf(ProtocolError);
 });
 
+test('agent.later puts a waiting agent off, and refuses an agent that is not running', async () => {
+  const { server, env } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'later',
+    kind: 'active',
+  });
+  for (const name of ['look', 'scan']) {
+    await client.request('agent.create', {
+      session: session.id,
+      name,
+      task: name,
+      kind: 'research',
+      mode: 'cold',
+      mission: `${name}.`,
+    });
+    const path = join(env.RUCHER_HOME!, `${name}.md`);
+    writeFileSync(path, '## For the main\n\n- done\n');
+    await client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name },
+      text: `call agent_done ${JSON.stringify({ name, report_path: path })}`,
+    });
+  }
+  const waiting = async () =>
+    (await client.request('state.snapshot', {})).workspaces[0]!.sessions[0]!.waiting.map(
+      (agent) => agent.name,
+    );
+  await vi.waitFor(async () => expect((await waiting()).sort()).toEqual(['look', 'scan']));
+  const first = (await waiting())[0]!;
+  const result = await client.request('agent.later', { session: session.id, agent: first });
+  expect(result.agent).toMatchObject({ name: first, later: 'plain', laterAfter: null });
+  expect((await waiting())[1]).toBe(first);
+  await expect(
+    client.request('agent.later', { session: session.id, agent: first, after: first }),
+  ).rejects.toBeInstanceOf(ProtocolError);
+});
+
 test('queue.reorder, kinds.delete, workflows.delete and agent.context answer a client', async () => {
   const { server, env } = await boot();
   const client = await connect(server);
@@ -965,3 +1104,38 @@ test('find answers through the socket and leaves archived sessions out', async (
   const none = await client.request('find', { question: 'zzzunmatched', workspace: 'shop' });
   expect(none).toEqual({ sessions: [] });
 });
+
+test('a client on another protocol is refused with the server version and its load', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  const idle = await rawInitialize(server, 1);
+  expect(idle.error).toMatchObject({
+    code: -32001,
+    data: { server: 3, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
+  });
+
+  await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: 'gate',
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  await asked;
+  const waiting = await rawInitialize(server, 1);
+  expect(waiting.error?.data).toMatchObject({ runners: 1, busy: 0 });
+});
+
+async function rawInitialize(
+  server: RunningServer,
+  protocolVersion: number,
+): Promise<{ error?: { code: number; data?: Record<string, unknown> } }> {
+  const socket = connectSocket(server.socketPath);
+  stops.unshift(() => Promise.resolve(void socket.destroy()));
+  return await new Promise((resolve) => {
+    socket.once('data', (chunk) => resolve(JSON.parse(chunk.toString('utf8').split('\n')[0]!)));
+    socket.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion, client: { name: 'raw' } } })}\n`,
+    );
+  });
+}

@@ -84,6 +84,7 @@ export const ACTION_SCHEMAS = {
     link: z.string().optional(),
     note: z.string().optional(),
     next: z.enum(OPEN_AGENT_STATUSES).optional(),
+    after: z.string().min(1).optional(),
   }),
   // The decision is checked by the action, with its own code.
   'findings.decide': z.array(DecisionInputSchema.extend({ decision: z.string() })).min(1),

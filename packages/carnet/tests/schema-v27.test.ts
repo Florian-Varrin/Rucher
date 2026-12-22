@@ -103,7 +103,11 @@ test('v27 names the harness and the interface, and gives each session its mode',
   );
   for (const gone of ['sessions_host_pid', 'agents_host_agent_id'])
     expect(names(db, 'index')).not.toContain(gone);
-  expect(names(db, 'trigger')).toEqual(expect.arrayContaining([...CHANGE_TRIGGER_NAMES]));
+  expect(names(db, 'trigger')).toEqual(
+    expect.arrayContaining(
+      CHANGE_TRIGGER_NAMES.filter((name) => !name.startsWith('launch_proposals_')),
+    ),
+  );
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 });
 

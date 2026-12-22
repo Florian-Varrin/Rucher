@@ -1,10 +1,18 @@
 // Types only: each adapter lives in its harness package (`@rucher/harness-<id>`).
 import type { EFFORTS } from './server.ts';
-import type { PermissionCause, PermissionScope } from './state.ts';
+import type {
+  HarnessCapabilities,
+  PermissionCause,
+  PermissionQuestion,
+  PermissionScope,
+  TOOL_CATEGORIES,
+} from './state.ts';
 
 export type HarnessId = 'claude-code' | 'grok-build';
 
 export type Effort = (typeof EFFORTS)[number];
+
+export type ToolCategory = (typeof TOOL_CATEGORIES)[number];
 
 export interface ModelInfo {
   id: string;
@@ -13,28 +21,8 @@ export interface ModelInfo {
   default?: boolean;
 }
 
-export interface Capabilities {
-  fork: boolean;
-  resume: boolean;
-  steer: boolean;
-  permission: 'callback' | 'hook';
-  // The `StartOpts.permissionMode` values the harness accepts.
-  permissionModes: string[];
-  // Who creates the worktrees: the harness itself, or Rucher.
-  worktree: 'native' | 'rucher';
-  // How a conversation is taken up again.
-  recovery: string[];
-  multiRoot: boolean;
-  writeFence: boolean;
-  subagents: boolean;
-  images: boolean;
-  cost: boolean;
-  // Compaction on demand, with an optional focus.
-  compact: boolean;
-  // The model's thinking reaches the stream.
-  reasoning: boolean;
-  // Honours `StartOpts.compactAt`.
-  setCompactAt: boolean;
+// What the harness declares, as the schema says it, plus what depends on the model.
+export interface Capabilities extends HarnessCapabilities {
   effort(model: string): Effort[];
 }
 
@@ -104,12 +92,12 @@ export interface Runner {
   close(): Promise<void>;
   events(): AsyncIterable<RunnerEvent>;
   // Answers a `permission` event; false when that request is no longer pending. answers go to an
-  // allowed AskUserQuestion.
+  // allowed question, by the index of each question in the event's `question`.
   resolvePermission(
     id: string,
     allow: boolean,
     reason?: string,
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: PermissionScope,
   ): boolean;
   compact?(focus?: string): Promise<void>;
@@ -125,7 +113,12 @@ export type RunnerEvent =
       type: 'tool';
       id: string;
       name: string;
-      input: unknown;
+      // The call in words, and its kind, for a client that does not know the tool.
+      line: string;
+      category: ToolCategory;
+      target?: string;
+      // The harness's own input, whole; null on the result of a call already announced.
+      raw: unknown;
       status: 'started' | 'done' | 'failed';
       output?: unknown;
     }
@@ -133,7 +126,12 @@ export type RunnerEvent =
       type: 'permission';
       id: string;
       tool: string;
-      input: unknown;
+      line: string;
+      category: ToolCategory;
+      target?: string;
+      raw: unknown;
+      toolCallId: string;
+      question?: PermissionQuestion;
       reason?: string;
       cause?: PermissionCause;
       sessionGrants?: string[];

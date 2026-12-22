@@ -3,7 +3,10 @@ import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
   ContextGaugeSchema,
+  HarnessInfoSchema,
+  ToolFields,
   PermissionCauseSchema,
+  PermissionQuestionSchema,
   PermissionScopeSchema,
   SessionGrantsSchema,
   RunnerInfoSchema,
@@ -15,13 +18,9 @@ import {
 // The schemas of the server's methods and events: sessions of interface `rucher`, their
 // main, and the state pushed to clients.
 
-// An adapter translates these, and lists the ones a model takes in `capabilities.effort`.
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-export const EffortSchema = z.enum(EFFORTS);
+import { EffortSchema } from './effort.ts';
 
-export function isEffort(value: string | null | undefined): value is (typeof EFFORTS)[number] {
-  return (EFFORTS as readonly (string | null | undefined)[]).includes(value);
-}
+export { EFFORTS, EffortSchema, isEffort } from './effort.ts';
 
 const session = z.string().min(1);
 
@@ -32,6 +31,7 @@ export const StateSnapshotResultSchema = z.object({
   seq: z.number().int().nonnegative(),
   workspaces: z.array(StatusViewSchema),
   runners: z.array(RunnerInfoSchema),
+  harnesses: z.array(HarnessInfoSchema),
 });
 
 export const StateSubscribeParamsSchema = z.object({
@@ -109,31 +109,104 @@ export const ChatTargetSchema = z.discriminatedUnion('to', [
   z.object({ to: z.literal('thread'), id: z.number().int().positive() }),
 ]);
 
-export const ChatSendParamsSchema = z.object({
-  session,
-  target: ChatTargetSchema,
-  text: z.string().min(1),
+export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export const CHAT_IMAGES_MAX = 5;
+export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+// Under the 16 MiB line limit once base64 and JSON framing are added.
+export const CHAT_IMAGES_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+
+const base64Bytes = (data: string): number =>
+  Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+
+export const ChatImageSchema = z.object({
+  mediaType: z.enum(CHAT_IMAGE_TYPES),
+  data: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+    .refine((data) => base64Bytes(data) <= CHAT_IMAGE_MAX_BYTES, {
+      message: `an image is at most ${CHAT_IMAGE_MAX_BYTES} bytes`,
+    }),
 });
+export type ChatImage = z.infer<typeof ChatImageSchema>;
+
+export const ChatSendParamsSchema = z
+  .object({
+    session,
+    target: ChatTargetSchema,
+    text: z.string(),
+    images: z.array(ChatImageSchema).max(CHAT_IMAGES_MAX).optional(),
+  })
+  .refine(
+    (params) =>
+      (params.images ?? []).reduce((total, image) => total + base64Bytes(image.data), 0) <=
+      CHAT_IMAGES_MAX_TOTAL_BYTES,
+    { message: `images are at most ${CHAT_IMAGES_MAX_TOTAL_BYTES} bytes in all`, path: ['images'] },
+  )
+  .refine((params) => params.text.length > 0 || (params.images?.length ?? 0) > 0, {
+    message: 'text may be empty only with images',
+    path: ['text'],
+  });
+export type ChatSendParams = z.infer<typeof ChatSendParamsSchema>;
 export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
 
 export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });
 export const ChatInterruptResultSchema = z.object({ interrupted: z.boolean() });
+
+export const ToolCallSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  ...ToolFields,
+  status: z.enum(['started', 'done', 'failed']),
+  output: z.unknown().optional(),
+  error: z.string().optional(),
+});
 
 export const ChatMessageSchema = z.object({
   id: z.string(),
   role: z.enum(['user', 'assistant']),
   text: z.string(),
   at: z.string().nullable(),
-  // A line the harness injected (agent finished, slash command), not written by the human or the model.
-  kind: z.literal('event').optional(),
+  // `event`: a line the harness injected. `agent`: a line of the agents' log, about the agent in
+  // `about`, merged in by time on the main's history (its `at` is the time of the change).
+  kind: z.enum(['event', 'agent']).optional(),
+  about: z.string().min(1).optional(),
+  // The model's summarized thinking before this entry, and how long it took.
+  reasoning: z.string().optional(),
+  reasoningMs: z.number().int().nonnegative().optional(),
+  // Lines the server gave the main with this message, without the tag around them.
+  context: z.array(z.string()),
+  // Tool calls the entry made, whole.
+  tools: z.array(ToolCallSchema).optional(),
 });
 
-export const ChatHistoryParamsSchema = z.object({
-  session,
-  agent: z.string().min(1).optional(),
-  limit: z.number().int().positive().optional(),
+export const ChatHistoryParamsSchema = z
+  .object({
+    session,
+    agent: z.string().min(1).optional(),
+    // A thread: only the entries of that discussion; exclusive with agent.
+    thread: z.number().int().positive().optional(),
+    // The chunk size: 50 when omitted, at most 1000.
+    limit: z.number().int().positive().optional(),
+    // Entry ids: the entries just before it, or every one after it (up to 1000).
+    before: z.string().min(1).optional(),
+    after: z.string().min(1).optional(),
+  })
+  .refine((params) => params.before === undefined || params.after === undefined, {
+    message: 'before and after are exclusive',
+    path: ['after'],
+  })
+  .refine((params) => params.agent === undefined || params.thread === undefined, {
+    message: 'agent and thread are exclusive',
+    path: ['thread'],
+  });
+export const ChatHistoryResultSchema = z.object({
+  messages: z.array(ChatMessageSchema),
+  // Entries of the whole conversation before the first one returned, and in all.
+  start: z.number().int().nonnegative().optional(),
+  total: z.number().int().nonnegative().optional(),
+  // The cursor was not found: the answer is the newest chunk.
+  restarted: z.literal(true).optional(),
 });
-export const ChatHistoryResultSchema = z.object({ messages: z.array(ChatMessageSchema) });
 
 export const ChatCompactParamsSchema = z.object({
   session,
@@ -146,8 +219,11 @@ export const PermissionResolveParamsSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(['allow', 'deny']),
   reason: z.string().optional(),
-  // AskUserQuestion's answers, by question text; a multi-select joins its labels with commas.
-  answers: z.record(z.string(), z.string()).optional(),
+  // AskUserQuestion's answers, by question index: the label picked or the free text, and for a
+  // multi-select the labels picked.
+  answers: z
+    .record(z.string().regex(/^\d+$/), z.union([z.string(), z.array(z.string())]))
+    .optional(),
   scope: PermissionScopeSchema.optional(),
 });
 // False when another client answered first.
@@ -167,6 +243,8 @@ export const QueueReorderResultSchema = z.object({
 const fromSession = { session };
 // Events of a runner: an absent agent means the session's main.
 const fromRunner = { session, agent: z.string().min(1).optional() };
+// The chat of an agent in a thread carries its id; absent, the entry is not part of a thread.
+const fromChat = { ...fromRunner, thread: z.number().int().positive().optional() };
 
 export const ChangesEventSchema = z.object({ changes: z.array(ChangeSchema) });
 export const SessionChangedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
@@ -177,29 +255,45 @@ export const TurnChangedEventSchema = z.object({
 export const JournalAppendedEventSchema = z.object({ ...fromSession, change: ChangeSchema });
 
 export const ChatDeltaEventSchema = z.object({
-  ...fromRunner,
+  ...fromChat,
   messageId: z.string(),
   text: z.string(),
 });
-export const ChatMessageEventSchema = z.object({
-  ...fromRunner,
+export const ChatTextMessageEventSchema = z.object({
+  ...fromChat,
   messageId: z.string(),
   role: z.enum(['assistant', 'user']),
   text: z.string(),
+  // A line the server sent into the conversation, not words typed or answered.
+  kind: z.literal('event').optional(),
 });
-export const ChatReasoningEventSchema = z.object({
+// A line of the agents' log, in the conversation of the runner that emits it (the main's: no
+// `agent`), about the agent `about` names.
+export const ChatAgentMessageEventSchema = z.object({
   ...fromRunner,
+  messageId: z.string(),
+  kind: z.literal('agent'),
+  // The agent the line is about; `agent` stays the runner that emits.
+  about: z.string().min(1),
+  text: z.string(),
+  at: z.string(),
+});
+export const ChatMessageEventSchema = z.union([
+  ChatTextMessageEventSchema,
+  ChatAgentMessageEventSchema,
+]);
+export type ChatTextMessageEvent = z.infer<typeof ChatTextMessageEventSchema>;
+export type ChatAgentMessageEvent = z.infer<typeof ChatAgentMessageEventSchema>;
+
+export const ChatReasoningEventSchema = z.object({
+  ...fromChat,
   messageId: z.string(),
   text: z.string(),
   durationMs: z.number().int().nonnegative().optional(),
 });
 export const ChatToolEventSchema = z.object({
-  ...fromRunner,
-  id: z.string(),
-  name: z.string(),
-  input: z.unknown(),
-  status: z.enum(['started', 'done', 'failed']),
-  output: z.unknown().optional(),
+  ...fromChat,
+  ...ToolCallSchema.omit({ error: true }).shape,
 });
 export const UsageEventSchema = z.object({
   ...fromRunner,
@@ -213,7 +307,9 @@ export const PermissionRequestedEventSchema = z.object({
   ...fromRunner,
   id: z.string(),
   tool: z.string(),
-  input: z.unknown(),
+  ...ToolFields,
+  toolCallId: z.string(),
+  question: PermissionQuestionSchema.optional(),
   reason: z.string().optional(),
   cause: PermissionCauseSchema.optional(),
   sessionGrants: SessionGrantsSchema.optional(),
@@ -230,6 +326,19 @@ export const PermissionResolvedEventSchema = z.object({
       z.object({ kind: z.literal('rule'), rule: z.string().min(1) }),
     ])
     .optional(),
+});
+
+export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question'] as const;
+export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
+export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
+
+// The server decides the supervisor must be told: an item entered Waiting on supervisor, or a
+// permission or a question is held. Clients notify from it and do not diff the state themselves.
+export const AttentionEventSchema = z.object({
+  ...fromRunner,
+  reason: AttentionReasonSchema,
+  title: z.string(),
+  body: z.string(),
 });
 
 export const HarnessIdSchema = z.enum(HARNESS_IDS);

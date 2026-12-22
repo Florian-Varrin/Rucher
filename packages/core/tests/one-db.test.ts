@@ -64,9 +64,11 @@ test('the seams resolve and archive a workspace by name', () => {
   shop.agents.start(SHOP, { name: 'cart', task: 'Show the cart', kind: 'plan' });
   expect(sessionWorkspaceName(db, SHOP)).toBe('shop');
   expect(sessionWorkspaceName(db, BLOG)).toBeUndefined();
+  shop.launchProposals.request(SHOP, { instruction: 'Look at the cache' });
   expect(archiveWorkspaceSessions(db, 'shop', '2026-11-03T10:00:00.000Z')).toBe(1);
   expect(shop.sessions.require(SHOP).archivedAt).not.toBeNull();
   expect(shop.agents.get(SHOP, 'cart')?.status).toBe('closed');
+  expect(shop.launchProposals.require(SHOP, 1).status).toBe('dismissed');
 });
 
 test('v9 keeps the rows of a v8 database, under the empty workspace name', () => {

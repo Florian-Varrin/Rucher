@@ -1,20 +1,21 @@
 import { nextTick, ref } from 'vue';
 import type { Center } from '../center/center.ts';
-import { type AgentView, rowGesture } from './status.ts';
+import { type AgentView, type Card, cardOf } from './status.ts';
 import { treeOf } from '../tree/tree.ts';
+import type { LaunchProposalView } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk, Target } from './store.ts';
 
 // Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
-// the card opens once the selection settled, since a new selection closes the questions and triage
-// cards.
+// the proposal opens once the selection settled, since a new selection closes the questions and triage
+// proposals.
 export async function openGesture(
   desk: Pick<Desk, 'select'>,
   center: Pick<Center, 'open'>,
   session: string,
   agent: AgentView,
   served: boolean,
-  gesture: 'questions' | 'triage' | 'report' | null = rowGesture(agent, served),
+  gesture: Card | null = served ? cardOf(agent) : null,
 ): Promise<void> {
   if (!gesture) return;
   desk.select({ session, agent: null });
@@ -85,10 +86,9 @@ export function launchAgent(
   launcher: Pick<Launcher, 'open'>,
   session: string,
   workspace: string | null,
-  taken: string[],
   preset: LaunchPreset = {},
 ): Promise<unknown> {
-  return launcher.open(session, workspace || null, preset, taken);
+  return launcher.open(session, workspace || null, preset);
 }
 
 export function spawnAgent(
@@ -100,12 +100,17 @@ export function spawnAgent(
   const owner = treeOf(desk.state).find((item) =>
     item.sessions.some((candidate) => candidate.id === session),
   );
-  const agents = owner?.sessions.find((item) => item.id === session)?.view?.agents ?? [];
-  return launchAgent(
-    launcher,
-    session,
-    owner?.name ?? null,
-    agents.map((agent) => agent.name),
-    preset,
+  return launchAgent(launcher, session, owner?.name ?? null, preset);
+}
+
+export function openLaunchProposal(
+  desk: Pick<Desk, 'state'>,
+  launcher: Pick<Launcher, 'openProposal'>,
+  session: string,
+  proposal: LaunchProposalView,
+): Promise<void> {
+  const owner = treeOf(desk.state).find((item) =>
+    item.sessions.some((candidate) => candidate.id === session),
   );
+  return launcher.openProposal(session, owner?.name || null, proposal);
 }

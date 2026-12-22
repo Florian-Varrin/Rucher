@@ -3,6 +3,10 @@ import { ClientInfoSchema } from './actor.ts';
 import {
   AgentCloseParamsSchema,
   AgentCloseResultSchema,
+  AgentLaterParamsSchema,
+  AgentNextParamsSchema,
+  AgentNextResultSchema,
+  AgentLaterResultSchema,
   AgentCreateParamsSchema,
   AgentCreateResultSchema,
   AgentInjectParamsSchema,
@@ -19,9 +23,21 @@ import {
   AgentReportResultSchema,
   AnswerResultSchema,
   DecideResultSchema,
+  DiscussionListParamsSchema,
+  DiscussionListResultSchema,
+  DiscussionOpenParamsSchema,
+  DiscussionOpenResultSchema,
+  DiscussionSettleParamsSchema,
+  DiscussionSettleResultSchema,
   FindingsDecideParamsSchema,
   FindingsListParamsSchema,
   FindingsListResultSchema,
+  LaunchDismissParamsSchema,
+  LaunchDismissResultSchema,
+  LaunchPrepareParamsSchema,
+  LaunchPrepareResultSchema,
+  LaunchRequestParamsSchema,
+  LaunchRequestResultSchema,
   LaunchSuggestParamsSchema,
   LaunchSuggestResultSchema,
   QuestionsAnswerParamsSchema,
@@ -35,7 +51,6 @@ import {
 } from './agents.ts';
 import {
   DefinitionCheckParamsSchema,
-  DefinitionCheckResultSchema,
   DefinitionCustomizeParamsSchema,
   DefinitionParamsSchema,
   DefinitionDeleteResultSchema,
@@ -43,8 +58,10 @@ import {
   DefinitionSaveResultSchema,
   DefinitionsParamsSchema,
   KindsListResultSchema,
+  KindsCheckResultSchema,
   KindsShowResultSchema,
   WorkflowsListResultSchema,
+  WorkflowsCheckResultSchema,
   WorkflowsShowResultSchema,
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
@@ -76,7 +93,7 @@ import {
   StateSubscribeResultSchema,
   WorkspaceListResultSchema,
 } from './server.ts';
-import { ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
+import { HarnessInfoSchema, ResolvedConfigSchema, SessionSummarySchema } from './state.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -120,7 +137,7 @@ export const ServerStatusResultSchema = z.object({
     })
     .nullable(),
   compact: z.boolean().optional(),
-  harnesses: z.array(z.string().min(1)).optional(),
+  harnesses: z.array(HarnessInfoSchema),
 });
 
 export const ServerStopParamsSchema = z.object({
@@ -135,9 +152,6 @@ export const ServerStopResultSchema = z.object({
 
 const empty = z.object({});
 const sessionResult = z.object({ session: SessionSummarySchema });
-
-const A2 = 'core-api (A2)';
-const V16 = 'v16';
 
 export const METHODS = {
   initialize: finalMethod(InitializeParamsSchema, InitializeResultSchema),
@@ -155,6 +169,9 @@ export const METHODS = {
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
+  'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),
+  'launch.prepare': finalMethod(LaunchPrepareParamsSchema, LaunchPrepareResultSchema),
+  'launch.dismiss': finalMethod(LaunchDismissParamsSchema, LaunchDismissResultSchema),
   'agent.create': finalMethod(AgentCreateParamsSchema, AgentCreateResultSchema),
   'agent.list': finalMethod(AgentListParamsSchema, AgentListResultSchema),
   'agent.context': finalMethod(AgentContextParamsSchema, AgentContextResultSchema),
@@ -163,6 +180,8 @@ export const METHODS = {
   'agent.inject': finalMethod(AgentInjectParamsSchema, AgentInjectResultSchema),
   'agent.modify': finalMethod(AgentModifyParamsSchema, AgentModifyResultSchema),
   'agent.close': finalMethod(AgentCloseParamsSchema, AgentCloseResultSchema),
+  'agent.later': finalMethod(AgentLaterParamsSchema, AgentLaterResultSchema),
+  'agent.next': finalMethod(AgentNextParamsSchema, AgentNextResultSchema),
   'queue.reorder': finalMethod(QueueReorderParamsSchema, QueueReorderResultSchema),
 
   // One method for every target, so @agent needs nothing new.
@@ -176,22 +195,23 @@ export const METHODS = {
   'questions.answer': finalMethod(QuestionsAnswerParamsSchema, AnswerResultSchema),
   'findings.list': finalMethod(FindingsListParamsSchema, FindingsListResultSchema),
   'findings.decide': finalMethod(FindingsDecideParamsSchema, DecideResultSchema),
-  // A thread per item under discussion; it proposes, the human confirms through decide or answer.
-  'discussion.open': draft(`${V16}, ${A2}`, ['agent', 'item', 'n']),
-  'discussion.list': draft(`${V16}, ${A2}`),
-  'discussion.propose': draft(`${V16}, ${A2}`, ['outcome']),
+  // A thread per item under discussion, chatted with as the target `thread`. The agent proposes
+  // through its own tool; the supervisor confirms through decide or answer.
+  'discussion.open': finalMethod(DiscussionOpenParamsSchema, DiscussionOpenResultSchema),
+  'discussion.list': finalMethod(DiscussionListParamsSchema, DiscussionListResultSchema),
+  'discussion.settle': finalMethod(DiscussionSettleParamsSchema, DiscussionSettleResultSchema),
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
 
   'kinds.list': finalMethod(DefinitionsParamsSchema, KindsListResultSchema),
   'kinds.show': finalMethod(DefinitionParamsSchema, KindsShowResultSchema),
-  'kinds.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
+  'kinds.check': finalMethod(DefinitionCheckParamsSchema, KindsCheckResultSchema),
   'kinds.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'kinds.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'kinds.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
   'workflows.list': finalMethod(DefinitionsParamsSchema, WorkflowsListResultSchema),
   'workflows.show': finalMethod(DefinitionParamsSchema, WorkflowsShowResultSchema),
-  'workflows.check': finalMethod(DefinitionCheckParamsSchema, DefinitionCheckResultSchema),
+  'workflows.check': finalMethod(DefinitionCheckParamsSchema, WorkflowsCheckResultSchema),
   'workflows.save': finalMethod(DefinitionSaveParamsSchema, DefinitionSaveResultSchema),
   'workflows.customize': finalMethod(DefinitionCustomizeParamsSchema, DefinitionSaveResultSchema),
   'workflows.delete': finalMethod(DefinitionParamsSchema, DefinitionDeleteResultSchema),
@@ -243,6 +263,10 @@ export type FinalMethodName = {
 
 export type MethodParams<M extends MethodName> =
   Methods[M] extends FinalMethod<infer P> ? z.input<P> : unknown;
+
+/** The params a handler gets: parsed, so a transformed field is in its output form. */
+export type ParsedMethodParams<M extends MethodName> =
+  Methods[M] extends FinalMethod<infer P> ? z.output<P> : unknown;
 
 export type MethodResult<M extends MethodName> =
   Methods[M] extends FinalMethod<z.ZodType, infer R> ? z.output<R> : unknown;

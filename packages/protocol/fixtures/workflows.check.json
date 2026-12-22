@@ -12,7 +12,8 @@
     "jsonrpc": "2.0",
     "id": 61,
     "result": {
-      "problems": []
+      "problems": [],
+      "resolved": null
     }
   }
 }

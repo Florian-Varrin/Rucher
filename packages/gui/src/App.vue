@@ -4,12 +4,11 @@ import CenterView from './center/CenterView.vue';
 import { closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
-import { runnerOf } from './chat/activity.ts';
-import { logAgents } from './chat/agent-log.ts';
+import { runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
-import { createChat } from './chat/store.ts';
+import { createChat, threadKey } from './chat/store.ts';
 import Config from './config/Config.vue';
-import LaunchCard from './launch/LaunchCard.vue';
+import LaunchProposal from './launch/LaunchProposal.vue';
 import { createLauncher } from './launch/store.ts';
 import Editors from './editors/Editors.vue';
 import { createEditors, editorsWorkspace } from './editors/store.ts';
@@ -18,14 +17,28 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openGesture, spawnAgent } from './desk/actions.ts';
+import { openGesture, openLaunchProposal, spawnAgent } from './desk/actions.ts';
+import { launchActions } from './launch/commands.ts';
+import { readyProposals } from './launch/launch.ts';
+import { cardOf } from './desk/status.ts';
 import Desk from './desk/Desk.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import TopBar from './shell/TopBar.vue';
+import VersionGate from './shell/VersionGate.vue';
+import {
+  COMMANDS,
+  type CommandHost,
+  dispatch,
+  isTyping,
+  keysOf,
+  listed,
+  step,
+} from './shell/commands.ts';
 import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
+import { vimStore } from './ui/vim.ts';
 import { createWorkspaces } from './workspaces/store.ts';
 import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 
@@ -69,7 +82,7 @@ const dormantSessions = computed(() =>
 );
 
 async function findSessions(question: string, all: boolean) {
-  const result = await desk.request('find', {
+  const result = await desk.find({
     question,
     ...(all || !workspace.value ? { all: true } : { workspace: workspace.value }),
   });
@@ -82,53 +95,198 @@ function openPalette(dormant = false): void {
 }
 
 function revealFound(session: string, resume: boolean): void {
-  workspaces.reveal({ session, agent: null }, resume);
+  workspaces.reveal({ session, agent: null });
+  if (resume) desk.resumeSession(session).catch(fail);
 }
 const revealed = (target: { session: string; agent: string | null }) => workspaces.reveal(target);
-const selectedServed = computed(
-  () =>
-    treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === state.selected?.session)?.served === true,
-);
-const paletteActions = computed(() => {
-  const selected = state.selected;
-  const served = selected && selectedServed.value ? selected : null;
-  return [
-    ...sessionActions.value,
-    ...(served
-      ? [
-          {
-            id: 'launch',
-            label: 'Launch an agent',
-            run: () => void spawnAgent(desk, launcher, served.session, {}),
-          },
-        ]
-      : []),
-    { id: 'sessions', label: 'Sessions', run: () => view.set('sessions') },
-    { id: 'editors', label: 'Types & workflows', run: () => view.set('editors') },
-    { id: 'config', label: 'Config', run: () => view.set('config') },
-    ...(served && runnerOf(state, served.session, served.agent)?.compact === true
-      ? [
-          {
-            id: 'compact',
-            label: 'Compact',
-            run: () => void chat.compact({ session: served.session, agent: served.agent }),
-          },
-        ]
-      : []),
-  ];
-});
+const treeView = ref<InstanceType<typeof Tree> | null>(null);
+const deskView = ref<InstanceType<typeof Desk> | null>(null);
 
-function onKey(event: KeyboardEvent): void {
-  if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
-    event.preventDefault();
+const selectedSession = computed(() =>
+  treeOf(state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.id === state.selected?.session),
+);
+const served = computed(() => (selectedSession.value?.served === true ? state.selected : null));
+const selectedThread = computed(() =>
+  state.selected ? chat.threads[threadKey(state.selected)] : undefined,
+);
+const pendingAgent = computed(
+  () =>
+    selectedSession.value?.view?.waiting.find(
+      (item) => item.name === state.selected?.agent && cardOf(item),
+    ) ?? selectedSession.value?.view?.waiting[0],
+);
+const sessionsOfWorkspace = computed(() =>
+  (treeOf(state).find((item) => item.name === workspace.value)?.sessions ?? []).filter(
+    (item) => item.age === 'recent' || item.age === 'past',
+  ),
+);
+
+function fail(error: unknown): void {
+  state.error = (error as Error).message;
+}
+
+const host: CommandHost = {
+  get sessionsView() {
+    return view.current === 'sessions';
+  },
+  get canLaunch() {
+    return view.current === 'sessions' && served.value !== null;
+  },
+  get canMessage() {
+    return view.current === 'sessions' && served.value !== null;
+  },
+  get hasSession() {
+    return state.selected !== null;
+  },
+  get canOpenPending() {
+    return (
+      served.value !== null &&
+      (pendingAgent.value !== undefined ||
+        readyProposals(selectedSession.value?.view ?? null).length > 0)
+    );
+  },
+  get canStream() {
+    return served.value !== null && selectedThread.value !== undefined;
+  },
+  get running() {
+    return served.value !== null && targetRuns(state, served.value.session, served.value.agent);
+  },
+  get canCompact() {
+    return (
+      served.value !== null &&
+      runnerOf(state, served.value.session, served.value.agent)?.compact === true
+    );
+  },
+  get canDropAgent() {
+    return served.value?.agent != null;
+  },
+  get canResume() {
+    return selectedSession.value?.can.resume === true;
+  },
+  get canArchive() {
+    return selectedSession.value?.can.archive === true;
+  },
+  get canCreateSession() {
+    return Boolean(workspace.value) && state.connection === 'open';
+  },
+  togglePalette() {
     if (paletteOpen.value) paletteOpen.value = false;
     else openPalette();
-  } else if (event.ctrlKey && event.key === 'Tab' && showsWorkspaceTabs(view.current)) {
-    event.preventDefault();
-    workspaces.cycle(event.shiftKey ? -1 : 1);
-  }
+  },
+  cycleWorkspace: (delta) => workspaces.cycle(delta),
+  launch() {
+    if (served.value) void spawnAgent(desk, launcher, served.value.session, {});
+  },
+  focusComposer() {
+    center.close();
+    void focusComposer();
+  },
+  focusTree: () => treeView.value?.focus(),
+  focusDesk: () => deskView.value?.focus(),
+  selectMain() {
+    if (state.selected) desk.select({ session: state.selected.session, agent: null });
+  },
+  moveAgent(delta) {
+    const selected = state.selected;
+    if (!selected) return;
+    const names = [null, ...(selectedSession.value?.view?.agents.map((item) => item.name) ?? [])];
+    const next = step(names, selected.agent, delta);
+    if (next !== undefined) desk.select({ session: selected.session, agent: next });
+  },
+  moveSession(delta) {
+    const list = sessionsOfWorkspace.value.map((item) => item.id);
+    const next = step(list, state.selected?.session, delta);
+    if (next !== undefined && next !== state.selected?.session) {
+      desk.select({ session: next, agent: null });
+    }
+  },
+  openPending() {
+    const session = selectedSession.value;
+    const agent = pendingAgent.value;
+    const proposal = readyProposals(session?.view ?? null)[0];
+    if (session && proposal) {
+      void openLaunchProposal(desk, launcher, session.id, proposal);
+      return;
+    }
+    if (!session || !agent) return;
+    void openGesture(desk, center, session.id, agent, session.served, cardOf(agent) ?? 'report');
+  },
+  toggleStream() {
+    const target = state.selected;
+    const thread = selectedThread.value;
+    if (target && thread) chat.setMode(target, thread.mode === 'full' ? 'messages' : 'full');
+  },
+  toggleVim: () => vimStore.toggle(),
+  stop() {
+    if (state.selected) void chat.interrupt(state.selected);
+  },
+  compact() {
+    if (state.selected) void chat.compact(state.selected);
+  },
+  dropAgent() {
+    const target = state.selected;
+    if (!target?.agent) return;
+    desk
+      .closeAgent(target.session, target.agent)
+      .then(() => desk.select({ session: target.session, agent: null }))
+      .catch(fail);
+  },
+  resume() {
+    if (state.selected) desk.resumeSession(state.selected.session).catch(fail);
+  },
+  archive() {
+    if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
+  },
+  createSession() {
+    if (workspace.value) desk.createSession(workspace.value).catch(fail);
+  },
+  show: (next) => view.set(next),
+};
+
+const launchPalette = computed(() =>
+  host.canLaunch && served.value
+    ? launchActions(launcher.state.kinds, launcher.state.workflows).map((action) => ({
+        id: action.id,
+        label: action.label,
+        run: () => void spawnAgent(desk, launcher, served.value!.session, { pick: action.pick }),
+      }))
+    : [],
+);
+
+function openProposal(id: number): void {
+  const session = selectedSession.value;
+  const proposal = session?.view?.proposals.find((item) => item.id === id);
+  if (session && proposal) void openLaunchProposal(desk, launcher, session.id, proposal);
+}
+
+watch(
+  () => [state.connection, workspace.value] as const,
+  ([connection, name]) => {
+    if (connection === 'open') void launcher.load(name || null);
+  },
+  { immediate: true },
+);
+
+const paletteActions = computed(() => [
+  ...sessionActions.value,
+  ...launchPalette.value,
+  ...listed(COMMANDS, host).map((command) => ({
+    id: command.id,
+    label: command.label,
+    keys: keysOf(command),
+    confirm: command.confirm,
+    run: () => command.run(host),
+  })),
+]);
+
+function onKey(event: KeyboardEvent): void {
+  const command = dispatch(COMMANDS, event, host, {
+    typing: isTyping(event.target),
+    modal: paletteOpen.value || document.querySelector('dialog[open]') !== null,
+  });
+  if (command) event.stopPropagation();
 }
 
 watch(
@@ -143,12 +301,6 @@ watch(
 const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(
   () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
-);
-watch(
-  () => state.snapshot,
-  (after, before) => {
-    if (after) logAgents(chat, before ?? null, after);
-  },
 );
 
 // A closed agent's line has nothing left to open.
@@ -184,11 +336,11 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', onKey, true);
   void desk.start();
 });
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keydown', onKey, true);
   view.dispose();
   desk.stop();
 });
@@ -201,9 +353,10 @@ onUnmounted(() => {
         <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
       </template>
       <template #actions>
-        <LaunchCard :desk="desk" :chat="chat" :launcher="launcher" />
+        <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
       </template>
     </TopBar>
+    <VersionGate :desk="desk" />
     <p v-if="state.error" class="error" role="alert" data-testid="error">{{ state.error }}</p>
     <p v-if="state.warning" class="warning" role="status" data-testid="warning">
       {{ state.warning }}
@@ -232,6 +385,7 @@ onUnmounted(() => {
     <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
       <div class="panel" :style="{ width: `${layout.widths.left}px` }" data-testid="panel-left">
         <Tree
+          ref="treeView"
           :desk="desk"
           :chat="chat"
           :workspace="workspaces.active.value ?? ''"
@@ -267,11 +421,13 @@ onUnmounted(() => {
       <div class="panel" :style="{ width: `${layout.widths.right}px` }" data-testid="panel-right">
         <div class="side">
           <Desk
+            ref="deskView"
             :desk="desk"
             :workspace="workspaces.active.value ?? ''"
             :opened="workspaces.opened.value"
             :reveal="revealed"
             :center="center"
+            @proposal="openProposal"
           />
         </div>
       </div>

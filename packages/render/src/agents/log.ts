@@ -1,9 +1,7 @@
-import { agentAction, type AgentView, type SessionView } from '../desk/status.ts';
-import type { Snapshot } from '../desk/store.ts';
-import type { Chat } from './store.ts';
-import { addAgentLine } from './thread.ts';
+import type { AgentView } from '@rucher/carnet';
+import { agentAction } from '../status/render.ts';
 
-export interface AgentLine {
+export interface AgentLogLine {
   agent: string;
   text: string;
 }
@@ -65,45 +63,18 @@ function agentLine(before: AgentView | undefined, after: AgentView): string | nu
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-// What changed on a session's agents between two snapshots; an agent gone from the view closed.
-export function agentLines(before: SessionView, after: SessionView): AgentLine[] {
-  const old = new Map(before.agents.map((agent) => [agent.id, agent]));
-  const lines: AgentLine[] = [];
-  for (const agent of after.agents) {
+/** What changed on a session's agents between two views; an agent gone from the view closed. */
+export function agentLogLines(
+  before: readonly AgentView[],
+  after: readonly AgentView[],
+): AgentLogLine[] {
+  const old = new Map(before.map((agent) => [agent.id, agent]));
+  const lines: AgentLogLine[] = [];
+  for (const agent of after) {
     const text = agentLine(old.get(agent.id), agent);
     if (text) lines.push({ agent: agent.name, text });
     old.delete(agent.id);
   }
   for (const agent of old.values()) lines.push({ agent: agent.name, text: 'closed' });
   return lines;
-}
-
-function serverSessions(snapshot: Snapshot): Map<string, SessionView> {
-  return new Map(
-    snapshot.workspaces
-      .flatMap((workspace) => workspace.sessions)
-      .filter((session) => session.interface === 'rucher')
-      .map((session) => [session.id, session]),
-  );
-}
-
-let counter = 0;
-
-// The first snapshot is the baseline: what happened before this client came is not replayed.
-export function logAgents(chat: Pick<Chat, 'thread'>, before: Snapshot | null, after: Snapshot) {
-  if (!before) return;
-  const old = serverSessions(before);
-  for (const [id, session] of serverSessions(after)) {
-    const previous = old.get(id);
-    if (!previous) continue;
-    for (const line of agentLines(previous, session)) {
-      addAgentLine(
-        chat.thread({ session: id, agent: null }),
-        `agent-log-${++counter}`,
-        after.at,
-        line.agent,
-        line.text,
-      );
-    }
-  }
 }
