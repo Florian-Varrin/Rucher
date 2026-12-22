@@ -268,7 +268,13 @@ test('lines sent with a queued message are told when it is read, and wait again 
   const told: string[][] = [];
   client.on('main.context', (event) => told.push(event.lines));
   const send = (text: string, messageId: string) =>
-    client.request('chat.send', { session: session.id, target: { to: 'main' }, text, messageId });
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'main' },
+      text,
+      messageId,
+      mode: 'steer',
+    });
   await send('ask first', randomUUID());
   await client.request('agent.create', {
     session: session.id,

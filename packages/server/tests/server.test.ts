@@ -1180,8 +1180,6 @@ test('a method with no handler yet answers NOT_SUPPORTED', async () => {
   const calls = [
     client.request('pending.list', { session }),
     client.request('pending.reply', { session, item: 'proposal:1' }),
-    client.request('chat.edit', { session, messageId: 'm1', text: 'x' }),
-    client.request('chat.force', { session }),
     client.request('plan.show', { session, agent: 'cache-plan' }),
     client.request('plan.save', { session, agent: 'cache-plan', content: 'x', base: 1 }),
   ];
@@ -1203,7 +1201,13 @@ test("a message sent during the main's turn is queued, and told where the main r
   });
   const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
   const send = (text: string, messageId: string) =>
-    client.request('chat.send', { session: 'queue', target: { to: 'main' }, text, messageId });
+    client.request('chat.send', {
+      session: 'queue',
+      target: { to: 'main' },
+      text,
+      messageId,
+      mode: 'steer',
+    });
   const waiting = async () =>
     (await client.request('chat.history', { session: 'queue' })).queued?.map((item) => item.text);
   const turn = async () =>
@@ -1212,7 +1216,7 @@ test("a message sent during the main's turn is queued, and told where the main r
 
   expect(await send('ask first', ids[0])).toMatchObject({ messageId: ids[0], state: 'sent' });
   runner.holding = true;
-  expect(await send('second', ids[1])).toMatchObject({ messageId: ids[1], state: 'queued' });
+  expect(await send('second', ids[1])).toMatchObject({ messageId: ids[1], state: 'forced' });
   await send('third', ids[2]);
   await send('fourth', ids[3]);
   expect(events).toEqual(['user ask first', 'queued second', 'queued third', 'queued fourth']);
@@ -1236,7 +1240,7 @@ test("a message sent during the main's turn is queued, and told where the main r
   await send('ask again', randomUUID());
   await send('unread', randomUUID());
   await client.request('session.close', { session: 'queue' });
-  await vi.waitFor(() => expect(events.at(-1)).toBe('stopped unread'));
+  expect(await waiting()).toEqual(['unread']);
 });
 
 test('a turn that waits on a message taken back ends with it', async () => {
@@ -1252,6 +1256,7 @@ test('a turn that waits on a message taken back ends with it', async () => {
     target: { to: 'main' },
     text: 'more',
     messageId,
+    mode: 'steer',
   });
   runner.report({ type: 'turn-end', reason: 'done' });
   await client.request('chat.withdraw', { session: 'back', messageId });

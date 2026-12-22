@@ -776,6 +776,16 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   send(input: RunnerInput): Promise<void> {
+    return this.push(input);
+  }
+
+  // Claude Code reads it after the running tool's result, without cutting the call.
+  async steer(input: RunnerInput): Promise<'delivered'> {
+    await this.push(input, 'next');
+    return 'delivered';
+  }
+
+  private push(input: RunnerInput, priority?: 'next'): Promise<void> {
     const content = input.images?.length
       ? [
           ...input.images.map((image) => ({
@@ -796,6 +806,7 @@ export class ClaudeCodeRunner implements Runner {
       message: { role: 'user', content },
       parent_tool_use_id: null,
       ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(priority ? { priority } : {}),
     });
     return Promise.resolve();
   }

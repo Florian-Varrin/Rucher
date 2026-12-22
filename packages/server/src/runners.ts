@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
   archiveSession,
+  COMPACT_LABEL,
   gitCleanup,
   type AgentRuntime,
   type Carnet,
@@ -12,6 +14,7 @@ import {
   listWorkspaces,
   type MainContextDelivery,
   type MainContextVia,
+  type QueuedMessage as QueuedRow,
   prepareServerNew,
   prepareServerResume,
   prepareServerTakeOver,
@@ -60,10 +63,19 @@ import {
   setCompacting,
 } from './runner-events.ts';
 import { Outbox, shownText } from './outbox.ts';
-import type { HistoryReader } from './history.ts';
+import { HISTORY_MAX, type HistoryReader } from './history.ts';
+import { type QueueState, queueState, rowInput, SessionQueue } from './session-queue.ts';
 import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
+
+export type SendState = 'sent' | 'queued' | 'forced';
+
+interface SendOptions {
+  mode?: 'queue' | 'steer' | undefined;
+  // A text of the server's own, with the line a client shows for it.
+  server?: { label: string } | undefined;
+}
 
 interface Live extends CompactionState {
   // The mode asked of the harness; the one it runs comes with its first run event.
@@ -78,8 +90,11 @@ interface Live extends CompactionState {
   unstarted: boolean;
   // Its conversation exists on the harness: an agent can fork it.
   conversed: boolean;
-  // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
+  // Its turn ended, but a forced message the harness holds opens the next one.
   goesOn: boolean;
+  queue: QueueState;
+  // Settles what an earlier runner left forced.
+  reconciled: Promise<void>;
   context?: ContextGaugeView;
 }
 
@@ -143,6 +158,8 @@ export class Runners {
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
   private readonly outbox: Outbox;
+  private readonly queue: SessionQueue;
+  private readonly reconciling = new Map<string, Promise<void>>();
   // The last list each conversation's harness gave, for one whose runner has stopped.
   private readonly known = new Map<string, HarnessCommand[]>();
 
@@ -161,6 +178,7 @@ export class Runners {
       },
     );
     this.outbox = new Outbox(options.emit);
+    this.queue = new SessionQueue(options.emit);
     this.agents = new AgentRunners({
       ...options,
       outbox: this.outbox,
@@ -416,8 +434,11 @@ export class Runners {
       unstarted: created,
       conversed: start.resume,
       goesOn: false,
+      queue: queueState(),
+      reconciled: Promise.resolve(),
     };
     this.live.set(session.id, live);
+    if (!created) live.reconciled = this.reconcile(carnet, session);
     void runner.harnessRef.then((ref) => {
       if (ref !== session.id && this.live.get(session.id) === live) {
         carnet.sessions.setHarnessRef(session.id, ref);
@@ -428,6 +449,38 @@ export class Runners {
     this.options.log(`session ${session.id} ${start.resume ? 'resumed' : 'started'}`);
     if (!created) this.agents.resumeDeferred(session.id);
     return this.summarize(carnet, attached);
+  }
+
+  private reconcile(carnet: Carnet, session: Session): Promise<void> {
+    let reconciling = this.reconciling.get(session.id);
+    if (!reconciling) {
+      reconciling = this.settleForced(carnet, session).finally(() =>
+        this.reconciling.delete(session.id),
+      );
+      this.reconciling.set(session.id, reconciling);
+    }
+    return reconciling;
+  }
+
+  // What the transcript holds was read; the rest waits again, first.
+  private async settleForced(carnet: Carnet, session: Session): Promise<void> {
+    const forced = this.queue.forced(carnet, session.id);
+    if (forced.length === 0) return;
+    for (const row of forced.toReversed()) carnet.queue.requeueFirst(row.id);
+    let read = new Set<string>();
+    try {
+      if (session.cwd) {
+        const ref = session.harnessRef ?? session.id;
+        const page = await this.options.history(ref, session.cwd, { limit: HISTORY_MAX });
+        read = new Set(page.messages.map((message) => message.id));
+      }
+    } catch (error) {
+      this.options.log(`session ${session.id} transcript not read: ${(error as Error).message}`);
+    }
+    for (const row of forced) {
+      if (read.has(row.id)) this.queue.read(carnet, session.id, row.id);
+      else this.queue.announce(carnet, row.id);
+    }
   }
 
   private async consume(carnet: Carnet, live: Live): Promise<void> {
@@ -479,15 +532,16 @@ export class Runners {
             break;
           }
           case 'turn-end':
+            await live.reconciled;
             live.conversed = true;
             setCompacting(emit, live, session, undefined, false);
             this.outbox.turnEnded({ session });
-            if (event.reason !== 'failed' && this.outbox.waits({ session })) live.goesOn = true;
-            else this.endTurn(carnet, live, event.reason === 'failed');
+            if (!live.closing) await this.afterTurn(carnet, live, event.reason);
             break;
           case 'delivered':
             live.goesOn = false;
-            this.outbox.read({ session }, event.id);
+            if (this.queue.waiting(carnet, session, event.id)) this.readRow(carnet, live, event.id);
+            else this.outbox.read({ session }, event.id);
             break;
         }
       }
@@ -500,6 +554,138 @@ export class Runners {
       this.release(carnet, live, live.unstarted);
     } catch (error) {
       this.options.log(`session ${session} release failed: ${(error as Error).message}`);
+    }
+  }
+
+  private readRow(carnet: Carnet, live: Live, id: string): void {
+    const context = live.queue.contexts.get(id);
+    live.queue.contexts.delete(id);
+    if (context) this.tellContext(live.session, context);
+    this.queue.read(carnet, live.session, id);
+  }
+
+  private async afterTurn(
+    carnet: Carnet,
+    live: Live,
+    reason: 'done' | 'interrupted' | 'failed',
+  ): Promise<void> {
+    if (reason === 'failed') {
+      this.hold(live);
+      await this.unforce(carnet, live);
+      this.goOn(carnet, live, true);
+      return;
+    }
+    // The harness still holds it and opens the next turn with it: sending it again would double it.
+    if (this.queue.forced(carnet, live.session).length > 0) {
+      live.goesOn = true;
+      live.activity = 'working';
+      return;
+    }
+    this.goOn(carnet, live);
+  }
+
+  private hold(live: Live): void {
+    live.queue.held = true;
+    live.queue.released = undefined;
+  }
+
+  // The next queued message goes out, unless the queue is held: else the turn is over.
+  private goOn(carnet: Carnet, live: Live, failed = false): void {
+    if (live.queue.held || !this.dispatch(carnet, live)) this.endTurn(carnet, live, failed);
+  }
+
+  private working(carnet: Carnet, live: Live): void {
+    live.activity = 'working';
+    live.conversed = true;
+    carnet.turn.start(live.session);
+    this.options.changed();
+  }
+
+  // Behind the context block, the harness would read a command as plain text.
+  private contextFor(session: string, text: string): MainContextDelivery | undefined {
+    return slashName(text) === null ? this.takeContext(session, 'message') : undefined;
+  }
+
+  // Sends the first queued message as the next turn; false when none waits.
+  private dispatch(carnet: Carnet, live: Live): boolean {
+    const row = this.queue.head(carnet, live.session);
+    if (!row) return false;
+    live.goesOn = false;
+    this.working(carnet, live);
+    const context = this.contextFor(live.session, row.text);
+    if (context) live.queue.contexts.set(row.id, context);
+    this.readRow(carnet, live, row.id);
+    const input = rowInput(row);
+    live.runner
+      .send({ ...input, text: context ? `${context.text}\n\n${input.text}` : input.text })
+      .catch((error: unknown) => {
+        this.options.log(`session ${live.session} message not sent: ${(error as Error).message}`);
+        if (context) carnet.mainContext.restore(live.session, context.ids);
+        this.queue.withdrawn(live.session, row, 'failed');
+        if (this.live.get(live.session) !== live) return;
+        live.queue.held = true;
+        this.endTurn(carnet, live, true);
+      });
+    return true;
+  }
+
+  private canSteer(live: Live, row: QueuedRow): boolean {
+    const { steer } = this.options.harness.capabilities;
+    // A command of the server's own takes a turn to itself.
+    if (row.kind === 'server' && slashName(row.text) !== null) return false;
+    return !!live.runner.steer && (steer === 'full' || (steer === 'text' && !row.images));
+  }
+
+  // Adds a queued message to the running turn, or leaves it first in the queue.
+  private async steer(carnet: Carnet, live: Live, row: QueuedRow): Promise<SendState> {
+    const requeue = (): SendState => {
+      carnet.queue.requeueFirst(row.id);
+      this.queue.announce(carnet, row.id);
+      return 'queued';
+    };
+    if (!this.canSteer(live, row)) return requeue();
+    const context = this.contextFor(live.session, row.text);
+    if (context) live.queue.contexts.set(row.id, context);
+    carnet.queue.move(row.id, 'forced');
+    this.queue.announce(carnet, row.id);
+    const input = rowInput(row);
+    let outcome: 'delivered' | 'requeue';
+    try {
+      outcome = await live.runner.steer!({
+        ...input,
+        text: context ? `${context.text}\n\n${input.text}` : input.text,
+      });
+    } catch (error) {
+      this.queue.restoreContext(carnet, live.session, live.queue, row.id);
+      this.queue.remove(carnet, row, 'failed');
+      throw error;
+    }
+    if (outcome === 'requeue') {
+      this.queue.restoreContext(carnet, live.session, live.queue, row.id);
+      return requeue();
+    }
+    if (this.options.harness.capabilities.delivery) return 'forced';
+    this.readRow(carnet, live, row.id);
+    return 'sent';
+  }
+
+  // Takes the forced messages back from the harness; one it has read already stays with it.
+  private async unforce(carnet: Carnet, live: Live): Promise<void> {
+    for (const row of this.queue.forced(carnet, live.session).toReversed()) {
+      try {
+        if (!(await live.runner.withdraw?.(row.id))) continue;
+      } catch (error) {
+        this.options.log(`session ${live.session} message kept: ${(error as Error).message}`);
+        continue;
+      }
+      if (!carnet.queue.requeueFirst(row.id)) continue;
+      this.queue.restoreContext(carnet, live.session, live.queue, row.id);
+      this.queue.announce(carnet, row.id);
+    }
+    const { held, released } = live.queue;
+    // A steered one is with the harness already.
+    if (!held && released && carnet.queue.get(released)?.state === 'queued') {
+      carnet.queue.requeueFirst(released);
     }
   }
 
@@ -516,6 +702,9 @@ export class Runners {
     this.live.delete(live.session);
     setCompacting(this.options.emit, live, live.session, undefined, false);
     this.outbox.stopped({ session: live.session });
+    for (const id of live.queue.contexts.keys()) {
+      this.queue.restoreContext(carnet, live.session, live.queue, id);
+    }
     this.options.tokens.revoke(live.token);
     this.permissions.forget(live.runner);
     this.agents.mainIdle(live.session);
@@ -534,47 +723,59 @@ export class Runners {
     reference: string,
     message: string | RunnerInput,
     target: ChatTarget = { to: 'main' },
-  ): Promise<boolean> {
+    mode: 'queue' | 'steer' = 'queue',
+  ): Promise<SendState> {
     const input = typeof message === 'string' ? { text: message } : message;
-    if (input.images?.length && !this.options.harness.capabilities.images) {
-      throw new ProtocolError(
-        ERROR_CODES.INVALID_PARAMS,
-        `${this.options.harness.id} does not take images`,
-      );
-    }
+    this.refuseImages(input.images);
+    const state = (): SendState =>
+      input.id !== undefined && this.outbox.waiting(input.id) ? 'queued' : 'sent';
     const command = slashName(input.text);
     if (command !== null && this.options.harness.clearCommands?.includes(command)) {
       await this.refuseClear(reference, target, command);
     }
     switch (target.to) {
       case 'main':
-        return this.sendMain(reference, input);
+        return this.sendMain(reference, input, { mode });
       case 'agent': {
         const { carnet, session } = this.resolve(reference);
         const agent = carnet.agents.require(session.id, target.name);
         this.agents.refuseDuringThread(agent);
         await this.agents.send(agent.id, input);
-        return true;
+        return state();
       }
       case 'all': {
         const { carnet, session } = this.resolve(reference);
         const working = this.agents.working(session.id);
         // Refused before anything is sent: a broadcast reaches everyone or nobody.
         for (const agent of carnet.agents.list(session.id)) this.agents.refuseDuringThread(agent);
-        await this.sendMain(session.id, input);
+        const sent = await this.sendMain(session.id, input, { mode });
         // A thread may have opened while the main took it.
         for (const id of working) {
           if (!this.agents.isAnsweringThread(id)) await this.agents.send(id, input);
         }
-        return true;
+        return sent;
       }
       case 'thread': {
         const { carnet, session } = this.resolve(reference);
         const { discussion, agent } = carnet.discussions.requireThread(session.id, target.id);
         await this.agents.sendThread(carnet, agent, discussion, input);
-        return true;
+        return state();
       }
     }
+  }
+
+  private refuseImages(images: RunnerInput['images']): void {
+    if (images?.length && !this.options.harness.capabilities.images) {
+      throw new ProtocolError(
+        ERROR_CODES.INVALID_PARAMS,
+        `${this.options.harness.id} does not take images`,
+      );
+    }
+  }
+
+  /** A text of the server's own for the main; it waits like any message, and cannot be edited. */
+  async sendServerText(reference: string, text: string, label: string): Promise<void> {
+    await this.sendMain(reference, { id: randomUUID(), text }, { server: { label } });
   }
 
   /** The harness's commands a message to the main or an agent may call; it starts no runner. */
@@ -607,75 +808,81 @@ export class Runners {
     const { carnet, session } = this.resolve(reference);
     const { proposal, text } = carnet.launchProposals.request(session.id, request);
     try {
-      await this.sendMain(session.id, { text });
+      await this.sendServerText(
+        session.id,
+        text,
+        launchRequestLabel(proposal.id, request.instruction),
+      );
     } catch (error) {
       carnet.launchProposals.dismiss(session.id, proposal.id);
       throw error;
     }
-    this.options.emit('chat.message', {
-      session: session.id,
-      messageId: `launch-request-${proposal.id}`,
-      role: 'user',
-      kind: 'event',
-      text: launchRequestLabel(proposal.id, request.instruction),
-    });
     return proposal.id;
   }
 
-  private async sendMain(reference: string, input: RunnerInput): Promise<boolean> {
+  private async sendMain(
+    reference: string,
+    input: RunnerInput,
+    { mode, server }: SendOptions = {},
+  ): Promise<SendState> {
     const { carnet, session } = this.resolve(reference);
     if (!this.live.has(session.id)) this.resume(session.id);
     const live = this.live.get(session.id)!;
     refuseClosing(live, session);
     const conversation = { session: session.id };
-    const waits =
-      input.id !== undefined &&
-      this.options.harness.capabilities.delivery &&
-      (live.activity !== 'idle' || this.outbox.unread(conversation));
-    live.activity = 'working';
-    live.conversed = true;
-    carnet.turn.start(session.id);
-    this.options.changed();
-    // Behind the context block, the harness would read a command as plain text.
-    const context =
-      slashName(input.text) === null ? this.takeContext(session.id, 'message') : undefined;
-    if (context && !waits) this.tellContext(session.id, context);
-    if (input.id !== undefined) {
+    const released = !server && live.queue.held;
+    if (!server) live.queue.held = false;
+    const message = { ...input, id: input.id ?? randomUUID() };
+    if (live.activity !== 'idle' || this.outbox.unread(conversation)) {
+      const row = this.queue.add(
+        carnet,
+        session.id,
+        message,
+        server ? 'server' : 'message',
+        server?.label,
+      );
+      // It goes ahead of the held ones, as it would have on an idle session.
+      if (released) {
+        live.queue.released = row.id;
+        carnet.queue.requeueFirst(row.id);
+      }
+      if (mode === 'steer') return this.steer(carnet, live, row);
+      this.queue.announce(carnet, row.id);
+      return 'queued';
+    }
+    this.working(carnet, live);
+    const context = this.contextFor(session.id, message.text);
+    if (context) this.tellContext(session.id, context);
+    if (server) this.queue.show(session.id, message, server.label);
+    else {
+      const at = new Date().toISOString();
       this.outbox.add(
-        {
-          ...conversation,
-          messageId: input.id,
-          text: shownText(input),
-          at: new Date().toISOString(),
-        },
-        waits,
-        // The lines travel with the message: they reach the main with it, or not at all.
-        context && waits
-          ? {
-              onRead: () => this.tellContext(session.id, context),
-              onDrop: () => carnet.mainContext.restore(session.id, context.ids),
-            }
-          : {},
+        { ...conversation, messageId: message.id, text: shownText(message), at },
+        false,
       );
     }
     try {
       await live.runner.send({
-        ...input,
-        text: context ? `${context.text}\n\n${input.text}` : input.text,
+        ...message,
+        text: context ? `${context.text}\n\n${message.text}` : message.text,
       });
     } catch (error) {
-      if (input.id !== undefined) this.outbox.remove(conversation, input.id, 'failed');
+      this.outbox.remove(conversation, message.id, 'failed');
+      if (context) carnet.mainContext.restore(session.id, context.ids);
+      if (this.live.get(session.id) === live) {
+        live.queue.held = true;
+        this.endTurn(carnet, live, true);
+      }
       throw error;
     }
-    return true;
-  }
-
-  waiting(messageId: string): boolean {
-    return this.outbox.waiting(messageId);
+    return 'sent';
   }
 
   /** What waits for the model to read it, in the main, an agent or a thread. */
   queued(session: string, agent?: string, thread?: number): QueuedMessage[] {
+    if (agent === undefined && thread === undefined) {
+      return this.queue.views(this.resolve(session).carnet, session);
+    }
     return this.outbox.queued({ session, agent }, thread);
   }
 
@@ -690,12 +897,78 @@ export class Runners {
       return this.agents.withdraw(carnet.agents.require(session.id, agent), messageId);
     }
     const live = this.live.get(session.id);
-    const conversation = { session: session.id };
-    if (!live?.runner.withdraw || !this.outbox.has(conversation, messageId)) return false;
-    if (!(await live.runner.withdraw(messageId))) return false;
-    this.outbox.remove(conversation, messageId, 'withdrawn');
-    if (live.goesOn && !this.outbox.waits(conversation)) this.endTurn(carnet, live);
+    // With no runner, only the transcript says whether a forced message was read.
+    await (live ? live.reconciled : this.reconcile(carnet, session));
+    const row = this.queue.waiting(carnet, session.id, messageId);
+    if (!row) return false;
+    if (row.state === 'forced' && !(await live?.runner.withdraw?.(messageId))) return false;
+    if (!this.queue.remove(carnet, row, 'withdrawn')) return false;
+    if (live) {
+      this.queue.restoreContext(carnet, session.id, live.queue, messageId);
+      if (live.goesOn && this.queue.forced(carnet, session.id).length === 0) {
+        await this.afterTurn(carnet, live, 'done');
+      }
+    }
+    this.options.changed();
     return true;
+  }
+
+  /** Rewrites a queued message of the main; false once it no longer waits in the queue. */
+  async edit(
+    reference: string,
+    messageId: string,
+    text: string,
+    images?: RunnerInput['images'],
+  ): Promise<boolean> {
+    const { carnet, session } = this.resolve(reference);
+    this.refuseImages(images);
+    const command = slashName(text);
+    if (command !== null && this.options.harness.clearCommands?.includes(command)) {
+      await this.refuseClear(session.id, { to: 'main' }, command);
+    }
+    await this.live.get(session.id)?.reconciled;
+    const row = this.queue.waiting(carnet, session.id, messageId);
+    if (row?.kind !== 'message' || !carnet.queue.edit(messageId, text, images)) return false;
+    this.queue.announce(carnet, messageId);
+    return true;
+  }
+
+  /**
+   * Sends a queued message into the running turn; one already there, or one the harness cannot
+   * add, interrupts the turn to open the next.
+   */
+  async force(reference: string, messageId?: string): Promise<'forced' | 'interrupted' | 'none'> {
+    const { carnet, session } = this.resolve(reference);
+    const find = () =>
+      messageId === undefined
+        ? carnet.queue.list(session.id).find((row) => row.state === 'queued')
+        : this.queue.waiting(carnet, session.id, messageId);
+    if (!find()) return 'none';
+    if (!this.live.has(session.id)) this.resume(session.id);
+    const live = this.live.get(session.id)!;
+    refuseClosing(live, session);
+    await live.reconciled;
+    const row = find();
+    if (!row) return 'none';
+    live.queue.held = false;
+    const idle = live.activity === 'idle';
+    if (row.state === 'forced') {
+      if (live.goesOn) return 'forced';
+      if (idle) return 'none';
+      await live.runner.interrupt();
+      return 'interrupted';
+    }
+    if (idle) {
+      carnet.queue.requeueFirst(row.id);
+      return this.dispatch(carnet, live) ? 'forced' : 'none';
+    }
+    if (!this.canSteer(live, row)) {
+      carnet.queue.requeueFirst(row.id);
+      this.queue.announce(carnet, row.id);
+      await live.runner.interrupt();
+      return 'interrupted';
+    }
+    return (await this.steer(carnet, live, row)) === 'queued' ? 'none' : 'forced';
   }
 
   async interrupt(reference: string, target: ChatTarget = { to: 'main' }): Promise<boolean> {
@@ -761,6 +1034,14 @@ export class Runners {
         `The ${this.options.harness.id} harness cannot compact`,
       );
     }
+    // Sent into a turn at work, its own turn end would send a queued message too early.
+    if (live.activity !== 'idle' || this.outbox.unread({ session: session.id })) {
+      const { carnet } = this.resolve(session.id);
+      const text = focus ? `/compact ${focus}` : '/compact';
+      const row = this.queue.add(carnet, session.id, { text }, 'server', COMPACT_LABEL);
+      this.queue.announce(carnet, row.id);
+      return true;
+    }
     await live.runner.compact(focus);
     return true;
   }
@@ -773,7 +1054,18 @@ export class Runners {
         `Session ${session.name ?? session.id} is not open in this server: session.resume first`,
       );
     }
+    await live.reconciled;
     if (live.activity === 'idle') return false;
+    const carnet = this.resolve(session.id).carnet;
+    this.hold(live);
+    await this.unforce(carnet, live);
+    if (live.goesOn && this.queue.forced(carnet, session.id).length === 0) {
+      // No turn runs: a message sent meanwhile opens one, which the Stop does not concern.
+      this.goOn(carnet, live);
+      return true;
+    }
+    // The turn may have ended meanwhile, and an interrupt of nothing would mark the next one.
+    if ((live.activity as Live['activity']) === 'idle') return true;
     await live.runner.interrupt();
     return true;
   }

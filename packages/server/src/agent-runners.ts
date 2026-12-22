@@ -422,18 +422,19 @@ export class AgentRunners {
     return !agent.harnessRef;
   }
 
-  // Clients follow a human's message, which has an id, until the agent reads it.
+  // A message with an id is followed until the agent reads it.
   private async tracked(
     agent: Agent,
     input: RunnerInput,
     thread: number | undefined,
     send: () => Promise<void>,
+    silent = false,
   ): Promise<void> {
     if (input.id === undefined) return send();
     const conversation = { session: agent.session, agent: agent.name };
     const at = new Date().toISOString();
     this.options.outbox.add(
-      { ...conversation, thread, messageId: input.id, text: shownText(input), at },
+      { ...conversation, thread, silent, messageId: input.id, text: shownText(input), at },
       this.mustWait(agent),
     );
     try {
@@ -445,10 +446,11 @@ export class AgentRunners {
   }
 
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  send(id: number, message: string | RunnerInput): Promise<void> {
+  send(id: number, message: string | RunnerInput, silent = false): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
     if (input.id === undefined) return this.forward(id, input);
-    return this.tracked(this.locate(id).agent, input, undefined, () => this.forward(id, input));
+    const send = () => this.forward(id, input);
+    return this.tracked(this.locate(id).agent, input, undefined, send, silent);
   }
 
   /** Takes back a message still waiting; false when the agent has read it, or is about to. */
@@ -606,7 +608,7 @@ export class AgentRunners {
       await before?.();
       if (this.locate(id).agent.status === 'closed') return this.stop(id);
       try {
-        await this.send(id, messages.join('\n\n'));
+        await this.send(id, { id: randomUUID(), text: messages.join('\n\n') }, true);
       } catch (error) {
         const failed = this.live.get(id);
         if (failed) failed.activity = 'idle';

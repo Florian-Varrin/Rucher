@@ -237,6 +237,8 @@ export const QueuedMessageSchema = z.object({
   at: z.string(),
   // forced: it goes into the running turn.
   state: z.enum(['queued', 'forced']),
+  // The line of a text the server sent on its own; such a message cannot be edited.
+  label: z.string().optional(),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 

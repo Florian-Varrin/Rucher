@@ -1,0 +1,147 @@
+import {
+  type Carnet,
+  launchRequestOf,
+  type MainContextDelivery,
+  type QueuedMessage as Row,
+  type QueuedMessageKind,
+} from '@rucher/core';
+import { type QueuedMessage, type RunnerInput, slashName } from '@rucher/protocol';
+import { shownText } from './outbox.ts';
+import type { Emit } from './runner-events.ts';
+
+/** What the server keeps in memory about a session's queue while its runner lives. */
+export interface QueueState {
+  // A Stop or a failed turn: the queue waits for the supervisor's next message.
+  held: boolean;
+  // The message that released the queue: it stays ahead of those taken back afterwards.
+  released?: string | undefined;
+  // The context sent with a forced message, given back when the message is never read.
+  contexts: Map<string, MainContextDelivery>;
+}
+
+export function queueState(): QueueState {
+  return { held: false, contexts: new Map() };
+}
+
+export function rowInput({ id, text, images }: Row): RunnerInput {
+  return { id, text, ...(images ? { images } : {}) };
+}
+
+function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedMessage {
+  return {
+    messageId: id,
+    text: shownText({ text, ...(images ? { images } : {}) }),
+    at: createdAt,
+    state: state === 'forced' ? 'forced' : 'queued',
+    ...(kind === 'server' && label !== null ? { label } : {}),
+  };
+}
+
+/** The messages a session has not read, kept in Carnet, and how clients hear of them. */
+export class SessionQueue {
+  constructor(private readonly emit: Emit) {}
+
+  views(carnet: Carnet, session: string): QueuedMessage[] {
+    return carnet.queue.list(session).map(view);
+  }
+
+  forced(carnet: Carnet, session: string): Row[] {
+    return carnet.queue.list(session).filter((row) => row.state === 'forced');
+  }
+
+  /** The row of this session, while it waits. */
+  waiting(carnet: Carnet, session: string, id: string): Row | undefined {
+    const row = carnet.queue.get(id);
+    return row?.session === session && (row.state === 'queued' || row.state === 'forced')
+      ? row
+      : undefined;
+  }
+
+  add(
+    carnet: Carnet,
+    session: string,
+    input: RunnerInput,
+    kind: QueuedMessageKind,
+    label?: string,
+  ): Row {
+    return carnet.queue.enqueue(session, {
+      id: input.id,
+      kind,
+      text: input.text,
+      images: input.images,
+      label,
+    });
+  }
+
+  announce(carnet: Carnet, id: string): void {
+    const row = carnet.queue.get(id);
+    if (row) this.emit('chat.queued', { session: row.session, ...view(row) });
+  }
+
+  /**
+   * The message as it enters the conversation; a launch request as its one line, a command of the
+   * server's as the history shows it.
+   */
+  show(session: string, input: RunnerInput, label?: string): void {
+    const launch = label !== undefined && launchRequestOf(input.text) !== undefined;
+    const event = launch || (label !== undefined && slashName(input.text) !== null);
+    this.emit('chat.message', {
+      session,
+      messageId: input.id!,
+      role: 'user',
+      text: launch ? label : shownText(input),
+      ...(event ? { kind: 'event' as const } : {}),
+    });
+  }
+
+  /** False when the message no longer waited. */
+  read(carnet: Carnet, session: string, id: string): boolean {
+    const row = this.waiting(carnet, session, id);
+    if (!row || !carnet.queue.move(id, 'read')) return false;
+    this.show(session, rowInput(row), row.label ?? undefined);
+    return true;
+  }
+
+  withdrawn(session: string, row: Row, reason: 'withdrawn' | 'failed'): void {
+    this.emit('chat.withdrawn', {
+      session,
+      messageId: row.id,
+      text: view(row).text,
+      reason,
+    });
+  }
+
+  /** Takes a waiting message out; a launch request takes its proposal with it. */
+  remove(carnet: Carnet, row: Row, reason: 'withdrawn' | 'failed'): boolean {
+    if (!carnet.queue.move(row.id, reason)) return false;
+    this.withdrawn(row.session, row, reason);
+    const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
+    if (carnet.launchProposals.open(row.session).some((open) => open.id === proposal)) {
+      carnet.launchProposals.dismiss(row.session, proposal!);
+    }
+    return true;
+  }
+
+  /** The next message to send; a launch request whose proposal is gone is dropped. */
+  head(carnet: Carnet, session: string): Row | undefined {
+    for (const row of carnet.queue.list(session)) {
+      if (row.state !== 'queued') continue;
+      const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
+      if (
+        proposal === undefined ||
+        carnet.launchProposals.open(session).some((open) => open.id === proposal)
+      ) {
+        return row;
+      }
+      this.remove(carnet, row, 'withdrawn');
+    }
+    return undefined;
+  }
+
+  restoreContext(carnet: Carnet, session: string, state: QueueState, id: string): void {
+    const context = state.contexts.get(id);
+    if (!context) return;
+    state.contexts.delete(id);
+    carnet.mainContext.restore(session, context.ids);
+  }
+}

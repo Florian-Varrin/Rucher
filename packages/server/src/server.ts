@@ -258,7 +258,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...fixes.contexts,
     ]);
     await carryOut([...result.effects, ...fixes.effects]);
-    if (fixes.inMain) await runners.send(params.session, { text: fixes.inMain });
+    if (fixes.inMain) {
+      await runners.sendServerText(params.session, fixes.inMain, fixes.inMainLabel!);
+    }
     return decideResultData(carnet, result, fixes);
   }
 
@@ -407,7 +409,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'chat.send': async (params: ChatSendParams) => {
       const messageId = params.messageId ?? randomUUID();
-      const accepted = await runners.send(
+      const state = await runners.send(
         params.session,
         {
           id: messageId,
@@ -415,9 +417,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ...(params.images?.length ? { images: params.images } : {}),
         },
         params.target,
+        params.mode,
       );
-      return { accepted, messageId, state: runners.waiting(messageId) ? 'queued' : 'sent' };
+      return { accepted: true, messageId, state };
     },
+    'chat.edit': async (params: MethodParams<'chat.edit'>) => ({
+      edited: await runners.edit(params.session, params.messageId, params.text, params.images),
+    }),
+    'chat.force': async (params: MethodParams<'chat.force'>) => ({
+      state: await runners.force(params.session, params.messageId),
+    }),
     'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
       withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
     }),
@@ -445,7 +454,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ...(params.before === undefined ? {} : { before: params.before }),
         ...(params.after === undefined ? {} : { after: params.after }),
       };
-      // Called once the transcript is read, so what the model read meanwhile no longer waits.
+      // Read after the transcript: what the model read meanwhile no longer waits.
       const waiting = (agent?: string, thread?: number) =>
         params.before === undefined && params.after === undefined
           ? { queued: runners.queued(session.id, agent, thread) }
@@ -642,7 +651,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       });
       tellMain(connection, carnet, session.id, result.contexts);
       await carryOut(result.effects);
-      if (result.toMain) await runners.send(params.session, { text: result.toMain });
+      if (result.toMain) {
+        await runners.sendServerText(params.session, result.toMain, result.toMainLabel!);
+      }
       return {
         done: result.done,
         ...(result.open ? { open: result.open } : {}),

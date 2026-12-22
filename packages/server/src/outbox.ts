@@ -9,13 +9,13 @@ export interface Conversation {
 
 export interface OutboxMessage extends Omit<QueuedMessage, 'state'>, Conversation {
   thread?: number | undefined;
+  // A text of the server's own: it counts as unread, and clients hear nothing of it.
+  silent?: boolean | undefined;
 }
 
 interface Held extends OutboxMessage {
   // Clients already have it in the conversation: it was sent to an idle runner.
   shown: boolean;
-  onRead?: (() => void) | undefined;
-  onDrop?: (() => void) | undefined;
 }
 
 /** The message as `chat.history` gives it once read. */
@@ -32,7 +32,7 @@ function source({ session, agent, thread }: OutboxMessage) {
 }
 
 /**
- * The human's messages the model has not read yet. One sent to an idle runner opens its next turn,
+ * The messages the model has not read yet. One sent to an idle runner opens its next turn,
  * so clients get it at once; one sent during a turn waits, and enters the conversation where the
  * model reads it.
  */
@@ -52,6 +52,7 @@ export class Outbox {
   }
 
   private show(item: OutboxMessage): void {
+    if (item.silent) return;
     this.emit('chat.message', {
       ...source(item),
       messageId: item.messageId,
@@ -61,7 +62,7 @@ export class Outbox {
   }
 
   private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
-    item.onDrop?.();
+    if (item.silent) return;
     this.emit('chat.withdrawn', {
       ...source(item),
       messageId: item.messageId,
@@ -82,7 +83,7 @@ export class Outbox {
 
   queued(conversation: Conversation, thread?: number): QueuedMessage[] {
     return this.of(conversation)
-      .filter((item) => !item.shown && item.thread === thread)
+      .filter((item) => !item.shown && !item.silent && item.thread === thread)
       .map(({ messageId, text, at }) => ({ messageId, text, at, state: 'queued' as const }));
   }
 
@@ -95,16 +96,13 @@ export class Outbox {
     return this.of(conversation).some((item) => item.messageId === messageId && !item.shown);
   }
 
-  add(
-    message: OutboxMessage,
-    waits: boolean,
-    hooks: { onRead?: () => void; onDrop?: () => void } = {},
-  ): void {
-    this.held.push({ ...message, shown: !waits, ...hooks });
+  add(message: OutboxMessage, waits: boolean): void {
+    this.held.push({ ...message, shown: !waits });
     if (!waits) {
       this.show(message);
       return;
     }
+    if (message.silent) return;
     const { messageId, text, at } = message;
     this.emit('chat.queued', { ...source(message), messageId, text, at, state: 'queued' });
   }
@@ -112,7 +110,6 @@ export class Outbox {
   read(conversation: Conversation, messageId: string): void {
     const item = this.take(conversation, messageId);
     if (!item || item.shown) return;
-    item.onRead?.();
     this.show(item);
   }
 

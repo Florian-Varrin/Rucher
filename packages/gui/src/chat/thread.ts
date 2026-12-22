@@ -236,6 +236,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         break;
       }
       if (event.kind === 'event') {
+        thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
         if (thread.items.some((item) => item.id === event.messageId)) break;
         thread.items.push({
           kind: 'event',

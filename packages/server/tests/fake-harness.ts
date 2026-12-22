@@ -73,6 +73,14 @@ export class FakeRunner implements Runner {
     return Promise.resolve(this.listed);
   }
 
+  // What steer() answers; requeue keeps the message out of the turn.
+  steering: 'delivered' | 'requeue' = 'delivered';
+
+  async steer(input: RunnerInput): Promise<'delivered' | 'requeue'> {
+    if (this.steering === 'delivered') await this.send(input);
+    return this.steering;
+  }
+
   withdraw(id: string): Promise<boolean> {
     const index = this.unread.findIndex((input) => input.id === id);
     if (index >= 0) this.unread.splice(index, 1);

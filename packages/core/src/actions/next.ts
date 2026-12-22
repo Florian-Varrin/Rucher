@@ -1,10 +1,13 @@
 import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protocol';
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
+  applyLabel,
   applyMessage,
+  commitLabel,
   commitMessage,
   injectedLine,
   INJECTED_NOTE,
+  summarizeLabel,
   summarizeMessage,
 } from '@rucher/render';
 import { taskLabel } from '@rucher/render';
@@ -38,8 +41,9 @@ export interface NextOutcome {
   effects: AgentEffect[];
   // What the main reads with its next turn.
   contexts: EnqueueMainContextInput[];
-  // A message for the main to act on.
+  // A message for the main to act on, and the line that stands for it.
   toMain?: string | undefined;
+  toMainLabel?: string | undefined;
 }
 
 const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome => ({
@@ -185,7 +189,12 @@ function injectOutcome(
   return outcome(injectedLine(agent.name, injected.lineCount), {
     effects: runsAgents(carnet, session) ? [{ type: 'close', agent: closed.id }] : [],
     contexts: [injectedContext(injected), closedContext(closed, INJECTED_NOTE)],
-    ...(summarize ? { toMain: summarizeMessage(agent.name, injected.part) } : {}),
+    ...(summarize
+      ? {
+          toMain: summarizeMessage(agent.name, injected.part),
+          toMainLabel: summarizeLabel(agent.name),
+        }
+      : {}),
   });
 }
 
@@ -264,9 +273,15 @@ export function nextAction(
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
-      return outcome(`${name}: the session applies it.`, { toMain: applyMessage(name) });
+      return outcome(`${name}: the session applies it.`, {
+        toMain: applyMessage(name),
+        toMainLabel: applyLabel(name),
+      });
     case 'commit':
-      return outcome(`${name}: the session commits it.`, { toMain: commitMessage(name) });
+      return outcome(`${name}: the session commits it.`, {
+        toMain: commitMessage(name),
+        toMainLabel: commitLabel(name),
+      });
     case 'promote':
       return promoteOutcome(carnet, session, agent, pick, host);
     case 'spawn':

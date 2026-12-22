@@ -1,5 +1,5 @@
 import type { EnqueueMainContextInput, Finding } from '@rucher/carnet';
-import { fixTask, inMainMessage } from '@rucher/render';
+import { fixTask, inMainLabel, inMainMessage } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import type { LaunchHost } from '../launch-suggest.ts';
@@ -18,6 +18,7 @@ export interface FixOutcome {
   contexts: EnqueueMainContextInput[];
   // What the main is asked, for the findings fixed in main.
   inMain?: string | undefined;
+  inMainLabel?: string | undefined;
 }
 
 export const NO_FIXES: FixOutcome = {
@@ -120,7 +121,8 @@ export function launchFixes(
   );
   const runs = runsAgents(carnet, session);
   const inMain = runs && fixed.length ? inMainMessage(review, fixed) : undefined;
-  if (result.outcome === 'pending') return { ...NO_FIXES, inMain };
+  const asked = inMain ? { inMain, inMainLabel: inMainLabel(review) } : {};
+  if (result.outcome === 'pending') return { ...NO_FIXES, ...asked };
   const findings = carnet.findings.list(session, review);
   if (!runs) return { ...NO_FIXES, planned: plannedAgents(findings) };
   const held = settleFixProposals(carnet, session, result.agent);
@@ -131,7 +133,7 @@ export function launchFixes(
     planned: [],
     effects: [],
     contexts: [],
-    inMain,
+    ...asked,
   };
   for (const agent of agents) {
     const made = launchOne(carnet, session, review, agent, host);

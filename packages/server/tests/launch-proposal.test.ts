@@ -313,10 +313,9 @@ test('a launch request queues behind a main at work, and a dismissed proposal go
     session: SESSION,
     instruction: 'Plan the cache',
   });
-  expect(harness.runners[0]!.sent.map((input) => input.text.slice(0, 15))).toEqual([
-    'ask something',
-    'Launch request ',
-  ]);
+  expect(harness.runners[0]!.sent.map((input) => input.text)).toEqual(['ask something']);
+  const { queued } = await client.request('chat.history', { session: SESSION });
+  expect(queued).toMatchObject([{ state: 'queued', label: 'Launch request 1: Plan the cache' }]);
   const prepared = await client.request('launch.prepare', {
     session: SESSION,
     proposal,

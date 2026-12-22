@@ -60,6 +60,24 @@ export function summarizeMessage(agent: string, part: string): string {
   return `Summarize what ${agent} handed in (${part}), just injected, in at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now mine, with a recommendation.`;
 }
 
+export const COMPACT_LABEL = 'Compact';
+
+export function applyLabel(agent: string): string {
+  return `Apply ${agent}`;
+}
+
+export function commitLabel(agent: string): string {
+  return `Commit ${agent}`;
+}
+
+export function summarizeLabel(agent: string): string {
+  return `Summarize ${agent}`;
+}
+
+export function inMainLabel(review: string): string {
+  return `Fix findings of ${review}`;
+}
+
 export const INJECTED_NOTE = 'injected';
 
 export function injectedLine(agent: string, lineCount: number): string {

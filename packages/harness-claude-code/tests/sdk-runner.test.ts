@@ -457,3 +457,33 @@ test('the commands leave out what a client cannot call, and a read that hangs or
   vi.useRealTimers();
   await runner.close();
 });
+
+test('a steered message goes in with priority next, a sent one with none', async () => {
+  stream = new AsyncQueue<unknown>();
+  const runner = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  }).start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  await runner.send({ text: 'first' });
+  expect(await runner.steer!({ text: 'now' })).toBe('delivered');
+  const sent = prompted![Symbol.asyncIterator]();
+  expect((await sent.next()).value).not.toHaveProperty('priority');
+  expect((await sent.next()).value).toMatchObject({ priority: 'next' });
+  await runner.close();
+});
