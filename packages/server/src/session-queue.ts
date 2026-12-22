@@ -2,6 +2,7 @@ import {
   type Carnet,
   launchRequestOf,
   type MainContextDelivery,
+  passOnLabel,
   type QueuedMessage as Row,
   type QueuedMessageKind,
 } from '@rucher/core';
@@ -27,13 +28,18 @@ export function rowInput({ id, text, images }: Row): RunnerInput {
   return { id, text, ...(images ? { images } : {}) };
 }
 
+// What woke the session waits for the supervisor's own messages to go first.
+const wakeLast = (rows: Row[]) =>
+  rows.toSorted((a, b) => Number(a.kind === 'wake') - Number(b.kind === 'wake'));
+
 function view({ id, kind, text, images, label, state, createdAt }: Row): QueuedMessage {
+  const shown = kind === 'wake' ? passOnLabel(text) : kind === 'server' ? label : null;
   return {
     messageId: id,
     text: shownText({ text, ...(images ? { images } : {}) }),
     at: createdAt,
     state: state === 'forced' ? 'forced' : 'queued',
-    ...(kind === 'server' && label !== null ? { label } : {}),
+    ...(shown ? { label: shown } : {}),
   };
 }
 
@@ -42,7 +48,7 @@ export class SessionQueue {
   constructor(private readonly emit: Emit) {}
 
   views(carnet: Carnet, session: string): QueuedMessage[] {
-    return carnet.queue.list(session).map(view);
+    return wakeLast(carnet.queue.list(session)).map(view);
   }
 
   forced(carnet: Carnet, session: string): Row[] {
@@ -84,12 +90,14 @@ export class SessionQueue {
    */
   show(session: string, input: RunnerInput, label?: string): void {
     const launch = label !== undefined && launchRequestOf(input.text) !== undefined;
-    const event = launch || (label !== undefined && slashName(input.text) !== null);
+    const wake = passOnLabel(input.text);
+    const event =
+      launch || wake !== undefined || (label !== undefined && slashName(input.text) !== null);
     this.emit('chat.message', {
       session,
       messageId: input.id!,
       role: 'user',
-      text: launch ? label : shownText(input),
+      text: wake ?? (launch ? label : shownText(input)),
       ...(event ? { kind: 'event' as const } : {}),
     });
   }
@@ -124,7 +132,7 @@ export class SessionQueue {
 
   /** The next message to send; a launch request whose proposal is gone is dropped. */
   head(carnet: Carnet, session: string): Row | undefined {
-    for (const row of carnet.queue.list(session)) {
+    for (const row of wakeLast(carnet.queue.list(session))) {
       if (row.state !== 'queued') continue;
       const proposal = row.kind === 'server' ? launchRequestOf(row.text) : undefined;
       if (

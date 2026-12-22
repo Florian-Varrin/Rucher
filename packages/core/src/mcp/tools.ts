@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import {
   ChainStepSchema,
   type Deliver,
@@ -5,6 +6,7 @@ import {
   type DeliverTarget,
   type LaunchProposalFields,
   type Mode,
+  RucherError,
 } from '@rucher/protocol';
 import * as z from 'zod/v4';
 import type { Carnet } from '../carnet.ts';
@@ -338,10 +340,10 @@ const agentModify = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    "Main only. The human's changes for an open agent: the server sends them, it works again.",
+    "Main only. A message or the human's changes for an open agent: the server sends it, the agent works again.",
   schema: z.object({
     name: agentName,
-    text: z.string().min(1).describe("The human's changes, as the agent should read them"),
+    text: z.string().min(1).describe('As the agent should read it'),
   }),
   run: (carnet, sessionId, args) => {
     const { agent, effects } = carnet.agents.modify(sessionId, args.name, args.text);
@@ -959,6 +961,138 @@ const logRead = defineTool({
   },
 });
 
+const passToSession = defineTool({
+  name: 'pass_to_session',
+  access: 'write',
+  caller: 'agent',
+  modes: SERVER_ONLY,
+  description:
+    "When the supervisor's reply goes beyond your task: hand it to the session, then go on or end your turn.",
+  schema: z.object({
+    name: agentName,
+    text: z.string().trim().min(1).describe('In your words: what the session should know or do'),
+  }),
+  run: (carnet, sessionId, args) => {
+    const { name } = carnet.agents.require(sessionId, args.name);
+    const passed = {
+      from: name,
+      text: args.text,
+      ...carnet.supervisor.passedOn(sessionId, name),
+    };
+    return {
+      text: 'Passed on to the session',
+      effects: [{ type: 'pass-on', session: sessionId, ...passed }],
+    };
+  },
+});
+
+const agentInterrupt = defineTool({
+  name: 'agent_interrupt',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: "Main only, when the supervisor asks. Stop an agent's running turn; it stays open.",
+  schema: z.object({ name: agentName }),
+  run: (carnet, sessionId, args) => {
+    const agent = carnet.agents.require(sessionId, args.name);
+    return {
+      text: `${agent.name}: its running turn is interrupted, if it has one`,
+      effects: [{ type: 'interrupt', agent: agent.id }],
+    };
+  },
+});
+
+const agentCompact = defineTool({
+  name: 'agent_compact',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: "Main only, when the supervisor asks. Compact a running agent's context.",
+  schema: z.object({
+    name: agentName,
+    focus: z.string().min(1).optional().describe('What the summary should keep'),
+  }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const agent = carnet.agents.require(sessionId, args.name);
+    if (runtime?.resources && !runtime.resources(agent.id)) {
+      throw new RucherError('INVALID_STATUS', `${agent.name} is not running: nothing to compact`);
+    }
+    return {
+      text: `${agent.name}: compaction asked`,
+      effects: [{ type: 'compact', agent: agent.id, focus: args.focus }],
+    };
+  },
+});
+
+const launchDismiss = defineTool({
+  name: 'launch_dismiss',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: 'Main only, only when the supervisor asks. Dismiss a launch request or proposal.',
+  schema: z.object({ proposal: z.number().int().min(1).describe('Its number') }),
+  run: (carnet, sessionId, args) => {
+    carnet.launchProposals.dismiss(sessionId, args.proposal);
+    return { text: `Launch proposal ${args.proposal} dismissed` };
+  },
+});
+
+const refAdd = defineTool({
+  name: 'ref_add',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: "Main only. Add a reference document to the session, or to one open agent's brief.",
+  schema: z.object({
+    path: z.string().min(1).describe('Absolute path'),
+    name: agentName.optional().describe('An agent: its brief only'),
+  }),
+  run: (carnet, sessionId, args) => {
+    if (!isAbsolute(args.path)) {
+      throw new RucherError(
+        'INVALID_INPUT',
+        `A document is given by absolute path, not ${args.path}`,
+      );
+    }
+    const reference = carnet.references.add(sessionId, args.path, { agent: args.name });
+    return { text: referenceLine(reference) };
+  },
+});
+
+const refRemove = defineTool({
+  name: 'ref_remove',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: 'Main only, when asked. Remove a reference document; the file stays.',
+  schema: z.object({ ref: z.string().min(1).describe('Its number or absolute path') }),
+  run: (carnet, sessionId, args) => {
+    const reference = carnet.references.remove(sessionId, args.ref);
+    return { text: `Removed ${referenceLine(reference)}` };
+  },
+});
+
+const sessionFind = defineTool({
+  name: 'session_find',
+  // It refreshes the search index first.
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: "Main only. Search this workspace's sessions for what was said or written in them.",
+  schema: z.object({
+    question: z.string().min(1).describe('Words to look for'),
+    limit: z.number().int().min(1).max(20).optional().describe('Sessions, default 5'),
+  }),
+  run: (carnet, _sessionId, args) => {
+    carnet.search.refresh();
+    const { sessions } = carnet.search.find(args.question, { limit: args.limit ?? 5 });
+    const lines = sessions.map(({ session: found, hits }) =>
+      [sessionLabel(found), ...hits.map((hit) => `  ${hit.title}: ${hit.snippet}`)].join('\n'),
+    );
+    return { text: lines.length ? lines.join('\n') : 'nothing found' };
+  },
+});
+
 export const TOOLS: readonly ToolDefinition[] = [
   agentStart,
   agentCreate,
@@ -991,4 +1125,11 @@ export const TOOLS: readonly ToolDefinition[] = [
   sessionList,
   sessionDrop,
   sessionResumeInfo,
+  passToSession,
+  agentInterrupt,
+  agentCompact,
+  launchDismiss,
+  refAdd,
+  refRemove,
+  sessionFind,
 ] as readonly ToolDefinition[];

@@ -32,11 +32,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
   'session.archive': { action: 'runners.archive', tool: 'session_archive' },
-  find: {
-    action: 'search.find',
-    tool: null,
-    reason: 'Searching sessions is the human gesture; a main reads the index through its own tools',
-  },
+  find: { action: 'search.find', tool: 'session_find' },
   'launch.suggest': {
     action: 'suggestLaunch',
     tool: null,
@@ -48,11 +44,7 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     reason: "The human's instruction to the main, which prepares the proposal",
   },
   'launch.prepare': { action: 'launchProposals.prepare', tool: 'launch_prepare' },
-  'launch.dismiss': {
-    action: 'launchProposals.dismiss',
-    tool: null,
-    reason: "The human's gesture on a proposal, never a main's",
-  },
+  'launch.dismiss': { action: 'launchProposals.dismiss', tool: 'launch_dismiss' },
   'agent.create': { action: 'agents.create', tool: 'agent_create' },
   'agent.list': { action: 'status.session', tool: 'agent_list' },
   'agent.context': {
@@ -73,12 +65,16 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
       "The supervisor's pick among a waiting agent's options; a main takes the same steps with its own tools, as agent_report's next: text says",
   },
   'queue.reorder': { action: 'agents.reorderQueue', tool: 'queue_reorder' },
-  'chat.send': { action: 'runners.send', tool: null, reason: "The human's message to the main" },
+  'chat.send': {
+    action: 'runners.send',
+    tool: null,
+    reason: "The human's message to the main; a main writes to an agent with agent_modify",
+  },
   'chat.edit': { action: null, tool: null, reason: HUMAN },
   'chat.force': { action: null, tool: null, reason: HUMAN },
   'chat.withdraw': { action: 'runners.withdraw', tool: null, reason: HUMAN },
-  'chat.interrupt': { action: 'runners.interrupt', tool: null, reason: HUMAN },
-  'chat.compact': { action: 'runners.compact', tool: null, reason: HUMAN },
+  'chat.interrupt': { action: 'runners.interrupt', tool: 'agent_interrupt' },
+  'chat.compact': { action: 'runners.compact', tool: 'agent_compact' },
   'chat.commands': { action: 'runners.commands', tool: null, reason: CLIENT },
   'chat.history': { action: null, tool: null, reason: CLIENT },
   'questions.list': { action: 'questions.list', tool: 'agent_questions' },
@@ -126,13 +122,9 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'workflows.customize': { action: null, tool: null, reason: EDITORS },
   'workflows.delete': { action: null, tool: null, reason: EDITORS },
   'config.show': { action: null, tool: null, reason: CLIENT },
-  'ref.add': {
-    action: 'references.add',
-    tool: null,
-    reason: 'A main attaches a document to the agent it launches (a doc attachment)',
-  },
+  'ref.add': { action: 'references.add', tool: 'ref_add' },
   'ref.list': { action: 'references.list', tool: 'ref_list' },
-  'ref.remove': { action: 'references.remove', tool: null, reason: HUMAN },
+  'ref.remove': { action: 'references.remove', tool: 'ref_remove' },
 };
 
 // A main's tools with no method, read the other way: why a client does not need them.

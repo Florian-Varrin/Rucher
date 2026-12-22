@@ -74,17 +74,20 @@ test('a pending row joins the newest line of its agent, and keeps what was read'
   addSession(db, 's1');
   const ctx = testContext(db);
   const agentId = addAgent(db, 's1', 'cart');
+  const ids = () => listAgentLines(ctx, 's1').map((line) => line.id);
   const row = enqueueMainContext(ctx, 's1', { kind: 'agent.closed', agentId });
   const linked = enqueueMainContext(ctx, 's1', { kind: 'agent.closed', agentId, line: 'r1' });
   enqueueMainContext(ctx, 's1', { kind: 'agent.closed' });
-  expect(linkContext(ctx, 's1')).toBe(0);
+  expect(linkContext(ctx, 's1', ids(), AT)).toBe(0);
   const [, newest] = addAgentLines(ctx, 's1', AT, [
     { agent: 'cart', text: 'started' },
     { agent: 'cart', text: 'handed in', job: 3 },
     { agent: 'login', text: 'started' },
   ]);
   expect(newest?.job).toBe(3);
-  expect(linkContext(ctx, 's1')).toBe(1);
+  // Lines told from later changes than the row are not about it.
+  expect(linkContext(ctx, 's1', ids(), '2027-01-01T00:00:00.000Z')).toBe(0);
+  expect(linkContext(ctx, 's1', ids(), AT)).toBe(1);
 
   deliverMainContext(ctx, 's1', 'message');
   setMainContextText(ctx, 's1', row.id, 'cart was closed');
@@ -123,12 +126,12 @@ test('a reused name never takes the lines of the other agent', () => {
   const second = addAgent(db, 's1', 'cart');
   started(second, '2026-12-22T11:00:00.000Z');
   enqueueMainContext(ctx, 's1', { kind: 'agent.closed', agentId: second });
-  expect(linkContext(ctx, 's1')).toBe(0);
+  expect(linkContext(ctx, 's1', [old!.id], AT)).toBe(0);
 
   const [fresh] = addAgentLines(ctx, 's1', '2026-12-22T11:00:00.000Z', [
     { agent: 'cart', text: 'started' },
   ]);
   enqueueMainContext(ctx, 's1', { kind: 'agent.closed', agentId: first });
-  expect(linkContext(ctx, 's1')).toBe(2);
+  expect(linkContext(ctx, 's1', [old!.id, fresh!.id], AT)).toBe(2);
   expect(listMainContext(ctx, 's1').map((item) => item.line)).toEqual([old?.id, fresh?.id]);
 });

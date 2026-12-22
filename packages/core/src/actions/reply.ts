@@ -39,6 +39,7 @@ import {
   discussionContexts,
   launchedContext,
   modifiedContext,
+  proposalContext,
   triagedContexts,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
@@ -261,7 +262,10 @@ function answerReply(call: Call): Done {
         : replyText(answer, agent.name, answerEffect(result.open)),
       sent: later ? null : answer,
     },
-    contexts: [...answeredContexts(result), ...discussionContexts(result.discussing)],
+    contexts: [
+      ...answeredContexts(result, [{ n, answer }]),
+      ...discussionContexts(result.discussing),
+    ],
   };
 }
 
@@ -422,7 +426,7 @@ function agentReply(call: Call): Done {
   if (!chosen || (item.type === 'blocked' && chosen.id === 'next:resume' && text)) {
     if (item.type === 'blocked') {
       const step = carnet.agents.step(session, { name, step: 'answered', note: text });
-      return resumes(step.effects, text!);
+      return { ...resumes(step.effects, text!), contexts: [modifiedContext(step.agent, text!)] };
     }
     const result = carnet.agents.modify(session, name, text!);
     return {
@@ -482,12 +486,12 @@ function proposalReply(call: Call): Done {
   }
   if (chosen.id === 'edit') return { line: null };
   if (chosen.id === 'later') {
-    carnet.launchProposals.putOff(session, id);
-    return { line: line(chosen.label) };
+    const later = carnet.launchProposals.putOff(session, id);
+    return { line: line(chosen.label), contexts: [proposalContext('later', later)] };
   }
   if (chosen.id === 'dismiss') {
-    carnet.launchProposals.dismiss(session, id);
-    return { line: line(chosen.label) };
+    const dismissed = carnet.launchProposals.dismiss(session, id);
+    return { line: line(chosen.label), contexts: [proposalContext('dismissed', dismissed)] };
   }
   const cold = fields!.mode === 'cold' || host.forkUnavailable !== null;
   const result = carnet.agents.create(session, {
@@ -592,20 +596,77 @@ export function settleReplies(carnet: Carnet, session: string): StoredReplyLine[
     });
 }
 
-/** The line of a message the supervisor sends an agent on its own. */
+export interface DirectLine {
+  // The question of the agent it is about, by its number.
+  question?: number | undefined;
+  thread?: boolean | undefined;
+  // It answered that question, leaving this many open.
+  left?: number | undefined;
+}
+
+/** The line of words the supervisor sends an agent outside the waiting list. */
 export function directLine(
   carnet: Carnet,
   session: string,
   name: string,
   text: string,
+  { question, thread, left }: DirectLine = {},
 ): StoredReplyLine {
   const agent = carnet.agents.require(session, name);
   supersedeFailure(carnet, agent.id);
   return carnet.replies.add(session, {
+    item: question === undefined ? undefined : `question:${agent.id}:${question}`,
     job: agent.job,
     agentId: agent.id,
     to: toAgent(name),
-    text: replyText(text, name),
+    text: replyText(
+      text,
+      name,
+      thread ? IN_THREAD : left === undefined ? undefined : answerEffect(left),
+    ),
     sent: text,
+    state: left === undefined ? 'sent' : 'done',
   });
+}
+
+// The question is the agent's wording, unlike what answered it.
+export interface SupervisorWords {
+  sent: string;
+  question?: string | undefined;
+}
+
+/**
+ * What the supervisor sent an agent since it last handed in, marking the newest line as one the
+ * agent handed to the session.
+ */
+export function passedOn(
+  carnet: Carnet,
+  session: string,
+  name: string,
+): { line: string; replies: SupervisorWords[] } {
+  const agent = carnet.agents.require(session, name);
+  const lines = carnet.replies
+    .list(session)
+    .filter(
+      (entry): entry is StoredReplyLine & { sent: string } =>
+        entry.agentId === agent.id &&
+        entry.to.name === agent.name &&
+        !!entry.sent &&
+        entry.state !== 'failed' &&
+        (agent.doneAt === null || entry.at >= agent.doneAt || entry.state === 'sent'),
+    );
+  const newest = lines.at(-1);
+  if (!newest) {
+    throw new RucherError(
+      'INVALID_INPUT',
+      `The supervisor sent ${name} no reply to pass on: put it in your report instead`,
+    );
+  }
+  carnet.replies.update(newest.id, { state: 'passed-on' });
+  const questions = carnet.questions.list(session, agent.name);
+  const replies = lines.map(({ item, sent }) => {
+    const n = Number(/^question:\d+:(\d+)$/.exec(item ?? '')?.[1]);
+    return { sent, question: questions.find((entry) => entry.n === n)?.text };
+  });
+  return { line: newest.id, replies };
 }

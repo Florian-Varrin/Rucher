@@ -13,6 +13,14 @@ export interface AgentEntry {
   kind: 'agent';
   about: string;
   context: string[];
+  job: number | null;
+  received: Received | null;
+}
+
+// What the session read about a line.
+export interface Received {
+  at: string;
+  text: string;
 }
 
 export interface ReplyEntry {
@@ -23,14 +31,24 @@ export interface ReplyEntry {
   kind: 'reply';
   reply: ReplyLine;
   context: string[];
+  received?: Received;
 }
 
 // What Carnet keeps of a conversation and the transcript does not.
-export type KeptLine = AgentLine | ReplyEntry;
+export type KeptLine = (AgentLine & { received?: Received | undefined }) | ReplyEntry;
 
-export function replyEntry(line: ReplyLine): ReplyEntry {
+export function replyEntry(line: ReplyLine, received?: Received): ReplyEntry {
   const { id, text, at } = line;
-  return { id, role: 'assistant', text, at, kind: 'reply', reply: line, context: [] };
+  return {
+    id,
+    role: 'assistant',
+    text,
+    at,
+    kind: 'reply',
+    reply: line,
+    context: [],
+    ...(received ? { received } : {}),
+  };
 }
 
 export interface PageEdges {
@@ -54,6 +72,8 @@ function entryOf(line: KeptLine): AgentEntry | ReplyEntry {
     kind: 'agent',
     about: line.agent,
     context: [],
+    job: line.job,
+    received: line.received ?? null,
   };
 }
 

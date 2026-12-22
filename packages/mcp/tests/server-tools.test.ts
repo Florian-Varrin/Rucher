@@ -63,6 +63,9 @@ function served(options: { failing?: string } = {}) {
     wake: (agent, message) => record({ type: 'wake', agent, message }),
     restart: (agent, message) => record({ type: 'restart', agent, message }),
     close: (agent) => record({ type: 'close', agent }),
+    interrupt: () => Promise.resolve(),
+    compact: () => Promise.resolve(),
+    passOn: () => Promise.resolve(),
     enqueueMain: () => undefined,
   };
   const tokens = new Map<string, CallerIdentity>([

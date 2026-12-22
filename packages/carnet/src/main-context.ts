@@ -134,13 +134,20 @@ export function setMainContextText(ctx: Ctx, session: string, id: number, text: 
     .run(text, session, id);
 }
 
-// Attaches each pending row without a line to the newest agent line of its agent. A name is used
-// again once closed: only the lines said while it was that agent's count. Returns how many it
-// attached.
-export function linkContext(ctx: Ctx, session: string): number {
+// Attaches each pending row without a line to the newest of these agent lines about its agent. A
+// name is used again once closed: only the lines said while it was that agent's count. A row older
+// than `since` comes from a gesture those lines do not tell. Returns how many it attached.
+export function linkContext(
+  ctx: Ctx,
+  session: string,
+  lines: readonly string[],
+  since: string,
+): number {
+  if (lines.length === 0) return 0;
   const newest = `SELECT agent_lines.id FROM agent_lines
     JOIN agents ON agents.name = agent_lines.agent AND agents.session = agent_lines.session
     WHERE agents.id = main_context.agent_id AND agent_lines.session = main_context.session
+      AND agent_lines.id IN (${lines.map(() => '?').join(', ')})
       AND agent_lines.at >= agents.started_at
       AND NOT EXISTS (SELECT 1 FROM agents later
         WHERE later.session = agents.session AND later.name = agents.name AND later.id > agents.id
@@ -150,10 +157,18 @@ export function linkContext(ctx: Ctx, session: string): number {
     ctx.db
       .prepare(
         `UPDATE main_context SET line = (${newest})
-         WHERE session = ? AND delivered_at IS NULL AND line IS NULL AND EXISTS (${newest})`,
+         WHERE session = ? AND delivered_at IS NULL AND line IS NULL AND created_at >= ?
+           AND EXISTS (${newest})`,
       )
-      .run(session).changes,
+      .run(...lines, session, since, ...lines).changes,
   );
+}
+
+// For a gesture that did not happen.
+export function dropMainContext(ctx: Ctx, session: string, id: number): void {
+  ctx.db
+    .prepare('DELETE FROM main_context WHERE session = ? AND id = ? AND delivered_at IS NULL')
+    .run(session, id);
 }
 
 export interface ListMainContextOptions {

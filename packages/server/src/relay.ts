@@ -1,4 +1,4 @@
-import type { AgentFeed, Change, CarnetStore, Turn } from '@rucher/core';
+import type { AgentFeed, Change, CarnetStore, FeedOutput, Turn } from '@rucher/core';
 import type { EventName, EventPayload } from '@rucher/protocol';
 
 export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
@@ -55,13 +55,23 @@ export class Relay {
 
   // The agents' log and what the supervisor must be called to, as this batch moved them.
   private tell(page: readonly Change[], notify: Notify): void {
-    const { lines, attention } = this.feed.observe(page);
+    this.publish(this.feed.observe(page), notify);
+  }
+
+  // The agents' log of a session as it stands now, without waiting for it to be quiet.
+  settle(session: string, notify: Notify): void {
+    this.poll(notify);
+    this.publish(this.feed.flush(session), notify);
+  }
+
+  private publish({ lines, attention }: FeedOutput, notify: Notify): void {
     for (const line of lines) {
       notify('chat.message', {
         session: line.session,
         messageId: line.id,
         kind: 'agent',
         about: line.agent,
+        ...(line.job ? { job: line.job } : {}),
         text: line.text,
         at: line.at,
       });

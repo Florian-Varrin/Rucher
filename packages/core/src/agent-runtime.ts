@@ -1,3 +1,4 @@
+import type { SupervisorWords } from './actions/reply.ts';
 import { type ContextGaugeView, type Effort, RucherError } from '@rucher/protocol';
 import {
   type Agent,
@@ -25,6 +26,16 @@ import { withDomainRules } from './domains.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
+export interface PassOn {
+  session: string;
+  from: string;
+  // In the agent's words.
+  text: string;
+  // What the supervisor sent it.
+  replies: readonly SupervisorWords[];
+  line: string;
+}
+
 /**
  * What a gesture asks of the process running a server session's agents. A launch starts the agent
  * as it was registered; a wake sends it a message, resuming its conversation when nothing runs it;
@@ -34,7 +45,11 @@ export type AgentEffect =
   | { type: 'launch'; agent: number }
   | { type: 'wake'; agent: number; message: string }
   | { type: 'restart'; agent: number; message: string }
-  | { type: 'close'; agent: number };
+  | { type: 'close'; agent: number }
+  | { type: 'interrupt'; agent: number }
+  | { type: 'compact'; agent: number; focus?: string | undefined }
+  // An agent hands its session a reply of the supervisor; `line` is the reply it was.
+  | ({ type: 'pass-on' } & PassOn);
 
 /** The port a server implements so core gestures move the agents it runs. */
 export interface AgentRuntime {
@@ -42,6 +57,9 @@ export interface AgentRuntime {
   wake(agent: number, message: string): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
+  interrupt(agent: number): Promise<unknown>;
+  compact(agent: number, focus?: string): Promise<unknown>;
+  passOn(passed: PassOn): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
   // Why the session's main cannot be forked now; null when it can.
@@ -77,6 +95,15 @@ export async function applyEffects(
         break;
       case 'close':
         await runtime.close(effect.agent);
+        break;
+      case 'interrupt':
+        await runtime.interrupt(effect.agent);
+        break;
+      case 'compact':
+        await runtime.compact(effect.agent, effect.focus);
+        break;
+      case 'pass-on':
+        await runtime.passOn(effect);
         break;
     }
   }

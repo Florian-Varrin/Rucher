@@ -115,7 +115,51 @@ export function findingsSentMessage(review: string, findings: readonly Finding[]
   ].join('\n');
 }
 
+/** A gesture on a runner that did not happen: nothing was saved, and no retry is due. */
+export function gestureFailure(message: string): string {
+  return `Not done: ${message}. Say so.`;
+}
+
 /** A tool's write went through, but the server could not move the agent. */
 export function runtimeFailure(message: string): string {
   return `Saved, but the server could not run the agent: ${message}. Tell the human; Modify retries.`;
+}
+
+const PASS_ON = /^<rucher-wake from="([^"]*)">\n([\s\S]*)\n<\/rucher-wake>$/;
+// Neither text may close its block, or pass for the other.
+const inert = (text: string) =>
+  text.trim().replace(/<(?=\/?(?:rucher-wake|supervisor-reply))/gi, '‹');
+
+/**
+ * The message that wakes a session with what agents handed to it, added to one still waiting.
+ * `replies` hold what the supervisor sent the agent; the rest is the agent's wording.
+ */
+export function passOnText(
+  agent: string,
+  text: string,
+  replies: readonly { sent: string; question?: string | undefined }[],
+  waiting?: string,
+): string {
+  const [, from, body] = (waiting && PASS_ON.exec(waiting)) || [];
+  const names = new Set([...(from?.split(',') ?? []), agent]);
+  const passed = [
+    `${agent} relays, in its own words:`,
+    inert(text),
+    ...replies.flatMap(({ sent, question }) => [
+      ...(question ? [`${agent} had asked: ${inert(question)}`] : []),
+      `<supervisor-reply to="${agent}">`,
+      inert(sent),
+      '</supervisor-reply>',
+    ]),
+  ].join('\n');
+  return `<rucher-wake from="${[...names].join(',')}">\n${body ? `${body}\n\n` : ''}${passed}\n</rucher-wake>`;
+}
+
+/** The line a client shows for such a message; undefined for any other text. */
+export function passOnLabel(text: string): string | undefined {
+  const names = PASS_ON.exec(text)?.[1]?.split(',');
+  if (!names) return undefined;
+  const listed =
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Session woken up · ${listed} passed your message on`;
 }

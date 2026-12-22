@@ -103,12 +103,15 @@ export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalVi
   return { ...proposal, label: taskLabel(proposal.request.instruction) };
 }
 
-export function enrichAgent(agent: AgentView): EnrichedAgentView {
+// The context each agent holds, known only to the process that runs it.
+export type ContextTokens = (agent: number) => number | undefined;
+
+export function enrichAgent(agent: AgentView, contextTokens?: ContextTokens): EnrichedAgentView {
   return {
     ...agent,
     actionText: agentAction(agent),
     runTag: runTag(agent),
-    contextTokens: null,
+    contextTokens: contextTokens?.(agent.id) ?? null,
   };
 }
 
@@ -117,11 +120,14 @@ export function enrichStatusView(
   view: StatusView,
   capabilities: ViewCapabilities,
   pendingOf?: (session: string) => PendingItem[],
+  contextTokens?: ContextTokens,
 ): EnrichedStatusView {
   return {
     ...view,
     sessions: view.sessions.map(({ reported, ...session }): EnrichedSessionView => {
-      const byId = new Map(session.agents.map((agent) => [agent.id, enrichAgent(agent)]));
+      const byId = new Map(
+        session.agents.map((agent) => [agent.id, enrichAgent(agent, contextTokens)]),
+      );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
       const pending = pendingOf?.(session.id);
       return {

@@ -139,7 +139,9 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
-    const calls = text.split('\n').filter((line) => line.startsWith('call '));
+    // What a wake quotes is no script either.
+    const script = text.startsWith('<rucher-wake') ? '' : text;
+    const calls = script.split('\n').filter((line) => line.startsWith('call '));
     if (calls.length > 0) {
       this.script = this.script.then(() => this.run(calls));
       return this.script;

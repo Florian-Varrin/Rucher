@@ -68,6 +68,9 @@ function runtimeWith(resources: ReturnType<NonNullable<AgentRuntime['resources']
     wake: none,
     restart: none,
     close: none,
+    interrupt: () => Promise.resolve(),
+    compact: () => Promise.resolve(),
+    passOn: () => Promise.resolve(),
     enqueueMain: () => undefined,
     resources: () => resources,
   };

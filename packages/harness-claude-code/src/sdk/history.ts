@@ -1,4 +1,4 @@
-import { compactedLabel, type Compaction, launchRequestLabel } from '@rucher/core';
+import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
 import type { ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
@@ -10,6 +10,8 @@ export interface HistoryMessage {
   kind?: 'event';
   // The lines the server gave the main with this message, out of their tag.
   context: string[];
+  // On the event of a session woken up: what it read.
+  received?: { at: string; text: string };
   // When the transcript recorded it, ISO.
   at?: string;
   reasoning?: string;
@@ -139,6 +141,16 @@ function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'
     return { text: 'Interrupted', kind: 'event', context: [] };
   }
   const asked = typed.replace(RUCHER_CONTEXT, '');
+  const wake = !injected ? passOnLabel(asked) : undefined;
+  if (wake !== undefined) {
+    const context = RUCHER_CONTEXT.exec(typed);
+    return {
+      text: wake,
+      kind: 'event',
+      context: context ? context[1]!.split('\n') : [],
+      received: { at: record.timestamp ?? '', text: asked },
+    };
+  }
   const request = !injected ? LAUNCH_REQUEST.exec(asked) : null;
   if (request)
     return {

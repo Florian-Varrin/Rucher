@@ -217,7 +217,8 @@ export const ChatMessageSchema = z.object({
   kind: z.enum(['event', 'agent', 'reply']).optional(),
   about: z.string().min(1).optional(),
   reply: ReplyLineSchema.optional(),
-  // On an `agent` line: the agent's job, and what the session read about it, null until it has.
+  // On an `agent` line: the agent's job. `received`: what the session read about an `agent` or
+  // `reply` line, or on the event that woke it; null or absent until it has.
   job: z.number().int().positive().nullable().optional(),
   received: z.object({ at: z.string(), text: z.string() }).nullable().optional(),
   // The model's summarized thinking before this entry, and how long it took.
@@ -417,6 +418,8 @@ export const ChatAgentMessageEventSchema = z.object({
   kind: z.literal('agent'),
   // The agent the line is about; `agent` stays the runner that emits.
   about: z.string().min(1),
+  // Its job, absent for an agent without one.
+  job: z.number().int().positive().optional(),
   text: z.string(),
   at: z.string(),
 });

@@ -18,6 +18,7 @@ import { runsAgents } from '../agent-runtime.ts';
 import { type LaunchHost, suggestAgentName } from '../launch-suggest.ts';
 import {
   closedContext,
+  laterContext,
   injectedContext,
   modifiedContext,
   promotedContext,
@@ -273,9 +274,10 @@ export function nextAction(
       return outcome(`${name} has findings for you to triage.`, { open: 'triage' });
     case 'later':
     case 'later-after': {
-      carnet.agents.later(session, name, option.after);
+      const put = carnet.agents.later(session, name, option.after);
       return outcome(
         option.after ? `${name} waits until ${option.after} hands in.` : `${name} put off.`,
+        { contexts: [laterContext(put)] },
       );
     }
     case 'close':

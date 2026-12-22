@@ -372,7 +372,7 @@ test('an answer, a triage and a close from a client settle what the main last re
   expect(settled).toBe(
     [
       '<rucher-context>',
-      'agent look 1 question answered by the human (test) · next: review',
+      'agent look 1 question answered by the human (test) · 1. Yes · next: review',
       'agent check triaged by the human (test) · 0 sent, 0 fixed, 1 ignored, closed',
       '</rucher-context>',
       '',

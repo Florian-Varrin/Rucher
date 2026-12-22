@@ -25,11 +25,14 @@ import {
   kindsShowData,
   launchProposalView,
   launchedContext,
+  laterContext,
   type LaunchSuggestInput,
   listWorkspaces,
   loadWorkspace,
+  messagedContext,
   modifiedContext,
   openCarnetStore,
+  proposalContext,
   promotedContext,
   threadView,
   questionsData,
@@ -37,6 +40,7 @@ import {
   enrichProposal,
   enrichStatusView,
   queueForMain,
+  receivedLines,
   resolvedConfig,
   runStepData,
   runsAgents,
@@ -48,6 +52,7 @@ import {
   withoutSessionEnv,
   workflowsListData,
   workflowsShowData,
+  type DirectLine,
 } from '@rucher/core';
 import {
   type ChatCommandsParams,
@@ -78,6 +83,8 @@ import {
   success,
   type Transport,
   type PermissionScope,
+  DISCUSS,
+  LATER,
 } from '@rucher/protocol';
 import { socketTransport } from '@rucher/protocol/node';
 import { serverLogPath, serverSocketPath, takeServerLock } from '@rucher/system';
@@ -93,6 +100,7 @@ import { Tokens } from './tokens.ts';
 
 const HISTORY_CHUNK = 50;
 const AGENT_LINES_HISTORY = 2000;
+const RECEIVED_HISTORY = 2000;
 
 export interface ServerOptions {
   env: NodeJS.ProcessEnv;
@@ -275,7 +283,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       acting: runners.acting(carnet, session.id),
       resolvePermission: (...answer) => runners.resolvePermission(...answer),
     });
-    tellMain(connection, carnet, session.id, outcome.contexts);
+    const told = outcome.line?.id;
+    tellMain(
+      connection,
+      carnet,
+      session.id,
+      outcome.contexts.map((context) => ({ ...context, line: told })),
+    );
     for (const line of outcome.updated) tellReply(session.id, line);
     if (outcome.line) tellReply(session.id, outcome.line);
     await carryOut(outcome.effects);
@@ -341,11 +355,71 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
   }
 
+  function supervisorLine(
+    carnet: Carnet,
+    session: string,
+    name: string,
+    text: string,
+    options?: DirectLine,
+  ): StoredReplyLine {
+    const line = carnet.supervisor.direct(session, name, text, options);
+    tellReply(session, line);
+    return line;
+  }
+
+  // One line for each agent the message reaches.
+  function writeLines(
+    carnet: Carnet,
+    session: string,
+    target: Exclude<ChatTarget, { to: 'main' }>,
+    text: string,
+  ): StoredReplyLine[] {
+    if (target.to === 'agent') return [supervisorLine(carnet, session, target.name, text)];
+    if (!runsAgents(carnet, session)) return [];
+    if (target.to === 'all') {
+      return runners
+        .workingAgents(session)
+        .map((name) => supervisorLine(carnet, session, name, text));
+    }
+    const { discussion, agent } = carnet.discussions.requireThread(session, target.id);
+    const question = discussion.item === 'question' ? discussion.n : undefined;
+    return [supervisorLine(carnet, session, agent.name, text, { question, thread: true })];
+  }
+
+  // Queued before the send, so the agent's end is not told ahead of it; dropped when that fails.
+  function tellMessaged(
+    connection: Connection,
+    carnet: Carnet,
+    line: StoredReplyLine,
+    text: string,
+  ): () => void {
+    const agent = line.agentId === null ? undefined : carnet.agents.byId(line.agentId);
+    if (!agent || !runsAgents(carnet, line.session)) return () => undefined;
+    const { id } = carnet.mainContext.enqueue(line.session, {
+      ...messagedContext(agent, text),
+      actor: connection.client?.name ?? 'client',
+      line: line.id,
+    });
+    return () => carnet.mainContext.drop(line.session, id);
+  }
+
   function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
     const { carnet, session } = runners.resolve(params.session);
     const result = carnet.agents.answer(session.id, params.agent, params.answers);
+    const { agent } = result;
+    const lines = runsAgents(carnet, session.id)
+      ? params.answers
+          .filter(({ answer }) => ![LATER, DISCUSS].includes(answer.trim().toLowerCase()))
+          .map(({ n, answer }) =>
+            supervisorLine(carnet, session.id, agent.name, answer.trim(), {
+              question: n,
+              left: result.open,
+            }),
+          )
+      : [];
+    const told = lines.at(-1)?.id;
     tellMain(connection, carnet, session.id, [
-      ...answeredContexts(result),
+      ...answeredContexts(result, params.answers).map((context) => ({ ...context, line: told })),
       ...discussionContexts(result.discussing),
     ]);
     relay.poll((event, payload) => broadcast(event, payload, false));
@@ -416,8 +490,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const capabilities = { compact: runners.compactAvailable() };
         const workspaces = names.map((name) => {
           const carnet = store!.workspace(name);
-          return enrichStatusView(carnet.status.view({ all: true, overlays }), capabilities, (id) =>
-            runners.pending(carnet, carnet.sessions.require(id)),
+          return enrichStatusView(
+            carnet.status.view({ all: true, overlays }),
+            capabilities,
+            (id) => runners.pending(carnet, carnet.sessions.require(id)),
+            (agent) => runners.contextTokens(agent),
           );
         });
         relay.poll((event, payload) => broadcast(event, payload, false));
@@ -519,15 +596,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
-    'chat.send': async (params: ChatSendParams) => {
+    'chat.send': async (params: ChatSendParams, connection) => {
       const messageId = params.messageId ?? randomUUID();
-      let line: StoredReplyLine | null = null;
+      let lines: StoredReplyLine[] = [];
+      let untell = () => {};
       const { target } = params;
       // Written first, so it stands where it was sent, not where the agent's turn ended.
-      if (target.to === 'agent') {
+      if (target.to !== 'main') {
         const { carnet, session } = runners.resolve(params.session);
-        line = carnet.supervisor.direct(session.id, target.name, params.text || '[image]');
-        tellReply(session.id, line);
+        const text = params.text || '[image]';
+        lines = writeLines(carnet, session.id, target, text);
+        if (target.to === 'agent') untell = tellMessaged(connection, carnet, lines[0]!, text);
       }
       try {
         const state = await runners.send(
@@ -542,7 +621,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         );
         return { accepted: true, messageId, state };
       } catch (error) {
-        failReply(runners.resolve(params.session).carnet, line);
+        untell();
+        for (const line of lines) failReply(runners.resolve(params.session).carnet, line);
         throw error;
       }
     },
@@ -606,9 +686,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : { messages: [], start: 0, total: 0 };
         return { ...page, messages: timed(page), ...waiting(agent.name) };
       }
+      const received = receivedLines(carnet, session.id, RECEIVED_HISTORY);
       const lines: KeptLine[] = [
-        ...carnet.agentLines.list(session.id, AGENT_LINES_HISTORY),
-        ...carnet.replies.list(session.id).map((line) => replyEntry(replyLineView(line))),
+        ...carnet.agentLines
+          .list(session.id, AGENT_LINES_HISTORY)
+          .map((line) => ({ ...line, received: received.get(line.id) })),
+        ...carnet.replies
+          .list(session.id)
+          .map((line) => replyEntry(replyLineView(line), received.get(line.id))),
       ].sort((left, right) => left.at.localeCompare(right.at));
       const ref = session.harnessRef ?? session.id;
       const { page, messages } = await mainHistory(
@@ -631,7 +716,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ? carnet.agents
               .list(session.id, { includeClosed: true })
               .map((agent) => carnet.status.agent(agent))
-          : carnet.status.session(session).agents.map(enrichAgent),
+          : carnet.status
+              .session(session)
+              .agents.map((agent) => enrichAgent(agent, (id) => runners.contextTokens(id))),
       };
     },
     'agent.context': (params: { session: string; agent: string }) => {
@@ -750,7 +837,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ) => {
       const { carnet, session } = runners.resolve(params.session);
       const result = carnet.agents.modify(session.id, params.agent, params.text);
-      tellMain(connection, carnet, session.id, [modifiedContext(result.agent, params.text)]);
+      const line = runsAgents(carnet, session.id)
+        ? supervisorLine(carnet, session.id, result.agent.name, params.text.trim()).id
+        : undefined;
+      tellMain(connection, carnet, session.id, [
+        { ...modifiedContext(result.agent, params.text), line },
+      ]);
       await carryOut(result.effects);
       return { agent: carnet.status.agent(carnet.agents.byId(result.agent.id) ?? result.agent) };
     },
@@ -764,9 +856,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
     },
-    'agent.later': (params: { session: string; agent: string; after?: string }) => {
+    'agent.later': (params: { session: string; agent: string; after?: string }, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.later(session.id, params.agent, params.after);
+      tellMain(connection, carnet, session.id, [laterContext(agent)]);
+      relay.poll((event, payload) => broadcast(event, payload, false));
       return { agent: carnet.status.agent(agent) };
     },
     'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
@@ -869,9 +963,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { proposal: enrichProposal(launchProposalView(prepared)) };
     },
-    'launch.dismiss': (params: MethodParams<'launch.dismiss'>) => {
+    'launch.dismiss': (params: MethodParams<'launch.dismiss'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
-      carnet.launchProposals.dismiss(session.id, params.proposal);
+      const dismissed = carnet.launchProposals.dismiss(session.id, params.proposal);
+      tellMain(connection, carnet, session.id, [proposalContext('dismissed', dismissed)]);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { proposal: params.proposal };
     },
@@ -1075,6 +1170,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       mcpUrl: () => mcp!.url,
       emit: (event, payload) => broadcast(event, payload, true),
       changed: () => relay.poll((event, payload) => broadcast(event, payload, false)),
+      settle: (session) =>
+        relay.settle(session, (event, payload) => broadcast(event, payload, false)),
       log: (line) => log.write(line),
       closeTimeoutMs: options.closeTimeoutMs,
       history: options.history,

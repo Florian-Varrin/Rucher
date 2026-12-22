@@ -58,7 +58,7 @@ export class AgentFeed {
   private readonly seen = new Map<string, Seen>();
   private readonly pending = new Map<
     string,
-    { workspace: string; at: number; changedAt: string; failures: number }
+    { workspace: string; at: number; since: string; changedAt: string; failures: number }
   >();
   private readonly startedAt: string;
 
@@ -92,6 +92,7 @@ export class AgentFeed {
         this.pending.set(change.session, {
           workspace: change.workspace,
           at: nowMs,
+          since: this.pending.get(change.session)?.since ?? change.at,
           changedAt: change.at,
           failures: 0,
         });
@@ -100,18 +101,30 @@ export class AgentFeed {
     const output: FeedOutput = { lines: [], attention: [] };
     if (this.store.db.isTransaction) return output;
     for (const [id, pending] of this.pending) {
-      if (nowMs - pending.at < QUIET_MILLISECONDS) continue;
-      try {
-        this.observeSession(this.store.workspace(pending.workspace), id, pending.changedAt, output);
-        this.pending.delete(id);
-      } catch (error) {
-        if (pending.failures === 0) {
-          this.log(`agent feed: session ${id} not read: ${(error as Error).message}`);
-        }
-        if (++pending.failures >= MAX_FAILURES) this.pending.delete(id);
-      }
+      if (nowMs - pending.at >= QUIET_MILLISECONDS) this.read(id, output);
     }
     return output;
+  }
+
+  /** Reads a session without waiting for it to be quiet. */
+  flush(session: string): FeedOutput {
+    const output: FeedOutput = { lines: [], attention: [] };
+    if (!this.store.db.isTransaction) this.read(session, output);
+    return output;
+  }
+
+  private read(id: string, output: FeedOutput): void {
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    try {
+      this.observeSession(this.store.workspace(pending.workspace), id, pending, output);
+      this.pending.delete(id);
+    } catch (error) {
+      if (pending.failures === 0) {
+        this.log(`agent feed: session ${id} not read: ${(error as Error).message}`);
+      }
+      if (++pending.failures >= MAX_FAILURES) this.pending.delete(id);
+    }
   }
 
   private baseline(carnet: Carnet, session: Session): Seen {
@@ -120,7 +133,12 @@ export class AgentFeed {
     return seen;
   }
 
-  private observeSession(carnet: Carnet, id: string, changedAt: string, output: FeedOutput): void {
+  private observeSession(
+    carnet: Carnet,
+    id: string,
+    { since, changedAt }: { since: string; changedAt: string },
+    output: FeedOutput,
+  ): void {
     const session = carnet.sessions.get(id);
     if (!session || session.interface !== 'rucher') return;
     const known = this.seen.get(id);
@@ -134,6 +152,11 @@ export class AgentFeed {
     // A line not kept leaves the baseline where it was: the next read tells it again.
     const lines = texts.length > 0 ? carnet.agentLines.add(id, changedAt, texts) : [];
     this.seen.set(id, seenOf(view));
+    carnet.mainContext.link(
+      id,
+      lines.map((line) => line.id),
+      since,
+    );
     output.lines.push(...lines);
     for (const agent of view.waiting) {
       if (before.waiting.has(agent.name)) continue;

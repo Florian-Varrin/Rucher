@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   archiveSession,
   COMPACT_LABEL,
+  confirmMainContext,
   gitCleanup,
   type AgentRuntime,
   type AskedPermission,
@@ -15,6 +16,10 @@ import {
   launchRequestLabel,
   journalPermission,
   listWorkspaces,
+  passOnLabel,
+  passOnText,
+  type PassOn,
+  replyLineView,
   type MainContextDelivery,
   type MainContextVia,
   type QueuedMessage as QueuedRow,
@@ -49,6 +54,7 @@ import {
   type PermissionScope,
   type QueuedMessage,
   type Runner,
+  type RunnerEvent,
   type RunnerInfo,
   type RunnerInput,
   type SessionSummary,
@@ -99,6 +105,10 @@ interface Live extends CompactionState {
   queue: QueueState;
   // The server's texts the running turn has read.
   acting: Set<string>;
+  // What to tell once the model reads the message of that id.
+  receipts: Map<string, () => void>;
+  // Returned by a hook: read once the model writes something after it.
+  hooked: MainContextDelivery[];
   // Settles what an earlier runner left forced.
   reconciled: Promise<void>;
   context?: ContextGaugeView;
@@ -113,6 +123,8 @@ export interface RunnersOptions {
   emit: Emit;
   // After a Carnet write, so subscribers see it without waiting for the next poll.
   changed: () => void;
+  // Writes the agents' log as it stands, so what the session is told can be tied to its lines.
+  settle: (session: string) => void;
   log: (line: string) => void;
   history: HistoryReader;
   closeTimeoutMs?: number | undefined;
@@ -143,6 +155,20 @@ export function sessionSummary(
     attachedTo: session.attachedTo,
     lastActiveAt: session.lastActiveAt,
   };
+}
+
+function isModelOutput(event: RunnerEvent): boolean {
+  switch (event.type) {
+    case 'delta':
+    case 'reasoning':
+      return true;
+    case 'message':
+      return event.role === 'assistant';
+    case 'tool':
+      return event.status === 'started';
+    default:
+      return false;
+  }
 }
 
 function closingError(session: Session): ProtocolError {
@@ -230,6 +256,9 @@ export class Runners {
     wake: (agent, message) => this.agents.wake(agent, message),
     restart: (agent, message) => this.agents.restart(agent, message),
     close: (agent) => this.agents.close(agent),
+    interrupt: (agent) => this.agents.interrupt(agent),
+    compact: (agent, focus) => this.agents.compact(agent, focus),
+    passOn: (passed) => this.passOn(passed),
     enqueueMain: (session: string, input: EnqueueMainContextInput) => {
       this.options.store.forSession(session).mainContext.enqueue(session, input);
     },
@@ -243,6 +272,11 @@ export class Runners {
     return this.agents.isAnsweringThread(agent);
   }
 
+  /** An agent's last gauge; undefined when nothing runs it. */
+  contextTokens(agent: number): number | undefined {
+    return this.agents.resources(agent)?.context?.tokens;
+  }
+
   /** The main's last gauge; undefined until its runner ends a turn. */
   context(session: string): ContextGaugeView | undefined {
     return this.live.get(session)?.context;
@@ -254,7 +288,10 @@ export class Runners {
    */
   mainContext(session: string, via: MainContextVia): string | undefined {
     const delivery = this.takeContext(session, via);
-    if (delivery) this.tellContext(session, delivery);
+    if (delivery) {
+      this.tellContext(session, delivery);
+      this.live.get(session)?.hooked.push(delivery);
+    }
     return delivery?.text;
   }
 
@@ -262,8 +299,39 @@ export class Runners {
     this.options.emit('main.context', { session, lines, via, at });
   }
 
+  // Only once the model has read it: the line's mark, and what woke the session.
+  private tellReceived(
+    session: string,
+    context: MainContextDelivery | undefined,
+    wake?: { id: string; text: string },
+  ): void {
+    try {
+      const lines = context
+        ? confirmMainContext(this.options.store.forSession(session), session, context)
+        : [];
+      if (wake) lines.push({ ...wake, at: new Date().toISOString() });
+      if (lines.length > 0) this.options.emit('line.received', { session, lines });
+    } catch (error) {
+      this.options.log(`session ${session} receipt not told: ${(error as Error).message}`);
+    }
+  }
+
+  private expect(live: Live, id: string, text: string, context?: MainContextDelivery): void {
+    const wake = passOnLabel(text) === undefined ? undefined : { id, text };
+    if (context || wake) {
+      live.receipts.set(id, () => this.tellReceived(live.session, context, wake));
+    }
+  }
+
+  private received(live: Live, id: string): void {
+    const receipt = live.receipts.get(id);
+    live.receipts.delete(id);
+    receipt?.();
+  }
+
   private takeContext(session: string, via: MainContextVia): MainContextDelivery | undefined {
     try {
+      this.options.settle(session);
       return takeMainContext(this.options.store.forSession(session), session, via);
     } catch (error) {
       this.options.log(`session ${session} context not delivered: ${(error as Error).message}`);
@@ -481,6 +549,8 @@ export class Runners {
       goesOn: false,
       queue: queueState(),
       acting: new Set(),
+      receipts: new Map(),
+      hooked: [],
       reconciled: Promise.resolve(),
     };
     this.live.set(session.id, live);
@@ -537,6 +607,9 @@ export class Runners {
         // The harness names its model before any turn: that alone does not start the session.
         if (event.type !== 'run') live.unstarted = false;
         if (live.closing) continue;
+        if (isModelOutput(event)) {
+          for (const delivery of live.hooked.splice(0)) this.tellReceived(session, delivery);
+        }
         if (forwardStream(emit, session, undefined, event)) continue;
         switch (event.type) {
           case 'permission':
@@ -578,6 +651,8 @@ export class Runners {
             break;
           }
           case 'turn-end':
+            // A cut turn may not have kept what the hook returned.
+            if (event.reason !== 'done') live.hooked = [];
             await live.reconciled;
             live.conversed = true;
             setCompacting(emit, live, session, undefined, false);
@@ -586,6 +661,7 @@ export class Runners {
             break;
           case 'delivered':
             live.goesOn = false;
+            this.received(live, event.id);
             if (this.queue.waiting(carnet, session, event.id)) this.readRow(carnet, live, event.id);
             else this.outbox.read({ session }, event.id);
             break;
@@ -608,7 +684,11 @@ export class Runners {
     if (row?.kind === 'server') live.acting.add(row.text);
     const context = live.queue.contexts.get(id);
     live.queue.contexts.delete(id);
-    if (context) this.tellContext(live.session, context);
+    // A steered message is read here; one that opens a turn has its receipt awaiting.
+    if (context) {
+      this.tellContext(live.session, context);
+      this.tellReceived(live.session, context);
+    }
     this.queue.read(carnet, live.session, id);
   }
 
@@ -662,12 +742,17 @@ export class Runners {
     live.goesOn = false;
     this.working(carnet, live);
     const context = this.contextFor(live.session, row.text);
-    if (context) live.queue.contexts.set(row.id, context);
+    if (context) this.tellContext(live.session, context);
+    this.expect(live, row.id, row.text, context);
     this.readRow(carnet, live, row.id);
     const input = rowInput(row);
     live.runner
       .send({ ...input, text: context ? `${context.text}\n\n${input.text}` : input.text })
+      .then(() => {
+        if (!this.options.harness.capabilities.delivery) this.received(live, row.id);
+      })
       .catch((error: unknown) => {
+        live.receipts.delete(row.id);
         this.options.log(`session ${live.session} message not sent: ${(error as Error).message}`);
         if (context) carnet.mainContext.restore(live.session, context.ids);
         this.queue.withdrawn(live.session, row, 'failed');
@@ -680,6 +765,7 @@ export class Runners {
 
   private canSteer(live: Live, row: QueuedRow): boolean {
     const { steer } = this.options.harness.capabilities;
+    if (row.kind === 'wake') return false;
     // A command of the server's own takes a turn to itself.
     if (row.kind === 'server' && slashName(row.text) !== null) return false;
     return !!live.runner.steer && (steer === 'full' || (steer === 'text' && !row.images));
@@ -828,6 +914,45 @@ export class Runners {
     await this.sendMain(reference, { id: randomUUID(), text }, { server: { label } });
   }
 
+  /**
+   * What an agent hands its session: it goes out after the supervisor's messages, never into a
+   * turn, and waits with them while the queue is held.
+   */
+  private async passOn({ session: id, from, text, replies, line }: PassOn): Promise<void> {
+    const { carnet, session } = this.resolve(id);
+    const marked = carnet.replies.get(line);
+    if (marked) {
+      this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
+    }
+    let row = carnet.queue
+      .list(session.id)
+      .find((waiting) => waiting.kind === 'wake' && waiting.state === 'queued');
+    if (row) carnet.queue.edit(row.id, passOnText(from, text, replies, row.text));
+    else {
+      const wake = { id: randomUUID(), text: passOnText(from, text, replies) };
+      row = this.queue.add(carnet, session.id, wake, 'wake');
+    }
+    try {
+      if (!this.live.has(session.id) && !this.closings.has(session.id)) this.resume(session.id);
+      const live = this.live.get(session.id);
+      await live?.reconciled;
+      const free =
+        live &&
+        !live.closing &&
+        live.activity === 'idle' &&
+        !live.queue.held &&
+        !this.outbox.unread({ session: session.id });
+      if (free && this.queue.head(carnet, session.id)?.id === row.id) {
+        this.dispatch(carnet, live);
+        return;
+      }
+    } catch (error) {
+      this.options.log(`session ${session.id} not woken: ${(error as Error).message}`);
+    }
+    // Another pass-on may have sent it meanwhile.
+    if (this.queue.waiting(carnet, session.id, row.id)) this.queue.announce(carnet, row.id);
+  }
+
   /** The harness's commands a message to the main or an agent may call; it starts no runner. */
   async commands(
     reference: string,
@@ -903,6 +1028,7 @@ export class Runners {
     this.working(carnet, live);
     const context = this.contextFor(session.id, message.text);
     if (context) this.tellContext(session.id, context);
+    this.expect(live, message.id, message.text, context);
     if (server) {
       live.acting.add(message.text);
       this.queue.show(session.id, message, server.label);
@@ -918,7 +1044,9 @@ export class Runners {
         ...message,
         text: context ? `${context.text}\n\n${message.text}` : message.text,
       });
+      if (!this.options.harness.capabilities.delivery) this.received(live, message.id);
     } catch (error) {
+      live.receipts.delete(message.id);
       this.outbox.remove(conversation, message.id, 'failed');
       if (context) carnet.mainContext.restore(session.id, context.ids);
       if (this.live.get(session.id) === live) {
@@ -993,7 +1121,7 @@ export class Runners {
     const { carnet, session } = this.resolve(reference);
     const find = () =>
       messageId === undefined
-        ? carnet.queue.list(session.id).find((row) => row.state === 'queued')
+        ? this.queue.head(carnet, session.id)
         : this.queue.waiting(carnet, session.id, messageId);
     if (!find()) return 'none';
     if (!this.live.has(session.id)) this.resume(session.id);
@@ -1002,8 +1130,10 @@ export class Runners {
     await live.reconciled;
     const row = find();
     if (!row) return 'none';
-    live.queue.held = false;
     const idle = live.activity === 'idle';
+    // What woke the session never joins or cuts a turn.
+    if (row.kind === 'wake' && !idle) return 'none';
+    live.queue.held = false;
     if (row.state === 'forced') {
       if (live.goesOn) return 'forced';
       if (idle) return 'none';
@@ -1021,6 +1151,12 @@ export class Runners {
       return 'interrupted';
     }
     return (await this.steer(carnet, live, row)) === 'queued' ? 'none' : 'forced';
+  }
+
+  /** The agents a message to all reaches besides the main. */
+  workingAgents(session: string): string[] {
+    const { carnet } = this.resolve(session);
+    return this.agents.working(session).flatMap((id) => carnet.agents.byId(id)?.name ?? []);
   }
 
   async interrupt(reference: string, target: ChatTarget = { to: 'main' }): Promise<boolean> {

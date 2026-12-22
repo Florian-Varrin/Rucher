@@ -130,17 +130,12 @@ test("an agent launched from a client and its end reach the main with the human'
 
   const delivered = next(client, 'main.context');
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
-  const block = [
-    '<rucher-context>',
-    'agent look launched by the human (gui) · research · cold · task: Find where carts expire; then ended · review · waits on the human',
-    '</rucher-context>',
-  ].join('\n');
-  expect(main.sent[0]?.text).toBe(`${block}\n\nhi`);
-  expect(await delivered).toMatchObject({
-    session: session.id,
-    via: 'prompt',
-    lines: [block.split('\n')[1]],
-  });
+  const line = (await delivered).lines[0]!;
+  expect(line).toMatch(
+    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on the human$/,
+  );
+  expect(main.sent[0]?.text).toBe(`<rucher-context>\n${line}\n</rucher-context>\n\nhi`);
+  expect(await delivered).toMatchObject({ session: session.id, via: 'prompt' });
 
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'again' });
   expect(main.sent[1]?.text).toBe('again');

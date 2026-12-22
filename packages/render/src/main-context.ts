@@ -5,6 +5,7 @@ import type { MainContextItem } from '@rucher/carnet';
 
 export const MAIN_CONTEXT_LIMIT = 10;
 const TASK_LIMIT = 80;
+const TEXT_LIMIT = 80;
 
 export interface LaunchedLine {
   name: string;
@@ -37,7 +38,23 @@ export interface DiscussionLine {
   total: number;
 }
 
+export interface MessagedLine {
+  name: string;
+  text: string;
+}
+
+export interface PutOffLine {
+  name: string;
+}
+
+export interface ProposalLine {
+  proposal: number;
+  // The agent it would have launched, once prepared.
+  agent?: string | undefined;
+}
+
 export interface AnsweredLine {
+  answers?: { n: number; answer: string }[] | undefined;
   name: string;
   answered: number;
   later: number;
@@ -100,7 +117,10 @@ function ended(data: EndedLine): string {
 }
 
 function answered(data: AnsweredLine, actor: string | null): Fragment {
-  const parts = [`${plural(data.answered, 'question')} answered${by(actor)}`];
+  const parts = [
+    `${plural(data.answered, 'question')} answered${by(actor)}`,
+    ...(data.answers ?? []).map(({ n, answer }) => `${n}. ${short(answer, TEXT_LIMIT)}`),
+  ];
   if (data.later) parts.push(`${data.later} put off`);
   if (data.open) return { line: [...parts, `${data.open} still open`].join(' · '), waits: true };
   if (data.status) parts.push(`next: ${data.status}`);
@@ -152,6 +172,17 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'agent.modified': (data: ModifiedLine, actor) => ({
     line: `modified${by(actor)}${data.text ? ` · ${short(data.text, TASK_LIMIT)}` : ''}`,
   }),
+  'agent.messaged': (data: MessagedLine, actor) => ({
+    line: `messaged${by(actor)} · ${short(data.text, TEXT_LIMIT)}`,
+    waits: false,
+  }),
+  'agent.later': (_data: PutOffLine, actor) => ({ line: `put off${by(actor)}` }),
+  'launch.dismissed': (data: ProposalLine, actor) => ({
+    line: `${proposal(data)} dismissed${by(actor)}`,
+  }),
+  'launch.later': (data: ProposalLine, actor) => ({
+    line: `${proposal(data)} put off${by(actor)}`,
+  }),
   'questions.answered': answered,
   'agent.closed': (data: ClosedLine, actor) => ({
     line: `closed${by(actor)}${data.reason ? `: ${short(data.reason, TASK_LIMIT)}` : ''}`,
@@ -159,6 +190,9 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'findings.triaged': triaged,
 };
+
+const proposal = (data: ProposalLine) =>
+  `launch proposal ${data.proposal}${data.agent ? ` (${data.agent})` : ''}`;
 
 const WAITS = ' · waits on the human';
 
@@ -186,6 +220,8 @@ export interface MainContextText {
   lines: string[];
   // The block the main reads, marked as information.
   text: string;
+  // The line each item is told in, by item id; none for those past the limit.
+  items: Map<number, string>;
 }
 
 /** One line per agent, its events merged in order; past the limit, a count of the rest. */
@@ -212,7 +248,10 @@ export function renderMainContext(
     const bodies = fragments.flatMap((part) => (part.body ? [part.body] : []));
     return [group.name ? `agent ${group.name} ${line}` : line, ...bodies].join('\n');
   });
+  const told = new Map(
+    shown.flatMap((group, index) => group.items.map((item) => [item.id, lines[index]!])),
+  );
   const rest = groups.slice(limit).reduce((count, group) => count + group.items.length, 0);
   if (rest > 0) lines.push(`+${plural(rest, 'event')}: agent_list for the rest`);
-  return { lines, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
+  return { lines, items: told, text: `<rucher-context>\n${lines.join('\n')}\n</rucher-context>` };
 }

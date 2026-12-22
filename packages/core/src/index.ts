@@ -250,6 +250,7 @@ export {
   type AgentRuntime,
   type AgentStart,
   applyEffects,
+  type PassOn,
   prepareAgentStart,
   runsAgents,
 } from './agent-runtime.ts';
@@ -259,6 +260,11 @@ export { type NextOutcome, type NextPick } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
+  confirmMainContext,
+  laterContext,
+  messagedContext,
+  proposalContext,
+  receivedLines,
   discussionContexts,
   endedContext,
   injectedContext,
@@ -335,6 +341,7 @@ export type {
 } from './actions/launch.ts';
 export type { InjectInput, InjectResult } from './actions/report.ts';
 export {
+  type DirectLine,
   replyLineView,
   type ReplyHost,
   type ReplyInput,

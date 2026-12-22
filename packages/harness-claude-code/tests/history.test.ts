@@ -503,3 +503,15 @@ test('a compaction reads under its boundary, with its trigger and counts when th
     ].map((entry) => [...entry, 'event', '2026-12-01T08:00:00.000Z']),
   );
 });
+
+test('the message that woke a session is an event that keeps what was read', () => {
+  const wake =
+    '<rucher-wake from="api">\napi passed the supervisor\'s reply on:\nDrop the cron.\n</rucher-wake>';
+  const context = '<rucher-context>\nagent api launched\n</rucher-context>';
+  expect(entry(user(`${context}\n\n${wake}`))).toMatchObject({
+    text: 'Session woken up · api passed your message on',
+    kind: 'event',
+    context: ['agent api launched'],
+    received: { text: wake },
+  });
+});

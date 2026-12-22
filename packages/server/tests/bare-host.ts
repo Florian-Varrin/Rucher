@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkspace } from '@rucher/core';
 import { rucherPaths } from '@rucher/system';
-import { startServer } from '../src/index.ts';
+import { type MainChannel, startServer } from '../src/index.ts';
 import { fakeHarness } from './fake-harness.ts';
 
 // What exists before a client connects: a workspace, a kind of the user's, and a server on a fake
@@ -35,10 +35,14 @@ export async function bootHost() {
     '---\nextends: research\nabbr: vf\nmode: fork\naccess: read-only\ntarget: required\nproduces: [report]\nsupervisor: [read]\nthen: [inject, resume source, none]\n---\n\nVerify the work of your target.\n',
   );
   const harness = fakeHarness();
+  let channel: MainChannel | undefined;
   const server = await startServer({
     env,
     version: '0.0.0-test',
-    harness: () => harness,
+    harness: (_store, main) => {
+      channel = main;
+      return harness;
+    },
     history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
     socketPath: join(root, 'run', 'server.sock'),
     pollMs: 20,
@@ -48,6 +52,7 @@ export async function bootHost() {
   });
   return {
     harness,
+    channel: channel!,
     socketPath: server.socketPath,
     // A file an agent hands in.
     write(name: string, text: string): string {

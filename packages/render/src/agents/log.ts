@@ -4,6 +4,7 @@ import { agentAction } from '../status/render.ts';
 export interface AgentLogLine {
   agent: string;
   text: string;
+  job?: number | undefined;
 }
 
 function plural(count: number, word: string): string {
@@ -63,6 +64,12 @@ function agentLine(before: AgentView | undefined, after: AgentView): string | nu
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+const logLine = ({ name, job }: AgentView, text: string): AgentLogLine => ({
+  agent: name,
+  text,
+  ...(job ? { job } : {}),
+});
+
 /** What changed on a session's agents between two views; an agent gone from the view closed. */
 export function agentLogLines(
   before: readonly AgentView[],
@@ -72,9 +79,9 @@ export function agentLogLines(
   const lines: AgentLogLine[] = [];
   for (const agent of after) {
     const text = agentLine(old.get(agent.id), agent);
-    if (text) lines.push({ agent: agent.name, text });
+    if (text) lines.push(logLine(agent, text));
     old.delete(agent.id);
   }
-  for (const agent of old.values()) lines.push({ agent: agent.name, text: 'closed' });
+  for (const agent of old.values()) lines.push(logLine(agent, 'closed'));
   return lines;
 }

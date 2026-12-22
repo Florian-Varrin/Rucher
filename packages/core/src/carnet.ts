@@ -120,6 +120,7 @@ import {
   getReplyLine,
   type JobState,
   latestPlan,
+  dropMainContext,
   linkContext,
   listJobs,
   listPlanVersions,
@@ -151,7 +152,9 @@ import {
   requireReadyLaunchProposal,
 } from '@rucher/carnet';
 import {
+  type DirectLine,
   directLine,
+  passedOn,
   reply,
   type ReplyHost,
   type ReplyInput,
@@ -448,9 +451,10 @@ export class Carnet {
   readonly supervisor = {
     reply: (session: string, input: ReplyInput, host: ReplyHost) =>
       this.write(() => reply(this, session, input, host)),
-    direct: (session: string, agent: string, text: string) =>
-      this.write(() => directLine(this, session, agent, text)),
+    direct: (session: string, agent: string, text: string, line?: DirectLine) =>
+      this.write(() => directLine(this, session, agent, text, line)),
     settle: (session: string) => this.write(() => settleReplies(this, session)),
+    passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
   };
 
   readonly plans = {
@@ -1042,7 +1046,9 @@ export class Carnet {
       this.write(() => restoreMainContext(this.ctx, session, ids)),
     list: (session: string, options?: ListMainContextOptions) =>
       listMainContext(this.ctx, session, options),
-    link: (session: string) => this.write(() => linkContext(this.ctx, session)),
+    link: (session: string, lines: readonly string[], since: string) =>
+      this.write(() => linkContext(this.ctx, session, lines, since)),
+    drop: (session: string, id: number) => this.write(() => dropMainContext(this.ctx, session, id)),
     setText: (session: string, id: number, text: string) =>
       this.write(() => setMainContextText(this.ctx, session, id, text)),
   };
