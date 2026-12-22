@@ -363,23 +363,34 @@ export function serveMock(
     emit('agent.status', { session, agent, activity, since: new Date().toISOString() });
   }
 
-  type Sent = { id: string; text: string; shown: string };
-  // By conversation: what waits for its scripted turn to read it.
+  type Sent = { id: string; text: string; shown: string; forced?: boolean };
+  // By conversation: what waits for its scripted turn to read it, in the order it goes.
   const unread = new Map<string, Sent[]>();
   const playing = new Set<string>();
+  // Conversations whose queue a stop holds until the next message.
+  const held = new Set<string>();
 
   function read(from: Record<string, string>, sent: Sent): void {
     emit('chat.message', { ...from, messageId: sent.id, role: 'user', text: sent.shown });
   }
 
-  // Sent during a turn, a message is read after its next tool result, else as the next prompt.
-  function say(session: string, agent: string | null, sent: Sent): void {
+  function announce(from: Record<string, string>, sent: Sent): void {
+    const state = sent.forced ? 'forced' : 'queued';
+    const at = new Date().toISOString();
+    emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state });
+  }
+
+  // During a turn, a message to the session waits for its end unless steered into it; one to an
+  // agent is read after its next tool result.
+  function say(session: string, agent: string | null, sent: Sent, steer = false): void {
     const from = agent ? { session, agent } : { session };
     const key = `${session}/${agent ?? ''}`;
+    const released = held.delete(key);
     if (playing.has(key)) {
-      unread.set(key, [...(unread.get(key) ?? []), sent]);
-      const at = new Date().toISOString();
-      emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state: 'queued' });
+      const added = { ...sent, forced: steer && !agent };
+      const waiting = unread.get(key) ?? [];
+      unread.set(key, released ? [added, ...waiting] : [...waiting, added]);
+      announce(from, added);
       return;
     }
     if (!agent) tellMain(session);
@@ -390,8 +401,54 @@ export function serveMock(
   function readWaiting(session: string, agent: string | null): void {
     const key = `${session}/${agent ?? ''}`;
     const waiting = unread.get(key) ?? [];
-    unread.delete(key);
-    for (const sent of waiting) read(agent ? { session, agent } : { session }, sent);
+    const now = waiting.filter((sent) => agent || sent.forced);
+    unread.set(
+      key,
+      waiting.filter((sent) => !now.includes(sent)),
+    );
+    for (const sent of now) read(agent ? { session, agent } : { session }, sent);
+  }
+
+  // The first one waiting opens the next turn; false when none does.
+  function dispatch(session: string, agent: string | null): boolean {
+    const key = `${session}/${agent ?? ''}`;
+    const [next, ...rest] = unread.get(key) ?? [];
+    if (!next || held.has(key)) return false;
+    unread.set(key, rest);
+    read(agent ? { session, agent } : { session }, next);
+    play(session, agent, next.text);
+    return true;
+  }
+
+  function stopTurns(): boolean {
+    const running = timers.size > 0;
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    playing.clear();
+    return running;
+  }
+
+  function force(session: string, id: unknown): 'forced' | 'interrupted' | 'none' {
+    const key = `${session}/`;
+    const waiting = unread.get(key) ?? [];
+    const sent = waiting.find((item) => (id === undefined ? !item.forced : item.id === id));
+    if (!sent) return 'none';
+    held.delete(key);
+    const first = [sent, ...waiting.filter((item) => item !== sent)];
+    if (!playing.has(key)) {
+      unread.set(key, first);
+      dispatch(session, null);
+      return 'forced';
+    }
+    if (sent.forced) {
+      unread.set(key, first);
+      stopTurns();
+      dispatch(session, null);
+      return 'interrupted';
+    }
+    sent.forced = true;
+    announce({ session }, sent);
+    return 'forced';
   }
 
   function play(session: string, agent: string | null, text: string): void {
@@ -408,13 +465,7 @@ export function serveMock(
           if (method === 'chat.tool' && params.status !== 'started') readWaiting(session, agent);
           if (index < steps.length - 1) return;
           playing.delete(key);
-          const [next, ...rest] = unread.get(key) ?? [];
-          if (next) {
-            unread.set(key, rest);
-            read(agent ? { session, agent } : { session }, next);
-            play(session, agent, next.text);
-            return;
-          }
+          if (dispatch(session, agent)) return;
           if (agent) setAgentActivity(session, agent, 'idle');
           else setTurn(session, null);
         },
@@ -510,14 +561,28 @@ export function serveMock(
           shown: [written, ...images.map(() => '[image]')].filter(Boolean).join('\n'),
         };
         const recipient = target.to === 'agent' ? target.name : '';
-        const state = playing.has(`${session}/${recipient}`) ? 'queued' : 'sent';
+        const steer = params.mode === 'steer';
+        const busy = playing.has(`${session}/${recipient}`);
+        const state = !busy ? 'sent' : steer && !recipient ? 'forced' : 'queued';
         queueMicrotask(() => {
           if (target.to === 'agent') return say(session, target.name, sent);
-          say(session, null, sent);
+          say(session, null, sent, steer);
           if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
         });
         return { accepted: true, messageId: sent.id, state };
       }
+      case 'chat.edit': {
+        const session = String(params.session);
+        const sent = unread.get(`${session}/`)?.find((item) => item.id === params.messageId);
+        if (!sent || sent.forced) return { edited: false };
+        const images = Array.isArray(params.images) ? params.images : [];
+        sent.text = String(params.text);
+        sent.shown = [sent.text, ...images.map(() => '[image]')].filter(Boolean).join('\n');
+        announce({ session }, sent);
+        return { edited: true };
+      }
+      case 'chat.force':
+        return { state: force(String(params.session), params.messageId) };
       case 'chat.withdraw': {
         const agent = typeof params.agent === 'string' ? params.agent : null;
         const key = `${String(params.session)}/${agent ?? ''}`;
@@ -537,11 +602,20 @@ export function serveMock(
         if (params.session !== sessions[0]!.id) {
           return { messages: [], start: 0, total: 0 };
         }
-        return pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
+        const page = pageHistory(params.agent === undefined ? MAIN_HISTORY : AGENT_HISTORY, {
           ...(typeof params.limit === 'number' ? { limit: params.limit } : {}),
           ...(typeof params.before === 'string' ? { before: params.before } : {}),
           ...(typeof params.after === 'string' ? { after: params.after } : {}),
         });
+        if (params.before !== undefined || params.after !== undefined) return page;
+        const agent = typeof params.agent === 'string' ? params.agent : '';
+        const queued = (unread.get(`${String(params.session)}/${agent}`) ?? []).map((sent) => ({
+          messageId: sent.id,
+          text: sent.shown,
+          at: new Date().toISOString(),
+          state: sent.forced ? ('forced' as const) : ('queued' as const),
+        }));
+        return { ...page, queued };
       }
       case 'session.list':
         return {
@@ -861,9 +935,7 @@ export function serveMock(
         return { reference };
       }
       case 'chat.interrupt': {
-        const running = timers.size > 0;
-        for (const timer of timers) clearTimeout(timer);
-        timers.clear();
+        const running = stopTurns();
         for (const runner of state.runners.filter((item) => item.compacting)) {
           runner.compacting = false;
           const { session, agent } = runner;
@@ -871,6 +943,15 @@ export function serveMock(
         }
         const target = params.target as ChatTarget;
         const session = String(params.session);
+        const key = `${session}/`;
+        const waiting = unread.get(key) ?? [];
+        if (waiting.length > 0 && target.to !== 'agent') {
+          held.add(key);
+          for (const sent of waiting.filter((item) => item.forced)) {
+            sent.forced = false;
+            announce({ session }, sent);
+          }
+        }
         if (running) {
           queueMicrotask(() =>
             target.to === 'agent'

@@ -26,12 +26,12 @@ import { contextGauge, statusLine } from '../src/desk/context.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
 
-function mockPlatform(): Platform {
+function mockPlatform(stepMs = 1): Platform {
   return {
     id: 'web',
     connect() {
       const [client, server] = memoryTransportPair();
-      serveMock(server, undefined, 1);
+      serveMock(server, undefined, stepMs);
       return Promise.resolve(client);
     },
     startServer: () => Promise.resolve(),
@@ -124,6 +124,78 @@ test('the main streams its reasoning, tools and reply, and the turn ends live', 
   });
 });
 
+// A session in the middle of a turn, with two messages waiting.
+async function busy() {
+  const chat = createChat();
+  // Slow enough for the gestures to land within the turn on a loaded machine.
+  const desk = createDesk(mockPlatform(20), { attach: chat.attach });
+  await desk.start();
+  const main = { session: desk.state.selected!.session, agent: null };
+  await chat.open(main);
+  const thread = chat.thread(main);
+  const at = (text: string) =>
+    thread.items.findIndex((item) => item.kind === 'message' && item.text === text);
+  const say = (text: string, mode?: 'steer') =>
+    chat.send(main, { to: 'main' }, text, { working: [] }, [], mode);
+  const waiting = () => thread.queued.map((item) => [item.text, item.state]);
+  await say('add a test');
+  await say('first');
+  await say('second');
+  return { chat, main, thread, at, say, waiting };
+}
+
+test('a steered message joins the running turn, a queued one can be rewritten and forced', async () => {
+  const { chat, main, thread, at, say, waiting } = await busy();
+  await say('now', 'steer');
+  expect(waiting()).toEqual([
+    ['first', 'queued'],
+    ['second', 'queued'],
+    ['now', 'forced'],
+  ]);
+  const [first, second] = thread.queued.map((item) => item.id);
+  expect(await chat.edit(main, second!, 'second, reworded')).toBe('saved');
+  expect(waiting()[1]).toEqual(['second, reworded', 'queued']);
+  await chat.force(main, second);
+  expect(waiting()[1]).toEqual(['second, reworded', 'forced']);
+
+  await until(() => at('Mocked reply to: add a test') >= 0);
+  expect(at('now')).toBeGreaterThan(at('add a test'));
+  expect(at('now')).toBeLessThan(at('Mocked reply to: add a test'));
+  await until(() => at('Mocked reply to: first') >= 0);
+  expect(thread.queued).toEqual([]);
+  expect(await chat.edit(main, first!, 'too late')).toBe('gone');
+});
+
+test('forcing a message already on its way interrupts the turn, which it then opens', async () => {
+  const { chat, main, at, say } = await busy();
+  await say('now', 'steer');
+  await chat.force(main);
+  await chat.force(main);
+  await until(() => at('first') >= 0);
+  expect(at('Mocked reply to: add a test')).toBe(-1);
+});
+
+test('after a stop the queue is held, and a new message goes ahead of it', async () => {
+  const { chat, main, thread, at, say, waiting } = await busy();
+  await chat.interrupt(main);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(waiting().map(([text]) => text)).toEqual(['first', 'second']);
+  await say('instead');
+  await until(() => at('Mocked reply to: second') >= 0);
+  expect(thread.queued).toEqual([]);
+  expect(at('instead')).toBeLessThan(at('first'));
+});
+
+test('the queue shows in the order it goes, which a released message changes', async () => {
+  const { chat, main, say, waiting } = await busy();
+  const { orderQueue } = await import('../src/chat/thread.ts');
+  await say('third', 'steer');
+  const thread = chat.thread(main);
+  const ids = thread.queued.map((item) => item.id);
+  orderQueue(thread, [ids[2]!, ids[0]!]);
+  expect(waiting().map(([text]) => text)).toEqual(['third', 'first', 'second']);
+});
+
 test('a message sent during a turn waits above the composer, then enters where it was read', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), { attach: chat.attach });
@@ -142,11 +214,9 @@ test('a message sent during a turn waits above the composer, then enters where i
   await chat.withdraw(main, thread.queued[1]!.id);
   expect(thread.queued.map((item) => item.text)).toEqual(['and the docs']);
 
-  await until(() => at('Mocked reply to: add a test') >= 0);
+  await until(() => at('Mocked reply to: and the docs') >= 0);
   expect(thread.queued).toEqual([]);
-  expect(thread.items[at('and the docs') - 1]).toMatchObject({ kind: 'tools' });
-  expect(at('and the docs')).toBeGreaterThan(at('add a test'));
-  expect(at('and the docs')).toBeLessThan(at('Mocked reply to: add a test'));
+  expect(at('and the docs')).toBeGreaterThan(at('Mocked reply to: add a test'));
   expect(at('never mind')).toBe(-1);
   desk.stop();
 });
@@ -1001,4 +1071,69 @@ test('the harness commands are read when asked again, kept meanwhile, and never 
   answer = () => new Promise(() => {});
   expect(await chat.commands(target, true)).toEqual(usage);
   expect(chat.thread(target).items).toEqual([]);
+});
+
+test('a refused message is a draft for the client that sent it only, a notice for any other', async () => {
+  const listeners = new Map<string, (payload: unknown) => void>();
+  let answer = (): void => {};
+  const chat = createChat();
+  chat.attach({
+    on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener),
+    request: (method: string) =>
+      method === 'chat.send'
+        ? new Promise<object>((resolve) => (answer = () => resolve({})))
+        : Promise.resolve({ messages: [] }),
+  } as unknown as Client);
+  const main = { session: 's', agent: null };
+  const refused = (messageId: string, text: string) =>
+    listeners.get('chat.withdrawn')!({ session: 's', messageId, text, reason: 'failed' });
+  const notices = () =>
+    chat.thread(main).items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []));
+  const image = { mediaType: 'image/png' as const, data: 'QUJD' };
+
+  refused('other', 'from another client\n[image]');
+  expect(notices()).toEqual(['Not sent: from another client']);
+  await chat.drafts.open('s');
+  expect(chat.drafts.stacks.s).toEqual([]);
+
+  const uuid = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('0-0-0-0-own');
+  const own = chat.send(main, { to: 'main' }, 'mine', { working: [] }, [image]);
+  uuid.mockRestore();
+  // Its send still waits: that failure is the sender's to handle.
+  refused('0-0-0-0-own', 'mine\n[image]');
+  answer();
+  await own;
+  expect(notices()).toHaveLength(1);
+  refused('0-0-0-0-own', 'mine\n[image]');
+  await until(() => notices().length === 2);
+  expect(chat.drafts.stacks.s).toMatchObject([{ text: 'mine', images: [{ data: 'QUJD' }] }]);
+  expect(notices()[1]).toBe('Not sent, kept in the drafts: mine');
+});
+
+test('a message rewritten by another client shows the text of the server', async () => {
+  const listeners = new Map<string, (payload: unknown) => void>();
+  const chat = createChat();
+  chat.attach({
+    on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener),
+    request: () => Promise.resolve({ messages: [] }),
+  } as unknown as Client);
+  const main = { session: 's', agent: null };
+  const image = { mediaType: 'image/png' as const, data: 'QUJD' };
+  vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce('0-0-0-0-own');
+  await chat.send(main, { to: 'main' }, 'mine', { working: [] }, [image]);
+  vi.restoreAllMocks();
+  const queued = (text: string) =>
+    listeners.get('chat.queued')!({
+      session: 's',
+      messageId: '0-0-0-0-own',
+      text,
+      at: '',
+      state: 'queued',
+    });
+  queued('mine\n[image]');
+  expect(chat.thread(main).queued).toMatchObject([{ text: 'mine', images: [image] }]);
+  queued('theirs\n[image]');
+  expect(chat.thread(main).queued).toEqual([
+    { id: '0-0-0-0-own', text: 'theirs\n[image]', state: 'queued' },
+  ]);
 });

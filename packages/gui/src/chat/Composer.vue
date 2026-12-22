@@ -8,14 +8,14 @@ import {
   completionStatus,
   moveCompletionSelection,
 } from '@codemirror/autocomplete';
-import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands';
 import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
 import type { Suggested } from './complete.ts';
-import { escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
+import { type ComposerAction, escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
   modelValue: string;
@@ -24,6 +24,8 @@ const props = defineProps<{
   placeholder: string;
   label: string;
   suggest?: ((text: string) => Promise<Suggested | null>) | undefined;
+  // What a key does besides editing: the action is run by the time it returns.
+  claim: (event: KeyboardEvent, vim: VimMode | null) => ComposerAction | null;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -59,6 +61,14 @@ function watchMode(): void {
   const cm = view && getCM(view);
   cm?.on('vim-mode-change', (event: { mode: VimMode }) => emit('mode', event.mode));
   emit('mode', modeOf());
+}
+
+// A vim command half typed takes the next key.
+function vimPending(): boolean {
+  const state = props.vim ? vimState() : null;
+  return state
+    ? state.inputState.keyBuffer.length > 0 || Boolean(state.inputState.operator)
+    : false;
 }
 
 async function source(context: CompletionContext): Promise<CompletionResult | null> {
@@ -110,8 +120,16 @@ function popupKey(event: KeyboardEvent, editor: EditorView): boolean {
   }
 }
 
+// Vim's command line has an input of its own, outside the text.
+function claimed(event: KeyboardEvent, editor: EditorView): boolean {
+  if (!editor.contentDOM.contains(event.target as Node) || vimPending()) return false;
+  const action = props.claim(event, props.vim ? modeOf() : null);
+  if (action === 'newline') insertNewline(editor);
+  return action !== null && action !== 'type';
+}
+
 function capture(event: KeyboardEvent): void {
-  if (view && popupKey(event, view)) {
+  if (view && (popupKey(event, view) || claimed(event, view))) {
     event.preventDefault();
     event.stopPropagation();
   } else leaveOnTab(event);
@@ -121,11 +139,9 @@ const escape = Prec.highest(
   EditorView.domEventHandlers({
     keydown(event, editor) {
       if (event.key !== 'Escape' || event.isComposing) return false;
-      const state = props.vim ? vimState() : null;
-      const pending = state
-        ? state.inputState.keyBuffer.length > 0 || Boolean(state.inputState.operator)
-        : false;
-      const action = escapeAction(state ? { mode: modeOf(), pending } : null);
+      const action = escapeAction(
+        props.vim && vimState() ? { mode: modeOf(), pending: vimPending() } : null,
+      );
       if (action === 'vim') return false;
       event.preventDefault();
       editor.contentDOM.blur();
@@ -188,7 +204,11 @@ watch(
   () => props.modelValue,
   (value) => {
     if (!view || value === view.state.doc.toString()) return;
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: value },
+      // A text brought back is written on from its end.
+      selection: { anchor: value.length },
+    });
   },
 );
 watch(

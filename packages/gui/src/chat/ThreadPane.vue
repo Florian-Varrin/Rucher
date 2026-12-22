@@ -1,0 +1,429 @@
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import type { PendingPermission } from '@rucher/protocol';
+import type { Desk, Target } from '../desk/store.ts';
+import { activityLine, workingRow } from './activity.ts';
+import { createFollow } from './follow.ts';
+import { gutterLabel } from './gutter.ts';
+import NewMarker from './NewMarker.vue';
+import {
+  type Anchor,
+  chunkSize,
+  DEFAULT_ROW_PX,
+  holdAnchor,
+  MAX_CHUNK,
+  rowPx,
+  spacerPx,
+  takeAnchor,
+} from './paging.ts';
+import { type Chat, threadKey } from './store.ts';
+import { type Thread, type ViewItem, visibleItems, workItems } from './thread.ts';
+import ThreadItem from './ThreadItem.vue';
+import type { ToolCall } from './tools.ts';
+import { useUnread } from './unread.ts';
+
+const props = defineProps<{
+  desk: Desk;
+  chat: Chat;
+  target: Target | null;
+  thread: Thread | undefined;
+  targetName: string;
+  // The thread is an agent's, not the session's.
+  agent: boolean;
+  interactive: boolean;
+  served: boolean;
+  running: boolean;
+  permissions: readonly PendingPermission[];
+  compacting: boolean;
+}>();
+const emit = defineEmits<{ agent: [name: string] }>();
+
+const target = computed(() => props.target);
+const thread = computed(() => props.thread);
+const interactive = computed(() => props.interactive);
+const permissions = computed(() => props.permissions);
+const mode = computed(() => thread.value?.mode ?? 'messages');
+// A read-only transcript has no stream toggle: it shows every line it holds.
+const items = computed<ViewItem[]>(() => {
+  if (!thread.value) return [];
+  return interactive.value || thread.value.mode === 'full'
+    ? workItems(thread.value.items)
+    : visibleItems(thread.value);
+});
+function waitingOn(tool: ToolCall): boolean {
+  return permissions.value.some((permission) => permission.toolCallId === tool.id);
+}
+
+const activity = computed(() =>
+  activityLine(thread.value, props.running, permissions.value[0], props.compacting),
+);
+const workRow = computed(() =>
+  workingRow(thread.value, props.running, permissions.value[0], props.compacting),
+);
+const scroller = ref<HTMLElement | null>(null);
+const spacer = ref<HTMLElement | null>(null);
+const follow = createFollow();
+// What an entry weighs in pixels, from the rows shown: the spacer of the entries not loaded.
+const row = ref(DEFAULT_ROW_PX);
+const spacerHeight = computed(() => spacerPx(thread.value?.start ?? null, row.value));
+const spacerLabel = computed(() => {
+  const current = thread.value;
+  if (!current?.start) return '';
+  return current.total === null
+    ? `${current.start} earlier entries`
+    : `${current.total - current.start} of ${current.total} entries shown`;
+});
+const SPACER_MARGIN = 800;
+const MARKER_MARGIN = 40;
+let paging: IntersectionObserver | undefined;
+let observer: ResizeObserver | undefined;
+let mutations: MutationObserver | undefined;
+const unread = useUnread({
+  seen: props.chat.seen,
+  key: () => (target.value ? threadKey(target.value) : null),
+  thread: () => thread.value,
+  items: () => items.value,
+  scroller,
+  rows,
+});
+const { marker, fading, above } = unread;
+
+function onScroll(): void {
+  if (scroller.value) follow.scrolled(scroller.value);
+  unread.look();
+}
+
+// Set while older chunks load to find where the separator goes.
+let seeking = false;
+
+function toMarker(): void {
+  if (marker.value?.id === null) {
+    seeking = true;
+    void older();
+    return;
+  }
+  seeking = false;
+  const element = scroller.value;
+  const line = unread.markerElement();
+  if (!element || !line) return;
+  const offset = line.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  element.scrollTop += offset - MARKER_MARGIN;
+  onScroll();
+}
+
+function toBottom(): void {
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
+}
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  async () => {
+    follow.reset();
+    seeking = false;
+    measuredFor = null;
+    row.value = DEFAULT_ROW_PX;
+    await nextTick();
+    measure();
+    await nextTick();
+    toBottom();
+  },
+);
+function rows(): HTMLElement[] {
+  return scroller.value
+    ? Array.from(scroller.value.querySelectorAll<HTMLElement>(':scope > .row'))
+    : [];
+}
+
+function measure(): void {
+  const shown = rows();
+  if (shown.length === 0) return;
+  const height =
+    shown.at(-1)!.getBoundingClientRect().bottom - shown[0]!.getBoundingClientRect().top;
+  row.value = rowPx(height, thread.value?.loaded ?? 0);
+}
+
+// The first layout of a loaded thread sets the average; later ones wait for a chunk, so the
+// spacer does not move under a reader while rows stream in.
+let measuredFor: string | null = null;
+function measureOnce(): void {
+  const key = target.value ? threadKey(target.value) : null;
+  if (!key || measuredFor === key || thread.value?.history !== 'loaded') return;
+  if (rows().length === 0) return;
+  measuredFor = key;
+  measure();
+}
+
+function spacerNear(): boolean {
+  if (!scroller.value || !spacer.value) return false;
+  const view = scroller.value.getBoundingClientRect();
+  const box = spacer.value.getBoundingClientRect();
+  return box.bottom > view.top - SPACER_MARGIN && box.top < view.bottom + SPACER_MARGIN;
+}
+
+// The previous chunk, sized to how far the reader dragged into the spacer; while the spacer is
+// still near, the next one.
+async function older(): Promise<void> {
+  const element = scroller.value;
+  const current = target.value;
+  const key = current && threadKey(current);
+  const before = thread.value?.start;
+  if (!element || !current || !before || thread.value?.older === 'loading') return;
+  const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
+  let anchor: Anchor | null = null;
+  const limit = seeking ? MAX_CHUNK : chunkSize(depth, row.value);
+  await props.chat.loadOlder(current, limit, () => {
+    anchor = takeAnchor(element, rows());
+  });
+  await nextTick();
+  measure();
+  await nextTick();
+  if (!target.value || threadKey(target.value) !== key || scroller.value !== element) return;
+  if (!follow.follows()) holdAnchor(element, anchor);
+  const start = thread.value?.start ?? 0;
+  if (seeking && marker.value?.id !== null) toMarker();
+  else if (start >= before) seeking = false;
+  if (start > 0 && start < before && (seeking || spacerNear())) void older();
+}
+
+watch(
+  () => thread.value?.history,
+  async (history, before) => {
+    if (before !== 'loading' || history === 'loading') return;
+    await nextTick();
+    measure();
+    await nextTick();
+    requestAnimationFrame(() => {
+      if (follow.follows()) toBottom();
+      if (spacerNear()) void older();
+    });
+  },
+);
+watch(mode, async () => {
+  await nextTick();
+  measure();
+});
+watch(
+  spacer,
+  (element) => {
+    paging?.disconnect();
+    paging = undefined;
+    if (!element || !scroller.value || typeof IntersectionObserver === 'undefined') return;
+    paging = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void older();
+      },
+      { root: scroller.value, rootMargin: `${SPACER_MARGIN}px 0px` },
+    );
+    paging.observe(element);
+  },
+  { flush: 'post' },
+);
+watch(
+  scroller,
+  (element) => {
+    observer?.disconnect();
+    mutations?.disconnect();
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const sized = new ResizeObserver(() => {
+      measureOnce();
+      if (follow.follows()) toBottom();
+      unread.look();
+    });
+    const watchChildren = (): void => {
+      sized.disconnect();
+      sized.observe(element);
+      for (const child of Array.from(element.children)) sized.observe(child);
+    };
+    watchChildren();
+    mutations = new MutationObserver(watchChildren);
+    mutations.observe(element, { childList: true });
+    observer = sized;
+    measure();
+    toBottom();
+  },
+  { flush: 'post' },
+);
+onUnmounted(() => {
+  observer?.disconnect();
+  mutations?.disconnect();
+  paging?.disconnect();
+});
+
+watch(
+  () => [
+    items.value.length,
+    items.value.at(-1),
+    activity.value,
+    JSON.stringify(items.value.at(-1)),
+  ],
+  async () => {
+    const follows = follow.follows();
+    await nextTick();
+    if (follows) toBottom();
+    unread.look();
+  },
+);
+
+const briefId = computed(
+  () =>
+    thread.value?.items.find((item) => item.kind === 'message' && item.role === 'user')?.id ?? null,
+);
+
+function label(index: number): string {
+  const item = items.value[index]!;
+  return gutterLabel(item, props.targetName, props.agent, item.id === briefId.value);
+}
+
+defineExpose({ followBottom: () => follow.reset() });
+</script>
+
+<template>
+  <div v-if="above" class="jump">
+    <button
+      type="button"
+      data-testid="new-jump"
+      aria-label="Go to the new messages"
+      @click="toMarker"
+    >
+      New ↑
+    </button>
+  </div>
+  <ol
+    ref="scroller"
+    class="thread"
+    role="log"
+    aria-live="polite"
+    :aria-label="`Thread of ${targetName}`"
+    data-testid="thread"
+    @scroll="onScroll"
+  >
+    <li
+      v-if="(thread?.start ?? 0) > 0"
+      ref="spacer"
+      class="spacer"
+      :style="{ height: `${spacerHeight}px` }"
+      data-testid="thread-spacer"
+    >
+      <span class="sr">{{ spacerLabel }}</span>
+      <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
+        >Loading earlier messages…</span
+      >
+    </li>
+    <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
+    <template v-for="(item, index) in items" :key="item.id">
+      <NewMarker v-if="marker?.id === item.id" :fading="fading" />
+      <ThreadItem
+        :item="item"
+        :label="label(index)"
+        :waiting="waitingOn"
+        @agent="(name) => emit('agent', name)"
+      />
+    </template>
+    <li
+      v-if="served && workRow"
+      class="working"
+      :class="{ waiting: workRow.waiting }"
+      data-testid="thread-working"
+    >
+      <span class="gutter" :title="targetName">{{ targetName }}</span>
+      <span class="work">{{ workRow.text }}</span>
+    </li>
+  </ol>
+</template>
+
+<style scoped>
+.thread {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--fs-l, 13px);
+  background: var(--bg, #131417);
+}
+.new-marker {
+  margin: -6px 0;
+}
+.jump {
+  position: relative;
+  z-index: 1;
+  height: 0;
+  text-align: center;
+}
+.jump button {
+  margin-top: 8px;
+  padding: 2px 10px;
+  border: 1px solid var(--unread, #60a5fa);
+  border-radius: 1em;
+  background: var(--panel-2, #1c1d21);
+  color: var(--unread, #60a5fa);
+  font: inherit;
+  font-size: var(--fs-s, 11px);
+  cursor: pointer;
+}
+.loading {
+  color: var(--muted, #9c9c96);
+}
+.spacer {
+  flex: none;
+  position: relative;
+}
+.older {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.working {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+}
+.working .gutter {
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.working .work {
+  overflow-wrap: anywhere;
+}
+.working:not(.waiting) .work {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.working.waiting .work {
+  color: var(--accent, #f59e0b);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .working .work {
+    animation: none;
+  }
+}
+button:focus-visible {
+  outline: 2px solid var(--accent, #f59e0b);
+  outline-offset: 1px;
+}
+</style>

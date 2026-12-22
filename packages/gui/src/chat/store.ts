@@ -2,7 +2,8 @@ import { reactive } from 'vue';
 import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
-import { createDrafts, type Drafts } from './drafts.ts';
+import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
+import { byteSize } from './images.ts';
 import { routeInput } from './route.ts';
 import { createSeen, localSeenStore, type Seen } from './seen.ts';
 import {
@@ -15,7 +16,9 @@ import {
   type ChatEvent,
   endTurn,
   loadHistory,
+  marked,
   newThread,
+  orderQueue,
   prependHistory,
   removeItem,
   resetThread,
@@ -23,6 +26,7 @@ import {
   showSent,
   type StreamMode,
   type Thread,
+  unmarked,
 } from './thread.ts';
 
 // The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
@@ -50,8 +54,12 @@ export interface Submission {
   attach?: (() => Promise<void>) | undefined;
   // The message goes to the main whole, whatever it starts with.
   mainOnly?: boolean | undefined;
+  mode?: SendMode | undefined;
   beforeSend(): void;
 }
+
+// steer: into the running turn rather than after it.
+export type SendMode = 'queue' | 'steer';
 
 export type HarnessCommands = MethodResult<'chat.commands'>['commands'];
 
@@ -62,6 +70,10 @@ export interface Chat {
   threads: Record<string, Thread>;
   // Messages set aside to send later, by thread key.
   drafts: Drafts;
+  // What is being written: it stays while no conversation is shown.
+  field: { text: string };
+  // Sets a message that did not go among the drafts of its conversation, and says so there.
+  keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void>;
   // What the human has seen of each thread, by thread key.
   seen: Seen;
   attach: (client: Client) => void;
@@ -79,11 +91,23 @@ export interface Chat {
     text: string,
     recipients: Recipients,
     images?: ChatImage[],
+    mode?: SendMode,
   ): Promise<boolean>;
-  // What the human typed in a thread: `/kind` opens the launcher, anything else is sent. 'empty':
-  // nothing to send; 'refused': the session could not be attached. `beforeSend` runs once the input is known to go out, to clear what it came
-  // from.
+  // What the human typed in a thread: `/kind` opens the launcher, anything else is sent.
+  // 'empty': nothing to send; 'refused': the session could not be attached. `beforeSend` runs
+  // once the input is known to go out, to clear what it came from.
   submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
+  // Rewrites a queued message of the session; 'gone' once it no longer waits. Undefined images
+  // keep the message's own.
+  edit(
+    target: ThreadTarget,
+    id: string,
+    text: string,
+    images?: ChatImage[],
+  ): Promise<'saved' | 'gone' | 'failed'>;
+  // Puts a queued message of the session, the first one without an id, into the running turn;
+  // one already there interrupts it.
+  force(target: ThreadTarget, id?: string): Promise<void>;
   // Takes back a message the model has not read; one it is about to read stays.
   withdraw(target: ThreadTarget, id: string): Promise<void>;
   interrupt(target: ThreadTarget): Promise<void>;
@@ -108,6 +132,11 @@ function chatTarget(target: ThreadTarget): ChatTarget {
 export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.localStorage))): Chat {
   const threads = reactive<Record<string, Thread>>({});
   const drafts = createDrafts();
+  const field = reactive({ text: '' });
+  // Ids of the messages whose chat.send has not answered: its failure is the sender's to handle.
+  const pending = new Set<string>();
+  // Ids this client sent: the only refused messages it keeps.
+  const sentIds = new Set<string>();
   let client: Client | undefined;
   let counter = 0;
   let shown: ThreadTarget | null = null;
@@ -136,13 +165,79 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     const target = { session, agent: agent ?? null, thread: discussion };
     const shown = thread(target);
     const at = new Date().toISOString();
+    // A message can go ahead of those already waiting, which its event does not say.
+    const moved =
+      event.type === 'queued' &&
+      agent === undefined &&
+      discussion === undefined &&
+      shown.queued.some((each) => each.id !== event.messageId);
     applyEvent(shown, event, at);
+    if (moved) reorder(target);
+    if (event.type === 'withdrawn' && event.reason === 'failed') {
+      const { messageId, text } = event;
+      if (!pending.has(messageId)) refused(target, messageId, text);
+    }
     if (event.type !== 'message' && event.type !== 'queued') return;
     if (event.type === 'message' && event.kind === undefined && event.role === 'assistant') {
       seen.arrived(threadKey(target), at);
     }
-    const sent = pictured.get(event.messageId);
+    let sent = pictured.get(event.messageId);
+    // Rewritten elsewhere: the server's text stands.
+    if (sent && marked(sent.text, sent.images.length) !== event.text) {
+      pictured.delete(event.messageId);
+      sent = undefined;
+    }
     if (sent) showSent(shown, event.messageId, sent.text, sent.images);
+  }
+
+  async function keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void> {
+    const result = await drafts.putBack(threadKey(target), content);
+    const where = result === 'saved' ? 'kept in the drafts' : 'and it could not be kept as a draft';
+    addNotice(thread(target), `unsent-${++counter}`, `Not sent, ${where}: ${content.text}`);
+  }
+
+  // A refused message has no request left to fail. Its sender keeps it; another client only tells,
+  // so it is not sent twice.
+  function refused(target: ThreadTarget, id: string, text: string): void {
+    if (!sentIds.has(id)) {
+      addNotice(thread(target), `unsent-${++counter}`, `Not sent: ${unmarked(text)}`);
+      return;
+    }
+    const sent = pictured.get(id);
+    void keepUnsent(target, {
+      text: sent?.text ?? unmarked(text),
+      images: (sent?.images ?? []).map((image) => ({
+        ...image,
+        id: crypto.randomUUID(),
+        bytes: byteSize(image.data),
+      })),
+    });
+  }
+
+  const reordering = new Set<string>();
+
+  // Only the history lists the queue in its order.
+  function reorder(target: ThreadTarget): void {
+    const key = threadKey(target);
+    if (reordering.has(key)) return;
+    reordering.add(key);
+    queueMicrotask(() => {
+      reordering.delete(key);
+      const used = client;
+      if (!used) return;
+      load(used, target, { limit: 1 }).then(
+        ({ queued }) => {
+          if (queued) {
+            orderQueue(
+              thread(target),
+              queued.map((each) => each.messageId),
+            );
+          }
+        },
+        // The rows stay in the order they came.
+        () => undefined,
+      );
+    });
   }
 
   function failed(target: ThreadTarget, error: unknown): void {
@@ -270,6 +365,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   const chat: Chat = {
     threads,
     drafts,
+    field,
+    keepUnsent,
     seen,
     attach: (connected) => {
       const reconnected = client !== undefined;
@@ -368,7 +465,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         }
       }
     },
-    async send(from, target, text, recipients, images = []) {
+    async send(from, target, text, recipients, images = [], mode = 'queue') {
       if (!client) return true;
       const reach = reached(from, target, recipients);
       const messageId = crypto.randomUUID();
@@ -380,6 +477,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         trace = `sent-${++counter}`;
         addUserMessage(thread(from), trace, shown, images);
       }
+      pending.add(messageId);
+      sentIds.add(messageId);
       try {
         await client.request('chat.send', {
           session: from.session,
@@ -387,12 +486,15 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           text,
           messageId,
           ...(images.length > 0 ? { images } : {}),
+          ...(mode === 'steer' ? { mode } : {}),
         });
       } catch (error) {
         pictured.delete(messageId);
         if (trace) removeItem(thread(from), trace);
         failed(from, error);
         return true;
+      } finally {
+        pending.delete(messageId);
       }
       return false;
     },
@@ -423,8 +525,41 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         submission.mainOnly ? input.trim() : routed.text,
         { working: submission.working },
         submission.images,
+        submission.mode,
       );
       return failed ? 'failed' : 'sent';
+    },
+    async edit(target, id, text, images) {
+      // Read before the request: its event no longer matches what is held.
+      const held = images ?? pictured.get(id)?.images;
+      try {
+        const result = await client?.request('chat.edit', {
+          session: target.session,
+          messageId: id,
+          text,
+          ...(images ? { images } : {}),
+        });
+        if (!result?.edited) return 'gone';
+      } catch (error) {
+        failed(target, error);
+        return 'failed';
+      }
+      // The new text comes back with image marks, which the images held here replace.
+      if (held) {
+        pictured.set(id, { text, images: held });
+        showSent(thread(target), id, text, held);
+      }
+      return 'saved';
+    },
+    async force(target, id) {
+      try {
+        await client?.request('chat.force', {
+          session: target.session,
+          ...(id === undefined ? {} : { messageId: id }),
+        });
+      } catch (error) {
+        failed(target, error);
+      }
     },
     async withdraw(target, id) {
       try {

@@ -212,14 +212,17 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   },
   {
     id: 'send',
-    label: 'Send the message',
+    label: 'Send into the running turn',
     keys: [
       { code: 'Enter', mod: true },
       { code: 'NumpadEnter', mod: true },
     ],
     unlisted: true,
     when: (host) => host.composing,
-    run: (host) => host.sendMessage(),
+    // A held key would interrupt the turn: that takes a second press.
+    run: (host, event) => {
+      if (!event?.repeat) host.sendMessage();
+    },
   },
   {
     id: 'tree',

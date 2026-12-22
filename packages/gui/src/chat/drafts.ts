@@ -178,6 +178,11 @@ export function stillWritten(
   );
 }
 
+// Whether the field may take back a message that did not go: its conversation, nothing written since.
+export function takesBack(key: string, now: { key: string | null; text: string }): boolean {
+  return now.key === key && now.text === '';
+}
+
 export type PushResult = 'saved' | 'empty' | 'count' | 'size' | 'failed';
 
 export const PUSH_NOTICE: Record<Exclude<PushResult, 'saved' | 'empty'>, string> = {
@@ -208,6 +213,8 @@ export interface Drafts {
   push(target: string, content: DraftContent): Promise<PushResult>;
   // The newest draft, or the one given; undefined when there is none.
   take(target: string, id?: number): Promise<{ draft: Draft } | { problem: string } | undefined>;
+  // The only draft, taken; 'several' leaves them all for the human to choose from.
+  reopen(target: string): Promise<{ draft: Draft } | { problem: string } | 'several' | undefined>;
   // Sets `current` aside first when it holds something, then takes `id`. A draft comes back with
   // a problem only when `current` could not be kept: the draft is then the only copy left.
   swap(
@@ -308,15 +315,24 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     return draft;
   }
 
+  async function takeOne(
+    target: string,
+    id?: number,
+  ): Promise<{ draft: Draft } | { problem: string } | undefined> {
+    const draft = await drop(target, id);
+    if (draft === 'failed') return { problem: REMOVE_NOTICE };
+    return draft && { draft };
+  }
+
   return {
     stacks,
     open,
     push: (target, content) => serial(() => attempt(target, content)),
-    take: (target, id) =>
+    take: (target, id) => serial(() => takeOne(target, id)),
+    reopen: (target) =>
       serial(async () => {
-        const draft = await drop(target, id);
-        if (draft === 'failed') return { problem: REMOVE_NOTICE };
-        return draft && { draft };
+        await open(target);
+        return stack(target).length > 1 ? 'several' : takeOne(target);
       }),
     swap: (target, id, current) =>
       serial(async () => {

@@ -17,7 +17,8 @@ const composerForm = (): HTMLFormElement | null =>
 
 export const composerFocused = (): boolean => composerForm() !== null;
 
-export const submitComposer = (): void => composerForm()?.requestSubmit();
+export const submitComposer = (): void =>
+  void composerForm()?.dispatchEvent(new CustomEvent('steer'));
 
 export function createGestures(desk: Desk, launcher: Launcher, center: Center) {
   return {

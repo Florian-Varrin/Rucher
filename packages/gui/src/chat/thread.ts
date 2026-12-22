@@ -81,6 +81,10 @@ export interface QueuedMessage {
   id: string;
   text: string;
   images?: ChatImage[];
+  // forced: it goes into the running turn.
+  state: 'queued' | 'forced';
+  // The line of a text the server sent on its own.
+  label?: string;
 }
 
 export interface Thread {
@@ -213,6 +217,38 @@ export function mergeTool(thread: Thread, call: ToolCall): void {
   else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
 }
 
+function queuedOf({
+  messageId,
+  text,
+  state,
+  label,
+}: Pick<EventPayload<'chat.queued'>, 'messageId' | 'text' | 'state' | 'label'>): QueuedMessage {
+  return { id: messageId, text, state, ...(label === undefined ? {} : { label }) };
+}
+
+// The server's text of a message: a line marks each of its images.
+export function marked(text: string, images: number): string {
+  return [text.trim(), ...Array<string>(images).fill('[image]')].filter(Boolean).join('\n');
+}
+
+export function unmarked(text: string): string {
+  return text.replace(/(\n?\[image\])+$/, '');
+}
+
+// Whether what this client holds with its images is still what the server has.
+function stillHeld(local: QueuedMessage, text: string): boolean {
+  return Boolean(local.images) && marked(local.text, local.images!.length) === text;
+}
+
+// The queue in the order it goes out; a row the server did not list stays after.
+export function orderQueue(thread: Thread, ids: readonly string[]): void {
+  const at = (each: QueuedMessage): number => {
+    const index = ids.indexOf(each.id);
+    return index < 0 ? ids.length : index;
+  };
+  thread.queued = thread.queued.toSorted((a, b) => at(a) - at(b));
+}
+
 // `at`: when the event came, since live messages carry no time.
 export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void {
   switch (event.type) {
@@ -254,11 +290,14 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       if (sent >= 0) thread.queued.splice(sent, 1);
       break;
     }
-    case 'queued':
-      if (!thread.queued.some((each) => each.id === event.messageId)) {
-        thread.queued.push({ id: event.messageId, text: event.text });
-      }
+    case 'queued': {
+      const known = thread.queued.find((each) => each.id === event.messageId);
+      // Rewritten elsewhere: what was held here is out of date.
+      if (known?.images && !stillHeld(known, event.text)) delete known.images;
+      if (known) Object.assign(known, queuedOf(event), known.images ? { text: known.text } : {});
+      else thread.queued.push(queuedOf(event));
       break;
+    }
     case 'withdrawn':
       thread.queued = thread.queued.filter((each) => each.id !== event.messageId);
       removeItem(thread, event.messageId);
@@ -502,9 +541,13 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   markHistory(thread, added);
   if (page.queued) {
     const known = new Map(thread.queued.map((each) => [each.id, each]));
-    thread.queued = page.queued.map(
-      ({ messageId, text }) => known.get(messageId) ?? { id: messageId, text },
-    );
+    thread.queued = page.queued.map((each) => {
+      const local = known.get(each.messageId);
+      // What this client sent with images keeps them, and the text without their marks.
+      return local && stillHeld(local, each.text)
+        ? { ...queuedOf(each), text: local.text, images: local.images! }
+        : queuedOf(each);
+    });
   }
   thread.history = 'loaded';
   thread.start = page.start ?? null;

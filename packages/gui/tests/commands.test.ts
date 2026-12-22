@@ -202,7 +202,7 @@ test('the palette lists the available commands with their keys', () => {
   expect(ids).not.toContain('archive');
 });
 
-test('Ctrl+Enter sends from the message field only, and a bare Enter never does', () => {
+test('Ctrl+Enter is a command of the message field only, and a bare Enter never is', () => {
   const inField = { typing: true, modal: false };
   const composing = host();
   dispatch(COMMANDS, key('Enter', { ctrlKey: true }), composing, inField);
@@ -217,6 +217,15 @@ test('Ctrl+Enter sends from the message field only, and a bare Enter never does'
   expect(dispatch(COMMANDS, event, elsewhere, inField)).toBeNull();
   expect(event.defaultPrevented).toBe(false);
   expect(listed(COMMANDS, host()).map((command) => command.id)).not.toContain('send');
+});
+
+test('a held Ctrl+Enter sends once, and its repeats stay taken', () => {
+  const composing = host();
+  const inField = { typing: true, modal: false };
+  const repeat = key('Enter', { ctrlKey: true, repeat: true });
+  dispatch(COMMANDS, repeat, composing, inField);
+  expect(composing.calls).toEqual([]);
+  expect(repeat.defaultPrevented).toBe(true);
 });
 
 test('every key of the scheme is unique', () => {

@@ -70,3 +70,8 @@ export function readImage(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+// The bytes a base64 text stands for.
+export function byteSize(data: string): number {
+  return Math.floor((data.length * 3) / 4);
+}
