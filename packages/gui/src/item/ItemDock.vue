@@ -14,7 +14,7 @@ import TextEditor from '../ui/TextEditor.vue';
 import OptionList from './OptionList.vue';
 import QuestionForm from './QuestionForm.vue';
 import { heldCall } from './raw.ts';
-import { optionRows } from './rows.ts';
+import { cutBelow, optionRows } from './rows.ts';
 import { asksForm, digitRow, isHeldPick, recommendedRow } from './series.ts';
 import { CHANGED_NOTICE, GONE_NOTICE, type Series } from './store.ts';
 
@@ -153,7 +153,20 @@ const about = ref<HTMLElement | null>(null);
 const overflows = ref(false);
 const atEnd = ref(false);
 
+const choices = ref<HTMLElement | null>(null);
+const cut = ref(false);
+const below = ref(0);
+
+function measureChoices(): void {
+  const list = choices.value;
+  if (!list) return;
+  cut.value = list.scrollHeight > list.clientHeight + 1;
+  const bottoms = [...list.querySelectorAll('li')].map((row) => row.getBoundingClientRect().bottom);
+  below.value = cutBelow(bottoms, list.getBoundingClientRect().bottom);
+}
+
 function measure(): void {
+  measureChoices();
   const box = about.value;
   if (!box) return;
   overflows.value = box.scrollHeight > box.clientHeight + 1;
@@ -162,8 +175,12 @@ function measure(): void {
 
 let resized: ResizeObserver | null = null;
 onMounted(() => {
-  resized = new ResizeObserver(measure);
+  resized = new ResizeObserver(() => {
+    measure();
+    options.value?.reveal();
+  });
   resized.observe(about.value!);
+  resized.observe(choices.value!);
 });
 onUpdated(() => void nextTick(measure));
 onBeforeUnmount(() => resized?.disconnect());
@@ -302,7 +319,7 @@ defineExpose({ focus });
       · Ctrl+O
     </button>
 
-    <div class="choices">
+    <div ref="choices" class="choices" @scroll="measureChoices">
       <QuestionForm
         v-if="form"
         :questions="item.question!.questions"
@@ -354,6 +371,10 @@ defineExpose({ focus });
         @select="(index) => (active = index)"
       />
     </div>
+
+    <p v-if="cut" class="hint more" :class="{ end: below === 0 }" data-testid="item-below">
+      {{ below }} more · ↓
+    </p>
 
     <div v-if="item.freeText && !form && !asking" class="free">
       <span aria-hidden="true">›</span>

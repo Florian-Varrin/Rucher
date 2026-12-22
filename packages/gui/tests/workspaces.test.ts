@@ -165,7 +165,8 @@ test('the badge counts the waiting agents and the pending permissions of a works
   expect(workspaces.badge('shop-docs')).toBe(1);
   expect(workspaces.badge('shop')).toBe(7);
   expect(workspaces.badge('nowhere')).toBe(0);
-  await desk.resolvePermission('perm-3', 'allow');
+  await desk.request('permission.resolve', { id: 'perm-3', decision: 'allow' });
+  await desk.refresh();
   expect(workspaces.badge('shop')).toBe(6);
   desk.stop();
 });

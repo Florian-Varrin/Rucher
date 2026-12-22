@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AsyncQueue } from '@rucher/core';
 import type {
   Harness,
@@ -28,6 +31,8 @@ export interface TranscriptEntry {
   }[];
 }
 
+const CONTEXT = /^<rucher-context>\n([\s\S]*?)\n<\/rucher-context>\s*/;
+
 // By conversation id, for chat.history.
 export type Transcripts = Map<string, TranscriptEntry[]>;
 
@@ -38,6 +43,42 @@ export interface ScriptOptions {
 }
 
 type Step = { wait: number; event: RunnerEvent } | { wait: number; run: () => void };
+
+const HANDED = `## Understanding
+
+Carts never expire.
+
+## Plan
+
+1. Add an expiry to carts.
+
+## Done
+
+- carts expire
+
+## Commit message
+
+Expire carts
+
+## For the main
+
+A day is enough.
+`;
+
+const EXTRAS: Record<string, object> = {
+  questions: {
+    questions: [
+      { text: 'Which client?', recommendation: 'ioredis', alternatives: ['node-redis'] },
+      { text: 'Which TTL?', recommendation: '300 seconds' },
+    ],
+  },
+  findings: {
+    findings: [
+      { severity: 'blocking', text: 'The expiry is never set' },
+      { severity: 'to_fix', text: 'Rename the constant' },
+    ],
+  },
+};
 
 const WORK: { name: string; input: Record<string, string>; output: string; failed?: boolean }[] = [
   { name: 'Read', input: { file_path: 'src/cache.ts' }, output: 'export const cache = …' },
@@ -56,7 +97,8 @@ const WORK: { name: string; input: Record<string, string>; output: string; faile
 // reply's text in deltas. A text that starts with "work ", or an agent's brief, runs tool calls
 // first, thinking again halfway, one of them failing; one that starts with "ask " asks a permission for that command, as
 // does a brief with an "ask <command>" line; one that starts with "question " asks it with
-// AskUserQuestion. The server's `<rucher-context>` lines are information: never echoed.
+// AskUserQuestion; an agent told "hand in", "hand in questions" or "hand in findings" calls
+// agent_done. The server's `<rucher-context>` lines are information: never echoed.
 class ScriptedRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
@@ -74,8 +116,12 @@ class ScriptedRunner implements Runner {
   // Sent during a turn: read after its next tool result, else as the next turn's prompt.
   private readonly waiting: RunnerInput[] = [];
 
-  constructor(id: string, stepMs: number, transcripts: Transcripts, agent: boolean) {
+  private readonly opts: StartOpts;
+
+  constructor(id: string, stepMs: number, transcripts: Transcripts, opts: StartOpts) {
+    const agent = opts.agent !== undefined;
     this.id = id;
+    this.opts = opts;
     this.stepMs = stepMs;
     this.briefed = !agent;
     this.harnessRef = Promise.resolve(id);
@@ -90,6 +136,11 @@ class ScriptedRunner implements Runner {
       return Promise.resolve();
     }
     return this.take(input);
+  }
+
+  async steer(input: RunnerInput): Promise<'delivered'> {
+    await this.send(input);
+    return 'delivered';
   }
 
   withdraw(id: string): Promise<boolean> {
@@ -115,9 +166,11 @@ class ScriptedRunner implements Runner {
     this.output.push({ type: 'activity', activity: 'working' });
     this.read(input);
     const messageId = randomUUID();
-    const said = input.text.replace(/^<rucher-context>\n[\s\S]*?\n<\/rucher-context>\n\n/, '');
+    const said = input.text.replace(CONTEXT, '');
     const question = /^question (.+)$/s.exec(said)?.[1];
     if (question) return this.ask(messageId, question);
+    const handed = this.opts.agent && /^hand in(?: (questions|findings))?$/.exec(said);
+    if (handed) return this.handIn(messageId, handed[1]);
     if (/^\/compact\b/.test(said)) {
       this.play(this.compaction());
       return Promise.resolve();
@@ -246,6 +299,38 @@ class ScriptedRunner implements Runner {
           }),
       },
     ];
+  }
+
+  private async handIn(messageId: string, extra: string | undefined): Promise<void> {
+    const report = join(mkdtempSync(join(tmpdir(), 'rucher-hand-in-')), 'report.md');
+    writeFileSync(report, HANDED);
+    // Something to apply, when the agent has a worktree of its own.
+    if (existsSync(join(this.opts.cwd, '.git'))) {
+      writeFileSync(join(this.opts.cwd, `cart-${messageId.slice(0, 8)}.ts`), 'export {};\n');
+    }
+    const response = await fetch(this.opts.mcp.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.opts.mcp.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'agent_done',
+          arguments: {
+            // Its brief names it.
+            name: /You are agent `([^`]+)`/.exec(this.transcript[0]?.text ?? '')?.[1],
+            report_path: report,
+            ...(extra ? EXTRAS[extra] : {}),
+          },
+        },
+      }),
+    });
+    this.play(this.reply(messageId, await response.text()));
   }
 
   private ask(messageId: string, question: string): Promise<void> {
@@ -429,12 +514,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
   const transcripts = options.transcripts ?? new Map();
   const stepMs = options.stepMs ?? 0;
   const make = (opts: StartOpts, resumed?: string) =>
-    new ScriptedRunner(
-      resumed ?? opts.sessionId ?? randomUUID(),
-      stepMs,
-      transcripts,
-      opts.agent !== undefined,
-    );
+    new ScriptedRunner(resumed ?? opts.sessionId ?? randomUUID(), stepMs, transcripts, opts);
   return {
     id: 'claude-code',
     capabilities: {
@@ -484,7 +564,11 @@ export function scriptedHistory(transcripts: Transcripts) {
       query.after !== undefined ? begin + (query.afterMax ?? query.limit) : end,
     );
     return Promise.resolve({
-      messages: messages.map((message) => ({ ...message, context: [] })),
+      messages: messages.map((message) => ({
+        ...message,
+        text: message.text.replace(CONTEXT, ''),
+        context: CONTEXT.exec(message.text)?.[1]!.split('\n') ?? [],
+      })),
       start: begin,
       total,
     });

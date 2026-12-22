@@ -14,6 +14,7 @@ export interface AgentEntry {
   about: string;
   context: string[];
   job: number | null;
+  jobTitle?: string;
   received: Received | null;
 }
 
@@ -73,6 +74,7 @@ function entryOf(line: KeptLine): AgentEntry | ReplyEntry {
     about: line.agent,
     context: [],
     job: line.job,
+    ...(line.jobTitle ? { jobTitle: line.jobTitle } : {}),
     received: line.received ?? null,
   };
 }

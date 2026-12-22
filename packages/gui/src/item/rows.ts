@@ -19,3 +19,7 @@ export function optionRows(item: Pick<PendingItem, 'options' | 'question'>): Opt
     option,
   }));
 }
+
+// How many of the rows ending at `bottoms` a view ending at `end` cuts.
+export const cutBelow = (bottoms: readonly number[], end: number): number =>
+  bottoms.filter((bottom) => bottom > end + 1).length;

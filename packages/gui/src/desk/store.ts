@@ -74,7 +74,7 @@ export interface Desk {
   select(target: DeskState['selected']): void;
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
-  createSession(workspace: string, name?: string): Promise<SessionSummary>;
+  createSession(workspace: string, name: string): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server for good.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
@@ -85,14 +85,6 @@ export interface Desk {
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
-  // answers: the main's question, by question index. scope: 'session' also allows what the
-  // permission's sessionGrants list, until the runner ends.
-  resolvePermission(
-    id: string,
-    decision: 'allow' | 'deny',
-    answers?: Record<string, string | string[]>,
-    scope?: 'once' | 'session',
-  ): Promise<void>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
   refresh(): Promise<void>;
   // Each batch of changes the server pushes; returns how to stop.
@@ -503,7 +495,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
-        ...(name ? { name } : {}),
+        name,
         kind: 'active',
       });
       await refreshSessions();
@@ -543,15 +535,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async showConfig(workspace) {
       return connected().request('config.show', workspace ? { workspace } : {});
-    },
-    async resolvePermission(id, decision, answers, scope) {
-      await connected().request('permission.resolve', {
-        id,
-        decision,
-        ...(answers ? { answers } : {}),
-        ...(scope ? { scope } : {}),
-      });
-      await refresh();
     },
     onChanges(listener) {
       changeListeners.add(listener);

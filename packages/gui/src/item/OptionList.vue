@@ -10,7 +10,7 @@ const reveal = () => void nextTick(() => current()?.scrollIntoView({ block: 'nea
 
 onMounted(reveal);
 watch(() => props.active, reveal);
-defineExpose({ focus: () => void nextTick(() => current()?.focus()) });
+defineExpose({ focus: () => void nextTick(() => current()?.focus()), reveal });
 </script>
 
 <template>

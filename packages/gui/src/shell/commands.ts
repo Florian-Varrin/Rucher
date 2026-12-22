@@ -92,6 +92,13 @@ export function isTyping(target: EventTarget | null): boolean {
 
 const plain = (chord: Chord): boolean => !chord.mod && !chord.alt && chord.shift !== true;
 
+// Ctrl+S, O and R would save, open and reload the page wherever no field takes them. It must run
+// after the fields: CodeMirror skips a key already prevented.
+export function keepPage(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+  if (['s', 'o', 'r'].includes(event.key.toLowerCase())) event.preventDefault();
+}
+
 // Runs the first command whose key matches and that is available. An event another handler already
 // took is left alone, so one key never acts twice.
 export function dispatch<Host>(
@@ -134,7 +141,6 @@ export interface CommandHost {
   readonly canMessage: boolean;
   // The message field holds the focus.
   readonly composing: boolean;
-  readonly hasSession: boolean;
   readonly canOpenPending: boolean;
   // An open item or an unsaved plan edit has more to read.
   readonly canOpenDetail: boolean;

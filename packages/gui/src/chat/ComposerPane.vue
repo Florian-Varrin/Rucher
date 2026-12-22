@@ -34,7 +34,7 @@ import {
   toChatImages,
 } from './images.ts';
 import QueuedMessages from './QueuedMessages.vue';
-import { type Chat, type SendMode, threadKey } from './store.ts';
+import { type Chat, type Check, type SendMode, threadKey } from './store.ts';
 import { type QueuedMessage, type Thread, unmarked } from './thread.ts';
 
 const props = defineProps<{
@@ -106,7 +106,7 @@ const compactWarning = computed(() =>
   gauge.value ? contextGauge(gauge.value, !running.value).warning : null,
 );
 const draft = toRef(props.chat.field, 'text');
-const images = ref<PendingImage[]>([]);
+const images = toRef(props.chat.field, 'images');
 const imageNotice = ref<string | null>(null);
 // Bumped when the pending images are emptied: a read begun before it is dropped.
 let epoch = 0;
@@ -235,7 +235,8 @@ async function leaveEdit(key: string): Promise<void> {
   if (content.text.trim() === '' && content.images.length === 0) return;
   if ((await props.chat.drafts.putBack(key, content)) === 'failed') {
     imageNotice.value = PUSH_NOTICE.failed;
-    draft.value ||= content.text;
+    const held = props.chat.unsent.of(key);
+    if (held) held.text ||= content.text;
   }
 }
 let unmounted = false;
@@ -243,19 +244,6 @@ onUnmounted(() => {
   unmounted = true;
   if (target.value) void leaveEdit(threadKey(target.value));
 });
-
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  (_, left) => {
-    if (left) void leaveEdit(left);
-    epoch++;
-    images.value = [];
-    imageNotice.value = null;
-    routeNotice.value = null;
-    pickedId.value = undefined;
-    draftsOpen.value = false;
-  },
-);
 
 const draftList = computed(() =>
   target.value ? (props.chat.drafts.stacks[threadKey(target.value)] ?? []) : [],
@@ -309,16 +297,17 @@ async function keepDraft(): Promise<void> {
   if (written.text.trim() !== '' || written.images.length > 0) {
     const ids = written.images.map((image) => image.id);
     const result = await props.chat.drafts.push(key, written);
-    const unchanged = stillWritten(
-      { key, text: written.text, images: ids },
-      {
-        key: target.value ? threadKey(target.value) : null,
-        text: draft.value,
-        images: images.value.map((image) => image.id),
-      },
-    );
+    const held = props.chat.unsent.of(key);
+    const unchanged =
+      held !== undefined &&
+      stillWritten(
+        { key, text: written.text, images: ids },
+        { key, text: held.text, images: held.images.map((image) => image.id) },
+      );
     if (result === 'saved') {
-      if (unchanged) clearField();
+      if (!unchanged) return;
+      if (target.value && threadKey(target.value) === key) clearField();
+      else props.chat.unsent.drop(key, written.text, ids);
     } else if (result !== 'empty') imageNotice.value = PUSH_NOTICE[result];
     return;
   }
@@ -401,6 +390,20 @@ const editing = ref<{
   hadImages: boolean;
   opened: Parameters<typeof stillWritten>[0];
 } | null>(null);
+
+watch(
+  () => (target.value ? threadKey(target.value) : null),
+  (key, left) => {
+    if (left) void leaveEdit(left);
+    if (key) props.chat.unsent.show(key);
+    epoch++;
+    imageNotice.value = null;
+    routeNotice.value = null;
+    pickedId.value = undefined;
+    draftsOpen.value = false;
+  },
+  { immediate: true },
+);
 
 const empty = computed(() => draft.value === '' && images.value.length === 0);
 watch(empty, (now) => {
@@ -489,7 +492,7 @@ function withdraw(id: string): void {
 // Ctrl+Enter: into the running turn, whatever it is pointed at.
 async function steer(): Promise<void> {
   const shown = target.value;
-  if (!shown) return;
+  if (!shown || offline()) return;
   if (draftsOpen.value) {
     const item = draftList.value.find((each) => each.id === draftPick.value);
     if (item) await sendDraft(item, 'steer');
@@ -562,13 +565,35 @@ async function draftKey(action: ComposerAction): Promise<void> {
   }
 }
 
+// Said after a send the lost connection held back, until it is open again.
+const heldBack = ref(false);
+function offline(): boolean {
+  heldBack.value = state.connection !== 'open';
+  return heldBack.value;
+}
+
+const CHECK_NOTES: Record<Check['state'], string> = {
+  checking: 'Connection lost while sending: checking whether the server has this message',
+  missing: 'Connection lost while sending, and the server does not show this message',
+  unknown:
+    'Connection lost while sending: this message may have been sent, look before sending again',
+};
+const checks = computed(() => {
+  const key = target.value && threadKey(target.value);
+  return Object.entries(props.chat.checks)
+    .filter(([, check]) => check.key === key)
+    .map(([id, { state: at, text }]) => ({ id, note: CHECK_NOTES[at], text: text || '[image]' }));
+});
+
 // From Enter until the text leaves the composer: attaching or a command may take a while.
 let sending = false;
 
 async function send(mode: SendMode = 'queue'): Promise<void> {
   const shown = target.value;
-  if (!shown || !canWrite.value || sending) return;
+  if (!shown || !canWrite.value || sending || offline()) return;
   if (editing.value) return void save();
+  const key = threadKey(shown);
+  const here = () => target.value !== null && threadKey(target.value) === key;
   const call = slashCall(draft.value, props.commands ?? []);
   routeNotice.value = call?.type === 'notice' ? call.text : null;
   if (call?.type === 'notice') return;
@@ -576,8 +601,8 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
     const typed = draft.value;
     sending = true;
     const notice = await call.command.run(call.args).finally(() => (sending = false));
-    if (notice) routeNotice.value = notice;
-    else if (draft.value === typed) draft.value = '';
+    if (!notice) props.chat.unsent.drop(key, typed);
+    else if (here()) routeNotice.value = notice;
     return;
   }
   const moves = session.value!.can.takeOver;
@@ -585,7 +610,8 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
   const from = moves ? { session: shown.session, agent: null } : shown;
   const text = draft.value;
   const pending = images.value;
-  const here = () => target.value !== null && threadKey(target.value) === threadKey(from);
+  const sent = pending.map((image) => image.id);
+  let left = false;
   sending = true;
   try {
     const result = await props.chat.submit(from, text, {
@@ -597,17 +623,17 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       mode,
       ...(moves ? { mainOnly: true, attach: () => props.attach(shown) } : {}),
       beforeSend() {
+        left = true;
         sending = false;
-        if (draft.value === text) draft.value = '';
+        props.chat.unsent.drop(key, text, sent);
         if (!here()) return;
         emit('sent');
-        images.value = [];
         imageNotice.value = null;
       },
     });
     if (result === 'launched') {
-      routeNotice.value = null;
-      draft.value = '';
+      props.chat.unsent.drop(key, text);
+      if (here()) routeNotice.value = null;
     } else if (result === 'failed') {
       const now = { key: target.value ? threadKey(target.value) : null, text: draft.value };
       if (
@@ -621,7 +647,8 @@ async function send(mode: SendMode = 'queue'): Promise<void> {
       } else await props.chat.keepUnsent(from, { text, images: pending });
     }
   } finally {
-    sending = false;
+    // Another send may have begun since this one left.
+    if (!left) sending = false;
   }
 }
 
@@ -638,10 +665,12 @@ function key(event: KeyboardEvent): void {
     if (props.desk.platform.id === 'web') {
       editorNotice.value = 'The editor opens in the desktop app.';
     } else {
+      const written = target.value && threadKey(target.value);
       void props.desk.platform
         .editText(draft.value)
         .then((edited) => {
-          if (edited !== null) draft.value = edited;
+          const held = written ? props.chat.unsent.of(written) : undefined;
+          if (edited !== null && held) held.text = edited;
         })
         .catch((error: unknown) => {
           editorNotice.value = String((error as Error)?.message ?? error);
@@ -678,6 +707,17 @@ function stop(): void {
 <template>
   <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
     {{ editorNotice }}
+  </p>
+  <p
+    v-if="heldBack && state.connection !== 'open'"
+    class="hint"
+    role="status"
+    data-testid="offline"
+  >
+    Not connected to a Rucher server: what you wrote is kept, send it once it is back.
+  </p>
+  <p v-for="check in checks" :key="check.id" class="hint check" role="status" data-testid="check">
+    {{ check.note }}: {{ check.text }}
   </p>
   <p v-if="routeNotice" class="hint" role="status" data-testid="route-notice">
     {{ routeNotice }}
@@ -744,12 +784,11 @@ function stop(): void {
       ref="composer"
       v-model="draft"
       :vim="vimStore.on"
+      :conversation="target ? threadKey(target) : undefined"
       :label="`Message to ${recipient}`"
       :placeholder="placeholder"
       :suggest="suggestFor"
-      :disabled="state.connection !== 'open'"
       :claim="claim"
-      @mode="vimStore.mode = $event"
       @keydown="key"
     />
     <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
@@ -838,6 +877,11 @@ function stop(): void {
   padding: 0 14px;
   color: var(--danger, #f87171);
   font-size: var(--fs-s, 11px);
+}
+.check {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .queue {
   margin: 0;

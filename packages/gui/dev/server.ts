@@ -3,12 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { WebSocketServer } from 'ws';
+import { registerInterface } from '@rucher/core';
+import { claudeCode } from '@rucher/harness-claude-code';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts';
 import { startRelay } from './relay.ts';
 import { seed, seedServerSession } from './seed.ts';
 
-// The Rucher server on a throwaway home, seeded, behind the WebSocket relay.
+// The Rucher server on a throwaway home, seeded, behind the WebSocket relay. SIGUSR2 restarts the
+// server on the same home; SIGUSR1 cuts every client's connection.
 
 const { values } = parseArgs({ options: { port: { type: 'string', default: '0' } } });
 
@@ -29,6 +32,8 @@ async function shutdown(code: number): Promise<void> {
 process.on('SIGINT', () => void shutdown(0));
 process.on('SIGTERM', () => void shutdown(0));
 
+registerInterface(claudeCode);
+
 try {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -38,14 +43,28 @@ try {
   };
   seed(env, root);
   const transcripts: Transcripts = new Map();
-  const running = await startServer({
-    env,
-    version: '0.0.0-dev',
-    harness: () => scriptedHarness({ transcripts, stepMs: 250 }),
-    history: scriptedHistory(transcripts),
-    idleMinutes: 0,
-  });
+  const start = () =>
+    startServer({
+      env,
+      version: '0.0.0-dev',
+      harness: () => scriptedHarness({ transcripts, stepMs: 250 }),
+      history: scriptedHistory(transcripts),
+      idleMinutes: 0,
+    });
+  const running = await start();
   server = running;
+  const cut = () => wss?.clients.forEach((ws) => ws.terminate());
+  process.on('SIGUSR1', cut);
+  process.on('SIGUSR2', () => {
+    void (async () => {
+      cut();
+      await server?.stop();
+      server = await start();
+    })().catch((error) => {
+      console.error(error);
+      void shutdown(1);
+    });
+  });
   await seedServerSession(env, running.socketPath, root);
 
   const relay = await startRelay(running.socketPath, Number(values.port));

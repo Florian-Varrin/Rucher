@@ -10,8 +10,6 @@ const props = defineProps<{
   desk: Desk;
   session: TreeSession;
   workspace: string | null;
-  // Whether a composer shows, the only field whose vim mode is known here.
-  composing: boolean;
 }>();
 const state = props.desk.state;
 
@@ -43,7 +41,7 @@ watch(
 
 <template>
   <p class="status" data-testid="status-line">
-    <span v-if="composing && vimStore.on" class="vim" data-testid="vim-mode">{{
+    <span v-if="vimStore.on && vimStore.mode" class="vim" data-testid="vim-mode">{{
       vimStore.mode.toUpperCase()
     }}</span>
     <span v-if="run" class="run">{{ run }}</span>

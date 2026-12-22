@@ -111,7 +111,7 @@ test('a refused save keeps the text, shows the newer version, then saves over it
     base: 2,
     refused: { version: 2, content: 'one\nredone' },
   });
-  expect(view.state.error).toBe('The plan changed');
+  expect(view.state.saveError).toBe('The plan changed');
   await view.save();
   expect(view.edit()).toBeUndefined();
   expect(server.versions.at(-1)!.content).toBe('one\ntwo\nmine');
@@ -123,7 +123,10 @@ test('a text is kept when the connection is cut, the modal closes or the app rel
   server.fail(new Error('Not connected to a Rucher server'));
   await view.save();
   expect(view.edit()?.text).toBe('mine');
-  expect(view.state.error).toBe('Not connected to a Rucher server');
+  expect(view.state.saveError).toBe('Not connected to a Rucher server');
+  server.fail(null);
+  await view.load();
+  expect(view.state.saveError).toBe('Not connected to a Rucher server');
 
   modal.open({ type: 'plan', session: 's1', agent: 'cart' });
   modal.close();

@@ -39,6 +39,22 @@ function modeOf(): VimMode {
   return state.visualMode ? 'visual' : 'normal';
 }
 
+function report(mode: VimMode = modeOf()): void {
+  if (host.value?.contains(document.activeElement)) vimStore.report(host.value, mode);
+}
+
+function left(event: FocusEvent): void {
+  if (host.value && !host.value.contains(event.relatedTarget as Node | null)) {
+    vimStore.report(host.value, null);
+  }
+}
+
+function watchMode(): void {
+  const cm = view && getCM(view);
+  cm?.on('vim-mode-change', (event: { mode: VimMode }) => report(event.mode));
+  report();
+}
+
 const esc = escGuard();
 
 // A dialog's field opens in insert mode, whatever vim's own default.
@@ -131,10 +147,13 @@ onMounted(() => {
 });
 
 onMounted(() => {
-  if (vimStore.on) enterInsert();
+  if (!vimStore.on) return;
+  enterInsert();
+  watchMode();
 });
 
 onBeforeUnmount(() => {
+  if (host.value) vimStore.report(host.value, null);
   view?.destroy();
   view = null;
 });
@@ -150,7 +169,9 @@ watch(
   () => vimStore.on,
   (on) => {
     view?.dispatch({ effects: vimSlot.reconfigure(vimExtension(on)) });
-    if (on) enterInsert();
+    if (!on) return;
+    enterInsert();
+    watchMode();
   },
 );
 watch(
@@ -170,5 +191,12 @@ defineExpose({ focus: () => view?.focus(), type });
 </script>
 
 <template>
-  <div ref="host" class="text-editor" @keydown.capture="leaveOnTab" @keydown="esc.settle" />
+  <div
+    ref="host"
+    class="text-editor"
+    @keydown.capture="leaveOnTab"
+    @keydown="esc.settle"
+    @focusin="report()"
+    @focusout="left"
+  />
 </template>

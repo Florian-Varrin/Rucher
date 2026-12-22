@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
 import type { Client, EventName, EventPayload, NextType, PendingItem } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -374,4 +376,68 @@ test('a bare client summarizes a report, and runs a loop on a report to its end'
   const { summary } = await client.request('agent.report', { session: id, agent: 'ttl' });
   expect(summary!.step!.run.status).toBe('done');
   expect(launched.step!.run.id).toBe(summary!.step!.run.id);
+});
+
+test('a bare client applies, commits and unblocks through the list and the reply alone', async () => {
+  const { host, client, id, running, handIn } = await bare();
+  const list = async () => (await client.request('pending.list', { session: id })).items;
+  const waiting = async (type: PendingItem['type']) => {
+    await expect.poll(async () => (await list()).some((item) => item.type === type)).toBe(true);
+    return (await list()).find((item) => item.type === type)!;
+  };
+  const reply = (item: PendingItem, label: string) => {
+    const option = item.options.find((entry) => entry.label === label)!;
+    expect(
+      option,
+      `${label}: ${item.options.map((entry) => entry.label).join(', ')}`,
+    ).toBeDefined();
+    return client.request('pending.reply', { session: id, item: item.id, option: option.id });
+  };
+  const launch = async (name: string, kind: string) => {
+    await client.request('agent.create', {
+      session: id,
+      name,
+      task: 'Expire carts',
+      kind,
+      mode: 'cold',
+      mission: 'Expire carts',
+    });
+    await running(name);
+  };
+
+  await launch('ttl', 'implement');
+  const worktree = host.harness.runners.findLast((runner) => runner.opts.agent)!.opts.cwd;
+  writeFileSync(join(worktree, 'cart.ts'), 'export {};\n');
+  await handIn('ttl', IMPLEMENTED);
+
+  // Apply and commit are the session's to do, and each line says so.
+  const applied = await reply(await waiting('apply'), 'Apply');
+  expect(applied.line).toMatchObject({ to: { type: 'session' }, sent: 'Apply ttl.' });
+  await client.request('chat.send', {
+    session: id,
+    target: { to: 'main' },
+    text: 'call agent_step {"name":"ttl","step":"applied"}',
+  });
+  const commit = await waiting('commit');
+  const committed = await reply(commit, commit.options.find((entry) => entry.turn)!.label);
+  expect(committed.line).toMatchObject({ to: { type: 'session' } });
+
+  await launch('stuck', 'research');
+  await handIn('stuck', '', {
+    blocked: { on: 'environment', cause: 'redis is down', tried: 'ping' },
+  });
+  const blocked = await waiting('blocked');
+  expect(blocked.text).toBe('redis is down');
+  const resumed = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'stuck' && payload.text.includes('redis is back'),
+  );
+  const sent = await client.request('pending.reply', {
+    session: id,
+    item: blocked.id,
+    text: 'redis is back',
+  });
+  expect(sent.line).toMatchObject({ to: { type: 'agent', name: 'stuck' } });
+  await resumed;
 });

@@ -38,7 +38,7 @@ export function specPath(root: string): string {
   return join(root, 'docs', 'cache.md');
 }
 
-// A known state for the desk: a Claude Code session whose agents wait on each gesture.
+// A known state: a Claude Code session whose agents wait on each gesture.
 export function seed(env: NodeJS.ProcessEnv, root: string): void {
   const repos = REPOS.map((name) => join(root, 'repos', name));
   for (const repo of repos) gitRepo(repo);
@@ -86,8 +86,8 @@ export function seed(env: NodeJS.ProcessEnv, root: string): void {
 
 // A server session with a reference document and an agent launched from a client, whose main
 // waits on a permission: the launch reaches the main with that message, as a line of its context.
-// Its agents wait on each card: questions, findings, and a running one on a permission; on the
-// report card, a research agent to inject or promote and one blocked by its environment. A second
+// Its agents wait on each gesture: questions, findings, and a running one on a permission; with a
+// report, a research agent to inject or promote and one blocked by its environment. A second
 // server session's main asks with AskUserQuestion.
 export async function seedServerSession(
   env: NodeJS.ProcessEnv,
@@ -119,7 +119,7 @@ export async function seedServerSession(
     try {
       const carnet = store.workspace(WORKSPACE);
       carnet.table.set(session.id, { text: 'deps: add the cache client' });
-      seedCards(carnet, session.id, root);
+      seedWaiting(carnet, session.id, root);
     } finally {
       store.close();
     }
@@ -155,7 +155,7 @@ function writeReport(root: string, name: string, text: string): string {
   return path;
 }
 
-function seedCards(carnet: Carnet, session: string, root: string): void {
+function seedWaiting(carnet: Carnet, session: string, root: string): void {
   const { id: cache } = carnet.jobs.open(session, 'Cache the product reads');
   const { id: redis } = carnet.jobs.open(session, 'Keep Redis within bounds');
   carnet.agents.start(session, {

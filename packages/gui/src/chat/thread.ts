@@ -64,6 +64,7 @@ export interface AgentItem {
   agent: string;
   text: string;
   job: number | null;
+  jobTitle?: string | undefined;
   received?: Received | undefined;
 }
 
@@ -99,6 +100,7 @@ export interface JobEventsItem {
   id: string;
   at: string;
   job: number | null;
+  jobTitle?: string | undefined;
   events: AgentItem[];
 }
 
@@ -305,6 +307,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
             agent: event.about,
             text: event.text,
             job: event.job ?? null,
+            jobTitle: event.jobTitle,
           });
         }
         break;
@@ -471,6 +474,7 @@ function entryItems(entry: HistoryEntry): EntryItems {
       agent: entry.about ?? '',
       text,
       job: entry.job ?? null,
+      jobTitle: entry.jobTitle,
       ...received,
     };
     return { entry, key, at: entry.at, items: [item] };
@@ -724,6 +728,7 @@ function groupEvents(items: readonly (ThreadItem | WorkItem)[]): ViewItem[] {
         id: `events-${item.id}`,
         at: item.at,
         job: item.job,
+        jobTitle: item.jobTitle,
         events: [item],
       });
     }
@@ -782,11 +787,4 @@ export function thoughtLabel(thoughts: Reasoning[]): string {
   return seconds < 60
     ? `Thought for ${seconds}s`
     : `Thought for ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-export function formatDuration(durationMs: number | null): string | null {
-  if (durationMs === null) return null;
-  if (durationMs < 1000) return '< 1 s';
-  const seconds = Math.round(durationMs / 1000);
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }

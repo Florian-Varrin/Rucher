@@ -72,6 +72,7 @@ export class Relay {
         kind: 'agent',
         about: line.agent,
         ...(line.job ? { job: line.job } : {}),
+        ...(line.jobTitle ? { jobTitle: line.jobTitle } : {}),
         text: line.text,
         at: line.at,
       });

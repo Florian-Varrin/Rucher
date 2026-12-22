@@ -4,8 +4,6 @@ import type { JobEventsItem, Received } from './thread.ts';
 
 const props = defineProps<{
   item: JobEventsItem;
-  // The job's title, when the session still lists it.
-  job?: string | undefined;
   receivedOf: (line: { id: string; received?: Received | undefined }) => Received | undefined;
 }>();
 const open = ref(false);
@@ -22,7 +20,8 @@ const events = computed(() =>
         <circle cx="9" cy="9" r="3.5" />
       </svg>
       <span class="text"
-        ><span v-if="job" class="job">{{ job }} · </span>{{ last.text }}</span
+        ><span v-if="item.jobTitle" class="job">{{ item.jobTitle }} · </span
+        ><span v-if="last.agent">{{ last.agent }} · </span>{{ last.text }}</span
       >
       <span v-if="events.length > 1" class="more">+{{ events.length - 1 }}</span>
       <span class="chevron" aria-hidden="true">{{ open ? '▾' : '▸' }}</span>
@@ -39,7 +38,9 @@ const events = computed(() =>
     </button>
     <div v-if="open" class="detail" data-testid="line-detail">
       <div v-for="event in events" :key="event.id" class="event">
-        <span>{{ event.text }}</span>
+        <span
+          ><template v-if="event.agent">{{ event.agent }} · </template>{{ event.text }}</span
+        >
         <template v-if="event.got">
           <span class="label">Exact text received by the session</span>
           <pre data-testid="received-text">{{ event.got.text }}</pre>

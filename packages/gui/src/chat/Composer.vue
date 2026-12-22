@@ -15,29 +15,30 @@ import { getCM, Vim, vim } from '@replit/codemirror-vim';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { baseExtensions, leaveOnTab } from '../ui/codemirror.ts';
 import type { Suggested } from './complete.ts';
+import { vimStore } from '../ui/vim.ts';
 import { type ComposerAction, escapeAction, type VimMode, withoutAltArrows } from './composer.ts';
 
 const props = defineProps<{
   modelValue: string;
   vim: boolean;
-  disabled: boolean;
   placeholder: string;
   label: string;
+  // Whose text this is: another one starts its own undo history.
+  conversation?: string | undefined;
   suggest?: ((text: string) => Promise<Suggested | null>) | undefined;
   // What a key does besides editing: the action is run by the time it returns.
   claim: (event: KeyboardEvent, vim: VimMode | null) => ComposerAction | null;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
-  mode: [mode: VimMode];
 }>();
 
 const host = ref<HTMLElement | null>(null);
 let view: EditorView | null = null;
 const vimSlot = new Compartment();
-const editable = new Compartment();
 const attributes = new Compartment();
 const hint = new Compartment();
+const past = new Compartment();
 
 function vimState() {
   const cm = view && getCM(view);
@@ -59,8 +60,18 @@ function enterInsert(): void {
 
 function watchMode(): void {
   const cm = view && getCM(view);
-  cm?.on('vim-mode-change', (event: { mode: VimMode }) => emit('mode', event.mode));
-  emit('mode', modeOf());
+  cm?.on('vim-mode-change', (event: { mode: VimMode }) => report(event.mode));
+  report();
+}
+
+function report(mode: VimMode = modeOf()): void {
+  if (host.value?.contains(document.activeElement)) vimStore.report(host.value, mode);
+}
+
+function left(event: FocusEvent): void {
+  if (host.value && !host.value.contains(event.relatedTarget as Node | null)) {
+    vimStore.report(host.value, null);
+  }
 }
 
 // A vim command half typed takes the next key.
@@ -164,10 +175,6 @@ function contentAttributes() {
   });
 }
 
-function editableState() {
-  return [EditorView.editable.of(!props.disabled), EditorState.readOnly.of(props.disabled)];
-}
-
 onMounted(() => {
   view = new EditorView({
     parent: host.value!,
@@ -177,12 +184,11 @@ onMounted(() => {
         escape,
         vimSlot.of(props.vim ? vim() : []),
         popup,
-        history(),
+        past.of(history()),
         keymap.of([...withoutAltArrows(defaultKeymap), ...historyKeymap]),
         ...baseExtensions,
         hint.of(placeholderText(props.placeholder)),
         attributes.of(contentAttributes()),
-        editable.of(editableState()),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString());
         }),
@@ -196,19 +202,25 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (host.value) vimStore.report(host.value, null);
   view?.destroy();
   view = null;
 });
 
 watch(
-  () => props.modelValue,
-  (value) => {
-    if (!view || value === view.state.doc.toString()) return;
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: value },
-      // A text brought back is written on from its end.
-      selection: { anchor: value.length },
-    });
+  () => [props.modelValue, props.conversation] as const,
+  ([value, conversation], [, before]) => {
+    if (!view) return;
+    if (value !== view.state.doc.toString()) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: value },
+        // A text brought back is written on from its end.
+        selection: { anchor: value.length },
+      });
+    }
+    if (conversation === before) return;
+    view.dispatch({ effects: past.reconfigure([]) });
+    view.dispatch({ effects: past.reconfigure(history()) });
   },
 );
 watch(
@@ -220,10 +232,6 @@ watch(
       watchMode();
     }
   },
-);
-watch(
-  () => props.disabled,
-  () => view?.dispatch({ effects: editable.reconfigure(editableState()) }),
 );
 watch(
   () => props.label,
@@ -243,5 +251,5 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="editor" @keydown.capture="capture" />
+  <div ref="host" class="editor" @keydown.capture="capture" @focusin="report()" @focusout="left" />
 </template>

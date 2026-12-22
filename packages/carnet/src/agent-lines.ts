@@ -14,6 +14,7 @@ export interface AgentLine {
   at: string;
   text: string;
   job: number | null;
+  jobTitle?: string;
 }
 
 // `at` is when the change happened, not when it was read.
@@ -27,6 +28,7 @@ export function addAgentLines(
     const insert = ctx.db.prepare(
       'INSERT INTO agent_lines (id, session, agent, at, text, job) VALUES (?, ?, ?, ?, ?, ?)',
     );
+    const title = ctx.db.prepare('SELECT title FROM jobs WHERE id = ? AND session = ?');
     return lines.map((line) => {
       const stored = {
         id: randomUUID(),
@@ -37,7 +39,8 @@ export function addAgentLines(
         job: line.job ?? null,
       };
       insert.run(stored.id, session, stored.agent, at, stored.text, stored.job);
-      return stored;
+      const found = title.get(stored.job, session) as { title: string } | undefined;
+      return found ? { ...stored, jobTitle: found.title } : stored;
     });
   });
 }
@@ -46,10 +49,13 @@ export function addAgentLines(
 export function listAgentLines(ctx: Ctx, session: string, limit = AGENT_LINES_PAGE): AgentLine[] {
   const rows = ctx.db
     .prepare(
-      'SELECT id, session, agent, at, text, job FROM agent_lines WHERE session = ? ORDER BY at DESC, rowid DESC LIMIT ?',
+      `SELECT line.id, line.session, line.agent, line.at, line.text, line.job, jobs.title AS jobTitle
+       FROM agent_lines AS line
+       LEFT JOIN jobs ON jobs.id = line.job AND jobs.session = line.session
+       WHERE line.session = ? ORDER BY line.at DESC, line.rowid DESC LIMIT ?`,
     )
-    .all(session, limit) as unknown as AgentLine[];
-  return rows.reverse();
+    .all(session, limit) as unknown as (AgentLine & { jobTitle: string | null })[];
+  return rows.reverse().map(({ jobTitle, ...line }) => (jobTitle ? { ...line, jobTitle } : line));
 }
 
 export function purgeAgentLines(ctx: Ctx, olderThanDays = AGENT_LINES_KEEP_DAYS): number {

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Markdown from '../chat/Markdown.vue';
 import type { Desk } from '../desk/store.ts';
 import TextEditor from '../ui/TextEditor.vue';
+import { vimStore } from '../ui/vim.ts';
 import { createPlanView } from './plan.ts';
 import { onChanged } from './read.ts';
 import { changed, type Modal } from './store.ts';
@@ -101,7 +102,9 @@ defineExpose({ keydown, escape: () => view.escape(), focus });
 
 <template>
   <div class="view" data-testid="plan-view">
-    <p v-if="state.error" class="error" role="alert" data-testid="plan-error">{{ state.error }}</p>
+    <p v-if="state.saveError ?? state.error" class="error" role="alert" data-testid="plan-error">
+      {{ state.saveError ?? state.error }}
+    </p>
     <p v-if="state.updated" class="notice" role="status" data-testid="plan-updated">
       {{ state.updated }}
     </p>
@@ -181,7 +184,11 @@ defineExpose({ keydown, escape: () => view.escape(), focus });
       <p v-else-if="dirty" data-testid="plan-dirty">Unsaved changes · Ctrl+S saves a version</p>
       <p v-else-if="editedLine" data-testid="plan-edited">{{ editedLine }}</p>
       <p class="keys">
-        <template v-if="edit">Ctrl+S save · Esc leaves the edit</template>
+        <template v-if="edit">
+          <span v-if="vimStore.on && vimStore.mode" data-testid="plan-vim-mode"
+            >{{ vimStore.mode.toUpperCase() }} · </span
+          >Ctrl+S save · Esc leaves the edit
+        </template>
         <template v-else>
           <template v-if="editable">E edit · </template>Esc close · decided in the thread
         </template>

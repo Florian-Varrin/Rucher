@@ -9,7 +9,6 @@ import {
   appendHistoryEvents,
   applyEvent,
   endTurn,
-  formatDuration,
   loadHistory,
   mergeTool,
   newThread,
@@ -295,10 +294,6 @@ test('a failed call reads its first line, and its input is shown whole', () => {
   const error = `INVALID_DELIVERABLE: ${'the report misses its sections '.repeat(4)}\nsee the contract`;
   expect(failureText(error)).toMatch(/…$/);
   expect(failureDetail([{ type: 'text', text: `\n${error}` }])).toBe(error);
-  expect(formatDuration(null)).toBeNull();
-  expect(formatDuration(400)).toBe('< 1 s');
-  expect(formatDuration(7200)).toBe('7 s');
-  expect(formatDuration(95_000)).toBe('1 min 35 s');
 });
 
 test("the main's context lines fold before the message they came with, live or from history", () => {
@@ -986,4 +981,20 @@ test('the snapshot tells a compaction begun before the client came, until an eve
   expect(isCompacting({ snapshot, compactions: {} }, 's1', 'a')).toBe(true);
   expect(isCompacting({ snapshot, compactions: {} }, 's1', null)).toBe(false);
   expect(isCompacting({ snapshot, compactions: { 's1/a': false } }, 's1', 'a')).toBe(false);
+});
+
+test("grouped job lines carry the job's title, open or closed", () => {
+  const thread = newThread('full');
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'ag1',
+    kind: 'agent',
+    about: 'a',
+    job: 1,
+    jobTitle: 'Cache layer',
+    text: 'closed',
+    at: '2026-12-02T00:00:00.000Z',
+  });
+  expect(workItems(thread.items)[0]).toMatchObject({ kind: 'events', jobTitle: 'Cache layer' });
 });

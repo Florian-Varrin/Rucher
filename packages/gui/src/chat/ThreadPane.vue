@@ -42,7 +42,6 @@ const props = defineProps<{
   running: boolean;
   permissions: readonly PendingPermission[];
   compacting: boolean;
-  jobTitle?: ((job: number) => string | undefined) | undefined;
 }>();
 
 const target = computed(() => props.target);
@@ -323,13 +322,7 @@ defineExpose({ followBottom: () => follow.reset() });
     <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
     <template v-for="(item, index) in items" :key="item.id">
       <NewMarker v-if="marker?.id === item.id" :fading="fading" />
-      <ThreadItem
-        :item="item"
-        :label="label(index)"
-        :waiting="waitingOn"
-        :job-title="jobTitle"
-        :received-of="received"
-      />
+      <ThreadItem :item="item" :label="label(index)" :waiting="waitingOn" :received-of="received" />
     </template>
     <li
       v-if="served && workRow"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue';
+import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import {
@@ -87,7 +88,7 @@ function focus(): void {
   (rows.find((item) => item.tabIndex === 0) ?? rows[0])?.focus();
 }
 
-defineExpose({ focus });
+defineExpose({ focus, openNew });
 
 function closeNew(): void {
   creating.open = false;
@@ -95,12 +96,14 @@ function closeNew(): void {
 }
 
 async function createSession(): Promise<void> {
-  if (creating.busy || !workspaceName.value) return;
+  const name = creating.name.trim();
+  if (creating.busy || !workspaceName.value || !name) return;
   creating.busy = true;
   creating.error = null;
   try {
-    await props.desk.createSession(workspaceName.value, creating.name.trim() || undefined);
+    await props.desk.createSession(workspaceName.value, name);
     creating.open = false;
+    void focusComposer();
   } catch (error) {
     creating.error = (error as Error).message;
   } finally {
@@ -281,12 +284,16 @@ function key(
         <input
           v-model="creating.name"
           type="text"
-          placeholder="Name (optional)"
-          aria-label="Session name, optional"
+          placeholder="Name"
+          aria-label="Session name"
           data-testid="new-session-name"
           :disabled="creating.busy"
         />
-        <button type="submit" data-testid="new-session-create" :disabled="creating.busy">
+        <button
+          type="submit"
+          data-testid="new-session-create"
+          :disabled="creating.busy || !creating.name.trim()"
+        >
           Create
         </button>
         <button type="button" data-testid="new-session-cancel" @click="closeNew">Cancel</button>

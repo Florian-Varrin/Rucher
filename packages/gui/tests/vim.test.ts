@@ -77,3 +77,16 @@ test('the Esc guard prevents only the Esc it kept, never a later key', () => {
   guard.settle(closing);
   expect(closing.prevented).toBe(false);
 });
+
+test('the vim mode is the one of the field that has the focus', () => {
+  const vim = createVim(undefined);
+  const composer = {};
+  const answer = {};
+  expect(vim.mode).toBeNull();
+  vim.report(composer, 'insert');
+  vim.report(answer, 'normal');
+  vim.report(composer, null);
+  expect(vim.mode).toBe('normal');
+  vim.report(answer, null);
+  expect(vim.mode).toBeNull();
+});

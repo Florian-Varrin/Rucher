@@ -43,8 +43,13 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   const runner = desk.state.snapshot!.runners[0]!;
   expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
-  await desk.resolvePermission('perm-3', 'allow');
-  await desk.resolvePermission('perm-ask', 'allow', { 0: 'Redis' });
+  await desk.request('permission.resolve', { id: 'perm-3', decision: 'allow' });
+  await desk.request('permission.resolve', {
+    id: 'perm-ask',
+    decision: 'allow',
+    answers: { 0: 'Redis' },
+  });
+  await desk.refresh();
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
 });
 
@@ -75,12 +80,13 @@ test('a new session is created active in its workspace, listed and selected', as
   ]);
   expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 
-  const unnamed = await desk.createSession('shop');
-  expect(unnamed.name).toBeNull();
+  await expect(
+    desk.request('session.create', { workspace: 'shop', kind: 'active' }),
+  ).rejects.toThrow('An active session needs a name');
   await expect(desk.createSession('shop', 'ttl')).rejects.toThrow(
     'A session named "ttl" already exists',
   );
-  expect(desk.state.selected).toEqual({ session: unnamed.id, agent: null });
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 });
 
 test('the desk shows the harness warning from server.status', async () => {

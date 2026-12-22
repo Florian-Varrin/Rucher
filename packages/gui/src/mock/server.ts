@@ -805,6 +805,7 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
       }
       case 'session.create': {
         const name = typeof params.name === 'string' ? params.name : null;
+        if (!name && params.kind === 'active') throw new Error('An active session needs a name');
         if (name && sessions.some((session) => session.name === name)) {
           throw new Error(`A session named "${name}" already exists`);
         }

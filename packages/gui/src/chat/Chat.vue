@@ -64,7 +64,6 @@ const item = computed(() => {
   return current && current.session === session.value?.id ? current.item : null;
 });
 const waiting = computed(() => session.value?.pending.length ?? 0);
-const jobTitle = (job: number) => session.value?.view?.jobs.find((one) => one.id === job)?.title;
 const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
 defineExpose({ focusItem: () => itemDock.value?.focus() });
 const dormant = computed(() => session.value?.age === 'dormant');
@@ -306,7 +305,6 @@ function setMode(mode: StreamMode): void {
         :running="running"
         :permissions="permissions"
         :compacting="compacting"
-        :job-title="jobTitle"
       />
       <ItemDock
         :unsaved="unsavedItem"

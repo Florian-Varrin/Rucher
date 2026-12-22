@@ -275,7 +275,8 @@ test('an agent launched from a client runs its own thread, and its launch reache
   expect(launch).toHaveLength(1);
   expect(launch![0]).toContain('cache-lib');
   const main = (await client.request('chat.history', { session })).messages;
-  expect(main[0]!.text).toMatch(/^<rucher-context>\n.*cache-lib[\s\S]*<\/rucher-context>\n\nask /);
+  expect(main[0]!.text).toMatch(/^ask /);
+  expect(main[0]!.context?.join('\n')).toContain('cache-lib');
 
   const answered = replied();
   await client.request('chat.send', {

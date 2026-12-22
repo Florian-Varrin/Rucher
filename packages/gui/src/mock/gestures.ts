@@ -60,9 +60,9 @@ function agentView(name: string, kind: string, status: string, action: string): 
 }
 
 // The fixtures' plan with questions, review with findings and an implement agent waiting on a
-// permission, in the fixture session, plus the main's AskUserQuestion: the gestures' cards and
-// in-place permissions can be clicked without a server. A research agent to inject and one blocked
-// by its environment take the report card's gestures. A launch is the mock server's.
+// permission, in the fixture session, plus the main's AskUserQuestion: every gesture can be played
+// without a server. A research agent to inject and one blocked by its environment take the gestures
+// on a report. A launch is the mock server's.
 export function mockGestures(state: Snapshot, changed: (session: string) => void) {
   const session = state.workspaces[0]!.sessions[0]!;
   const questions = structuredClone(questionsList.response.result.questions) as QuestionData[];

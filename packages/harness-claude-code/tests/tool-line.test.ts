@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { answersByText, questionOf } from '../src/sdk/tool-line.ts';
+import { answersByText, describeTool, questionOf } from '../src/sdk/tool-line.ts';
 
 const input = {
   questions: [
@@ -38,4 +38,10 @@ test('answers by index come back by question text, a multi-select joined by comm
     'Which client?': 'ioredis',
     'Which flags?': 'a, b',
   });
+});
+
+test('a line flattens layout only, never a space that is part of a command', () => {
+  expect(describeTool('Bash', { command: ' rm a\u00a0b\n\tc\u3000d ' }).line).toBe(
+    'runs `rm a\u00a0b c\u3000d`',
+  );
 });

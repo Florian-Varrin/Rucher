@@ -12,7 +12,6 @@ const props = defineProps<{
   item: ViewItem;
   label: string;
   waiting: (tool: ToolCall) => boolean;
-  jobTitle?: ((job: number) => string | undefined) | undefined;
   receivedOf?:
     | ((line: { id: string; received?: Received | undefined }) => Received | undefined)
     | undefined;
@@ -80,12 +79,7 @@ function contextLabel(lines: string[]): string {
         <pre v-if="got && open" class="received" data-testid="received-text">{{ got.text }}</pre>
       </template>
       <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
-      <JobEvents
-        v-else-if="item.kind === 'events'"
-        :item="item"
-        :job="item.job === null ? undefined : jobTitle?.(item.job)"
-        :received-of="received"
-      />
+      <JobEvents v-else-if="item.kind === 'events'" :item="item" :received-of="received" />
       <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     </div>
   </li>

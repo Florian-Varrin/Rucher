@@ -247,3 +247,25 @@ test('the main history merges the lines into the conversation by time, and takes
   const after = await client.request('chat.history', { session: session.id, after: id });
   expect(after.messages.map((entry) => entry.id)).toEqual(['a1']);
 });
+
+test("an agent's line names its job once it has closed, live and in the history", async () => {
+  const { client, session } = await boot();
+  const launched = lineOf(client, /^launched/);
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Expire carts after a day',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find how carts expire',
+    job: 'Cart expiry',
+  });
+  expect(await launched).toMatchObject({ jobTitle: 'Cart expiry' });
+  const closed = lineOf(client, /^closed/);
+  await client.request('agent.close', { session: session.id, agent: 'ttl' });
+  expect(await closed).toMatchObject({ jobTitle: 'Cart expiry' });
+  const { messages } = await client.request('chat.history', { session: session.id });
+  expect(messages.filter((message) => message.kind === 'agent').map((one) => one.jobTitle)).toEqual(
+    expect.arrayContaining(['Cart expiry']),
+  );
+});

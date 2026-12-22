@@ -53,7 +53,9 @@ function enter(): void {
 }
 
 // A focused control that goes would leave the next keys outside the dialog.
-function left(): void {
+function left(event: FocusEvent): void {
+  // Between two controls nothing is focused yet: taking the focus here would break Tab.
+  if (dialog.value?.contains(event.relatedTarget as Node | null)) return;
   void nextTick(() => {
     if (dialog.value && !dialog.value.contains(document.activeElement)) layer.value?.focus();
   });

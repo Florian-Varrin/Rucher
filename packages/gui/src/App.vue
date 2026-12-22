@@ -29,6 +29,7 @@ import {
   COMMANDS,
   type CommandHost,
   dispatch,
+  keepPage,
   isTyping,
   keysOf,
   listed,
@@ -179,9 +180,6 @@ const host: CommandHost = {
     const can = selectedSession.value?.can;
     return view.current === 'sessions' && (can?.message === true || can?.takeOver === true);
   },
-  get hasSession() {
-    return state.selected !== null;
-  },
   get canOpenPending() {
     if (view.current !== 'sessions') return false;
     return openedItem.value !== undefined || (selectedSession.value?.pending.length ?? 0) > 0;
@@ -318,7 +316,9 @@ const host: CommandHost = {
     if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
   },
   createSession() {
-    if (workspace.value) desk.createSession(workspace.value).catch(fail);
+    view.set('sessions');
+    layout.hidden.left = false;
+    void nextTick(() => treeView.value?.openNew());
   },
   show: (next) => view.set(next),
 };
@@ -400,6 +400,14 @@ function returnFocus(): void {
   if (openedItem.value) chatView.value?.focusItem();
   else void focusComposer();
 }
+
+// A command that moves the focus keeps it: it may take some ticks to do so.
+watch(paletteOpen, (open) => {
+  if (open) return;
+  setTimeout(() => {
+    if (document.activeElement === document.body) returnFocus();
+  });
+});
 
 const dismissals = computed(() =>
   requestedProposals(selectedSession.value?.view ?? null).map((proposal) => ({
@@ -501,10 +509,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keydown', keepPage);
   void desk.start();
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey, true);
+  window.removeEventListener('keydown', keepPage);
   view.dispose();
   desk.stop();
 });
@@ -611,7 +621,6 @@ onUnmounted(() => {
           :desk="desk"
           :session="selectedSession"
           :workspace="workspaces.active.value"
-          :composing="!openedItem"
         />
       </main>
       <Splitter
@@ -688,12 +697,10 @@ onUnmounted(() => {
   --muted-2: #85857f;
   --focus: #7aa7e0;
   --accent: #f5a524;
-  --on-accent: #1a1204;
   --danger: #f87171;
   --warning: #f5a524;
   --ok: #4ade80;
   --unread: #60a5fa;
-  --hover: #1f2126;
   --selected: #25272d;
   --field: #1b1d21;
   --sans: Inter, system-ui, sans-serif;

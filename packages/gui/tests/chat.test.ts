@@ -3,9 +3,11 @@ import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   type Client,
+  ERROR_CODES,
   type EventName,
   memoryTransportPair,
   type MethodResult,
+  ProtocolError,
   type Transport,
 } from '@rucher/protocol';
 import { contextOf } from '../src/chat/activity.ts';
@@ -16,7 +18,14 @@ import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
 import { routeInput } from '../src/chat/route.ts';
 import { attachForMain } from '../src/chat/attach.ts';
-import { createChat, FOLLOW_MS, HISTORY_CHUNK } from '../src/chat/store.ts';
+import {
+  CHECK_READS,
+  CHECK_RETRY_MS,
+  CHECK_WAIT_MS,
+  createChat,
+  FOLLOW_MS,
+  HISTORY_CHUNK,
+} from '../src/chat/store.ts';
 import { loadHistory, workItems } from '../src/chat/thread.ts';
 import { longConversation, pageHistory } from '../src/mock/history.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -1111,4 +1120,199 @@ test('a message rewritten by another client shows the text of the server', async
   expect(chat.thread(main).queued).toEqual([
     { id: '0-0-0-0-own', text: 'theirs\n[image]', state: 'queued' },
   ]);
+});
+
+// A server that keeps what it received across connections, each cut by the test.
+function cuttable() {
+  const chat = createChat();
+  const received: { id: string; text: string }[] = [];
+  const page = { messages: [] as object[], queued: [] as object[] };
+  const history = vi.fn((_params: object): Promise<object> => Promise.resolve(page));
+  function connect() {
+    const listeners = new Map<string, (payload: unknown) => void>();
+    const rejects: ((error: Error) => void)[] = [];
+    const client = {
+      isClosed: false,
+      on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener),
+      request(method: string, params: { messageId: string; text: string }) {
+        if (client.isClosed) return Promise.reject(new Error('Connection closed'));
+        return new Promise((resolve, reject) => {
+          rejects.push(reject);
+          if (method === 'chat.send') received.push({ id: params.messageId, text: params.text });
+          else history(params).then(resolve, reject);
+        });
+      },
+    };
+    chat.attach(client as unknown as Client);
+    return {
+      emit: (event: string, payload: unknown) => listeners.get(event)!(payload),
+      cut() {
+        client.isClosed = true;
+        for (const reject of rejects) reject(new Error('Connection closed'));
+      },
+    };
+  }
+  const entry = ({ id, text }: { id: string; text: string }) => ({
+    id,
+    role: 'user',
+    text,
+    at: null,
+    context: [],
+  });
+  return { chat, received, page, history, connect, entry };
+}
+
+const cutMain = { session: 's', agent: null };
+const cutSend = (chat: ReturnType<typeof createChat>, text = 'hello') =>
+  chat.send(cutMain, { to: 'main' }, text, { working: [] });
+
+test('a send cut after delivery is sent, once in the thread, from the history or the queue', async () => {
+  for (const where of ['history', 'queue']) {
+    const { chat, received, page, connect, entry } = cuttable();
+    const first = connect();
+    await chat.open(cutMain);
+    const sending = cutSend(chat);
+    first.cut();
+    await settle();
+    expect(Object.values(chat.checks)).toEqual([{ key: 's', text: 'hello', state: 'checking' }]);
+    const { id, text } = received[0]!;
+    if (where === 'history') page.messages = [entry(received[0]!)];
+    else page.queued = [{ messageId: id, text, at: '', state: 'queued' }];
+    connect();
+    expect(await sending).toBe(false);
+    expect(chat.checks).toEqual({});
+    await settle();
+    const { items, queued } = chat.thread(cutMain);
+    expect([...items, ...queued].map((item) => item.id)).toEqual([id]);
+    expect(received).toHaveLength(1);
+  }
+});
+
+test('the check reads the conversation the message went to', async () => {
+  const { chat, received, page, history, connect, entry } = cuttable();
+  const first = connect();
+  const sending = chat.send(cutMain, { to: 'agent', name: 'plan' }, 'hello', { working: [] });
+  first.cut();
+  await settle();
+  page.messages = [entry(received[0]!)];
+  connect();
+  expect(await sending).toBe(false);
+  expect(history).toHaveBeenCalledWith({ session: 's', agent: 'plan', limit: HISTORY_CHUNK });
+});
+
+test('a send cut before delivery fails, after the reads a starting runner needs', async () => {
+  vi.useFakeTimers();
+  try {
+    const { chat, history, connect } = cuttable();
+    const first = connect();
+    const sending = cutSend(chat);
+    first.cut();
+    await settle();
+    connect();
+    await vi.advanceTimersByTimeAsync(CHECK_RETRY_MS * CHECK_READS);
+    expect(await sending).toBe(true);
+    expect(history).toHaveBeenCalledTimes(CHECK_READS);
+    expect(Object.values(chat.checks)).toMatchObject([{ state: 'missing' }]);
+    void cutSend(chat, 'again');
+    expect(chat.checks).toEqual({});
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a message recorded late, or told by an event, is sent', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const how of ['record', 'event']) {
+      const { chat, received, page, connect, entry } = cuttable();
+      const first = connect();
+      const sending = cutSend(chat);
+      first.cut();
+      await settle();
+      const second = connect();
+      await settle();
+      if (how === 'record') page.messages = [entry(received[0]!)];
+      else {
+        const { id: messageId, text } = received[0]!;
+        second.emit('chat.message', { session: 's', messageId, role: 'user', text });
+      }
+      await vi.advanceTimersByTimeAsync(CHECK_RETRY_MS);
+      expect(await sending).toBe(false);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a second cut during the check starts it again on the next connection', async () => {
+  const { chat, received, page, history, connect, entry } = cuttable();
+  const first = connect();
+  const sending = cutSend(chat);
+  first.cut();
+  await settle();
+  history.mockImplementationOnce(() => new Promise(() => {}));
+  const second = connect();
+  await settle();
+  second.cut();
+  await settle();
+  expect(Object.values(chat.checks)).toMatchObject([{ state: 'checking' }]);
+  page.messages = [entry(received[0]!)];
+  connect();
+  expect(await sending).toBe(false);
+});
+
+test('a check refused by a closing socket waits for the next connection', async () => {
+  const { chat, received, page, history, connect, entry } = cuttable();
+  const first = connect();
+  const sending = cutSend(chat);
+  first.cut();
+  await settle();
+  history.mockRejectedValueOnce(
+    new ProtocolError(ERROR_CODES.SERVER_UNAVAILABLE, 'Connection closed'),
+  );
+  connect();
+  await settle();
+  expect(Object.values(chat.checks)).toMatchObject([{ state: 'checking' }]);
+  page.messages = [entry(received[0]!)];
+  connect();
+  expect(await sending).toBe(false);
+});
+
+test('a check that cannot tell says the message may have been sent', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const why of ['refused', 'merged', 'no server']) {
+      const { chat, page, history, connect, entry } = cuttable();
+      const first = connect();
+      const sending = cutSend(chat);
+      first.cut();
+      await settle();
+      if (why === 'refused') history.mockRejectedValue(new Error('unreadable'));
+      if (why === 'merged') page.messages = [entry({ id: 'last', text: 'hello\nand more' })];
+      if (why !== 'no server') connect();
+      await vi.advanceTimersByTimeAsync(CHECK_WAIT_MS);
+      expect(await sending).toBe(true);
+      expect(Object.values(chat.checks)).toMatchObject([{ state: 'unknown' }]);
+      await chat.keepUnsent(cutMain, { text: '@main hello', images: [] });
+      expect(chat.thread(cutMain).items.at(-1)).toMatchObject({
+        text: 'Maybe not sent, kept in the drafts: @main hello',
+      });
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a refusal of the server, or a connection already lost, fails at once', async () => {
+  const { chat, connect } = cuttable();
+  connect().cut();
+  expect(await cutSend(chat)).toBe(true);
+  chat.attach({
+    isClosed: false,
+    on: () => () => {},
+    request: () => Promise.reject(new Error('refused')),
+  } as unknown as Client);
+  expect(await cutSend(chat)).toBe(true);
+  expect(chat.checks).toEqual({});
+  expect(chat.thread(cutMain).items.at(-1)).toMatchObject({ kind: 'notice', text: 'refused' });
 });

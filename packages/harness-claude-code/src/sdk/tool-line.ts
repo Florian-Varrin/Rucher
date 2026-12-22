@@ -14,7 +14,8 @@ function text(input: unknown, field: string): string | undefined {
 }
 
 function short(value: string): string {
-  const flat = value.replace(/\s+/g, ' ').trim();
+  // Not \s: a no-break or wide space is part of a shell word, and a client escapes it.
+  const flat = value.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '');
   return flat.length > LINE_MAX_CHARACTERS ? `${flat.slice(0, LINE_MAX_CHARACTERS - 1)}…` : flat;
 }
 

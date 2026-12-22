@@ -7,6 +7,7 @@ import {
   dispatch,
   formatChord,
   isTyping,
+  keepPage,
   keysOf,
   listed,
   matchKey,
@@ -46,7 +47,6 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     canLaunch: true,
     canMessage: true,
     composing: true,
-    hasSession: true,
     canOpenPending: true,
     canOpenDetail: false,
     canModify: true,
@@ -306,4 +306,16 @@ test('/compact [focus] asks the server to compact, and reaches no model as text'
     ['chat.compact', { ...main, focus: 'the cache' }],
   ]);
   expect(slashCall('/compact', slashCommands(COMMANDS, host(over)))?.type).toBe('notice');
+});
+
+test("the browser's save, open and reload keys are always kept from it", () => {
+  for (const code of ['KeyS', 'KeyO', 'KeyR']) {
+    const event = key(code, { ctrlKey: true });
+    keepPage(event);
+    expect(event.defaultPrevented).toBe(true);
+  }
+  for (const event of [key('KeyR'), key('KeyC', { ctrlKey: true })]) {
+    keepPage(event);
+    expect(event.defaultPrevented).toBe(false);
+  }
 });

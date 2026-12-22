@@ -43,6 +43,8 @@ export function createPlanView(
     // Lines the latest edit changed against the agent's own last version.
     edited: null as { author: Plan['author']; lines: LineDiff } | null,
     error: null as string | null,
+    // A save that did not happen: reading the plan again says nothing of it.
+    saveError: null as string | null,
     // Said once a newer version replaced what was being read.
     updated: null as string | null,
     saving: false,
@@ -118,12 +120,14 @@ export function createPlanView(
     if (!current || current.text === text) return;
     current.text = text;
     state.leaving = false;
+    state.saveError = null;
   }
 
   function discard(): void {
     delete modal.state.edits[key];
     state.leaving = false;
     state.error = null;
+    state.saveError = null;
   }
 
   return {
@@ -152,7 +156,7 @@ export function createPlanView(
       const sent = current.text;
       state.saving = true;
       state.leaving = false;
-      state.error = null;
+      state.saveError = null;
       try {
         const { version } = await desk.request('plan.save', {
           session,
@@ -180,13 +184,11 @@ export function createPlanView(
           now.refused = { version: data.version!, content: data.content! };
           now.restored = undefined;
         }
-        state.error = (error as Error).message;
+        state.saveError = (error as Error).message;
       } finally {
         state.saving = false;
       }
-      const failure = state.error;
       await load();
-      state.error = failure ?? state.error;
     },
   };
 }

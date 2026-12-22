@@ -1,5 +1,13 @@
 import { reactive } from 'vue';
-import type { ChatImage, ChatTarget, Client, MethodParams, MethodResult } from '@rucher/protocol';
+import {
+  type ChatImage,
+  type ChatTarget,
+  type Client,
+  ERROR_CODES,
+  type MethodParams,
+  type MethodResult,
+  ProtocolError,
+} from '@rucher/protocol';
 import type { Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { createDrafts, type DraftContent, type Drafts } from './drafts.ts';
@@ -29,11 +37,16 @@ import {
   type Thread,
   unmarked,
 } from './thread.ts';
+import { createUnsent, type Field, type Unsent } from './unsent.ts';
 
 // The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
 export const HISTORY_CHUNK = 100;
 export const FOLLOW_MS = 5000;
 const COMMANDS_WAIT_MS = 300;
+export const CHECK_WAIT_MS = 60_000;
+// A runner that starts records its message some time after it took it.
+export const CHECK_READS = 4;
+export const CHECK_RETRY_MS = 1000;
 
 // A discussion thread is the chat of the agent about one item, apart from its own conversation.
 export interface ThreadTarget extends Target {
@@ -62,6 +75,14 @@ export interface Submission {
 // steer: into the running turn rather than after it.
 export type SendMode = 'queue' | 'steer';
 
+// A message whose send was cut. checking: whether the server has it is being read; missing: it
+// shows no trace of it; unknown: nothing tells.
+export interface Check {
+  key: string;
+  text: string;
+  state: 'checking' | 'missing' | 'unknown';
+}
+
 export type HarnessCommands = MethodResult<'chat.commands'>['commands'];
 
 export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed' | 'refused';
@@ -71,8 +92,11 @@ export interface Chat {
   threads: Record<string, Thread>;
   // Messages set aside to send later, by thread key.
   drafts: Drafts;
-  // What is being written: it stays while no conversation is shown.
-  field: { text: string };
+  // What is being written, one per conversation: `field` is the shown one.
+  field: Field;
+  unsent: Unsent;
+  // By message id; one not found stays until the next send from its conversation.
+  checks: Record<string, Check>;
   // Sets a message that did not go among the drafts of its conversation, and says so there.
   keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void>;
   // What the human has seen of each thread, by thread key.
@@ -135,11 +159,15 @@ function chatTarget(target: ThreadTarget): ChatTarget {
 export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.localStorage))): Chat {
   const threads = reactive<Record<string, Thread>>({});
   const drafts = createDrafts();
-  const field = reactive({ text: '' });
+  const unsent = createUnsent();
   // Ids of the messages whose chat.send has not answered: its failure is the sender's to handle.
   const pending = new Set<string>();
   // Ids this client sent: the only refused messages it keeps.
   const sentIds = new Set<string>();
+  const checks = reactive<Record<string, Check>>({});
+  // Ids of the pending messages the server told of on this connection.
+  const arrived = new Set<string>();
+  const attachWaiters = new Set<() => void>();
   let client: Client | undefined;
   let counter = 0;
   let shown: ThreadTarget | null = null;
@@ -182,6 +210,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       if (!pending.has(messageId)) refused(target, messageId, text);
     }
     if (event.type !== 'message' && event.type !== 'queued') return;
+    if (pending.has(event.messageId)) arrived.add(event.messageId);
     if (event.type === 'message' && event.kind === undefined && event.role === 'assistant') {
       seen.arrived(threadKey(target), at);
     }
@@ -197,7 +226,14 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   async function keepUnsent(target: ThreadTarget, content: DraftContent): Promise<void> {
     const result = await drafts.putBack(threadKey(target), content);
     const where = result === 'saved' ? 'kept in the drafts' : 'and it could not be kept as a draft';
-    addNotice(thread(target), `unsent-${++counter}`, `Not sent, ${where}: ${content.text}`);
+    const doubtful = Object.values(checks).some(
+      (each) =>
+        each.state === 'unknown' &&
+        each.key === threadKey(target) &&
+        content.text.trim().endsWith(each.text),
+    );
+    const what = doubtful ? 'Maybe not sent' : 'Not sent';
+    addNotice(thread(target), `unsent-${++counter}`, `${what}, ${where}: ${content.text}`);
   }
 
   // A refused message has no request left to fail. Its sender keeps it; another client only tells,
@@ -296,6 +332,65 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     });
   }
 
+  function nextClient(lost: Client, deadline: number): Promise<Client | undefined> {
+    if (client && client !== lost) return Promise.resolve(client);
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        attachWaiters.delete(done);
+        resolve(client === lost ? undefined : client);
+      };
+      const timer = setTimeout(done, Math.max(0, deadline - Date.now()));
+      attachWaiters.add(done);
+    });
+  }
+
+  // Whether the server has a message whose send was cut: only its history and its queue say so.
+  async function delivery(
+    cut: Client,
+    id: string,
+    shownText: string,
+    targets: ThreadTarget[],
+  ): Promise<'sent' | 'missing' | 'unknown'> {
+    const deadline = Date.now() + CHECK_WAIT_MS;
+    let lost = cut;
+    let reads = 0;
+    for (;;) {
+      const used = await nextClient(lost, deadline);
+      if (!used) return 'unknown';
+      const results = await Promise.allSettled(
+        targets.map((each) => load(used, each, { limit: HISTORY_CHUNK })),
+      );
+      const pages = results.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []));
+      const has = ({ messages, queued = [] }: MethodResult<'chat.history'>): boolean =>
+        messages.some((each) => each.id === id) || queued.some((each) => each.messageId === id);
+      if (arrived.has(id) || pages.some(has)) return 'sent';
+      // A closing socket refuses requests before its client counts as closed.
+      const refusedBySocket = results.some(
+        (each) =>
+          each.status === 'rejected' &&
+          each.reason instanceof ProtocolError &&
+          each.reason.code === ERROR_CODES.SERVER_UNAVAILABLE,
+      );
+      if (client !== used || used.isClosed || refusedBySocket) {
+        if (Date.now() >= deadline) return 'unknown';
+        lost = used;
+        reads = 0;
+        continue;
+      }
+      if (pages.length < results.length) return 'unknown';
+      if (++reads < CHECK_READS) {
+        await new Promise((resolve) => setTimeout(resolve, CHECK_RETRY_MS));
+        continue;
+      }
+      // Messages read together are one entry, under the id of the last one.
+      const alike = pages.some(({ messages }) =>
+        messages.some((each) => each.role === 'user' && each.text.includes(shownText)),
+      );
+      return alike ? 'unknown' : 'missing';
+    }
+  }
+
   // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
   // them. A followed transcript takes every new entry, a live thread only the events.
   function pull(target: ThreadTarget): void {
@@ -370,12 +465,16 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   const chat: Chat = {
     threads,
     drafts,
-    field,
+    field: unsent.field,
+    unsent,
+    checks,
     keepUnsent,
     seen,
     attach: (connected) => {
       const reconnected = client !== undefined;
       client = connected;
+      arrived.clear();
+      for (const done of attachWaiters) done();
       if (reconnected) resetThreads();
       client.on('changes', ({ changes }) => {
         const target = followed;
@@ -481,7 +580,12 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       }
     },
     async send(from, target, text, recipients, images = [], mode = 'queue') {
-      if (!client) return true;
+      const used = client;
+      if (!used) return true;
+      const key = threadKey(from);
+      for (const [id, check] of Object.entries(checks)) {
+        if (check.key === key && check.state !== 'checking') delete checks[id];
+      }
       const reach = reached(from, target, recipients);
       const messageId = crypto.randomUUID();
       if (images.length > 0) pictured.set(messageId, { text, images });
@@ -494,8 +598,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       }
       pending.add(messageId);
       sentIds.add(messageId);
+      const reachable = !used.isClosed;
       try {
-        await client.request('chat.send', {
+        await used.request('chat.send', {
           session: from.session,
           target,
           text,
@@ -504,12 +609,23 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           ...(mode === 'steer' ? { mode } : {}),
         });
       } catch (error) {
+        const cut = reachable && used.isClosed;
+        if (cut) {
+          checks[messageId] = { key, text, state: 'checking' };
+          const state = await delivery(used, messageId, marked(text, images.length), reach);
+          if (state === 'sent') {
+            delete checks[messageId];
+            return false;
+          }
+          checks[messageId]!.state = state;
+        }
         pictured.delete(messageId);
         if (trace) removeItem(thread(from), trace);
-        failed(from, error);
+        if (!cut) failed(from, error);
         return true;
       } finally {
         pending.delete(messageId);
+        arrived.delete(messageId);
       }
       return false;
     },

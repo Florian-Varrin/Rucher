@@ -4,7 +4,7 @@ import { expect, test } from 'vite-plus/test';
 import type { PendingItem, PendingOption } from '@rucher/protocol';
 import { createChat } from '../src/chat/store.ts';
 import ItemDock from '../src/item/ItemDock.vue';
-import { optionRows } from '../src/item/rows.ts';
+import { cutBelow, optionRows } from '../src/item/rows.ts';
 import {
   ARM_MS,
   asksForm,
@@ -434,4 +434,9 @@ test('a held call shows what would not be drawn, and never counts it as quoted',
   expect(heldCall('runs `ls`', JSON.stringify({ command: 'ls', why: 'a\nb: c' })).raw).toBe(
     'why: "a\\nb: c"',
   );
+});
+
+test('the rows a list cuts are counted, to say how many are below', () => {
+  expect(cutBelow([20, 40, 60, 80], 40.5)).toBe(2);
+  expect(cutBelow([20, 40], 40)).toBe(0);
 });
