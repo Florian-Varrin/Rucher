@@ -12,7 +12,7 @@ import {
 } from '@rucher/protocol';
 import statusFixture from '@rucher/protocol/fixtures/server.status.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
-import { createDesk } from '../src/desk/store.ts';
+import { CLI_RECHECK_MS, createDesk } from '../src/desk/store.ts';
 import type { CliVersion, Platform } from '../src/platform/index.ts';
 import VersionGate from '../src/shell/VersionGate.vue';
 
@@ -104,6 +104,7 @@ async function flush(): Promise<void> {
 const newCli = { version: '0.8.0', protocolVersion: PROTOCOL_VERSION };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -188,6 +189,30 @@ test('an older CLI is warned about before anything is stopped', async () => {
     const html = await renderToString(createSSRApp(VersionGate, { desk }));
     expect(html).toContain('npm i -g @rucher/cli@beta');
     expect(html).toContain('0.1.0-beta.1');
+    desk.stop();
+  }
+});
+
+test('a CLI updated while the app is open restarts the server and connects', async () => {
+  vi.useFakeTimers();
+  for (const cli of [{ version: '0.6.0', protocolVersion: 1 }, 'missing'] as const) {
+    const options: { cli: CliVersion | 'missing' } = { cli };
+    const { platform, log } = setup(
+      { protocol: 1, version: '0.7.0', runners: 0, details: { busy: 0 } },
+      options,
+    );
+    const desk = createDesk(platform);
+    await desk.start();
+    await vi.advanceTimersByTimeAsync(CLI_RECHECK_MS);
+    expect(desk.state.gate?.kind).toBe('cli');
+    expect(log).not.toContain('server.stop');
+
+    options.cli = newCli;
+    await vi.advanceTimersByTimeAsync(CLI_RECHECK_MS);
+    expect(desk.state.gate).toBeNull();
+    expect(desk.state.connection).toBe('open');
+    expect(log.filter((method) => method === 'server.stop')).toHaveLength(1);
+    expect(log.filter((method) => method === 'startServer')).toHaveLength(1);
     desk.stop();
   }
 });

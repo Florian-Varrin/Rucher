@@ -32,9 +32,9 @@ defineProps<{ desk: Desk }>();
       </button>
     </template>
     <p v-else-if="desk.state.gate.kind === 'cli'" data-testid="gate-cli">
-      The installed CLI {{ desk.state.gate.cli }} is older than this app {{ desk.state.gate.app }}:
-      run <code>{{ CLI_UPDATE_COMMAND }}</code
-      >, then reopen the app.
+      The installed CLI ({{ desk.state.gate.cli }}) is older than this app
+      {{ desk.state.gate.app }}: run <code>{{ CLI_UPDATE_COMMAND }}</code
+      >, the app then reconnects by itself.
     </p>
     <p v-else data-testid="gate-app">
       This app {{ desk.state.gate.app }} is older than the server {{ desk.state.gate.server }}:
