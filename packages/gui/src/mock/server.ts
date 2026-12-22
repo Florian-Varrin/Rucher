@@ -94,7 +94,7 @@ function attachableOf(
         attachment: { type: 'deliverable' as const, agent: agent.name, section: 'report' as const },
       },
       {
-        label: `For the main of ${agent.name}`,
+        label: `the summary of ${agent.name}`,
         attachment: { type: 'for_main' as const, agent: agent.name },
       },
     ]);

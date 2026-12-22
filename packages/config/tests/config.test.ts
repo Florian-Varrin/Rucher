@@ -339,7 +339,7 @@ test('a fork and a promotion keep their pair and refuse an override', () => {
       interface: 'claude-code',
       override: { model: 'haiku' },
     }),
-  ).toThrow("A fork keeps the main's harness and model");
+  ).toThrow("A fork keeps the session's harness and model");
   expect(
     codeOf(() =>
       resolveRun({

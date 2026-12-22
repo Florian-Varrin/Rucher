@@ -242,7 +242,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
     }),
   ).toBe('Model: haiku (session · key)');
   const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
-  expect(fork.text).toContain("A fork keeps the main's harness and model");
+  expect(fork.text).toContain("A fork keeps the session's harness and model");
   expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();
   writeFileSync(path, JSON.stringify({ run: { review: 'grok-build/grok-4.7' } }));
   const other = await call('agent_start', {

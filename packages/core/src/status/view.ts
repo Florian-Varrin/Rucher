@@ -86,7 +86,7 @@ export function attachableOf(reported: readonly { name: string; plan: boolean }[
       label: `the report of ${name}`,
       attachment: { type: 'deliverable' as const, agent: name, section: 'report' as const },
     },
-    { label: `For the main of ${name}`, attachment: { type: 'for_main' as const, agent: name } },
+    { label: `the summary of ${name}`, attachment: { type: 'for_main' as const, agent: name } },
   ]);
 }
 

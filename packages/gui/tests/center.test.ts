@@ -36,11 +36,12 @@ function mockPlatform(): Platform {
   };
 }
 
-async function render(view: Parameters<ReturnType<typeof createCenter>['open']>[0]) {
+async function render(view: { type: 'questions' | 'triage'; agent: string } | { type: 'chat' }) {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const center = createCenter();
-  center.open(view);
+  const session = desk.state.sessions.find((item) => item.name === 'cache')!.id;
+  center.open(view.type === 'chat' ? view : { ...view, session });
   const html = await renderToString(
     createSSRApp(CenterView, { desk, chat: createChat(), launcher: createLauncher(), center }),
   );
@@ -49,15 +50,15 @@ async function render(view: Parameters<ReturnType<typeof createCenter>['open']>[
 }
 
 test.each([
-  [{ type: 'questions', session: 's1', agent: 'redis-plan' }, 'questions-card', 'questions'],
-  [{ type: 'triage', session: 's1', agent: 'redis-review' }, 'triage-card', 'triage'],
+  [{ type: 'questions', agent: 'redis-plan' }, 'questions-card', 'questions'],
+  [{ type: 'triage', agent: 'redis-review' }, 'triage-card', 'triage'],
 ] as const)(
   'the center renders %# inline, with no dialog, under a way back',
   async (view, card, title) => {
     const html = await render(view);
     expect(html).toContain(`data-testid="${card}"`);
     expect(html).toContain('data-testid="center-back"');
-    expect(html).toContain('← main');
+    expect(html).toContain('← cache');
     expect(html).toMatch(new RegExp(`data-testid="center-title"[^>]*>\\s*${title}`));
     expect(html).not.toContain('<dialog');
   },

@@ -112,6 +112,8 @@ export type QuestionData = z.infer<typeof QuestionSchema>;
 // carries its kind.
 export const FindingRouteOptionSchema = z.object({
   route: z.string(),
+  // What a client shows for the route, when the route's own word is not for the human.
+  label: z.string().optional(),
   decision: z.enum(FINDING_DECISIONS),
   kind: z.string().optional(),
 });

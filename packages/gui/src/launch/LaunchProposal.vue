@@ -15,6 +15,7 @@ import {
   moveActive,
   sameChain,
   summaryLine,
+  targetLabel,
   targetOptions,
   thenChoices,
 } from './launch.ts';
@@ -296,7 +297,7 @@ function key(event: KeyboardEvent): void {
           v-model="form.task"
           label="Instruction"
           testid="launch-task"
-          placeholder="What to launch: the main prepares the proposal"
+          placeholder="What to launch: the session prepares the proposal"
           :rows="5"
           @submit="submit"
         />
@@ -314,7 +315,7 @@ function key(event: KeyboardEvent): void {
             >
               {{ form.pick }} ×
             </button>
-            <span v-else class="muted">none: the main chooses</span>
+            <span v-else class="muted">The session chooses</span>
           </div>
           <input
             v-model="query"
@@ -382,7 +383,9 @@ function key(event: KeyboardEvent): void {
             "
           >
             <option value="">none</option>
-            <option v-for="name in targets" :key="name" :value="name">{{ name }}</option>
+            <option v-for="name in targets" :key="name" :value="name">
+              {{ targetLabel(name) }}
+            </option>
           </select>
         </label>
         <label v-if="chains.length > 0" class="field">
@@ -403,7 +406,7 @@ function key(event: KeyboardEvent): void {
         </p>
         <p class="label-line" data-testid="launch-label">{{ form.label }}</p>
         <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
-          The main's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
+          The session's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
           suggested.
         </p>
         <p
@@ -578,7 +581,9 @@ function key(event: KeyboardEvent): void {
             data-testid="launch-direct"
             :disabled="!form.pick || !form.task.trim() || state.busy"
             :title="
-              form.pick ? 'Show the proposal now, without the main' : 'Pick an agent or a workflow'
+              form.pick
+                ? 'Show the proposal now, without asking the session'
+                : 'Pick an agent or a workflow'
             "
             @click="launcher.direct()"
           >
@@ -588,10 +593,10 @@ function key(event: KeyboardEvent): void {
             type="submit"
             class="primary"
             data-testid="launch-ask-main"
-            title="The main prepares the launch proposal"
+            title="The session prepares the launch proposal"
             :disabled="!form.task.trim() || state.busy"
           >
-            Ask the main <kbd>ctrl+⏎</kbd>
+            Ask the session <kbd>ctrl+⏎</kbd>
           </button>
         </template>
         <template v-else>

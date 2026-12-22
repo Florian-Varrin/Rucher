@@ -18,6 +18,7 @@ import {
   modelChoices,
   suggestParams,
   summaryLine,
+  targetLabel,
   targetOptions,
   thenChoices,
   type WorkflowRow,
@@ -73,6 +74,10 @@ test('agent.create takes the suggested mode, and the mission only when cold', ()
 });
 
 test('the targets and the chains come from the suggestion', () => {
+  expect(['main', 'redis-plan'].map(targetLabel)).toEqual([
+    'uncommitted changes (main)',
+    'redis-plan',
+  ]);
   expect(targetOptions(suggestion, null)).toEqual(['main', 'redis-plan']);
   expect(targetOptions(suggestion, 'busy')).toEqual(['main', 'redis-plan', 'busy']);
   expect(targetOptions(null, null)).toEqual([]);
@@ -94,7 +99,7 @@ test('the targets and the chains come from the suggestion', () => {
 test('the summary reads as the interactive proposal', () => {
   const form = { ...emptyForm(), name: 'cache' };
   expect(summaryLine(form, suggestion)).toBe(
-    'cache · implement · cold · claude-code/opus · high · ctx main 212k',
+    'cache · implement · cold · claude-code/opus · high · session ctx 212k',
   );
   expect(summaryLine(form, { ...suggestion, workflow: 'feature', mainContext: null })).toBe(
     'cache · feature › implement · cold · claude-code/opus · high',
@@ -296,7 +301,7 @@ test('a ready proposal fills the form, and the launch carries the proposal', () 
     requestedProposals({ proposals: [{ ...proposal, status: 'requested', fields: null }] }),
   ).toHaveLength(1);
   expect(requestedLine({ ...proposal, status: 'requested', fields: null })).toBe(
-    'main preparing · Audit the TTLs.',
+    'preparing · Audit the TTLs.',
   );
 });
 

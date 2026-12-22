@@ -1,8 +1,8 @@
 import type { PendingPermission, SessionActivity, SessionAge } from '@rucher/protocol';
 import type { Snapshot } from './store.ts';
 
-// The interactive mode's status words (`@rucher/render`'s status lines), on the same data, so both
-// read the same.
+// The interactive mode's status words (`@rucher/render`'s status lines), on the same data. A working
+// turn names no subject: it shows on the session's own row.
 
 export type SessionView = Snapshot['workspaces'][number]['sessions'][number];
 export type AgentView = SessionView['agents'][number];
@@ -19,7 +19,7 @@ export const STATUS_EMOJI: Record<string, string> = {
 };
 
 export const TURN_MARKS: Record<Turn, { emoji: string; label: string }> = {
-  working: { emoji: '⚙️', label: 'main working' },
+  working: { emoji: '⚙️', label: 'working' },
   waiting: { emoji: '⏸', label: 'waiting on supervisor' },
   failed: { emoji: '⚠', label: 'turn failed' },
 };

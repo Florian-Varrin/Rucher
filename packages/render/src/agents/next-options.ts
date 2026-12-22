@@ -84,7 +84,7 @@ export function inMainMessage(review: string, findings: readonly FixedFinding[])
     const fix = finding.fix ? ` (fix: ${finding.fix})` : '';
     return `${finding.n}. [${finding.severity}]${where}: ${finding.text}${fix}`;
   });
-  return [`Fix in main, one at a time, these findings of ${review}:`, ...lines].join('\n');
+  return [`Fix these findings of ${review} yourself, one at a time:`, ...lines].join('\n');
 }
 
 /** The task of an agent launched to fix findings of a review. */

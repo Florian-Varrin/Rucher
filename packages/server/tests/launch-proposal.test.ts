@@ -113,7 +113,7 @@ test('launch.suggest fills the proposal without the main, and says why a fork is
   const { client: other } = await boot(fakeHarness());
   expect(await other.request('launch.suggest', { session: SESSION, kind: 'plan' })).toMatchObject({
     mode: 'cold',
-    forkUnavailable: 'the main has no conversation yet',
+    forkUnavailable: 'the session has no conversation yet',
     mission: '',
   });
 });
@@ -129,7 +129,7 @@ test('a fresh session stores a launch as cold, and a fork after the main has spo
     await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
   ).toMatchObject({
     mode: 'cold',
-    forkUnavailable: 'the main has no conversation yet',
+    forkUnavailable: 'the session has no conversation yet',
   });
   await expect(
     client.request('agent.create', {

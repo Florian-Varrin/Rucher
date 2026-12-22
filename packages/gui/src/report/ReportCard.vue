@@ -245,7 +245,7 @@ onMounted(() => {
         <pre>{{ state.summary.blocked.join('\n') }}</pre>
       </template>
       <template v-if="state.summary.report">
-        <h3>For the main</h3>
+        <h3>Summary</h3>
         <pre>{{ state.summary.report.forMain.join('\n') }}</pre>
         <template v-if="state.summary.report.gaps.length">
           <h3>Gaps</h3>

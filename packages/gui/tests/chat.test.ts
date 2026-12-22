@@ -394,6 +394,42 @@ test('vim motions are off until the composer toggle turns them on', async () => 
   expect(html).not.toContain('data-testid="vim-mode"');
 });
 
+test("the session's thread goes by its name, an agent's by the agent's", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
+  const agent = session.view!.agents[0]!.name;
+  const chat = createChat();
+  const render = async (name: string | null) => {
+    desk.select({ session: session.id, agent: name });
+    const reply = { id: 'a1', role: 'assistant' as const, text: 'Done.', at: null, context: [] };
+    loadHistory(chat.thread({ session: session.id, agent: name }), {
+      messages: [reply],
+      start: 0,
+      total: 1,
+    });
+    return renderToString(
+      createSSRApp(ChatView, {
+        desk,
+        chat,
+        launcher: createLauncher(),
+        references: createReferences(),
+      }),
+    );
+  };
+  const main = await render(null);
+  expect(main).toMatch(/class="target"[^>]*>cache</);
+  expect(main).toMatch(/class="gutter" title="cache"[^>]*>cache</);
+  expect(main).toContain('→ cache');
+  expect(main).toContain('Send to cache');
+  expect(main).not.toContain('data-testid="chat-back"');
+  const own = await render(agent);
+  expect(own).toContain(`→ ${agent}`);
+  expect(own).toContain(`title="${agent}"`);
+  expect(own).toContain('← cache');
+  desk.stop();
+});
+
 test('the composer keymap leaves Alt+arrows to the app shortcuts', async () => {
   const { defaultKeymap } = await import('@codemirror/commands');
   const { withoutAltArrows } = await import('../src/chat/composer.ts');

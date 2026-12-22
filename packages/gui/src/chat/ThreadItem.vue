@@ -13,13 +13,13 @@ defineProps<{
 const emit = defineEmits<{ agent: [name: string] }>();
 
 function contextLabel(lines: string[]): string {
-  return `Context for the main · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
+  return `Context added by Rucher · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
 }
 </script>
 
 <template>
   <li class="row" :class="item.kind" :data-testid="`item-${item.kind}`">
-    <span class="gutter">{{ label }}</span>
+    <span class="gutter" :title="label.length > 1 ? label : undefined">{{ label }}</span>
     <div class="body">
       <template v-if="item.kind === 'message'">
         <div v-if="item.images" class="images" data-testid="message-images">

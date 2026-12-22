@@ -66,6 +66,7 @@ export class Permissions {
     private readonly emit: Emit,
     private readonly policy: PermissionPolicy,
     private readonly log: (line: string) => void,
+    private readonly sessionName: (session: string) => string,
   ) {}
 
   of(session: string, agent: string | undefined): PendingPermission[] {
@@ -119,13 +120,14 @@ export class Permissions {
     const askedAt = performance.now();
     this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
     this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+    const who = agent?.name ?? this.sessionName(session);
     const asking = event.tool === 'AskUserQuestion';
     this.emit('attention', {
       ...from(session, agent?.name),
       reason: asking ? 'question' : 'permission',
       ...attentionNotice(
         asking ? 'question' : 'permission',
-        asking ? (agent?.name ?? 'main') : agent ? `${agent.name} · ${event.tool}` : event.tool,
+        asking ? who : `${who} · ${event.tool}`,
       ),
     });
   }

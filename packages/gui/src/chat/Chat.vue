@@ -72,7 +72,8 @@ const agent = computed(() => {
 const target = computed<Target | null>(() =>
   session.value ? { session: session.value.id, agent: agent.value?.name ?? null } : null,
 );
-const targetName = computed(() => agent.value?.name ?? 'main');
+const sessionName = computed(() => session.value?.name ?? '');
+const targetName = computed(() => agent.value?.name ?? sessionName.value);
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
 const summary = computed(() =>
@@ -756,8 +757,15 @@ function setMode(mode: StreamMode): void {
 <template>
   <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
     <header>
-      <button v-if="agent" type="button" class="back" data-testid="chat-back" @click="back">
-        ← main
+      <button
+        v-if="agent"
+        type="button"
+        class="back"
+        data-testid="chat-back"
+        :title="sessionName"
+        @click="back"
+      >
+        ← {{ sessionName }}
       </button>
       <h2 id="chat-title">
         <template v-if="session">
@@ -962,7 +970,7 @@ function setMode(mode: StreamMode): void {
           :class="{ waiting: workRow.waiting }"
           data-testid="thread-working"
         >
-          <span class="gutter">{{ targetName }}</span>
+          <span class="gutter" :title="targetName">{{ targetName }}</span>
           <span class="work">{{ workRow.text }}</span>
         </li>
       </ol>
@@ -1159,6 +1167,10 @@ h2 {
   font-family: var(--mono);
   font-size: var(--fs-s, 11px);
   color: var(--accent, #f59e0b);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .head-tools {
   margin-left: auto;

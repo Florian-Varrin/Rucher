@@ -11,7 +11,7 @@ import {
   nextQuestion,
   questionHeader,
 } from '../src/questions/questions.ts';
-import { currentFinding, endLine, queued, routeDecision } from '../src/triage/triage.ts';
+import { currentFinding, endLine, queued, routeDecision, routeText } from '../src/triage/triage.ts';
 
 function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
   return {
@@ -95,11 +95,13 @@ test("pass 1 follows the server's order, a picked block first", () => {
 test("pass 2 records the decision of the server's route", () => {
   const routed = finding(1, {
     routeOptions: [
-      { route: 'in main', decision: 'fixed' },
+      { route: 'in main', label: 'in this session', decision: 'fixed' },
       { route: 'plan', decision: 'spawned', kind: 'plan' },
       { route: 'ignore', decision: 'ignored' },
     ],
   });
+  expect(routeText(routed, 'in main')).toBe('in this session');
+  expect(routeText(routed, 'plan')).toBe('plan');
   expect(routeDecision(routed, { route: 'in main' })).toEqual({ n: 1, decision: 'fixed' });
   expect(routeDecision(routed, { route: 'ignore', reason: ' noise ' })).toEqual({
     n: 1,
@@ -128,11 +130,11 @@ test('the end of a triage reads in one line, with what is left to the supervisor
     deferred: 0,
   };
   expect(endLine('review', result as never)).toBe(
-    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Sent back: 1. In main: 2; the main is asked to fix them.',
+    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Sent back: 1. In this session: 2; it is asked to fix them.',
   );
   const more = { ...result, sent: [], launched: ['guard'], proposals: [4], askedMain: false };
   expect(endLine('review', more as never)).toBe(
-    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Launched: guard. Launch proposals ready in Waiting: 1. In main: 2; the main was not asked: tell it yourself.',
+    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Launched: guard. Launch proposals ready in Waiting: 1. In this session: 2; it was not asked: tell it yourself.',
   );
   expect(
     endLine('review', {

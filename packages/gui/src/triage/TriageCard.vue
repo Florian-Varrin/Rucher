@@ -14,6 +14,7 @@ import {
   type RouteChoice,
   routeDecision,
   routeOption,
+  routeText,
   toRoute,
 } from './triage.ts';
 
@@ -84,8 +85,8 @@ function choosePerFinding(): void {
   state.perFinding = true;
 }
 
-function routeLabel(choice: RouteChoice): string {
-  return `${choice.route} ${choice.name ?? ''}`.trim();
+function routeLabel(finding: FindingData, choice: RouteChoice): string {
+  return `${routeText(finding, choice.route)} ${choice.name ?? ''}`.trim();
 }
 
 // Back on the recommended choice after each step, for the keyboard.
@@ -288,7 +289,9 @@ onMounted(() => {
                 @click="decide([{ n: current.n, decision: 'fix' }])"
               >
                 Fix (Recommended)
-                <span class="muted">· route: {{ current.recommendedRoute }}</span>
+                <span class="muted"
+                  >· route: {{ routeText(current, current.recommendedRoute ?? '') }}</span
+                >
               </button>
               <button
                 type="button"
@@ -344,7 +347,9 @@ onMounted(() => {
             <span class="header">R {{ finding.n }}/{{ finding.total }}</span>
             {{ finding.text }}
           </p>
-          <p v-if="!state.perFinding" class="muted">→ {{ routeLabel(defaultChoice(finding)) }}</p>
+          <p v-if="!state.perFinding" class="muted">
+            → {{ routeLabel(finding, defaultChoice(finding)) }}
+          </p>
           <div v-else class="choose">
             <label>
               <span class="sr-only">Route of finding {{ finding.n }}</span>
@@ -358,7 +363,7 @@ onMounted(() => {
                   :key="option.route"
                   :value="option.route"
                 >
-                  {{ option.route
+                  {{ option.label ?? option.route
                   }}{{ option.route === finding.recommendedRoute ? ' (Recommended)' : '' }}
                 </option>
               </select>

@@ -115,7 +115,7 @@ export function formatTokens(tokens: number): string {
   return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
 }
 
-// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · ctx main 38k`.
+// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · session ctx 38k`.
 export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
   const kind = suggestion.workflow
     ? `${suggestion.workflow} › ${suggestion.kind}`
@@ -127,7 +127,7 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
     suggestion.mode,
     run,
     suggestion.effort,
-    suggestion.mainContext && `ctx main ${formatTokens(suggestion.mainContext.tokens)}`,
+    suggestion.mainContext && `session ctx ${formatTokens(suggestion.mainContext.tokens)}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -235,6 +235,10 @@ export function requestParams(
   };
 }
 
+export function targetLabel(target: string): string {
+  return target === 'main' ? 'uncommitted changes (main)' : target;
+}
+
 // The proposal as the main prepared it: the form the confirmation step shows and edits.
 export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
   const fields = proposal.fields;
@@ -275,7 +279,7 @@ export function readyLine(proposal: LaunchProposalView): string {
 }
 
 export function requestedLine(proposal: LaunchProposalView): string {
-  return `main preparing · ${proposal.label}`;
+  return `preparing · ${proposal.label}`;
 }
 
 // The models a proposal offers: the harness's, and the chosen one when the harness does not list it.

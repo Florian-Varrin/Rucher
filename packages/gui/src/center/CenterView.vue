@@ -12,16 +12,24 @@ import { createGestures } from './gestures.ts';
 const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher; center: Center }>();
 const gestures = createGestures(props.desk, props.launcher, props.center);
 const card = computed(() => centerCard(props.center.state.view));
-const sessionName = computed(
-  () => props.desk.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
-);
+const sessionName = computed(() => {
+  const id = card.value?.session;
+  if (!id) return '';
+  return props.desk.state.sessions.find((item) => item.id === id)?.name ?? id.slice(0, 8);
+});
 </script>
 
 <template>
   <section v-if="card" class="center-view" data-testid="center-view">
     <header>
-      <button type="button" class="back" data-testid="center-back" @click="center.close()">
-        ← main
+      <button
+        type="button"
+        class="back"
+        data-testid="center-back"
+        :title="sessionName"
+        @click="center.close()"
+      >
+        ← {{ sessionName }}
       </button>
       <h2 data-testid="center-title">
         {{ card.type }}<template v-if="card.agent"> · {{ card.agent }}</template>
@@ -91,6 +99,10 @@ h2 {
   padding: 2px 8px;
   font-size: var(--fs-s);
   background: transparent;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .session {
   margin-left: auto;

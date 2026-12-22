@@ -207,7 +207,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   },
   {
     id: 'main',
-    label: "Go to the session's main",
+    label: "Go to the session's chat",
     keys: [alt('KeyM')],
     when: (host) => host.sessionsView && host.hasSession,
     run: (host) => host.selectMain(),

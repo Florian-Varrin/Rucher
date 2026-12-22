@@ -32,6 +32,10 @@ export function routeOption(finding: FindingData, route: string): FindingRouteOp
   return finding.routeOptions.find((option) => option.route === route);
 }
 
+export function routeText(finding: FindingData, route: string): string {
+  return routeOption(finding, route)?.label ?? route;
+}
+
 export interface RouteChoice {
   route: string;
   // A new agent's name, for a kind's route.
@@ -59,7 +63,7 @@ export function plannedLine(planned: DecideResultData['planned']): string {
     ({ name, kind, n }) =>
       `${name} (${kind}, ${n.length > 1 ? 'findings' : 'finding'} ${n.join(', ')})`,
   );
-  return `Not launched, the main was not told: ask it to start ${agents.join('; ')}.`;
+  return `Not launched: ask the session to start ${agents.join('; ')}.`;
 }
 
 function outcomeText(agent: string, result: DecideResultData): string {
@@ -85,8 +89,8 @@ export function endLine(agent: string, result: DecideResultData): string {
     proposals.length > 0 && `Launch proposals ready in Waiting: ${proposals.length}.`,
     planned.length > 0 && plannedLine(planned),
     inMain.length > 0 &&
-      `In main: ${inMain.map((finding) => finding.n).join(', ')}; ${
-        askedMain ? 'the main is asked to fix them.' : 'the main was not asked: tell it yourself.'
+      `In this session: ${inMain.map((finding) => finding.n).join(', ')}; ${
+        askedMain ? 'it is asked to fix them.' : 'it was not asked: tell it yourself.'
       }`,
   ]
     .filter(Boolean)

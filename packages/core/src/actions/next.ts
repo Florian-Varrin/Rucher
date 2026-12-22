@@ -264,9 +264,9 @@ export function nextAction(
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
-      return outcome(`${name}: the main applies it.`, { toMain: applyMessage(name) });
+      return outcome(`${name}: the session applies it.`, { toMain: applyMessage(name) });
     case 'commit':
-      return outcome(`${name}: the main commits it.`, { toMain: commitMessage(name) });
+      return outcome(`${name}: the session commits it.`, { toMain: commitMessage(name) });
     case 'promote':
       return promoteOutcome(carnet, session, agent, pick, host);
     case 'spawn':

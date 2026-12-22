@@ -141,6 +141,10 @@ export class Runners {
         },
       },
       options.log,
+      (id) => {
+        const { session } = this.resolve(id);
+        return session.name ?? session.id.slice(0, 8);
+      },
     );
     this.agents = new AgentRunners({
       ...options,
@@ -231,7 +235,7 @@ export class Runners {
     if (!harness.capabilities.fork || !harness.fork) {
       return `the ${harness.id} harness cannot fork`;
     }
-    if (!this.mainState(session).conversed) return 'the main has no conversation yet';
+    if (!this.mainState(session).conversed) return 'the session has no conversation yet';
     return null;
   }
 

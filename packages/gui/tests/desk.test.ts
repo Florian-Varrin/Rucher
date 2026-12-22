@@ -90,9 +90,9 @@ test("a question the main asks reads from the permission's question, not its raw
     (item) => item.id === 'perm-ask',
   )!;
   const html = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: asked, who: 'main' }),
+    createSSRApp(PermissionCard, { desk, permission: asked, who: 'cache' }),
   );
-  expect(html).toContain('main asks');
+  expect(html).toContain('cache asks');
   expect(html).toContain('Which cache store for the sessions?');
   expect(html).toContain('data-testid="ask-option-1-2"');
   expect(html).toContain('data-testid="ask-answer"');
@@ -100,7 +100,7 @@ test("a question the main asks reads from the permission's question, not its raw
     createSSRApp(PermissionCard, {
       desk,
       permission: { ...asked, question: undefined },
-      who: 'main',
+      who: 'cache',
     }),
   );
   expect(plain).not.toContain('ask-answer');
@@ -321,12 +321,12 @@ test('an attention event notifies with its target', async () => {
   const send = (params: Record<string, unknown>) =>
     server.send(encodeLine(notification('attention', params)));
   send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on supervisor', body: 'plan' });
-  send({ session, reason: 'permission', title: 'Permission', body: 'main' });
+  send({ session, reason: 'permission', title: 'Permission', body: 'cache' });
   await vi.waitFor(() => expect(notified).toHaveLength(2));
   desk.stop();
   expect(notified).toEqual([
     { title: 'Waiting on supervisor', body: 'plan', target: { session, agent: 'plan' } },
-    { title: 'Permission', body: 'main', target: { session, agent: null } },
+    { title: 'Permission', body: 'cache', target: { session, agent: null } },
   ]);
 });
 
@@ -460,10 +460,10 @@ test('a main waiting on the supervisor or failed is a Waiting row, and counts in
   sessionView.turn = 'waiting';
   const waiting = await renderToString(createSSRApp(DeskView, { desk }));
   expect(waiting).toContain('data-testid="main-waiting"');
-  expect(waiting).toContain('main · waiting on supervisor');
+  expect(waiting).toContain('cache · waiting on supervisor');
   sessionView.turn = 'failed';
   const failed = await renderToString(createSSRApp(DeskView, { desk }));
-  expect(failed).toContain('main · turn failed');
+  expect(failed).toContain('cache · turn failed');
   sessionView.turn = 'working';
   const working = await renderToString(createSSRApp(DeskView, { desk }));
   expect(working).not.toContain('data-testid="main-waiting"');
@@ -709,7 +709,7 @@ test('a ready launch proposal waits on the human, a requested one is only a line
   expect(count(html)).toBe(before + 1);
   expect(html).toContain('data-testid="launch-proposal-ready-3"');
   expect(html).toContain('launch proposal ready · ttl-audit');
-  expect(html).toContain('main preparing · Bench it.');
+  expect(html).toContain('preparing · Bench it.');
   expect(html).toContain('data-testid="launch-proposal-requested-4"');
 });
 

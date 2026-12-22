@@ -361,7 +361,8 @@ test('a round of findings launches the agents it routed to and asks the main for
   );
   expect(fixer).toMatchObject({ kind: 'implement' });
   await until(
-    () => mainRunner(harness).sent.some((message) => message.text.includes('Fix in main')),
+    () =>
+      mainRunner(harness).sent.some((message) => message.text.includes('yourself, one at a time')),
     'the fix in main message',
   );
   expect(mainRunner(harness).sent.at(-1)!.text).toContain('2. [to_fix]: rename the constant');

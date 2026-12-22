@@ -180,6 +180,21 @@ test('a permission an agent asks raises attention', async () => {
   });
 });
 
+test("the main's permission is told under the session's name", async () => {
+  const { client, session } = await boot();
+  const permission = next(client, 'attention', (payload) => payload.reason === 'permission');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'ask pnpm add ioredis',
+  });
+  expect(await permission).toMatchObject({
+    session: session.id,
+    title: 'Permission requested',
+    body: 'cart · Bash',
+  });
+});
+
 test('a question the main asks raises attention', async () => {
   const { client, session } = await boot();
   const question = next(client, 'attention', (payload) => payload.reason === 'question');
@@ -193,7 +208,7 @@ test('a question the main asks raises attention', async () => {
   expect(await question).toMatchObject({
     session: session.id,
     title: 'Question asked',
-    body: 'main',
+    body: 'cart',
   });
 });
 

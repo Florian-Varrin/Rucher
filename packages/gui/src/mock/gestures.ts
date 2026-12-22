@@ -82,6 +82,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
         routeOptions: recommended
           ? [...new Set([recommended, ...routes]), 'ignore'].map((route) => ({
               route,
+              ...(route === 'in main' ? { label: 'in this session' } : {}),
               decision: route === 'send back' ? 'sent' : route === 'ignore' ? 'ignored' : 'fixed',
             }))
           : [],

@@ -123,7 +123,7 @@ test('a settlement gives back the agents nobody launched, worded for the supervi
 
   const result = await discussions.settle('s1', 7, 'accept');
   expect(plannedLine(result.planned)).toBe(
-    'Not launched, the main was not told: ask it to start fix-cart (implement, findings 1, 2); fix-names (research, finding 3).',
+    'Not launched: ask the session to start fix-cart (implement, findings 1, 2); fix-names (research, finding 3).',
   );
 });
 

@@ -90,7 +90,7 @@ function permissionsOfSession(session: string) {
   return runners.value
     .filter((runner) => runner.session === session)
     .flatMap((runner) =>
-      runner.permissions.map((permission) => ({ permission, who: runner.agent ?? 'main' })),
+      runner.permissions.map((permission) => ({ permission, who: runner.agent ?? null })),
     );
 }
 
@@ -268,14 +268,15 @@ function act(agent: AgentView, gesture?: Card): void {
           data-testid="main-waiting"
           @click="selectMain"
         >
-          <span aria-hidden="true">{{ mainTurn.emoji }}</span> main · {{ mainTurn.label }}
+          <span aria-hidden="true">{{ mainTurn.emoji }}</span> {{ current.name }} ·
+          {{ mainTurn.label }}
         </button>
         <PermissionCard
           v-for="permission in mainPermissions"
           :key="permission.id"
           :desk="desk"
           :permission="permission"
-          who="main"
+          :who="current.name"
         />
         <PermissionCard
           v-for="item in strays"
@@ -343,7 +344,7 @@ function act(agent: AgentView, gesture?: Card): void {
                 :key="entry.permission.id"
                 :desk="desk"
                 :permission="entry.permission"
-                :who="`${item.label} › ${entry.who}`"
+                :who="entry.who ? `${item.label} › ${entry.who}` : item.label"
               />
             </template>
           </li>
