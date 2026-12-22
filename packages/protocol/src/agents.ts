@@ -228,7 +228,14 @@ export const ReportSummarySchema = z.object({
     })
     .optional(),
   worktree: z
-    .object({ done: lines, deviations: lines, risks: lines, commitMessage: lines })
+    .object({
+      done: lines,
+      deviations: lines,
+      risks: lines,
+      commitMessage: lines,
+      // Why Apply is not offered: the agent changed nothing.
+      nothingToApply: z.string().optional(),
+    })
     .optional(),
   recommendedThen: RecommendedThenSchema.optional(),
   // The then steps its next action offers, the one it leads with first.

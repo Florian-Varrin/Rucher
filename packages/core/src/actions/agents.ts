@@ -9,6 +9,7 @@ import {
   applicableThen,
   checkProduced,
   deliverOf,
+  gesturesOf,
   routesOf,
   skipsApply,
   statusAfterAnswers,
@@ -117,6 +118,14 @@ function finishBlocked(
   return { agent: finished };
 }
 
+function hasNothingToApply(agent: Agent): boolean {
+  return (
+    gesturesOf({ ...agent, nothingToApply: false }).includes('apply') &&
+    deliverOf(agent)?.level !== 'worktree' &&
+    WORKSPACE_PROVIDER.unchanged(agent)
+  );
+}
+
 // Structured questions and findings are the only copy the fork writes; the report gets them from here.
 export function finishWith(
   carnet: Carnet,
@@ -134,7 +143,9 @@ export function finishWith(
     questions: (input.questions?.length ?? 0) > 0,
     findings: (input.findings?.length ?? 0) > 0,
   });
-  const handedIn = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
+  const ended = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
+  const nothingToApply = hasNothingToApply(ended);
+  const handedIn = { ...ended, nothingToApply };
   const report = readReport(kept);
   const appendable = (section: string) => report !== undefined && !hasSection(report, [section]);
   const sections: string[] = [];
@@ -164,6 +175,7 @@ export function finishWith(
     hasQuestions: openQuestions > 0 || input.hasQuestions === true,
     produced,
     recommendedThen,
+    nothingToApply,
   });
   for (const section of sections) appendToReport(kept, section);
   return { agent: finished, ignored };

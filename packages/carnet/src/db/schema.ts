@@ -1059,6 +1059,8 @@ END;
   `ALTER TABLE launch_proposals ADD COLUMN problem TEXT;`,
   // When a thread's turn ended: what the transcript records later is not the thread's.
   `ALTER TABLE discussion_turns ADD COLUMN ended_at TEXT;`,
+  // The agent ended with its worktree as it found it: there is nothing to apply.
+  `ALTER TABLE agents ADD COLUMN nothing_to_apply INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

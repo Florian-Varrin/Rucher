@@ -297,6 +297,9 @@ onMounted(() => {
         </p>
       </template>
       <template v-if="state.summary.worktree">
+        <p v-if="state.summary.worktree.nothingToApply" data-testid="report-nothing-to-apply">
+          {{ state.summary.worktree.nothingToApply }}
+        </p>
         <template v-if="state.summary.worktree.done.length">
           <h3>Done</h3>
           <pre>{{ state.summary.worktree.done.join('\n') }}</pre>

@@ -66,6 +66,9 @@ export function injectedLine(agent: string, lineCount: number): string {
   return `${agent} injected (${lineCount} line${lineCount === 1 ? '' : 's'}).`;
 }
 
+export const NOTHING_TO_APPLY =
+  'Nothing to apply: its worktree holds no change and no commit since its base.';
+
 interface FixedFinding {
   n: number;
   severity: string;

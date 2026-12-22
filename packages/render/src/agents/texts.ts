@@ -280,6 +280,7 @@ export function renderReportSummary(summary: ReportSummary): string {
     );
   }
   if (worktree) {
+    if (worktree.nothingToApply) lines.push(worktree.nothingToApply);
     lines.push(
       ...block('Done', worktree.done),
       ...block('Deviations', worktree.deviations),

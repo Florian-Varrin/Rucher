@@ -148,6 +148,7 @@ test('a then on agent.create runs as an inline workflow, its loop holding the ta
   expect(created.step!.run).toMatchObject({ name: 'implement-review' });
   const impl = created.agent.id;
   await until(() => runnerOf(impl)?.sent.length === 1, 'the implement brief');
+  writeFileSync(join(runnerOf(impl).opts.cwd, 'ttl.ts'), 'export {};\n');
   expect((await finish('ttl', IMPLEMENTED)).status).toBe('apply');
 
   const review = await client.request('agent.create', {

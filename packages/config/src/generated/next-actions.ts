@@ -2,6 +2,7 @@
 export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
   apply: {
     ask: `The summary showed what was done. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
+    nothing: `**Nothing to apply:** the agent ended with no change and no commit in its worktree. Say so in the question.`,
     option: `- **Apply:** the steps under "Apply" below.`,
     steps: `**Apply:** the work lands uncommitted in the main repo, where the human tests it.
 

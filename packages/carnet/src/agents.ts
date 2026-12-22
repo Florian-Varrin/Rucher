@@ -164,6 +164,8 @@ export interface Agent {
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
+  // It ended with nothing changed in its worktree.
+  nothingToApply: boolean;
 }
 
 export interface StartAgentInput {
@@ -211,6 +213,7 @@ export interface FinishAgentInput {
   recommendedThen?: RecommendedThen | undefined;
   // Ends blocked by its environment instead of handing work in.
   blockedCause?: string | undefined;
+  nothingToApply?: boolean | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -255,6 +258,7 @@ export interface AgentRow {
   blocked_cause: string | null;
   effort: string | null;
   deferred: number;
+  nothing_to_apply: number;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -296,6 +300,7 @@ export function toAgent(row: AgentRow): Agent {
     blockedCause: row.blocked_cause,
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
+    nothingToApply: row.nothing_to_apply === 1,
   };
 }
 
@@ -743,7 +748,9 @@ export function updateAgent(
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
          report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ?,
-         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END
+         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END,
+         nothing_to_apply =
+           CASE WHEN ? IN ('running', 'apply', 'test') THEN 0 ELSE nothing_to_apply END
        WHERE id = ?`,
     )
     .run(
@@ -753,6 +760,7 @@ export function updateAgent(
       input.reportPath ?? null,
       blockedOn,
       nowIso(ctx),
+      input.status,
       input.status,
       current.id,
     );
@@ -767,9 +775,13 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
+  const nothingToApply = input.nothingToApply === true;
   const status = input.blockedCause
     ? 'blocked'
-    : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
+    : statusWhenDone(
+        { ...agent, produced: input.produced ?? agent.produced, nothingToApply },
+        input.hasQuestions,
+      );
   const at = nowIso(ctx);
   // A paired fork, or an agent a server runs, keeps writing its final message after agent_done; the
   // end of its turn marks the real end.
@@ -777,7 +789,7 @@ export function finishAgent(
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
          produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
-         blocked_cause = ?
+         blocked_cause = ?, nothing_to_apply = ?
        WHERE id = ?`,
     )
     .run(
@@ -789,6 +801,7 @@ export function finishAgent(
       toJsonColumn(producedSchema, input.produced, 'produced'),
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
       input.blockedCause ?? null,
+      nothingToApply ? 1 : 0,
       agent.id,
     );
   if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
@@ -927,7 +940,7 @@ export function promoteAgent(
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL,
+         kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )

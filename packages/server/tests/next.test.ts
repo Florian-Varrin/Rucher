@@ -148,6 +148,7 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
   });
   const impl = created.agent.id;
   await until(() => runnerOf(impl)?.sent.length === 1, 'the implement brief');
+  writeFileSync(join(runnerOf(impl).opts.cwd, 'ttl.ts'), 'export {};\n');
   await finish('ttl', IMPLEMENTED);
 
   const afterImpl = await options('ttl');

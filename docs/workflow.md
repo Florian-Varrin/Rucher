@@ -85,7 +85,7 @@ An agent can continue under another kind (research into plan or implement, a val
 ## When an agent finishes
 
 - `agent_done` copies the report to `<run directory>/reports/<name>-<id>.md`, outside the repos; answers and decisions are appended there.
-- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓, review 👀 triage, free from what it declares.
+- The agent waits on its next action: research 👀 inject, plan ❓ or 👀 validate, implement 📥 apply or ❓ (👀 close when its worktree holds nothing to apply), review 👀 triage, free from what it declares.
 - An agent its environment stops (a service down, a missing dependency, a tool failing) ends with `agent_done` `blocked: { on: 'environment', cause, tried }` instead of working around it, and waits 🚧 blocked with its cause. Once the human fixed the environment, `agent_step answered` puts it back to running, and `SendMessage` resumes it.
 - `agent_report` gives the summary, so the whole report stays out of the main's context; the human reads it in full with `rucher report <name>`.
 - Questions answered outside `agent_answer`: `agent_step answered`, with `next: running` if the agent resumes.
@@ -120,16 +120,16 @@ auth stays in a cookie session: partner SSO requires cookies
 
 ## Status reference
 
-| Status     | Emoji | Who acts | Meaning                                    |
-| ---------- | ----- | -------- | ------------------------------------------ |
-| running    | ⏳    | agent    | working in the background                  |
-| discussing | 💬    | human    | a finding or question under discussion     |
-| answer     | ❓    | human    | questions waiting                          |
-| review     | 👀    | human    | to inject, to validate, findings to triage |
-| apply      | 📥    | human    | ready to apply                             |
-| test       | 🧪    | human    | applied, to test and commit                |
-| blocked    | 🚧    | human    | its environment stopped it: fix and resume |
-| closed     | —     | —        | finished, hidden, kept in the journal      |
+| Status     | Emoji | Who acts | Meaning                                                      |
+| ---------- | ----- | -------- | ------------------------------------------------------------ |
+| running    | ⏳    | agent    | working in the background                                    |
+| discussing | 💬    | human    | a finding or question under discussion                       |
+| answer     | ❓    | human    | questions waiting                                            |
+| review     | 👀    | human    | to inject, to validate, findings to triage, nothing to apply |
+| apply      | 📥    | human    | ready to apply                                               |
+| test       | 🧪    | human    | applied, to test and commit                                  |
+| blocked    | 🚧    | human    | its environment stopped it: fix and resume                   |
+| closed     | —     | —        | finished, hidden, kept in the journal                        |
 
 The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a custom kind's own; then its next action. `⚙️`, `⏸` and `⚠` are not agent statuses: the hooks set them on the Main line while the main agent works (⚙️), waits on an `AskUserQuestion` answer (⏸), or after its turn ended on an error (⚠, until the next turn).
 

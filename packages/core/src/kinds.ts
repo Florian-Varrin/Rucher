@@ -12,6 +12,7 @@ import {
   findingsText as findingsTextOf,
   type FindingsTextInput,
   injectText,
+  NOTHING_TO_APPLY,
   openQuestionsText as openQuestionsTextOf,
   type ReportSummary,
   renderReportSummary,
@@ -274,6 +275,7 @@ export function summarizeReport(
       deviations: firstLines(section('deviations'), 6),
       risks: firstLines(section('risks'), 6),
       commitMessage: firstLines(section('commit message')?.replace(/```\w*/g, ''), 1),
+      ...(agent.nothingToApply ? { nothingToApply: NOTHING_TO_APPLY } : {}),
     };
   }
   const contractSections = [
