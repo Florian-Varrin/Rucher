@@ -7,6 +7,7 @@ import { createDiscussions } from '../discussion/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import {
+  endLine,
   LATER,
   nextQuestion,
   optionForKey,
@@ -16,7 +17,7 @@ import {
 import { createQuestions } from './store.ts';
 
 const props = defineProps<{ desk: Desk; session: string; agent: string }>();
-const emit = defineEmits<{ close: []; discuss: [thread: Thread] }>();
+const emit = defineEmits<{ close: []; done: [line: string]; discuss: [thread: Thread] }>();
 const questions = createQuestions(props.desk);
 const discussions = createDiscussions(props.desk);
 
@@ -26,25 +27,23 @@ const state = reactive({
   questions: [] as QuestionData[],
   discussing: [] as number[],
   putOff: new Set<number>(),
-  loaded: false,
   busy: false,
   error: null as string | null,
   free: false,
   freeText: '',
-  // Set once every question is answered.
+  // The agent's status after the last answer recorded here.
   status: null as string | null,
 });
 
 const current = computed(() => nextQuestion(state.questions, state.discussing, state.putOff));
 const options = computed(() => current.value?.options ?? []);
-const open = computed(() => state.questions.filter((question) => question.answer === null));
 const recommendedOption = computed(() => options.value.find((option) => option.recommended));
 const offersFree = computed(() => options.value.some((option) => option.answer === null));
 
 // Back on the recommended choice after each step, for the keyboard.
 async function focusFirst(): Promise<void> {
   await nextTick();
-  root.value?.querySelector<HTMLElement>('button.recommended, .done button')?.focus();
+  root.value?.querySelector<HTMLElement>('button.recommended')?.focus();
 }
 
 async function load(): Promise<void> {
@@ -53,10 +52,12 @@ async function load(): Promise<void> {
     state.questions = result.questions;
     state.discussing = result.discussing;
     state.error = null;
+    if (current.value) return;
+    if (state.status === null) emit('close');
+    else emit('done', endLine(props.agent, state.questions, state.status));
   } catch (error) {
     state.error = (error as Error).message;
   }
-  state.loaded = true;
 }
 
 async function record(answer: string): Promise<boolean> {
@@ -222,14 +223,6 @@ onMounted(() => {
         </div>
       </form>
     </template>
-
-    <div v-else-if="state.loaded" class="done" data-testid="questions-done">
-      <p v-if="open.length === 0">
-        Every question answered{{ state.status ? `: ${agent} moves to ${state.status}` : '' }}.
-      </p>
-      <p v-else>{{ open.length }} put off for later: {{ agent }} keeps waiting on them.</p>
-      <button type="button" data-testid="questions-close" @click="emit('close')">Close</button>
-    </div>
   </section>
 </template>
 
@@ -291,8 +284,7 @@ onMounted(() => {
   margin: 8px 0 0;
 }
 .take button,
-.actions button,
-.done button {
+.actions button {
   padding: 3px 10px;
   background: var(--panel-2);
 }
@@ -312,8 +304,5 @@ kbd {
 }
 .error {
   color: var(--danger);
-}
-.done p {
-  margin: 12px 0;
 }
 </style>

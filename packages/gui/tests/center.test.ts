@@ -1,11 +1,17 @@
-import { createSSRApp } from 'vue';
+import { createSSRApp, getCurrentInstance } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
 import CenterView from '../src/center/CenterView.vue';
 import ReportDock from '../src/center/ReportDock.vue';
 import { createGestures } from '../src/center/gestures.ts';
-import { closesCenter, closesPanel, createCenter, dockedReport } from '../src/center/center.ts';
+import {
+  centerCard,
+  closesCenter,
+  closesPanel,
+  createCenter,
+  dockedReport,
+} from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -56,6 +62,59 @@ test.each([
     expect(html).not.toContain('<dialog');
   },
 );
+
+test.each([
+  ['questions', 'redis-plan', 'question'],
+  ['triage', 'redis-review', 'finding'],
+] as const)(
+  'Discuss on the %s card opens the discussion with its agent, and nothing sends it back',
+  async (type, agent, item) => {
+    const chat = createChat();
+    const desk = createDesk(mockPlatform(), { attach: chat.attach });
+    await desk.start();
+    const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+    desk.select({ session, agent: null });
+    const center = createCenter();
+    center.open({ type, session, agent });
+    let card: { load: () => Promise<void>; discuss: () => Promise<void> } | undefined;
+    const view = () => createSSRApp(CenterView, { desk, chat, launcher: createLauncher(), center });
+    const app = view();
+    app.mixin({
+      created() {
+        const instance = getCurrentInstance() as unknown as { setupState: object } | null;
+        if (instance && 'discuss' in instance.setupState) card = instance.setupState as typeof card;
+      },
+    });
+    await renderToString(app);
+
+    await card!.load();
+    await card!.discuss();
+    const opened = { type: 'thread', session, agent, thread: expect.any(Number) };
+    expect(center.state.view).toEqual(opened);
+    expect(centerCard(center.state.view)).toEqual(opened);
+    const { threads } = await desk.request('discussion.list', { session, agent });
+    expect(threads.map((thread) => [thread.id, thread.item])).toEqual([
+      [(center.state.view as { thread: number }).thread, item],
+    ]);
+
+    await card!.load();
+    await desk.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(center.state.view).toEqual(opened);
+    expect(desk.state.selected).toEqual({ session, agent: null });
+    const html = await renderToString(view());
+    desk.stop();
+    expect(html).toContain('data-testid="thread-view"');
+    expect(html).toContain(`Discussion with ${agent}`);
+  },
+);
+
+test('only the cards and a discussion take the place of the chat', () => {
+  const at = { session: 's1', agent: 'plan' };
+  expect(centerCard({ type: 'chat' })).toBeNull();
+  expect(centerCard({ type: 'report', ...at })).toBeNull();
+  expect(centerCard({ type: 'thread', ...at, thread: 1 })).not.toBeNull();
+});
 
 test('the center renders nothing while it shows the chat', async () => {
   expect(await render({ type: 'chat' })).not.toContain('center-view');

@@ -6,8 +6,12 @@ import { openGesture } from '../src/desk/actions.ts';
 import { cardOf } from '../src/desk/status.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { permissionAnswers } from '../src/desk/permission.ts';
-import { nextQuestion, questionHeader } from '../src/questions/questions.ts';
-import { currentFinding, queued, routeDecision } from '../src/triage/triage.ts';
+import {
+  endLine as questionsEndLine,
+  nextQuestion,
+  questionHeader,
+} from '../src/questions/questions.ts';
+import { currentFinding, endLine, queued, routeDecision } from '../src/triage/triage.ts';
 
 function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
   return {
@@ -109,6 +113,45 @@ test("pass 2 records the decision of the server's route", () => {
     kind: 'plan',
   });
   expect(() => routeDecision(routed, { route: 'send back' })).toThrow('cannot take the route');
+});
+
+test('the end of a triage reads in one line, with what is left to the supervisor', () => {
+  const result = {
+    outcome: 'closed',
+    note: '1 sent, 1 fixed, 0 ignored',
+    findings: [finding(1, { decision: 'sent' }), finding(2, { decision: 'fixed' })],
+    sent: [1],
+    launched: [],
+    proposals: [],
+    planned: [],
+    askedMain: true,
+    deferred: 0,
+  };
+  expect(endLine('review', result as never)).toBe(
+    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Sent back: 1. In main: 2; the main is asked to fix them.',
+  );
+  const more = { ...result, sent: [], launched: ['guard'], proposals: [4], askedMain: false };
+  expect(endLine('review', more as never)).toBe(
+    'review triaged: 1 sent, 1 fixed, 0 ignored, closed. Launched: guard. Launch proposals ready in Waiting: 1. In main: 2; the main was not asked: tell it yourself.',
+  );
+  expect(
+    endLine('review', {
+      ...result,
+      outcome: 'deferred',
+      deferred: 2,
+      sent: [],
+      findings: [],
+    } as never),
+  ).toBe('2 deferred: review stays open.');
+});
+
+test('the end of the questions tells the answers or what was put off', () => {
+  expect(questionsEndLine('plan', [question(1, { answer: 'yes' })], 'review')).toBe(
+    'Every question answered: plan moves to review.',
+  );
+  expect(questionsEndLine('plan', [question(1), question(2, { answer: 'yes' })], 'answer')).toBe(
+    '1 put off for later: plan keeps waiting on them.',
+  );
 });
 
 function mockPlatform(): Platform {

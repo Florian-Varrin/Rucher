@@ -28,3 +28,10 @@ export function optionForKey(
   if (key === 'a') return options.find((option) => option.recommended);
   return options[Number(key) - 1];
 }
+
+export function endLine(agent: string, questions: readonly QuestionData[], status: string): string {
+  const open = questions.filter((question) => question.answer === null).length;
+  return open > 0
+    ? `${open} put off for later: ${agent} keeps waiting on them.`
+    : `Every question answered: ${agent} moves to ${status}.`;
+}

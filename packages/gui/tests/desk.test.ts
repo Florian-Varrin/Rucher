@@ -17,7 +17,13 @@ import type { Platform } from '../src/platform/index.ts';
 import { type Center, createCenter } from '../src/center/center.ts';
 import PermissionCard from '../src/desk/PermissionCard.vue';
 import DeskView from '../src/desk/Desk.vue';
-import { createReorder, launchAgent, reorderedQueue, revealTarget } from '../src/desk/actions.ts';
+import {
+  createReorder,
+  launchAgent,
+  reorderedQueue,
+  revealTarget,
+  submitLaunch,
+} from '../src/desk/actions.ts';
 import { mainWaits, sessionIcons, strayPermissions } from '../src/desk/status.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
 
@@ -536,6 +542,67 @@ test('an Elsewhere click reveals the target, or selects it without a reveal', ()
   expect(revealed).toEqual([{ session: 's2', agent: null }]);
   revealTarget(desk, undefined, 's3');
   expect(selected).toEqual([{ session: 's3', agent: null }]);
+});
+
+test('asking the main and launching both show the main, a refusal moves nothing', async () => {
+  const selected: unknown[] = [];
+  const on = (agent: string | null) =>
+    ({
+      state: { selected: { session: 's1', agent } },
+      select: (target: unknown) => selected.push(target),
+    }) as never;
+  const desk = on('plan');
+  const launcher = (step: string, result: unknown) =>
+    ({
+      state: { session: 's1', step },
+      ask: () => Promise.resolve(step === 'request' ? result : null),
+      launch: () => Promise.resolve(step === 'proposal' ? result : null),
+    }) as never;
+  await submitLaunch(desk, launcher('proposal', { agent: { name: 'audit' } }));
+  await submitLaunch(desk, launcher('request', 4));
+  expect(selected).toEqual([
+    { session: 's1', agent: null },
+    { session: 's1', agent: null },
+  ]);
+  await submitLaunch(desk, launcher('proposal', null));
+  await submitLaunch(desk, launcher('request', null));
+  await submitLaunch(on(null), launcher('proposal', { agent: { name: 'audit' } }));
+  expect(selected).toHaveLength(2);
+});
+
+test('an open agent that closes gives way to the main, one not listed yet stays selected', async () => {
+  const { platform } = recordingPlatform();
+  let listed = true;
+  const desk = createDesk({
+    ...platform,
+    async connect() {
+      const transport = await platform.connect();
+      return {
+        ...transport,
+        onLine: (listener) =>
+          transport.onLine((line) => {
+            const message = JSON.parse(line);
+            for (const workspace of listed ? [] : (message.result?.workspaces ?? [])) {
+              for (const session of workspace.sessions ?? []) session.agents = [];
+            }
+            listener(JSON.stringify(message));
+          }),
+      };
+    },
+  });
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  desk.select({ session: session.id, agent: 'not-listed' });
+  await desk.refresh();
+  expect(desk.state.selected).toEqual({ session: session.id, agent: 'not-listed' });
+  const agent = session.agents[0]!.name;
+  desk.select({ session: session.id, agent });
+  await desk.refresh();
+  expect(desk.state.selected).toEqual({ session: session.id, agent });
+  listed = false;
+  await desk.refresh();
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
+  desk.stop();
 });
 
 test('the launcher opens on the session, with its workspace', async () => {

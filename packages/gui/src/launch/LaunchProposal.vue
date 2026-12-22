@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
-import { spawnAgent } from '../desk/actions.ts';
+import { spawnAgent, submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
 import TextEditor from '../ui/TextEditor.vue';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
@@ -174,20 +174,8 @@ function drop(event: DragEvent): void {
   }
 }
 
-async function launch(): Promise<void> {
-  const session = state.session;
-  const result = await props.launcher.launch();
-  if (result && session) props.desk.select({ session, agent: result.agent.name });
-}
-
-async function requestProposal(): Promise<void> {
-  const session = state.session;
-  const proposal = await props.launcher.ask();
-  if (proposal !== null && session) props.desk.select({ session, agent: null });
-}
-
 function submit(): void {
-  void (requesting.value ? requestProposal() : launch());
+  void submitLaunch(props.desk, props.launcher);
 }
 
 async function dismiss(): Promise<void> {
@@ -251,7 +239,7 @@ function key(event: KeyboardEvent): void {
   } else if (event.key === 'Enter' && typing(target) && target instanceof HTMLElement) {
     if (target instanceof HTMLInputElement && !requesting.value) {
       event.preventDefault();
-      void launch();
+      submit();
     }
   } else if (
     event.key === 'Enter' &&
@@ -260,7 +248,7 @@ function key(event: KeyboardEvent): void {
     !(target instanceof HTMLSelectElement)
   ) {
     event.preventDefault();
-    void launch();
+    submit();
   } else if (event.key === 'e' && !requesting.value && !state.editing && !typing(target)) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();

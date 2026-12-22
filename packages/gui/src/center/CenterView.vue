@@ -6,17 +6,12 @@ import type { Desk } from '../desk/store.ts';
 import ThreadView from '../discussion/ThreadView.vue';
 import QuestionsCard from '../questions/QuestionsCard.vue';
 import TriageCard from '../triage/TriageCard.vue';
-import type { Center } from './center.ts';
+import { type Center, centerCard } from './center.ts';
 import { createGestures } from './gestures.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher; center: Center }>();
 const gestures = createGestures(props.desk, props.launcher, props.center);
-const view = computed(() => props.center.state.view);
-const card = computed(() =>
-  view.value.type === 'questions' || view.value.type === 'triage' || view.value.type === 'thread'
-    ? view.value
-    : null,
-);
+const card = computed(() => centerCard(props.center.state.view));
 const sessionName = computed(
   () => props.desk.state.sessions.find((item) => item.id === card.value?.session)?.name ?? '',
 );
@@ -41,6 +36,7 @@ const sessionName = computed(
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"
+        @done="(line) => center.finish(line)"
         @discuss="(thread) => gestures.openThread(card!.session, thread)"
       />
       <ThreadView
@@ -53,6 +49,7 @@ const sessionName = computed(
         :thread="card.thread"
         @back="(item) => center.open({ type: item, session: card!.session, agent: card!.agent })"
         @close="center.close()"
+        @done="(line) => center.finish(line)"
       />
       <TriageCard
         v-else
@@ -61,8 +58,8 @@ const sessionName = computed(
         :session="card.session"
         :agent="card.agent"
         @close="center.close()"
+        @done="(line) => center.finish(line)"
         @discuss="(thread) => gestures.openThread(card!.session, thread)"
-        @proposal="(id) => gestures.openProposal(card!.session, id)"
       />
     </div>
   </section>

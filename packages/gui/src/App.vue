@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
-import { closesCenter, createCenter, dockedReport } from './center/center.ts';
+import { centerCard, closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { focusComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
 import { runnerOf, targetRuns } from './chat/activity.ts';
@@ -299,9 +299,7 @@ watch(
   { immediate: true },
 );
 const docked = computed(() => dockedReport(center.state.view, state.selected));
-const panel = computed(
-  () => center.state.view.type === 'questions' || center.state.view.type === 'triage',
-);
+const panel = computed(() => centerCard(center.state.view) !== null);
 
 // A closed agent's line has nothing left to open.
 function openLogged(name: string): void {

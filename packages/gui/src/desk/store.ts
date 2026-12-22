@@ -109,6 +109,16 @@ export function firstSession(sessions: SessionSummary[]): SessionSummary | undef
   );
 }
 
+function agentListed(snapshot: Snapshot | null, target: Target | null): boolean {
+  return (snapshot?.workspaces ?? [])
+    .flatMap((workspace) => workspace.sessions)
+    .some(
+      (session) =>
+        session.id === target?.session &&
+        session.agents.some((agent) => agent.name === target.agent),
+    );
+}
+
 export function activityKey(session: string, agent: string | null): string {
   return `${session}/${agent ?? ''}`;
 }
@@ -171,7 +181,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   const refresh = coalesced(async () => {
-    state.snapshot = await connected().request('state.snapshot', {});
+    const snapshot = await connected().request('state.snapshot', {});
+    const shown = agentListed(state.snapshot, state.selected);
+    state.snapshot = snapshot;
+    // An agent gone gives way to the main, else a later agent of that name would open by itself.
+    if (shown && state.selected && !agentListed(snapshot, state.selected)) {
+      state.selected = { session: state.selected.session, agent: null };
+    }
     platform.setWaiting?.(waitingCount());
   });
   const refreshSessions = coalesced(async () => {

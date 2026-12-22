@@ -20,7 +20,11 @@ const props = defineProps<{
   agent: string;
   thread: number;
 }>();
-const emit = defineEmits<{ back: [card: 'questions' | 'triage']; close: [] }>();
+const emit = defineEmits<{
+  back: [card: 'questions' | 'triage'];
+  close: [];
+  done: [line: string];
+}>();
 const discussions = createDiscussions(props.desk);
 
 const target = computed(() => ({
@@ -33,8 +37,6 @@ const info = ref<Thread | null>(null);
 const text = ref('');
 const busy = ref(false);
 const error = ref<string | null>(null);
-// Set once a settlement leaves agents to launch: the view stays to say so.
-const unlaunched = ref<string | null>(null);
 let settling = false;
 const card = computed(() => (info.value?.item === 'finding' ? 'triage' : 'questions'));
 
@@ -43,7 +45,7 @@ async function reload(): Promise<void> {
     const found = await discussions.find(props.session, props.agent, props.thread);
     // Settled elsewhere: the card goes on with what is left.
     if (!found && info.value) {
-      if (!settling && !unlaunched.value) emit('back', card.value);
+      if (!settling) emit('back', card.value);
     } else info.value = found ?? info.value;
   } catch (caught) {
     error.value = (caught as Error).message;
@@ -81,7 +83,7 @@ function settle(how: DiscussionSettlement): Promise<void> {
     settling = true;
     try {
       const { planned } = await discussions.settle(props.session, props.thread, how);
-      if (planned.length > 0) unlaunched.value = plannedLine(planned);
+      if (planned.length > 0) emit('done', plannedLine(planned));
       else emit('back', card.value);
     } finally {
       settling = false;
@@ -151,9 +153,7 @@ onUnmounted(unwatch);
       />
     </ol>
 
-    <p v-if="unlaunched" role="status" data-testid="thread-planned">{{ unlaunched }}</p>
-
-    <div v-if="info?.proposal && !unlaunched" class="proposal" data-testid="thread-proposal">
+    <div v-if="info?.proposal" class="proposal" data-testid="thread-proposal">
       <p>
         {{ agent }} proposes:
         <strong v-if="'answer' in info.proposal">{{ info.proposal.answer }}</strong>
@@ -175,7 +175,7 @@ onUnmounted(unwatch);
       </div>
     </div>
 
-    <form v-if="!unlaunched" class="free" @submit.prevent="send">
+    <form class="free" @submit.prevent="send">
       <TextEditor
         v-model="text"
         :rows="2"

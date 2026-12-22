@@ -182,7 +182,7 @@ test('an agent held by a review shows its review in the tree', async () => {
   expect(row.slice(0, row.indexOf('</li>'))).toContain('→ held-review');
 });
 
-test('the main row carries the session run tag and the agent rows their name-row details', async () => {
+test('the session row carries its main, only agents show under it, with their name-row details', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
@@ -193,6 +193,11 @@ test('the main row carries the session run tag and the agent rows their name-row
     runTag: 'cc·sonnet-4',
     actionText: 'from redis-plan',
   });
+  desk.state.contexts[`${sessionView.id}/`] = {
+    tokens: 100_000,
+    window: 1_000_000,
+    compactSuggested: false,
+  } as never;
   desk.select({ session: sessionView.id, agent: null });
   const html = await renderToString(
     createSSRApp(TreeView, { desk, chat: createChat(), workspace: 'shop' }),
@@ -205,7 +210,12 @@ test('the main row carries the session run tag and the agent rows their name-row
       .replace(/\s+/g, ' ');
   const main = html.slice(html.indexOf('data-testid="tree-main-details"'));
   expect(main).toMatch(/data-testid="tree-main-run"[^>]*>cc·opus-4·high/);
-  expect(text(main.slice(0, main.indexOf('</div>')))).toContain('cc·opus-4·high · ');
+  expect(text(main.slice(0, main.indexOf('</div>')))).toMatch(
+    /cc·opus-4·high · ctx 100k\/1\.0M \(10%\) · \S/,
+  );
+  expect(html).not.toContain('aria-label="Main"');
+  const children = html.slice(html.indexOf('role="group"'));
+  expect(children).toMatch(/^role="group"[^>]*>(<!--.*?-->)*<li[^>]*data-testid="tree-agent-/);
   const row = html.slice(html.indexOf(`data-testid="tree-agent-${sessionView.agents[0]!.name}"`));
   const details = row.slice(row.indexOf('data-testid="tree-details"'), row.indexOf('</li>'));
   expect(details).toMatch(/data-testid="tree-meta"[^>]*>cc·sonnet-4 · from redis-plan</);

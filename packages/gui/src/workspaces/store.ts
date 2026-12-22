@@ -4,10 +4,13 @@ import { treeOf } from '../tree/tree.ts';
 
 const KEY = 'rucher.gui.workspaces';
 
+// The session only: coming back to a workspace shows its main, never an agent.
+type Remembered = Pick<Target, 'session'>;
+
 interface Saved {
   open: string[];
   active: string | null;
-  selected: Record<string, Target>;
+  selected: Record<string, Remembered>;
 }
 
 function readSaved(storage: Pick<Storage, 'getItem'> | undefined): Saved | null {
@@ -16,13 +19,10 @@ function readSaved(storage: Pick<Storage, 'getItem'> | undefined): Saved | null 
     if (!raw || !Array.isArray(raw.open)) return null;
     const open = [...new Set(raw.open.filter((name) => typeof name === 'string'))];
     const active = typeof raw.active === 'string' && open.includes(raw.active) ? raw.active : null;
-    const selected: Record<string, Target> = {};
+    const selected: Record<string, Remembered> = {};
     for (const [name, target] of Object.entries(raw.selected ?? {})) {
       if (target && typeof target.session === 'string') {
-        selected[name] = {
-          session: target.session,
-          agent: typeof target.agent === 'string' ? target.agent : null,
-        };
+        selected[name] = { session: target.session };
       }
     }
     return { open, active: active ?? open[0] ?? null, selected };
@@ -86,8 +86,8 @@ export function createWorkspaces(
       ?.name;
   }
 
-  function remember(name: string, target: Target): void {
-    state.selected[name] = { session: target.session, agent: target.agent };
+  function remember(name: string, target: Remembered): void {
+    state.selected[name] = { session: target.session };
   }
 
   function reveal(target: Target): void {
@@ -131,7 +131,7 @@ export function createWorkspaces(
     if (selected && inView(name, selected.session)) return;
     const remembered = state.selected[name];
     if (remembered && sessions.some((session) => session.id === remembered.session)) {
-      desk.select({ session: remembered.session, agent: remembered.agent });
+      desk.select({ session: remembered.session, agent: null });
       return;
     }
     const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
@@ -222,7 +222,7 @@ export function createWorkspaces(
     known,
     opened: computed(() => state.open),
     active: computed(() => state.active),
-    selection: (name: string): Target | null => state.selected[name] ?? null,
+    selection: (name: string): Remembered | null => state.selected[name] ?? null,
     open,
     close,
     activate,

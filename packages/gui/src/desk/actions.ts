@@ -103,6 +103,21 @@ export function spawnAgent(
   return launchAgent(launcher, session, owner?.name ?? null, preset);
 }
 
+// Asks the main or launches, by the step shown; either way the main's thread tells what follows.
+// Selecting the main again would close an open card or discussion.
+export async function submitLaunch(
+  desk: Pick<Desk, 'state' | 'select'>,
+  launcher: Pick<Launcher, 'state' | 'ask' | 'launch'>,
+): Promise<void> {
+  const { session, step } = launcher.state;
+  const result = step === 'request' ? await launcher.ask() : await launcher.launch();
+  if (result === null || !session) return;
+  const { selected } = desk.state;
+  if (selected?.session !== session || selected.agent !== null) {
+    desk.select({ session, agent: null });
+  }
+}
+
 export function openLaunchProposal(
   desk: Pick<Desk, 'state'>,
   launcher: Pick<Launcher, 'openProposal'>,

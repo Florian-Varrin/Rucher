@@ -9,7 +9,7 @@ import { createTriage } from './store.ts';
 import {
   currentFinding,
   type Decision,
-  plannedLine,
+  endLine,
   queued,
   type RouteChoice,
   routeDecision,
@@ -18,7 +18,7 @@ import {
 } from './triage.ts';
 
 const props = defineProps<{ desk: Desk; session: string; agent: string }>();
-const emit = defineEmits<{ close: []; discuss: [thread: Thread]; proposal: [id: number] }>();
+const emit = defineEmits<{ close: []; done: [line: string]; discuss: [thread: Thread] }>();
 const triage = createTriage(props.desk);
 const discussions = createDiscussions(props.desk);
 
@@ -27,14 +27,12 @@ const reasonField = ref<HTMLInputElement | null>(null);
 const state = reactive({
   findings: [] as FindingData[],
   discussing: [] as number[],
-  loaded: false,
   busy: false,
   error: null as string | null,
   ignoring: false,
   reason: '',
   perFinding: false,
   choices: {} as Record<number, RouteChoice>,
-  result: null as DecideResultData | null,
   picked: null as number | null,
   // The server's name for the agent fixing a finding, by finding and kind.
   names: {} as Record<string, string>,
@@ -43,10 +41,6 @@ const state = reactive({
 const deciding = computed(() => queued(state.findings));
 const current = computed(() => currentFinding(deciding.value, state.picked));
 const routing = computed(() => (deciding.value.length === 0 ? toRoute(state.findings) : []));
-const ended = computed(() => state.result !== null && state.result.outcome !== 'pending');
-const fixedInMain = computed(() =>
-  ended.value ? state.result!.findings.filter((finding) => finding.decision === 'fixed') : [],
-);
 
 function isDeciding(finding: FindingData): boolean {
   return deciding.value.some((item) => item.n === finding.n);
@@ -97,9 +91,7 @@ function routeLabel(choice: RouteChoice): string {
 // Back on the recommended choice after each step, for the keyboard.
 async function focusFirst(): Promise<void> {
   await nextTick();
-  root.value
-    ?.querySelector<HTMLElement>('button.recommended, [data-testid="triage-close"]')
-    ?.focus();
+  root.value?.querySelector<HTMLElement>('button.recommended')?.focus();
 }
 
 async function load(): Promise<void> {
@@ -108,10 +100,10 @@ async function load(): Promise<void> {
     state.findings = result.findings;
     state.discussing = result.discussing;
     state.error = null;
+    if (!current.value && routing.value.length === 0) emit('close');
   } catch (error) {
     state.error = (error as Error).message;
   }
-  state.loaded = true;
 }
 
 async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
@@ -119,7 +111,10 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
   state.busy = true;
   try {
     const result = await triage.decide(props.session, props.agent, decisions);
-    state.result = result;
+    if (result.outcome !== 'pending') {
+      emit('done', endLine(props.agent, result));
+      return result;
+    }
     state.ignoring = false;
     state.reason = '';
     state.picked = null;
@@ -227,20 +222,6 @@ function setRoute(finding: FindingData, route: string): void {
   void nameAgent(finding, route);
 }
 
-function outcomeText(result: DecideResultData): string {
-  if (result.outcome === 'looping' && result.round) {
-    return `Round ${result.round.used} of ${result.round.rounds} sent back: ${props.agent} stays open until its target finishes.`;
-  }
-  if (result.outcome === 'promoting') {
-    return `${props.agent} keeps its findings to fix: promote it to implement.`;
-  }
-  if (result.outcome === 'deferred') {
-    return `${result.deferred} deferred: ${props.agent} stays open.`;
-  }
-  if (result.outcome === 'corrected') return `Corrected: ${props.agent} was already closed.`;
-  return `${props.agent} triaged: ${result.note ?? 'done'}, closed.`;
-}
-
 // The names of the agents the recommended routes would start, ready before the routes show.
 watch(routing, (findings) => {
   for (const finding of findings) void nameAgent(finding, defaultChoice(finding).route);
@@ -263,35 +244,7 @@ onMounted(() => {
       {{ state.error }}
     </p>
 
-    <section v-if="ended && state.result" data-testid="triage-done" aria-label="Round ended">
-      <p class="outcome">{{ outcomeText(state.result) }}</p>
-      <p v-if="state.result.sent.length > 0" data-testid="triage-sent">
-        Sent back: {{ state.result.sent.join(', ') }}; the server hands them to its target.
-      </p>
-      <p v-if="state.result.planned.length > 0" data-testid="triage-planned">
-        {{ plannedLine(state.result.planned) }}
-      </p>
-      <p v-if="state.result.launched.length > 0" data-testid="triage-launched">
-        Launched: {{ state.result.launched.join(', ') }}.
-      </p>
-      <ul v-if="state.result.proposals.length > 0" class="launched" data-testid="triage-proposals">
-        <li v-for="id in state.result.proposals" :key="id">
-          A launch proposal is ready
-          <button type="button" class="recommended" @click="emit('proposal', id)">Open it</button>
-        </li>
-      </ul>
-      <p v-if="fixedInMain.length > 0" data-testid="triage-in-main">
-        In main: {{ fixedInMain.map((finding) => finding.n).join(', ') }};
-        {{
-          state.result.askedMain
-            ? 'the main is asked to fix them.'
-            : 'the main was not asked: tell it yourself.'
-        }}
-      </p>
-      <button type="button" data-testid="triage-close" @click="emit('close')">Close</button>
-    </section>
-
-    <template v-else-if="current">
+    <template v-if="current">
       <p class="pass">Pass 1, what</p>
       <ol class="blocks" aria-label="Findings">
         <li
@@ -462,11 +415,6 @@ onMounted(() => {
         </button>
       </div>
     </template>
-
-    <div v-else-if="state.loaded" class="done" data-testid="triage-empty">
-      <p>Nothing left to decide or route.</p>
-      <button type="button" @click="emit('close')">Close</button>
-    </div>
   </section>
 </template>
 
@@ -588,10 +536,6 @@ select {
   gap: 6px;
   margin-top: 4px;
 }
-.launched {
-  margin: 6px 0;
-  padding-left: 18px;
-}
 .error {
   color: var(--danger);
 }
@@ -601,8 +545,5 @@ select {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-}
-.outcome {
-  font-weight: 600;
 }
 </style>

@@ -8,6 +8,15 @@ export type CenterView =
   // agent null: the first one waiting.
   | { type: 'report'; session: string; agent: string | null };
 
+// The views that take the chat's place; a report docks under it.
+export function centerCard(
+  view: CenterView,
+): Extract<CenterView, { type: 'questions' | 'triage' | 'thread' }> | null {
+  return view.type === 'questions' || view.type === 'triage' || view.type === 'thread'
+    ? view
+    : null;
+}
+
 const NOTICE_MS = 6000;
 
 // A field that took Esc itself (leaving a vim mode) marks the event prevented.

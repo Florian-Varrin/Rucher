@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue';
-import { activityLine, agentWorks, runnerOf } from '../chat/activity.ts';
+import { activityLine, agentWorks, contextOf, runnerOf } from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
+import { statusLine } from '../desk/context.ts';
 import { type AgentView, mainLine, statusEmoji } from '../desk/status.ts';
 import type { Desk } from '../desk/store.ts';
 import {
@@ -166,11 +167,16 @@ function inSession(session: string): boolean {
 }
 
 function hasChildren(session: TreeSession): boolean {
-  return session.served || session.view !== null;
+  return (session.view?.agents.length ?? 0) > 0;
 }
 
 function showChildren(session: TreeSession): boolean {
   return hasChildren(session) && inSession(session.id) && !folded.has(session.id);
+}
+
+// The session row stands for its main, and for the open agent while its row is folded away.
+function isHighlighted(session: TreeSession): boolean {
+  return isSelected(session.id, null) || (inSession(session.id) && !showChildren(session));
 }
 
 function toggleSession(session: TreeSession, open?: boolean): void {
@@ -193,15 +199,22 @@ function details(session: string, agent: AgentView): { id: string; text: string 
   ].filter((part) => part.text);
 }
 
-function mainText(session: TreeSession): string {
-  return mainLine(session.view ?? { main: null, turn: null }).text;
-}
-
-function mainRun(session: TreeSession): string | null {
-  return mainRunTag(
+function mainDetails(session: TreeSession): { id: string; text: string }[] {
+  const run = mainRunTag(
     session.view,
     state.sessions.find((item) => item.id === session.id),
   );
+  return [
+    { id: 'tree-main-run', text: run ?? '' },
+    {
+      id: 'tree-main-context',
+      text: statusLine({ gauge: contextOf(state, session.id, null) }),
+    },
+    {
+      id: 'tree-main-activity',
+      text: mainLine(session.view ?? { main: null, turn: null }).text,
+    },
+  ].filter((part) => part.text);
 }
 
 // One tab stop for the whole tree: the selected item, or the first row.
@@ -397,101 +410,93 @@ function key(
           >
             <div
               class="row session"
-              :class="{ selected: inSession(session.id) }"
+              :class="{ selected: isHighlighted(session) }"
               @click="selectSession(session)"
             >
-              <span
-                class="dot"
-                :class="session.activity"
-                :title="dotTitle(session)"
-                data-testid="tree-attach"
-                aria-hidden="true"
-              ></span>
-              <span class="name">{{ session.title }}</span>
-              <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
-              <span class="actions">
-                <button
-                  v-if="session.can.resume"
-                  type="button"
-                  class="session-action"
-                  tabindex="-1"
-                  :data-testid="`resume-session-${session.name}`"
-                  :aria-label="`Resume ${session.title}`"
-                  @click.stop="resume(session.id)"
+              <div class="line">
+                <span
+                  class="dot"
+                  :class="session.activity"
+                  :title="dotTitle(session)"
+                  data-testid="tree-attach"
+                  aria-hidden="true"
+                ></span>
+                <span class="name">{{ session.title }}</span>
+                <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
+                <span class="actions">
+                  <button
+                    v-if="session.can.resume"
+                    type="button"
+                    class="session-action"
+                    tabindex="-1"
+                    :data-testid="`resume-session-${session.name}`"
+                    :aria-label="`Resume ${session.title}`"
+                    @click.stop="resume(session.id)"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    v-if="session.can.archive"
+                    type="button"
+                    class="session-action"
+                    tabindex="-1"
+                    :data-testid="`archive-session-${session.name}`"
+                    :aria-label="
+                      confirmArchive === session.id
+                        ? `Archive ${session.title} and clean its worktrees?`
+                        : `Archive ${session.title}`
+                    "
+                    @click.stop="archive(session.id)"
+                    @blur="confirmArchive = null"
+                  >
+                    {{
+                      confirmArchive === session.id ? 'Archive and clean its worktrees?' : 'Archive'
+                    }}
+                  </button>
+                  <button
+                    v-if="session.can.close"
+                    type="button"
+                    class="session-action"
+                    tabindex="-1"
+                    :data-testid="`close-session-${session.name}`"
+                    :aria-label="
+                      confirmClose === session.id
+                        ? `Close ${session.title} and stop its agents?`
+                        : `Close ${session.title}`
+                    "
+                    @click.stop="close(session.id)"
+                    @blur="confirmClose = null"
+                  >
+                    {{ confirmClose === session.id ? 'Close and stop its agents?' : 'Close' }}
+                  </button>
+                </span>
+                <span class="time" data-testid="tree-time">{{
+                  timeLabel(session.lastActiveAt)
+                }}</span>
+                <span
+                  v-if="session.view?.waiting.length"
+                  class="badge"
+                  :aria-label="`${session.view.waiting.length} waiting on supervisor`"
+                  data-testid="tree-waiting"
+                  >{{ session.view.waiting.length }} !</span
                 >
-                  Resume
-                </button>
-                <button
-                  v-if="session.can.archive"
-                  type="button"
-                  class="session-action"
-                  tabindex="-1"
-                  :data-testid="`archive-session-${session.name}`"
-                  :aria-label="
-                    confirmArchive === session.id
-                      ? `Archive ${session.title} and clean its worktrees?`
-                      : `Archive ${session.title}`
-                  "
-                  @click.stop="archive(session.id)"
-                  @blur="confirmArchive = null"
-                >
-                  {{
-                    confirmArchive === session.id ? 'Archive and clean its worktrees?' : 'Archive'
-                  }}
-                </button>
-                <button
-                  v-if="session.can.close"
-                  type="button"
-                  class="session-action"
-                  tabindex="-1"
-                  :data-testid="`close-session-${session.name}`"
-                  :aria-label="
-                    confirmClose === session.id
-                      ? `Close ${session.title} and stop its agents?`
-                      : `Close ${session.title}`
-                  "
-                  @click.stop="close(session.id)"
-                  @blur="confirmClose = null"
-                >
-                  {{ confirmClose === session.id ? 'Close and stop its agents?' : 'Close' }}
-                </button>
-              </span>
-              <span class="time" data-testid="tree-time">{{
-                timeLabel(session.lastActiveAt)
-              }}</span>
-              <span
-                v-if="session.view?.waiting.length"
-                class="badge"
-                :aria-label="`${session.view.waiting.length} waiting on supervisor`"
-                data-testid="tree-waiting"
-                >{{ session.view.waiting.length }} !</span
+              </div>
+              <div
+                class="main"
+                data-testid="tree-main-details"
+                :title="
+                  mainDetails(session)
+                    .map((part) => part.text)
+                    .join(' · ')
+                "
               >
+                <template v-for="(part, index) in mainDetails(session)" :key="part.id"
+                  ><template v-if="index > 0"> · </template
+                  ><span :data-testid="part.id">{{ part.text }}</span></template
+                >
+              </div>
             </div>
             <ul v-if="showChildren(session)" role="group">
-              <li
-                role="treeitem"
-                aria-level="3"
-                aria-label="Main"
-                :aria-selected="isSelected(session.id, null)"
-                :tabindex="-1"
-                :data-testid="`tree-main-${session.name}`"
-                @keydown.self="key($event, null, () => selectSession(session))"
-              >
-                <div
-                  class="row agent"
-                  :class="{ selected: isSelected(session.id, null) }"
-                  @click="selectSession(session)"
-                >
-                  <span class="mark" aria-hidden="true">⚙</span>
-                  <span class="name mono">main</span>
-                  <span class="details" data-testid="tree-main-details">
-                    <template v-if="mainRun(session)"
-                      ><span data-testid="tree-main-run">{{ mainRun(session) }}</span> ·
-                    </template>
-                    <span data-testid="tree-main-activity">{{ mainText(session) }}</span>
-                  </span>
-                </div>
-              </li>
               <li
                 v-for="agent in session.view?.agents ?? []"
                 :key="agent.id"
@@ -649,6 +654,23 @@ ul {
 .row.selected {
   background: var(--panel-2, #1c1d21);
   color: var(--fg, #e6e6e3);
+}
+.row.session {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+}
+.line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.main {
+  padding-left: 15px;
+  font-size: var(--fs-s, 11px);
+  color: var(--muted, #9c9c96);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .group {
   padding-top: 12px;

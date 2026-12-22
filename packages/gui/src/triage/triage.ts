@@ -61,3 +61,34 @@ export function plannedLine(planned: DecideResultData['planned']): string {
   );
   return `Not launched, the main was not told: ask it to start ${agents.join('; ')}.`;
 }
+
+function outcomeText(agent: string, result: DecideResultData): string {
+  if (result.outcome === 'looping' && result.round) {
+    return `Round ${result.round.used} of ${result.round.rounds} sent back: ${agent} stays open until its target finishes.`;
+  }
+  if (result.outcome === 'promoting') {
+    return `${agent} keeps its findings to fix: promote it to implement.`;
+  }
+  if (result.outcome === 'deferred') return `${result.deferred} deferred: ${agent} stays open.`;
+  if (result.outcome === 'corrected') return `Corrected: ${agent} was already closed.`;
+  return `${agent} triaged: ${result.note ?? 'done'}, closed.`;
+}
+
+// What a round that ended did, in one line.
+export function endLine(agent: string, result: DecideResultData): string {
+  const { sent, launched, proposals, planned, askedMain } = result;
+  const inMain = result.findings.filter((finding) => finding.decision === 'fixed');
+  return [
+    outcomeText(agent, result),
+    sent.length > 0 && `Sent back: ${sent.join(', ')}.`,
+    launched.length > 0 && `Launched: ${launched.join(', ')}.`,
+    proposals.length > 0 && `Launch proposals ready in Waiting: ${proposals.length}.`,
+    planned.length > 0 && plannedLine(planned),
+    inMain.length > 0 &&
+      `In main: ${inMain.map((finding) => finding.n).join(', ')}; ${
+        askedMain ? 'the main is asked to fix them.' : 'the main was not asked: tell it yourself.'
+      }`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
