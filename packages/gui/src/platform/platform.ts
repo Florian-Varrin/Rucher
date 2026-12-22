@@ -41,6 +41,8 @@ export interface Platform {
   pickFiles?(options: { images?: boolean }): Promise<string[]>;
   // Only a path that was dropped or picked can be read; the web host reads files in the page.
   readImage?(path: string): Promise<NativeImage>;
+  // The system clipboard's image, for a webview whose paste event leaves it out.
+  clipboardImage?(): Promise<NativeImage | null>;
   // How many items wait on the supervisor, for the tray.
   setWaiting?(count: number): void;
   editText(text: string): Promise<string | null>;

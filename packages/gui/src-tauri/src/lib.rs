@@ -128,6 +128,11 @@ async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageDat
     desktop::read_image(&state.allowed, &path).await
 }
 
+#[tauri::command]
+async fn clipboard_image() -> Result<Option<ImageData>, String> {
+    desktop::clipboard_image().await
+}
+
 fn focus_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -291,6 +296,7 @@ pub fn run() {
             set_tray_waiting,
             pick_files,
             read_image,
+            clipboard_image,
             notify
         ])
         .run(tauri::generate_context!())

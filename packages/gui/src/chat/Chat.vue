@@ -27,7 +27,7 @@ import {
   readImage,
   toChatImages,
 } from './images.ts';
-import { readNativeImages, routeDrop } from '../platform/native-files.ts';
+import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
 import { gutterLabel } from './gutter.ts';
 import { type Chat, threadKey } from './store.ts';
 import {
@@ -350,7 +350,7 @@ const imagesAccepted = computed(
 
 async function paste(event: ClipboardEvent): Promise<void> {
   const files = clipboardImages(event.clipboardData);
-  if (files.length === 0) return;
+  if (files.length === 0) return pasteNativeImage(event.clipboardData);
   if (!event.clipboardData?.getData('text/plain')) {
     event.preventDefault();
     event.stopPropagation();
@@ -392,6 +392,22 @@ async function paste(event: ClipboardEvent): Promise<void> {
       reading.splice(reading.indexOf(slot), 1);
     }
   }
+}
+
+async function pasteNativeImage(pasted: DataTransfer | null): Promise<void> {
+  if (!target.value) return;
+  const era = epoch;
+  const { image, notice } = await readClipboardImage(props.desk.platform, pasted);
+  if (era !== epoch || (!image && !notice)) return;
+  if (!imagesAccepted.value) {
+    if (image) imageNotice.value = `${targetName.value} cannot take images.`;
+    return;
+  }
+  imageNotice.value =
+    notice ??
+    (image &&
+      imageProblem([...images.value, ...reading], { type: image.mediaType, size: image.bytes }));
+  if (image && !imageNotice.value) images.value.push({ id: crypto.randomUUID(), ...image });
 }
 
 async function addNativeImages(paths: string[]): Promise<void> {

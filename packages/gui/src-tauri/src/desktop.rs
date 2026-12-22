@@ -2,13 +2,20 @@ use base64::Engine;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
 
 pub const OPEN_EVENT: &str = "rucher://open";
 pub const DROP_EVENT: &str = "rucher://drop";
 
 const IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const ALLOWED_MAX: usize = 256;
+const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const CLIPBOARD_TYPES_MAX_BYTES: u64 = 64 * 1024;
+const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct OpenTarget {
@@ -90,17 +97,97 @@ pub async fn read_image(allowed: &Allowed, path: &str) -> Result<ImageData, Stri
         .map_err(|e| e.to_string())?
         .len();
     if size > IMAGE_MAX_BYTES {
-        return Err(format!(
-            "An image is at most {} MB",
-            IMAGE_MAX_BYTES / 1024 / 1024
-        ));
+        return Err(too_big());
     }
     let bytes = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
-    Ok(ImageData {
+    Ok(image_data(media_type, &bytes))
+}
+
+fn too_big() -> String {
+    format!("An image is at most {} MB", IMAGE_MAX_BYTES / 1024 / 1024)
+}
+
+fn image_data(media_type: &'static str, bytes: &[u8]) -> ImageData {
+    ImageData {
         media_type,
-        data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
         bytes: bytes.len() as u64,
-    })
+    }
+}
+
+fn clipboard_type(offered: &str) -> Option<&'static str> {
+    IMAGE_TYPES
+        .into_iter()
+        .find(|accepted| offered.lines().any(|line| line.trim() == *accepted))
+}
+
+#[derive(Debug, PartialEq)]
+enum Output {
+    Done(Vec<u8>),
+    Failed,
+    TooBig,
+}
+
+async fn run_bounded(program: &str, args: &[&str], max: u64) -> Result<Output, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("Pasting an image needs {program}"),
+            _ => format!("Cannot run {program}: {e}"),
+        })?;
+    let stdout = child.stdout.take().ok_or("No output to read")?;
+    let read = async {
+        let mut bytes = Vec::new();
+        stdout.take(max + 1).read_to_end(&mut bytes).await?;
+        if bytes.len() as u64 > max {
+            return Ok(Output::TooBig);
+        }
+        Ok(match child.wait().await?.success() {
+            true => Output::Done(bytes),
+            false => Output::Failed,
+        })
+    };
+    // The app that owns the clipboard may never answer.
+    tokio::time::timeout(CLIPBOARD_TIMEOUT, read)
+        .await
+        .map_err(|_| "The clipboard did not answer".to_string())?
+        .map_err(|e: std::io::Error| format!("Cannot read the clipboard: {e}"))
+}
+
+// WebKitGTK keeps clipboard images out of the page's paste event.
+pub async fn clipboard_image() -> Result<Option<ImageData>, String> {
+    if !cfg!(target_os = "linux") {
+        return Ok(None);
+    }
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let xclip = |target| vec!["-selection", "clipboard", "-t", target, "-o"];
+    let (program, list) = match wayland {
+        true => ("wl-paste", vec!["--list-types"]),
+        false => ("xclip", xclip("TARGETS")),
+    };
+    // Both tools fail on an empty clipboard.
+    let Output::Done(offered) = run_bounded(program, &list, CLIPBOARD_TYPES_MAX_BYTES).await?
+    else {
+        return Ok(None);
+    };
+    let Some(media_type) = clipboard_type(&String::from_utf8_lossy(&offered)) else {
+        return Ok(None);
+    };
+    let read = match wayland {
+        true => vec!["--type", media_type],
+        false => xclip(media_type),
+    };
+    match run_bounded(program, &read, IMAGE_MAX_BYTES).await? {
+        Output::Done(bytes) if bytes.is_empty() => Ok(None),
+        Output::Done(bytes) => Ok(Some(image_data(media_type, &bytes))),
+        Output::Failed => Err("Cannot read the image of the clipboard".to_string()),
+        Output::TooBig => Err(too_big()),
+    }
 }
 
 #[cfg(test)]
@@ -178,5 +265,38 @@ mod tests {
             .unwrap_err()
             .contains("at most"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clipboard_type_takes_the_first_accepted_one() {
+        assert_eq!(
+            clipboard_type("TARGETS\ntext/html\nimage/bmp\nimage/webp\nimage/png\n"),
+            Some("image/png")
+        );
+        assert_eq!(clipboard_type("image/jpeg\r\n"), Some("image/jpeg"));
+        assert_eq!(clipboard_type("text/plain\nimage/svg+xml\n"), None);
+        assert_eq!(clipboard_type(""), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_bounded_reports_failure_size_and_a_missing_tool() {
+        let sh = |script| ["-c", script];
+        assert_eq!(
+            run_bounded("sh", &sh("printf abc"), 3).await,
+            Ok(Output::Done(b"abc".to_vec()))
+        );
+        assert_eq!(
+            run_bounded("sh", &sh("printf abcd"), 3).await,
+            Ok(Output::TooBig)
+        );
+        assert_eq!(
+            run_bounded("sh", &sh("exit 1"), 3).await,
+            Ok(Output::Failed)
+        );
+        assert_eq!(
+            run_bounded("rucher-no-such-tool", &[], 3).await,
+            Err("Pasting an image needs rucher-no-such-tool".to_string())
+        );
     }
 }

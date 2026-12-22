@@ -16,6 +16,7 @@ const COMMANDS = [
   'set_tray_waiting',
   'pick_files',
   'read_image',
+  'clipboard_image',
   'notify',
 ];
 

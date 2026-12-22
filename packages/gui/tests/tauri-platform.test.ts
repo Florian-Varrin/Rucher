@@ -217,6 +217,12 @@ test('pickFiles, readImage and setWaiting go to the shell', async () => {
   expect(invoke).toHaveBeenCalledWith('set_tray_waiting', { count: 3 });
 });
 
+test('clipboardImage asks the shell', async () => {
+  invoke.mockResolvedValueOnce(null);
+  expect(await tauriPlatform().clipboardImage!()).toBeNull();
+  expect(invoke).toHaveBeenCalledWith('clipboard_image');
+});
+
 test('editText passes the text', async () => {
   invoke.mockResolvedValueOnce('edited');
   expect(await tauriPlatform().editText('draft')).toBe('edited');

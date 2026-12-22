@@ -138,6 +138,7 @@ export function tauriPlatform(): Platform {
     onDrop: (listener) => subscribe<string[]>('rucher://drop', listener),
     pickFiles: ({ images = false }) => invoke<string[]>('pick_files', { images }),
     readImage: (path) => invoke<NativeImage>('read_image', { path }),
+    clipboardImage: () => invoke<NativeImage | null>('clipboard_image'),
     setWaiting(count) {
       void invoke('set_tray_waiting', { count }).catch(() => {});
     },
