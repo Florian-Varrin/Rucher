@@ -1,6 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import type { ToolCategory } from '@rucher/protocol';
-import { activityLine, workingRow } from '../src/chat/activity.ts';
+import { activityLine, isCompacting, workingRow } from '../src/chat/activity.ts';
 import { gutterLabel } from '../src/chat/gutter.ts';
 import {
   addContext,
@@ -896,4 +896,22 @@ test('history joins the live thread by the ids of the messages, read together or
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
   expect(thread.queued).toEqual([{ id: 'u5', text: 'later' }]);
+});
+
+test('a compaction is said whether or not a turn runs; a permission still comes first', () => {
+  const permission = { line: 'runs `ls`' } as never;
+  expect(activityLine(undefined, false, undefined, true)).toBe('⏳ compacting…');
+  expect(workingRow(undefined, false, undefined, true)).toEqual({
+    waiting: false,
+    text: 'compacting…',
+  });
+  expect(activityLine(undefined, true, permission, true)).toContain('permission');
+  expect(workingRow(undefined, true, permission, true)?.waiting).toBe(true);
+});
+
+test('the snapshot tells a compaction begun before the client came, until an event says more', () => {
+  const snapshot = { runners: [{ session: 's1', agent: 'a', compacting: true }] } as never;
+  expect(isCompacting({ snapshot, compactions: {} }, 's1', 'a')).toBe(true);
+  expect(isCompacting({ snapshot, compactions: {} }, 's1', null)).toBe(false);
+  expect(isCompacting({ snapshot, compactions: { 's1/a': false } }, 's1', 'a')).toBe(false);
 });

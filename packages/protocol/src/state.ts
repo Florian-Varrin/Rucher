@@ -331,6 +331,8 @@ export const RunnerInfoSchema = z.object({
   compact: z.boolean().optional(),
   // The harness takes images in a message. Absent on an older server.
   images: z.boolean().optional(),
+  // Its conversation is being compacted now.
+  compacting: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

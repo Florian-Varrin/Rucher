@@ -151,6 +151,9 @@ test('the end of the questions tells the answers or what was put off', () => {
   expect(questionsEndLine('plan', [question(1, { answer: 'yes' })], 'review')).toBe(
     'Every question answered: plan moves to review.',
   );
+  expect(questionsEndLine('plan', [question(1, { answer: 'yes' })], null)).toBe(
+    'Every question of plan answered.',
+  );
   expect(questionsEndLine('plan', [question(1), question(2, { answer: 'yes' })], 'answer')).toBe(
     '1 put off for later: plan keeps waiting on them.',
   );

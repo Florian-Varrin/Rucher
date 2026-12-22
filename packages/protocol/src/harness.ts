@@ -76,6 +76,17 @@ export interface Harness {
   start(opts: StartOpts): Runner;
   resume(id: string, opts: StartOpts): Runner;
   fork?(parentId: string, opts: StartOpts): Runner;
+  // Its commands that empty the conversation, which Carnet's session is bound to.
+  clearCommands?: readonly string[];
+}
+
+// A command or skill the harness runs when a message starts with `/<name>`.
+export interface HarnessCommand {
+  name: string;
+  description: string;
+  // Its arguments, as the harness hints them.
+  args?: string;
+  aliases?: string[];
 }
 
 export interface RunnerInput {
@@ -105,6 +116,8 @@ export interface Runner {
   compact?(focus?: string): Promise<void>;
   // Takes back a message the model has not read; false when it is too late.
   withdraw?(id: string): Promise<boolean>;
+  // What a message may call by name; undefined when the harness does not say.
+  commands?(): Promise<HarnessCommand[] | undefined>;
   setEffort?(effort: Effort): Promise<void>;
   readUsage?(): Promise<LiveUsage>;
 }
@@ -153,7 +166,16 @@ export type RunnerEvent =
     }
   | { type: 'activity'; activity: 'working' | 'waiting' }
   | { type: 'error'; message: string }
-  | { type: 'compacted'; trigger: 'manual' | 'auto'; preTokens?: number }
+  // A compaction starts or ends, in a turn or between two; `error` when it failed.
+  | { type: 'compacting'; active: boolean; error?: string }
+  // The conversation was compacted; `id` is its entry's in the harness's transcript.
+  | {
+      type: 'compacted';
+      id: string;
+      trigger: 'manual' | 'auto';
+      preTokens?: number;
+      postTokens?: number;
+    }
   | ({ type: 'context' } & ContextGauge)
   // The model the harness runs, once it says.
   | { type: 'run'; model: string; permissionMode?: string }

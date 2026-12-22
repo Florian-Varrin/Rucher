@@ -44,6 +44,8 @@ export interface DeskState {
   // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
   // the runner, which the snapshot does not.
   contexts: Record<string, ContextGaugeView>;
+  // Whether each runner compacts, once an event said it, by `session/agent`.
+  compactions: Record<string, boolean>;
   selected: Target | null;
   compact: boolean;
   harnesses: string[];
@@ -140,6 +142,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     sessions: [],
     activities: {},
     contexts: {},
+    compactions: {},
     selected: null,
     compact: false,
     harnesses: [],
@@ -216,6 +219,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (event.activity) state.activities[key] = event.activity;
       else delete state.activities[key];
     });
+    current.on('chat.compacting', ({ session, agent, active }) => {
+      state.compactions[activityKey(session, agent ?? null)] = active;
+    });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;
     });
@@ -225,6 +231,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   // gauge of a runner gone keeps its last value.
   function forgetLive(): void {
     for (const key of Object.keys(state.activities)) delete state.activities[key];
+    for (const key of Object.keys(state.compactions)) delete state.compactions[key];
     for (const runner of state.snapshot?.runners ?? []) {
       delete state.contexts[activityKey(runner.session, runner.agent ?? null)];
     }

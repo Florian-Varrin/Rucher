@@ -46,6 +46,7 @@ import {
   workflowsShowData,
 } from '@rucher/core';
 import {
+  type ChatCommandsParams,
   type ChatSendParams,
   type ChatTarget,
   type ClientInfo,
@@ -423,6 +424,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }),
     'chat.compact': async (params: { session: string; target: ChatTarget; focus?: string }) => ({
       compacted: await runners.compact(params.session, params.target, params.focus),
+    }),
+    'chat.commands': async (params: ChatCommandsParams) => ({
+      commands: await runners.commands(params.session, params.target),
     }),
     'chat.history': async (params: {
       session: string;

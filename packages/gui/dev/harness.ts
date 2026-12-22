@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncQueue } from '@rucher/core';
 import type {
   Harness,
+  HarnessCommand,
   Runner,
   RunnerEvent,
   RunnerInput,
@@ -13,6 +14,7 @@ export interface TranscriptEntry {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  kind?: 'event';
   reasoning?: string;
   reasoningMs?: number;
   tools?: {
@@ -116,6 +118,10 @@ class ScriptedRunner implements Runner {
     const said = input.text.replace(/^<rucher-context>\n[\s\S]*?\n<\/rucher-context>\n\n/, '');
     const question = /^question (.+)$/s.exec(said)?.[1];
     if (question) return this.ask(messageId, question);
+    if (/^\/compact\b/.test(said)) {
+      this.play(this.compaction());
+      return Promise.resolve();
+    }
     const command = this.briefed ? /^ask (.+)$/s.exec(said)?.[1] : /^ask (.+)$/m.exec(said)?.[1];
     if (command) this.briefed = true;
     if (command) {
@@ -321,6 +327,39 @@ class ScriptedRunner implements Runner {
     ];
   }
 
+  private compaction(): Step[] {
+    const id = randomUUID();
+    return [
+      { wait: 0, event: { type: 'compacting', active: true } },
+      { wait: this.stepMs * 10, event: { type: 'compacting', active: false } },
+      {
+        wait: 0,
+        run: () =>
+          this.transcript.push({
+            id,
+            role: 'user',
+            kind: 'event',
+            text: 'Compacted (manual): 180k → 25k tokens',
+          }),
+      },
+      {
+        wait: 0,
+        event: { type: 'compacted', id, trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+      },
+      {
+        wait: 0,
+        event: {
+          type: 'context',
+          tokens: 25_000,
+          compactAt: 367_000,
+          window: 400_000,
+          autoCompact: true,
+        },
+      },
+      { wait: 0, run: () => this.turnEnds('done') },
+    ];
+  }
+
   private play(steps: Step[]): void {
     const [step, ...rest] = steps;
     if (!step) return;
@@ -359,6 +398,14 @@ class ScriptedRunner implements Runner {
     this.pending.clear();
     if (this.busy) this.turnEnds('interrupted');
     return Promise.resolve();
+  }
+
+  commands(): Promise<HarnessCommand[]> {
+    return Promise.resolve([
+      { name: 'usage', description: "Show the plan's usage", aliases: ['cost'] },
+      { name: 'code-review', description: 'Review the current diff', args: '[<target>]' },
+      { name: 'shop:release', description: 'Prepare a release of the shop' },
+    ]);
   }
 
   compact(focus?: string): Promise<void> {
@@ -409,6 +456,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
       setCompactAt: false,
       effort: () => [],
     },
+    clearCommands: ['clear'],
     models: () => Promise.resolve([{ id: 'scripted', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),

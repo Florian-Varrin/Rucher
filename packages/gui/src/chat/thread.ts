@@ -87,6 +87,8 @@ export interface Thread {
   items: ThreadItem[];
   queued: QueuedMessage[];
   mode: StreamMode;
+  // A compaction was asked of an idle runner, which has not started it yet.
+  compactAsked: boolean;
   history: 'none' | 'loading' | 'loaded';
   // Entries before the oldest one loaded, and in the whole conversation: null from a server that
   // does not page.
@@ -119,6 +121,7 @@ export function newThread(mode: StreamMode): Thread {
     items: [],
     queued: [],
     mode,
+    compactAsked: false,
     history: 'none',
     start: null,
     total: null,
@@ -233,6 +236,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
         break;
       }
       if (event.kind === 'event') {
+        if (thread.items.some((item) => item.id === event.messageId)) break;
         thread.items.push({
           kind: 'event',
           id: event.messageId,
@@ -296,6 +300,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
 
 // The turn ended: what was still streaming is final, and calls never answered stay as they were.
 export function endTurn(thread: Thread): void {
+  thread.compactAsked = false;
   for (const item of thread.items) {
     if (item.kind === 'message') item.streaming = false;
   }

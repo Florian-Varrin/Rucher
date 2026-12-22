@@ -9,13 +9,17 @@ import type {
 import { activityKey, type DeskState } from '../desk/store.ts';
 import { runningTool, type Thread } from './thread.ts';
 
+export const COMPACTING = 'compacting…';
+
 // The live line of a runner, from the last thing its thread shows: no token spent.
 export function activityLine(
   thread: Thread | undefined,
   running: boolean,
   permission: PendingPermission | undefined,
+  compacting = false,
 ): string | null {
   if (permission) return `⏸ waits for your permission: ${permissionLine(permission)}`;
+  if (compacting) return `⏳ ${COMPACTING}`;
   if (!running) return null;
   return `⏳ ${workLine(thread) ?? 'works'}`;
 }
@@ -25,10 +29,12 @@ export function workingRow(
   thread: Thread | undefined,
   running: boolean,
   permission: PendingPermission | undefined,
+  compacting = false,
 ): { waiting: boolean; text: string } | null {
   if (permission) {
     return { waiting: true, text: `waiting for permission: ${permissionLine(permission)}` };
   }
+  if (compacting) return { waiting: false, text: COMPACTING };
   if (!running) return null;
   const line = workLine(thread);
   if (line === 'thinking') return { waiting: false, text: 'thinking…' };
@@ -80,6 +86,14 @@ function harnessOf(snapshot: CapabilitySnapshot | null, session: string, agent: 
   return view.agents.find((item) => item.name === agent)?.harness ?? null;
 }
 
+export function harnessIdOf(
+  state: { snapshot: CapabilitySnapshot | null },
+  session: string,
+  agent: string | null,
+): string | null {
+  return runnerOf(state, session, agent)?.harness ?? harnessOf(state.snapshot, session, agent);
+}
+
 // What the harness a runner works on declares, whether or not it runs now; a waiting agent has
 // no runner row.
 export function capabilitiesOf(
@@ -87,8 +101,7 @@ export function capabilitiesOf(
   session: string,
   agent: string | null,
 ): HarnessCapabilities | undefined {
-  const harness =
-    runnerOf(state, session, agent)?.harness ?? harnessOf(state.snapshot, session, agent);
+  const harness = harnessIdOf(state, session, agent);
   return state.snapshot?.harnesses?.find((item) => item.id === harness)?.capabilities;
 }
 
@@ -119,4 +132,16 @@ export function contextOf(
   agent: string | null,
 ): ContextGaugeView | undefined {
   return state.contexts[activityKey(session, agent)] ?? runnerOf(state, session, agent)?.context;
+}
+
+// The events say it first; the snapshot covers a compaction begun before this client came.
+export function isCompacting(
+  state: Pick<DeskState, 'snapshot' | 'compactions'>,
+  session: string,
+  agent: string | null,
+): boolean {
+  return (
+    state.compactions[activityKey(session, agent)] ??
+    runnerOf(state, session, agent)?.compacting === true
+  );
 }

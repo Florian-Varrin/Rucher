@@ -1,4 +1,4 @@
-import { launchRequestLabel } from '@rucher/core';
+import { compactedLabel, type Compaction, launchRequestLabel } from '@rucher/core';
 import type { ToolCategory } from '@rucher/protocol';
 import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
@@ -48,6 +48,8 @@ export interface HistoryQuery {
 export interface EntryContext {
   results: Map<string, { failed: boolean; output: unknown; error?: string }>;
   thinkingMs: Map<string, number>;
+  // By the summary's uuid: the boundary it follows, when that says what was compacted.
+  compactions: Map<string, { id: string; compaction: Compaction }>;
 }
 
 // The SDK's typed SessionMessage omits these fields, which its transcript reader returns.
@@ -60,6 +62,7 @@ export interface HistoryRecord {
   parentUuid?: string | null;
   logicalParentUuid?: string | null;
   subtype?: string;
+  compaction?: Compaction;
   thinkingDurationMs?: number;
   message?: unknown;
   is_meta?: boolean;
@@ -184,7 +187,14 @@ export function entryContext(
     if (record.thinkingDurationMs !== undefined)
       thinkingMs.set(record.uuid, record.thinkingDurationMs);
   }
-  return { results, thinkingMs };
+  const compactions: EntryContext['compactions'] = new Map();
+  const boundaries = new Map<string, Compaction>();
+  for (const { uuid, parentUuid, compaction, isCompactSummary } of transcript) {
+    if (compaction) boundaries.set(uuid, compaction);
+    const known = isCompactSummary && parentUuid ? boundaries.get(parentUuid) : undefined;
+    if (known) compactions.set(uuid, { id: parentUuid!, compaction: known });
+  }
+  return { results, thinkingMs, compactions };
 }
 
 function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
@@ -223,17 +233,20 @@ function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryM
   return entry;
 }
 
+function userEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
+  const compacted = context?.compactions.get(record.uuid);
+  if (compacted) {
+    const text = compactedLabel(compacted.compaction);
+    return { id: compacted.id, role: 'user', text, kind: 'event', context: [] };
+  }
+  const classified = classifyUser(record);
+  return classified ? { id: record.sourceUuid ?? record.uuid, role: 'user', ...classified } : null;
+}
+
 export function historyEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   if (record.type === 'system') return null;
   const entry =
-    record.type === 'user'
-      ? (() => {
-          const classified = classifyUser(record);
-          return classified
-            ? ({ id: record.sourceUuid ?? record.uuid, role: 'user', ...classified } as const)
-            : null;
-        })()
-      : assistantEntry(record, context);
+    record.type === 'user' ? userEntry(record, context) : assistantEntry(record, context);
   return entry && record.timestamp ? { ...entry, at: record.timestamp } : entry;
 }
 
@@ -259,6 +272,17 @@ function readMidTurn(record: Record<string, unknown>): Partial<HistoryRecord> | 
   };
 }
 
+function compactionOf(metadata: unknown): Compaction | null {
+  if (!metadata || typeof metadata !== 'object') return null;
+  const { trigger, preTokens, postTokens } = metadata as Record<string, unknown>;
+  if (trigger !== 'manual' && trigger !== 'auto') return null;
+  return {
+    trigger,
+    ...(typeof preTokens === 'number' ? { preTokens } : {}),
+    ...(typeof postTokens === 'number' ? { postTokens } : {}),
+  };
+}
+
 // Rows other than user and assistant only carry the parent chain.
 export function transcriptRecord(value: unknown): HistoryRecord | null {
   if (!value || typeof value !== 'object') return null;
@@ -273,6 +297,8 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
   const midTurn = readMidTurn(record);
   if (midTurn) return { type: 'user', uuid: record.uuid, parentUuid, ...timestamp, ...midTurn };
   if (record.type !== 'user' && record.type !== 'assistant') {
+    const compaction =
+      record.subtype === 'compact_boundary' ? compactionOf(record.compactMetadata) : null;
     return {
       type: 'system',
       uuid: record.uuid,
@@ -281,6 +307,7 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
         ? { logicalParentUuid: record.logicalParentUuid }
         : {}),
       ...(typeof record.subtype === 'string' ? { subtype: record.subtype } : {}),
+      ...(compaction ? { compaction } : {}),
     };
   }
   const mapped: HistoryRecord = {

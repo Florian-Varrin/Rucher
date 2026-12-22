@@ -45,6 +45,7 @@ const sessionName = computed(() => {
         :agent="card.agent"
         @close="center.close()"
         @done="(line) => center.finish(line)"
+        @next="(line) => gestures.openNext(card!.session, card!.agent, line)"
         @discuss="(thread) => gestures.openThread(card!.session, thread)"
       />
       <ThreadView

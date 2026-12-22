@@ -471,3 +471,35 @@ test('a message read during a turn is an entry at its place, under the uuid it w
   delete given.sourceUuid;
   expect(entries([go, given, transcript[3]!])).toEqual(expected);
 });
+
+test('a compaction reads under its boundary, with its trigger and counts when they are known', () => {
+  const compactMetadata = [
+    { trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+    { trigger: 'auto', preTokens: 367_400 },
+    undefined,
+  ];
+  const records = compactMetadata.flatMap((metadata, index) => [
+    row({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: `b${index}`,
+      parentUuid: null,
+      compactMetadata: metadata,
+    }),
+    row({
+      type: 'user',
+      uuid: `s${index}`,
+      parentUuid: `b${index}`,
+      isCompactSummary: true,
+      timestamp: '2026-12-01T08:00:00.000Z',
+      message: { content: 'sum' },
+    }),
+  ]);
+  expect(historyEntries(records).map(({ id, text, kind, at }) => [id, text, kind, at])).toEqual(
+    [
+      ['b0', 'Compacted (manual): 180k → 25k tokens'],
+      ['b1', 'Compacted (auto): 367k tokens'],
+      ['s2', 'Chat context summarized'],
+    ].map((entry) => [...entry, 'event', '2026-12-01T08:00:00.000Z']),
+  );
+});

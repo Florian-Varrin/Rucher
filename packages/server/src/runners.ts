@@ -28,9 +28,11 @@ import {
   ERROR_CODES,
   HARNESS_IDS,
   isEffort,
+  type ChatCommandsParams,
   type ChatTarget,
   type ContextGaugeView,
   type Harness,
+  type HarnessCommand,
   type HarnessId,
   type HarnessInfo,
   type InterfaceId,
@@ -43,15 +45,19 @@ import {
   type RunnerInfo,
   type RunnerInput,
   type SessionSummary,
+  slashName,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
 import { harnessInfo } from './harness-info.ts';
 import {
+  type CompactionState,
   type Emit,
+  forwardCompaction,
   forwardStream,
   gaugeView,
   harnessPermissionMode,
   Permissions,
+  setCompacting,
 } from './runner-events.ts';
 import { Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
@@ -59,7 +65,7 @@ import type { Tokens } from './tokens.ts';
 
 export type { Emit } from './runner-events.ts';
 
-interface Live {
+interface Live extends CompactionState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -137,6 +143,8 @@ export class Runners {
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
   private readonly outbox: Outbox;
+  // The last list each conversation's harness gave, for one whose runner has stopped.
+  private readonly known = new Map<string, HarnessCommand[]>();
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -276,6 +284,7 @@ export class Runners {
         ...(live.context ? { context: live.context } : {}),
         compact: this.compactAvailable() && typeof live.runner.compact === 'function',
         images: this.options.harness.capabilities.images,
+        ...(live.compacting ? { compacting: true } : {}),
       })),
       ...this.agents.info(),
     ];
@@ -446,8 +455,12 @@ export class Runners {
           case 'error':
             this.options.log(`session ${session} error: ${event.message}`);
             break;
+          case 'compacting':
           case 'compacted':
-            this.options.log(`session ${session} compacted (${event.trigger})`);
+            if (event.type === 'compacted') {
+              this.options.log(`session ${session} compacted (${event.trigger})`);
+            }
+            forwardCompaction(emit, live, session, undefined, event);
             break;
           case 'run':
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
@@ -467,6 +480,7 @@ export class Runners {
           }
           case 'turn-end':
             live.conversed = true;
+            setCompacting(emit, live, session, undefined, false);
             this.outbox.turnEnded({ session });
             if (event.reason !== 'failed' && this.outbox.waits({ session })) live.goesOn = true;
             else this.endTurn(carnet, live, event.reason === 'failed');
@@ -500,6 +514,7 @@ export class Runners {
 
   private release(carnet: Carnet, live: Live, discard = false): Session {
     this.live.delete(live.session);
+    setCompacting(this.options.emit, live, live.session, undefined, false);
     this.outbox.stopped({ session: live.session });
     this.options.tokens.revoke(live.token);
     this.permissions.forget(live.runner);
@@ -526,6 +541,10 @@ export class Runners {
         ERROR_CODES.INVALID_PARAMS,
         `${this.options.harness.id} does not take images`,
       );
+    }
+    const command = slashName(input.text);
+    if (command !== null && this.options.harness.clearCommands?.includes(command)) {
+      await this.refuseClear(reference, target, command);
     }
     switch (target.to) {
       case 'main':
@@ -556,6 +575,31 @@ export class Runners {
         return true;
       }
     }
+  }
+
+  /** The harness's commands a message to the main or an agent may call; it starts no runner. */
+  async commands(
+    reference: string,
+    target: ChatCommandsParams['target'],
+  ): Promise<HarnessCommand[]> {
+    const { carnet, session } = this.resolve(reference);
+    const agent =
+      target.to === 'agent' ? carnet.agents.require(session.id, target.name) : undefined;
+    const key = `${session.id}/${agent?.id ?? ''}`;
+    const runner = agent ? this.agents.runner(agent.id) : this.live.get(session.id)?.runner;
+    const read = await runner?.commands?.();
+    if (read) this.known.set(key, read);
+    return read ?? this.known.get(key) ?? [];
+  }
+
+  // A command of the user's own may bear one of these names, and then runs.
+  private async refuseClear(reference: string, target: ChatTarget, command: string): Promise<void> {
+    const own = await this.commands(reference, target.to === 'agent' ? target : { to: 'main' });
+    if (own.some(({ name }) => name === command)) return;
+    throw new ProtocolError(
+      ERROR_CODES.INVALID_PARAMS,
+      `/${command} is not available in a server session: /compact frees context, a new session starts afresh`,
+    );
   }
 
   /** Stores the human's launch request, then has the main prepare its proposal. */
@@ -592,7 +636,9 @@ export class Runners {
     live.conversed = true;
     carnet.turn.start(session.id);
     this.options.changed();
-    const context = this.takeContext(session.id, 'message');
+    // Behind the context block, the harness would read a command as plain text.
+    const context =
+      slashName(input.text) === null ? this.takeContext(session.id, 'message') : undefined;
     if (context && !waits) this.tellContext(session.id, context);
     if (input.id !== undefined) {
       this.outbox.add(

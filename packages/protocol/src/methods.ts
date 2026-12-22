@@ -66,6 +66,8 @@ import {
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
+  ChatCommandsParamsSchema,
+  ChatCommandsResultSchema,
   ChatCompactParamsSchema,
   ChatCompactResultSchema,
   ChatHistoryParamsSchema,
@@ -192,7 +194,7 @@ export const METHODS = {
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
   'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
   'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),
-  'chat.commands': draft('server step 3'),
+  'chat.commands': finalMethod(ChatCommandsParamsSchema, ChatCommandsResultSchema),
 
   'questions.list': finalMethod(QuestionsListParamsSchema, QuestionsListResultSchema),
   'questions.answer': finalMethod(QuestionsAnswerParamsSchema, AnswerResultSchema),

@@ -3,7 +3,7 @@ import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { memoryTransportPair, type NextOptionData } from '@rucher/protocol';
 import { createCenter } from '../src/center/center.ts';
-import { type CompletionData, ranked, suggest } from '../src/chat/complete.ts';
+import { type CompletionData, harnessName, ranked, suggest } from '../src/chat/complete.ts';
 import { openGesture } from '../src/desk/actions.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { serveMock } from '../src/mock/server.ts';
@@ -223,4 +223,40 @@ test('an action opens the report card with its option, whatever card the agent h
   );
   expect(html).toContain('data-testid="report-card"');
   desk.stop();
+});
+
+test('the commands of the harness come under their own heading, after Rucher ones', async () => {
+  const listed = [
+    { name: 'usage', description: 'Show usage\nin detail', aliases: ['cost', 'stats'] },
+    { name: 'stop', description: "the harness's own" },
+    { name: 'status.line', description: 'Set it', args: '<text>' },
+    { name: 'shop:release', description: 'x'.repeat(200) },
+  ];
+  const harness = { name: harnessName('claude-code'), commands: () => Promise.resolve(listed) };
+  const rows = async (text: string, busy = true) =>
+    (await suggest(text, data({ harness }, busy)))?.rows.map((row) => [row.group, row.label]);
+  expect(await rows('/')).toEqual([
+    ['Rucher', '/agent'],
+    ['Rucher', '/next'],
+    ['Rucher', '/stop'],
+    ['Rucher', '/stream'],
+    ['Claude Code', '/usage'],
+    ['Claude Code', '/status.line'],
+    ['Claude Code', '/shop:release'],
+  ]);
+  expect(await rows('/sto', false)).toBeUndefined();
+  expect(await rows('/cost')).toEqual([['Claude Code', '/usage']]);
+  expect(await rows('/rel')).toEqual([['Claude Code', '/shop:release']]);
+  expect(await rows('/shop:r')).toEqual([['Claude Code', '/shop:release']]);
+  const [usage] = (await suggest('/usage', data({ harness })))!.rows;
+  expect(usage).toMatchObject({ insert: '/usage', detail: 'Show usage' });
+  const [status] = (await suggest('/status.', data({ harness })))!.rows;
+  expect(status).toMatchObject({ insert: '/status.line ', detail: '<text> · Set it' });
+  const [release] = (await suggest('/shop:', data({ harness })))!.rows;
+  expect(release!.detail).toHaveLength(90);
+  const none = { name: 'Claude Code', commands: () => Promise.resolve([]) };
+  expect((await suggest('/st', data({ harness: none })))!.rows.map((row) => row.group)).toEqual([
+    undefined,
+    undefined,
+  ]);
 });

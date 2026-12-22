@@ -28,6 +28,7 @@ import {
 // The newest entries a thread opens with: the earlier ones come as the reader scrolls up.
 export const HISTORY_CHUNK = 100;
 export const FOLLOW_MS = 5000;
+const COMMANDS_WAIT_MS = 300;
 
 // A discussion thread is the chat of the agent about one item, apart from its own conversation.
 export interface ThreadTarget extends Target {
@@ -51,6 +52,8 @@ export interface Submission {
   mainOnly?: boolean | undefined;
   beforeSend(): void;
 }
+
+export type HarnessCommands = MethodResult<'chat.commands'>['commands'];
 
 export type SubmitResult = 'launched' | 'empty' | 'sent' | 'failed' | 'refused';
 
@@ -84,7 +87,10 @@ export interface Chat {
   // Takes back a message the model has not read; one it is about to read stays.
   withdraw(target: ThreadTarget, id: string): Promise<void>;
   interrupt(target: ThreadTarget): Promise<void>;
-  compact(target: ThreadTarget, focus?: string): Promise<void>;
+  // running: the harness takes it after what runs, so nothing says it is asked meanwhile.
+  compact(target: ThreadTarget, focus?: string, running?: boolean): Promise<void>;
+  // The harness's own commands for a message of this thread, as last read; `again` reads them.
+  commands(target: ThreadTarget, again: boolean): Promise<HarnessCommands>;
   setMode(target: ThreadTarget, mode: StreamMode): void;
 }
 
@@ -109,8 +115,9 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   let followTimer: ReturnType<typeof setInterval> | undefined;
   // By threadKey: the history pull in flight, and whether another was asked meanwhile.
   const pulls = new Map<string, { again: boolean }>();
-  // By threadKey: the tokens of the last context gauge, and the older load in flight.
-  const gauges = new Map<string, number>();
+  // By threadKey: the harness commands last read, and the read in flight.
+  const commandLists = new Map<string, { known: HarnessCommands; reading: Promise<void> | null }>();
+  // By threadKey: the older load in flight.
   const olders = new Map<string, symbol>();
   // By message id: what the human wrote with images, which the server only marks in the text.
   const pictured = new Map<string, { text: string; images: ChatImage[] }>();
@@ -311,13 +318,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           pull({ session: event.session, agent: null });
         }
       });
-      // A gauge reading below the last one follows a compaction, whose line the transcript holds.
-      client.on('context', (event) => {
-        const target = { session: event.session, agent: event.agent ?? null };
-        const key = threadKey(target);
-        const last = gauges.get(key);
-        gauges.set(key, event.tokens);
-        if (last !== undefined && event.tokens < last) pull(target);
+      client.on('chat.compacting', (event) => {
+        thread({ session: event.session, agent: event.agent ?? null }).compactAsked = false;
       });
       client.on('main.context', (event) => {
         addContext(
@@ -445,7 +447,8 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         failed(target, error);
       }
     },
-    async compact(target, focus) {
+    async compact(target, focus, running = false) {
+      if (!running) thread(target).compactAsked = true;
       try {
         await client?.request('chat.compact', {
           session: target.session,
@@ -453,8 +456,35 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           ...(focus ? { focus } : {}),
         });
       } catch (error) {
+        thread(target).compactAsked = false;
         failed(target, error);
       }
+    },
+    commands(target, again) {
+      const key = threadKey(target);
+      const list = commandLists.get(key) ?? { known: [], reading: null };
+      commandLists.set(key, list);
+      if (again && !list.reading) {
+        list.reading = (async () => {
+          try {
+            const result = await client?.request('chat.commands', {
+              session: target.session,
+              target: target.agent === null ? { to: 'main' } : { to: 'agent', name: target.agent },
+            });
+            list.known = result?.commands ?? list.known;
+          } catch {
+            // An older server has no such method: the popup keeps its own commands.
+          }
+          list.reading = null;
+        })();
+      }
+      // A slow harness must not hold the popup: its commands join at the next letter.
+      let timer: ReturnType<typeof setTimeout>;
+      const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, COMMANDS_WAIT_MS)));
+      return Promise.race([list.reading, late]).then(() => {
+        clearTimeout(timer);
+        return list.known;
+      });
     },
     setMode(target, mode) {
       thread(target).mode = mode;

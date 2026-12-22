@@ -5,6 +5,7 @@ import { AsyncQueue } from '@rucher/core';
 let stream = new AsyncQueue<unknown>();
 let prompted: AsyncIterable<unknown> | undefined;
 let contextUsage: unknown;
+let supported: () => Promise<unknown[]> = () => Promise.resolve([]);
 const cancellable = new Set<string>();
 const queries: { options: Record<string, unknown> }[] = [];
 
@@ -27,6 +28,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
       close: () => stream.close(),
       cancelAsyncMessage: (id: string) => Promise.resolve(cancellable.has(id)),
       getContextUsage: () => Promise.resolve(contextUsage),
+      supportedCommands: () => supported(),
     };
   },
   getSessionMessages: () => Promise.resolve([]),
@@ -394,4 +396,64 @@ test('a message is delivered where the stream says the model reads it, once, or 
   }
   expect(seen).toEqual([first, 'done', folded, merged]);
   expect(await runner.withdraw!(first)).toBe(false);
+});
+
+test('the commands leave out what a client cannot call, and a read that hangs or fails gives none', async () => {
+  stream = new AsyncQueue<unknown>();
+  contextUsage = { totalTokens: 1, rawMaxTokens: 2, isAutoCompactEnabled: false };
+  const runner = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      preToolUse: () => undefined,
+      postToolUse: () => undefined,
+      sessionStart: () => undefined,
+      stop: () => undefined,
+    },
+  }).start({
+    cwd: '/run',
+    dirs: [],
+    sessionId: 's1',
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'main',
+    roots: ['/run'],
+    permissionMode: 'default',
+  });
+  stream.push({
+    type: 'system',
+    subtype: 'init',
+    model: 'haiku',
+    terminal_slash_commands: ['color'],
+  });
+  await runner.events()[Symbol.asyncIterator]().next();
+  const command = (name: string, rest: object = {}) => ({
+    name,
+    description: `runs ${name}`,
+    argumentHint: '',
+    ...rest,
+  });
+  supported = () =>
+    Promise.resolve([
+      command('usage', { aliases: ['cost'] }),
+      command('clear', { aliases: ['new'] }),
+      command('color'),
+      command('__internal'),
+      command('my prompt (MCP)'),
+      command('shop:release', { argumentHint: '<version>' }),
+    ]);
+  expect(await runner.commands!()).toEqual([
+    { name: 'usage', description: 'runs usage', aliases: ['cost'] },
+    { name: 'shop:release', description: 'runs shop:release', args: '<version>' },
+  ]);
+  supported = () => Promise.reject(new Error('closed'));
+  expect(await runner.commands!()).toBeUndefined();
+  vi.useFakeTimers();
+  supported = () => new Promise(() => {});
+  const hanging = runner.commands!();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(await hanging).toBeUndefined();
+  vi.useRealTimers();
+  await runner.close();
 });

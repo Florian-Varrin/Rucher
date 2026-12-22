@@ -12,6 +12,7 @@ export * from './status/line.ts';
 export * from './agents/items.ts';
 export * from './agents/attention.ts';
 export * from './agents/log.ts';
+export * from './agents/compaction.ts';
 export * from './agents/mission.ts';
 export * from './references.ts';
 export * from './status/symbols.ts';

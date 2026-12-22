@@ -1,4 +1,5 @@
 import type { NextOptionData } from '@rucher/protocol';
+import type { HarnessCommands } from './store.ts';
 import type { SlashCommand } from '../shell/slash.ts';
 import type { AgentView } from '../desk/status.ts';
 import { statusEmoji } from '../desk/status.ts';
@@ -9,6 +10,8 @@ export interface Row {
   insert: string;
   label: string;
   detail: string;
+  // The heading it goes under, when there are several.
+  group?: string;
 }
 
 export interface Suggested {
@@ -28,6 +31,8 @@ export interface CompletionData {
   agents: readonly AgentChoice[];
   // The agents a desk action can be taken on.
   waiting: readonly AgentChoice[];
+  // The harness's own commands, under its name; null where none can be sent.
+  harness?: { name: string; commands: () => Promise<HarnessCommands> } | null;
   // The actions the server offers now on a waiting agent.
   options(agent: string): Promise<readonly NextOptionData[]>;
 }
@@ -97,6 +102,35 @@ async function argument(
   }
 }
 
+const DETAIL_MAX = 90;
+
+function firstLine(text: string): string {
+  const line = text.trim().split('\n')[0]!;
+  return line.length > DETAIL_MAX ? `${line.slice(0, DETAIL_MAX - 1)}…` : line;
+}
+
+// A plugin's skill is also found by what follows its colon.
+function harnessRows(commands: HarnessCommands, word: string, group: string): Row[] {
+  const names = ({ name, aliases = [] }: HarnessCommands[number]) =>
+    [name, name.slice(name.indexOf(':') + 1), ...aliases].map((each) => each.toLowerCase());
+  return commands
+    .filter((command) => names(command).some((name) => name.startsWith(word)))
+    .sort((left, right) => Number(names(right).includes(word)) - Number(names(left).includes(word)))
+    .map(({ name, args, description }) => ({
+      insert: `/${name}${args ? ' ' : ''}`,
+      label: `/${name}`,
+      detail: [args, firstLine(description)].filter(Boolean).join(' · '),
+      group,
+    }));
+}
+
+export function harnessName(id: string): string {
+  return id
+    .split('-')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
 // What to suggest for the text before the cursor: `/` and `@` count only where they route the
 // message, at its start.
 export async function suggest(text: string, data: CompletionData): Promise<Suggested | null> {
@@ -111,7 +145,7 @@ export async function suggest(text: string, data: CompletionData): Promise<Sugge
     }));
     return suggested(0, text, [...agentRows(data.agents, word, '@'), ...all]);
   }
-  const slash = /^\/([\w-]*)$/.exec(text);
+  const slash = /^\/([\w:.-]*)$/.exec(text);
   if (slash) {
     const word = slash[1]!.toLowerCase();
     const rows = data.commands
@@ -122,7 +156,15 @@ export async function suggest(text: string, data: CompletionData): Promise<Sugge
         label: `/${command.name}`,
         detail: [command.args, command.explain].filter(Boolean).join(' · '),
       }));
-    return suggested(0, text, rows);
+    const own = new Set(data.commands.map((command) => command.name));
+    const listed = (await data.harness?.commands()) ?? [];
+    const others = harnessRows(
+      listed.filter((command) => !own.has(command.name)),
+      word,
+      data.harness?.name ?? '',
+    );
+    if (others.length === 0) return suggested(0, text, rows);
+    return suggested(0, text, [...rows.map((row) => ({ ...row, group: 'Rucher' })), ...others]);
   }
   const called = /^\/([\w-]+)\s+([^\n]*)$/.exec(text);
   const command = called && data.commands.find((item) => item.name === called[1]);

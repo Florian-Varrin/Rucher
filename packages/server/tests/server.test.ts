@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
 import {
   PROTOCOL_VERSION,
+  type ChatTarget,
   type Client,
   type EventName,
   type EventPayload,
@@ -1238,4 +1239,126 @@ test('a turn that waits on a message taken back ends with it', async () => {
   await client.request('chat.withdraw', { session: 'back', messageId });
   const { runners } = await client.request('state.snapshot', {});
   expect(runners.map((item) => item.activity)).toEqual(['idle']);
+});
+
+// A server session with an agent at work, and what clients hear of its compactions.
+async function compactions(name: string) {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name,
+    kind: 'active',
+  });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'ask look',
+  });
+  const main = harness.runners.find((runner) => runner.opts.agent === undefined)!;
+  const agent = harness.runners.find((runner) => runner.opts.agent?.id === created.agent.id)!;
+  const events: unknown[] = [];
+  client.on('chat.compacting', (event) => events.push([event.agent ?? 'main', event.active]));
+  client.on('chat.message', (event) => {
+    if (event.kind === 'event') events.push([event.agent ?? 'main', event.messageId, event.text]);
+  });
+  const compacting = async () =>
+    (await client.request('state.snapshot', {})).runners
+      .filter((runner) => runner.compacting)
+      .map((runner) => runner.agent);
+  return { client, session, main, agent, events, compacting };
+}
+
+test('a compaction is told while it runs, then leaves its line, in the main and in an agent', async () => {
+  const { main, agent, events, compacting } = await compactions('packed');
+  main.report({ type: 'compacting', active: true });
+  agent.report({ type: 'compacting', active: true });
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null, 'look']));
+  main.report({ type: 'compacting', active: false });
+  main.report({
+    type: 'compacted',
+    id: 'b1',
+    trigger: 'manual',
+    preTokens: 180_000,
+    postTokens: 25_000,
+  });
+  agent.report({ type: 'compacted', id: 'b2', trigger: 'auto', preTokens: 180_000 });
+  await vi.waitFor(() => expect(events).toHaveLength(6));
+  const of = (who: string) => events.filter((event) => (event as unknown[])[0] === who);
+  expect(of('main')).toEqual([
+    ['main', true],
+    ['main', false],
+    ['main', 'b1', 'Compacted (manual): 180k → 25k tokens'],
+  ]);
+  expect(of('look')).toEqual([
+    ['look', true],
+    ['look', false],
+    ['look', 'b2', 'Compacted (auto): 180k tokens'],
+  ]);
+  expect(await compacting()).toEqual([]);
+});
+
+test('a failed compaction says why; a turn end or a stopped runner ends one left open', async () => {
+  const { client, session, main, events, compacting } = await compactions('unpacked');
+  main.report({ type: 'compacting', active: true });
+  main.report({ type: 'compacting', active: false, error: 'too short' });
+  await vi.waitFor(() => expect(events).toHaveLength(3));
+  expect(events[2]).toEqual(['main', expect.any(String), 'Compaction failed: too short']);
+
+  main.report({ type: 'compacting', active: true });
+  main.report({ type: 'turn-end', reason: 'done' });
+  await vi.waitFor(() =>
+    expect(events.slice(3)).toEqual([
+      ['main', true],
+      ['main', false],
+    ]),
+  );
+
+  main.report({ type: 'compacting', active: true });
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null]));
+  await client.request('session.close', { session: session.id });
+  await vi.waitFor(() => expect(events.at(-1)).toEqual(['main', false]));
+});
+
+test('chat.commands lists what the harness runs, and the last list once its runner stopped', async () => {
+  const { client, session, main, agent } = await compactions('listing');
+  const list = async (target: { to: 'main' } | { to: 'agent'; name: string }) =>
+    (await client.request('chat.commands', { session: session.id, target })).commands.map(
+      (command) => command.name,
+    );
+  expect(await list({ to: 'main' })).toEqual([]);
+  main.listed = [{ name: 'usage', description: 'Show usage' }];
+  agent.listed = [{ name: 'shop:release', description: 'Release', args: '<version>' }];
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  expect(await list({ to: 'agent', name: 'look' })).toEqual(['shop:release']);
+  main.listed = undefined;
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  await client.request('session.close', { session: session.id });
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners).toEqual([]);
+});
+
+test('/clear is refused for every target, unless it names a command of the user', async () => {
+  const { client, session, main, agent } = await compactions('clearing');
+  const send = (text: string, target: ChatTarget = { to: 'main' }) =>
+    client.request('chat.send', { session: session.id, target, text });
+  const before = agent.sent.length;
+  for (const target of [
+    { to: 'main' },
+    { to: 'all' },
+    { to: 'agent', name: 'look' },
+  ] satisfies ChatTarget[]) {
+    await expect(send('/clear', target)).rejects.toThrow(/\/clear is not available.*\/compact/);
+  }
+  await expect(send('/new start over')).rejects.toBeInstanceOf(ProtocolError);
+  expect(main.sent).toEqual([]);
+  expect(agent.sent).toHaveLength(before);
+  main.listed = [{ name: 'new', description: 'A command of the shop' }];
+  await send('/new cart');
+  await send('/clearance');
+  expect(main.sent.map((input) => input.text)).toEqual(['/new cart', '/clearance']);
 });

@@ -12,6 +12,7 @@ import {
   type Transport,
 } from '@rucher/protocol';
 import agentList from '@rucher/protocol/fixtures/agent.list.json' with { type: 'json' };
+import chatCommands from '@rucher/protocol/fixtures/chat.commands.json' with { type: 'json' };
 import chatHistory from '@rucher/protocol/fixtures/chat.history.json' with { type: 'json' };
 import agentCreate from '@rucher/protocol/fixtures/agent.create.json' with { type: 'json' };
 import configShow from '@rucher/protocol/fixtures/config.show.json' with { type: 'json' };
@@ -423,6 +424,37 @@ export function serveMock(
     });
   }
 
+  // A compaction in its three steps: it starts, then ends with its line and a lower gauge.
+  function compact(session: string, agent: string | null): void {
+    const from = agent ? { session, agent } : { session };
+    const runner = state.runners.find(
+      (item) => item.session === session && (item.agent ?? null) === agent,
+    );
+    emit('chat.compacting', { ...from, active: true });
+    if (runner) runner.compacting = true;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (runner) runner.compacting = false;
+      emit('chat.compacting', { ...from, active: false });
+      emit('chat.message', {
+        ...from,
+        messageId: `compacted-${++turns}`,
+        role: 'user',
+        kind: 'event',
+        text: 'Compacted (manual): 180k → 25k tokens',
+      });
+      emit('context', {
+        ...from,
+        tokens: 25_000,
+        compactAt: 367_000,
+        window: 400_000,
+        autoCompact: true,
+        compactSuggested: false,
+      });
+    }, stepMs * 20);
+    timers.add(timer);
+  }
+
   // Lines queued for the main go with the human's next message to it.
   let queued = [`agent ${RUNNING_AGENT.name} launched by the human (gui) · implement · cold`];
   function tellMain(session: string): void {
@@ -578,7 +610,15 @@ export function serveMock(
         return { session };
       }
       case 'chat.compact':
+        compact(
+          String(params.session),
+          (params.target as ChatTarget).to === 'agent'
+            ? (params.target as Extract<ChatTarget, { to: 'agent' }>).name
+            : null,
+        );
         return { compacted: true };
+      case 'chat.commands':
+        return chatCommands.response.result;
       case 'queue.reorder': {
         const view = state.workspaces
           .flatMap((workspace) => workspace.sessions)
@@ -822,6 +862,11 @@ export function serveMock(
         const running = timers.size > 0;
         for (const timer of timers) clearTimeout(timer);
         timers.clear();
+        for (const runner of state.runners.filter((item) => item.compacting)) {
+          runner.compacting = false;
+          const { session, agent } = runner;
+          emit('chat.compacting', { session, ...(agent ? { agent } : {}), active: false });
+        }
         const target = params.target as ChatTarget;
         const session = String(params.session);
         if (running) {

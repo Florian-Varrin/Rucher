@@ -20,6 +20,7 @@ export type {
   Capabilities,
   ContextGauge,
   ToolCategory,
+  HarnessCommand,
   LiveUsage,
   Effort,
   ModelInfo,
@@ -28,7 +29,13 @@ export type {
   RunnerInput,
   StartOpts,
 } from './harness.ts';
-export { type ChatContext, type ChatInput, type ChatTarget, parseChatInput } from './chat.ts';
+export {
+  type ChatContext,
+  type ChatInput,
+  type ChatTarget,
+  parseChatInput,
+  slashName,
+} from './chat.ts';
 export {
   type Client,
   type ClientOptions,

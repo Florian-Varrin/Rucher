@@ -15,6 +15,7 @@ import {
   type SDKControlGetContextUsageResponse,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
@@ -22,6 +23,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  HarnessCommand,
   LiveUsage,
   ModelInfo,
   PermissionCause,
@@ -117,7 +119,41 @@ const CAPABILITIES: Capabilities = {
   effort: () => EFFORTS,
 };
 
-const CONTEXT_TIMEOUT_MS = 2000;
+const READ_TIMEOUT_MS = 2000;
+
+// `/clear` starts another conversation, which the session would not follow.
+const CLEAR_COMMANDS = ['clear', 'reset', 'new'];
+
+// Undefined when the harness does not answer in time or fails: such a read is informative.
+async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, READ_TIMEOUT_MS, undefined);
+  });
+  try {
+    return await Promise.race([read(), timeout]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// What a message can call from a client: nothing bound to a terminal, internal (`__name`), or that
+// a `/name` cannot spell.
+export function clientCommands(
+  commands: readonly SlashCommand[],
+  terminal: ReadonlySet<string>,
+): HarnessCommand[] {
+  return commands
+    .filter(({ name }) => name !== 'clear' && !terminal.has(name) && !/^_|\s/.test(name))
+    .map(({ name, description, argumentHint, aliases }) => ({
+      name,
+      description,
+      ...(argumentHint ? { args: argumentHint } : {}),
+      ...(aliases?.length ? { aliases } : {}),
+    }));
+}
 
 export function gaugeOf(usage: SDKControlGetContextUsageResponse): ContextGauge {
   const compactAt = usage.isAutoCompactEnabled
@@ -421,15 +457,32 @@ export function createTranslator(
             },
           ];
         }
-        return message.subtype === 'compact_boundary'
-          ? [
-              {
-                type: 'compacted',
-                trigger: message.compact_metadata.trigger,
-                preTokens: message.compact_metadata.pre_tokens,
-              },
-            ]
-          : [];
+        if (message.subtype === 'status') {
+          if (message.status === 'compacting') return [{ type: 'compacting', active: true }];
+          if (message.compact_result === undefined) return [];
+          return [
+            {
+              type: 'compacting',
+              active: false,
+              ...(message.compact_result === 'failed'
+                ? { error: message.compact_error || 'no reason given' }
+                : {}),
+            },
+          ];
+        }
+        if (message.subtype === 'compact_boundary') {
+          const { trigger, pre_tokens, post_tokens } = message.compact_metadata;
+          return [
+            {
+              type: 'compacted',
+              id: message.uuid,
+              trigger,
+              preTokens: pre_tokens,
+              ...(post_tokens === undefined ? {} : { postTokens: post_tokens }),
+            },
+          ];
+        }
+        return [];
       case 'result':
         streaming = undefined;
         thinkingSince = undefined;
@@ -565,6 +618,8 @@ export class ClaudeCodeRunner implements Runner {
   // Messages sent with an id, until the model reads them.
   private readonly unread = new Set<string>();
   private readonly translate = createTranslator();
+  // The commands Claude Code ties to a terminal, as each turn's init message names them.
+  private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
   // The SDK reports an interrupted turn as an error result.
@@ -672,6 +727,9 @@ export class ClaudeCodeRunner implements Runner {
           this.turnUsage.clear();
           await this.readContext();
         }
+        if (message.type === 'system' && message.subtype === 'init') {
+          this.terminalCommands = new Set(message.terminal_slash_commands);
+        }
         for (const id of readIds(message)) {
           if (!this.unread.delete(id)) continue;
           this.output.push({ type: 'activity', activity: 'working' });
@@ -701,22 +759,13 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   private async gauge(): Promise<ContextGauge | undefined> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(resolve, CONTEXT_TIMEOUT_MS, undefined);
-    });
-    try {
-      const usage = await Promise.race([
-        this.query.getContextUsage({ detail: 'summary' }),
-        timeout,
-      ]);
-      return usage && gaugeOf(usage);
-    } catch {
-      // The gauge is informative: a failed read leaves the last one in place.
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-    }
+    const usage = await readInTime(() => this.query.getContextUsage({ detail: 'summary' }));
+    return usage && gaugeOf(usage);
+  }
+
+  async commands(): Promise<HarnessCommand[] | undefined> {
+    const commands = await readInTime(() => this.query.supportedCommands());
+    return commands && clientCommands(commands, this.terminalCommands);
   }
 
   async readUsage(): Promise<LiveUsage> {
@@ -799,6 +848,7 @@ export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
   return {
     id: 'claude-code',
     capabilities: { ...CAPABILITIES, writeFence },
+    clearCommands: CLEAR_COMMANDS,
     models: (): Promise<ModelInfo[]> =>
       Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
     start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),

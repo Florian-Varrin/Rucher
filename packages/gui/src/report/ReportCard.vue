@@ -2,7 +2,7 @@
 import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { AgentMode, NextOptionData, ReportSummaryData } from '@rucher/protocol';
-import { closesPanel } from '../center/center.ts';
+import { closesPanel, isHeldPick } from '../center/center.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import { statusEmoji } from '../desk/status.ts';
@@ -185,6 +185,10 @@ function shortcut(event: KeyboardEvent): void {
   if (closesPanel(event)) {
     event.preventDefault();
     emit('close');
+    return;
+  }
+  if (isHeldPick(event) && !isTyping(event.target)) {
+    event.preventDefault();
     return;
   }
   if (state.step.type !== 'options' || event.altKey || event.ctrlKey || event.metaKey) return;

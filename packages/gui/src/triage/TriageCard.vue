@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { DecideResultData, FindingData, Thread } from '@rucher/protocol';
-import { closesPanel } from '../center/center.ts';
+import { closesPanel, isHeldPick } from '../center/center.ts';
 import { createDiscussions } from '../discussion/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
@@ -156,6 +156,10 @@ function shortcut(event: KeyboardEvent): void {
   if (closesPanel(event)) {
     event.preventDefault();
     emit('close');
+    return;
+  }
+  if (isHeldPick(event) && !isTyping(event.target)) {
+    event.preventDefault();
     return;
   }
   if (state.ignoring || event.altKey || event.ctrlKey || event.metaKey) return;

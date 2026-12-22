@@ -4,6 +4,7 @@ import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
   AttentionEventSchema,
   ChangesEventSchema,
+  ChatCompactingEventSchema,
   ChatDeltaEventSchema,
   ChatMessageEventSchema,
   ChatQueuedEventSchema,
@@ -36,6 +37,7 @@ export const EVENTS = {
   'chat.message': finalEvent(ChatMessageEventSchema),
   'chat.queued': finalEvent(ChatQueuedEventSchema),
   'chat.withdrawn': finalEvent(ChatWithdrawnEventSchema),
+  'chat.compacting': finalEvent(ChatCompactingEventSchema),
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
   usage: finalEvent(UsageEventSchema),

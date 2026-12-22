@@ -4,7 +4,7 @@ import CenterView from './center/CenterView.vue';
 import { centerCard, closesCenter, createCenter, dockedReport } from './center/center.ts';
 import { composerFocused, focusComposer, submitComposer } from './center/gestures.ts';
 import ReportDock from './center/ReportDock.vue';
-import { runnerOf, targetRuns } from './chat/activity.ts';
+import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
 import Config from './config/Config.vue';
@@ -170,7 +170,9 @@ const host: CommandHost = {
   get canCompact() {
     return (
       served.value !== null &&
-      runnerOf(state, served.value.session, served.value.agent)?.compact === true
+      runnerOf(state, served.value.session, served.value.agent)?.compact === true &&
+      !isCompacting(state, served.value.session, served.value.agent) &&
+      chat.threads[threadKey(served.value)]?.compactAsked !== true
     );
   },
   get canDropAgent() {
@@ -267,7 +269,7 @@ const host: CommandHost = {
     if (state.selected) void chat.interrupt(state.selected);
   },
   compact(focus) {
-    if (state.selected) void chat.compact(state.selected, focus);
+    if (state.selected) void chat.compact(state.selected, focus, host.running);
   },
   dropAgent() {
     const target = state.selected;

@@ -1,4 +1,4 @@
-import { createSSRApp, getCurrentInstance } from 'vue';
+import { type Component, createSSRApp, getCurrentInstance } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { memoryTransportPair } from '@rucher/protocol';
@@ -11,11 +11,15 @@ import {
   closesPanel,
   createCenter,
   dockedReport,
+  isHeldPick,
 } from '../src/center/center.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import { serveMock } from '../src/mock/server.ts';
+import QuestionsCard from '../src/questions/QuestionsCard.vue';
 import { optionForKey } from '../src/questions/questions.ts';
+import ReportCard from '../src/report/ReportCard.vue';
+import TriageCard from '../src/triage/TriageCard.vue';
 import { currentFinding } from '../src/triage/triage.ts';
 import { createDesk } from '../src/desk/store.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -238,4 +242,149 @@ test('a launch proposal the state does not hold is read once more, then said mis
   await gestures.openProposal('s1', 4);
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(center.state.notice).toContain('launch proposal 4');
+});
+
+type QuestionsSetup = {
+  load: () => Promise<void>;
+  record: (answer: string) => Promise<boolean>;
+};
+
+// The questions card of an agent whose two questions wait, in the center of its session.
+async function questionsCard(patch: object = {}) {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  desk.select({ session, agent: null });
+  const center = createCenter();
+  center.open({ type: 'questions', session, agent: 'redis-plan' });
+  const refresh = desk.refresh.bind(desk);
+  desk.refresh = async () => {
+    await refresh();
+    const agents = desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents;
+    Object.assign(
+      agents.find((agent) => agent.name === 'redis-plan')!,
+      patch,
+    );
+  };
+  let card: QuestionsSetup | undefined;
+  const app = createSSRApp(CenterView, {
+    desk,
+    chat: createChat(),
+    launcher: createLauncher(),
+    center,
+  });
+  app.mixin({
+    created() {
+      const instance = getCurrentInstance() as unknown as { setupState: object } | null;
+      if (instance && 'answerFreely' in instance.setupState) {
+        card = instance.setupState as unknown as QuestionsSetup;
+      }
+    },
+  });
+  await renderToString(app);
+  await card!.load();
+  return { desk, center, session, card: card! };
+}
+
+test('the last answer opens the next action of its agent, the main still selected', async () => {
+  const { desk, center, session, card } = await questionsCard();
+  await card.record('ioredis');
+  expect(center.state.view.type).toBe('questions');
+  await card.record('300 seconds');
+  await vi.waitFor(() => expect(center.state.view.type).toBe('report'));
+  expect(center.state.view).toEqual({ type: 'report', session, agent: 'redis-plan' });
+  expect(desk.state.selected).toEqual({ session, agent: null });
+  expect(center.state.notice).toBeNull();
+  desk.stop();
+});
+
+test('a last question settled in a discussion opens the next action too', async () => {
+  const { desk, center, session, card } = await questionsCard();
+  await desk.request('questions.answer', {
+    session,
+    agent: 'redis-plan',
+    answers: [
+      { n: 1, answer: 'ioredis' },
+      { n: 2, answer: '300 seconds' },
+    ],
+  });
+  await card.load();
+  await vi.waitFor(() => expect(center.state.view.type).toBe('report'));
+  desk.stop();
+});
+
+test('questions put off go back to the chat with their line', async () => {
+  const { desk, center, card } = await questionsCard();
+  await card.record('ioredis');
+  await card.record('later');
+  expect(center.state.view.type).toBe('chat');
+  expect(center.state.notice).toContain('put off for later');
+  desk.stop();
+});
+
+test.each([
+  ['findings left', { action: 'triage' }, 'triage', null],
+  ['blocked', { blocked: true }, 'chat', 'Every question answered'],
+  ['back at work', { status: 'running' }, 'chat', 'Every question answered'],
+  ['still asking', { status: 'answer' }, 'chat', 'Every question answered'],
+] as const)('after the last answer, an agent %s', async (_, patch, view, line) => {
+  const { desk, center, card } = await questionsCard(patch);
+  await card.record('ioredis');
+  await card.record('300 seconds');
+  await vi.waitFor(() => expect(center.state.view.type).toBe(view));
+  if (line) expect(center.state.notice).toContain(line);
+  desk.stop();
+});
+
+test('nothing opens over what the human moved to meanwhile', async () => {
+  const center = createCenter();
+  center.open({ type: 'questions', session: 's1', agent: 'plan' });
+  const refresh = () => {
+    center.close();
+    return Promise.resolve();
+  };
+  const gestures = createGestures(
+    { state: { snapshot: null }, refresh } as never,
+    createLauncher(),
+    center,
+  );
+  await gestures.openNext('s1', 'plan', 'answered');
+  expect(center.state.view.type).toBe('chat');
+  expect(center.state.notice).toBeNull();
+});
+
+test('a held key picks nothing, a held arrow still moves', () => {
+  const held = (key: string, repeat = true) => isHeldPick({ key, repeat } as KeyboardEvent);
+  expect(['Enter', '1', 'a'].map((key) => held(key))).toEqual([true, true, true]);
+  expect(held('ArrowDown')).toBe(false);
+  expect(held('Enter', false)).toBe(false);
+});
+
+test.each([
+  ['report', ReportCard],
+  ['triage', TriageCard],
+  ['questions', QuestionsCard],
+] as const)('a key held down does nothing on the %s card', async (_, component) => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const agent = component === TriageCard ? 'redis-review' : 'redis-plan';
+  let card: { load: () => Promise<void>; shortcut: (event: KeyboardEvent) => void } | undefined;
+  const app = createSSRApp(component as Component, { desk, session, agent });
+  app.mixin({
+    created() {
+      const instance = getCurrentInstance() as unknown as { setupState: object } | null;
+      if (instance && 'shortcut' in instance.setupState) card = instance.setupState as typeof card;
+    },
+  });
+  await renderToString(app);
+  await card!.load();
+  const request = vi.spyOn(desk, 'request');
+  for (const key of ['Enter', '1']) {
+    const preventDefault = vi.fn();
+    card!.shortcut({ key, repeat: true, target: null, preventDefault } as never);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  }
+  expect(request).not.toHaveBeenCalled();
+  desk.stop();
 });

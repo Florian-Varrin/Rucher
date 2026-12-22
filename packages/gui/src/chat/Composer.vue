@@ -66,10 +66,16 @@ async function source(context: CompletionContext): Promise<CompletionResult | nu
   const found = await props.suggest?.(context.state.sliceDoc(0, context.pos)).catch(() => null);
   if (!found || context.aborted) return null;
   if (found.complete && found.rows.length === 1) return null;
+  const groups = [...new Set(found.rows.map((row) => row.group))];
   return {
     from: found.from,
     filter: false,
-    options: found.rows.map((row) => ({ label: row.label, detail: row.detail, apply: row.insert })),
+    options: found.rows.map((row) => ({
+      label: row.label,
+      detail: row.detail,
+      apply: row.insert,
+      ...(row.group ? { section: { name: row.group, rank: groups.indexOf(row.group) } } : {}),
+    })),
   };
 }
 

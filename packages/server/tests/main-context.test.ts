@@ -292,3 +292,23 @@ test('lines sent with a queued message are told when it is read, and wait again 
   expect((await context).lines[0]).toContain('agent look launched');
   expect(told).toHaveLength(1);
 });
+
+test('a command of the harness goes out as typed, and the context waits for the next message', async () => {
+  const { client, session, main } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const send = (text: string) =>
+    client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+  await send('/shop:release 1.2');
+  expect(main.sent.at(-1)?.text).toBe('/shop:release 1.2');
+  await send('/srv/shop/cart.ts is wrong');
+  expect(main.sent.at(-1)?.text).toMatch(
+    /agent look launched[\s\S]*\/srv\/shop\/cart\.ts is wrong$/,
+  );
+});

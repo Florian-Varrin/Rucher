@@ -11,6 +11,7 @@ import {
 import { contextOf } from '../src/chat/activity.ts';
 import ChatView from '../src/chat/Chat.vue';
 import ToolGroup from '../src/chat/ToolGroup.vue';
+import TreeView from '../src/tree/Tree.vue';
 import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { markdownBlocks, markdownSpans } from '../src/report/markdown.ts';
@@ -570,7 +571,7 @@ test('a chunk landing for a thread that was read again meanwhile is dropped', as
   expect(thread.older).toBe('idle');
 });
 
-test('refreshes ask after the newest entry, and a compaction pulls at once', async () => {
+test('a compaction shows its line once, live then from the history, and the gauge asks for nothing', async () => {
   const entries = longConversation(40, 'h');
   const served = pagedClient(entries);
   const chat = createChat();
@@ -586,32 +587,27 @@ test('refreshes ask after the newest entry, and a compaction pulls at once', asy
     limit: HISTORY_CHUNK,
   });
 
-  entries.push({
-    id: 'compacted',
-    role: 'user',
-    text: 'Chat context summarized',
-    at: null,
-    context: [],
-    kind: 'event',
-  });
+  const line = {
+    role: 'user' as const,
+    text: 'Compacted (auto): 367k tokens',
+    kind: 'event' as const,
+  };
+  const shown = () => thread.items.filter((item) => item.id === 'compacted');
+  served.emit('chat.message', { session: 's1', messageId: 'compacted', ...line });
+  served.emit('chat.message', { session: 's1', messageId: 'compacted', ...line });
+  expect(shown()).toHaveLength(1);
+  const asked = served.requests.length;
   const gauge = { session: 's1', autoCompact: true, compactSuggested: false };
   served.emit('context', { ...gauge, tokens: 500 });
-  await settle();
-  expect(thread.items.at(-1)).not.toMatchObject({ text: 'Chat context summarized' });
   served.emit('context', { ...gauge, tokens: 10 });
   await settle();
-  expect(thread.items.at(-1)).toMatchObject({ kind: 'event', text: 'Chat context summarized' });
-  expect(thread).toMatchObject({ newest: 'compacted', total: entries.length });
-  const asked = served.requests.length;
-  served.emit('context', {
-    session: 's1',
-    agent: 'a',
-    tokens: 10,
-    autoCompact: true,
-    compactSuggested: false,
-  });
-  await settle();
   expect(served.requests).toHaveLength(asked);
+
+  entries.push({ id: 'compacted', at: null, context: [], ...line });
+  served.emit('turn.changed', { session: 's1', turn: null });
+  await settle();
+  expect(thread).toMatchObject({ newest: 'compacted', total: entries.length });
+  expect(shown()).toHaveLength(1);
 });
 
 test('a history that was rewritten resets the thread to its newest chunk', async () => {
@@ -919,4 +915,90 @@ test('attached from an agent, the main shows even when its message then fails', 
   await attachForMain(desk, written, () => desk.state.selected);
   expect(desk.state.selected).toEqual(elsewhere);
   desk.stop();
+});
+
+test('a compaction shows from the click to its line, in the thread, the tree and the button', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  await desk.start();
+  const target = desk.state.selected!;
+  const { session } = target;
+  const thread = chat.thread(target);
+  const render = async () => {
+    const chatHtml = await renderToString(
+      createSSRApp(ChatView, {
+        desk,
+        chat,
+        launcher: createLauncher(),
+        references: createReferences(),
+      }),
+    );
+    const tree = await renderToString(createSSRApp(TreeView, { desk, chat }));
+    return {
+      button: /<button[^>]*data-testid="compact"[^>]*>[^<]*/.exec(chatHtml)![0],
+      chat: chatHtml,
+      tree,
+    };
+  };
+  // The mock's session waits for a permission, which its row says first.
+  desk.state.snapshot!.runners.find((runner) => !runner.agent)!.permissions = [];
+  expect((await render()).button).not.toContain('Compacting…');
+
+  const asked = chat.compact(target);
+  expect(thread.compactAsked).toBe(true);
+  expect((await render()).button).toMatch(/ disabled[\s\S]*Compacting…/);
+  await until(() => desk.state.compactions[`${session}/`] === true);
+  await asked;
+  expect(thread.compactAsked).toBe(false);
+  const during = await render();
+  expect(during.button).toMatch(/ disabled[\s\S]*Compacting…/);
+  expect(during.chat).toMatch(/class="work"[^>]*>compacting…/);
+  expect(during.tree).toMatch(/data-testid="tree-main-activity"[^>]*>compacting…/);
+
+  await until(() => desk.state.compactions[`${session}/`] === false);
+  await until(() => thread.items.some((item) => item.kind === 'event'));
+  expect(thread.items.at(-1)).toMatchObject({ text: 'Compacted (manual): 180k → 25k tokens' });
+  expect((await render()).button).not.toContain('Compacting…');
+  expect(desk.state.contexts[`${session}/`]?.tokens).toBe(25_000);
+
+  await chat.compact(target, undefined, true);
+  expect(thread.compactAsked).toBe(false);
+  desk.stop();
+});
+
+test('a refused compaction gives the button back', async () => {
+  const chat = createChat();
+  chat.attach({
+    on: () => () => {},
+    request: () => Promise.reject(new Error('cannot compact')),
+  } as unknown as Client);
+  const target = { session: 's1', agent: null };
+  await chat.compact(target);
+  expect(chat.thread(target).compactAsked).toBe(false);
+  expect(chat.thread(target).items.at(-1)).toMatchObject({
+    kind: 'notice',
+    text: 'cannot compact',
+  });
+});
+
+test('the harness commands are read when asked again, kept meanwhile, and never fail the popup', async () => {
+  const chat = createChat();
+  const usage = [{ name: 'usage', description: 'Show usage' }];
+  let answer: () => Promise<unknown> = () => Promise.resolve({ commands: usage });
+  const request = vi.fn(() => answer());
+  chat.attach({ on: () => () => {}, request } as unknown as Client);
+  const target = { session: 's1', agent: 'plan' };
+  expect(await chat.commands(target, true)).toEqual(usage);
+  expect(request).toHaveBeenCalledWith('chat.commands', {
+    session: 's1',
+    target: { to: 'agent', name: 'plan' },
+  });
+  expect(await chat.commands(target, false)).toEqual(usage);
+  expect(request).toHaveBeenCalledTimes(1);
+  answer = () => Promise.reject(new Error('unknown method'));
+  expect(await chat.commands(target, true)).toEqual(usage);
+  expect(await chat.commands({ session: 's1', agent: null }, true)).toEqual([]);
+  answer = () => new Promise(() => {});
+  expect(await chat.commands(target, true)).toEqual(usage);
+  expect(chat.thread(target).items).toEqual([]);
 });

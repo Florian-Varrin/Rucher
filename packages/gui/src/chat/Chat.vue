@@ -12,6 +12,8 @@ import {
   activityLine,
   contextOf,
   capabilitiesOf,
+  harnessIdOf,
+  isCompacting,
   runnerOf,
   targetRuns,
   workingRow,
@@ -45,7 +47,7 @@ import { type StreamMode, type ViewItem, visibleItems, workItems } from './threa
 import { useUnread } from './unread.ts';
 import { createReport } from '../report/store.ts';
 import { type SlashCommand, slashCall } from '../shell/slash.ts';
-import { suggest } from './complete.ts';
+import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
 import NewMarker from './NewMarker.vue';
 import { vimStore } from '../ui/vim.ts';
@@ -159,8 +161,17 @@ function waitingOn(tool: ToolCall): boolean {
   return permissions.value.some((permission) => permission.toolCallId === tool.id);
 }
 
-const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
-const workRow = computed(() => workingRow(thread.value, running.value, permissions.value[0]));
+const compacting = computed(
+  () =>
+    thread.value?.compactAsked === true ||
+    (target.value !== null && isCompacting(state, target.value.session, target.value.agent)),
+);
+const activity = computed(() =>
+  activityLine(thread.value, running.value, permissions.value[0], compacting.value),
+);
+const workRow = computed(() =>
+  workingRow(thread.value, running.value, permissions.value[0], compacting.value),
+);
 const gauge = computed(
   () => (target.value && contextOf(state, target.value.session, target.value.agent)) || undefined,
 );
@@ -594,8 +605,17 @@ function restoreImages(pending: PendingImage[]): void {
 }
 
 const report = createReport(props.desk);
+const harness = computed(() => {
+  const current = target.value;
+  const id = served.value && current && harnessIdOf(state, current.session, current.agent);
+  return id ? { id, target: current } : null;
+});
 const suggestFor = (text: string) =>
   suggest(text, {
+    harness: harness.value && {
+      name: harnessName(harness.value.id),
+      commands: () => props.chat.commands(harness.value!.target, text === '/'),
+    },
     commands: props.commands ?? [],
     kinds: props.launcher.state.kinds.map((kind) => kind.name),
     agents: served.value ? (session.value?.view?.agents ?? []) : [],
@@ -690,7 +710,7 @@ async function compact(): Promise<void> {
   if (!target.value) return;
   const focus = compactFocus.value.trim();
   compactFocus.value = '';
-  await props.chat.compact(target.value, focus || undefined);
+  await props.chat.compact(target.value, focus || undefined, running.value);
 }
 
 async function resume(): Promise<void> {
@@ -936,10 +956,10 @@ function setMode(mode: StreamMode): void {
               role="menuitem"
               data-testid="compact"
               :aria-label="`Compact ${targetName}`"
-              :disabled="state.connection !== 'open'"
+              :disabled="state.connection !== 'open' || compacting"
               @click="compact"
             >
-              Compact
+              {{ compacting ? 'Compacting…' : 'Compact' }}
             </button>
             <input
               v-if="canCompact"

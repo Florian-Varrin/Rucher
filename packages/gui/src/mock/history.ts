@@ -77,7 +77,7 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
     });
     add({ role: 'assistant', text: `Round ${round}: done, the tests pass again.` });
     if (round % COMPACT_EVERY === 0) {
-      add({ role: 'user', text: 'Chat context summarized', kind: 'event' });
+      add({ role: 'user', text: 'Compacted (auto): 367k → 41k tokens', kind: 'event' });
     }
   }
   return [...entries, ...tail];

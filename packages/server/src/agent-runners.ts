@@ -27,11 +27,14 @@ import {
   type StartOpts,
 } from '@rucher/protocol';
 import {
+  type CompactionState,
   type Emit,
+  forwardCompaction,
   forwardStream,
   gaugeView,
   harnessPermissionMode,
   type Permissions,
+  setCompacting,
 } from './runner-events.ts';
 import { type Outbox, shownText } from './outbox.ts';
 import type { HistoryReader } from './history.ts';
@@ -41,7 +44,7 @@ export const STOPPED_BY_RESTART = 'stopped: server restarted';
 const STOPPED_BY_CLOSE = 'stopped: session closed';
 const NOTE_LIMIT = 60;
 
-interface AgentLive {
+interface AgentLive extends CompactionState {
   // The mode asked of the harness; the one it runs comes with its first run event.
   permissionMode: string;
   session: string;
@@ -163,6 +166,7 @@ export class AgentRunners {
       compact:
         this.options.harness.capabilities.compact && typeof live.runner.compact === 'function',
       images: this.options.harness.capabilities.images,
+      ...(live.compacting ? { compacting: true } : {}),
     }));
   }
 
@@ -197,6 +201,11 @@ export class AgentRunners {
 
   isLive(id: number): boolean {
     return this.live.has(id);
+  }
+
+  runner(id: number): Runner | undefined {
+    const live = this.live.get(id);
+    return live?.closing ? undefined : live?.runner;
   }
 
   // The agents of a session a runner works for now: `@all` reaches them.
@@ -758,6 +767,7 @@ export class AgentRunners {
 
   private release(live: AgentLive): void {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
+    setCompacting(this.options.emit, live, live.session, live.name, false);
     this.options.outbox.stopped({ session: live.session, agent: live.name });
     if (live.unsent) this.forgetConversation(live);
     // Closing, stop() ended its turn already; else its process died.
@@ -862,8 +872,19 @@ export class AgentRunners {
           case 'error':
             log(`agent ${live.name} error: ${event.message}`);
             break;
+          case 'compacting':
           case 'compacted':
-            log(`agent ${live.name} compacted (${event.trigger})`);
+            if (event.type === 'compacted') {
+              log(`agent ${live.name} compacted (${event.trigger})`);
+            }
+            forwardCompaction(
+              emit,
+              live,
+              live.session,
+              live.name,
+              event,
+              this.threads.get(live.id),
+            );
             break;
           case 'run':
             if (event.permissionMode && event.permissionMode !== live.permissionMode) {
@@ -882,6 +903,7 @@ export class AgentRunners {
           }
           case 'turn-end': {
             const conversation = { session: live.session, agent: live.name };
+            setCompacting(emit, live, live.session, live.name, false);
             this.options.outbox.turnEnded(conversation);
             if (this.options.outbox.waits(conversation)) live.goesOn = true;
             else this.endTurn(carnet, live);

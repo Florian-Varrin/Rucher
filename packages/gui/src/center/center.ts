@@ -29,6 +29,11 @@ export function closesPanel(event: KeyboardEvent): boolean {
   return target?.tagName !== 'TEXTAREA';
 }
 
+// A key held on the last answer of a card would also validate the card that opens after it.
+export function isHeldPick(event: KeyboardEvent): boolean {
+  return event.repeat && /^(Enter|[a1-9])$/.test(event.key);
+}
+
 // A report is read under the main's chat, so selecting that main keeps it; any other selection leaves.
 export function closesCenter(
   view: CenterView,

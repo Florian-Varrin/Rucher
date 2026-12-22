@@ -39,6 +39,13 @@ export const editorTheme = EditorView.theme({
     maxWidth: 'min(60rem, 90vw)',
   },
   '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '3px 8px' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > completion-section': {
+    padding: '4px 8px 2px',
+    borderBottom: 'none',
+    fontSize: 'var(--fs-xs)',
+    color: 'var(--muted)',
+    opacity: '1',
+  },
   '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
     background: 'var(--selected, #23242a)',
     color: 'var(--accent, #f59e0b)',

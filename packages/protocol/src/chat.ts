@@ -25,6 +25,11 @@ export interface ChatContext {
 const MENTION = /^@([\w.-]+)(?:\s+([\s\S]*))?$/;
 const SLASH = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/;
 
+// The command a message calls by name; a path such as /srv/shop is none.
+export function slashName(text: string): string | null {
+  return SLASH.exec(text.trim())?.[1] ?? null;
+}
+
 // Slash commands other than /agent pass through for the harness to run.
 export function parseChatInput(input: string, context: ChatContext): ChatInput {
   const text = input.trim();

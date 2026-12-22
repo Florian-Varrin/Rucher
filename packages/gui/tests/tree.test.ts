@@ -308,7 +308,7 @@ test('the session row is unread for its main, and for its agents only while they
   chat.seen.arrived(key, '2026-01-01T10:01:00.000Z');
   const after = await render();
   expect(after.match(/data-testid="tree-unread"/g)).toHaveLength(1);
-  expect(after).toMatch(new RegExp(`Agent ${agent}, [a-z]+, unread`));
+  expect(after).toMatch(new RegExp(`Agent ${agent}, [a-z]+, [a-z]+, unread`));
   const badges = (html: string) => html.match(/data-testid="tree-waiting"[^<]*/g);
   expect(badges(after)).toEqual(badges(before));
   desk.stop();
@@ -324,4 +324,26 @@ test('each session says where it runs, once the server tells it', () => {
   expect(text('none', { takeOver: true })).toBe('detached');
   expect(text('none')).toBeUndefined();
   expect(text(null)).toBeUndefined();
+});
+
+test('an agent row shows its kind tag, the whole kind in its tooltip and its label', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const [builtIn, custom] = view.agents;
+  Object.assign(builtIn!, { kind: 'implement', abbr: 'im', status: 'running' });
+  Object.assign(custom!, { kind: 'security-audit', abbr: 'sa', status: 'review' });
+  desk.select({ session: view.id, agent: null });
+  const html = await renderToString(createSSRApp(TreeView, { desk, chat: createChat() }));
+  desk.stop();
+  for (const [agent, tag] of [
+    [builtIn!, 'im'],
+    [custom!, 'sa'],
+  ] as const) {
+    expect(html).toContain(`aria-label="Agent ${agent.name}, ${agent.kind}, ${agent.status}"`);
+    const row = html.slice(html.indexOf(`data-testid="tree-agent-${agent.name}"`));
+    expect(row).toMatch(
+      new RegExp(`^[^\\n]*?title="${agent.kind}"[^>]*data-testid="tree-kind"[^>]*>\\[${tag}\\]<`),
+    );
+  }
 });

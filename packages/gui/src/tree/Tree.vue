@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue';
-import { activityLine, agentWorks, contextOf, runnerOf } from '../chat/activity.ts';
+import {
+  activityLine,
+  agentWorks,
+  COMPACTING,
+  contextOf,
+  isCompacting,
+  runnerOf,
+} from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { statusLine } from '../desk/context.ts';
 import { type AgentView, mainLine, statusEmoji } from '../desk/status.ts';
@@ -113,6 +120,7 @@ function agentActivity(session: string, agent: string): string | null {
     props.chat.threads[threadKey({ session, agent })],
     agentWorks(state, session, agent),
     runnerOf(state, session, agent)?.permissions[0],
+    isCompacting(state, session, agent),
   );
 }
 
@@ -202,7 +210,8 @@ function selectSession(session: TreeSession): void {
 
 function details(session: string, agent: AgentView): { id: string; text: string }[] {
   const meta = agentMeta(agent);
-  const activity = agent.status === 'running' ? agentActivity(session, agent.name) : null;
+  const shows = agent.status === 'running' || isCompacting(state, session, agent.name);
+  const activity = shows ? agentActivity(session, agent.name) : null;
   return [
     { id: 'tree-meta', text: meta },
     { id: 'tree-activity', text: activity ?? '' },
@@ -222,7 +231,9 @@ function mainDetails(session: TreeSession): { id: string; text: string }[] {
     },
     {
       id: 'tree-main-activity',
-      text: mainLine(session.view ?? { main: null, turn: null }).text,
+      text: isCompacting(state, session.id, null)
+        ? COMPACTING
+        : mainLine(session.view ?? { main: null, turn: null }).text,
     },
   ].filter((part) => part.text);
 }
@@ -531,7 +542,7 @@ function key(
                 role="treeitem"
                 aria-level="3"
                 :aria-selected="isSelected(session.id, agent.name)"
-                :aria-label="`Agent ${agent.name}, ${agent.status}${isUnread(session.id, agent.name) ? ', unread' : ''}`"
+                :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${isUnread(session.id, agent.name) ? ', unread' : ''}`"
                 :tabindex="tabIndex(session.id, agent.name)"
                 :data-testid="`tree-agent-${agent.name}`"
                 :data-status="agent.status"
@@ -545,6 +556,9 @@ function key(
                   @click="desk.select({ session: session.id, agent: agent.name })"
                 >
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
+                  <span class="kind" :title="agent.kind" data-testid="tree-kind"
+                    >[{{ agent.abbr }}]</span
+                  >
                   <span class="name mono">{{ agent.name }}</span>
                   <span
                     v-if="isUnread(session.id, agent.name)"
@@ -814,7 +828,8 @@ ul {
   flex: none;
   text-align: center;
 }
-.hold {
+.hold,
+.kind {
   flex: none;
   font-family: var(--mono);
   font-size: var(--fs-s, 11px);

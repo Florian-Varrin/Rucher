@@ -6,6 +6,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  HarnessCommand,
   LiveUsage,
   Runner,
   RunnerEvent,
@@ -63,6 +64,13 @@ export class FakeRunner implements Runner {
     const input = this.unread.shift()!;
     if (as === 'prompt') return this.take(input);
     this.output.push({ type: 'delivered', id: input.id! });
+  }
+
+  // What the harness lists; undefined when it does not answer.
+  listed: HarnessCommand[] | undefined;
+
+  commands(): Promise<HarnessCommand[] | undefined> {
+    return Promise.resolve(this.listed);
   }
 
   withdraw(id: string): Promise<boolean> {
@@ -314,6 +322,7 @@ export function fakeHarness(): FakeHarness {
       setCompactAt: false,
       effort: () => ['low', 'medium', 'high'],
     },
+    clearCommands: ['clear', 'new'],
     models: () => Promise.resolve([{ id: 'fake', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),

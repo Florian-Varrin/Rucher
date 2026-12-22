@@ -2,7 +2,7 @@
 import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import type { QuestionData, Thread } from '@rucher/protocol';
-import { closesPanel } from '../center/center.ts';
+import { closesPanel, isHeldPick } from '../center/center.ts';
 import { createDiscussions } from '../discussion/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
@@ -17,7 +17,13 @@ import {
 import { createQuestions } from './store.ts';
 
 const props = defineProps<{ desk: Desk; session: string; agent: string }>();
-const emit = defineEmits<{ close: []; done: [line: string]; discuss: [thread: Thread] }>();
+const emit = defineEmits<{
+  close: [];
+  done: [line: string];
+  // No question is left open: the agent's next action follows.
+  next: [line: string];
+  discuss: [thread: Thread];
+}>();
 const questions = createQuestions(props.desk);
 const discussions = createDiscussions(props.desk);
 
@@ -53,8 +59,9 @@ async function load(): Promise<void> {
     state.discussing = result.discussing;
     state.error = null;
     if (current.value) return;
-    if (state.status === null) emit('close');
-    else emit('done', endLine(props.agent, state.questions, state.status));
+    const line = endLine(props.agent, state.questions, state.status);
+    if (state.questions.some((question) => question.answer === null)) emit('done', line);
+    else emit('next', line);
   } catch (error) {
     state.error = (error as Error).message;
   }
@@ -119,6 +126,10 @@ function shortcut(event: KeyboardEvent): void {
   if (state.free || event.altKey || event.ctrlKey || event.metaKey) return;
   const target = event.target as HTMLElement | null;
   if (isTyping(target)) return;
+  if (isHeldPick(event)) {
+    event.preventDefault();
+    return;
+  }
   const option = optionForKey(event.key, options.value);
   if (option) {
     event.preventDefault();

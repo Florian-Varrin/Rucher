@@ -57,6 +57,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'chat.interrupt',
     'chat.compact',
     'chat.history',
+    'chat.commands',
     'questions.list',
     'questions.answer',
     'findings.list',

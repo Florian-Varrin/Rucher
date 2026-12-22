@@ -237,6 +237,27 @@ export const ChatCompactParamsSchema = z.object({
 });
 export const ChatCompactResultSchema = z.object({ compacted: z.boolean() });
 
+export const ChatCommandsParamsSchema = z.object({
+  session,
+  // One conversation: the main's or an agent's.
+  target: z.discriminatedUnion('to', [
+    z.object({ to: z.literal('main') }),
+    z.object({ to: z.literal('agent'), name: z.string().min(1) }),
+  ]),
+});
+export type ChatCommandsParams = z.infer<typeof ChatCommandsParamsSchema>;
+// The harness's own commands and skills; empty while none is known.
+export const ChatCommandsResultSchema = z.object({
+  commands: z.array(
+    z.object({
+      name: z.string().min(1),
+      description: z.string(),
+      args: z.string().optional(),
+      aliases: z.array(z.string()).optional(),
+    }),
+  ),
+});
+
 export const PermissionResolveParamsSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(['allow', 'deny']),
@@ -299,6 +320,9 @@ export const ChatWithdrawnEventSchema = z.object({
   text: z.string(),
   reason: z.enum(['withdrawn', 'failed', 'stopped']),
 });
+// A compaction starts or ends, whether or not a turn runs. A finished one is told by a
+// `chat.message` of kind `event`, under the id its entry has in `chat.history`.
+export const ChatCompactingEventSchema = z.object({ ...fromRunner, active: z.boolean() });
 // A line of the agents' log, in the conversation of the runner that emits it (the main's: no
 // `agent`), about the agent `about` names.
 export const ChatAgentMessageEventSchema = z.object({

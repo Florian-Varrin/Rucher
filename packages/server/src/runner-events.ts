@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import {
   attentionNotice,
   type Carnet,
+  compactedLabel,
+  compactionFailedLabel,
   permissionModeSetting,
   type PermissionVerdict,
   type ServerToolCall,
@@ -250,4 +253,47 @@ export function forwardStream(
     default:
       return false;
   }
+}
+
+export interface CompactionState {
+  compacting?: boolean;
+}
+
+/** Records whether a runner compacts, and tells clients when that changes. */
+export function setCompacting(
+  emit: Emit,
+  live: CompactionState,
+  session: string,
+  agent: string | undefined,
+  active: boolean,
+): void {
+  if ((live.compacting ?? false) === active) return;
+  live.compacting = active;
+  emit('chat.compacting', { ...from(session, agent), active });
+}
+
+/** A compaction as clients see it: its state, then the line it leaves in the conversation. */
+export function forwardCompaction(
+  emit: Emit,
+  live: CompactionState,
+  session: string,
+  agent: string | undefined,
+  event: Extract<RunnerEvent, { type: 'compacting' | 'compacted' }>,
+  thread?: number,
+): void {
+  setCompacting(emit, live, session, agent, event.type === 'compacting' && event.active);
+  const line =
+    event.type === 'compacted'
+      ? { messageId: event.id, text: compactedLabel(event) }
+      : event.error === undefined
+        ? undefined
+        : { messageId: randomUUID(), text: compactionFailedLabel(event.error) };
+  if (!line) return;
+  emit('chat.message', {
+    ...from(session, agent),
+    ...(thread === undefined ? {} : { thread }),
+    ...line,
+    role: 'user',
+    kind: 'event',
+  });
 }

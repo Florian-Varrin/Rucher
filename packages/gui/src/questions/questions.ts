@@ -29,9 +29,15 @@ export function optionForKey(
   return options[Number(key) - 1];
 }
 
-export function endLine(agent: string, questions: readonly QuestionData[], status: string): string {
+// Without a status, the last question was settled elsewhere.
+export function endLine(
+  agent: string,
+  questions: readonly QuestionData[],
+  status: string | null,
+): string {
   const open = questions.filter((question) => question.answer === null).length;
-  return open > 0
-    ? `${open} put off for later: ${agent} keeps waiting on them.`
+  if (open > 0) return `${open} put off for later: ${agent} keeps waiting on them.`;
+  return status === null
+    ? `Every question of ${agent} answered.`
     : `Every question answered: ${agent} moves to ${status}.`;
 }
