@@ -8,6 +8,7 @@ const line = (id: string, at: string): AgentLine => ({
   agent: 'ttl',
   text: id,
   at,
+  job: null,
 });
 const entry = (id: string, at: string | null) => ({ id, at });
 

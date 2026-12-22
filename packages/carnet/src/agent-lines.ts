@@ -13,6 +13,7 @@ export interface AgentLine {
   agent: string;
   at: string;
   text: string;
+  job: number | null;
 }
 
 // `at` is when the change happened, not when it was read.
@@ -20,15 +21,22 @@ export function addAgentLines(
   ctx: Ctx,
   session: string,
   at: string,
-  lines: readonly { agent: string; text: string }[],
+  lines: readonly { agent: string; text: string; job?: number | null | undefined }[],
 ): AgentLine[] {
   return transaction(ctx, () => {
     const insert = ctx.db.prepare(
-      'INSERT INTO agent_lines (id, session, agent, at, text) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO agent_lines (id, session, agent, at, text, job) VALUES (?, ?, ?, ?, ?, ?)',
     );
     return lines.map((line) => {
-      const stored = { id: randomUUID(), session, agent: line.agent, at, text: line.text };
-      insert.run(stored.id, session, stored.agent, at, stored.text);
+      const stored = {
+        id: randomUUID(),
+        session,
+        agent: line.agent,
+        at,
+        text: line.text,
+        job: line.job ?? null,
+      };
+      insert.run(stored.id, session, stored.agent, at, stored.text, stored.job);
       return stored;
     });
   });
@@ -38,7 +46,7 @@ export function addAgentLines(
 export function listAgentLines(ctx: Ctx, session: string, limit = AGENT_LINES_PAGE): AgentLine[] {
   const rows = ctx.db
     .prepare(
-      'SELECT id, session, agent, at, text FROM agent_lines WHERE session = ? ORDER BY at DESC, rowid DESC LIMIT ?',
+      'SELECT id, session, agent, at, text, job FROM agent_lines WHERE session = ? ORDER BY at DESC, rowid DESC LIMIT ?',
     )
     .all(session, limit) as unknown as AgentLine[];
   return rows.reverse();

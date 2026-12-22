@@ -4,6 +4,7 @@ import {
   CHANGES_TABLE,
   changeTriggers,
   DISCUSSION_CHANGE_SOURCE,
+  JOB_CHANGE_SOURCE,
   LAUNCH_PROPOSAL_CHANGE_SOURCE,
   type ChangeSource,
 } from './changes-schema.ts';
@@ -53,6 +54,17 @@ const V30_AGENT_COLUMNS = `id, session, name, task, status, note, report_path, b
 const V20_KIND_DEF = `CASE kind ${Object.entries(V20_KIND_DEFS)
   .map(([kind, definition]) => `WHEN ${sqlText(kind)} THEN ${sqlText(JSON.stringify(definition))}`)
   .join(' ')} END`;
+
+// A job is open while one of its agents is, or a run of it goes on.
+function jobStateTrigger(name: string, event: string, jobs: string): string {
+  const state = `CASE WHEN EXISTS (SELECT 1 FROM agents WHERE job = jobs.id AND status != 'closed')
+    OR EXISTS (SELECT 1 FROM workflow_runs WHERE job = jobs.id AND status IN ('running', 'looping'))
+    THEN 'open' ELSE 'closed' END`;
+  return `CREATE TRIGGER ${name} AFTER ${event} BEGIN
+  UPDATE jobs SET state = ${state}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE id IN (${jobs}) AND state != ${state};
+END;`;
+}
 
 export const migrations: readonly string[] = [
   `
@@ -1061,6 +1073,127 @@ END;
   `ALTER TABLE discussion_turns ADD COLUMN ended_at TEXT;`,
   // The agent ended with its worktree as it found it: there is nothing to apply.
   `ALTER TABLE agents ADD COLUMN nothing_to_apply INTEGER NOT NULL DEFAULT 0;`,
+  // Every agent works for a job. The open families already stored get theirs: a workflow run is
+  // one, any other agent follows its targets up to their root.
+  `
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT 'session' CHECK (owner IN ('session')),
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX jobs_session ON jobs(session);
+ALTER TABLE agents ADD COLUMN job INTEGER REFERENCES jobs(id) ON DELETE SET NULL;
+ALTER TABLE workflow_runs ADD COLUMN job INTEGER REFERENCES jobs(id) ON DELETE SET NULL;
+CREATE INDEX agents_job ON agents(job);
+CREATE INDEX workflow_runs_job ON workflow_runs(job);
+
+CREATE TEMP TABLE job_parent AS
+SELECT a.id AS id,
+  CASE WHEN a.workflow_run IS NULL AND a.target != 'main' AND a.target NOT LIKE 'main:%'
+  THEN COALESCE(
+    (SELECT MAX(p.id) FROM agents p
+     WHERE p.session = a.session AND p.name = a.target AND p.id < a.id),
+    (SELECT MAX(p.id) FROM agents p
+     WHERE p.session = a.session AND p.name = a.target AND p.id != a.id)
+  ) END AS parent
+FROM agents a
+WHERE a.session IN (SELECT session FROM agents WHERE status != 'closed');
+CREATE TEMP TABLE job_root AS
+WITH RECURSIVE chain(id, root) AS (
+  SELECT id, id FROM job_parent WHERE parent IS NULL
+  UNION
+  SELECT job_parent.id, chain.root FROM job_parent JOIN chain ON job_parent.parent = chain.id
+)
+SELECT id, root FROM chain;
+-- Agents targeting each other have no root.
+INSERT INTO job_root SELECT id, id FROM job_parent WHERE id NOT IN (SELECT id FROM job_root);
+-- A run's family is its negated id, any other its root agent's id.
+CREATE TEMP TABLE job_member AS
+SELECT job_root.id AS id,
+  CASE WHEN root.workflow_run IS NULL THEN root.id ELSE -root.workflow_run END AS family
+FROM job_root JOIN agents root ON root.id = job_root.root;
+CREATE TEMP TABLE job_family (job INTEGER PRIMARY KEY, family INTEGER NOT NULL, lead INTEGER);
+INSERT INTO job_family (family, lead)
+SELECT m.family,
+  CASE WHEN m.family < 0 THEN (SELECT MIN(id) FROM agents WHERE workflow_run = -m.family)
+  ELSE m.family END
+FROM job_member m JOIN agents a ON a.id = m.id
+GROUP BY m.family HAVING SUM(a.status != 'closed') > 0
+ORDER BY MIN(m.id);
+INSERT INTO jobs (id, session, title, created_at, updated_at)
+SELECT f.job, a.session, COALESCE(NULLIF(trim(a.task), ''), a.name), a.started_at, a.started_at
+FROM job_family f JOIN agents a ON a.id = f.lead;
+UPDATE agents SET job =
+  (SELECT f.job FROM job_member m JOIN job_family f ON f.family = m.family WHERE m.id = agents.id)
+WHERE id IN (SELECT m.id FROM job_member m JOIN job_family f ON f.family = m.family);
+UPDATE workflow_runs SET job = (SELECT job FROM job_family WHERE family = -workflow_runs.id)
+WHERE id IN (SELECT -family FROM job_family WHERE family < 0);
+DROP TABLE job_parent;
+DROP TABLE job_root;
+DROP TABLE job_member;
+DROP TABLE job_family;
+
+${jobStateTrigger('agents_job_state', 'UPDATE OF status, job ON agents', 'OLD.job, NEW.job')}
+${jobStateTrigger('agents_job_state_insert', 'INSERT ON agents', 'NEW.job')}
+${jobStateTrigger('workflow_runs_job_state', 'UPDATE OF status, job ON workflow_runs', 'OLD.job, NEW.job')}
+${jobStateTrigger('workflow_runs_job_state_insert', 'INSERT ON workflow_runs', 'NEW.job')}
+${changeTriggers([JOB_CHANGE_SOURCE])}
+`,
+  // What waits to be read by a session. It joins no changes feed: the chat events carry it.
+  `
+CREATE TABLE message_queue (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('message', 'server', 'wake')),
+  text TEXT NOT NULL,
+  images TEXT,
+  label TEXT,
+  state TEXT NOT NULL CHECK (state IN ('queued', 'forced', 'read', 'withdrawn', 'failed')),
+  position INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX message_queue_session ON message_queue(session, state, position);
+`,
+  // The supervisor's replies, what a session was told and when a proposal was put off.
+  `
+CREATE TABLE reply_lines (
+  id TEXT PRIMARY KEY,
+  session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  item TEXT,
+  job INTEGER,
+  agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+  to_type TEXT NOT NULL,
+  to_name TEXT,
+  text TEXT NOT NULL,
+  sent TEXT,
+  state TEXT NOT NULL,
+  at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX reply_lines_session ON reply_lines(session, at);
+CREATE INDEX reply_lines_agent ON reply_lines(agent_id);
+ALTER TABLE main_context ADD COLUMN line TEXT;
+ALTER TABLE main_context ADD COLUMN text TEXT;
+ALTER TABLE agent_lines ADD COLUMN job INTEGER;
+ALTER TABLE launch_proposals ADD COLUMN later_at TEXT;
+`,
+  `
+CREATE TABLE plan_versions (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  author TEXT NOT NULL CHECK (author IN ('agent', 'supervisor', 'session')),
+  content TEXT NOT NULL,
+  frozen_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (agent_id, n)
+);
+`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {

@@ -61,7 +61,7 @@ test('v26 keeps a populated v25 database and puts discussions in the feed', () =
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(triggerNames(db)).toEqual(
     expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !name.startsWith('launch_proposals_')),
+      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs)_/.test(name)),
     ),
   );
 
@@ -100,7 +100,7 @@ test('a v24 database still migrates through v26', () => {
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   expect(triggerNames(db)).toEqual(
     expect.arrayContaining(
-      CHANGE_TRIGGER_NAMES.filter((name) => !name.startsWith('launch_proposals_')),
+      CHANGE_TRIGGER_NAMES.filter((name) => !/^(launch_proposals|jobs)_/.test(name)),
     ),
   );
 });

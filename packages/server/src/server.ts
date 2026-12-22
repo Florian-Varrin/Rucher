@@ -912,6 +912,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const purged = store.workspace(null).changes.purge();
     if (purged > 0) log.write(`changes feed: ${purged} old changes purged`);
     store.workspace(null).agentLines.purge();
+    store.workspace(null).replies.purge();
     sweepAged();
     const feed = new AgentFeed(store, (line) => log.write(line));
     feed.prime();

@@ -18,6 +18,10 @@ export interface MainContextItem {
   createdAt: string;
   deliveredAt: string | null;
   via: MainContextVia | null;
+  // The reply or agent line it belongs to.
+  line: string | null;
+  // What the session read, once delivered.
+  text: string | null;
 }
 
 export interface EnqueueMainContextInput {
@@ -25,6 +29,7 @@ export interface EnqueueMainContextInput {
   agentId?: number | null | undefined;
   data?: unknown;
   actor?: string | null | undefined;
+  line?: string | null | undefined;
 }
 
 interface MainContextRow {
@@ -37,6 +42,8 @@ interface MainContextRow {
   created_at: string;
   delivered_at: string | null;
   via: MainContextVia | null;
+  line: string | null;
+  text: string | null;
 }
 
 function toItem(row: MainContextRow): MainContextItem {
@@ -50,6 +57,8 @@ function toItem(row: MainContextRow): MainContextItem {
     createdAt: row.created_at,
     deliveredAt: row.delivered_at,
     via: row.via,
+    line: row.line,
+    text: row.text,
   };
 }
 
@@ -62,8 +71,8 @@ export function enqueueMainContext(
   if (input.agentId != null) checkAgentInSession(ctx, session, input.agentId);
   const result = ctx.db
     .prepare(
-      `INSERT INTO main_context (session, kind, agent_id, data, actor, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO main_context (session, kind, agent_id, data, actor, created_at, line)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -72,6 +81,7 @@ export function enqueueMainContext(
       JSON.stringify(input.data ?? null),
       input.actor ?? null,
       nowIso(ctx),
+      input.line ?? null,
     );
   const row = ctx.db
     .prepare('SELECT * FROM main_context WHERE id = ?')
@@ -113,9 +123,37 @@ export function deliverMainContext(
 // Back to pending, for a delivery that never reached the main.
 export function restoreMainContext(ctx: Ctx, session: string, ids: readonly number[]): void {
   const restore = ctx.db.prepare(
-    'UPDATE main_context SET delivered_at = NULL, via = NULL WHERE session = ? AND id = ?',
+    'UPDATE main_context SET delivered_at = NULL, via = NULL, text = NULL WHERE session = ? AND id = ?',
   );
   for (const id of ids) restore.run(session, id);
+}
+
+export function setMainContextText(ctx: Ctx, session: string, id: number, text: string): void {
+  ctx.db
+    .prepare('UPDATE main_context SET text = ? WHERE session = ? AND id = ?')
+    .run(text, session, id);
+}
+
+// Attaches each pending row without a line to the newest agent line of its agent. A name is used
+// again once closed: only the lines said while it was that agent's count. Returns how many it
+// attached.
+export function linkContext(ctx: Ctx, session: string): number {
+  const newest = `SELECT agent_lines.id FROM agent_lines
+    JOIN agents ON agents.name = agent_lines.agent AND agents.session = agent_lines.session
+    WHERE agents.id = main_context.agent_id AND agent_lines.session = main_context.session
+      AND agent_lines.at >= agents.started_at
+      AND NOT EXISTS (SELECT 1 FROM agents later
+        WHERE later.session = agents.session AND later.name = agents.name AND later.id > agents.id
+          AND later.started_at <= agent_lines.at)
+    ORDER BY agent_lines.at DESC, agent_lines.rowid DESC LIMIT 1`;
+  return Number(
+    ctx.db
+      .prepare(
+        `UPDATE main_context SET line = (${newest})
+         WHERE session = ? AND delivered_at IS NULL AND line IS NULL AND EXISTS (${newest})`,
+      )
+      .run(session).changes,
+  );
 }
 
 export interface ListMainContextOptions {

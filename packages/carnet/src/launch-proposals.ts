@@ -20,6 +20,8 @@ export interface LaunchProposal {
   // Why the server did not launch it, when it made the proposal.
   problem: string | null;
   agentId: number | null;
+  // When it was put off with Later.
+  laterAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -32,6 +34,7 @@ interface LaunchProposalRow {
   fields: string | null;
   problem: string | null;
   agent_id: number | null;
+  later_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -50,6 +53,7 @@ function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
     fields,
     problem: row.problem,
     agentId: row.agent_id === null ? null : Number(row.agent_id),
+    laterAt: row.later_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -201,6 +205,14 @@ export function consumeLaunchProposal(
   agentId: number,
 ): LaunchProposal {
   return setStatus(ctx, requireOpen(ctx, session, id), 'launched', { agentId });
+}
+
+export function putOffLaunchProposal(ctx: Ctx, session: string, id: number): LaunchProposal {
+  const proposal = requireOpen(ctx, session, id);
+  ctx.db
+    .prepare('UPDATE launch_proposals SET later_at = ?, updated_at = ? WHERE id = ?')
+    .run(nowIso(ctx), nowIso(ctx), proposal.id);
+  return requireLaunchProposal(ctx, session, id);
 }
 
 export function dismissOpenLaunchProposals(ctx: Ctx, session: string): void {

@@ -110,6 +110,7 @@ export function handleSessionStart(
   carnet.sessions.purge(session.id, purgeDays(env.RUCHER_PURGE_DAYS));
   carnet.changes.purge();
   carnet.agentLines.purge();
+  carnet.replies.purge();
   carnet.sessions.sweepAged();
 
   const promptEnv = { RUCHER_HOME: env.RUCHER_HOME };

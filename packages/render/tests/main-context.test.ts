@@ -15,6 +15,8 @@ function item(kind: string, agentId: number | null, data: unknown, actor: string
     createdAt: '2026-12-18T00:00:00.000Z',
     deliveredAt: null,
     via: null,
+    line: null,
+    text: null,
   } satisfies MainContextItem;
 }
 

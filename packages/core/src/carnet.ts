@@ -110,6 +110,34 @@ import {
 import { mergeSessions } from '@rucher/carnet';
 import { type MoveOptions, moveSession } from './move.ts';
 import {
+  addReplyLine,
+  type AddReplyLineInput,
+  editMessage,
+  enqueueMessage,
+  type EnqueueMessageInput,
+  freezePlan,
+  getQueuedMessage,
+  getReplyLine,
+  type JobState,
+  latestPlan,
+  linkContext,
+  listJobs,
+  listPlanVersions,
+  listReplyLines,
+  moveMessage,
+  openJob,
+  type PlanAuthor,
+  purgeReplyLines,
+  putOffLaunchProposal,
+  type QueuedImages,
+  type QueuedMessageState,
+  queuedMessages,
+  requeueFirst,
+  requireJob,
+  savePlanVersion,
+  setMainContextText,
+  type UpdateReplyLineInput,
+  updateReplyLine,
   addLaunchRequest,
   archiveWorkspaceSessions,
   dismissLaunchProposal,
@@ -378,6 +406,44 @@ export class Carnet {
   requireWorkspace(): Workspace {
     return requireWorkspace(this.workspace);
   }
+
+  readonly jobs = {
+    open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
+    require: (session: string, id: number) => requireJob(this.ctx, session, id),
+    list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
+  };
+
+  // What waits to be read by a session.
+  readonly queue = {
+    get: (id: string) => getQueuedMessage(this.ctx, id),
+    list: (session: string) => queuedMessages(this.ctx, session),
+    enqueue: (session: string, input: EnqueueMessageInput) =>
+      this.write(() => enqueueMessage(this.ctx, session, input)),
+    edit: (id: string, text: string, images?: QueuedImages) =>
+      this.write(() => editMessage(this.ctx, id, text, images)),
+    move: (id: string, state: QueuedMessageState) =>
+      this.write(() => moveMessage(this.ctx, id, state)),
+    requeueFirst: (id: string) => this.write(() => requeueFirst(this.ctx, id)),
+  };
+
+  // The supervisor's replies.
+  readonly replies = {
+    get: (id: string) => getReplyLine(this.ctx, id),
+    list: (session: string, limit?: number) => listReplyLines(this.ctx, session, limit),
+    add: (session: string, input: AddReplyLineInput) =>
+      this.write(() => addReplyLine(this.ctx, session, input)),
+    update: (id: string, input: UpdateReplyLineInput) =>
+      this.write(() => updateReplyLine(this.ctx, id, input)),
+    purge: (olderThanDays?: number) => this.write(() => purgeReplyLines(this.ctx, olderThanDays)),
+  };
+
+  readonly plans = {
+    latest: (agentId: number) => latestPlan(this.ctx, agentId),
+    versions: (agentId: number) => listPlanVersions(this.ctx, agentId),
+    save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
+      this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
+    freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
+  };
 
   readonly sessions = {
     get: (id: string) => getSession(this.ctx, id),
@@ -874,6 +940,8 @@ export class Carnet {
       this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
     dismiss: (session: string, id: number) =>
       this.write(() => dismissLaunchProposal(this.ctx, session, id)),
+    putOff: (session: string, id: number) =>
+      this.write(() => putOffLaunchProposal(this.ctx, session, id)),
     dismissOpen: (session: string) =>
       this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
   };
@@ -957,6 +1025,9 @@ export class Carnet {
       this.write(() => restoreMainContext(this.ctx, session, ids)),
     list: (session: string, options?: ListMainContextOptions) =>
       listMainContext(this.ctx, session, options),
+    link: (session: string) => this.write(() => linkContext(this.ctx, session)),
+    setText: (session: string, id: number, text: string) =>
+      this.write(() => setMainContextText(this.ctx, session, id, text)),
   };
 
   readonly changes = {
@@ -967,8 +1038,11 @@ export class Carnet {
 
   // The agents' log in the main's chat.
   readonly agentLines = {
-    add: (session: string, at: string, lines: readonly { agent: string; text: string }[]) =>
-      this.write(() => addAgentLines(this.ctx, session, at, lines)),
+    add: (
+      session: string,
+      at: string,
+      lines: readonly { agent: string; text: string; job?: number | null | undefined }[],
+    ) => this.write(() => addAgentLines(this.ctx, session, at, lines)),
     list: (session: string, limit?: number) => listAgentLines(this.ctx, session, limit),
     purge: (olderThanDays?: number) => this.write(() => purgeAgentLines(this.ctx, olderThanDays)),
   };

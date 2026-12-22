@@ -25,9 +25,11 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
+import { requireJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
-import { endRunsOf, getRun } from './workflow-runs.ts';
+import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
+import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
@@ -166,6 +168,7 @@ export interface Agent {
   deferred: boolean;
   // It ended with nothing changed in its worktree.
   nothingToApply: boolean;
+  job: number | null;
 }
 
 export interface StartAgentInput {
@@ -188,6 +191,7 @@ export interface StartAgentInput {
   effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
+  job?: number | undefined;
   // The agent a cold promotion replaces: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
 }
@@ -259,6 +263,7 @@ export interface AgentRow {
   effort: string | null;
   deferred: number;
   nothing_to_apply: number;
+  job: number | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -301,6 +306,7 @@ export function toAgent(row: AgentRow): Agent {
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
+    job: row.job === null ? null : Number(row.job),
   };
 }
 
@@ -330,11 +336,13 @@ export function closeAgentsWhere(
   params: SQLInputValue[],
   at: string,
 ): number {
-  return Number(
-    db
+  return transaction(db, () => {
+    const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
-      .run(at, at, ...params).changes,
-  );
+      .run(at, at, ...params).changes;
+    leaveRunsOf(db, where, params, at);
+    return Number(closed);
+  });
 }
 
 export function moveAgentStatus(
@@ -500,13 +508,14 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (existing && existing.status !== 'closed') {
     throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
+  if (input.job !== undefined) requireJob(ctx, session, input.job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
-         attachments, kind_def, workflow_run, step_index)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, workflow_run, step_index, job)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -529,6 +538,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
       input.workflowRun ?? null,
       input.stepIndex ?? null,
+      input.job ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, {
