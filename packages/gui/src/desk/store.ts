@@ -117,6 +117,7 @@ const STOP_WAIT_MS = 10_000;
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
 export const HEARTBEAT_MS = 30_000;
+export const CLI_RECHECK_MS = 5_000;
 
 // The server pushes changes, not states: each batch is followed by a fresh snapshot, and by a fresh
 // session list when a session changed. A heartbeat compares the feed position, in case a batch was
@@ -309,6 +310,23 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  // Closing the window only hides the app, so it must notice an updated CLI by itself.
+  function gateCli(cli: string, app: string, seen: string | undefined): void {
+    state.gate = { kind: 'cli', cli, app };
+    if (!platform.cliVersion) return;
+    const recheck = async (): Promise<void> => {
+      const installed = await platform.cliVersion!().catch(() => null);
+      if (stopped) return;
+      if (!installed || installed.version === seen) {
+        retry = setTimeout(() => void recheck(), CLI_RECHECK_MS);
+        return;
+      }
+      restarted = false;
+      await connect();
+    };
+    retry = setTimeout(() => void recheck(), CLI_RECHECK_MS);
+  }
+
   async function gateMismatch(mismatch: ProtocolMismatchData): Promise<void> {
     clearTimeout(retry);
     retry = undefined;
@@ -323,7 +341,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     // The server lives in the CLI: restarting with an older one would stop agents for nothing.
     const cli = await platform.cliVersion?.().catch(() => null);
     if (platform.cliVersion && !cli) {
-      state.gate = { kind: 'cli', cli: 'unknown', app };
+      gateCli('unknown', app, undefined);
       return;
     }
     if (cli && cli.protocolVersion > PROTOCOL_VERSION) {
@@ -331,7 +349,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       return;
     }
     if (restarted || (cli && cli.protocolVersion < PROTOCOL_VERSION)) {
-      state.gate = { kind: 'cli', cli: cli?.version ?? mismatch.version ?? 'unknown', app };
+      gateCli(cli?.version ?? mismatch.version ?? 'unknown', app, cli?.version);
       return;
     }
     refused = mismatch;

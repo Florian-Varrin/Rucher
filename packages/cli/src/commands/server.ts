@@ -2,10 +2,12 @@ import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { withoutSessionEnv } from '@rucher/core';
 import {
   type ChatTarget as MessageTarget,
   type Client,
+  createClient,
   ERROR_CODES,
   type EventPayload,
   type MethodResult,
@@ -14,13 +16,16 @@ import {
   PROTOCOL_VERSION,
   ProtocolError,
   protocolMismatch,
+  type ProtocolMismatchData,
 } from '@rucher/protocol';
-import { connectOrSpawn } from '@rucher/protocol/node';
+import { connectOrSpawn, connectSocket, socketTransport } from '@rucher/protocol/node';
 import { runningServer, serverLogPath, serverSocketPath } from '@rucher/system';
 import packageJson from '../../package.json' with { type: 'json' };
 import { rucherInjection } from '../injection.ts';
 import type { Io } from '../io.ts';
 import { CliError } from '../session.ts';
+
+type StopResult = MethodResult<'server.stop'>;
 
 const CLIENT = { name: 'rucher-cli', version: packageJson.version };
 
@@ -47,12 +52,61 @@ async function spawnServer(io: Io): Promise<void> {
   }
 }
 
-export async function connectServer(io: Io, start: boolean): Promise<Client> {
+const STOP_WAIT_MS = 15_000;
+
+// A server only answers its own protocol; `server.stop` is the same in all of them.
+async function stopSpeaking(io: Io, protocolVersion: number, force: boolean): Promise<StopResult> {
+  const socket = await connectSocket(serverSocketPath(io.env));
+  const client = createClient(socketTransport(socket));
   try {
-    return await connectOrSpawn({
+    await client.request('initialize', { protocolVersion, client: CLIENT });
+    return await client.request('server.stop', { force });
+  } finally {
+    client.close();
+  }
+}
+
+async function serverGone(io: Io): Promise<void> {
+  const deadline = Date.now() + STOP_WAIT_MS;
+  while (runningServer(io.env)) {
+    if (Date.now() > deadline) throw new CliError('The older Rucher server did not stop in time');
+    await sleep(50);
+  }
+}
+
+// A server left by an earlier version is replaced, unless that would close open sessions.
+async function replaceOlder(io: Io, mismatch: ProtocolMismatchData): Promise<void> {
+  const { stopping, runners } = await stopSpeaking(io, mismatch.server, false);
+  if (!stopping) {
+    throw new CliError(
+      `The running Rucher server is older than this CLI (protocol ${mismatch.server}, not ${PROTOCOL_VERSION}) and has ${runners} session(s) open`,
+      '`rucher server stop --force` closes them, `rucher resume` reopens them',
+    );
+  }
+  await serverGone(io);
+  io.stderr('The running Rucher server was older than this CLI: restarted\n');
+}
+
+export async function connectServer(
+  io: Io,
+  start: boolean,
+  spawnNew: () => Promise<void> = () => spawnServer(io),
+): Promise<Client> {
+  const open = () =>
+    connectOrSpawn({
       socketPath: serverSocketPath(io.env),
       clientInfo: CLIENT,
-      ...(start ? { spawn: () => spawnServer(io) } : {}),
+      ...(start ? { spawn: spawnNew } : {}),
+    });
+  try {
+    return await open().catch(async (error: unknown) => {
+      const mismatch = protocolMismatch(error);
+      if (!start || !mismatch || mismatch.server > PROTOCOL_VERSION) throw error;
+      await replaceOlder(io, mismatch).catch((refusal: Error) => {
+        refusal.cause ??= error;
+        throw refusal;
+      });
+      return open();
     });
   } catch (error) {
     if (!start || !isUnavailable(error)) throw error;
@@ -84,8 +138,8 @@ export async function serverStart(io: Io, json: boolean): Promise<number> {
   try {
     client = await connectServer(io, true);
   } catch (error) {
-    // A server of another protocol is still the one to talk to: the app decides what to do with it.
-    const mismatch = protocolMismatch(error);
+    // A server that stays, newer or with sessions open, is the one to talk to: the app decides.
+    const mismatch = protocolMismatch(error) ?? protocolMismatch((error as Error).cause);
     if (!running || !mismatch) throw error;
     const socketPath = serverSocketPath(io.env);
     io.stdout(
@@ -97,13 +151,14 @@ export async function serverStart(io: Io, json: boolean): Promise<number> {
   }
   const status = await client.request('server.status', {});
   client.close();
+  const reused = running?.pid === status.pid;
   io.stdout(
     json
-      ? `${JSON.stringify({ running: true, started: !running, ...status }, null, 2)}\n`
-      : `${running ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
+      ? `${JSON.stringify({ running: true, started: !reused, ...status }, null, 2)}\n`
+      : `${reused ? 'already running' : 'started'}: pid ${status.pid}, ${status.socketPath}\n`,
   );
   // A fresh start already warned before spawning.
-  if (running && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
+  if (reused && status.harness?.warning) io.stderr(`warning: ${status.harness.warning}\n`);
   return 0;
 }
 
@@ -151,16 +206,19 @@ function harnessLine(harness: NonNullable<MethodResult<'server.status'>['harness
 }
 
 export async function serverStop(io: Io, force: boolean): Promise<number> {
-  let client: Client;
+  let result: StopResult;
   try {
-    client = await connectServer(io, false);
+    const client = await connectServer(io, false);
+    result = await client.request('server.stop', { force });
+    client.close();
   } catch (error) {
-    if (!isUnavailable(error)) throw error;
-    io.stdout('not running\n');
-    return 0;
+    const mismatch = protocolMismatch(error);
+    if (mismatch) result = await stopSpeaking(io, mismatch.server, force);
+    else if (isUnavailable(error)) {
+      io.stdout('not running\n');
+      return 0;
+    } else throw error;
   }
-  const result = await client.request('server.stop', { force });
-  client.close();
   if (result.stopping) {
     io.stdout(result.runners ? `stopping, closing ${result.runners} session(s)\n` : 'stopping\n');
     return 0;

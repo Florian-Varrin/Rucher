@@ -1,14 +1,23 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { globalConfigPath } from '@rucher/config';
-import { rucherPaths } from '@rucher/system';
+import { rucherPaths, serverSocketPath } from '@rucher/system';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, loadWorkspace, openWorkspaceCarnet } from '@rucher/core';
-import { PROTOCOL_VERSION } from '@rucher/protocol';
-import { connectOrSpawn } from '@rucher/protocol/node';
+import {
+  encodeLine,
+  ERROR_CODES,
+  failure,
+  parseLine,
+  PROTOCOL_VERSION,
+  success,
+} from '@rucher/protocol';
+import { connectOrSpawn, socketTransport } from '@rucher/protocol/node';
 import { type HarnessStatus, type RunningServer, startServer } from '@rucher/server';
 import {
   type ChatInput,
+  connectServer,
   serverChat,
   serverStart,
   serverStatus,
@@ -392,4 +401,79 @@ test('version prints the CLI version and its protocol version', () => {
   const info = JSON.parse(io.output.join('')) as { version: string; protocolVersion: number };
   expect(info.version).toMatch(/^\d+\.\d+\.\d+/);
   expect(info.protocolVersion).toBe(PROTOCOL_VERSION);
+});
+
+// What a server of protocol 1 answers: its mismatch has no version nor runners.
+async function olderServer(env: NodeJS.ProcessEnv, runners: number) {
+  const path = serverSocketPath(env);
+  mkdirSync(dirname(path), { recursive: true });
+  const stops: unknown[] = [];
+  const server = createServer((socket) => {
+    const transport = socketTransport(socket);
+    transport.onLine((line) => {
+      const parsed = parseLine(line);
+      if (parsed.kind !== 'request') return;
+      const { id, method, params } = parsed.message;
+      const asked = params as { protocolVersion?: number; force?: boolean };
+      if (method === 'initialize' && asked.protocolVersion !== 1) {
+        const data = { server: 1, client: asked.protocolVersion };
+        const error = { code: ERROR_CODES.PROTOCOL_MISMATCH, message: 'mismatch', data };
+        transport.send(encodeLine(failure(id, error)));
+      } else if (method === 'initialize') {
+        const info = { protocolVersion: 1, server: { name: 'rucher', version: '0.7.0-beta.2' } };
+        transport.send(encodeLine(success(id, info)));
+      } else if (method === 'server.stop') {
+        stops.push(params);
+        const stopping = runners === 0 || asked.force === true;
+        if (stopping) server.close();
+        transport.send(encodeLine(success(id, { stopping, runners })));
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return { stops, close: () => server.close() };
+}
+
+test('stop speaks the protocol of an older server', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 2);
+  expect(await serverStop(io, false)).toBe(1);
+  expect(io.errors.join('')).toContain('2 session(s) still open');
+  expect(await serverStop(io, true)).toBe(0);
+  expect(io.output.join('')).toBe('stopping, closing 2 session(s)\n');
+  expect(older.stops).toEqual([{ force: false }, { force: true }]);
+});
+
+test('a command that needs the server replaces an older one with no session open', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 0);
+  const spawnNew = vi.fn(async () => {
+    running.push(
+      await startServer({
+        env: io.env,
+        version: '0.0.0-test',
+        harness: () => fakeHarness(),
+        history: () => Promise.resolve({ messages: [], start: 0, total: 0 }),
+        idleMinutes: 0,
+      }),
+    );
+  });
+  const client = await connectServer(io, true, spawnNew);
+  expect((await client.request('server.status', {})).version).toBe('0.0.0-test');
+  client.close();
+  expect(spawnNew).toHaveBeenCalledTimes(1);
+  expect(older.stops).toEqual([{ force: false }]);
+  expect(io.errors.join('')).toContain('older than this CLI: restarted');
+});
+
+test('an older server with sessions open is kept, and the error says how to close them', async () => {
+  const io = makeIo();
+  const older = await olderServer(io.env, 1);
+  const spawnNew = vi.fn(() => Promise.resolve());
+  await expect(connectServer(io, true, spawnNew)).rejects.toMatchObject({
+    message: expect.stringContaining('1 session(s) open') as string,
+    hint: expect.stringContaining('rucher server stop --force') as string,
+  });
+  expect(spawnNew).not.toHaveBeenCalled();
+  older.close();
 });
