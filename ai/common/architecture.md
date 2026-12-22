@@ -55,7 +55,7 @@ Schema v43 to v46 hold what a client's thread and waiting list need, deleted wit
 - `jobs` (v43, `jobs.ts`, facade `carnet.jobs`): the objective agents work for, in `agents.job` and `workflow_runs.job`. Triggers keep `state`: closed once no agent of the job is open and no run of it is `running` or `looping`; closing agents in bulk (archive, merge collision, workspace removal) leaves their runs. It is in the changes feed as `job`. The migration gave a job to the families with an open agent (a run, else a chain of targets); older closed ones keep `job` null.
 - `message_queue` (v44, `message-queue.ts`, facade `carnet.queue`): what waits to be read by a session, in `position` order; `read`, `withdrawn` and `failed` are final and drop the images.
 - `reply_lines` (v45, `reply-lines.ts`, facade `carnet.replies`): the supervisor's replies, updated in place, kept 7 days. v45 also adds `main_context.line` and `text` (the line a row belongs to, what the session read), `agent_lines.job` and `launch_proposals.later_at`.
-- `plan_versions` (v46, `plan-versions.ts`, facade `carnet.plans`): a plan agent's versions. A save names the version it was written from (`PLAN_CHANGED` with the latest version otherwise); a frozen version takes no edit, only a new one by the agent.
+- `plan_versions` (v46, `plan-versions.ts`, facade `carnet.plans`): a plan agent's versions, written and read through `core/src/plans.ts` (rules in `docs/agents.md`, "Plan versions"). The server sends an agent the unread changes ahead of its next message (`AgentRunners.send`); the journal's `plan_sent` events say which version it has read, written once the outbox sees the message read.
 
 The queue, reply lines and plan versions stay out of the changes feed: their events say them.
 

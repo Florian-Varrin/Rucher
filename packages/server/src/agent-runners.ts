@@ -429,12 +429,13 @@ export class AgentRunners {
     thread: number | undefined,
     send: () => Promise<void>,
     silent = false,
+    onRead?: () => void,
   ): Promise<void> {
     if (input.id === undefined) return send();
     const conversation = { session: agent.session, agent: agent.name };
     const at = new Date().toISOString();
     this.options.outbox.add(
-      { ...conversation, thread, silent, messageId: input.id, text: shownText(input), at },
+      { ...conversation, thread, silent, onRead, messageId: input.id, text: shownText(input), at },
       this.mustWait(agent),
     );
     try {
@@ -446,11 +447,42 @@ export class AgentRunners {
   }
 
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  send(id: number, message: string | RunnerInput, silent = false): Promise<void> {
+  async send(id: number, message: string | RunnerInput, silent = false): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
-    if (input.id === undefined) return this.forward(id, input);
-    const send = () => this.forward(id, input);
-    return this.tracked(this.locate(id).agent, input, undefined, send, silent);
+    // Followed only once a closing runner is gone: its release forgets what it was given.
+    for (let live = this.live.get(id); live?.closing; live = this.live.get(id)) await live.closing;
+    const { carnet, agent } = this.locate(id);
+    const conversation = { session: agent.session, agent: agent.name };
+    // What the agent has not read of its plan goes ahead of the message, once. A command must
+    // stay at the head of its own.
+    const update =
+      input.text.startsWith('/') || this.options.outbox.carriesPlan(conversation)
+        ? undefined
+        : carnet.plans.update(agent);
+    const sent = update ? { ...input, text: `${update.text}\n\n${input.text}` } : input;
+    const read = update && (() => this.planRead(carnet, agent, update.version));
+    if (input.id === undefined) {
+      await this.forward(id, sent);
+      read?.();
+      return;
+    }
+    await this.tracked(agent, input, undefined, () => this.forward(id, sent), silent, read);
+  }
+
+  private planRead(carnet: Carnet, agent: Agent, version: number): void {
+    try {
+      carnet.plans.sent(agent, version);
+    } catch (error) {
+      this.options.log(`agent ${agent.name} plan not marked read: ${(error as Error).message}`);
+    }
+  }
+
+  atWork(id: number): boolean {
+    if (this.deferred.has(id) || this.delivering.has(id)) return true;
+    const live = this.live.get(id);
+    if (live && !live.closing && (live.activity !== 'idle' || live.briefing)) return true;
+    const { agent } = this.locate(id);
+    return this.options.outbox.unread({ session: agent.session, agent: agent.name });
   }
 
   /** Takes back a message still waiting; false when the agent has read it, or is about to. */

@@ -14,6 +14,7 @@ import {
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
 import { jobOf } from '../jobs.ts';
+import { approvePlan } from '../plans.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -251,6 +252,7 @@ function createAgent(
     input.attachments,
     runStart,
   );
+  approveSources(carnet, session, agent);
   if (workspace) mkdirSync(reportsDirectory(workspace), { recursive: true });
   return {
     agent,
@@ -260,6 +262,18 @@ function createAgent(
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };
+}
+
+// Work on a plan approves it; reading it does not.
+function approveSources(carnet: Carnet, session: string, agent: Agent): void {
+  if (agentAccess(agent) !== 'worktree') return;
+  const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  const sources = (agent.attachments ?? []).flatMap((attachment) =>
+    attachment.type === 'deliverable' && attachment.section === 'plan'
+      ? (carnet.agents.byId(attachment.agent) ?? [])
+      : [],
+  );
+  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source);
 }
 
 export type PromoteInput = Omit<
@@ -480,6 +494,7 @@ function promoteAgent(
     kindDef,
     stepIndex,
   });
+  if (agentAccess(agent) === 'worktree') approvePlan(carnet, current);
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
   const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);

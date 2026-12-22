@@ -18,6 +18,7 @@ import {
   type LaunchedLine,
   type ModifiedLine,
   type PromotedLine,
+  type PlanEditedLine,
   type ProposalLine,
   type TriagedLine,
   renderMainContext,
@@ -59,6 +60,11 @@ export function endedContext(carnet: Carnet, agent: Agent): EnqueueMainContextIn
     ...(agent.blockedCause ? { blockedCause: agent.blockedCause } : {}),
   };
   return { kind: 'agent.ended', agentId: agent.id, data };
+}
+
+export function planEditedContext(agent: Agent, version: number): EnqueueMainContextInput {
+  const data: PlanEditedLine = { name: agent.name, version };
+  return { kind: 'plan.edited', agentId: agent.id, data };
 }
 
 export function injectedContext(result: InjectResult): EnqueueMainContextInput {

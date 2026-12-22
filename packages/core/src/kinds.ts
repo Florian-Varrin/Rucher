@@ -21,13 +21,14 @@ import type { DecideResult } from './actions/findings.ts';
 import type { CreateResult } from './actions/launch.ts';
 import type { InjectInput } from './actions/report.ts';
 import type { Carnet } from './carnet.ts';
-import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, planAsAnswered } from './brief.ts';
+import { FOR_MAIN_SECTIONS, PLAN_SECTIONS, answeredPlan, planAsAnswered } from './brief.ts';
 import { sessionFiles } from './harnesses/registry.ts';
 import { applicableRoutes, nextSteps, nextThen, runAfterClose } from './next-steps.ts';
 import { nextOptions } from './next-options.ts';
 import { runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
-import { extractSection, firstLines, hasSection, planSteps, readReport } from './report.ts';
+import { extractSection, firstLines, hasSection, planSteps } from './report.ts';
+import { reportWithPlan } from './plans.ts';
 
 // A fork must start even when a config file is broken, so the hint reads it leniently.
 export function numberSetting(carnet: Carnet, key: string): number | undefined {
@@ -213,7 +214,7 @@ export function summarizeReport(
   name: string,
 ): EnrichedReportSummary {
   const agent = requireAgent(carnet, session, name);
-  const report = readReport(agent.reportPath);
+  const report = reportWithPlan(carnet, agent);
   if (report === undefined || !agent.reportPath) {
     throw new RucherError('REPORT_MISSING', `${name} has no report yet`);
   }
@@ -303,13 +304,19 @@ export interface ReportDocument {
 // What the human reads in full before validating: the plan as written, each question beside its answer.
 export function reportDocument(carnet: Carnet, session: string, name: string): ReportDocument {
   const agent = requireAgent(carnet, session, name);
-  const report = readReport(agent.reportPath);
+  const report = reportWithPlan(carnet, agent);
   if (report === undefined || !agent.reportPath) {
     throw new RucherError('REPORT_MISSING', `${name} has no report yet`);
   }
-  const plan = deliverablesOf(agent).includes('plan')
-    ? planAsAnswered(`${name} ${agentTag(agent)}`, report, carnet.questions.list(session, name))
-    : undefined;
+  let plan: string | undefined;
+  if (deliverablesOf(agent).includes('plan')) {
+    const title = `${name} ${agentTag(agent)}`;
+    const questions = carnet.questions.list(session, name);
+    const version = carnet.plans.latest(agent.id);
+    plan = version
+      ? answeredPlan(title, version.content, questions)
+      : planAsAnswered(title, report, questions);
+  }
   return { text: plan ?? report.trimEnd(), path: agent.reportPath };
 }
 

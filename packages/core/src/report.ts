@@ -42,9 +42,12 @@ function matchRank(heading: string, names: readonly string[]): number {
   return word ? 2 : 0;
 }
 
-export function extractSection(markdown: string, names: readonly string[]): string | undefined {
+// The lines of a section, its heading first.
+function sectionRange(
+  lines: readonly string[],
+  names: readonly string[],
+): [number, number] | undefined {
   const wanted = names.map(normalize);
-  const lines = markdown.split('\n');
   const titles = headings(lines);
   const ranks = titles.map((heading) => (heading === undefined ? 0 : matchRank(heading, wanted)));
   // An exact heading wins over one that only contains the name: `## Done` over `## Verification done`.
@@ -52,10 +55,38 @@ export function extractSection(markdown: string, names: readonly string[]): stri
   const start = exact !== -1 ? exact : ranks.indexOf(2);
   if (start === -1) return undefined;
   const end = titles.findIndex((heading, index) => index > start && heading !== undefined);
+  return [start, end === -1 ? lines.length : end];
+}
+
+export function extractSection(markdown: string, names: readonly string[]): string | undefined {
+  const lines = markdown.split('\n');
+  const range = sectionRange(lines, names);
+  if (!range) return undefined;
   return lines
-    .slice(start + 1, end === -1 ? undefined : end)
+    .slice(range[0] + 1, range[1])
     .join('\n')
     .trim();
+}
+
+/** The report without these sections, with `replacement` where the first of them was. */
+export function replaceSections(
+  markdown: string,
+  sections: readonly (readonly string[])[],
+  replacement: string,
+): string {
+  const lines = markdown.split('\n');
+  const ranges = sections.flatMap((names) => {
+    const range = sectionRange(lines, names);
+    return range ? [range] : [];
+  });
+  const at = ranges.length ? Math.min(...ranges.map(([start]) => start)) : lines.length;
+  const kept = (from: number, to: number) =>
+    lines
+      .slice(from, to)
+      .filter(
+        (_, index) => !ranges.some(([start, end]) => from + index >= start && from + index < end),
+      );
+  return [...kept(0, at), replacement.trimEnd(), '', ...kept(at, lines.length)].join('\n');
 }
 
 export function readReport(path: string | null): string | undefined {

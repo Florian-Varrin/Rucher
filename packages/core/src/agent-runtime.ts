@@ -66,6 +66,8 @@ export interface AgentRuntime {
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
   efforts?(model: string): readonly Effort[];
+  // Whether a turn of the agent runs, or a message is on its way to one.
+  atWork?(agent: number): boolean;
   // What its live runner used: undefined when nothing runs it.
   resources?(agent: number): AgentLiveResources | undefined;
   // Reads its live runner now, so resources reflect the turn in progress.

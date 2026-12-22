@@ -27,6 +27,7 @@ import {
 } from '../kinds.ts';
 import {
   injectText,
+  planUnreadMessage,
   promoteResultText,
   renderReportSummary,
   sandboxRemovedSuffix,
@@ -351,6 +352,39 @@ const agentModify = defineTool({
   },
 });
 
+const planSave = defineTool({
+  name: 'plan_save',
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description:
+    "Main only, when the supervisor asks. Save your own edit of an agent's plan, whole. It gets the changes when it goes on.",
+  schema: z.object({
+    name: agentName,
+    content: z.string().min(1).describe('The whole plan'),
+    base: z
+      .number()
+      .int()
+      .min(0)
+      .describe('The version it was edited from; 0 or an older one answers with the current plan'),
+  }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    try {
+      const { version } = carnet.plans.edit(sessionId, args.name, {
+        content: args.content,
+        base: args.base,
+        author: 'session',
+        atWork: (agent) => runtime?.atWork?.(agent) ?? false,
+      });
+      return { text: `${args.name}: plan saved as version ${version}` };
+    } catch (error) {
+      if (!(error instanceof RucherError) || error.code !== 'PLAN_CHANGED') throw error;
+      const content = String(error.data?.['content']);
+      throw new RucherError(error.code, `${error.message}. Edit that one:\n\n${content}`);
+    }
+  },
+});
+
 const agentUpdate = defineTool({
   name: 'agent_update',
   access: 'write',
@@ -450,7 +484,7 @@ const agentDone = defineTool({
       ),
   }),
   run: (carnet, sessionId, args) => {
-    const { agent, ignored } = carnet.agents.finishWith(sessionId, args.name, {
+    const { agent, ignored, unread } = carnet.agents.finishWith(sessionId, args.name, {
       reportPath: args.report_path,
       questions: args.questions,
       findings: args.findings,
@@ -459,6 +493,7 @@ const agentDone = defineTool({
       recommendedThen: args.recommended_then,
       blocked: args.blocked,
     });
+    if (unread) return { text: planUnreadMessage(unread.authors, unread.diff) };
     const outcome = doneOutcome(agent.name, agent.pendingStatus ?? agent.status);
     const text =
       agent.status === 'running'
@@ -1099,6 +1134,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   launchPrepare,
   launchPropose,
   agentModify,
+  planSave,
   agentUpdate,
   agentDone,
   discussionPropose,

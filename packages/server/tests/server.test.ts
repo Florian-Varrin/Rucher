@@ -1173,17 +1173,12 @@ async function rawInitialize(
   });
 }
 
-test('a method with no handler yet answers NOT_SUPPORTED', async () => {
+test('a draft method answers NOT_SUPPORTED', async () => {
   const { server } = await boot();
   const client = await connect(server);
-  const session = 'cache';
-  const calls = [
-    client.request('plan.show', { session, agent: 'cache-plan' }),
-    client.request('plan.save', { session, agent: 'cache-plan', content: 'x', base: 1 }),
-  ];
-  for (const call of calls) {
-    await expect(call).rejects.toMatchObject({ code: ERROR_CODES.NOT_SUPPORTED });
-  }
+  await expect(client.request('waves.launch', {})).rejects.toMatchObject({
+    code: ERROR_CODES.NOT_SUPPORTED,
+  });
 });
 
 test("a message sent during the main's turn is queued, and told where the main reads it", async () => {

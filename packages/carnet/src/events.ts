@@ -16,6 +16,7 @@ export const EVENT_TYPES = [
   'triaged',
   'reopened',
   'briefed',
+  'plan_sent',
 ] as const;
 
 export const SESSION_EVENT_TYPES = [
@@ -151,6 +152,16 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/** The last plan version an agent was sent, 0 when none. */
+export function sentPlanVersion(ctx: Ctx, agentId: number): number {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'plan_sent' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row ? (JSON.parse(row.payload) as { version: number }).version : 0;
 }
 
 export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {

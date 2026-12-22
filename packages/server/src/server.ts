@@ -32,6 +32,7 @@ import {
   messagedContext,
   modifiedContext,
   openCarnetStore,
+  planEditedContext,
   proposalContext,
   promotedContext,
   threadView,
@@ -996,6 +997,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!/^\d+$/.test(params.ref)) absolutePath(params.ref);
       const { carnet, session } = runners.resolve(params.session);
       return { reference: carnet.references.remove(session.id, params.ref) };
+    },
+    'plan.show': (params: MethodParams<'plan.show'>) => {
+      const { carnet, session } = runners.resolve(params.session);
+      return carnet.plans.show(session.id, params.agent, params.version);
+    },
+    'plan.save': (params: MethodParams<'plan.save'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      const before = carnet.plans.latest(carnet.agents.require(session.id, params.agent).id)?.n;
+      const { version } = carnet.plans.edit(session.id, params.agent, {
+        content: params.content,
+        base: params.base,
+        author: 'supervisor',
+        atWork: (agent) => runners.runtime.atWork!(agent),
+      });
+      if (version !== before) {
+        const agent = carnet.agents.require(session.id, params.agent);
+        tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
+      }
+      relay.poll((event, payload) => broadcast(event, payload, false));
+      return { version };
     },
     'pending.list': (params: { session: string }) => {
       const { carnet, session } = runners.resolve(params.session);

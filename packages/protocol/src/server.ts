@@ -340,7 +340,12 @@ export const PendingReplyResultSchema = z.object({
 const planVersion = z.number().int().nonnegative();
 const planAuthor = z.enum(['agent', 'supervisor', 'session']);
 
-export const PlanShowParamsSchema = z.object({ session, agent: z.string().min(1) });
+export const PlanShowParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  // An older version; absent: the latest.
+  version: planVersion.optional(),
+});
 export const PlanShowResultSchema = z.object({
   version: planVersion,
   author: planAuthor,

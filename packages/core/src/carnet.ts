@@ -60,6 +60,7 @@ import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   hasAgentEvent,
+  sentPlanVersion,
   logEvent,
   type LogEventInput,
   readEvents,
@@ -160,6 +161,7 @@ import {
   type ReplyInput,
   settleReplies,
 } from './actions/reply.ts';
+import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -463,6 +465,21 @@ export class Carnet {
     save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
       this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
     freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
+    show: (session: string, agent: string, version?: number) =>
+      showPlan(this, session, agent, version),
+    edit: (session: string, agent: string, edit: PlanEdit) =>
+      this.write(() => editPlan(this, session, agent, edit)),
+    update: (agent: Agent) => planUpdate(this, agent),
+    sent: (agent: Agent, version: number) =>
+      this.write(() =>
+        logEvent(this.ctx, agent.session, {
+          type: 'plan_sent',
+          agent: agent.name,
+          agentId: agent.id,
+          note: `version ${version}`,
+          payload: { version },
+        }),
+      ),
   };
 
   readonly sessions = {
@@ -934,6 +951,7 @@ export class Carnet {
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
+    planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
   };
 
   readonly launchProposals = {

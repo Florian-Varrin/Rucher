@@ -273,6 +273,7 @@ export {
   promotedContext,
   type MainContextDelivery,
   queueForMain,
+  planEditedContext,
   takeMainContext,
   triagedContexts,
 } from './main-context.ts';

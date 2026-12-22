@@ -95,6 +95,37 @@ export function loopBackMessage(input: LoopBackInput): string {
   ].join('\n');
 }
 
+function planChanges(authors: readonly string[], diff: string): string[] {
+  const who = ['supervisor', 'session']
+    .filter((author) => authors.includes(author))
+    .map((author) => `the ${author}`)
+    .join(' and ');
+  return [
+    `Your plan was edited by ${who}. What changed since the version you know:`,
+    '',
+    '````diff',
+    diff,
+    '````',
+    '',
+  ];
+}
+
+export function planEditedMessage(authors: readonly string[], diff: string): string {
+  return [
+    ...planChanges(authors, diff),
+    'Work from the edited plan. If you hand in a plan again, write these changes into your report.',
+  ].join('\n');
+}
+
+/** What `agent_done` answers when the plan it hands in would cover an edit. */
+export function planUnreadMessage(authors: readonly string[], diff: string): string {
+  return [
+    'Not handed in yet.',
+    ...planChanges(authors, diff),
+    'Write these changes into your report, then call `agent_done` again.',
+  ].join('\n');
+}
+
 export function promotedMessage(kind: string): string {
   return `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`;
 }

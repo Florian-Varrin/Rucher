@@ -25,6 +25,11 @@ export interface EndedLine {
   blockedCause?: string | undefined;
 }
 
+export interface PlanEditedLine {
+  name: string;
+  version: number;
+}
+
 export interface InjectedLine {
   name: string;
   part: string;
@@ -175,6 +180,9 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   'agent.messaged': (data: MessagedLine, actor) => ({
     line: `messaged${by(actor)} · ${short(data.text, TEXT_LIMIT)}`,
     waits: false,
+  }),
+  'plan.edited': (data: PlanEditedLine, actor) => ({
+    line: `plan edited${by(actor)} · version ${data.version}`,
   }),
   'agent.later': (_data: PutOffLine, actor) => ({ line: `put off${by(actor)}` }),
   'launch.dismissed': (data: ProposalLine, actor) => ({

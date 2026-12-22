@@ -35,7 +35,8 @@ import { findingsView } from './kinds.ts';
 import type { LaunchHost } from './launch-suggest.ts';
 import { nextOptions } from './next-options.ts';
 import { questionOptions } from './question-options.ts';
-import { extractSection, firstLines, readReport } from './report.ts';
+import { reportWithPlan } from './plans.ts';
+import { extractSection, firstLines } from './report.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -264,10 +265,10 @@ function nextPendingOption(
   });
 }
 
-function excerpt(agent: Agent, type: HandedType): string {
+function excerpt(carnet: Carnet, agent: Agent, type: HandedType): string {
   if (type === 'commit') return COMMIT_TEXT;
   if (type === 'blocked') return agent.blockedCause ?? '';
-  const report = readReport(agent.reportPath);
+  const report = reportWithPlan(carnet, agent);
   const names =
     type === 'plan'
       ? ['understanding', ...PLAN_SECTIONS]
@@ -296,7 +297,7 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     agent: agent.name,
     job: jobOf(scope, agent.job),
     title: handedTitle(agent.name, type),
-    text: excerpt(agent, type),
+    text: excerpt(scope.carnet, agent, type),
     note: agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null),
     options: options.map((next) => nextPendingOption(scope, agent, next, approve)),
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),

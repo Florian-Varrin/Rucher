@@ -130,6 +130,18 @@ or in words: "auth report", "inject auth", "validate cache", "ask me the questio
 
 To talk a finding or a question over instead, pick "Chat about this" in the question dialog, or say so in your own words: the main agent marks it under discussion (💬), gives its view, and stops asking until you settle it, over as many messages as you need. Carnet keeps the item open, and each of your messages reminds the main agent of it, so once you settle it the triage or the questions resume where they stopped.
 
+## Plan versions
+
+A plan is the report's `Understanding` and `Plan` sections, kept in Carnet as numbered versions. An agent that hands in a plan saves one, unless the plan did not change since its own last one, so an edit made on it is never covered by the same text.
+
+In a session the server runs, the supervisor (`plan.save`) and the session (`plan_save`) save their own versions, each naming the version it was edited from: a newer one answers `PLAN_CHANGED` and nothing is written. An agent takes no edit while a turn of it runs or a message is on its way to it (`INVALID_STATUS`), whatever its status. When the agent goes on (modify, resume, promotion, findings or a loop's work sent back, a message), the changes since its own last version go ahead of that message, until it has read them. A `/` command and a thread message go without them; if the agent then hands in a changed plan, `agent_done` hands nothing in, answers with the changes and asks it to call again with them.
+
+Starting work on a plan approves it: a promotion to, or a launch of, an agent with a worktree that is given the plan or targets its author. An agent that only reads it (a research, a review, a free agent without a worktree) approves nothing. The approved version takes no edit (`PLAN_FROZEN`); a redo by its agent is a new version, open to edits until approved in turn. A cold agent's brief holds the approved version with the answers to the plan's questions, not the report file; a review of a plan still being written holds the latest one.
+
+The latest version is the plan `agent_inject`, the report summary and the waiting item read. `plan.show` takes a `version` to read an older one, such as an edit a later hand-in dropped.
+
+A plan handed in before versions were kept is read from its report.
+
 ## Agents waiting on other agents
 
 When an agent can't go on until another one is done, the main agent marks it `blocked_on` that agent. It leaves "Waiting on supervisor", its line saying `→ <agent>`, and goes back once that agent closes. It can only wait on an open agent of the same session, never on itself, and never in a cycle.

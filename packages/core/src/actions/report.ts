@@ -3,7 +3,8 @@ import type { Agent } from '@rucher/carnet';
 import { FOR_MAIN_SECTIONS, PLAN_SECTIONS } from '../brief.ts';
 import type { Carnet } from '../carnet.ts';
 import { deliverablesOf } from '@rucher/carnet';
-import { extractSection, planOutline, readReport } from '../report.ts';
+import { reportWithPlan } from '../plans.ts';
+import { extractSection, planOutline } from '../report.ts';
 import { requireOpenAgent } from './agents.ts';
 
 export interface InjectInput {
@@ -35,14 +36,19 @@ export function inject(
   input: InjectInput,
 ): InjectResult {
   const agent = requireOpenAgent(carnet, session, name);
-  const report = readReport(agent.reportPath);
+  const report = reportWithPlan(carnet, agent);
   if (report === undefined) {
     throw new RucherError('REPORT_MISSING', `${name} has no report to inject yet`);
   }
   const plan = !input.section && holdsPlan(carnet, agent);
   const names = input.section ? [input.section] : plan ? PLAN_SECTIONS : FOR_MAIN_SECTIONS;
   const outline = !input.full && !input.section && plan;
-  const section = input.full ? report.trim() : extractSection(report, names);
+  let section = input.full ? report.trim() : extractSection(report, names);
+  // Promoted and handed in again, the plan is in its versions only.
+  if (section === undefined && plan) {
+    const version = carnet.plans.latest(agent.id);
+    section = version && extractSection(version.content, PLAN_SECTIONS);
+  }
   const text = outline && section !== undefined ? planOutline(section) : section;
   if (text === undefined) {
     throw new RucherError(

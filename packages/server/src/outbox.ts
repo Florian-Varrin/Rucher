@@ -11,6 +11,8 @@ export interface OutboxMessage extends Omit<QueuedMessage, 'state'>, Conversatio
   thread?: number | undefined;
   // A text of the server's own: it counts as unread, and clients hear nothing of it.
   silent?: boolean | undefined;
+  // It carries changes of a plan: called once the model has them.
+  onRead?: (() => void) | undefined;
 }
 
 interface Held extends OutboxMessage {
@@ -76,6 +78,10 @@ export class Outbox {
     return this.of(conversation).length > 0;
   }
 
+  carriesPlan(conversation: Conversation): boolean {
+    return this.of(conversation).some((item) => item.onRead !== undefined);
+  }
+
   /** In any conversation. */
   waiting(messageId: string): boolean {
     return this.held.some((item) => item.messageId === messageId && !item.shown);
@@ -109,6 +115,7 @@ export class Outbox {
 
   read(conversation: Conversation, messageId: string): void {
     const item = this.take(conversation, messageId);
+    item?.onRead?.();
     if (!item || item.shown) return;
     this.show(item);
   }
@@ -122,6 +129,7 @@ export class Outbox {
   turnEnded(conversation: Conversation): void {
     const shown = new Set(this.of(conversation).filter((item) => item.shown));
     this.held = this.held.filter((item) => !shown.has(item));
+    for (const item of shown) item.onRead?.();
   }
 
   /** Its runner stopped: nothing it held will be read. */
