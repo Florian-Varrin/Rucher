@@ -481,6 +481,7 @@ onUnmounted(() => {
   --danger: #f87171;
   --warning: #f59e0b;
   --ok: #4ade80;
+  --unread: #60a5fa;
   --hover: #1c1d21;
   --selected: #23242a;
   --field: #0e0f11;

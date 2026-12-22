@@ -14,6 +14,8 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
+  // The transcript's time, else when the final live message came.
+  at?: string;
   // Only on a line sent from this client: history shows an [image] marker in the text.
   images?: ChatImage[];
 }
@@ -43,6 +45,7 @@ export interface ContextItem {
 export interface EventItem {
   kind: 'event';
   id: string;
+  at?: string;
   text: string;
 }
 
@@ -92,6 +95,8 @@ export interface Thread {
   // History entry ids, the cursors of the next chunk before and of the next refresh after.
   oldest: string | null;
   newest: string | null;
+  oldestAt: string | null;
+  newestAt: string | null;
   // History entries received, whether shown or not.
   loaded: number;
   older: 'idle' | 'loading';
@@ -119,6 +124,8 @@ export function newThread(mode: StreamMode): Thread {
     total: null,
     oldest: null,
     newest: null,
+    oldestAt: null,
+    newestAt: null,
     loaded: 0,
     older: 'idle',
     liveMatched: 0,
@@ -134,6 +141,8 @@ export function resetThread(thread: Thread): void {
   thread.total = null;
   thread.oldest = null;
   thread.newest = null;
+  thread.oldestAt = null;
+  thread.newestAt = null;
   thread.loaded = 0;
   thread.older = 'idle';
   thread.liveMatched = 0;
@@ -201,7 +210,8 @@ export function mergeTool(thread: Thread, call: ToolCall): void {
   else thread.items.push({ kind: 'tools', id: `tools-${call.id}`, tools: [call] });
 }
 
-export function applyEvent(thread: Thread, event: ChatEvent): void {
+// `at`: when the event came, since live messages carry no time.
+export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void {
   switch (event.type) {
     case 'delta': {
       const item = message(thread, event.messageId, 'assistant');
@@ -223,12 +233,18 @@ export function applyEvent(thread: Thread, event: ChatEvent): void {
         break;
       }
       if (event.kind === 'event') {
-        thread.items.push({ kind: 'event', id: event.messageId, text: event.text });
+        thread.items.push({
+          kind: 'event',
+          id: event.messageId,
+          text: event.text,
+          ...(at ? { at } : {}),
+        });
         break;
       }
       const item = message(thread, event.messageId, event.role);
       item.text = event.text;
       item.streaming = false;
+      if (at) item.at = at;
       const sent = thread.queued.findIndex((each) => each.id === event.messageId);
       if (sent >= 0) thread.queued.splice(sent, 1);
       break;
@@ -335,6 +351,7 @@ interface EntryItems {
 
 function entryItems(entry: HistoryEntry): EntryItems {
   const text = entry.text;
+  const time = entry.at ? { at: entry.at } : {};
   const key = `${entry.role}\n${text}`;
   if (entry.kind === 'agent') {
     const item: AgentItem = {
@@ -347,7 +364,7 @@ function entryItems(entry: HistoryEntry): EntryItems {
     return { entry, key, at: entry.at, items: [item] };
   }
   if (entry.kind === 'event') {
-    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text }] };
+    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text, ...time }] };
   }
   const items: ThreadItem[] = [];
   if (entry.context.length > 0) {
@@ -363,6 +380,7 @@ function entryItems(entry: HistoryEntry): EntryItems {
       reasoning: entry.reasoning
         ? { text: entry.reasoning, durationMs: entry.reasoningMs ?? null }
         : null,
+      ...time,
     });
   }
   if (entry.tools?.length) {
@@ -452,7 +470,10 @@ function markHistory(thread: Thread, entries: EntryItems[]): void {
 
 function received(thread: Thread, page: HistoryPage): void {
   const last = page.messages.at(-1);
-  if (last) thread.newest = last.id;
+  if (last) {
+    thread.newest = last.id;
+    thread.newestAt = last.at ?? thread.newestAt;
+  }
   thread.loaded += page.messages.length;
   if (page.total !== undefined) thread.total = page.total;
 }
@@ -484,6 +505,8 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   thread.total = page.total ?? null;
   thread.oldest = page.messages[0]?.id ?? null;
   thread.newest = page.messages.at(-1)?.id ?? null;
+  thread.oldestAt = page.messages[0]?.at ?? null;
+  thread.newestAt = page.messages.at(-1)?.at ?? null;
   thread.loaded = page.messages.length;
 }
 
@@ -503,7 +526,10 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
   thread.items = [...added.flatMap((each) => each.items), ...thread.items];
   markHistory(thread, added);
   thread.start = page.messages.length === 0 ? 0 : (page.start ?? 0);
-  if (page.messages[0]) thread.oldest = page.messages[0].id;
+  if (page.messages[0]) {
+    thread.oldest = page.messages[0].id;
+    thread.oldestAt = page.messages[0].at ?? null;
+  }
   thread.loaded += page.messages.length;
   if (page.total !== undefined) thread.total = page.total;
 }

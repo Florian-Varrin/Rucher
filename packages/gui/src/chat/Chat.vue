@@ -35,12 +35,15 @@ import {
   chunkSize,
   DEFAULT_ROW_PX,
   holdAnchor,
+  MAX_CHUNK,
   rowPx,
   spacerPx,
   takeAnchor,
 } from './paging.ts';
 import { type StreamMode, type ViewItem, visibleItems, workItems } from './thread.ts';
+import { useUnread } from './unread.ts';
 import Composer from './Composer.vue';
+import NewMarker from './NewMarker.vue';
 import { vimStore } from '../ui/vim.ts';
 import type { VimMode } from './composer.ts';
 import ReferencesPanel from '../references/References.vue';
@@ -187,14 +190,44 @@ const spacerLabel = computed(() => {
     : `${current.total - current.start} of ${current.total} entries shown`;
 });
 const SPACER_MARGIN = 800;
+const MARKER_MARGIN = 40;
 let paging: IntersectionObserver | undefined;
 let observer: ResizeObserver | undefined;
 let mutations: MutationObserver | undefined;
 let editorChord = false;
 const canCompact = computed(() => served.value && runner.value?.compact === true);
 
+const unread = useUnread({
+  seen: props.chat.seen,
+  key: () => (target.value ? threadKey(target.value) : null),
+  thread: () => thread.value,
+  items: () => items.value,
+  scroller,
+  rows,
+});
+const { marker, fading, above } = unread;
+
 function onScroll(): void {
   if (scroller.value) follow.scrolled(scroller.value);
+  unread.look();
+}
+
+// Set while older chunks load to find where the separator goes.
+let seeking = false;
+
+function toMarker(): void {
+  if (marker.value?.id === null) {
+    seeking = true;
+    void older();
+    return;
+  }
+  seeking = false;
+  const element = scroller.value;
+  const line = unread.markerElement();
+  if (!element || !line) return;
+  const offset = line.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  element.scrollTop += offset - MARKER_MARGIN;
+  onScroll();
 }
 
 function toBottom(): void {
@@ -205,6 +238,7 @@ watch(
   () => (target.value ? threadKey(target.value) : null),
   async () => {
     follow.reset();
+    seeking = false;
     measuredFor = null;
     row.value = DEFAULT_ROW_PX;
     await nextTick();
@@ -255,7 +289,8 @@ async function older(): Promise<void> {
   if (!element || !current || !before || thread.value?.older === 'loading') return;
   const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
   let anchor: Anchor | null = null;
-  await props.chat.loadOlder(current, chunkSize(depth, row.value), () => {
+  const limit = seeking ? MAX_CHUNK : chunkSize(depth, row.value);
+  await props.chat.loadOlder(current, limit, () => {
     anchor = takeAnchor(element, rows());
   });
   await nextTick();
@@ -264,7 +299,9 @@ async function older(): Promise<void> {
   if (!target.value || threadKey(target.value) !== key || scroller.value !== element) return;
   if (!follow.follows()) holdAnchor(element, anchor);
   const start = thread.value?.start ?? 0;
-  if (start > 0 && start < before && spacerNear()) void older();
+  if (seeking && marker.value?.id !== null) toMarker();
+  else if (start >= before) seeking = false;
+  if (start > 0 && start < before && (seeking || spacerNear())) void older();
 }
 
 watch(
@@ -309,6 +346,7 @@ watch(
     const sized = new ResizeObserver(() => {
       measureOnce();
       if (follow.follows()) toBottom();
+      unread.look();
     });
     const watchChildren = (): void => {
       sized.disconnect();
@@ -338,9 +376,10 @@ watch(
     JSON.stringify(items.value.at(-1)),
   ],
   async () => {
-    if (!follow.follows()) return;
+    const follows = follow.follows();
     await nextTick();
-    toBottom();
+    if (follows) toBottom();
+    unread.look();
   },
 );
 
@@ -904,6 +943,16 @@ function setMode(mode: StreamMode): void {
       <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
         {{ takeOverError }}
       </p>
+      <div v-if="above" class="jump">
+        <button
+          type="button"
+          data-testid="new-jump"
+          aria-label="Go to the new messages"
+          @click="toMarker"
+        >
+          New ↑
+        </button>
+      </div>
       <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
         <li
           v-if="(thread?.start ?? 0) > 0"
@@ -918,13 +967,10 @@ function setMode(mode: StreamMode): void {
           >
         </li>
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-        <ThreadItem
-          v-for="(item, index) in items"
-          :key="item.id"
-          :item="item"
-          :label="label(index)"
-          :waiting="waitingOn"
-        />
+        <template v-for="(item, index) in items" :key="item.id">
+          <NewMarker v-if="marker?.id === item.id" :fading="fading" />
+          <ThreadItem :item="item" :label="label(index)" :waiting="waitingOn" />
+        </template>
       </ol>
     </template>
     <template v-else>
@@ -933,6 +979,16 @@ function setMode(mode: StreamMode): void {
         This server session is detached.
         <button type="button" data-testid="resume-session" @click="resume">Resume</button>
       </p>
+      <div v-if="above" class="jump">
+        <button
+          type="button"
+          data-testid="new-jump"
+          aria-label="Go to the new messages"
+          @click="toMarker"
+        >
+          New ↑
+        </button>
+      </div>
       <ol
         ref="scroller"
         class="thread"
@@ -955,14 +1011,15 @@ function setMode(mode: StreamMode): void {
           >
         </li>
         <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-        <ThreadItem
-          v-for="(item, index) in items"
-          :key="item.id"
-          :item="item"
-          :label="label(index)"
-          :waiting="waitingOn"
-          @agent="(name) => emit('agent', name)"
-        />
+        <template v-for="(item, index) in items" :key="item.id">
+          <NewMarker v-if="marker?.id === item.id" :fading="fading" />
+          <ThreadItem
+            :item="item"
+            :label="label(index)"
+            :waiting="waitingOn"
+            @agent="(name) => emit('agent', name)"
+          />
+        </template>
         <li
           v-if="workRow"
           class="working"
@@ -1293,6 +1350,26 @@ kbd {
   gap: 12px;
   font-size: var(--fs-l, 13px);
   background: var(--bg, #131417);
+}
+.new-marker {
+  margin: -6px 0;
+}
+.jump {
+  position: relative;
+  z-index: 1;
+  height: 0;
+  text-align: center;
+}
+.jump button {
+  margin-top: 8px;
+  padding: 2px 10px;
+  border: 1px solid var(--unread, #60a5fa);
+  border-radius: 1em;
+  background: var(--panel-2, #1c1d21);
+  color: var(--unread, #60a5fa);
+  font: inherit;
+  font-size: var(--fs-s, 11px);
+  cursor: pointer;
 }
 .loading {
   color: var(--muted, #9c9c96);

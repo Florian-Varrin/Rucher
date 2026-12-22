@@ -13,6 +13,7 @@ import {
   isOpen,
   mainRunTag,
   readGroups,
+  sessionUnread,
   timeLabel,
   treeOf,
   type TreeSession,
@@ -271,4 +272,42 @@ test('the dot carries the activity and an idle session offers Archive', async ()
   expect(html).toContain('data-testid="archive-session-fresh"');
   expect(html).toMatch(/class="waiting dot"[^>]*title="waiting · server"/);
   expect(created.name).toBe('fresh');
+});
+
+test('the session row is unread for its main, and for its agents only while they have no row', async () => {
+  const chat = createChat();
+  const desk = createDesk(
+    {
+      id: 'web',
+      connect() {
+        const [client, server] = memoryTransportPair();
+        serveMock(server);
+        return Promise.resolve(client);
+      },
+      startServer: () => Promise.resolve(),
+      notify: () => {},
+      editText: () => Promise.resolve(null),
+    } satisfies Platform,
+    { attach: chat.attach },
+  );
+  await desk.start();
+  const session = treeOf(desk.state)[0]!.sessions[0]!;
+  const agent = session.view!.agents[0]!.name;
+  expect(sessionUnread(session, true, (name) => name === agent)).toBe(false);
+  expect(sessionUnread(session, false, (name) => name === agent)).toBe(true);
+  expect(sessionUnread(session, true, (name) => name === null)).toBe(true);
+  expect(sessionUnread({ view: null }, false, () => false)).toBe(false);
+
+  const render = () => renderToString(createSSRApp(TreeView, { desk, chat }));
+  const before = await render();
+  expect(before).not.toContain('tree-unread');
+  const key = `${session.id}/${agent}`;
+  chat.seen.mark(key, { id: null, at: '2026-01-01T10:00:00.000Z' });
+  chat.seen.arrived(key, '2026-01-01T10:01:00.000Z');
+  const after = await render();
+  expect(after.match(/data-testid="tree-unread"/g)).toHaveLength(1);
+  expect(after).toMatch(new RegExp(`Agent ${agent}, [a-z]+, unread`));
+  const badges = (html: string) => html.match(/data-testid="tree-waiting"[^<]*/g);
+  expect(badges(after)).toEqual(badges(before));
+  desk.stop();
 });

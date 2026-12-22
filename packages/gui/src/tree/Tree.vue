@@ -11,6 +11,7 @@ import {
   isOpen,
   mainRunTag,
   readGroups,
+  sessionUnread,
   timeLabel,
   treeOf,
   workspaceChoice,
@@ -152,6 +153,14 @@ async function archive(session: string): Promise<void> {
   } catch (error) {
     state.error = (error as Error).message;
   }
+}
+
+function isUnread(session: string, agent: string | null): boolean {
+  return props.chat.seen.unread(threadKey({ session, agent }));
+}
+
+function rowUnread(session: TreeSession): boolean {
+  return sessionUnread(session, showChildren(session), (agent) => isUnread(session.id, agent));
 }
 
 function dotTitle(session: TreeSession): string {
@@ -395,7 +404,7 @@ function key(
             :class="{ indented: entry.level === 2 }"
             :aria-expanded="hasChildren(session) ? showChildren(session) : undefined"
             :aria-selected="isSelected(session.id, null)"
-            :aria-label="`Session ${session.title}`"
+            :aria-label="`Session ${session.title}${rowUnread(session) ? ', unread' : ''}`"
             :tabindex="tabIndex(session.id, null, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
             aria-keyshortcuts="r c a"
@@ -422,6 +431,13 @@ function key(
                   aria-hidden="true"
                 ></span>
                 <span class="name">{{ session.title }}</span>
+                <span
+                  v-if="rowUnread(session)"
+                  class="unread"
+                  title="Unread messages"
+                  data-testid="tree-unread"
+                  aria-hidden="true"
+                ></span>
                 <span v-if="session.temp" class="tmp" data-testid="tree-tmp">tmp</span>
                 <span class="actions">
                   <button
@@ -503,7 +519,7 @@ function key(
                 role="treeitem"
                 aria-level="3"
                 :aria-selected="isSelected(session.id, agent.name)"
-                :aria-label="`Agent ${agent.name}, ${agent.status}`"
+                :aria-label="`Agent ${agent.name}, ${agent.status}${isUnread(session.id, agent.name) ? ', unread' : ''}`"
                 :tabindex="tabIndex(session.id, agent.name)"
                 :data-testid="`tree-agent-${agent.name}`"
                 :data-status="agent.status"
@@ -518,6 +534,13 @@ function key(
                 >
                   <span class="mark" aria-hidden="true">{{ statusEmoji(agent.status) }}</span>
                   <span class="name mono">{{ agent.name }}</span>
+                  <span
+                    v-if="isUnread(session.id, agent.name)"
+                    class="unread"
+                    title="Unread messages"
+                    data-testid="tree-unread"
+                    aria-hidden="true"
+                  ></span>
                   <span v-if="agent.blocked" class="hold" data-testid="tree-hold">{{
                     agent.actionText
                   }}</span>
@@ -707,6 +730,13 @@ ul {
 }
 .dot.waiting {
   background: var(--warning, #f59e0b);
+}
+.unread {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--unread, #60a5fa);
 }
 .dormant {
   text-transform: none;

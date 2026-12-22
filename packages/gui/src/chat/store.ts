@@ -4,6 +4,7 @@ import type { Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { createDrafts, type Drafts } from './drafts.ts';
 import { routeInput } from './route.ts';
+import { createSeen, localSeenStore, type Seen } from './seen.ts';
 import {
   addContext,
   addNotice,
@@ -54,6 +55,8 @@ export interface Chat {
   threads: Record<string, Thread>;
   // Messages set aside to send later, by thread key.
   drafts: Drafts;
+  // What the human has seen of each thread, by thread key.
+  seen: Seen;
   attach: (client: Client) => void;
   thread(target: ThreadTarget): Thread;
   open(target: ThreadTarget): Promise<void>;
@@ -92,7 +95,7 @@ function chatTarget(target: ThreadTarget): ChatTarget {
 }
 
 // The thread of each runner, the main's and every agent's, fed by the chat events as they come.
-export function createChat(): Chat {
+export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.localStorage))): Chat {
   const threads = reactive<Record<string, Thread>>({});
   const drafts = createDrafts();
   let client: Client | undefined;
@@ -119,11 +122,16 @@ export function createChat(): Chat {
     event: ChatEvent,
     discussion?: number,
   ): void {
-    const target = thread({ session, agent: agent ?? null, thread: discussion });
-    applyEvent(target, event);
+    const target = { session, agent: agent ?? null, thread: discussion };
+    const shown = thread(target);
+    const at = new Date().toISOString();
+    applyEvent(shown, event, at);
     if (event.type !== 'message' && event.type !== 'queued') return;
+    if (event.type === 'message' && event.kind === undefined && event.role === 'assistant') {
+      seen.arrived(threadKey(target), at);
+    }
     const sent = pictured.get(event.messageId);
-    if (sent) showSent(target, event.messageId, sent.text, sent.images);
+    if (sent) showSent(shown, event.messageId, sent.text, sent.images);
   }
 
   function failed(target: ThreadTarget, error: unknown): void {
@@ -251,6 +259,7 @@ export function createChat(): Chat {
   const chat: Chat = {
     threads,
     drafts,
+    seen,
     attach: (connected) => {
       const reconnected = client !== undefined;
       client = connected;

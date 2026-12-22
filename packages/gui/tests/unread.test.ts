@@ -1,0 +1,336 @@
+import { reactive } from 'vue';
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
+import type { Client, EventName, MethodResult } from '@rucher/protocol';
+import { createSeen, localSeenStore, MAX_THREADS } from '../src/chat/seen.ts';
+import { createChat } from '../src/chat/store.ts';
+import {
+  addUserMessage,
+  appendHistoryEvents,
+  applyEvent,
+  loadHistory,
+  newThread,
+  prependHistory,
+  resetThread,
+  type Thread,
+  workItems,
+} from '../src/chat/thread.ts';
+import {
+  createUnread,
+  FADE_AFTER_MS,
+  FADE_MS,
+  lastRowSeen,
+  markerOf,
+  type Sight,
+} from '../src/chat/unread.ts';
+
+type Page = MethodResult<'chat.history'>;
+type Entry = Page['messages'][number];
+
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
+const reply = (minute: number): Entry => ({
+  id: `h${minute}`,
+  role: 'assistant',
+  text: `reply ${minute}`,
+  at: at(minute),
+  context: [],
+});
+const typed = (minute: number): Entry => ({ ...reply(minute), role: 'user' });
+const call = (minute: number): Entry => ({
+  ...reply(minute),
+  text: '',
+  tools: [
+    { id: `t${minute}`, name: 'Read', line: 'reads', category: 'read', raw: {}, status: 'done' },
+  ],
+});
+
+function memoryStorage(initial: string | null = null) {
+  let value = initial;
+  return {
+    getItem: () => value,
+    setItem: (_key: string, next: string) => {
+      value = next;
+    },
+  };
+}
+
+function reader(entries: Entry[], page: Partial<Page> = {}) {
+  const seen = createSeen(localSeenStore(memoryStorage()));
+  const thread: Thread = reactive(newThread('full'));
+  const read = (list: Entry[], more: Partial<Page> = {}) =>
+    loadHistory(thread, { messages: list, start: 0, total: list.length, ...more });
+  read(entries, page);
+  let clock = 30;
+  const unread = createUnread({
+    seen,
+    key: () => 's1',
+    thread: () => thread,
+    items: () => workItems(thread.items),
+    now: () => Date.parse(at(clock)),
+  });
+  const look = (sight: Partial<Sight> = {}) =>
+    unread.look({ present: true, atBottom: true, lastRow: -1, marker: null, ...sight });
+  const live = (id: string, minute: number) => {
+    clock = minute;
+    applyEvent(
+      thread,
+      { type: 'message', session: 's1', messageId: id, role: 'assistant', text: id },
+      at(minute),
+    );
+  };
+  return { seen, thread, unread, look, live, read, setClock: (minute: number) => (clock = minute) };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+test('the separator goes above the first unseen reply, never above own messages or work alone', () => {
+  const visit = { from: at(2), until: at(30) };
+  const place = (entries: Entry[], loaded = { start: 0, oldestAt: at(1) }) => {
+    const thread = newThread('full');
+    loadHistory(thread, { messages: entries, start: 0, total: entries.length });
+    return markerOf(workItems(thread.items), visit, loaded);
+  };
+  expect(place([reply(1), typed(3), call(4), reply(5), reply(6)])).toEqual({ id: 'h5' });
+  expect(place([reply(1), typed(3), call(4)])).toBeNull();
+  expect(place([reply(1), reply(2)])).toBeNull();
+  expect(place([reply(1), { ...reply(3), kind: 'event', role: 'user' }])).toEqual({ id: 'h3' });
+  expect(place([reply(1), { ...reply(3), kind: 'agent', about: 'plan' }])).toEqual({ id: 'h3' });
+  expect(place([reply(40)], { start: 0, oldestAt: at(40) })).toBeNull();
+});
+
+test('an unseen stretch longer than what is loaded has no place until the older chunk is there', () => {
+  const { thread, unread, seen } = reader([reply(8), reply(9)], { start: 2, total: 4 });
+  seen.mark('s1', { id: null, at: at(5) });
+  unread.begin();
+  expect(unread.marker.value).toEqual({ id: null });
+  prependHistory(thread, { messages: [reply(5), reply(6)], start: 0, total: 4 });
+  expect(unread.marker.value).toEqual({ id: 'h6' });
+});
+
+test('a thread never opened has no separator, and reading it marks it seen', () => {
+  const { unread, look, seen } = reader([reply(1), reply(2)]);
+  unread.begin();
+  look();
+  expect(unread.marker.value).toBeNull();
+  expect(seen.last('s1')).toEqual({ id: 'h2', at: at(2) });
+});
+
+test('an empty thread is seen as of now', () => {
+  const { unread, look, seen } = reader([]);
+  unread.begin();
+  look();
+  expect(seen.last('s1')).toEqual({ id: null, at: at(30) });
+});
+
+test('only rows whose bottom edge was reached are seen, and seen never goes back', () => {
+  const { unread, look, seen } = reader([reply(1), reply(2), reply(3)]);
+  unread.begin();
+  look({ atBottom: false, lastRow: 1 });
+  expect(seen.last('s1')?.id).toBe('h2');
+  look({ atBottom: false, lastRow: 0 });
+  expect(seen.last('s1')?.id).toBe('h2');
+  look({ atBottom: false, lastRow: -1 });
+  expect(seen.last('s1')?.id).toBe('h2');
+
+  const box = (bottom: number) => ({ getBoundingClientRect: () => ({ top: 0, bottom }) });
+  expect(lastRowSeen(box(600), [box(100), box(600), box(601)])).toBe(1);
+  expect(lastRowSeen(box(600), [box(700)])).toBe(-1);
+});
+
+test('nothing is seen while the window is away; coming back starts a visit', () => {
+  const { unread, look, live, seen, setClock } = reader([reply(1)]);
+  unread.begin();
+  look();
+  look({ present: false });
+  live('away', 31);
+  look({ present: false });
+  expect(seen.last('s1')?.at).toBe(at(1));
+  expect(unread.marker.value).toBeNull();
+  setClock(32);
+  look();
+  expect(unread.marker.value).toEqual({ id: 'away' });
+  expect(seen.last('s1')?.at).toBe(at(31));
+});
+
+test('a separator not reached yet stays when the window loses the focus and gets it back', () => {
+  const { unread, look, seen } = reader([reply(1), reply(2), reply(3)]);
+  seen.mark('s1', { id: null, at: at(1) });
+  unread.begin();
+  look({ marker: 'above' });
+  expect(unread.above.value).toBe(true);
+  look({ present: false, marker: 'above' });
+  look({ marker: 'above' });
+  expect(unread.marker.value).toEqual({ id: 'h2' });
+});
+
+test('live replies neither create a separator nor move it, a reconnect keeps it', () => {
+  const { unread, look, live, seen, thread, read } = reader([reply(1), reply(2)]);
+  unread.begin();
+  look();
+  live('live', 31);
+  look();
+  expect(unread.marker.value).toBeNull();
+
+  const other = reader([reply(1), reply(2)]);
+  other.seen.mark('s1', { id: null, at: at(1) });
+  other.unread.begin();
+  other.look({ marker: 'above' });
+  other.live('live', 31);
+  other.look({ marker: 'above' });
+  expect(other.unread.marker.value).toEqual({ id: 'h2' });
+  resetThread(other.thread);
+  expect(other.unread.marker.value).toBeNull();
+  other.read([reply(1), reply(2), { ...reply(31), text: 'live' }]);
+  expect(other.unread.marker.value).toEqual({ id: 'h2' });
+
+  resetThread(thread);
+  read([reply(1), reply(2), { ...reply(31), text: 'live' }]);
+  unread.begin();
+  expect(unread.marker.value).toBeNull();
+  expect(seen.last('s1')?.at).toBe(at(31));
+});
+
+test('the separator fades a few seconds after it was in view and the bottom reached', () => {
+  const { unread, look, seen } = reader([reply(1), reply(2), reply(3)]);
+  seen.mark('s1', { id: null, at: at(1) });
+  unread.begin();
+  look({ marker: 'above' });
+  vi.advanceTimersByTime(FADE_AFTER_MS * 10);
+  expect(unread.marker.value).toEqual({ id: 'h2' });
+  look({ atBottom: false, lastRow: 1, marker: 'inside' });
+  vi.advanceTimersByTime(FADE_AFTER_MS * 10);
+  expect(unread.fading.value).toBe(false);
+  look({ marker: 'above' });
+  vi.advanceTimersByTime(FADE_AFTER_MS);
+  expect(unread.fading.value).toBe(true);
+  expect(unread.marker.value).toEqual({ id: 'h2' });
+  vi.advanceTimersByTime(FADE_MS);
+  expect(unread.marker.value).toBeNull();
+  expect(unread.above.value).toBe(false);
+});
+
+test("another thread's visit is not cleared by the fade of the one left", () => {
+  const { unread, look, seen } = reader([reply(1), reply(2)]);
+  seen.mark('s1', { id: null, at: at(1) });
+  unread.begin();
+  look({ marker: 'inside' });
+  unread.begin();
+  vi.advanceTimersByTime(FADE_AFTER_MS + FADE_MS);
+  expect(unread.fading.value).toBe(false);
+});
+
+test("what a turn's end reads again counts as seen at the bottom", () => {
+  const { unread, look, thread, seen } = reader([reply(1)]);
+  unread.begin();
+  look();
+  appendHistoryEvents(thread, { messages: [call(33)], start: 1, total: 2 });
+  look();
+  expect(seen.last('s1')).toEqual({ id: 'h33', at: at(33) });
+});
+
+test("a human's message the server sends back is seen, never new, and leaves the queue apart", () => {
+  const { unread, look, thread, seen, setClock } = reader([reply(1)]);
+  unread.begin();
+  look();
+  look({ present: false });
+  const sent = { session: 's1', messageId: 'u1', text: 'go on' };
+  applyEvent(thread, { type: 'queued', ...sent, at: at(31) }, at(31));
+  expect(workItems(thread.items)).toHaveLength(1);
+  applyEvent(thread, { type: 'message', ...sent, role: 'user' }, at(32));
+  setClock(33);
+  look();
+  expect(unread.marker.value).toBeNull();
+  expect(seen.last('s1')).toEqual({ id: 'u1', at: at(32) });
+});
+
+test('a trace of a message sent elsewhere carries no time, so it never moves what is seen', () => {
+  const { unread, look, thread, seen } = reader([reply(1)]);
+  addUserMessage(thread, 'sent-1', 'hello');
+  unread.begin();
+  look();
+  expect(seen.last('s1')?.id).toBe('h1');
+});
+
+test('seen threads survive a restart, stay bounded, and a broken or refused storage is ignored', () => {
+  const storage = memoryStorage();
+  const first = createSeen(localSeenStore(storage));
+  first.mark('s1', { id: 'a', at: at(1) });
+  first.arrived('s1', at(2));
+  const second = createSeen(localSeenStore(storage));
+  expect(second.last('s1')).toEqual({ id: 'a', at: at(1), arrived: at(2) });
+  expect(second.unread('s1')).toBe(true);
+
+  for (let index = 0; index < MAX_THREADS; index++) {
+    second.mark(`t${index}`, { id: null, at: at(3) });
+  }
+  expect(second.last('s1')).toBeUndefined();
+  expect(second.last('t0')).toBeDefined();
+
+  for (const broken of ['{', '[]', '{"s1":null}', '{"s1":{"at":"x"}}']) {
+    expect(createSeen(localSeenStore(memoryStorage(broken))).last('s1')).toBeUndefined();
+  }
+  const refused = createSeen(
+    localSeenStore({
+      getItem: () => {
+        throw new Error('refused');
+      },
+      setItem: () => {
+        throw new Error('refused');
+      },
+    }),
+  );
+  refused.mark('s1', { id: null, at: at(1) });
+  expect(refused.last('s1')?.at).toBe(at(1));
+});
+
+test('another window that read further is followed, one behind is not', () => {
+  let listener: ((event: StorageEvent) => void) | undefined;
+  const window = {
+    addEventListener: (_type: string, added: unknown) => {
+      listener = added as typeof listener;
+    },
+  } as unknown as Window;
+  const seen = createSeen(localSeenStore(memoryStorage(), window));
+  seen.mark('s1', { id: 'b', at: at(5) });
+  const send = (value: unknown) =>
+    listener!({ key: 'rucher.gui.seen', newValue: JSON.stringify(value) } as StorageEvent);
+  send({ s1: { id: 'a', at: at(2), arrived: at(6) } });
+  expect(seen.last('s1')).toEqual({ id: 'b', at: at(5), arrived: at(6) });
+  send({ s1: { id: 'c', at: at(7) } });
+  expect(seen.unread('s1')).toBe(false);
+});
+
+test('a live reply makes a thread already opened unread, and nothing else does', () => {
+  vi.setSystemTime(at(10));
+  const listeners = new Map<string, (payload: unknown) => void>();
+  const client = {
+    on: (event: string, listener: (payload: unknown) => void) => listeners.set(event, listener),
+  } as unknown as Client;
+  const emit = (event: EventName, payload: object) => listeners.get(event)!(payload);
+  const chat = createChat(createSeen(localSeenStore(undefined)));
+  chat.attach(client);
+  const text = { session: 's1', messageId: 'm1', role: 'assistant', text: 'done' };
+  emit('chat.message', { ...text, agent: 'plan' });
+  expect(chat.seen.unread('s1/plan')).toBe(false);
+
+  chat.seen.mark('s1', { id: null, at: at(5) });
+  chat.seen.mark('s1/plan', { id: null, at: at(5) });
+  emit('chat.delta', { session: 's1', messageId: 'm2', text: 'do' });
+  emit('chat.message', { ...text, messageId: 'e1', role: 'user', kind: 'event' });
+  emit('chat.message', {
+    session: 's1',
+    messageId: 'l1',
+    kind: 'agent',
+    about: 'plan',
+    text: 'finished',
+    at: at(10),
+  });
+  expect(chat.seen.unread('s1')).toBe(false);
+  emit('chat.message', { ...text, agent: 'plan' });
+  expect(chat.seen.unread('s1/plan')).toBe(true);
+  expect(chat.seen.unread('s1')).toBe(false);
+  emit('chat.message', { ...text, thread: 7 });
+  expect(chat.seen.unread('s1')).toBe(false);
+  chat.seen.mark('s1/plan', { id: 'm1', at: at(10) });
+  expect(chat.seen.unread('s1/plan')).toBe(false);
+});

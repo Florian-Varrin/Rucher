@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { type DiscussionSettlement, LATER, type Thread } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
@@ -7,6 +7,8 @@ import ThreadItem from '../chat/ThreadItem.vue';
 import { gutterLabel } from '../chat/gutter.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { workItems } from '../chat/thread.ts';
+import { useUnread } from '../chat/unread.ts';
+import NewMarker from '../chat/NewMarker.vue';
 import { plannedLine } from '../triage/triage.ts';
 import type { Desk } from '../desk/store.ts';
 import TextEditor from '../ui/TextEditor.vue';
@@ -35,6 +37,28 @@ const target = computed(() => ({
 }));
 const thread = computed(() => props.chat.thread(target.value));
 const messages = computed(() => workItems(thread.value.items));
+const list = ref<HTMLElement | null>(null);
+// The panel around the card scrolls, not the list.
+const scroller = ref<HTMLElement | null>(null);
+const unread = useUnread({
+  seen: props.chat.seen,
+  key: () => threadKey(target.value),
+  thread: () => thread.value,
+  items: () => messages.value,
+  scroller,
+  rows: () => Array.from(list.value?.querySelectorAll<HTMLElement>(':scope > .row') ?? []),
+});
+const { marker, fading } = unread;
+watch(messages, () => unread.look(), { flush: 'post' });
+
+function scrollParent(element: HTMLElement | null): HTMLElement | null {
+  let current = element?.parentElement ?? null;
+  while (current && !/auto|scroll/.test(getComputedStyle(current).overflowY)) {
+    current = current.parentElement;
+  }
+  return current;
+}
+
 const info = ref<Thread | null>(null);
 const text = ref('');
 const busy = ref(false);
@@ -116,10 +140,15 @@ const unwatch = props.desk.onChanges((changes) => {
 });
 
 onMounted(() => {
+  scroller.value = scrollParent(list.value);
+  scroller.value?.addEventListener('scroll', unread.look);
   void props.chat.open(target.value);
   void reload();
 });
-onUnmounted(unwatch);
+onUnmounted(() => {
+  scroller.value?.removeEventListener('scroll', unread.look);
+  unwatch();
+});
 </script>
 
 <template>
@@ -145,14 +174,11 @@ onUnmounted(unwatch);
 
     <p v-if="error" class="error" role="alert" data-testid="thread-error">{{ error }}</p>
 
-    <ol class="messages" role="log" aria-live="polite" data-testid="thread-messages">
-      <ThreadItem
-        v-for="(item, index) in messages"
-        :key="item.id"
-        :item="item"
-        :label="label(index)"
-        :waiting="() => false"
-      />
+    <ol ref="list" class="messages" role="log" aria-live="polite" data-testid="thread-messages">
+      <template v-for="(item, index) in messages" :key="item.id">
+        <NewMarker v-if="marker?.id === item.id" :fading="fading" />
+        <ThreadItem :item="item" :label="label(index)" :waiting="() => false" />
+      </template>
     </ol>
 
     <div v-if="info?.proposal" class="proposal" data-testid="thread-proposal">
@@ -239,6 +265,9 @@ onUnmounted(unwatch);
   padding: 0;
   list-style: none;
   overflow-y: auto;
+}
+.new-marker {
+  margin: 8px 0;
 }
 .proposal {
   padding: 8px;

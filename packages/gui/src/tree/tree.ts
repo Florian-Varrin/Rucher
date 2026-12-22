@@ -102,6 +102,16 @@ export function agentMeta(agent: AgentView): string {
     .join(' · ');
 }
 
+// The session's row stands for its main, and for its agents while they have no row.
+export function sessionUnread(
+  session: Pick<TreeSession, 'view'>,
+  agentsShown: boolean,
+  unread: (agent: string | null) => boolean,
+): boolean {
+  if (unread(null)) return true;
+  return !agentsShown && (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
+}
+
 export interface SessionGroups {
   recent: TreeSession[];
   past: TreeSession[];
