@@ -38,7 +38,9 @@
           "target": null,
           "step": null,
           "actionText": null,
-          "runTag": null
+          "runTag": null,
+          "job": null,
+          "contextTokens": null
         },
         {
           "id": 13,
@@ -66,7 +68,9 @@
           "effort": "high",
           "step": null,
           "actionText": null,
-          "runTag": null
+          "runTag": null,
+          "job": null,
+          "contextTokens": null
         },
         {
           "id": 14,
@@ -97,7 +101,9 @@
           "target": "redis-client",
           "step": null,
           "actionText": null,
-          "runTag": null
+          "runTag": null,
+          "job": null,
+          "contextTokens": null
         }
       ]
     }

@@ -53,7 +53,9 @@
         "target": "redis-client",
         "step": null,
         "actionText": null,
-        "runTag": null
+        "runTag": null,
+        "job": null,
+        "contextTokens": null
       },
       "decided": 2,
       "discussing": [],

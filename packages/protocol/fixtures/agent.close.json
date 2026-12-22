@@ -37,7 +37,9 @@
         "target": null,
         "step": null,
         "actionText": null,
-        "runTag": null
+        "runTag": null,
+        "job": null,
+        "contextTokens": null
       },
       "sandboxRemoved": false
     }

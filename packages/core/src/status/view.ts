@@ -6,7 +6,7 @@ import {
   type StatusView,
   type SessionState,
 } from '@rucher/carnet';
-import type { Attachable, SessionCan, SessionHolder } from '@rucher/protocol';
+import type { Attachable, JobView, PendingItem, SessionCan, SessionHolder } from '@rucher/protocol';
 import { agentAction, runTag, sessionTitle, taskLabel } from '@rucher/render';
 
 export interface ViewCapabilities {
@@ -17,6 +17,8 @@ export interface ViewCapabilities {
 export type EnrichedAgentView = AgentView & {
   actionText: string | null;
   runTag: string | null;
+  job: number | null;
+  contextTokens: number | null;
 };
 
 export type EnrichedProposalView = LaunchProposalView & { label: string };
@@ -31,6 +33,8 @@ export type EnrichedSessionView = Omit<
   runTag: string | null;
   can: SessionCan;
   holder: SessionHolder;
+  pending: PendingItem[];
+  jobs: JobView[];
   agents: EnrichedAgentView[];
   waiting: EnrichedAgentView[];
   blocked: EnrichedAgentView[];
@@ -102,7 +106,13 @@ export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalVi
 }
 
 export function enrichAgent(agent: AgentView): EnrichedAgentView {
-  return { ...agent, actionText: agentAction(agent), runTag: runTag(agent) };
+  return {
+    ...agent,
+    actionText: agentAction(agent),
+    runTag: runTag(agent),
+    job: null,
+    contextTokens: null,
+  };
 }
 
 // What a client shows as it is, so none rebuilds a line or a rule from the raw view.
@@ -121,6 +131,8 @@ export function enrichStatusView(
         runTag: runTag(session),
         can: sessionCan(session, capabilities),
         holder: sessionHolder(session),
+        pending: [],
+        jobs: [],
         attachable: session.age === 'archived' ? [] : attachableOf(reported),
         proposals: session.proposals.map(enrichProposal),
         agents: pick(session.agents),

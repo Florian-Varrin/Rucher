@@ -7,7 +7,7 @@ export interface Conversation {
   agent?: string | undefined;
 }
 
-export interface OutboxMessage extends QueuedMessage, Conversation {
+export interface OutboxMessage extends Omit<QueuedMessage, 'state'>, Conversation {
   thread?: number | undefined;
 }
 
@@ -75,10 +75,15 @@ export class Outbox {
     return this.of(conversation).length > 0;
   }
 
+  /** In any conversation. */
+  waiting(messageId: string): boolean {
+    return this.held.some((item) => item.messageId === messageId && !item.shown);
+  }
+
   queued(conversation: Conversation, thread?: number): QueuedMessage[] {
     return this.of(conversation)
       .filter((item) => !item.shown && item.thread === thread)
-      .map(({ messageId, text, at }) => ({ messageId, text, at }));
+      .map(({ messageId, text, at }) => ({ messageId, text, at, state: 'queued' as const }));
   }
 
   /** Whether the runner goes on by itself after this turn, with a message it holds. */
@@ -101,7 +106,7 @@ export class Outbox {
       return;
     }
     const { messageId, text, at } = message;
-    this.emit('chat.queued', { ...source(message), messageId, text, at });
+    this.emit('chat.queued', { ...source(message), messageId, text, at, state: 'queued' });
   }
 
   read(conversation: Conversation, messageId: string): void {

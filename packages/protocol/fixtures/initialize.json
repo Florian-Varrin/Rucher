@@ -4,11 +4,11 @@
     "jsonrpc": "2.0",
     "id": 1,
     "method": "initialize",
-    "params": { "protocolVersion": 4, "client": { "name": "rucher-gui", "version": "0.1.0" } }
+    "params": { "protocolVersion": 5, "client": { "name": "rucher-gui", "version": "0.1.0" } }
   },
   "response": {
     "jsonrpc": "2.0",
     "id": 1,
-    "result": { "protocolVersion": 4, "server": { "name": "rucher", "version": "0.4.0" } }
+    "result": { "protocolVersion": 5, "server": { "name": "rucher", "version": "0.4.0" } }
   }
 }

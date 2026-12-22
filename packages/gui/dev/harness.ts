@@ -440,7 +440,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
     capabilities: {
       fork: false,
       resume: true,
-      steer: true,
+      steer: 'full',
       permission: 'callback',
       permissionModes: ['default', 'auto'],
       worktree: 'rucher',

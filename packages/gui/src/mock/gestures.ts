@@ -54,6 +54,8 @@ function agentView(name: string, kind: string, status: string, action: string): 
     step: null,
     actionText: null,
     runTag: null,
+    job: null,
+    contextTokens: null,
   };
 }
 

@@ -70,6 +70,10 @@ import {
   ChatCommandsResultSchema,
   ChatCompactParamsSchema,
   ChatCompactResultSchema,
+  ChatEditParamsSchema,
+  ChatEditResultSchema,
+  ChatForceParamsSchema,
+  ChatForceResultSchema,
   ChatHistoryParamsSchema,
   ChatHistoryResultSchema,
   ChatInterruptParamsSchema,
@@ -79,6 +83,14 @@ import {
   ChatWithdrawParamsSchema,
   ChatWithdrawResultSchema,
   ConfigShowParamsSchema,
+  PendingListParamsSchema,
+  PendingListResultSchema,
+  PendingReplyParamsSchema,
+  PendingReplyResultSchema,
+  PlanSaveParamsSchema,
+  PlanSaveResultSchema,
+  PlanShowParamsSchema,
+  PlanShowResultSchema,
   PermissionResolveParamsSchema,
   QueueReorderParamsSchema,
   QueueReorderResultSchema,
@@ -190,6 +202,8 @@ export const METHODS = {
 
   // One method for every target, so @agent needs nothing new.
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
+  'chat.edit': finalMethod(ChatEditParamsSchema, ChatEditResultSchema),
+  'chat.force': finalMethod(ChatForceParamsSchema, ChatForceResultSchema),
   'chat.withdraw': finalMethod(ChatWithdrawParamsSchema, ChatWithdrawResultSchema),
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
   'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
@@ -207,6 +221,9 @@ export const METHODS = {
   'discussion.settle': finalMethod(DiscussionSettleParamsSchema, DiscussionSettleResultSchema),
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
+
+  'pending.list': finalMethod(PendingListParamsSchema, PendingListResultSchema),
+  'pending.reply': finalMethod(PendingReplyParamsSchema, PendingReplyResultSchema),
 
   'kinds.list': finalMethod(DefinitionsParamsSchema, KindsListResultSchema),
   'kinds.show': finalMethod(DefinitionParamsSchema, KindsShowResultSchema),
@@ -233,7 +250,8 @@ export const METHODS = {
 
   find: finalMethod(FindParamsSchema, FindResultSchema),
 
-  'plan.show': draft('plans (A6)'),
+  'plan.show': finalMethod(PlanShowParamsSchema, PlanShowResultSchema),
+  'plan.save': finalMethod(PlanSaveParamsSchema, PlanSaveResultSchema),
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 

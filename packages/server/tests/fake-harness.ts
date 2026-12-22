@@ -306,7 +306,7 @@ export function fakeHarness(): FakeHarness {
     capabilities: {
       fork: true,
       resume: true,
-      steer: true,
+      steer: 'full',
       permission: 'callback',
       permissionModes: ['default', 'auto'],
       worktree: 'rucher',

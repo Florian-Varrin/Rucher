@@ -670,6 +670,10 @@ export class Runners {
     return true;
   }
 
+  waiting(messageId: string): boolean {
+    return this.outbox.waiting(messageId);
+  }
+
   /** What waits for the model to read it, in the main, an agent or a thread. */
   queued(session: string, agent?: string, thread?: number): QueuedMessage[] {
     return this.outbox.queued({ session, agent }, thread);

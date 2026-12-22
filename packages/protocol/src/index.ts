@@ -189,5 +189,6 @@ export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
+export * from './pending.ts';
 export * from './server.ts';
 export * from './state.ts';

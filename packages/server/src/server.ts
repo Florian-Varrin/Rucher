@@ -142,7 +142,7 @@ function errorObject(error: unknown) {
     return {
       code: ERROR_CODES.CARNET_ERROR,
       message: error.message,
-      data: { code: error.code, ...(error.hint ? { hint: error.hint } : {}) },
+      data: { ...error.data, code: error.code, ...(error.hint ? { hint: error.hint } : {}) },
     };
   }
   return { code: ERROR_CODES.INTERNAL_ERROR, message: (error as Error).message ?? String(error) };
@@ -405,17 +405,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
-    'chat.send': async (params: ChatSendParams) => ({
-      accepted: await runners.send(
+    'chat.send': async (params: ChatSendParams) => {
+      const messageId = params.messageId ?? randomUUID();
+      const accepted = await runners.send(
         params.session,
         {
-          id: params.messageId ?? randomUUID(),
+          id: messageId,
           text: params.text,
           ...(params.images?.length ? { images: params.images } : {}),
         },
         params.target,
-      ),
-    }),
+      );
+      return { accepted, messageId, state: runners.waiting(messageId) ? 'queued' : 'sent' };
+    },
     'chat.withdraw': async (params: { session: string; agent?: string; messageId: string }) => ({
       withdrawn: await runners.withdraw(params.session, params.agent, params.messageId),
     }),

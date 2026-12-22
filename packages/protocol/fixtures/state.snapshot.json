@@ -54,7 +54,9 @@
                 "message": true,
                 "compact": false
               },
-              "attachable": []
+              "attachable": [],
+              "pending": [],
+              "jobs": []
             }
           ],
           "kinds": []
@@ -98,7 +100,7 @@
           "capabilities": {
             "fork": true,
             "resume": true,
-            "steer": true,
+            "steer": "full",
             "permission": "callback",
             "permissionModes": ["default", "auto", "acceptEdits", "plan"],
             "worktree": "rucher",

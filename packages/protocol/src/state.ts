@@ -3,11 +3,14 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
+import { JobViewSchema, PendingItemSchema, PermissionQuestionSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
 // from it by the client.
 const count = z.number().int().nonnegative();
+
+export { type PermissionQuestion, PermissionQuestionSchema } from './pending.ts';
 
 export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
 
@@ -67,6 +70,8 @@ export const AgentViewSchema = z.object({
   actionText: z.string().nullable(),
   // Its harness, context, model and effort, as a short tag.
   runTag: z.string().nullable(),
+  job: z.number().int().positive().nullable(),
+  contextTokens: count.nullable(),
 });
 
 export const AttachableSchema = z.object({
@@ -177,6 +182,9 @@ export const SessionViewSchema = z.object({
   runTag: z.string().nullable(),
   // The agents waiting on the supervisor and the launch proposals ready for it.
   waitingCount: count,
+  // What waits on the supervisor, in order.
+  pending: z.array(PendingItemSchema),
+  jobs: z.array(JobViewSchema),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -248,19 +256,6 @@ export const ToolFields = {
   raw: z.unknown(),
 };
 
-// What the harness's own question tool (AskUserQuestion) asks, as plain data.
-export const PermissionQuestionSchema = z.object({
-  questions: z.array(
-    z.object({
-      text: z.string(),
-      header: z.string(),
-      options: z.array(z.object({ label: z.string(), description: z.string().optional() })),
-      multiSelect: z.boolean(),
-    }),
-  ),
-});
-export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
-
 // A question the main still waits on, so a client that connects later can answer it.
 export const PendingPermissionSchema = z.object({
   id: z.string(),
@@ -288,7 +283,8 @@ export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 export const HarnessCapabilitiesSchema = z.object({
   fork: z.boolean(),
   resume: z.boolean(),
-  steer: z.boolean(),
+  // What a message can add to a running turn: nothing, text only, or images too.
+  steer: z.enum(['none', 'text', 'full']),
   permission: z.enum(['callback', 'hook']),
   // The `StartOpts.permissionMode` values the harness accepts.
   permissionModes: z.array(z.string()),

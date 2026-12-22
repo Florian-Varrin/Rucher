@@ -234,7 +234,7 @@ test("a human's message the server sends back is seen, never new, and leaves the
   look();
   look({ present: false });
   const sent = { session: 's1', messageId: 'u1', text: 'go on' };
-  applyEvent(thread, { type: 'queued', ...sent, at: at(31) }, at(31));
+  applyEvent(thread, { type: 'queued', ...sent, at: at(31), state: 'queued' }, at(31));
   expect(workItems(thread.items)).toHaveLength(1);
   applyEvent(thread, { type: 'message', ...sent, role: 'user' }, at(32));
   setClock(33);

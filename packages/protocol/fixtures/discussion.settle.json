@@ -37,7 +37,9 @@
         "target": "redis-client",
         "step": null,
         "actionText": null,
-        "runTag": null
+        "runTag": null,
+        "job": null,
+        "contextTokens": null
       },
       "launched": [],
       "proposals": [],

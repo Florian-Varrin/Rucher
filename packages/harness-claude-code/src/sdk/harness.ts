@@ -102,7 +102,7 @@ const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CAPABILITIES: Capabilities = {
   fork: true,
   resume: true,
-  steer: true,
+  steer: 'full',
   permission: 'hook',
   permissionModes: ['default', 'auto', 'acceptEdits', 'plan'],
   worktree: 'rucher',

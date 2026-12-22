@@ -13,8 +13,11 @@ import {
   ChatWithdrawnEventSchema,
   ContextEventSchema,
   JournalAppendedEventSchema,
+  LineReceivedEventSchema,
+  PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
+  ReplyChangedEventSchema,
   SessionChangedEventSchema,
   TurnChangedEventSchema,
   UsageEventSchema,
@@ -45,6 +48,10 @@ export const EVENTS = {
 
   'permission.requested': finalEvent(PermissionRequestedEventSchema),
   'permission.resolved': finalEvent(PermissionResolvedEventSchema),
+
+  'pending.changed': finalEvent(PendingChangedEventSchema),
+  'reply.changed': finalEvent(ReplyChangedEventSchema),
+  'line.received': finalEvent(LineReceivedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

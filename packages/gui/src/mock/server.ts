@@ -379,7 +379,7 @@ export function serveMock(
     if (playing.has(key)) {
       unread.set(key, [...(unread.get(key) ?? []), sent]);
       const at = new Date().toISOString();
-      emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at });
+      emit('chat.queued', { ...from, messageId: sent.id, text: sent.shown, at, state: 'queued' });
       return;
     }
     if (!agent) tellMain(session);
@@ -509,12 +509,14 @@ export function serveMock(
           text,
           shown: [written, ...images.map(() => '[image]')].filter(Boolean).join('\n'),
         };
+        const recipient = target.to === 'agent' ? target.name : '';
+        const state = playing.has(`${session}/${recipient}`) ? 'queued' : 'sent';
         queueMicrotask(() => {
           if (target.to === 'agent') return say(session, target.name, sent);
           say(session, null, sent);
           if (target.to === 'all') say(session, RUNNING_AGENT.name, sent);
         });
-        return { accepted: true };
+        return { accepted: true, messageId: sent.id, state };
       }
       case 'chat.withdraw': {
         const agent = typeof params.agent === 'string' ? params.agent : null;
@@ -948,6 +950,8 @@ function withDocs(state: Snapshot): Snapshot {
         title: DOCS_SESSION.title,
         runTag: DOCS_SESSION.runTag,
         waitingCount: 1,
+        pending: [],
+        jobs: [],
         can: DOCS_SESSION.can,
         turn: null,
         main: null,

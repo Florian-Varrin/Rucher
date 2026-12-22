@@ -53,6 +53,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'agent.next',
     'queue.reorder',
     'chat.send',
+    'chat.edit',
+    'chat.force',
     'chat.withdraw',
     'chat.interrupt',
     'chat.compact',
@@ -66,6 +68,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'discussion.list',
     'discussion.settle',
     'permission.resolve',
+    'pending.list',
+    'pending.reply',
     'kinds.list',
     'kinds.show',
     'kinds.check',
@@ -83,6 +87,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'ref.list',
     'ref.remove',
     'find',
+    'plan.show',
+    'plan.save',
   ]);
 });
 
@@ -198,4 +204,23 @@ test("a history entry may be a line of the agents' log, about an agent", () => {
     context: [],
   };
   expect(ChatMessageSchema.safeParse(entry).success).toBe(true);
+});
+
+test('a history entry may be a reply line, and an agent line says what the session read', () => {
+  const entry = { id: 'reply-1', role: 'assistant', text: '', at: null, context: [] };
+  const reply = {
+    id: 'reply-1',
+    item: 'question:3:1',
+    job: 3,
+    at: '2026-12-06T10:00:06.000Z',
+    to: { type: 'agent', name: 'redis-plan' },
+    text: 'ioredis → redis-plan',
+    sent: 'Use ioredis',
+    state: 'sent',
+  };
+  expect(ChatMessageSchema.parse({ ...entry, kind: 'reply', reply }).reply).toEqual(reply);
+  for (const received of [null, { at: reply.at, text: 'redis-plan finished' }]) {
+    const line = { ...entry, kind: 'agent', about: 'redis-plan', job: 3, received };
+    expect(ChatMessageSchema.parse(line)).toEqual(line);
+  }
 });

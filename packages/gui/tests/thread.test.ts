@@ -839,7 +839,14 @@ test('older chunks keep an entry repeating a live text when the first chunk was 
 const say = (messageId: string, role: 'user' | 'assistant', text: string) =>
   ({ type: 'message', session: 's1', messageId, role, text }) as const;
 const queue = (messageId: string, text: string) =>
-  ({ type: 'queued', session: 's1', messageId, text, at: '2026-01-01T00:00:00Z' }) as const;
+  ({
+    type: 'queued',
+    session: 's1',
+    messageId,
+    text,
+    at: '2026-01-01T00:00:00Z',
+    state: 'queued',
+  }) as const;
 
 test('a queued message stays out of the thread until the model reads it, then takes that place', () => {
   const thread = newThread('full');
@@ -892,7 +899,7 @@ test('history joins the live thread by the ids of the messages, read together or
       entry('h2', 'assistant', 'Both.'),
       entry('u4', 'user', '[image]'),
     ],
-    queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z' }],
+    queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' }],
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
   expect(thread.queued).toEqual([{ id: 'u5', text: 'later' }]);

@@ -9,6 +9,7 @@ import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/cor
 import {
   PROTOCOL_VERSION,
   type ChatTarget,
+  ERROR_CODES,
   type Client,
   type EventName,
   type EventPayload,
@@ -182,7 +183,7 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   );
   expect(
     await client.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' }),
-  ).toEqual({ accepted: true });
+  ).toEqual({ accepted: true, messageId: expect.any(String), state: 'sent' });
   expect(await reply).toMatchObject({ session: session.id, role: 'assistant', text: 'echo: hi' });
   expect((await reasoning).text).toBe('thinking');
 
@@ -1172,6 +1173,23 @@ async function rawInitialize(
   });
 }
 
+test('a method with no handler yet answers NOT_SUPPORTED', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  const session = 'cache';
+  const calls = [
+    client.request('pending.list', { session }),
+    client.request('pending.reply', { session, item: 'proposal:1' }),
+    client.request('chat.edit', { session, messageId: 'm1', text: 'x' }),
+    client.request('chat.force', { session }),
+    client.request('plan.show', { session, agent: 'cache-plan' }),
+    client.request('plan.save', { session, agent: 'cache-plan', content: 'x', base: 1 }),
+  ];
+  for (const call of calls) {
+    await expect(call).rejects.toMatchObject({ code: ERROR_CODES.NOT_SUPPORTED });
+  }
+});
+
 test("a message sent during the main's turn is queued, and told where the main reads it", async () => {
   const { server, harness } = await boot();
   const client = await connect(server);
@@ -1192,9 +1210,9 @@ test("a message sent during the main's turn is queued, and told where the main r
     (await client.request('state.snapshot', {})).runners.find((item) => item.agent === null)
       ?.activity;
 
-  await send('ask first', ids[0]);
+  expect(await send('ask first', ids[0])).toMatchObject({ messageId: ids[0], state: 'sent' });
   runner.holding = true;
-  await send('second', ids[1]);
+  expect(await send('second', ids[1])).toMatchObject({ messageId: ids[1], state: 'queued' });
   await send('third', ids[2]);
   await send('fourth', ids[3]);
   expect(events).toEqual(['user ask first', 'queued second', 'queued third', 'queued fourth']);

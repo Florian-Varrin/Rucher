@@ -1,4 +1,5 @@
 import * as z from 'zod/v4';
+import { PendingItemSchema, ReplyLineSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 import {
   ChangeSchema,
@@ -129,27 +130,60 @@ export const ChatImageSchema = z.object({
 });
 export type ChatImage = z.infer<typeof ChatImageSchema>;
 
+const chatImages = z.array(ChatImageSchema).max(CHAT_IMAGES_MAX).optional();
+
+const imagesInAll: [
+  (params: { images?: ChatImage[] | undefined }) => boolean,
+  { message: string; path: string[] },
+] = [
+  (params: { images?: ChatImage[] | undefined }) =>
+    (params.images ?? []).reduce((total, image) => total + base64Bytes(image.data), 0) <=
+    CHAT_IMAGES_MAX_TOTAL_BYTES,
+  { message: `images are at most ${CHAT_IMAGES_MAX_TOTAL_BYTES} bytes in all`, path: ['images'] },
+];
+
+const textOrImages: [
+  (params: { text: string; images?: ChatImage[] | undefined }) => boolean,
+  { message: string; path: string[] },
+] = [
+  (params: { text: string; images?: ChatImage[] | undefined }) =>
+    params.text.length > 0 || (params.images?.length ?? 0) > 0,
+  { message: 'text may be empty only with images', path: ['text'] },
+];
+
 export const ChatSendParamsSchema = z
   .object({
     session,
     target: ChatTargetSchema,
     text: z.string(),
-    images: z.array(ChatImageSchema).max(CHAT_IMAGES_MAX).optional(),
+    images: chatImages,
     // The id its events carry, so the sender knows its own; the server makes one when absent.
     messageId: z.uuid().optional(),
+    // During a turn: wait for it to end, or join it.
+    mode: z.enum(['queue', 'steer']).default('queue'),
   })
-  .refine(
-    (params) =>
-      (params.images ?? []).reduce((total, image) => total + base64Bytes(image.data), 0) <=
-      CHAT_IMAGES_MAX_TOTAL_BYTES,
-    { message: `images are at most ${CHAT_IMAGES_MAX_TOTAL_BYTES} bytes in all`, path: ['images'] },
-  )
-  .refine((params) => params.text.length > 0 || (params.images?.length ?? 0) > 0, {
-    message: 'text may be empty only with images',
-    path: ['text'],
-  });
+  .refine(...imagesInAll)
+  .refine(...textOrImages);
 export type ChatSendParams = z.infer<typeof ChatSendParamsSchema>;
-export const ChatSendResultSchema = z.object({ accepted: z.boolean() });
+// queued: it waits for the turn to end. forced: it waits to be read within the turn.
+export const ChatSendResultSchema = z.object({
+  accepted: z.boolean(),
+  messageId: z.string(),
+  state: z.enum(['sent', 'queued', 'forced']),
+});
+
+export const ChatEditParamsSchema = z
+  .object({ session, messageId: z.string().min(1), text: z.string(), images: chatImages })
+  .refine(...imagesInAll)
+  .refine(...textOrImages);
+// False once the message no longer waits in the queue.
+export const ChatEditResultSchema = z.object({ edited: z.boolean() });
+
+// Without a message, the first queued one.
+export const ChatForceParamsSchema = z.object({ session, messageId: z.string().min(1).optional() });
+export const ChatForceResultSchema = z.object({
+  state: z.enum(['forced', 'interrupted', 'none']),
+});
 
 export const ChatInterruptParamsSchema = z.object({ session, target: ChatTargetSchema });
 export const ChatInterruptResultSchema = z.object({ interrupted: z.boolean() });
@@ -178,9 +212,14 @@ export const ChatMessageSchema = z.object({
   text: z.string(),
   at: z.string().nullable(),
   // `event`: a line the harness injected. `agent`: a line of the agents' log, about the agent in
-  // `about`, merged in by time on the main's history (its `at` is the time of the change).
-  kind: z.enum(['event', 'agent']).optional(),
+  // `about`. `reply`: what a reply of the supervisor did, in `reply`. The last two are merged in by
+  // time on the main's history (`at` is the time of the change).
+  kind: z.enum(['event', 'agent', 'reply']).optional(),
   about: z.string().min(1).optional(),
+  reply: ReplyLineSchema.optional(),
+  // On an `agent` line: the agent's job, and what the session read about it, null until it has.
+  job: z.number().int().positive().nullable().optional(),
+  received: z.object({ at: z.string(), text: z.string() }).nullable().optional(),
   // The model's summarized thinking before this entry, and how long it took.
   reasoning: z.string().optional(),
   reasoningMs: z.number().int().nonnegative().optional(),
@@ -196,6 +235,8 @@ export const QueuedMessageSchema = z.object({
   // As the conversation will show it: an `[image]` line per image.
   text: z.string(),
   at: z.string(),
+  // forced: it goes into the running turn.
+  state: z.enum(['queued', 'forced']),
 });
 export type QueuedMessage = z.infer<typeof QueuedMessageSchema>;
 
@@ -272,6 +313,48 @@ export const PermissionResolveParamsSchema = z.object({
 // False when another client answered first.
 export const PermissionResolveResultSchema = z.object({ resolved: z.boolean() });
 
+export const PendingListParamsSchema = z.object({ session });
+export const PendingListResultSchema = z.object({ items: z.array(PendingItemSchema) });
+
+export const PendingReplyParamsSchema = z.object({
+  session,
+  item: z.string().min(1),
+  // A PendingOption's id.
+  option: z.string().min(1).optional(),
+  text: z.string().optional(),
+  // What the option asks for, by field.
+  fields: z.record(z.string(), z.string()).optional(),
+  answers: PermissionResolveParamsSchema.shape.answers,
+});
+export const PendingReplyResultSchema = z.object({
+  line: ReplyLineSchema.nullable(),
+  // The item after this one in the list.
+  next: z.string().nullable(),
+  // The discussion thread the reply opened.
+  thread: z.number().int().positive().optional(),
+});
+
+const planVersion = z.number().int().nonnegative();
+const planAuthor = z.enum(['agent', 'supervisor', 'session']);
+
+export const PlanShowParamsSchema = z.object({ session, agent: z.string().min(1) });
+export const PlanShowResultSchema = z.object({
+  version: planVersion,
+  author: planAuthor,
+  content: z.string(),
+  frozen: z.boolean(),
+  versions: z.array(z.object({ n: planVersion, author: planAuthor, at: z.string() })),
+});
+
+export const PlanSaveParamsSchema = z.object({
+  session,
+  agent: z.string().min(1),
+  content: z.string(),
+  // The version the content was edited from.
+  base: planVersion,
+});
+export const PlanSaveResultSchema = z.object({ version: planVersion });
+
 export const ConfigShowParamsSchema = z.object({ workspace: z.string().min(1).optional() });
 
 export const QueueReorderParamsSchema = z.object({
@@ -312,6 +395,7 @@ export const ChatTextMessageEventSchema = z.object({
   // A line the server sent into the conversation, not words typed or answered.
   kind: z.literal('event').optional(),
 });
+// Sent again with the same `messageId` on an edit or a state change.
 export const ChatQueuedEventSchema = z.object({ ...fromChat, ...QueuedMessageSchema.shape });
 // The message never reaches the model: taken back, refused by the runner, or its runner stopped.
 export const ChatWithdrawnEventSchema = z.object({
@@ -382,6 +466,19 @@ export const PermissionResolvedEventSchema = z.object({
       z.object({ kind: z.literal('rule'), rule: z.string().min(1) }),
     ])
     .optional(),
+});
+
+// Sent only when the list differs.
+export const PendingChangedEventSchema = z.object({
+  ...fromSession,
+  items: z.array(PendingItemSchema),
+});
+// A new or updated line, under the same `id`.
+export const ReplyChangedEventSchema = z.object({ ...fromSession, line: ReplyLineSchema });
+// What the session read, as it read it.
+export const LineReceivedEventSchema = z.object({
+  ...fromSession,
+  lines: z.array(z.object({ id: z.string(), text: z.string(), at: z.string() })),
 });
 
 export const ATTENTION_REASONS = ['waiting', 'recalled', 'permission', 'question'] as const;

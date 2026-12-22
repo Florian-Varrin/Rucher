@@ -114,6 +114,9 @@ export interface Runner {
     scope?: PermissionScope,
   ): boolean;
   compact?(focus?: string): Promise<void>;
+  // Adds a message to the running turn. delivered: the harness took it, and its read still comes as
+  // the `delivered` event. requeue: it did not.
+  steer?(input: RunnerInput): Promise<'delivered' | 'requeue'>;
   // Takes back a message the model has not read; false when it is too late.
   withdraw?(id: string): Promise<boolean>;
   // What a message may call by name; undefined when the harness does not say.

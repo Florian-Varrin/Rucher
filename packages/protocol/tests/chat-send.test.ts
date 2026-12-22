@@ -11,6 +11,11 @@ test('text alone, or images alone, is a message', () => {
   expect(ChatSendParamsSchema.safeParse({ ...base, text: '', images: [] }).success).toBe(false);
 });
 
+test('a message queues unless it says to steer', () => {
+  expect(ChatSendParamsSchema.parse({ ...base, text: 'hi' }).mode).toBe('queue');
+  expect(ChatSendParamsSchema.parse({ ...base, text: 'hi', mode: 'steer' }).mode).toBe('steer');
+});
+
 test('images are png, jpeg, gif or webp, at most 5 of 5 MB', () => {
   const parse = (images: unknown[]) =>
     ChatSendParamsSchema.safeParse({ ...base, text: 'x', images }).success;
