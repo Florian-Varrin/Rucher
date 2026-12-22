@@ -15,9 +15,8 @@ import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createCenter } from '../src/center/center.ts';
-import PermissionCard from '../src/desk/PermissionCard.vue';
 import JobsPanel from '../src/desk/JobsPanel.vue';
-import { launchAgent, openItem, submitLaunch } from '../src/desk/actions.ts';
+import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
 import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
 import { createChat } from '../src/chat/store.ts';
 import { treeOf } from '../src/tree/tree.ts';
@@ -48,59 +47,6 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   await desk.resolvePermission('perm-3', 'allow');
   await desk.resolvePermission('perm-ask', 'allow', { 0: 'Redis' });
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
-});
-
-test('a permission card offers allow for the session with its grants', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const [card] = desk.state.snapshot!.runners[0]!.permissions;
-  const html = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: card!, who: 'impl' }),
-  );
-  expect(html).toContain('Allow once');
-  expect(html).toContain('data-testid="permission-allow-session"');
-  expect(html).toContain('Bash(pnpm add:*)');
-  expect(html).toContain('Asked by the permission mode');
-  const bare = {
-    id: 'p',
-    tool: 'Bash',
-    line: 'runs `ls`',
-    category: 'run' as const,
-    raw: { command: 'ls' },
-    toolCallId: 'toolu_p',
-  };
-  const without = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: bare, who: 'impl' }),
-  );
-  expect(without).not.toContain('permission-allow-session');
-  await desk.resolvePermission(card!.id, 'allow', undefined, 'session');
-  expect(desk.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
-    card!.id,
-  );
-});
-
-test("a question the main asks reads from the permission's question, not its raw input", async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const asked = desk.state.snapshot!.runners[0]!.permissions.find(
-    (item) => item.id === 'perm-ask',
-  )!;
-  const html = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: asked, who: 'cache' }),
-  );
-  expect(html).toContain('cache asks');
-  expect(html).toContain('Which cache store for the sessions?');
-  expect(html).toContain('data-testid="ask-option-1-2"');
-  expect(html).toContain('data-testid="ask-answer"');
-  const plain = await renderToString(
-    createSSRApp(PermissionCard, {
-      desk,
-      permission: { ...asked, question: undefined },
-      who: 'cache',
-    }),
-  );
-  expect(plain).not.toContain('ask-answer');
-  expect(plain).toContain('data-testid="permission-allow"');
 });
 
 test('the mock refuses what its fixtures do not play', async () => {
@@ -363,8 +309,8 @@ async function renderPanel(desk: ReturnType<typeof createDesk>, name = 'cache'):
 test('the center holds one view and goes back to the chat', () => {
   const center = createCenter();
   expect(center.state.view).toEqual({ type: 'chat' });
-  center.open({ type: 'questions', session: 's1', agent: 'plan' });
-  expect(center.state.view).toEqual({ type: 'questions', session: 's1', agent: 'plan' });
+  center.open({ type: 'triage', session: 's1', agent: 'plan' });
+  expect(center.state.view).toEqual({ type: 'triage', session: 's1', agent: 'plan' });
   center.open({ type: 'report', session: 's1', agent: null });
   expect(center.state.view).toEqual({ type: 'report', session: 's1', agent: null });
   center.close();
@@ -475,35 +421,6 @@ test('a launch request being prepared is a line, not a waiting row', async () =>
   desk.stop();
   expect(html).toContain('data-testid="launch-proposal-requested-4"');
   expect(html).toContain('preparing · Bench it.');
-});
-
-test('opening an item docks a permission and shows an agent gesture in the session', async () => {
-  const selected: unknown[] = [];
-  const desk = { select: (target: unknown) => selected.push(target), state: {} } as never;
-  const center = createCenter();
-  const launcher = {} as never;
-  const session = { id: 's1', served: true, view: { agents: [{ name: 'plan' }] } } as never;
-  const open = (item: object) => openItem(desk, center, launcher, session, item as never);
-  await open({ id: 'permission:p1', type: 'permission', agent: null });
-  expect(center.state.view).toEqual({ type: 'permission', session: 's1', id: 'p1' });
-  await open({ id: 'question:1:1', type: 'question', agent: 'plan' });
-  expect(center.state.view).toEqual({ type: 'questions', session: 's1', agent: 'plan' });
-  await open({ id: 'finding:1:1', type: 'finding', agent: 'plan' });
-  expect(center.state.view).toEqual({ type: 'triage', session: 's1', agent: 'plan' });
-  expect(selected).toEqual(Array(3).fill({ session: 's1', agent: null }));
-  center.close();
-  await openItem(
-    desk,
-    center,
-    launcher,
-    { ...(session as object), served: false } as never,
-    {
-      id: 'agent:1',
-      type: 'report',
-      agent: 'plan',
-    } as never,
-  );
-  expect(center.state.view).toEqual({ type: 'chat' });
 });
 
 test('asking the main and launching both show the main, a refusal moves nothing', async () => {

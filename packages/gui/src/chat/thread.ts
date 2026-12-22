@@ -1,4 +1,4 @@
-import type { ChatImage, EventPayload, MethodResult } from '@rucher/protocol';
+import type { ChatImage, EventPayload, MethodResult, ReplyLine } from '@rucher/protocol';
 import type { ToolCall } from './tools.ts';
 
 export interface Reasoning {
@@ -41,12 +41,19 @@ export interface ContextItem {
   via: EventPayload<'main.context'>['via'];
 }
 
+// What the session read about a line.
+export interface Received {
+  at: string;
+  text: string;
+}
+
 // A line the harness sent into the conversation (agent finished, slash command).
 export interface EventItem {
   kind: 'event';
   id: string;
   at?: string;
   text: string;
+  received?: Received | undefined;
 }
 
 // What happened on one of the session's agents: a line of the server's log, the main is not told.
@@ -56,9 +63,27 @@ export interface AgentItem {
   at: string;
   agent: string;
   text: string;
+  job: number | null;
+  received?: Received | undefined;
 }
 
-export type ThreadItem = MessageItem | ToolsItem | NoticeItem | ContextItem | EventItem | AgentItem;
+// Where a reply of the supervisor went; the server updates it under the same id.
+export interface ReplyItem {
+  kind: 'reply';
+  id: string;
+  at: string;
+  line: ReplyLine;
+  received?: Received | undefined;
+}
+
+export type ThreadItem =
+  | MessageItem
+  | ToolsItem
+  | NoticeItem
+  | ContextItem
+  | EventItem
+  | AgentItem
+  | ReplyItem;
 
 // A stretch of work between two texts, derived from the items: its thoughts, then its calls.
 export interface WorkItem {
@@ -68,7 +93,16 @@ export interface WorkItem {
   tools: ToolCall[];
 }
 
-export type ViewItem = ThreadItem | WorkItem;
+// Consecutive agent lines of one job, shown as one line. `at`: the last one's.
+export interface JobEventsItem {
+  kind: 'events';
+  id: string;
+  at: string;
+  job: number | null;
+  events: AgentItem[];
+}
+
+export type ViewItem = Exclude<ThreadItem, AgentItem> | WorkItem | JobEventsItem;
 
 export type HistoryPage = MethodResult<'chat.history'>;
 type HistoryEntry = HistoryPage['messages'][number];
@@ -110,6 +144,8 @@ export interface Thread {
   liveMatched: number;
   // Ids of the items that came from the history, as against the live stream.
   fromHistory: Set<string>;
+  // What the session said it read, by line id: it can come before the line.
+  receipts: Record<string, Received>;
 }
 
 export type ChatEvent =
@@ -137,6 +173,7 @@ export function newThread(mode: StreamMode): Thread {
     older: 'idle',
     liveMatched: 0,
     fromHistory: new Set(),
+    receipts: {},
   };
 }
 
@@ -267,6 +304,7 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
             at: event.at,
             agent: event.about,
             text: event.text,
+            job: event.job ?? null,
           });
         }
         break;
@@ -346,6 +384,22 @@ export function endTurn(thread: Thread): void {
   }
 }
 
+export function applyReply(thread: Thread, line: ReplyLine): void {
+  const known = thread.items.find((item) => item.kind === 'reply' && item.id === line.id);
+  if (known?.kind === 'reply') known.line = line;
+  // A line older than what is loaded comes with its chunk of history.
+  else if (!thread.oldestAt || line.at >= thread.oldestAt || thread.start === 0) {
+    thread.items.push({ kind: 'reply', id: line.id, at: line.at, line });
+  }
+}
+
+export function receivedOf(
+  thread: Thread | undefined,
+  item: { id: string; received?: Received | undefined },
+): Received | undefined {
+  return item.received ?? thread?.receipts[item.id];
+}
+
 export function removeItem(thread: Thread, id: string): void {
   thread.items = thread.items.filter((item) => item.id !== id);
 }
@@ -398,8 +452,17 @@ function entryItems(entry: HistoryEntry): EntryItems {
   const text = entry.text;
   const time = entry.at ? { at: entry.at } : {};
   const key = `${entry.role}\n${text}`;
-  // Reply lines are not drawn yet.
-  if (entry.kind === 'reply') return { entry, key, at: entry.at, items: [] };
+  const received = entry.received ? { received: entry.received } : {};
+  if (entry.kind === 'reply') {
+    const item: ReplyItem = {
+      kind: 'reply',
+      id: entry.id,
+      at: entry.at ?? '',
+      line: entry.reply!,
+      ...received,
+    };
+    return { entry, key, at: entry.at, items: [item] };
+  }
   if (entry.kind === 'agent') {
     const item: AgentItem = {
       kind: 'agent',
@@ -407,11 +470,14 @@ function entryItems(entry: HistoryEntry): EntryItems {
       at: entry.at ?? '',
       agent: entry.about ?? '',
       text,
+      job: entry.job ?? null,
+      ...received,
     };
     return { entry, key, at: entry.at, items: [item] };
   }
   if (entry.kind === 'event') {
-    return { entry, key, at: entry.at, items: [{ kind: 'event', id: entry.id, text, ...time }] };
+    const item: EventItem = { kind: 'event', id: entry.id, text, ...time, ...received };
+    return { entry, key, at: entry.at, items: [item] };
   }
   const items: ThreadItem[] = [];
   if (entry.context.length > 0) {
@@ -459,6 +525,11 @@ function merges(text: string, message: MessageItem): boolean {
   return message.role === 'user' && text.includes(`${message.text}\n`);
 }
 
+// A line Carnet keeps: the live stream and the history give it the same id.
+function isLogged(item: ThreadItem): boolean {
+  return item.kind === 'agent' || item.kind === 'reply';
+}
+
 // Whether the live stream already shows the entry: a human's message by its id, any other by its
 // place among the live messages, matched from the newest after the ones already matched, calls by
 // their ids, thinking by its text.
@@ -473,10 +544,9 @@ function liveHas(items: ThreadItem[], skip: number) {
     item.kind === 'message' && item.reasoning ? [item.reasoning.text] : [],
   );
   let next = keys.length - 1 - skip;
-  const logged = new Set(items.filter((item) => item.kind === 'agent').map((item) => item.id));
+  const logged = new Set(items.filter(isLogged).map((item) => item.id));
   const shown = ({ entry, key }: EntryItems): boolean => {
-    if (entry.kind === 'reply') return true;
-    if (entry.kind === 'agent') return logged.has(entry.id);
+    if (entry.kind === 'reply' || entry.kind === 'agent') return logged.has(entry.id);
     if (entry.text !== '') {
       if (entry.role === 'user' && ids.has(entry.id)) {
         const place = messages.findLastIndex((item) => item.id === entry.id);
@@ -538,8 +608,14 @@ export function loadHistory(thread: Thread, page: HistoryPage): void {
   }
   const kept = entries.slice(0, keep);
   const placed = new Set(kept.flatMap((each) => each.items.map((item) => item.id)));
-  const live = thread.items.filter((item) => item.kind !== 'agent' || !placed.has(item.id));
+  const live = thread.items.filter((item) => !isLogged(item) || !placed.has(item.id));
   const added = fresh({ ...thread, items: live }, kept);
+  // A reply line only moves forward: the live one is the newest.
+  for (const item of added.flatMap((each) => each.items)) {
+    if (item.kind !== 'reply') continue;
+    const shown = thread.items.find((one) => one.id === item.id);
+    if (shown?.kind === 'reply') item.line = shown.line;
+  }
   thread.items = [...added.flatMap((each) => each.items), ...live];
   markHistory(thread, added);
   if (page.queued) {
@@ -591,7 +667,7 @@ export function prependHistory(thread: Thread, page: HistoryPage): void {
 export function appendHistoryEvents(thread: Thread, page: HistoryPage): void {
   const seen = new Set(thread.items.map((item) => item.id));
   for (const entry of page.messages) {
-    if ((entry.kind !== 'event' && entry.kind !== 'agent') || seen.has(entry.id)) continue;
+    if (entry.kind === undefined || seen.has(entry.id)) continue;
     thread.items.push(...entryItems(entry).items);
     thread.fromHistory.add(entry.id);
     seen.add(entry.id);
@@ -624,14 +700,35 @@ function callsOf(item: ThreadItem): ToolCall[] {
 }
 
 // What the messages view keeps: the text of each message.
-export function visibleItems(thread: Thread): ThreadItem[] {
-  if (thread.mode === 'full') return thread.items;
-  return thread.items.filter(
+export function visibleItems(thread: Thread): ViewItem[] {
+  if (thread.mode === 'full') return groupEvents(thread.items);
+  return groupEvents(thread.items).filter(
     (item) =>
       item.kind !== 'tools' &&
-      item.kind !== 'event' &&
+      (item.kind !== 'event' || thread.receipts[item.id] !== undefined || !!item.received) &&
       (item.kind !== 'message' || item.text !== '' || (item.images?.length ?? 0) > 0),
   );
+}
+
+function groupEvents(items: readonly (ThreadItem | WorkItem)[]): ViewItem[] {
+  const view: ViewItem[] = [];
+  for (const item of items) {
+    const last = view.at(-1);
+    if (item.kind !== 'agent') view.push(item);
+    else if (last?.kind === 'events' && last.job === item.job) {
+      last.events.push(item);
+      last.at = item.at;
+    } else {
+      view.push({
+        kind: 'events',
+        id: `events-${item.id}`,
+        at: item.at,
+        job: item.job,
+        events: [item],
+      });
+    }
+  }
+  return view;
 }
 
 function hasText(item: MessageItem): boolean {
@@ -642,7 +739,7 @@ function hasText(item: MessageItem): boolean {
 // message's thinking goes into the stretch just before it. Derived, so a stretch cut by a chunk
 // edge joins up once the older chunk is there.
 export function workItems(items: ThreadItem[]): ViewItem[] {
-  const view: ViewItem[] = [];
+  const view: (ThreadItem | WorkItem)[] = [];
   let run: WorkItem | null = null;
   const open = (id: string): WorkItem => {
     if (!run) {
@@ -664,7 +761,7 @@ export function workItems(items: ThreadItem[]): ViewItem[] {
       view.push(item);
     }
   }
-  return view;
+  return groupEvents(view);
 }
 
 export function runningTool(thread: Thread): ToolCall | undefined {
@@ -681,10 +778,10 @@ export function thoughtLabel(thoughts: Reasoning[]): string {
   const timed = thoughts.filter((thought) => thought.durationMs !== null);
   if (timed.length === 0) return 'Thought';
   const seconds = Math.round(timed.reduce((sum, thought) => sum + thought.durationMs!, 0) / 1000);
-  if (seconds < 1) return 'Thought <1s';
+  if (seconds < 1) return 'Thought for <1s';
   return seconds < 60
-    ? `Thought ${seconds}s`
-    : `Thought ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    ? `Thought for ${seconds}s`
+    : `Thought for ${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export function formatDuration(durationMs: number | null): string | null {

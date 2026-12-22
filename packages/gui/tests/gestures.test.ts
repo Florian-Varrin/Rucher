@@ -1,32 +1,11 @@
 import { expect, test } from 'vite-plus/test';
-import { type FindingData, memoryTransportPair, type QuestionData } from '@rucher/protocol';
+import { type FindingData, memoryTransportPair } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { openGesture } from '../src/desk/actions.ts';
-import { cardOf } from '../src/desk/status.ts';
+import { openReport } from '../src/desk/actions.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { permissionAnswers } from '../src/desk/permission.ts';
-import {
-  endLine as questionsEndLine,
-  nextQuestion,
-  questionHeader,
-} from '../src/questions/questions.ts';
 import { currentFinding, endLine, queued, routeDecision, routeText } from '../src/triage/triage.ts';
-
-function question(n: number, patch: Partial<QuestionData> = {}): QuestionData {
-  return {
-    n,
-    total: 3,
-    text: `Question ${n}`,
-    context: null,
-    recommendation: 'yes',
-    alternatives: ['no'],
-    answer: null,
-    answeredAt: null,
-    options: [],
-    ...patch,
-  };
-}
 
 function finding(n: number, patch: Partial<FindingData> = {}): FindingData {
   return {
@@ -50,18 +29,6 @@ function finding(n: number, patch: Partial<FindingData> = {}): FindingData {
     ...patch,
   };
 }
-
-test('a question header counts its place', () => {
-  expect(questionHeader(question(2))).toBe('Q 2/3');
-});
-
-test('the next question skips the answered and those put off, a discussed one first', () => {
-  const questions = [question(1, { answer: 'yes' }), question(2), question(3)];
-  expect(nextQuestion(questions, [], new Set())?.n).toBe(2);
-  expect(nextQuestion(questions, [3], new Set())?.n).toBe(3);
-  expect(nextQuestion(questions, [], new Set([2]))?.n).toBe(3);
-  expect(nextQuestion(questions, [], new Set([2, 3]))).toBeUndefined();
-});
 
 test("the main's question is answered by index, multi-select as a list, free text first", () => {
   const asked = [
@@ -147,18 +114,6 @@ test('the end of a triage reads in one line, with what is left to the supervisor
   ).toBe('2 deferred: review stays open.');
 });
 
-test('the end of the questions tells the answers or what was put off', () => {
-  expect(questionsEndLine('plan', [question(1, { answer: 'yes' })], 'review')).toBe(
-    'Every question answered: plan moves to review.',
-  );
-  expect(questionsEndLine('plan', [question(1, { answer: 'yes' })], null)).toBe(
-    'Every question of plan answered.',
-  );
-  expect(questionsEndLine('plan', [question(1), question(2, { answer: 'yes' })], 'answer')).toBe(
-    '1 put off for later: plan keeps waiting on them.',
-  );
-});
-
 function mockPlatform(): Platform {
   return {
     id: 'web',
@@ -177,13 +132,6 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   const desk = createDesk(mockPlatform());
   await desk.start();
   const view = () => desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const agent = (name: string) => view().agents.find((item) => item.name === name)!;
-  expect(cardOf(agent('redis-plan'))).toBe('questions');
-  expect(cardOf(agent('redis-review'))).toBe('triage');
-  const quiet = { ...agent('redis-plan'), status: 'review', action: 'validate' };
-  expect(cardOf(quiet)).toBe('report');
-  expect(cardOf({ ...quiet, blocked: true })).toBeNull();
-  expect(cardOf({ ...quiet, status: 'running' })).toBeNull();
   expect(
     desk.state.snapshot!.runners.map((runner) => [
       runner.agent,
@@ -232,36 +180,12 @@ test('the mock plays the cards: questions answered, findings triaged, a permissi
   expect(view().agents.map((item) => item.name)).not.toContain('redis-review');
 });
 
-test('a gesture opens in the main: the main is selected, never the agent', async () => {
+test('a report opens over the session: it is selected, never the agent', async () => {
   const selected: unknown[] = [];
   const opened: unknown[] = [];
   const desk = { select: (target: unknown) => selected.push(target) };
   const center = { open: (view: unknown) => opened.push(view) };
-  const agent = (patch: object = {}) =>
-    ({ name: 'plan', status: 'review', action: 'validate', blocked: false, ...patch }) as never;
-
-  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true);
-  await openGesture(desk, center, 's1', agent({ action: 'triage' }), true);
-  await openGesture(desk, center, 's1', agent(), true);
-  await openGesture(desk, center, 's1', agent({ status: 'answer' }), true, 'report');
-  expect(selected).toEqual(Array(4).fill({ session: 's1', agent: null }));
-  expect(opened).toEqual([
-    { type: 'questions', session: 's1', agent: 'plan' },
-    { type: 'triage', session: 's1', agent: 'plan' },
-    { type: 'report', session: 's1', agent: 'plan' },
-    { type: 'report', session: 's1', agent: 'plan' },
-  ]);
-
-  await openGesture(desk, center, 's1', agent({ status: 'running' }), true);
-  await openGesture(desk, center, 's1', agent(), false);
-  expect(selected).toHaveLength(4);
-  expect(opened).toHaveLength(4);
-});
-
-test('a discussing agent opens what is still to decide', () => {
-  const discussing = (detail: object) =>
-    ({ status: 'discussing', action: 'discuss', blocked: false, detail }) as never;
-  expect(cardOf(discussing({ questions: 1 }))).toBe('questions');
-  expect(cardOf(discussing({ findings: { pending: 2 } }))).toBe('triage');
-  expect(cardOf(discussing({}))).toBe('report');
+  await openReport(desk, center, 's1', 'plan');
+  expect(selected).toEqual([{ session: 's1', agent: null }]);
+  expect(opened).toEqual([{ type: 'report', session: 's1', agent: 'plan', pick: undefined }]);
 });

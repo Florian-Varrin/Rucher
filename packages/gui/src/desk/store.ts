@@ -227,7 +227,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       void refresh().catch(fail);
       void refreshSessions().catch(fail);
     });
-    for (const event of ['permission.requested', 'permission.resolved'] as const) {
+    for (const event of [
+      'permission.requested',
+      'permission.resolved',
+      'pending.changed',
+    ] as const) {
       current.on(event, () => {
         void refresh().catch(fail);
         void refreshSessions().catch(fail);

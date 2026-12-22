@@ -1,0 +1,70 @@
+.head {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs);
+}
+.head:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.icon,
+.got {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.got {
+  color: var(--unread);
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.job {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.state.failed {
+  color: var(--danger);
+}
+.chevron,
+.more {
+  flex: none;
+}
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 4px 24px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: var(--fs);
+  color: var(--fg-2);
+}
+.event {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.label {
+  color: var(--muted);
+}
+pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}

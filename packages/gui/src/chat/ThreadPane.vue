@@ -17,7 +17,14 @@ import {
   takeAnchor,
 } from './paging.ts';
 import { type Chat, threadKey } from './store.ts';
-import { type Thread, type ViewItem, visibleItems, workItems } from './thread.ts';
+import {
+  type Received,
+  receivedOf,
+  type Thread,
+  type ViewItem,
+  visibleItems,
+  workItems,
+} from './thread.ts';
 import ThreadItem from './ThreadItem.vue';
 import type { ToolCall } from './tools.ts';
 import { useUnread } from './unread.ts';
@@ -35,8 +42,8 @@ const props = defineProps<{
   running: boolean;
   permissions: readonly PendingPermission[];
   compacting: boolean;
+  jobTitle?: ((job: number) => string | undefined) | undefined;
 }>();
-const emit = defineEmits<{ agent: [name: string] }>();
 
 const target = computed(() => props.target);
 const thread = computed(() => props.thread);
@@ -53,6 +60,9 @@ const items = computed<ViewItem[]>(() => {
 function waitingOn(tool: ToolCall): boolean {
   return permissions.value.some((permission) => permission.toolCallId === tool.id);
 }
+
+const received = (line: { id: string; received?: Received | undefined }) =>
+  receivedOf(thread.value, line);
 
 const activity = computed(() =>
   activityLine(thread.value, props.running, permissions.value[0], props.compacting),
@@ -316,7 +326,8 @@ defineExpose({ followBottom: () => follow.reset() });
         :item="item"
         :label="label(index)"
         :waiting="waitingOn"
-        @agent="(name) => emit('agent', name)"
+        :job-title="jobTitle"
+        :received-of="received"
       />
     </template>
     <li

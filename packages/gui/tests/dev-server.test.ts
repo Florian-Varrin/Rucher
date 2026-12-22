@@ -8,9 +8,8 @@ import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harne
 import { REPOS, seed, seedServerSession, specPath, WORKSPACE } from '../dev/seed.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import type { Client } from '@rucher/protocol';
-import { DISCUSS } from '@rucher/protocol';
 import { permissionAnswers } from '../src/desk/permission.ts';
-import { LATER, nextQuestion } from '../src/questions/questions.ts';
+import { createSeries } from '../src/item/store.ts';
 import { createReport } from '../src/report/store.ts';
 import { createTriage } from '../src/triage/store.ts';
 import { queued, routeDecision, toRoute } from '../src/triage/triage.ts';
@@ -106,41 +105,50 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
   ]);
 });
 
-test("the questions card's answers go one by one: later, discuss, then answered", async () => {
+test('a series answers one item after the other through the server', async () => {
   const { client, sessions } = await seeded();
   const session = sessions.get('deps')!;
-  const target = { session, agent: 'cache-keys' };
-  const list = () => client.request('questions.list', { ...target, all: true });
-  let { questions, discussing } = await list();
-  const putOff = new Set<number>();
-  let current = nextQuestion(questions, discussing, putOff)!;
-  expect(current.options.map((option) => option.label)).toEqual(['ioredis', 'node-redis', 'Later']);
-  await client.request('questions.answer', { ...target, answers: [{ n: 1, answer: LATER }] });
-  putOff.add(1);
-  ({ questions, discussing } = await list());
-  current = nextQuestion(questions, discussing, putOff)!;
-  expect(current.n).toBe(2);
-  expect(current.options.map((option) => option.answer)).toEqual([
-    'The route and its query',
-    null,
-    LATER,
-  ]);
-  const discussed = await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 2, answer: DISCUSS }],
+  await client.request('state.subscribe', {});
+  let items = (await client.request('pending.list', { session })).items;
+  const refresh = async () => {
+    items = (await client.request('pending.list', { session })).items;
+  };
+  const kept: string[] = [];
+  const series = createSeries({
+    desk: {
+      request: client.request.bind(client) as never,
+      refresh,
+    },
+    chat: { keepUnsent: async (_, content) => void kept.push(content.text) },
+    items: () => items,
+    now: () => 0,
   });
-  expect(discussed.discussing).toEqual([2]);
-  ({ questions, discussing } = await list());
-  expect(nextQuestion(questions, discussing, new Set())!.n).toBe(2);
-  await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 2, answer: 'The route only' }],
+  series.open(session);
+  const types: string[] = [];
+  while ((series.state.item?.id ?? null) && types.length < 4) {
+    const item = items.find((one) => one.id === (series.state.item?.id ?? null))!;
+    types.push(item.type);
+    const option = item.options.find((one) => one.ask.length === 0 && one.role !== 'discuss')!;
+    await series.reply({ option: option.id });
+    expect(series.state.error).toBeNull();
+    series.state.armedAt = 0;
+  }
+  expect(types.slice(0, 2)).toEqual(['permission', 'permission']);
+  expect(types).toHaveLength(4);
+  expect(kept).toEqual([]);
+
+  const next = (series.state.item?.id ?? null)!;
+  series.write(next, 'typed, then answered elsewhere');
+  await client.request('pending.reply', {
+    session,
+    item: next,
+    option: items.find((one) => one.id === next)!.options[0]!.id,
   });
-  const done = await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 1, answer: questions[0]!.options[0]!.answer! }],
-  });
-  expect([done.open, done.status]).toEqual([0, 'review']);
+  await series.reply({ text: 'typed, then answered elsewhere' });
+  expect([series.state.item?.id, series.state.frozen]).toEqual([next, 'gone']);
+  series.skip();
+  expect(kept).toEqual(['typed, then answered elsewhere']);
+  expect(series.state.item?.id ?? null).not.toBe(next);
   await closed(client);
 });
 

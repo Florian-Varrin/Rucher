@@ -16,10 +16,12 @@ import {
   findingNote,
   findingTitle,
   FREE_TEXT,
+  grantsLine,
   handedTitle,
   type HandedType,
   NOTHING_TO_APPLY,
   PENDING_LABELS,
+  PERMISSION_CAUSES,
   proposalTitle,
   proposedOutcome,
   routeLabel,
@@ -70,6 +72,16 @@ function jobOf(scope: Scope, job: number | string | null | undefined) {
   return typeof job === 'number' ? (scope.jobs.get(job) ?? null) : null;
 }
 
+// What an Allow is decided on, so that every client says it.
+function permissionNote({ reason, cause, sessionGrants }: AskedPermission): string | null {
+  const lines = [
+    reason,
+    cause && PERMISSION_CAUSES[cause],
+    sessionGrants?.length ? grantsLine(sessionGrants) : undefined,
+  ];
+  return lines.filter(Boolean).join('\n') || null;
+}
+
 function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
   const agent = asked.agent ? scope.carnet.agents.get(scope.session, asked.agent) : undefined;
   const who = asked.agent ?? SESSION_SPEAKER;
@@ -89,7 +101,10 @@ function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
       type: 'session-question',
       title: askTitle(who),
       text: questions.map((question) => question.text).join('\n'),
-      options: single?.options.map((item, index) => option(`label:${index}`, item.label)) ?? [],
+      options: [
+        ...(single?.options.map((item, index) => option(`label:${index}`, item.label)) ?? []),
+        option('skip', PENDING_LABELS.skip, { role: 'close' }),
+      ],
       freeText: single ? FREE_TEXT.own : null,
       question: asked.question,
       detail: null,
@@ -100,6 +115,7 @@ function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
     type: 'permission',
     title: askTitle(who),
     text: asked.line,
+    note: permissionNote(asked),
     options: [
       option('allow', PENDING_LABELS.allow),
       ...(asked.sessionGrants?.length

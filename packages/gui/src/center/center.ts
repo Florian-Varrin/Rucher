@@ -1,22 +1,14 @@
 import { reactive } from 'vue';
 
+// What takes the chat's place: the whole of what an item is about.
 export type CenterView =
   | { type: 'chat' }
-  | { type: 'questions' | 'triage'; session: string; agent: string }
-  // The discussion of one item with its agent.
-  | { type: 'thread'; session: string; agent: string; thread: number }
-  // A permission or a question of the session, docked like a report.
-  | { type: 'permission'; session: string; id: string }
+  | { type: 'triage'; session: string; agent: string }
   // agent null: the first one waiting. pick: the option to carry out, as it is typed.
   | { type: 'report'; session: string; agent: string | null; pick?: string | undefined };
 
-// The views that take the chat's place; a report docks under it.
-export function centerCard(
-  view: CenterView,
-): Extract<CenterView, { type: 'questions' | 'triage' | 'thread' }> | null {
-  return view.type === 'questions' || view.type === 'triage' || view.type === 'thread'
-    ? view
-    : null;
+export function centerCard(view: CenterView): Exclude<CenterView, { type: 'chat' }> | null {
+  return view.type === 'chat' ? null : view;
 }
 
 const NOTICE_MS = 6000;
@@ -36,35 +28,13 @@ export function isHeldPick(event: KeyboardEvent): boolean {
   return event.repeat && /^(Enter|[a1-9])$/.test(event.key);
 }
 
-// A report is read under the main's chat, so selecting that main keeps it; any other selection leaves.
+// It reads over the session's own view: any other selection leaves it.
 export function closesCenter(
   view: CenterView,
   selected: { session: string; agent: string | null } | null | undefined,
 ): boolean {
   if (view.type === 'chat') return false;
-  if ((view.type === 'report' || view.type === 'permission') && selected) {
-    return selected.session !== view.session || selected.agent !== null;
-  }
-  return true;
-}
-
-// The report docks under the chat only while that session's main is the open one.
-export function dockedReport(
-  view: CenterView,
-  selected: { session: string; agent: string | null } | null | undefined,
-): Extract<CenterView, { type: 'report' }> | null {
-  return view.type === 'report' && selected?.session === view.session && selected.agent === null
-    ? view
-    : null;
-}
-
-export function dockedPermission(
-  view: CenterView,
-  selected: { session: string; agent: string | null } | null | undefined,
-): Extract<CenterView, { type: 'permission' }> | null {
-  return view.type === 'permission' && selected?.session === view.session && selected.agent === null
-    ? view
-    : null;
+  return selected?.session !== view.session || selected.agent !== null;
 }
 
 export function createCenter() {

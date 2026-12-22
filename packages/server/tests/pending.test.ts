@@ -423,7 +423,7 @@ test('several questions of the session are answered at once, by index', async ()
     })}`,
   );
   const item = await find((entry) => entry.type === 'session-question');
-  expect(item).toMatchObject({ options: [], freeText: null });
+  expect(item).toMatchObject({ options: [{ id: 'skip', role: 'close' }], freeText: null });
   await reply(item.id, { answers: { '0': 'yes', '1': 'no' } });
   expect(host.harness.runners.flatMap((runner) => [...runner.answers.values()])).toContainEqual({
     '0': 'yes',

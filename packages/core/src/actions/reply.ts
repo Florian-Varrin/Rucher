@@ -170,7 +170,11 @@ function permissionReply(call: Call): Done {
   let answers = input.answers;
   let scope: PermissionScope | undefined;
   let choice: string;
-  if (item.type === 'session-question') {
+  if (item.type === 'session-question' && chosen?.role === 'close') {
+    allow = false;
+    answers = undefined;
+    choice = chosen.label;
+  } else if (item.type === 'session-question') {
     const answer = chosen?.label ?? text;
     if (answer !== undefined) answers = { '0': answer };
     if (!answers) throw notOffered(item, 'empty answer');
@@ -192,7 +196,7 @@ function permissionReply(call: Call): Done {
         asked.agent ?? SESSION_TARGET,
         asked.question ? undefined : asked.line,
       ),
-      sent: reason ?? (asked.question ? choice : null),
+      sent: reason ?? (asked.question && allow ? choice : null),
     },
   };
 }

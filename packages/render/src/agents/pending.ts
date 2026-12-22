@@ -16,7 +16,20 @@ export const PENDING_LABELS = {
   launch: 'Launch',
   edit: 'Edit',
   accept: 'Accept',
+  skip: 'Skip',
 } as const;
+
+export const PERMISSION_CAUSES = {
+  mode: 'Asked by the permission mode',
+  rule: 'Asked by a rule',
+  question: 'A question',
+  denials: 'Auto mode kept blocking',
+  unchecked: 'Auto mode could not check',
+} as const;
+
+export function grantsLine(grants: readonly string[]): string {
+  return `For the session: ${grants.join(', ')}`;
+}
 
 export const DISMISSED_REASON = 'dismissed by the supervisor';
 

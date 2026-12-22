@@ -1,67 +1,23 @@
 import { nextTick } from 'vue';
 import type { Center } from '../center/center.ts';
-import { type AgentView, type Card, cardOf } from './status.ts';
-import { type TreeSession, treeOf } from '../tree/tree.ts';
-import type { LaunchProposalView, PendingItem } from '@rucher/protocol';
+import { treeOf } from '../tree/tree.ts';
+import type { LaunchProposalView } from '@rucher/protocol';
 import type { Launcher, LaunchPreset } from '../launch/store.ts';
 import type { Desk } from './store.ts';
 
-// Opens an agent's pending gesture in the main's view: the main is selected, never the agent, and
-// the proposal opens once the selection settled, since a new selection closes the questions and triage
-// proposals.
-export async function openGesture(
+// Reads an agent's report over the session's view, carrying out `pick` when given. The session is
+// selected, never the agent, and the report opens once the selection settled, since a new selection
+// closes it.
+export async function openReport(
   desk: Pick<Desk, 'select'>,
   center: Pick<Center, 'open'>,
   session: string,
-  agent: AgentView,
-  served: boolean,
-  gesture: Card | null = served ? cardOf(agent) : null,
+  agent: string,
   pick?: string,
 ): Promise<void> {
-  if (!gesture) return;
   desk.select({ session, agent: null });
   await nextTick();
-  if (gesture === 'report') center.open({ type: gesture, session, agent: agent.name, pick });
-  else center.open({ type: gesture, session, agent: agent.name });
-}
-
-// Opens what waits, in the session's view; a terminal session's items are answered in its terminal.
-export async function openItem(
-  desk: Pick<Desk, 'select' | 'state'>,
-  center: Pick<Center, 'open'>,
-  launcher: Pick<Launcher, 'openProposal'>,
-  session: Pick<TreeSession, 'id' | 'served' | 'view'>,
-  item: PendingItem,
-): Promise<void> {
-  const main = { session: session.id, agent: null };
-  if (!session.served) {
-    desk.select(main);
-    return;
-  }
-  if (item.type === 'proposal') {
-    const proposal = session.view?.proposals.find((one) => `proposal:${one.id}` === item.id);
-    desk.select(main);
-    if (proposal) await openLaunchProposal(desk, launcher, session.id, proposal);
-    return;
-  }
-  if (item.type === 'permission' || item.type === 'session-question') {
-    desk.select(main);
-    await nextTick();
-    const id = item.id.slice('permission:'.length);
-    center.open({ type: 'permission', session: session.id, id });
-    return;
-  }
-  const agent = session.view?.agents.find((one) => one.name === item.agent);
-  if (!agent) return;
-  if (item.thread) {
-    desk.select(main);
-    await nextTick();
-    center.open({ type: 'thread', session: session.id, agent: agent.name, thread: item.thread.id });
-    return;
-  }
-  const card =
-    item.type === 'question' ? 'questions' : item.type === 'finding' ? 'triage' : 'report';
-  await openGesture(desk, center, session.id, agent, true, card);
+  center.open({ type: 'report', session, agent, pick });
 }
 
 export function launchAgent(

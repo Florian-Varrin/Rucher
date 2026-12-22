@@ -1,13 +1,7 @@
-import { createSSRApp, getCurrentInstance } from 'vue';
-import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
-import { type Client, type EventName, memoryTransportPair, type Thread } from '@rucher/protocol';
+import { type Client, type EventName, type Thread } from '@rucher/protocol';
 import { createChat, threadKey } from '../src/chat/store.ts';
 import { createDiscussions } from '../src/discussion/store.ts';
-import ThreadView from '../src/discussion/ThreadView.vue';
-import { createDesk } from '../src/desk/store.ts';
-import { serveMock } from '../src/mock/server.ts';
-import type { Platform } from '../src/platform/index.ts';
 import { plannedLine } from '../src/triage/triage.ts';
 
 function fakeClient(answers: Record<string, unknown> = {}) {
@@ -136,62 +130,4 @@ test('a settlement gives back the agents nobody launched, worded for the supervi
   expect(plannedLine(result.planned)).toBe(
     'Not launched: ask the session to start fix-cart (implement, findings 1, 2); fix-names (research, finding 3).',
   );
-});
-
-function mockPlatform(): Platform {
-  return {
-    id: 'web',
-    connect() {
-      const [client, server] = memoryTransportPair();
-      serveMock(server, undefined, 1);
-      return Promise.resolve(client);
-    },
-    startServer: () => Promise.resolve(),
-    notify: () => {},
-    editText: () => Promise.resolve(null),
-  };
-}
-
-test('the thread view opens under a way back to its card', async () => {
-  const chat = createChat();
-  const desk = createDesk(mockPlatform(), { attach: chat.attach });
-  await desk.start();
-  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
-  const opened = await createDiscussions(desk).open(session, 'redis-plan', 'question', 1);
-  const html = await renderToString(
-    createSSRApp(ThreadView, { desk, chat, session, agent: 'redis-plan', thread: opened.id }),
-  );
-  desk.stop();
-  expect(html).toContain('data-testid="thread-view"');
-  expect(html).toContain('data-testid="thread-back"');
-  expect(html).toContain('Back to the questions');
-});
-
-test('a message the server refuses goes back in the thread input', async () => {
-  const chat = createChat();
-  const desk = createDesk(mockPlatform(), { attach: chat.attach });
-  let view: { text: string; send: () => Promise<void> } | undefined;
-  const app = createSSRApp(ThreadView, {
-    desk,
-    chat,
-    session: 's1',
-    agent: 'plan',
-    thread: 7,
-  });
-  app.mixin({
-    created() {
-      const instance = getCurrentInstance() as unknown as { setupState: typeof view } | null;
-      view ??= instance?.setupState;
-    },
-  });
-  await renderToString(app);
-
-  // Detached from any server, the chat refuses every message.
-  view!.text = 'why not?';
-  await view!.send();
-  expect(view!.text).toBe('why not?');
-
-  chat.send = () => Promise.resolve(false);
-  await view!.send();
-  expect(view!.text).toBe('');
 });

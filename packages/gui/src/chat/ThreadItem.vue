@@ -1,16 +1,26 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
 import { imageUrl } from './images.ts';
-import type { ViewItem } from './thread.ts';
+import JobEvents from './JobEvents.vue';
+import ReplyLine from './ReplyLine.vue';
+import type { Received, ViewItem } from './thread.ts';
 import Markdown from './Markdown.vue';
 import WorkBlock from './WorkBlock.vue';
 import type { ToolCall } from './tools.ts';
 
-defineProps<{
+const props = defineProps<{
   item: ViewItem;
   label: string;
   waiting: (tool: ToolCall) => boolean;
+  jobTitle?: ((job: number) => string | undefined) | undefined;
+  receivedOf?:
+    | ((line: { id: string; received?: Received | undefined }) => Received | undefined)
+    | undefined;
 }>();
-const emit = defineEmits<{ agent: [name: string] }>();
+const received = (line: { id: string; received?: Received | undefined }) =>
+  props.receivedOf ? props.receivedOf(line) : line.received;
+const got = computed(() => (props.item.kind === 'event' ? received(props.item) : undefined));
+const open = ref(false);
 
 function contextLabel(lines: string[]): string {
   return `Context added by Rucher · ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`;
@@ -55,18 +65,27 @@ function contextLabel(lines: string[]): string {
           <li v-for="(line, index) in item.lines" :key="index">{{ line }}</li>
         </ul>
       </details>
-      <p v-else-if="item.kind === 'event'" class="event-line" data-testid="event">
-        {{ item.text }}
-      </p>
-      <button
-        v-else-if="item.kind === 'agent'"
-        type="button"
-        class="event-line agent-line"
-        :aria-label="`Open ${item.agent}: ${item.text}`"
-        @click="emit('agent', item.agent)"
-      >
-        {{ item.text }}
-      </button>
+      <template v-else-if="item.kind === 'event'">
+        <button
+          v-if="got"
+          type="button"
+          class="event-line unfold"
+          :aria-expanded="open"
+          data-testid="event"
+          @click="open = !open"
+        >
+          {{ item.text }} {{ open ? '▾' : '▸' }}
+        </button>
+        <p v-else class="event-line" data-testid="event">{{ item.text }}</p>
+        <pre v-if="got && open" class="received" data-testid="received-text">{{ got.text }}</pre>
+      </template>
+      <ReplyLine v-else-if="item.kind === 'reply'" :item="item" :received="received(item)" />
+      <JobEvents
+        v-else-if="item.kind === 'events'"
+        :item="item"
+        :job="item.job === null ? undefined : jobTitle?.(item.job)"
+        :received-of="received"
+      />
       <p v-else-if="item.kind === 'notice'" role="alert">{{ item.text }}</p>
     </div>
   </li>
@@ -156,21 +175,24 @@ function contextLabel(lines: string[]): string {
   color: var(--muted, #9c9c96);
   overflow-wrap: anywhere;
 }
-.agent-line {
+.unfold {
   all: unset;
   cursor: pointer;
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  overflow-wrap: anywhere;
+  font-size: var(--fs-s);
+  color: var(--muted);
 }
-.agent-line:hover {
-  color: var(--fg-2, #c9c9c4);
-}
-.agent-line:focus-visible {
+.unfold:focus-visible {
   outline: 2px solid var(--focus);
 }
-.agent .gutter {
-  color: var(--fg-2, #c9c9c4);
+.received {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: var(--fs-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 [role='alert'] {
   margin: 0;

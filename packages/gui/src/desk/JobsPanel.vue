@@ -18,6 +18,7 @@ const props = defineProps<{
   center?: Center | undefined;
   // The session in view.
   session?: TreeSession | undefined;
+  current?: string | null | undefined;
 }>();
 const emit = defineEmits<{ open: [item: PendingItem]; agent: [name: string] }>();
 const state = props.desk.state;
@@ -110,6 +111,7 @@ function move(event: KeyboardEvent): void {
               class="row"
               :data-testid="`item-${item.id}`"
               :data-type="item.type"
+              :aria-current="item.id === current ? 'true' : undefined"
               @click="emit('open', item)"
             >
               <span class="work">{{ waitingLines(item).work }}</span>
@@ -194,7 +196,8 @@ ul {
   background: none;
   text-align: left;
 }
-.row:hover {
+.row:hover,
+.row[aria-current='true'] {
   background: var(--selected);
 }
 .row:focus-visible {

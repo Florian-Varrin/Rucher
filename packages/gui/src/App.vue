@@ -2,15 +2,8 @@
 import type { PendingItem } from '@rucher/protocol';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import CenterView from './center/CenterView.vue';
-import {
-  centerCard,
-  closesCenter,
-  createCenter,
-  dockedPermission,
-  dockedReport,
-} from './center/center.ts';
+import { centerCard, closesCenter, createCenter } from './center/center.ts';
 import { composerFocused, focusComposer, submitComposer } from './center/gestures.ts';
-import ReportDock from './center/ReportDock.vue';
 import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
@@ -24,11 +17,11 @@ import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout, leaveSide } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
-import { openGesture, openItem, spawnAgent } from './desk/actions.ts';
+import { openLaunchProposal, openReport, spawnAgent } from './desk/actions.ts';
+import { createSeries } from './item/store.ts';
 import { launchActions } from './launch/commands.ts';
-import { type AgentView, cardOf } from './desk/status.ts';
+import type { AgentView } from './desk/status.ts';
 import JobsPanel from './desk/JobsPanel.vue';
-import PermissionCard from './desk/PermissionCard.vue';
 import { createDesk } from './desk/store.ts';
 import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
@@ -66,6 +59,14 @@ const desk = createDesk(currentPlatform(), {
   },
 });
 const center = createCenter();
+const series = createSeries({
+  desk,
+  chat,
+  items: (session) =>
+    treeOf(state)
+      .flatMap((item) => item.sessions)
+      .find((item) => item.id === session)?.pending ?? [],
+});
 const layout = createLayout();
 const state = desk.state;
 const paletteOpen = ref(false);
@@ -109,6 +110,7 @@ function revealFound(session: string, resume: boolean): void {
   workspaces.reveal({ session, agent: null });
   if (resume) desk.resumeSession(session).catch(fail);
 }
+const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
 const jobsView = ref<InstanceType<typeof JobsPanel> | null>(null);
 
@@ -121,9 +123,10 @@ const served = computed(() => (selectedSession.value?.served === true ? state.se
 const selectedThread = computed(() =>
   state.selected ? chat.threads[threadKey(state.selected)] : undefined,
 );
-const pendingItem = computed(() => {
-  const items = selectedSession.value?.pending ?? [];
-  return items.find((item) => item.agent === state.selected?.agent) ?? items[0];
+const openedItem = computed(() => {
+  const current = series.state;
+  if (current.session !== selectedSession.value?.id || state.selected?.agent) return undefined;
+  return current.item ?? undefined;
 });
 const sessionsOfWorkspace = computed(() =>
   (treeOf(state).find((item) => item.name === workspace.value)?.sessions ?? []).filter(
@@ -158,7 +161,12 @@ const host: CommandHost = {
     return state.selected !== null;
   },
   get canOpenPending() {
-    return served.value !== null && pendingItem.value !== undefined;
+    if (view.current !== 'sessions') return false;
+    return openedItem.value !== undefined || (selectedSession.value?.pending.length ?? 0) > 0;
+  },
+  get canOpenDetail() {
+    const type = openedItem.value?.detail?.type;
+    return view.current === 'sessions' && type !== undefined && type !== 'raw';
   },
   get canModify() {
     return served.value !== null && (selectedSession.value?.view?.waiting.length ?? 0) > 0;
@@ -201,6 +209,7 @@ const host: CommandHost = {
     if (served.value) void spawnAgent(desk, launcher, served.value.session, {});
   },
   focusComposer() {
+    series.leave();
     center.close();
     void focusComposer();
   },
@@ -240,7 +249,14 @@ const host: CommandHost = {
   },
   openPending() {
     const session = selectedSession.value;
-    if (session && pendingItem.value) open(pendingItem.value);
+    if (!session) return;
+    const opened = openedItem.value !== undefined;
+    center.close();
+    if (opened) series.skip();
+    else open();
+  },
+  openDetail() {
+    if (openedItem.value) detail(openedItem.value);
   },
   async next(args) {
     const [name, action, ...rest] = args.split(/\s+/).filter(Boolean);
@@ -252,8 +268,9 @@ const host: CommandHost = {
     const found = waitingAgent(name);
     if (typeof found === 'string') return found;
     const { session, agent } = found;
-    const card = action ? 'report' : (cardOf(agent) ?? 'report');
-    await openGesture(desk, center, session, agent, true, card, action);
+    const item = selectedSession.value?.pending.find((one) => one.agent === agent.name);
+    if (action || !item) await openReport(desk, center, session, agent.name, action);
+    else open(item.id);
     return null;
   },
   async modify(args) {
@@ -300,10 +317,61 @@ const host: CommandHost = {
   show: (next) => view.set(next),
 };
 
-function open(item: PendingItem): void {
-  const session = selectedSession.value;
-  if (session) void openItem(desk, center, launcher, session, item);
+// Opens a waiting item of the session in view, the first one without an id.
+function open(item?: string): void {
+  const session = selectedSession.value?.id;
+  if (!session) return;
+  desk.select({ session, agent: null });
+  center.close();
+  series.open(session, item);
+  void nextTick(() => chatView.value?.focusItem());
 }
+
+function detail(item: PendingItem): void {
+  const session = selectedSession.value?.id;
+  const about = item.detail;
+  if (!session || !about || about.type === 'raw') return;
+  const type = about.type === 'triage' ? 'triage' : 'report';
+  center.open({ type, session, agent: about.agent });
+}
+
+function editProposal(item: PendingItem): void {
+  const session = selectedSession.value;
+  const proposal = session?.view?.proposals.find((one) => `proposal:${one.id}` === item.id);
+  if (!session || !proposal) return;
+  series.leave();
+  void openLaunchProposal(desk, launcher, session.id, proposal);
+}
+
+async function openItemsOf(session: string, agent: string, thread?: number): Promise<void> {
+  await desk.refresh().catch(fail);
+  if (selectedSession.value?.id !== session) return;
+  const item = selectedSession.value.pending.find(
+    (one) => one.agent === agent && (thread === undefined || one.thread?.id === thread),
+  );
+  if (item) open(item.id);
+}
+
+watch(
+  () => JSON.stringify(selectedSession.value?.pending),
+  () => {
+    if (series.state.session === selectedSession.value?.id) series.sync();
+  },
+);
+watch(
+  () => [state.selected?.session, state.selected?.agent],
+  ([session, agent]) => {
+    if (session !== series.state.session || agent) series.leave();
+  },
+);
+watch(
+  () => series.state.item?.id,
+  (current, before) => {
+    if (!current && before && !center.state.view.type.startsWith('report')) {
+      void focusComposer();
+    }
+  },
+);
 
 function openAgent(name: string): void {
   const session = state.selected?.session;
@@ -354,7 +422,10 @@ const slash = computed(() => slashCommands(COMMANDS, host));
 
 function onKey(event: KeyboardEvent): void {
   const command = dispatch(COMMANDS, event, host, {
-    typing: isTyping(event.target),
+    // Letters and digits belong to the open item, not to the app.
+    typing:
+      isTyping(event.target) ||
+      (event.target as Element | null)?.closest?.('[data-testid="item-dock"]') != null,
     modal: paletteOpen.value || document.querySelector('dialog[open]') !== null,
   });
   if (command) event.stopPropagation();
@@ -369,31 +440,7 @@ watch(
   },
   { immediate: true },
 );
-const docked = computed(() => dockedReport(center.state.view, state.selected));
 const panel = computed(() => centerCard(center.state.view) !== null);
-const asked = computed(() => {
-  const view = dockedPermission(center.state.view, state.selected);
-  if (!view) return null;
-  for (const runner of state.snapshot?.runners ?? []) {
-    const permission = runner.permissions.find((item) => item.id === view.id);
-    if (runner.session === view.session && permission) {
-      return { permission, who: runner.agent ?? selectedSession.value?.name ?? '' };
-    }
-  }
-  return null;
-});
-const dock = ref<HTMLElement | null>(null);
-watch(
-  () => [center.state.view.type, asked.value === null] as const,
-  ([type, gone]) => {
-    if (type === 'permission' && gone) center.close();
-  },
-);
-watch(
-  () => center.state.asked,
-  () => void nextTick(() => dock.value?.focus()),
-);
-
 for (const side of ['left', 'right'] as const) {
   watch(
     () => layout.hidden[side],
@@ -415,19 +462,9 @@ watch(
     state.opening = null;
     workspaces.reveal({ session: session.id, agent: null });
     const item = session.pending.find((one) => one.agent === wanted.agent);
-    if (item) void openItem(desk, center, launcher, session, item);
+    if (item) void nextTick(() => open(item.id));
   },
 );
-
-// A closed agent's line has nothing left to open.
-function openLogged(name: string): void {
-  const session = state.selected?.session;
-  const found = treeOf(state)
-    .flatMap((item) => item.sessions)
-    .find((item) => item.id === session);
-  const agent = found?.view?.agents.find((item) => item.name === name);
-  if (session && agent) void openGesture(desk, center, session, agent, found!.served);
-}
 
 watch(
   () => [state.selected?.session, state.selected?.agent],
@@ -438,7 +475,9 @@ watch(
 watch(
   () => center.state.view.type,
   (type, before) => {
-    if (type === 'chat' && before !== 'chat') void focusComposer();
+    if (type !== 'chat' || before === 'chat') return;
+    if (openedItem.value) void nextTick(() => chatView.value?.focusItem());
+    else void focusComposer();
   },
 );
 watch(workspace, (name) => {
@@ -516,7 +555,13 @@ onUnmounted(() => {
       <Splitter v-show="!layout.hidden.left" :layout="layout" side="left" label="Resize the tree" />
       <main class="center" data-testid="panel-center">
         <div class="stage">
-          <CenterView v-if="panel" :desk="desk" :chat="chat" :launcher="launcher" :center="center">
+          <CenterView
+            v-if="panel"
+            :desk="desk"
+            :launcher="launcher"
+            :center="center"
+            @items="openItemsOf"
+          >
             <template #lead>
               <button
                 type="button"
@@ -544,13 +589,17 @@ onUnmounted(() => {
           </CenterView>
           <Chat
             v-show="!panel"
+            ref="chatView"
+            :series="series"
+            @edit="editProposal"
+            @detail="detail"
+            @pending="open()"
             :desk="desk"
             :chat="chat"
             :launcher="launcher"
             :references="references"
             :commands="slash"
             @palette="openPalette()"
-            @agent="openLogged"
           >
             <template #lead>
               <button
@@ -576,34 +625,6 @@ onUnmounted(() => {
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM12 4v12" /></svg>
               </button>
             </template>
-            <template #dock>
-              <ReportDock
-                v-if="docked"
-                :desk="desk"
-                :chat="chat"
-                :launcher="launcher"
-                :center="center"
-                :session="docked.session"
-                :agent="docked.agent"
-                :pick="docked.pick"
-              />
-              <div
-                v-else-if="asked"
-                ref="dock"
-                class="dock"
-                tabindex="-1"
-                data-testid="permission-dock"
-                @keydown.esc="center.close()"
-              >
-                <PermissionCard
-                  :key="asked.permission.id"
-                  :desk="desk"
-                  :permission="asked.permission"
-                  :who="asked.who"
-                />
-                <button type="button" @click="center.close()">Close</button>
-              </div>
-            </template>
           </Chat>
         </div>
         <StatusLine
@@ -611,7 +632,7 @@ onUnmounted(() => {
           :desk="desk"
           :session="selectedSession"
           :workspace="workspaces.active.value"
-          :composing="!panel"
+          :composing="!panel && !openedItem"
         />
       </main>
       <Splitter
@@ -632,7 +653,8 @@ onUnmounted(() => {
           :chat="chat"
           :center="center"
           :session="selectedSession"
-          @open="open"
+          :current="openedItem?.id"
+          @open="(item) => open(item.id)"
           @agent="openAgent"
         />
       </div>

@@ -15,8 +15,6 @@ const props = defineProps<{
   desk: Desk;
   session: string;
   agent: string | null;
-  // Under the main's chat: the report folds away until asked for.
-  dock?: boolean;
   // An option already chosen, as it is typed: carried out once the report is read.
   pick?: string | undefined;
   // Changes when the card is asked for again while it shows.
@@ -63,7 +61,6 @@ const state = reactive({
   },
 });
 
-const expanded = ref(!props.dock);
 const name = computed(() => state.summary?.agent.name ?? props.agent);
 const options = computed(() => state.summary?.options ?? []);
 // The option Enter validates, wherever the focus is in the card.
@@ -235,27 +232,14 @@ watch(
 <template>
   <section
     ref="root"
-    :class="['card', { dock }]"
+    class="card"
     tabindex="-1"
     data-testid="report-card"
     aria-labelledby="report-title"
     @keydown="shortcut"
   >
     <header>
-      <h2 v-if="dock" id="report-title" class="dock-title">
-        <template v-if="name">{{ name }} · </template>Report read? Next:
-        <button
-          v-if="state.summary"
-          type="button"
-          class="toggle"
-          data-testid="report-full"
-          :aria-expanded="expanded"
-          @click="expanded = !expanded"
-        >
-          {{ expanded ? 'hide the report' : 'full report' }}
-        </button>
-      </h2>
-      <h2 v-else id="report-title">
+      <h2 id="report-title">
         <template v-if="state.summary">
           <span aria-hidden="true">{{ statusEmoji(state.summary.agent.status) }}</span>
           {{ state.summary.agent.name }}
@@ -278,7 +262,7 @@ watch(
       No agent waits on you.
     </p>
 
-    <section v-if="state.summary && expanded" class="summary" data-testid="report-summary">
+    <section v-if="state.summary" class="summary" data-testid="report-summary">
       <p v-if="state.summary.step" class="muted" data-testid="report-step">
         Workflow {{ state.summary.step.run.name }} (run {{ state.summary.step.run.id }}): step
         {{ state.summary.step.index + 1 }}/{{ state.summary.step.run.steps.length }}
@@ -514,34 +498,6 @@ watch(
 </template>
 
 <style scoped>
-.card.dock {
-  max-height: 55%;
-  overflow-y: auto;
-  flex: none;
-  padding: 8px 12px;
-  background: var(--panel-2);
-  border-top: 1px solid var(--border-strong);
-}
-.dock-title {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  font-weight: 500;
-  color: var(--fg-2);
-}
-.toggle {
-  padding: 1px 8px;
-  font-size: var(--fs-s);
-  background: transparent;
-}
-.dock .options {
-  flex-direction: row;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-.dock .options button {
-  width: auto;
-}
 .card {
   padding: 16px 20px;
   font-size: var(--fs);

@@ -13,6 +13,7 @@ import {
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyReply,
   type ChatEvent,
   endTurn,
   loadHistory,
@@ -417,6 +418,13 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
       });
       client.on('chat.compacting', (event) => {
         thread({ session: event.session, agent: event.agent ?? null }).compactAsked = false;
+      });
+      client.on('reply.changed', ({ session, line }) => {
+        applyReply(thread({ session, agent: null }), line);
+      });
+      client.on('line.received', ({ session, lines }) => {
+        const { receipts } = thread({ session, agent: null });
+        for (const { id, at, text } of lines) receipts[id] = { at, text };
       });
       client.on('main.context', (event) => {
         addContext(

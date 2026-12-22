@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import type { MethodResult } from '@rucher/protocol';
+import type { MethodResult, PendingItem } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk, Target } from '../desk/store.ts';
+import ItemDock from '../item/ItemDock.vue';
+import type { Series } from '../item/store.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
 import { sessionState } from '../desk/status.ts';
@@ -22,8 +24,14 @@ const props = defineProps<{
   references: References;
   // What `/` offers on top of the harness's own commands.
   commands?: readonly SlashCommand[] | undefined;
+  series?: Series | undefined;
 }>();
-const emit = defineEmits<{ palette: []; agent: [name: string] }>();
+const emit = defineEmits<{
+  palette: [];
+  edit: [item: PendingItem];
+  detail: [item: PendingItem];
+  pending: [];
+}>();
 const state = props.desk.state;
 
 const session = computed(() => {
@@ -54,6 +62,14 @@ const run = computed(() => {
   return session.value?.view?.runTag ?? summary.value?.runTag ?? null;
 });
 const archived = computed(() => session.value?.age === 'archived');
+const item = computed(() => {
+  const current = props.series?.state;
+  return current && current.session === session.value?.id && !agent.value ? current.item : null;
+});
+const waiting = computed(() => (agent.value ? 0 : (session.value?.pending.length ?? 0)));
+const jobTitle = (job: number) => session.value?.view?.jobs.find((one) => one.id === job)?.title;
+const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
+defineExpose({ focusItem: () => itemDock.value?.focus() });
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
 const recipient = computed(() => (interactive.value ? sessionName.value : targetName.value));
@@ -387,30 +403,54 @@ function setMode(mode: StreamMode): void {
         :running="running"
         :permissions="permissions"
         :compacting="compacting"
-        @agent="(name) => emit('agent', name)"
+        :job-title="jobTitle"
       />
-      <slot v-if="served" name="dock" />
-      <ComposerPane
-        ref="composerPane"
+      <ItemDock
+        v-if="item && series"
+        :key="series.state.revision"
+        ref="itemDock"
         :desk="desk"
         :chat="chat"
-        :launcher="launcher"
-        :references="references"
-        :commands="commands"
-        :session="session"
-        :agent="agent"
-        :target="target"
-        :thread="thread"
-        :target-name="targetName"
-        :recipient="recipient"
-        :interactive="interactive"
-        :served="served"
-        :running="running"
-        :permissions="permissions"
-        :compacting="compacting"
-        :attach="attachToServer"
-        @sent="threadPane?.followBottom()"
+        :series="series"
+        :session="session.id"
+        :item="item"
+        :kept="chat.field.text"
+        @edit="(one) => emit('edit', one)"
+        @detail="(one) => emit('detail', one)"
       />
+      <button
+        v-else-if="waiting > 0"
+        type="button"
+        class="count"
+        data-testid="waiting-counter"
+        @click="emit('pending')"
+      >
+        {{ waiting }} waiting on you <span>· Alt+N to open</span>
+      </button>
+      <!-- Hidden, not removed: what is being written comes back, images included. -->
+      <div v-show="!item" class="composer-pane">
+        <ComposerPane
+          ref="composerPane"
+          :desk="desk"
+          :chat="chat"
+          :launcher="launcher"
+          :references="references"
+          :commands="commands"
+          :session="session"
+          :agent="agent"
+          :target="target"
+          :thread="thread"
+          :target-name="targetName"
+          :recipient="recipient"
+          :interactive="interactive"
+          :served="served"
+          :running="running"
+          :permissions="permissions"
+          :compacting="compacting"
+          :attach="attachToServer"
+          @sent="threadPane?.followBottom()"
+        />
+      </div>
     </template>
   </section>
 </template>
@@ -575,6 +615,25 @@ h2 {
 kbd {
   font-family: var(--mono);
   color: var(--muted, #9c9c96);
+}
+.composer-pane {
+  flex: none;
+}
+.count {
+  all: unset;
+  cursor: pointer;
+  padding: 4px 18px;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: var(--fs-l);
+}
+.count span {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--fs);
+}
+.count:focus-visible {
+  outline: 2px solid var(--focus);
 }
 .empty {
   padding: 2rem 1rem;

@@ -26,20 +26,6 @@ export function stepLabel(agent: Pick<AgentView, 'step'>): string | null {
   return step ? `${step.workflow} ${step.index + 1}/${step.of}` : null;
 }
 
-export type Card = 'questions' | 'triage' | 'report';
-
-// The card a waiting agent opens, from the action the server computed; none while it works or is
-// blocked. A discussing agent opens what is still to decide.
-export function cardOf(agent: AgentView): Card | null {
-  if (agent.blocked || agent.status === 'running') return null;
-  if (agent.status === 'answer') return 'questions';
-  if (agent.action === 'discuss') {
-    if ((agent.detail.questions ?? 0) > 0) return 'questions';
-    return (agent.detail.findings?.pending ?? 0) > 0 ? 'triage' : 'report';
-  }
-  return agent.action === 'triage' ? 'triage' : 'report';
-}
-
 // A session's activity, and its age once it is neither running nor recent.
 export function sessionState(session: { activity: SessionActivity; age: SessionAge }): string {
   return session.age === 'recent' || session.activity !== 'idle'

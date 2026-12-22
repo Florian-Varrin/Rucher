@@ -14,6 +14,10 @@ const TYPES: Record<string, Item['type']> = {
   blocked: 'blocked',
 };
 
+function option(id: string, label: string, role: Item['options'][number]['role'] = 'act') {
+  return { id, label, recommended: false, role, turn: false, ask: [] };
+}
+
 function item(id: string, type: Item['type'], agent: string | null, title: string): Item {
   return {
     id,
@@ -24,8 +28,13 @@ function item(id: string, type: Item['type'], agent: string | null, title: strin
     title,
     text: title,
     note: null,
-    options: [],
-    freeText: null,
+    options:
+      type === 'permission'
+        ? [option('allow', 'Allow once'), option('deny', 'Deny')]
+        : type === 'session-question'
+          ? []
+          : [option('later', 'Later', 'later')],
+    freeText: type === 'permission' ? 'Deny, and say why' : null,
     detail: null,
     at: '2026-01-01T09:00:00.000Z',
   };
@@ -37,14 +46,29 @@ export function withPending(view: View, runners: Snapshot['runners']): View {
     ...(runners ?? [])
       .filter((runner) => runner.session === view.id)
       .flatMap((runner) =>
-        runner.permissions.map((permission) =>
-          item(
+        runner.permissions.map((permission) => ({
+          ...item(
             `permission:${permission.id}`,
             permission.question ? 'session-question' : 'permission',
             runner.agent ?? null,
             `${runner.agent ?? view.name} asks to use ${permission.tool}`,
           ),
-        ),
+          text: permission.line,
+          ...(permission.question
+            ? {
+                question: permission.question,
+                options: [
+                  ...(permission.question.questions[0]?.options.map((each) =>
+                    option(each.label, each.label),
+                  ) ?? []),
+                  option('skip', 'Skip', 'close'),
+                ],
+                freeText: 'Something else',
+              }
+            : {
+                detail: { type: 'raw' as const, text: JSON.stringify(permission.raw, null, 2) },
+              }),
+        })),
       ),
     ...view.waiting
       .filter((agent) => !agent.blocked && agent.status !== 'running')

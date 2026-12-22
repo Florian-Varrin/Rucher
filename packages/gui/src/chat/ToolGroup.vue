@@ -66,6 +66,9 @@ const opens = computed(
       @click="toggleInPlace('tools', $event.currentTarget as Element)"
     >
       <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
+      <svg class="icon" viewBox="0 0 18 18" aria-hidden="true">
+        <path d="M3 5l4 4-4 4M9.5 13H15" />
+      </svg>
       <span class="summary" data-testid="tool-group-summary">{{ summary }}</span>
       <span v-if="running" class="pending" data-testid="tool-group-running">· {{ running }} …</span>
       <span v-if="failed.length > 0" class="failed" data-testid="tool-group-failed"
@@ -121,6 +124,17 @@ const opens = computed(
 }
 .chevron {
   width: 0.8em;
+}
+.icon {
+  flex: none;
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .line {
   overflow: hidden;

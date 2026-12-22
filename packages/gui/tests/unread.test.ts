@@ -94,7 +94,9 @@ test('the separator goes above the first unseen reply, never above own messages 
   expect(place([reply(1), typed(3), call(4)])).toBeNull();
   expect(place([reply(1), reply(2)])).toBeNull();
   expect(place([reply(1), { ...reply(3), kind: 'event', role: 'user' }])).toEqual({ id: 'h3' });
-  expect(place([reply(1), { ...reply(3), kind: 'agent', about: 'plan' }])).toEqual({ id: 'h3' });
+  expect(place([reply(1), { ...reply(3), kind: 'agent', about: 'plan' }])).toEqual({
+    id: 'events-h3',
+  });
   expect(place([reply(40)], { start: 0, oldestAt: at(40) })).toBeNull();
 });
 

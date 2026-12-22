@@ -15,6 +15,8 @@ const props = defineProps<{
   testid?: string;
   rows?: number;
   enterSubmits?: boolean;
+  // Ctrl+Enter does nothing.
+  enterOnly?: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -88,7 +90,7 @@ onMounted(() => {
             {
               key: 'Mod-Enter',
               run: () => {
-                emit('submit');
+                if (!props.enterOnly) emit('submit');
                 return true;
               },
             },
@@ -156,7 +158,15 @@ watch(
   (text) => view?.dispatch({ effects: hint.reconfigure(placeholderText(text ?? '')) }),
 );
 
-defineExpose({ focus: () => view?.focus() });
+// What was typed outside the field goes at its end.
+function type(text: string): void {
+  if (!view) return;
+  view.focus();
+  const at = view.state.doc.length;
+  view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+}
+
+defineExpose({ focus: () => view?.focus(), type });
 </script>
 
 <template>

@@ -11,8 +11,8 @@ export function gutterLabel(item: ViewItem, who: string, agent: boolean, brief: 
       return 'server';
     case 'notice':
       return '!';
-    case 'agent':
-      return item.agent;
+    case 'reply':
+    case 'events':
     case 'tools':
     case 'work':
       return '';

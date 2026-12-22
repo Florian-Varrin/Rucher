@@ -136,6 +136,8 @@ export interface CommandHost {
   readonly composing: boolean;
   readonly hasSession: boolean;
   readonly canOpenPending: boolean;
+  // A waiting item is open and has more to read than it shows.
+  readonly canOpenDetail: boolean;
   readonly canModify: boolean;
   readonly canStream: boolean;
   readonly running: boolean;
@@ -159,6 +161,7 @@ export interface CommandHost {
   moveAgent(delta: 1 | -1): void;
   moveSession(delta: 1 | -1): void;
   openPending(): void;
+  openDetail(): void;
   // `[agent] [action]`; why it could not, or null.
   next(args: string): Promise<string | null>;
   // `<agent> <text>`; why it could not, or null.
@@ -292,7 +295,7 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
   },
   {
     id: 'pending',
-    label: 'Open the pending action',
+    label: 'Open what waits on you, or the next one',
     keys: [alt('KeyN')],
     slash: {
       name: 'next',
@@ -303,6 +306,13 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     },
     when: (host) => host.canOpenPending,
     run: (host) => host.openPending(),
+  },
+  {
+    id: 'detail',
+    label: 'Read what the open item is about',
+    keys: [{ code: 'KeyO', mod: true }],
+    when: (host) => host.canOpenDetail,
+    run: (host) => host.openDetail(),
   },
   {
     id: 'modify',

@@ -766,7 +766,7 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
       }),
     );
   const html = await render();
-  expect(html).toMatch(/data-testid="thought-summary"[^>]*>Thought 5s</);
+  expect(html).toMatch(/data-testid="thought-summary"[^>]*>Thought for 5s</);
   expect(html).toMatch(/data-testid="tool-group-summary"[^>]*>Edited 1 file, 1 search</);
   expect(html).toContain('✗ boom');
   expect(html).not.toContain('data-testid="reasoning"');

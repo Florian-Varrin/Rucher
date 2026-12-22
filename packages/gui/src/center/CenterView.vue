@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { Chat } from '../chat/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk } from '../desk/store.ts';
-import ThreadView from '../discussion/ThreadView.vue';
-import QuestionsCard from '../questions/QuestionsCard.vue';
+import type { Thread } from '@rucher/protocol';
+import ReportCard from '../report/ReportCard.vue';
 import TriageCard from '../triage/TriageCard.vue';
 import { type Center, centerCard } from './center.ts';
 import { createGestures } from './gestures.ts';
 
-const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher; center: Center }>();
+const props = defineProps<{ desk: Desk; launcher: Launcher; center: Center }>();
+const emit = defineEmits<{
+  // An agent's waiting items are answered at the bottom of the thread.
+  items: [session: string, agent: string, thread?: number];
+}>();
 const gestures = createGestures(props.desk, props.launcher, props.center);
 const card = computed(() => centerCard(props.center.state.view));
 const sessionName = computed(() => {
@@ -39,28 +42,19 @@ const sessionName = computed(() => {
       <slot name="trail" />
     </header>
     <div class="body">
-      <QuestionsCard
-        v-if="card.type === 'questions'"
-        :key="`questions-${card.agent}`"
+      <ReportCard
+        v-if="card.type === 'report'"
+        :key="`report-${card.agent ?? ''}`"
         :desk="desk"
         :session="card.session"
         :agent="card.agent"
+        :pick="card.pick"
+        :asked="center.state.asked"
         @close="center.close()"
         @done="(line) => center.finish(line)"
-        @next="(line) => gestures.openNext(card!.session, card!.agent, line)"
-        @discuss="(thread) => gestures.openThread(card!.session, thread)"
-      />
-      <ThreadView
-        v-else-if="card.type === 'thread'"
-        :key="`thread-${card.thread}`"
-        :desk="desk"
-        :chat="chat"
-        :session="card.session"
-        :agent="card.agent"
-        :thread="card.thread"
-        @back="(item) => center.open({ type: item, session: card!.session, agent: card!.agent })"
-        @close="center.close()"
-        @done="(line) => center.finish(line)"
+        @answer="(next) => emit('items', card!.session, next)"
+        @triage="(next) => center.open({ type: 'triage', session: card!.session, agent: next })"
+        @proposal="(id) => gestures.openProposal(card!.session, id)"
       />
       <TriageCard
         v-else
@@ -70,7 +64,7 @@ const sessionName = computed(() => {
         :agent="card.agent"
         @close="center.close()"
         @done="(line) => center.finish(line)"
-        @discuss="(thread) => gestures.openThread(card!.session, thread)"
+        @discuss="(thread: Thread) => emit('items', card!.session, card!.agent!, thread.id)"
       />
     </div>
   </section>

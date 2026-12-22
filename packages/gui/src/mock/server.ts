@@ -337,6 +337,8 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
   }
 
   const gestures = mockGestures(state, changed);
+  // Items answered here leave the list: the fixtures do not play what a reply does.
+  const replied = new Set<string>();
 
   function sessionView(session: unknown) {
     const view = state.workspaces
@@ -525,12 +527,32 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
             sessions: workspace.sessions.map((view) => {
               const shown = { ...view, attachable: attachableOf(view.agents) };
               // A state a caller gives is served as it is.
-              return given ? shown : withPending(shown, state.runners);
+              if (given) return shown;
+              const listed = withPending(shown, state.runners);
+              const pending = listed.pending.filter((item) => !replied.has(item.id));
+              return { ...listed, pending, waitingCount: pending.length };
             }),
           })),
         };
       case 'state.subscribe':
         return { seq: state.seq, resync: false };
+      case 'pending.reply': {
+        const view = sessionView(params.session);
+        const listed = withPending(view, state.runners).pending.filter(
+          (item) => !replied.has(item.id),
+        );
+        const at = listed.findIndex((item) => item.id === params.item);
+        if (at < 0) throw new Error(`${String(params.item)} no longer waits`);
+        const id = String(params.item);
+        if (id.startsWith('permission:')) {
+          handle('permission.resolve', {
+            id: id.slice('permission:'.length),
+            decision: params.option === 'deny' || params.option === 'skip' ? 'deny' : 'allow',
+          });
+        } else replied.add(id);
+        queueMicrotask(() => changed(view.id));
+        return { line: null, next: listed[at + 1]?.id ?? null };
+      }
       case 'permission.resolve': {
         const runner = state.runners.find((item) =>
           item.permissions.some((permission) => permission.id === params.id),

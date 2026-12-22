@@ -1,3 +1,4 @@
+import { plainLine } from '../chat/tools.ts';
 import type { JobView, PendingItem } from '@rucher/protocol';
 import type { AgentView, SessionView } from './status.ts';
 
@@ -26,7 +27,7 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
 
 // The two lines of a waiting row: the work, then who asks what.
 export function waitingLines(item: PendingItem): { work: string; what: string } {
-  const text = item.text.split('\n').find((line) => line.trim()) ?? '';
+  const text = plainLine(item.text.split('\n').find((line) => line.trim()) ?? '');
   if (!item.job) return { work: item.title, what: text };
   // A held tool call would otherwise read like a question.
   const what = item.type === 'permission' ? `${item.title} · ${text}` : item.title;

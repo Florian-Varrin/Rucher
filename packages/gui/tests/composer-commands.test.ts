@@ -4,7 +4,7 @@ import { renderToString } from 'vue/server-renderer';
 import { memoryTransportPair, type NextOptionData } from '@rucher/protocol';
 import { createCenter } from '../src/center/center.ts';
 import { type CompletionData, harnessName, ranked, suggest } from '../src/chat/complete.ts';
-import { openGesture } from '../src/desk/actions.ts';
+import { openReport } from '../src/desk/actions.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
@@ -200,7 +200,7 @@ test('an action opens the report card with its option, whatever card the agent h
   const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const survey = view.agents.find((item) => item.name === 'redis-survey')!;
   const center = createCenter();
-  await openGesture(desk, center, view.id, survey, true, 'report', 'inject');
+  await openReport(desk, center, view.id, survey.name, 'inject');
   expect(center.state.view).toEqual({
     type: 'report',
     session: view.id,

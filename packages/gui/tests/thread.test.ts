@@ -19,6 +19,8 @@ import {
   thoughtLabel,
   visibleItems,
   workItems,
+  applyReply,
+  receivedOf,
 } from '../src/chat/thread.ts';
 import { failureDetail, failureText, lineParts, rawText, workSummary } from '../src/chat/tools.ts';
 
@@ -126,11 +128,23 @@ test('history goes before the live items, without the messages they already hold
   expect(thread.history).toBe('loaded');
 });
 
-test('a reply line draws nothing and does not stop the match with the live stream', () => {
+const replyLine = (id: string, state: 'sent' | 'done' = 'sent') => ({
+  id,
+  item: 'question:1:1',
+  job: null,
+  at: '2026-12-02T00:00:00.000Z',
+  to: { type: 'agent' as const, name: 'cart' },
+  text: 'go on → cart',
+  sent: 'go on',
+  state,
+});
+
+test('a reply line is one line, updated in place from history and live', () => {
   const thread = newThread('messages');
   addUserMessage(thread, 'sent-1', 'hello');
   applyEvent(thread, { type: 'delta', session, messageId: 'm1', text: 'hi there' });
   endTurn(thread);
+  applyReply(thread, replyLine('r1', 'done'));
   const entry = (id: string, role: 'user' | 'assistant', body: string) => ({
     id,
     role,
@@ -142,10 +156,39 @@ test('a reply line draws nothing and does not stop the match with the live strea
     messages: [
       entry('h1', 'user', 'hello'),
       entry('h2', 'assistant', 'hi there'),
-      { ...entry('r1', 'assistant', 'go on → cart'), kind: 'reply' as const },
+      {
+        ...entry('r1', 'assistant', 'go on → cart'),
+        kind: 'reply' as const,
+        reply: replyLine('r1'),
+      },
     ],
   });
-  expect(thread.items.map((item) => item.id)).toEqual(['sent-1', 'm1']);
+  expect(thread.items.map((item) => item.id)).toEqual(['sent-1', 'm1', 'r1']);
+  applyReply(thread, { ...replyLine('r1', 'done'), text: 'go on → cart, again' });
+  expect(thread.items.at(-1)).toMatchObject({ line: { text: 'go on → cart, again' } });
+});
+
+test('consecutive agent lines of a job are one line, marked once the session read them', () => {
+  const thread = newThread('full');
+  const line = (id: string, job: number) => ({
+    type: 'message' as const,
+    session: 's1',
+    messageId: id,
+    kind: 'agent' as const,
+    about: 'a',
+    job,
+    text: id,
+    at: '2026-12-02T00:00:00.000Z',
+  });
+  thread.receipts['ag2'] = { at: '2026-12-02T00:00:01.000Z', text: 'agent a done' };
+  for (const event of [line('ag1', 1), line('ag2', 1), line('ag3', 2)]) applyEvent(thread, event);
+  const view = workItems(thread.items);
+  expect(view.map((item) => item.kind === 'events' && [item.job, item.events.length])).toEqual([
+    [1, 2],
+    [2, 1],
+  ]);
+  expect(receivedOf(thread, thread.items[1]!)?.text).toBe('agent a done');
+  expect(receivedOf(thread, thread.items[0]!)).toBeUndefined();
 });
 
 test('a later history load appends events the live stream never sent', () => {
@@ -505,16 +548,16 @@ test('the thought row sums the times it has, and names none it lacks', () => {
       { text: 'a', durationMs: 2400 },
       { text: 'b', durationMs: 5600 },
     ]),
-  ).toBe('Thought 8s');
+  ).toBe('Thought for 8s');
   expect(
     thoughtLabel([
       { text: 'a', durationMs: null },
       { text: 'b', durationMs: 3000 },
     ]),
-  ).toBe('Thought 3s');
+  ).toBe('Thought for 3s');
   expect(thoughtLabel([{ text: 'a', durationMs: null }])).toBe('Thought');
-  expect(thoughtLabel([{ text: 'a', durationMs: 200 }])).toBe('Thought <1s');
-  expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought 1m 35s');
+  expect(thoughtLabel([{ text: 'a', durationMs: 200 }])).toBe('Thought for <1s');
+  expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought for 1m 35s');
 });
 
 test('a stretch sums up in a few words by category, files once, the first three segments then +N', () => {
