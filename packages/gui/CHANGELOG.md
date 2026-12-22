@@ -1,5 +1,32 @@
 # @rucher/gui
 
+## 0.1.0-beta.2
+
+### Minor Changes
+
+- 6f84cce: `chat.history` reads a conversation's whole history across compactions and pages it by entry: `before` or `after` take an entry id, `limit` is 50 by default and at most 1000, and the result gives `start` and `total` in entries and `restarted: true` when the cursor was not found. An entry may carry the model's summarized thinking (`reasoning`, `reasoningMs`, which the harness now asks for) and its tool calls (`tools`, inputs trimmed to what a client shows). The GUI chat shows a "Thought" row and one summary row for each stretch of work, opens the main in full mode, loads older history as the reader scrolls up, and shows a thinking state while the model works.
+- 40baad4: `chat.send` takes `images` (PNG, JPEG, GIF or WebP, at most 5, 5 MB each and 10 MB in all) for the main and the agents, when the harness takes images (`RunnerInfo.images`); the text may be empty when images are sent. The history shows `[image]` where a message had one. The GUI pastes images into the message as thumbnails, checks the same limits before sending, keeps them when a send fails, and says so when the target takes none.
+- 446040e: The desktop app runs as a single instance with a tray icon, opens the agent when its notification is clicked (Linux), and takes files dropped or picked natively. `--interface rucher` on `rucher new` and `rucher resume` opens it. In the chat, Ctrl+S keeps the message as a draft, images included, and drafts survive a restart.
+- 446040e: Discuss an agent's question or finding in its own thread: `discussion.open`, `discussion.list` and `discussion.settle`, with `chat.send` and `chat.history` on a thread. The agent proposes an answer or a decision with the new `discussion_propose` tool, and the supervisor accepts it or leaves it for later. A thread turn stays apart from the agent's work: a direct message is refused with `THREAD_BUSY` meanwhile, and other actions reach the agent once the turn ends.
+- 40baad4: The GUI is driven from the keyboard: Alt shortcuts launch, focus the message field, the tree or the Desk, go to the main, walk the agents and sessions with the arrows, open the pending action, toggle the stream mode and vim, and stop; the palette shows each command's keys, and Tab moves through every field. Esc no longer interrupts a run: a Stop button and Alt+X do. Every multi-line field is a CodeMirror editor that follows the global vim toggle. The chat footer shows a status line (model, context use, effort) with a warning before compaction, and a tree row shows its details on the name row.
+- 446040e: A waiting agent can be put off: Later sends it to the end of the queue, and Later after another agent brings it back to the head once that one has handed in or closed (`agent.later`, or the `later` and `later_after` steps of `agent_step`). It takes the pin off a pinned item.
+- 40baad4: Launches go through launch proposals: the supervisor writes an instruction (`launch.request`), the main prepares the proposal with the new `launch_prepare` tool (`launch.prepare`: kind, name, task, mission, model, attachments), and the supervisor confirms it with `agent.create` and its `proposal`, or dismisses it (`launch.dismiss`). Proposals are stored in Carnet and listed in the session view. The GUI's launch dialog opens on the instruction with an optional kind or workflow, sends it to the main or launches directly after showing the proposal, shows the proposals waiting on the Desk, and offers each kind and workflow in the palette. Chat and workflow spawns keep `agent.create` without a proposal. A kind that takes a target (`kinds.list` gives each kind's `target`) gets it on the request and the proposal, and `launch.suggest` reports a bad target as a problem. `agent.create` with a `proposal` takes `name` and `task` from it, and fields the client sends override the proposal's. The name of an open proposal counts as taken, and a launch or a proposal on an archived session is refused with `SESSION_ARCHIVED`.
+- 446040e: Breaking change: the server decides and the clients only show. Each waiting item comes with its next actions, carried out by the new `agent.next`; findings come with their order, recommended route and route options; sessions with what they allow (`can`), their mode and title; agents with their step and lines; questions with their options, answered by index; tool calls and permissions with a readable line and the full input; harnesses with their capabilities; the kind and workflow editors with their defaults and resolved draft. The server also keeps the agents' log in the main's chat history and tells clients when the supervisor is needed. After a triage it launches the fix agents, or leaves a launch proposal with the reason when it cannot. These protocol fields are required, so an older client is refused.
+- 40baad4: Breaking change: the protocol moves to version 3. A `PROTOCOL_MISMATCH` error carries the server's version and how many runners it has and how many are busy, `rucher version --json` gives the CLI's versions, and `rucher server start` no longer fails when a server of another protocol is running. The GUI checks the server and the CLI before it connects: an outdated server is restarted on its own, after a confirmation only when agents are working, and an outdated CLI gets a warning that names the command to update it, instead of schema errors.
+- 446040e: A launch can carry the steps that follow it: `then` on `agent.create`, `agent_start` and launch proposals makes an inline workflow, with chains suggested by `launch.suggest` and a selector in the GUI. Its steps are fixed at launch, and the supervisor is asked between two steps. A workflow can also loop between any two kinds, not only on a review. While a loop runs, its target is held: applying, promoting or reviewing it is refused with `TARGET_HELD`.
+
+### Patch Changes
+
+- Updated dependencies [6f84cce]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+- Updated dependencies [446040e]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+  - @rucher/protocol@0.4.0-beta.3
+
 ## 0.1.0-beta.1
 
 ### Minor Changes

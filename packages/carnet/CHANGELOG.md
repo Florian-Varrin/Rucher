@@ -1,5 +1,27 @@
 # @rucher/carnet
 
+## 0.7.0-beta.3
+
+### Minor Changes
+
+- 446040e: Discuss an agent's question or finding in its own thread: `discussion.open`, `discussion.list` and `discussion.settle`, with `chat.send` and `chat.history` on a thread. The agent proposes an answer or a decision with the new `discussion_propose` tool, and the supervisor accepts it or leaves it for later. A thread turn stays apart from the agent's work: a direct message is refused with `THREAD_BUSY` meanwhile, and other actions reach the agent once the turn ends.
+- 446040e: A waiting agent can be put off: Later sends it to the end of the queue, and Later after another agent brings it back to the head once that one has handed in or closed (`agent.later`, or the `later` and `later_after` steps of `agent_step`). It takes the pin off a pinned item.
+- 40baad4: Launches go through launch proposals: the supervisor writes an instruction (`launch.request`), the main prepares the proposal with the new `launch_prepare` tool (`launch.prepare`: kind, name, task, mission, model, attachments), and the supervisor confirms it with `agent.create` and its `proposal`, or dismisses it (`launch.dismiss`). Proposals are stored in Carnet and listed in the session view. The GUI's launch dialog opens on the instruction with an optional kind or workflow, sends it to the main or launches directly after showing the proposal, shows the proposals waiting on the Desk, and offers each kind and workflow in the palette. Chat and workflow spawns keep `agent.create` without a proposal. A kind that takes a target (`kinds.list` gives each kind's `target`) gets it on the request and the proposal, and `launch.suggest` reports a bad target as a problem. `agent.create` with a `proposal` takes `name` and `task` from it, and fields the client sends override the proposal's. The name of an open proposal counts as taken, and a launch or a proposal on an archived session is refused with `SESSION_ARCHIVED`.
+- 446040e: Breaking change: the server decides and the clients only show. Each waiting item comes with its next actions, carried out by the new `agent.next`; findings come with their order, recommended route and route options; sessions with what they allow (`can`), their mode and title; agents with their step and lines; questions with their options, answered by index; tool calls and permissions with a readable line and the full input; harnesses with their capabilities; the kind and workflow editors with their defaults and resolved draft. The server also keeps the agents' log in the main's chat history and tells clients when the supervisor is needed. After a triage it launches the fix agents, or leaves a launch proposal with the reason when it cannot. These protocol fields are required, so an older client is refused.
+- 446040e: A launch can carry the steps that follow it: `then` on `agent.create`, `agent_start` and launch proposals makes an inline workflow, with chains suggested by `launch.suggest` and a selector in the GUI. Its steps are fixed at launch, and the supervisor is asked between two steps. A workflow can also loop between any two kinds, not only on a review. While a loop runs, its target is held: applying, promoting or reviewing it is refused with `TARGET_HELD`.
+
+### Patch Changes
+
+- Updated dependencies [6f84cce]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+- Updated dependencies [446040e]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+- Updated dependencies [40baad4]
+- Updated dependencies [446040e]
+  - @rucher/protocol@0.4.0-beta.3
+
 ## 0.7.0-beta.2
 
 ### Minor Changes
