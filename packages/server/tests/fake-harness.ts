@@ -229,8 +229,12 @@ export class FakeRunner implements Runner {
     this.output.close();
   }
 
-  readUsage(): Promise<LiveUsage> {
-    return Promise.resolve(this.live ?? { turnTokens: 0 });
+  // Holds readUsage() open.
+  usageGate: Promise<void> | undefined;
+
+  async readUsage(): Promise<LiveUsage> {
+    await this.usageGate;
+    return this.live ?? { turnTokens: 0 };
   }
 
   events(): AsyncIterable<RunnerEvent> {
@@ -249,6 +253,7 @@ type FakeHarness = Harness & {
   streamError?: Error;
   // What each new runner's reads find.
   live?: LiveUsage;
+  usageGate?: Promise<void> | undefined;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -258,6 +263,7 @@ export function fakeHarness(): FakeHarness {
     const runner = new FakeRunner(opts, resumed, forkedFrom);
     runner.died = harness.streamError;
     runner.live = harness.live;
+    runner.usageGate = harness.usageGate;
     runners.push(runner);
     return runner;
   };

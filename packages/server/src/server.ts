@@ -106,6 +106,7 @@ export interface ServerOptions {
 /** What the harness hooks pass on to a session's main, on a route that reaches it anyway. */
 export interface MainChannel {
   context(session: string, via: 'tool' | 'compaction'): string | undefined;
+  inThread(agent: number): boolean;
 }
 
 export interface HarnessStatus {
@@ -895,6 +896,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     relay = new Relay(store, feed);
     harness = options.harness(store, {
       context: (session, via) => runners.mainContext(session, via),
+      inThread: (agent) => runners.inThread(agent),
     });
     runners = new Runners({
       store,

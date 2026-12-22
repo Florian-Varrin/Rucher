@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace } from '@rucher/core';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -555,6 +555,12 @@ test('a message outside any thread and a thread message are refused while the ot
       text: 'hello',
     }),
   ).rejects.toMatchObject({ data: { code: 'THREAD_BUSY' } });
+  await expect(
+    client.request('chat.send', { session: session.id, target: { to: 'all' }, text: 'hello all' }),
+  ).rejects.toMatchObject({ data: { code: 'THREAD_BUSY' } });
+  expect(
+    ctx.harness.runners.flatMap((runner) => runner.sent).map((message) => message.text),
+  ).not.toContainEqual(expect.stringContaining('hello all'));
 });
 
 test('a thread message is refused while the agent is in an untagged turn', async () => {
@@ -610,4 +616,267 @@ test('two messages sent together to a new thread render the opening once and bot
   expect(await client.request('discussion.list', { session: session.id })).toMatchObject({
     threads: [{ id: thread.id }],
   });
+});
+
+// A plan agent whose thread turn is held open on a permission.
+async function inThreadTurn(entries: string[] = ['e1']) {
+  const ctx = await boot(entries);
+  const { client, session, harness } = ctx;
+  const id = await agentWith(ctx, 'plan', QUESTIONS);
+  const { thread } = await client.request('discussion.open', {
+    session: session.id,
+    agent: 'look',
+    item: 'question',
+    n: 1,
+  });
+  const asked = () => next(client, 'permission.requested', (payload) => payload.agent === 'look');
+  const say = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'thread', id: thread.id },
+      text,
+    });
+  const permission = asked();
+  await say('ask go');
+  const held = await permission;
+  const runner = lastRunner(harness, id);
+  const modify = (text: string) =>
+    client.request('agent.modify', { session: session.id, agent: 'look', text });
+  const sent = () =>
+    harness.runners.filter((item) => item.opts.agent?.id === id).flatMap((item) => item.sent);
+  const delivered = () => sent().filter((message) => message.text.includes('the fix'));
+  const history = async () =>
+    (await client.request('chat.history', { session: session.id, thread: thread.id })).messages.map(
+      (message) => message.id,
+    );
+  const allow = () => client.request('permission.resolve', { id: held.id, decision: 'allow' });
+  return { ...ctx, thread, runner, say, asked, modify, sent, delivered, history, allow };
+}
+
+test('wakes during a thread turn are held, then delivered in order outside the thread', async () => {
+  const entries = ['e1'];
+  const ctx = await inThreadTurn(entries);
+  const { client, modify, delivered, history, allow } = ctx;
+  times.clear();
+  entries.push('e2');
+  times.set('e2', new Date().toISOString());
+  await modify('the fix, first');
+  await modify('the fix, second');
+  expect(delivered()).toEqual([]);
+  const reply = next(client, 'chat.message', (payload) => payload.text.includes('the fix'));
+  await allow();
+  expect(await reply).not.toHaveProperty('thread');
+  expect(delivered().map((message) => message.text)).toEqual(['the fix, first\n\nthe fix, second']);
+  entries.push('e3');
+  times.set('e3', new Date(Date.now() + 60_000).toISOString());
+  expect(await history()).toEqual(['e2']);
+  times.clear();
+});
+
+test.each(['interrupted', 'failed', 'died'] as const)(
+  'a held wake is delivered when the thread turn is %s',
+  async (how) => {
+    const { client, session, thread, runner, modify, delivered } = await inThreadTurn();
+    await modify('the fix');
+    expect(delivered()).toEqual([]);
+    if (how === 'interrupted') {
+      await client.request('chat.interrupt', {
+        session: session.id,
+        target: { to: 'thread', id: thread.id },
+      });
+    } else if (how === 'failed') runner.report({ type: 'turn-end', reason: 'failed' });
+    else await runner.close();
+    await until(() => delivered().length === 1, 'the held message');
+    expect(delivered()[0]!.text).toBe('the fix');
+  },
+);
+
+test('a held wake is discarded when its agent is closed', async () => {
+  const { client, session, runner, modify, delivered } = await inThreadTurn();
+  await modify('the fix');
+  await client.request('agent.close', { session: session.id, agent: 'look' });
+  await until(() => runner.closed, 'the runner to stop');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(delivered()).toEqual([]);
+});
+
+test('a thread message does not overtake the held wakes', async () => {
+  const { say, asked, modify, sent, allow, client } = await inThreadTurn();
+  await modify('ask the fix');
+  const wake = asked();
+  await allow();
+  const held = await wake;
+  await expect(say('and why?')).rejects.toMatchObject({ data: { code: 'THREAD_BUSY' } });
+  await client.request('permission.resolve', { id: held.id, decision: 'allow' });
+  await expect
+    .poll(() =>
+      say('and why?').then(
+        () => true,
+        () => false,
+      ),
+    )
+    .toBe(true);
+  const texts = sent().map((message) => message.text);
+  expect(texts.findIndex((text) => text.includes('and why?'))).toBeGreaterThan(
+    texts.indexOf('ask the fix'),
+  );
+});
+
+test('a reply taken while the previous runner closes keeps its turn to itself', async () => {
+  const entries = ['e1'];
+  const ctx = await inThreadTurn(entries);
+  const { client, runner, say, asked, modify, delivered, history, allow } = ctx;
+  let release!: () => void;
+  runner.closeGate = new Promise((resolve) => (release = resolve));
+  await allow();
+  await until(() => runner.closed, 'the first runner to start closing');
+  const permission = asked();
+  const replied = say('ask again');
+  await modify('the fix');
+  release();
+  await replied;
+  const held = await permission;
+  expect(delivered()).toEqual([]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  times.clear();
+  entries.push('e2');
+  times.set('e2', new Date().toISOString());
+  const reply = next(client, 'chat.message', (payload) => payload.text === 'allowed');
+  await client.request('permission.resolve', { id: held.id, decision: 'allow' });
+  expect(await reply).toHaveProperty('thread');
+  await until(() => delivered().length === 1, 'the held message');
+  expect(await history()).toContain('e2');
+  times.clear();
+});
+
+// A plan agent's thread turn has ended and its runner is still closing.
+async function closingRunner() {
+  const ctx = await inThreadTurn();
+  const { client, session, harness, runner, allow } = ctx;
+  let release!: () => void;
+  runner.closeGate = new Promise((resolve) => (release = resolve));
+  await allow();
+  await until(() => runner.closed, 'the runner to start closing');
+  const id = runner.opts.agent!.id;
+  const runners = () => harness.runners.filter((item) => item.opts.agent?.id === id);
+  const before = runners().length;
+  return {
+    ...ctx,
+    // Once the server has read what was sent before it.
+    releaseOnceRead: async () => {
+      await client.request('agent.list', { session: session.id });
+      release();
+    },
+    started: () => runners().slice(before),
+  };
+}
+
+test('two replies to a thread while the runner closes join one turn on one new runner', async () => {
+  const { say, releaseOnceRead, started } = await closingRunner();
+  const replies = [say('ask one'), say('ask two')];
+  await releaseOnceRead();
+  await Promise.all(replies);
+  expect(started()).toHaveLength(1);
+  expect(started()[0]!.sent.map((message) => message.text.split('\n\n').at(-1))).toEqual([
+    'ask one',
+    'ask two',
+  ]);
+});
+
+test('closing the session while a message waits on a closing runner opens no other', async () => {
+  const { client, session, harness, modify, sent, releaseOnceRead, started } =
+    await closingRunner();
+  const modified = modify('the fix');
+  const closed = client.request('session.close', { session: session.id });
+  await releaseOnceRead();
+  await Promise.all([modified, closed]);
+  expect(started()).toHaveLength(0);
+  expect(harness.runners.filter((runner) => !runner.closed)).toEqual([]);
+  expect(sent().filter((message) => message.text.includes('the fix'))).toEqual([]);
+  await client.request('session.resume', { session: session.id });
+  await modify('the fix, again');
+  await until(() => started().length === 1, 'the resumed agent');
+  expect(started()[0]!.sent.map((message) => message.text)).toEqual(['the fix, again']);
+});
+
+// A cold agent whose start waits on its usage read, with two messages sent meanwhile.
+async function heldStart() {
+  const ctx = await boot([]);
+  const { client, session, harness } = ctx;
+  let release!: () => void;
+  harness.usageGate = new Promise((resolve) => (release = resolve));
+  // Its reply waits for the start.
+  const created = client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const own = () => harness.runners.filter((runner) => runner.opts.agent);
+  await until(() => own().length === 1, 'the runner');
+  delete harness.usageGate;
+  const runner = own()[0]!;
+  const say = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  const replies = [say('first'), say('second')];
+  // Once the server has read what was sent before it.
+  await client.request('agent.list', { session: session.id });
+  return { ...ctx, runner, own, created, replies, release };
+}
+
+test('messages sent while an agent starts arrive after its brief, in order', async () => {
+  const { runner, own, created, replies, release } = await heldStart();
+  expect(runner.sent).toEqual([]);
+  release();
+  await Promise.all([created, ...replies]);
+  expect(own()).toHaveLength(1);
+  expect(runner.sent).toHaveLength(3);
+  expect(runner.sent.slice(1).map((message) => message.text)).toEqual(['first', 'second']);
+});
+
+test('a failed start leaves no message waiting', async () => {
+  const { runner, created, replies, release } = await heldStart();
+  vi.spyOn(runner, 'send').mockRejectedValueOnce(new Error('brief refused'));
+  release();
+  await Promise.all([created, ...replies]);
+  expect(runner.sent.map((message) => message.text)).toEqual(['first', 'second']);
+});
+
+test.each(['agent.close', 'session.close'] as const)(
+  '%s while messages wait for the brief refuses them',
+  async (method) => {
+    const { client, session, runner, own, created, replies, release } = await heldStart();
+    const refused = Promise.all(
+      replies.map((reply) =>
+        expect(reply).rejects.toThrow(method === 'agent.close' ? /is closed/ : /is closing/),
+      ),
+    );
+    if (method === 'agent.close') {
+      await client.request(method, { session: session.id, agent: 'look' });
+    } else await client.request(method, { session: session.id });
+    await refused;
+    expect(runner.closed).toBe(true);
+    expect(runner.sent).toEqual([]);
+    expect(own()).toHaveLength(1);
+    release();
+    await created;
+  },
+);
+
+test('two modifies while the runner closes start one runner and arrive in order', async () => {
+  const { modify, releaseOnceRead, started } = await closingRunner();
+  const modified = [modify('the fix, first'), modify('the fix, second')];
+  await releaseOnceRead();
+  await Promise.all(modified);
+  expect(started()).toHaveLength(1);
+  expect(started()[0]!.sent.map((message) => message.text)).toEqual([
+    'the fix, first',
+    'the fix, second',
+  ]);
 });

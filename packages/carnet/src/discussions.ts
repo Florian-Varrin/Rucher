@@ -77,23 +77,33 @@ export function setDiscussionProposal(ctx: Ctx, id: number, proposal: Discussion
 }
 
 // A turn runs from the entry `startRef` of the agent's transcript to where the agent's next turn,
-// in any thread, begins: `endRef` is that entry, null for the last turn.
+// in any thread, begins: `endRef` is that entry, null for the last turn. `endedAt` also bounds it,
+// once its end was seen.
 export interface DiscussionTurn {
   startRef: string;
   endRef: string | null;
+  endedAt: string | null;
 }
 
 export function discussionTurns(ctx: Ctx, id: number): DiscussionTurn[] {
   const rows = ctx.db
     .prepare(
-      `SELECT t.start_ref,
+      `SELECT t.start_ref, t.ended_at,
          (SELECT n.start_ref FROM discussion_turns n JOIN discussions nd ON nd.id = n.discussion_id
           WHERE nd.agent_id = d.agent_id AND n.id > t.id ORDER BY n.id LIMIT 1) AS end_ref
        FROM discussion_turns t JOIN discussions d ON d.id = t.discussion_id
        WHERE t.discussion_id = ? ORDER BY t.id`,
     )
-    .all(id) as unknown as { start_ref: string; end_ref: string | null }[];
-  return rows.map((row) => ({ startRef: row.start_ref, endRef: row.end_ref }));
+    .all(id) as unknown as {
+    start_ref: string;
+    end_ref: string | null;
+    ended_at: string | null;
+  }[];
+  return rows.map((row) => ({
+    startRef: row.start_ref,
+    endRef: row.end_ref,
+    endedAt: row.ended_at,
+  }));
 }
 
 // `ref` is the newest entry of the agent's transcript before the turn's first message; the first
@@ -105,6 +115,15 @@ export function startDiscussionTurn(ctx: Ctx, id: number, ref: string): void {
   ctx.db
     .prepare('UPDATE discussions SET started_at_ref = ? WHERE id = ? AND started_at_ref IS NULL')
     .run(ref, id);
+}
+
+export function endDiscussionTurn(ctx: Ctx, id: number): void {
+  ctx.db
+    .prepare(
+      `UPDATE discussion_turns SET ended_at = ? WHERE id =
+         (SELECT max(id) FROM discussion_turns WHERE discussion_id = ?)`,
+    )
+    .run(ctx.now().toISOString(), id);
 }
 
 // Takes back the turn `startDiscussionTurn` recorded when its message never reached the agent.

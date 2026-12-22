@@ -189,6 +189,10 @@ export class Runners {
     refreshResources: (agent) => this.agents.refresh(agent),
   };
 
+  inThread(agent: number): boolean {
+    return this.agents.isAnsweringThread(agent);
+  }
+
   /** The main's last gauge; undefined until its runner ends a turn. */
   context(session: string): ContextGaugeView | undefined {
     return this.live.get(session)?.context;
@@ -501,10 +505,15 @@ export class Runners {
         return true;
       }
       case 'all': {
-        const { session } = this.resolve(reference);
+        const { carnet, session } = this.resolve(reference);
         const working = this.agents.working(session.id);
+        // Refused before anything is sent: a broadcast reaches everyone or nobody.
+        for (const agent of carnet.agents.list(session.id)) this.agents.refuseDuringThread(agent);
         await this.sendMain(session.id, input);
-        for (const id of working) await this.agents.send(id, input);
+        // A thread may have opened while the main took it.
+        for (const id of working) {
+          if (!this.agents.isAnsweringThread(id)) await this.agents.send(id, input);
+        }
         return true;
       }
       case 'thread': {

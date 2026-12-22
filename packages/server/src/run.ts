@@ -34,8 +34,11 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
       if (queued) parts.push(queued);
       return parts.length > 0 ? parts.join('\n\n') : undefined;
     },
+    // A thread turn owes no agent_done, even once a gesture has set its agent back to work.
     stop: (session, agent) =>
-      agent === undefined ? undefined : store.forSession(session).agents.stopNudge(agent),
+      agent === undefined || main.inThread(agent)
+        ? undefined
+        : store.forSession(session).agents.stopNudge(agent),
   };
 }
 

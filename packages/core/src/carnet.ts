@@ -88,6 +88,7 @@ import {
   setDiscussionProposal,
   startDiscussionTurn,
   undoDiscussionTurn,
+  endDiscussionTurn,
   discussionTurns,
   settleDiscussions,
 } from '@rucher/carnet';
@@ -755,6 +756,7 @@ export class Carnet {
     startTurn: (id: number, ref: string) =>
       this.write(() => startDiscussionTurn(this.ctx, id, ref)),
     undoTurn: (id: number, ref: string) => this.write(() => undoDiscussionTurn(this.ctx, id, ref)),
+    endTurn: (id: number) => this.write(() => endDiscussionTurn(this.ctx, id)),
     message: (discussion: Discussion, text: string) => threadMessage(this, discussion, text),
   };
 

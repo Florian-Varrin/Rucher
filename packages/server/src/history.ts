@@ -35,6 +35,7 @@ export interface HistoryQuery {
 export interface ThreadTurn {
   startRef: string;
   endRef: string | null;
+  endedAt: string | null;
 }
 
 /**
@@ -69,7 +70,10 @@ export async function threadHistory(
     const from = after(turn.startRef);
     const to = turn.endRef === null ? all.length : after(turn.endRef);
     if (from === null || to === null) continue;
-    for (let index = from; index < to; index++) kept.add(index);
+    for (let index = from; index < to; index++) {
+      const at = all[index]!.at;
+      if (turn.endedAt === null || !at || at <= turn.endedAt) kept.add(index);
+    }
   }
   const entries = all.filter(
     (entry, index) => kept.has(index) && (settledAt === null || !entry.at || entry.at <= settledAt),

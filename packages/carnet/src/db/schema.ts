@@ -1057,6 +1057,8 @@ END;
 `,
   // Why a proposal the server made was not launched, for the supervisor to read.
   `ALTER TABLE launch_proposals ADD COLUMN problem TEXT;`,
+  // When a thread's turn ended: what the transcript records later is not the thread's.
+  `ALTER TABLE discussion_turns ADD COLUMN ended_at TEXT;`,
 ];
 
 const preconditions: Readonly<Record<number, (db: DatabaseSync) => void>> = {
