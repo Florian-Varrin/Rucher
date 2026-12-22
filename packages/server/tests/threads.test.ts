@@ -341,6 +341,50 @@ test('a finding is discussed, then decided, and the review goes back to its tria
   ).rejects.toMatchObject({ data: { code: 'FINDING_DECIDED' } });
 });
 
+test('discussion.settle accepts what the agent proposed, or puts the item off', async () => {
+  const ctx = await boot(['e1']);
+  const { client, session } = ctx;
+  await agentWith(ctx, 'plan', QUESTIONS);
+  const open = async (agent: string, item: 'question' | 'finding', n: number) =>
+    (await client.request('discussion.open', { session: session.id, agent, item, n })).thread.id;
+  const settle = (thread: number, how: 'accept' | 'later') =>
+    client.request('discussion.settle', { session: session.id, thread, settle: how });
+
+  const first = await open('look', 'question', 1);
+  await expect(settle(first, 'accept')).rejects.toMatchObject({
+    data: { code: 'INVALID_PROPOSAL' },
+  });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'thread', id: first },
+    text: call('discussion_propose', { name: 'look', item: 'question', n: 1, answer: 'ioredis' }),
+  });
+  await proposed(client, session.id);
+  expect(await settle(first, 'accept')).toMatchObject({ askedMain: false, launched: [] });
+  const second = await open('look', 'question', 2);
+  await settle(second, 'later');
+  const { questions } = await client.request('questions.list', {
+    session: session.id,
+    agent: 'look',
+    all: true,
+  });
+  expect(questions.map((question) => question.answer)).toEqual(['ioredis', null]);
+  await expect(settle(second, 'later')).rejects.toMatchObject({
+    data: { code: 'DISCUSSION_NOT_FOUND' },
+  });
+
+  await agentWith(ctx, 'review', {
+    findings: [{ severity: 'to_fix', text: 'never expires' }],
+  });
+  await settle(await open('check', 'finding', 1), 'later');
+  const { findings } = await client.request('findings.list', {
+    session: session.id,
+    agent: 'check',
+  });
+  expect(findings).toMatchObject([{ decision: 'deferred' }]);
+  expect(await client.request('discussion.list', { session: session.id })).toEqual({ threads: [] });
+});
+
 test('a thread of a closed agent, or of an unknown id, is refused, and a thread is never compacted', async () => {
   const ctx = await boot([]);
   const { client, session } = ctx;

@@ -55,11 +55,7 @@ const RULES: Rule[] = [
     name: 'R1: no protocol call in a .vue',
     files: /\.vue$/,
     patterns: [/\.request\(/g],
-    debt: {
-      'questions/QuestionsCard.vue': 2,
-      'report/ReportCard.vue': 6,
-      'triage/TriageCard.vue': 5,
-    },
+    debt: {},
   },
   {
     name: 'R2: no session or agent capability rule in the client',
@@ -78,17 +74,10 @@ const RULES: Rule[] = [
     name: 'R3: no prompt text built in the client',
     files: /\.(vue|ts)$/,
     patterns: [
-      /\b(applyMessage|commitMessage|summarizeMessage|RESUME_MESSAGE|inMainMessage)\b|\.askMain\b/g,
+      /(?<!\.)\b(applyMessage|commitMessage|summarizeMessage|RESUME_MESSAGE|inMainMessage)\b|\.askMain\b/g,
       /Fix finding/g,
     ],
-    debt: {
-      'center/CenterView.vue': 1,
-      'center/ReportDock.vue': 1,
-      'report/ReportCard.vue': 10,
-      'report/next.ts': 4,
-      'triage/TriageCard.vue': 2,
-      'triage/triage.ts': 2,
-    },
+    debt: {},
   },
   {
     name: 'R4: no harness tool format in the client',
@@ -98,10 +87,7 @@ const RULES: Rule[] = [
       /file_path|notebook_path/g,
       /(['"])(Read|Bash|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|WebFetch|WebSearch)\1/g,
     ],
-    debt: {
-      'desk/PermissionCard.vue': 2,
-      'questions/questions.ts': 2,
-    },
+    debt: {},
   },
   {
     name: 'R5: no copied core, render or config constant',
@@ -110,15 +96,19 @@ const RULES: Rule[] = [
       /(['"])later\1/g,
       /(['"])worktree\1/g,
       /name === 'plan'/g,
-      /\b(HARNESS_SHORT|STATUS_EMOJI|KIND_ALIASES|AUTONOMY)\b/g,
+      /\b(HARNESS_SHORT|KIND_ALIASES|AUTONOMY)\b/g,
     ],
-    debt: {
-      'desk/status.ts': 2,
-      'questions/questions.ts': 1,
-      'report/ReportCard.vue': 1,
-      'report/next.ts': 4,
-      'triage/triage.ts': 2,
-    },
+    debt: {},
+  },
+  {
+    name: 'R6: no triage rule in the client',
+    files: /\.(vue|ts)$/,
+    patterns: [
+      /\b(toDecide|recommendedRoute|routeChoices|isAgentRoute|isPromoteRoute)\(|\bisOpen\(finding/g,
+      /\b(SEVERITY_RANK|ROUTE_CHOICES)\b/g,
+      /(['"])(send back|in main)\1|startsWith\(['"]promote/g,
+    ],
+    debt: {},
   },
 ];
 

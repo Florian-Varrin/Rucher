@@ -1,5 +1,6 @@
 import {
   type DiscussionProposal,
+  type DiscussionSettlement,
   type InterfaceId,
   type LaunchProposalFields,
   type LaunchRequest,
@@ -110,6 +111,7 @@ import {
   addLaunchRequest,
   archiveWorkspaceSessions,
   dismissLaunchProposal,
+  consumeLaunchProposal,
   dismissOpenLaunchProposals,
   launchedLaunchProposal,
   openLaunchProposals,
@@ -252,9 +254,11 @@ import {
   type ProposalInput,
   proposeOutcome,
   requireThread,
+  settlementOf,
   threadMessage,
 } from './actions/discussions.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
+import { consumeFixProposals } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
 import {
@@ -612,6 +616,7 @@ export class Carnet {
         const agent = startAgent(this.ctx, session, { ...input, sandbox, kindDef, kinds });
         for (const findings of spawnedFrom) {
           linkSpawned(this.ctx, findings.review, findings.n, agent.id, input.kind ?? '');
+          consumeFixProposals(this, session, findings, agent.id);
         }
         if (sandbox) createSandbox(sandbox);
         return agent;
@@ -740,6 +745,8 @@ export class Carnet {
     listThreads: (session: string, agent?: string) => listThreads(this, session, agent),
     thread: (session: string, id: number) => findThread(this, session, id),
     requireThread: (session: string, id: number) => requireThread(this, session, id),
+    settlement: (session: string, id: number, settle: DiscussionSettlement) =>
+      settlementOf(this, session, id, settle),
     propose: (id: number, proposal: DiscussionProposal) =>
       this.write(() => setDiscussionProposal(this.ctx, id, proposal)),
     proposeOutcome: (session: string, agent: string, input: ProposalInput) =>
@@ -835,6 +842,8 @@ export class Carnet {
       this.write(() => prepareProposal(this, session, id, fields, host)),
     ready: (session: string, id: number, fields: LaunchProposalFields, problem?: string) =>
       this.write(() => readyLaunchProposal(this.ctx, session, id, fields, problem)),
+    consume: (session: string, id: number, agentId: number) =>
+      this.write(() => consumeLaunchProposal(this.ctx, session, id, agentId)),
     launched: (session: string, id: number, agentId: number) =>
       this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
     dismiss: (session: string, id: number) =>

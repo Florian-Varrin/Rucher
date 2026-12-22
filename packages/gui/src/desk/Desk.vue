@@ -241,6 +241,9 @@ function act(agent: AgentView, gesture?: Card): void {
           @click="emit('proposal', proposal.id)"
         >
           <span aria-hidden="true">🚀</span> {{ readyLine(proposal) }}
+          <span v-if="proposal.problem" class="muted" data-testid="launch-proposal-problem-row">
+            · {{ proposal.problem }}
+          </span>
         </button>
         <p
           v-for="proposal in requested"

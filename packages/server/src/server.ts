@@ -226,6 +226,39 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     queueForMain(runners.runtime, carnet, session, inputs, connection.client?.name ?? 'client');
   }
 
+  function answerQuestions(params: MethodParams<'questions.answer'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.agents.answer(session.id, params.agent, params.answers);
+    tellMain(connection, carnet, session.id, [
+      ...answeredContexts(result),
+      ...discussionContexts(result.discussing),
+    ]);
+    relay.poll((event, payload) => broadcast(event, payload, false));
+    return answerResultData(carnet, result);
+  }
+
+  async function decideFindings(params: MethodParams<'findings.decide'>, connection: Connection) {
+    const { carnet, session } = runners.resolve(params.session);
+    const result = carnet.findings.decideAndClose(
+      session.id,
+      params.agent,
+      params.decisions,
+      params.override === true,
+    );
+    const fixes = launchFixes(carnet, session.id, result, params.decisions, {
+      forkUnavailable: runners.forkUnavailable(session),
+      efforts: (model) => harness.capabilities.effort(model),
+    });
+    tellMain(connection, carnet, session.id, [
+      ...triagedContexts(result),
+      ...discussionContexts(result.discussing),
+      ...fixes.contexts,
+    ]);
+    await carryOut([...result.effects, ...fixes.effects]);
+    if (fixes.inMain) await runners.send(params.session, { text: fixes.inMain });
+    return decideResultData(carnet, result, fixes);
+  }
+
   const handlers: { [M in MethodName]?: Handler } = {
     initialize: (params: { protocolVersion: number; client: ClientInfo }, connection) => {
       connection.client = params.client;
@@ -600,43 +633,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         .sort((left, right) => left.queueOrder! - right.queueOrder!);
       return { agents: pinned.map((agent) => agent.name) };
     },
-    'questions.answer': (
-      params: {
-        session: string;
-        agent: string;
-        answers: { n: number; answer: string }[];
-      },
-      connection,
-    ) => {
+    'questions.answer': (params: MethodParams<'questions.answer'>, connection) =>
+      answerQuestions(params, connection),
+    'findings.decide': (params: MethodParams<'findings.decide'>, connection) =>
+      decideFindings(params, connection),
+    'discussion.settle': async (params: MethodParams<'discussion.settle'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
-      const result = carnet.agents.answer(session.id, params.agent, params.answers);
-      tellMain(connection, carnet, session.id, [
-        ...answeredContexts(result),
-        ...discussionContexts(result.discussing),
-      ]);
-      relay.poll((event, payload) => broadcast(event, payload, false));
-      return answerResultData(carnet, result);
-    },
-    'findings.decide': async (params: MethodParams<'findings.decide'>, connection) => {
-      const { carnet, session } = runners.resolve(params.session);
-      const result = carnet.findings.decideAndClose(
-        session.id,
-        params.agent,
-        params.decisions,
-        params.override === true,
+      const settled = carnet.discussions.settlement(session.id, params.thread, params.settle);
+      const target = { session: params.session, agent: settled.agent };
+      if (settled.item === 'question') {
+        const { agent } = answerQuestions({ ...target, answers: [settled.answer] }, connection);
+        return { agent, launched: [], proposals: [], planned: [], askedMain: false };
+      }
+      const { agent, launched, proposals, planned, askedMain } = await decideFindings(
+        { ...target, decisions: [settled.decision] },
+        connection,
       );
-      const fixes = launchFixes(carnet, session.id, result, params.decisions, {
-        forkUnavailable: runners.forkUnavailable(session),
-        efforts: (model) => harness.capabilities.effort(model),
-      });
-      tellMain(connection, carnet, session.id, [
-        ...triagedContexts(result),
-        ...discussionContexts(result.discussing),
-        ...fixes.contexts,
-      ]);
-      await carryOut([...result.effects, ...fixes.effects]);
-      if (fixes.inMain) await runners.send(params.session, { text: fixes.inMain });
-      return decideResultData(carnet, result, fixes);
+      return { agent, launched, proposals, planned, askedMain };
     },
     'discussion.open': (
       params: { session: string; agent: string; item: DiscussionItem; n: number },

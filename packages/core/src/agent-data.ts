@@ -10,6 +10,7 @@ import type { AnswerResult } from './actions/agents.ts';
 import { type FixOutcome, NO_FIXES } from './actions/fixes.ts';
 import type { DecideResult } from './actions/findings.ts';
 import type { Carnet } from './carnet.ts';
+import { findingRows } from './finding-routes.ts';
 import { questionOptions } from './question-options.ts';
 import {
   type EnrichedReportSummary,
@@ -88,7 +89,7 @@ export function findingsData(
 ): FindingsListData {
   const view = findingsView(carnet, session, name);
   return {
-    findings: [...(all ? view.all : view.open)],
+    findings: findingRows(all ? view.all : view.open, view.all, view),
     discussing: [...view.discussed],
     routes: [...view.routes],
     inRun: view.inRun,
@@ -106,13 +107,17 @@ export function answerResultData(carnet: Carnet, result: AnswerResult): AnswerRe
 export function decideResultData(
   carnet: Carnet,
   result: DecideResult,
-  fixes: Pick<FixOutcome, 'launched' | 'proposals'> = NO_FIXES,
+  fixes: Pick<FixOutcome, 'launched' | 'proposals' | 'planned' | 'inMain'> = NO_FIXES,
 ): DecideResultData {
   const { step, ...rest } = result;
+  const view = findingsView(carnet, result.agent.session, result.agent.name);
   return {
     ...rest,
+    findings: findingRows(result.findings, view.all, view),
     launched: fixes.launched,
     proposals: fixes.proposals,
+    planned: fixes.planned,
+    askedMain: fixes.inMain !== undefined,
     agent: carnet.status.agent(result.agent),
     discussing: result.discussing.map((discussion) => discussion.n),
     sent: result.sent.map((finding) => finding.n),

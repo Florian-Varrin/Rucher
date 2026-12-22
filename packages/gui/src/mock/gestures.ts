@@ -2,8 +2,10 @@ import {
   DISCUSS,
   type FindingData,
   type MethodResult,
+  type NextOptionData,
   type QuestionData,
   type ReportSummaryData,
+  type Thread,
 } from '@rucher/protocol';
 import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { type: 'json' };
 import findingsList from '@rucher/protocol/fixtures/findings.list.json' with { type: 'json' };
@@ -66,6 +68,27 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
   const routes = findingsList.response.result.routes;
   const discussing = { questions: [] as number[], findings: [] as number[] };
 
+  // The server's place in the queue and routes of each finding, as its decisions change.
+  function rows(): FindingData[] {
+    let order = 0;
+    return findings.map((finding) => {
+      const open = finding.decision === null || ['fix', 'deferred'].includes(finding.decision);
+      const asked = open && finding.decision !== 'fix' && !finding.deferredThisRound;
+      const recommended = open ? (finding.route ?? routes[0]!) : null;
+      return {
+        ...finding,
+        order: asked ? ++order : null,
+        recommendedRoute: recommended,
+        routeOptions: recommended
+          ? [...new Set([recommended, ...routes]), 'ignore'].map((route) => ({
+              route,
+              decision: route === 'send back' ? 'sent' : route === 'ignore' ? 'ignored' : 'fixed',
+            }))
+          : [],
+      };
+    });
+  }
+
   const plan = agentView(PLAN, 'plan', 'answer', 'answer');
   const review = agentView(REVIEW, 'review', 'review', 'triage');
   review.target = IMPLEMENT;
@@ -103,10 +126,11 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     line: 'uses AskUserQuestion',
     category: 'other',
     toolCallId: 'toolu_ask',
-    raw: {
+    raw: {},
+    question: {
       questions: [
         {
-          question: 'Which cache store for the sessions?',
+          text: 'Which cache store for the sessions?',
           header: 'Store',
           options: [
             { label: 'Redis', description: 'already deployed' },
@@ -213,7 +237,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       agent: review,
       decided: decisions.filter((item) => item.decision !== DISCUSS).length,
       discussing: decisions.filter((item) => item.decision === DISCUSS).map((item) => item.n),
-      findings,
+      findings: rows(),
       toDecide,
       toRoute,
       deferred,
@@ -221,6 +245,8 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       outcome,
       launched: [],
       proposals: [],
+      planned: [],
+      askedMain: findings.some((finding) => finding.decision === 'fixed'),
       ...(note ? { note } : {}),
     };
   }
@@ -231,11 +257,51 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     return found;
   }
 
+  function option(
+    type: NextOptionData['type'],
+    label: string,
+    extra: Partial<NextOptionData> = {},
+  ): NextOptionData {
+    return { type, label, recommended: false, ...extra };
+  }
+
+  // What the server lists for each fixture agent, the recommended one first.
+  function optionsOf(agent: AgentView): NextOptionData[] {
+    const list: NextOptionData[] = [];
+    switch (agent.name) {
+      case PLAN:
+        if (questions.some((question) => question.answer === null)) {
+          list.push(option('answer', 'Answer the questions'));
+        }
+        list.push(
+          option('promote', 'Implement next', { kind: 'implement' }),
+          option('close', 'Close'),
+        );
+        break;
+      case REVIEW:
+        list.push(option('triage', 'Triage the findings'));
+        break;
+      case BLOCKED:
+        list.push(option('resume', 'Resume'), option('close', 'Close'));
+        break;
+      default:
+        list.push(
+          option('inject', 'Inject'),
+          option('summarize', 'Inject and summarize'),
+          option('promote', 'Plan next', { kind: 'plan' }),
+          option('promote', 'Implement next', { kind: 'implement' }),
+          option('close', 'Close'),
+        );
+    }
+    list.push(option('later', 'Later'));
+    return list.map((item, index) => ({ ...item, recommended: index === 0 }));
+  }
+
   function summary(agent: AgentView): ReportSummaryData {
     const base = {
       agent,
       reportPath: agent.reportPath ?? `${REPORTS}/${agent.name}.md`,
-      options: [],
+      options: optionsOf(agent),
     };
     switch (agent.name) {
       case PLAN: {
@@ -272,6 +338,44 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
           recommendedThen: { then: 'inject', reason: 'the answer is short' },
           then: ['inject', 'promote plan', 'promote implement'],
         };
+    }
+  }
+
+  const threads: Thread[] = [];
+
+  function next(params: Record<string, unknown>) {
+    const agent = agentNamed(params.agent);
+    const picked = params.option as NextOptionData;
+    const offered = optionsOf(agent).find(
+      (item) => item.type === picked.type && item.kind === picked.kind,
+    );
+    if (!offered) throw new Error(`${picked.type} is not one of the options offered now`);
+    switch (picked.type) {
+      case 'answer':
+        return { done: `${agent.name} has questions for you.`, open: 'questions' as const };
+      case 'triage':
+        return { done: `${agent.name} has findings for you to triage.`, open: 'triage' as const };
+      case 'later':
+        return { done: `${agent.name} put off.` };
+      case 'resume':
+        moved(agent, 'running', 'running');
+        return { done: `${agent.name} resumes.` };
+      case 'inject':
+      case 'summarize': {
+        const lines = summary(agent).report?.forMain.length ?? 0;
+        moved(agent, 'closed', 'closed');
+        return { done: `${agent.name} injected (${lines} line${lines === 1 ? '' : 's'}).` };
+      }
+      case 'promote': {
+        agent.promotedFrom = agent.kind;
+        agent.kind = String(picked.kind);
+        agent.abbr = agent.kind.slice(0, 2);
+        moved(agent, 'running', 'running');
+        return { done: `${agent.name} continues as ${agent.kind} (fork).` };
+      }
+      default:
+        moved(agent, 'closed', 'closed');
+        return { done: `${agent.name} closed.` };
     }
   }
 
@@ -319,6 +423,42 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
       }
       case 'agent.modify':
         return { agent: moved(agentNamed(params.agent), 'running', 'running') };
+      case 'agent.next':
+        return next(params);
+      case 'discussion.open': {
+        const item = params.item as Thread['item'];
+        const n = Number(params.n);
+        const known = threads.find((thread) => thread.item === item && thread.n === n);
+        const thread: Thread = known ?? {
+          id: threads.length + 1,
+          agent: String(params.agent),
+          item,
+          n,
+          total: item === 'question' ? questions.length : findings.length,
+          openedAt: new Date().toISOString(),
+          proposal: null,
+        };
+        if (!known) threads.push(thread);
+        (item === 'question' ? discussing.questions : discussing.findings).push(n);
+        return { thread };
+      }
+      case 'discussion.list':
+        return { threads };
+      case 'discussion.settle': {
+        const thread = threads.find((item) => item.id === params.thread);
+        if (!thread) throw new Error(`No thread ${String(params.thread)}`);
+        const { item, n, proposal } = thread;
+        const accepted = params.settle === 'accept' ? proposal : null;
+        threads.splice(threads.indexOf(thread), 1);
+        if (item === 'question') {
+          const reply = accepted && 'answer' in accepted ? accepted.answer : 'later';
+          const { agent } = answer({ answers: [{ n, answer: reply }] });
+          return { agent, launched: [], proposals: [], planned: [], askedMain: false };
+        }
+        const decision = accepted && 'decision' in accepted ? accepted.decision : 'deferred';
+        const { agent } = decide({ decisions: [{ n, decision }] });
+        return { agent, launched: [], proposals: [], planned: [], askedMain: false };
+      }
       case 'agent.close':
         return {
           agent: moved(agentNamed(params.agent), 'closed', 'closed'),
@@ -333,7 +473,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
         return answer(params);
       case 'findings.list':
         return {
-          findings,
+          findings: rows(),
           discussing: discussing.findings,
           routes,
           inRun: findingsList.response.result.inRun,

@@ -77,6 +77,30 @@ test('a permission card offers allow for the session with its grants', async () 
   );
 });
 
+test("a question the main asks reads from the permission's question, not its raw input", async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const asked = desk.state.snapshot!.runners[0]!.permissions.find(
+    (item) => item.id === 'perm-ask',
+  )!;
+  const html = await renderToString(
+    createSSRApp(PermissionCard, { desk, permission: asked, who: 'main' }),
+  );
+  expect(html).toContain('main asks');
+  expect(html).toContain('Which cache store for the sessions?');
+  expect(html).toContain('data-testid="ask-option-1-2"');
+  expect(html).toContain('data-testid="ask-answer"');
+  const plain = await renderToString(
+    createSSRApp(PermissionCard, {
+      desk,
+      permission: { ...asked, question: undefined },
+      who: 'main',
+    }),
+  );
+  expect(plain).not.toContain('ask-answer');
+  expect(plain).toContain('data-testid="permission-allow"');
+});
+
 test('the mock refuses what its fixtures do not play', async () => {
   const [client, server] = memoryTransportPair();
   serveMock(server);

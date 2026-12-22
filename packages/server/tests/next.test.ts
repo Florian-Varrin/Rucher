@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { createWorkspace } from '@rucher/core';
+import { createWorkspace, openCarnetStore } from '@rucher/core';
 import { rucherPaths } from '@rucher/system';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -348,7 +349,12 @@ test('a round of findings launches the agents it routed to and asks the main for
       { n: 2, decision: 'fixed' },
     ],
   });
-  expect(result).toMatchObject({ outcome: 'closed', launched: ['fix-cart'], proposals: [] });
+  expect(result).toMatchObject({
+    outcome: 'closed',
+    launched: ['fix-cart'],
+    proposals: [],
+    askedMain: true,
+  });
   const fixer = (await client.request('agent.list', { session: session.id })).agents.find(
     (agent) => agent.name === 'fix-cart',
   );
@@ -507,4 +513,45 @@ test('a looper whose target closed offers the loop back on itself', async () => 
     label: `Back to ${check} (round 1 of 2)`,
   });
   await pick(check, 'back');
+});
+
+test('a session that does not run agents names them for its main, with no proposal', async () => {
+  const { root, harness, client } = await boot();
+  const session = randomUUID();
+  const store = openCarnetStore({ env: { RUCHER_HOME: root, HOME: root } });
+  try {
+    const carnet = store.workspace('shop');
+    carnet.sessions.ensure(session, join(root, 'repos', 'shop-api'));
+    carnet.agents.start(session, { name: 'audit', task: 'Review', kind: 'review', target: 'main' });
+    carnet.findings.replace(session, 'audit', [
+      { severity: 'blocking', text: 'expiry never set' },
+      { severity: 'to_fix', text: 'rename the constant' },
+    ]);
+    carnet.agents.update(session, 'audit', { status: 'review' });
+  } finally {
+    store.close();
+  }
+  const result = await client.request('findings.decide', {
+    session,
+    agent: 'audit',
+    decisions: [
+      { n: 1, decision: 'spawned', agent: 'fix-cart', kind: 'implement' },
+      { n: 2, decision: 'fixed' },
+    ],
+  });
+  expect(result).toMatchObject({
+    outcome: 'closed',
+    launched: [],
+    proposals: [],
+    planned: [{ name: 'fix-cart', kind: 'implement', n: [1] }],
+    askedMain: false,
+  });
+  const snapshot = await client.request('state.snapshot', {});
+  const proposals = snapshot.workspaces
+    .flatMap((item) => item.sessions)
+    .flatMap((item) => item.proposals);
+  expect(proposals).toEqual([]);
+  const { agents } = await client.request('agent.list', { session });
+  expect(agents.map((agent) => agent.name)).not.toContain('fix-cart');
+  expect(harness.runners.filter((runner) => runner.opts.agent)).toEqual([]);
 });

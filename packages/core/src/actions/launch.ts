@@ -12,6 +12,7 @@ import {
   type PromoteAgentInput,
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
+import { requireUntakenFindings } from './fix-proposals.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -88,6 +89,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
   if (input.proposal === undefined) return input;
   const stored = carnet.launchProposals.requireReady(session, input.proposal).fields;
   if (!stored) return input;
+  requireUntakenFindings(carnet, session, input.proposal, stored);
   const mode = input.cold || input.fork ? undefined : stored.mode;
   return {
     ...input,
@@ -143,7 +145,11 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       baseCommit: named.baseCommit ?? made?.base,
       server,
     });
-    if (named.proposal !== undefined)
+    // Its own findings attachment may have marked it already.
+    if (
+      named.proposal !== undefined &&
+      carnet.launchProposals.require(session, named.proposal).status === 'ready'
+    )
       carnet.launchProposals.launched(session, named.proposal, created.agent.id);
     return created;
   });

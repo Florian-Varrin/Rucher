@@ -27,6 +27,11 @@ import {
 export const HISTORY_CHUNK = 100;
 export const FOLLOW_MS = 5000;
 
+// A discussion thread is the chat of the agent about one item, apart from its own conversation.
+export interface ThreadTarget extends Target {
+  thread?: number | undefined;
+}
+
 export interface Recipients {
   // The agents a runner works for now: `@all` reaches them with the main.
   working: readonly string[];
@@ -49,16 +54,16 @@ export interface Chat {
   // Messages set aside to send later, by thread key.
   drafts: Drafts;
   attach: (client: Client) => void;
-  thread(target: Target): Thread;
-  open(target: Target): Promise<void>;
+  thread(target: ThreadTarget): Thread;
+  open(target: ThreadTarget): Promise<void>;
   // A read-only transcript has no live stream: it is read again while shown. null stops.
-  follow(target: Target | null): void;
+  follow(target: ThreadTarget | null): void;
   // The chunk of history before the oldest entry shown, `limit` entries; one at a time.
   // `beforeApply` runs right before the chunk goes in, for what must be measured at that moment.
-  loadOlder(target: Target, limit: number, beforeApply?: () => void): Promise<void>;
+  loadOlder(target: ThreadTarget, limit: number, beforeApply?: () => void): Promise<void>;
   // From the open thread, to wherever the target sends it.
   send(
-    from: Target,
+    from: ThreadTarget,
     target: ChatTarget,
     text: string,
     recipients: Recipients,
@@ -67,17 +72,19 @@ export interface Chat {
   // What the human typed in a thread: `/kind` opens the launcher, anything else is sent. 'empty':
   // nothing to send. `beforeSend` runs once the input is known to go out, to clear what it came
   // from.
-  submit(from: Target, input: string, submission: Submission): Promise<SubmitResult>;
-  interrupt(target: Target): Promise<void>;
-  compact(target: Target, focus?: string): Promise<void>;
-  setMode(target: Target, mode: StreamMode): void;
+  submit(from: ThreadTarget, input: string, submission: Submission): Promise<SubmitResult>;
+  interrupt(target: ThreadTarget): Promise<void>;
+  compact(target: ThreadTarget, focus?: string): Promise<void>;
+  setMode(target: ThreadTarget, mode: StreamMode): void;
 }
 
-export function threadKey(target: Target): string {
-  return target.agent === null ? target.session : `${target.session}/${target.agent}`;
+export function threadKey(target: ThreadTarget): string {
+  const base = target.agent === null ? target.session : `${target.session}/${target.agent}`;
+  return target.thread === undefined ? base : `${base}#${target.thread}`;
 }
 
-function chatTarget(target: Target): ChatTarget {
+function chatTarget(target: ThreadTarget): ChatTarget {
+  if (target.thread !== undefined) return { to: 'thread', id: target.thread };
   return target.agent === null ? { to: 'main' } : { to: 'agent', name: target.agent };
 }
 
@@ -87,8 +94,8 @@ export function createChat(): Chat {
   const drafts = createDrafts();
   let client: Client | undefined;
   let counter = 0;
-  let shown: Target | null = null;
-  let followed: Target | null = null;
+  let shown: ThreadTarget | null = null;
+  let followed: ThreadTarget | null = null;
   let followTimer: ReturnType<typeof setInterval> | undefined;
   // By threadKey: the history pull in flight, and whether another was asked meanwhile.
   const pulls = new Map<string, { again: boolean }>();
@@ -96,16 +103,21 @@ export function createChat(): Chat {
   const gauges = new Map<string, number>();
   const olders = new Map<string, symbol>();
 
-  function thread(target: Target): Thread {
+  function thread(target: ThreadTarget): Thread {
     threads[threadKey(target)] ??= newThread('full');
     return threads[threadKey(target)]!;
   }
 
-  function feed(session: string, agent: string | undefined, event: ChatEvent): void {
-    applyEvent(thread({ session, agent: agent ?? null }), event);
+  function feed(
+    session: string,
+    agent: string | undefined,
+    event: ChatEvent,
+    discussion?: number,
+  ): void {
+    applyEvent(thread({ session, agent: agent ?? null, thread: discussion }), event);
   }
 
-  function failed(target: Target, error: unknown): void {
+  function failed(target: ThreadTarget, error: unknown): void {
     addNotice(thread(target), `notice-${++counter}`, (error as Error).message);
   }
 
@@ -127,7 +139,7 @@ export function createChat(): Chat {
     return names;
   }
 
-  function reached(from: Target, target: ChatTarget, recipients: Recipients): Target[] {
+  function reached(from: ThreadTarget, target: ChatTarget, recipients: Recipients): ThreadTarget[] {
     const main = { session: from.session, agent: null };
     switch (target.to) {
       case 'main':
@@ -137,25 +149,29 @@ export function createChat(): Chat {
       case 'all':
         return [main, ...recipients.working.map((agent) => ({ session: from.session, agent }))];
       case 'thread':
-        return [];
+        return [from];
     }
   }
 
   async function load(
     used: Client,
-    target: Target,
+    target: ThreadTarget,
     query: Pick<MethodParams<'chat.history'>, 'limit' | 'before' | 'after'>,
   ): Promise<MethodResult<'chat.history'>> {
     return used.request('chat.history', {
       session: target.session,
-      ...(target.agent === null ? {} : { agent: target.agent }),
+      ...(target.thread !== undefined
+        ? { thread: target.thread }
+        : target.agent === null
+          ? {}
+          : { agent: target.agent }),
       ...query,
     });
   }
 
   // A turn end, a feed change and the follow timer often ask in the same tick: one request serves
   // them. A followed transcript takes every new entry, a live thread only the events.
-  function pull(target: Target): void {
+  function pull(target: ThreadTarget): void {
     const key = threadKey(target);
     const running = pulls.get(key);
     if (running) {
@@ -206,7 +222,7 @@ export function createChat(): Chat {
     }
   }
 
-  async function chatOpen(target: Target): Promise<void> {
+  async function chatOpen(target: ThreadTarget): Promise<void> {
     shown = target;
     const current = thread(target);
     const used = client;
@@ -234,16 +250,21 @@ export function createChat(): Chat {
         if (target && changes.some((change) => change.session === target.session)) pull(target);
       });
       client.on('chat.delta', (event) =>
-        feed(event.session, event.agent, { type: 'delta', ...event }),
+        feed(event.session, event.agent, { type: 'delta', ...event }, event.thread),
       );
       client.on('chat.message', (event) =>
-        feed(event.session, event.agent, { type: 'message', ...event }),
+        feed(
+          event.session,
+          event.agent,
+          { type: 'message', ...event },
+          'thread' in event ? event.thread : undefined,
+        ),
       );
       client.on('chat.reasoning', (event) =>
-        feed(event.session, event.agent, { type: 'reasoning', ...event }),
+        feed(event.session, event.agent, { type: 'reasoning', ...event }, event.thread),
       );
       client.on('chat.tool', (event) =>
-        feed(event.session, event.agent, { type: 'tool', ...event }),
+        feed(event.session, event.agent, { type: 'tool', ...event }, event.thread),
       );
       client.on('turn.changed', (event) => {
         if (event.turn !== 'working') {
@@ -319,7 +340,7 @@ export function createChat(): Chat {
     async send(from, target, text, recipients, images = []) {
       if (!client) return true;
       const reach = reached(from, target, recipients);
-      const optimistic: { target: Target; id: string }[] = [];
+      const optimistic: { target: ThreadTarget; id: string }[] = [];
       for (const each of reach) {
         const id = `sent-${++counter}`;
         addUserMessage(thread(each), id, text, images);

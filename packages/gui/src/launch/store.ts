@@ -20,6 +20,8 @@ export interface LauncherState {
   step: 'request' | 'proposal';
   // The ready proposal being confirmed; null for a direct launch.
   proposal: number | null;
+  // Why that proposal waits for the supervisor, when the server said.
+  proposalProblem: string | null;
   kinds: KindRow[];
   workflows: WorkflowRow[];
   form: LaunchForm;
@@ -79,6 +81,7 @@ export function createLauncher(): Launcher {
     session: null,
     step: 'request',
     proposal: null,
+    proposalProblem: null,
     kinds: [],
     workflows: [],
     form: emptyForm(),
@@ -137,6 +140,7 @@ export function createLauncher(): Launcher {
       session,
       step: 'request',
       proposal: null,
+      proposalProblem: null,
       nameEdited: false,
       labelEdited: false,
       missionEdited: false,
@@ -194,6 +198,7 @@ export function createLauncher(): Launcher {
       begin(session, formFromProposal(proposal));
       state.step = 'proposal';
       state.proposal = proposal.id;
+      state.proposalProblem = proposal.problem;
       state.nameEdited = true;
       state.labelEdited = state.form.label !== '';
       state.missionEdited = state.form.mission !== '';
@@ -211,6 +216,7 @@ export function createLauncher(): Launcher {
       state.pending = false;
       state.step = 'request';
       state.proposal = null;
+      state.proposalProblem = null;
       state.editing = false;
       state.missionEdited = false;
       state.form.mission = '';

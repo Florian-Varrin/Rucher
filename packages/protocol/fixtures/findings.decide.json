@@ -72,7 +72,14 @@
           "spawnKind": null,
           "spawnedAgent": null,
           "deliveredAt": null,
-          "deferredThisRound": false
+          "deferredThisRound": false,
+          "order": null,
+          "recommendedRoute": "send back",
+          "routeOptions": [
+            { "route": "send back", "decision": "sent" },
+            { "route": "in main", "decision": "fixed" },
+            { "route": "ignore", "decision": "ignored" }
+          ]
         },
         {
           "n": 2,
@@ -88,7 +95,10 @@
           "spawnKind": null,
           "spawnedAgent": null,
           "deliveredAt": null,
-          "deferredThisRound": false
+          "deferredThisRound": false,
+          "order": null,
+          "recommendedRoute": null,
+          "routeOptions": []
         }
       ],
       "toDecide": 0,
@@ -124,7 +134,9 @@
         }
       },
       "launched": ["fix-session"],
-      "proposals": []
+      "proposals": [],
+      "planned": [],
+      "askedMain": false
     }
   }
 }

@@ -62,6 +62,7 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'findings.decide',
     'discussion.open',
     'discussion.list',
+    'discussion.settle',
     'permission.resolve',
     'kinds.list',
     'kinds.show',

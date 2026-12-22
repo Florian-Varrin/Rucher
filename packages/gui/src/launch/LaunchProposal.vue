@@ -298,6 +298,9 @@ function key(event: KeyboardEvent): void {
         {{ requesting ? 'Launch' : 'Launch proposal' }}
         <span class="muted">› {{ sessionTitle }}</span>
       </h2>
+      <p v-if="state.proposalProblem" class="muted" data-testid="launch-proposal-reason">
+        {{ state.proposalProblem }}
+      </p>
 
       <template v-if="requesting">
         <TextEditor

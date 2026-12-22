@@ -91,6 +91,11 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
     tool: null,
     reason: 'A main reads the discussions in review_findings and agent_questions',
   },
+  'discussion.settle': {
+    action: 'discussions.settlement',
+    tool: null,
+    reason: 'A main settles a discussed item with agent_answer or review_decide',
+  },
   'permission.resolve': {
     action: 'runners.resolvePermission',
     tool: null,

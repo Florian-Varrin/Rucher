@@ -11,13 +11,21 @@ export interface FixOutcome {
   launched: string[];
   // The launch proposals made for those that need the supervisor's choice.
   proposals: number[];
+  // In a session the server does not run: the agents to ask the main to start, nothing told it.
+  planned: Planned[];
   effects: AgentEffect[];
   contexts: EnqueueMainContextInput[];
   // What the main is asked, for the findings fixed in main.
   inMain?: string | undefined;
 }
 
-export const NO_FIXES: FixOutcome = { launched: [], proposals: [], effects: [], contexts: [] };
+export const NO_FIXES: FixOutcome = {
+  launched: [],
+  proposals: [],
+  planned: [],
+  effects: [],
+  contexts: [],
+};
 
 interface Planned {
   name: string;
@@ -95,7 +103,8 @@ function launchOne(
 
 /**
  * What a server does after a round of findings, in place of the main: it launches the agents the
- * round routed to, and asks the main for the findings fixed in main.
+ * round routed to, and asks the main for the findings fixed in main. In a session whose agents it
+ * does not run, it only names the planned agents: the main is told nothing.
  */
 export function launchFixes(
   carnet: Carnet,
@@ -104,15 +113,24 @@ export function launchFixes(
   decisions: readonly TriageInput[],
   host: LaunchHost,
 ): FixOutcome {
-  if (!runsAgents(carnet, session)) return NO_FIXES;
   const review = result.agent.name;
   const fixed = result.findings.filter((finding) =>
     decisions.some((item) => item.n === finding.n && item.decision === 'fixed'),
   );
-  const inMain = fixed.length ? inMainMessage(review, fixed) : undefined;
+  const runs = runsAgents(carnet, session);
+  const inMain = runs && fixed.length ? inMainMessage(review, fixed) : undefined;
   if (result.outcome === 'pending') return { ...NO_FIXES, inMain };
-  const outcome: FixOutcome = { launched: [], proposals: [], effects: [], contexts: [], inMain };
-  for (const agent of plannedAgents(carnet.findings.list(session, review))) {
+  const agents = plannedAgents(carnet.findings.list(session, review));
+  if (!runs) return { ...NO_FIXES, planned: agents };
+  const outcome: FixOutcome = {
+    launched: [],
+    proposals: [],
+    planned: [],
+    effects: [],
+    contexts: [],
+    inMain,
+  };
+  for (const agent of agents) {
     const made = launchOne(carnet, session, review, agent, host);
     if (typeof made === 'number') outcome.proposals.push(made);
     else {

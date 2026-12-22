@@ -27,6 +27,8 @@ import {
   DiscussionListResultSchema,
   DiscussionOpenParamsSchema,
   DiscussionOpenResultSchema,
+  DiscussionSettleParamsSchema,
+  DiscussionSettleResultSchema,
   FindingsDecideParamsSchema,
   FindingsListParamsSchema,
   FindingsListResultSchema,
@@ -197,6 +199,7 @@ export const METHODS = {
   // through its own tool; the supervisor confirms through decide or answer.
   'discussion.open': finalMethod(DiscussionOpenParamsSchema, DiscussionOpenResultSchema),
   'discussion.list': finalMethod(DiscussionListParamsSchema, DiscussionListResultSchema),
+  'discussion.settle': finalMethod(DiscussionSettleParamsSchema, DiscussionSettleResultSchema),
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
 

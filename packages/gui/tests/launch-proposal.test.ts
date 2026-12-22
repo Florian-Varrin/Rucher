@@ -98,6 +98,11 @@ test('asking the main shows a ready proposal that launches with its id', async (
   expect(html).toContain('data-testid="launch-summary"');
   expect(html).toContain('data-testid="launch-dismiss"');
   expect(html).toContain('research · fork');
+  expect(html).not.toContain('data-testid="launch-proposal-reason"');
+  await launcher.openProposal(SESSION, 'shop', { ...proposal!, problem: 'No repo chosen' });
+  expect(
+    await renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher })),
+  ).toContain('No repo chosen');
 
   const result = await launcher.launch();
   expect(request).toHaveBeenCalledWith('agent.create', expect.objectContaining({ proposal: id }));

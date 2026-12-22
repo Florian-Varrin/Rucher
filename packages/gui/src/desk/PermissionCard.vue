@@ -2,18 +2,18 @@
 import { computed, reactive, ref } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import { plainLine, rawText } from '../chat/tools.ts';
-import { ASK_USER_QUESTION, askAnswers, askedQuestions } from '../questions/questions.ts';
+import { permissionAnswers } from './permission.ts';
 import type { Desk } from './store.ts';
 
-// One permission a runner waits on, resolved in place; the main's AskUserQuestion is answered.
+// One permission a runner waits on, resolved in place; a question the main asks is answered.
 const props = defineProps<{ desk: Desk; permission: PendingPermission; who: string }>();
 
-const questions = computed(() =>
-  props.permission.tool === ASK_USER_QUESTION ? askedQuestions(props.permission.raw) : null,
+const questions = computed(() => props.permission.question?.questions ?? null);
+const picks = reactive<Record<number, string[]>>({});
+const free = reactive<Record<number, string>>({});
+const answers = computed(() =>
+  questions.value ? permissionAnswers(questions.value, picks, free) : null,
 );
-const picks = reactive<Record<string, string[]>>({});
-const free = reactive<Record<string, string>>({});
-const answers = computed(() => (questions.value ? askAnswers(questions.value, picks, free) : null));
 const summary = computed(() => plainLine(props.permission.line));
 // Read whole before Allow: the line is short, the raw input is not.
 const detail = computed(() => rawText(props.permission.raw) ?? summary.value);
@@ -29,7 +29,7 @@ const error = ref<string | null>(null);
 
 async function resolve(
   decision: 'allow' | 'deny',
-  given?: Record<string, string>,
+  given?: Record<number, string | string[]>,
   scope?: 'once' | 'session',
 ): Promise<void> {
   error.value = null;
@@ -40,7 +40,7 @@ async function resolve(
   }
 }
 
-function toggle(question: string, label: string, multi: boolean): void {
+function toggle(question: number, label: string, multi: boolean): void {
   const current = picks[question] ?? [];
   if (!multi) picks[question] = [label];
   else
@@ -49,7 +49,7 @@ function toggle(question: string, label: string, multi: boolean): void {
       : [...current, label];
 }
 
-function picked(question: string, label: string): boolean {
+function picked(question: number, label: string): boolean {
   return picks[question]?.includes(label) ?? false;
 }
 </script>
@@ -65,20 +65,20 @@ function picked(question: string, label: string): boolean {
       <p class="who">{{ who }} asks</p>
       <fieldset
         v-for="(question, index) in questions"
-        :key="question.question"
+        :key="index"
         :data-testid="`ask-question-${index + 1}`"
       >
         <legend>
           <span v-if="question.header" class="tag">{{ question.header }}</span>
-          {{ question.question }}
+          {{ question.text }}
         </legend>
         <label v-for="(option, optionIndex) in question.options" :key="option.label" class="option">
           <input
             :type="question.multiSelect ? 'checkbox' : 'radio'"
             :name="`${permission.id}-${index}`"
-            :checked="picked(question.question, option.label)"
+            :checked="picked(index, option.label)"
             :data-testid="`ask-option-${index + 1}-${optionIndex + 1}`"
-            @change="toggle(question.question, option.label, question.multiSelect)"
+            @change="toggle(index, option.label, question.multiSelect)"
           />
           <span>
             {{ option.label }}
@@ -86,9 +86,9 @@ function picked(question: string, label: string): boolean {
           </span>
         </label>
         <input
-          v-model="free[question.question]"
+          v-model="free[index]"
           class="other"
-          :aria-label="`Other answer to: ${question.question}`"
+          :aria-label="`Other answer to: ${question.text}`"
           placeholder="Other: your own answer"
           :data-testid="`ask-other-${index + 1}`"
         />

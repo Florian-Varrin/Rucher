@@ -3,6 +3,8 @@ import { reactive } from 'vue';
 export type CenterView =
   | { type: 'chat' }
   | { type: 'questions' | 'triage'; session: string; agent: string }
+  // The discussion of one item with its agent.
+  | { type: 'thread'; session: string; agent: string; thread: number }
   // agent null: the first one waiting.
   | { type: 'report'; session: string; agent: string | null };
 

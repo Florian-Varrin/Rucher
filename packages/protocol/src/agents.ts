@@ -108,6 +108,15 @@ export const QuestionSchema = z.object({
 });
 export type QuestionData = z.infer<typeof QuestionSchema>;
 
+// One way to route a finding, with the decision that records it. A route that starts a new agent
+// carries its kind.
+export const FindingRouteOptionSchema = z.object({
+  route: z.string(),
+  decision: z.enum(FINDING_DECISIONS),
+  kind: z.string().optional(),
+});
+export type FindingRouteOption = z.infer<typeof FindingRouteOptionSchema>;
+
 export const FindingSchema = z.object({
   n: itemNumber,
   total: count,
@@ -125,6 +134,11 @@ export const FindingSchema = z.object({
   deliveredAt: z.string().nullable(),
   // Deferred since the last round ended: not asked again before the next one.
   deferredThisRound: z.boolean(),
+  // Its place among those still to decide, from 1; null when it is not asked now.
+  order: itemNumber.nullable(),
+  // The route offered first and the others it can take, while the finding is open.
+  recommendedRoute: z.string().nullable(),
+  routeOptions: z.array(FindingRouteOptionSchema),
 });
 export type FindingData = z.infer<typeof FindingSchema>;
 
@@ -399,6 +413,31 @@ export const DiscussionOpenResultSchema = z.object({ thread: ThreadSchema });
 export const DiscussionListParamsSchema = z.object({ session, agent: agent.optional() });
 export const DiscussionListResultSchema = z.object({ threads: z.array(ThreadSchema) });
 
+export const PlannedAgentSchema = z.object({
+  name: z.string(),
+  kind: z.string(),
+  // The findings it takes.
+  n: z.array(z.number().int().positive()),
+});
+
+export const DISCUSSION_SETTLEMENTS = ['accept', 'later'] as const;
+export type DiscussionSettlement = (typeof DISCUSSION_SETTLEMENTS)[number];
+
+// Settles a thread's item: `accept` records what the agent proposed, `later` puts the item off.
+export const DiscussionSettleParamsSchema = z.object({
+  session,
+  thread: z.number().int().positive(),
+  settle: z.enum(DISCUSSION_SETTLEMENTS),
+});
+export const DiscussionSettleResultSchema = z.object({
+  agent: AgentViewSchema,
+  // As findings.decide, when the settlement ended a round of findings.
+  launched: z.array(z.string()),
+  proposals: z.array(z.number().int().positive()),
+  planned: z.array(PlannedAgentSchema),
+  askedMain: z.boolean(),
+});
+
 // Without all, the open ones only.
 export const QuestionsListParamsSchema = z.object({ session, agent, all: z.boolean().optional() });
 export const QuestionsListResultSchema = z.object({
@@ -479,6 +518,10 @@ export const DecideResultSchema = z.object({
   // proposals made for those that need the supervisor's choice.
   launched: z.array(z.string()),
   proposals: z.array(z.number().int().positive()),
+  // In a session the server does not run: the agents to ask the main to start, nothing told it.
+  planned: z.array(PlannedAgentSchema),
+  // Whether this call sent the main the findings to fix in main.
+  askedMain: z.boolean(),
 });
 export type DecideResultData = z.infer<typeof DecideResultSchema>;
 

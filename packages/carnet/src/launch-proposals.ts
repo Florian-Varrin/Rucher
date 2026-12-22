@@ -181,6 +181,16 @@ export function launchedLaunchProposal(
   return setStatus(ctx, requireReadyLaunchProposal(ctx, session, id), 'launched', { agentId });
 }
 
+/** The agent an open proposal prepared was started another way. */
+export function consumeLaunchProposal(
+  ctx: Ctx,
+  session: string,
+  id: number,
+  agentId: number,
+): LaunchProposal {
+  return setStatus(ctx, requireOpen(ctx, session, id), 'launched', { agentId });
+}
+
 export function dismissOpenLaunchProposals(ctx: Ctx, session: string): void {
   ctx.db
     .prepare(

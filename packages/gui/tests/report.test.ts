@@ -1,104 +1,13 @@
 import { expect, test } from 'vite-plus/test';
 import { memoryTransportPair, type ReportSummaryData } from '@rucher/protocol';
-import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
 import { markdownBlocks } from '../src/report/markdown.ts';
-import { injectedLine, type NextOption, nextOptions, spawnPreset } from '../src/report/next.ts';
-
-const FIXTURE = agentReport.response.result.summary as ReportSummaryData;
-
-function summary(patch: Partial<ReportSummaryData> = {}, agent = {}): ReportSummaryData {
-  return { ...FIXTURE, ...patch, agent: { ...FIXTURE.agent, ...agent } };
-}
+import { createReport } from '../src/report/store.ts';
 
 const labels = (data: ReportSummaryData) =>
-  nextOptions(data).map((option) => `${option.label}${option.recommended ? ' *' : ''}`);
-
-test('open questions lead, then the then steps, Close and Later', () => {
-  expect(labels(summary())).toEqual(['Answer the questions *', 'Implement next', 'Close', 'Later']);
-  expect(labels(summary({ questions: { open: 0, total: 2 } }))).toEqual([
-    'Implement next *',
-    'Close',
-    'Later',
-  ]);
-});
-
-test('each then step gives its gesture, the recommended one first', () => {
-  const research = summary(
-    { questions: undefined, then: ['inject', 'promote plan', 'resume source', 'none'] },
-    { status: 'review', target: 'cache-impl' },
-  );
-  expect(labels(research)).toEqual([
-    'Inject *',
-    'Inject and summarize',
-    'Plan next',
-    'Send back to cache-impl',
-    'Close',
-    'Later',
-  ]);
-  expect(nextOptions(research).find((option) => option.type === 'send-back')?.target).toBe(
-    'cache-impl',
-  );
-});
-
-test("a workflow run's spawn step takes its run; another spawn only its kind", () => {
-  const step = {
-    run: { id: 4, name: 'feature', status: 'running', steps: [{ kind: 'implement' }] },
-    index: 0,
-    current: true,
-    transition: 'spawn review',
-  };
-  const options = nextOptions(
-    summary({ questions: undefined, step, then: ['spawn review', 'spawn plan'] }),
-  );
-  expect(options.slice(0, 2)).toMatchObject([
-    { type: 'spawn', kind: 'review', workflowRun: 4, recommended: true },
-    { type: 'spawn', kind: 'plan', recommended: false },
-  ]);
-  expect(options[1]!.workflowRun).toBeUndefined();
-});
-
-test('a spawn opens the launch proposal on the step kind, on the worktree it has', () => {
-  const option: NextOption = {
-    type: 'spawn',
-    label: 'Spawn review',
-    recommended: true,
-    kind: 'review',
-  };
-  expect(
-    spawnPreset({ ...option, workflowRun: 4 }, { name: 'cache-impl', sandbox: '/wt' }),
-  ).toEqual({
-    pick: 'review',
-    workflowRun: 4,
-    target: 'cache-impl',
-    task: '',
-    spawn: true,
-  });
-  expect(spawnPreset(option, { name: 'cache-plan', sandbox: null })).toEqual({
-    pick: 'review',
-    workflowRun: null,
-    target: null,
-    task: '',
-    spawn: true,
-  });
-});
-
-test('blocked, apply, test and triage offer their own gesture first', () => {
-  const blocked = summary({ questions: undefined, then: undefined }, { status: 'blocked' });
-  expect(labels(blocked)).toEqual(['Resume *', 'Close', 'Later']);
-  const apply = summary({ questions: undefined, then: undefined }, { status: 'apply' });
-  expect(labels(apply)).toEqual(['Apply *', 'Close', 'Later']);
-  const test = summary({ questions: undefined }, { status: 'test' });
-  expect(labels(test)).toEqual(['Commit *', 'Not yet']);
-  const review = summary(
-    { questions: undefined, then: ['resume source'] },
-    { status: 'review', detail: { findings: { pending: 2, blocking: 0, deferred: 0 } } },
-  );
-  expect(labels(review)).toEqual(['Triage the findings *', 'Later']);
-  expect(injectedLine('a', 1)).toBe('a injected (1 line).');
-});
+  data.options.map((option) => `${option.label}${option.recommended ? ' *' : ''}`);
 
 function mockPlatform(): Platform {
   return {
@@ -148,6 +57,37 @@ test('the mock serves the report card: summaries, inject, promote, modify and cl
   expect(closedAgent.agent.status).toBe('closed');
 });
 
+test('the report store carries out the option the server listed', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
+  const report = createReport(desk);
+
+  const plan = (await report.load(session, 'redis-plan'))!;
+  expect(labels(plan)).toEqual(['Answer the questions *', 'Implement next', 'Close', 'Later']);
+  const answer = plan.options[0]!;
+  expect(await report.next(session, 'redis-plan', answer)).toMatchObject({ open: 'questions' });
+
+  const survey = (await report.load(session, 'redis-survey'))!;
+  const injected = await report.next(session, 'redis-survey', survey.options[0]!);
+  expect(injected.done).toBe('redis-survey injected (1 line).');
+  expect(
+    desk.state.snapshot!.workspaces[0]!.sessions[0]!.agents.map((agent) => agent.name),
+  ).not.toContain('redis-survey');
+
+  const bench = (await report.load(session, 'redis-bench'))!;
+  expect((await report.next(session, 'redis-bench', bench.options[0]!)).done).toBe(
+    'redis-bench resumes.',
+  );
+  const review = (await report.load(session, 'redis-review'))!;
+  const later = review.options.find((option) => option.type === 'later')!;
+  expect((await report.next(session, 'redis-review', later)).done).toBe('redis-review put off.');
+  await expect(
+    report.next(session, 'redis-review', { type: 'apply', label: 'Apply', recommended: false }),
+  ).rejects.toThrow(/not one of the options/);
+  desk.stop();
+});
+
 test('a plan reads as blocks, a fence nested in a list item kept as code', () => {
   const plan = [
     '# p: the plan as answered',
@@ -177,15 +117,5 @@ test('a plan reads as blocks, a fence nested in a list item kept as code', () =>
   ]);
   expect(markdownBlocks('```\nopen')).toEqual([
     { type: 'code', lang: '', text: 'open', indent: 0 },
-  ]);
-});
-
-test('an agent waiting on its review offers only Later, naming the review', () => {
-  const held = summary(
-    { questions: undefined },
-    { status: 'apply', blocked: true, blockedOn: 'cart-check', awaiting: 'cart-check' },
-  );
-  expect(nextOptions(held).map((option) => [option.type, option.label])).toEqual([
-    ['later', 'Waiting on cart-check'],
   ]);
 });

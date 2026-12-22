@@ -1,25 +1,15 @@
 <script setup lang="ts">
 import TextEditor from '../ui/TextEditor.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import type { AgentMode, ReportSummaryData } from '@rucher/protocol';
+import type { AgentMode, NextOptionData, ReportSummaryData } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
 import { statusEmoji } from '../desk/status.ts';
 import { markdownBlocks } from './markdown.ts';
-import {
-  applyMessage,
-  commitMessage,
-  INJECTED_NOTE,
-  injectedLine,
-  type NextOption,
-  nextOptions,
-  RESUME_MESSAGE,
-  spawnPreset,
-  summarizeMessage,
-} from './next.ts';
+import { createReport } from './store.ts';
 
-// agent null: the first agent waiting on the human, as /rucher:next without a name.
+// agent null: the first agent waiting on the supervisor, as /rucher:next without a name.
 const props = defineProps<{
   desk: Desk;
   session: string;
@@ -33,17 +23,14 @@ const emit = defineEmits<{
   done: [line: string];
   answer: [agent: string];
   triage: [agent: string];
-  spawn: [preset: { pick: string; workflowRun: number | null; target: string | null }];
-  inMain: [text: string];
+  proposal: [id: number];
 }>();
+const report = createReport(props.desk);
 
 type Step =
   | { type: 'options' }
-  | { type: 'message'; text: string }
-  | { type: 'promote'; kind: string }
-  | { type: 'send-back'; target: string }
-  // message: the main's summary to ask for once Close or Later is chosen.
-  | { type: 'injected'; line: string; message: string | null };
+  | { type: 'promote'; option: NextOptionData }
+  | { type: 'send-back'; option: NextOptionData };
 
 interface Done {
   type: 'done';
@@ -66,12 +53,14 @@ const state = reactive({
     repo: '',
     repos: [] as string[],
     forkUnavailable: null as string | null,
+    // What the server asked for once it needed more.
+    asked: null as string | null,
   },
 });
 
 const expanded = ref(!props.dock);
 const name = computed(() => state.summary?.agent.name ?? props.agent);
-const options = computed(() => (state.summary ? nextOptions(state.summary) : []));
+const options = computed(() => state.summary?.options ?? []);
 // Its own title repeats the card's.
 const planBlocks = computed(() => {
   const document = state.summary?.plan?.document;
@@ -90,11 +79,7 @@ async function focusFirst(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    const { summary } = await props.desk.request('agent.report', {
-      session: props.session,
-      ...(props.agent ? { agent: props.agent } : {}),
-    });
-    state.summary = summary;
+    state.summary = await report.load(props.session, props.agent);
     state.error = null;
   } catch (error) {
     state.error = (error as Error).message;
@@ -121,147 +106,67 @@ async function run(gesture: () => Promise<Step | Done | null>): Promise<void> {
   }
 }
 
-async function closeAgent(reason?: string): Promise<string> {
-  const { sandboxRemoved } = await props.desk.request('agent.close', {
-    session: props.session,
-    agent: name.value!,
-    ...(reason ? { reason } : {}),
-  });
-  return `${name.value} closed${sandboxRemoved ? ', its sandbox removed' : ''}.`;
-}
-
-function close(reason?: string): Promise<void> {
-  return run(async () => ({ type: 'done', line: await closeAgent(reason) }));
-}
-
-function modify(agent: string, text: string, line: string): Promise<void> {
-  return run(async () => {
-    await props.desk.request('agent.modify', { session: props.session, agent, text });
-    return { type: 'done', line };
-  });
-}
-
-function inject(summarize: boolean): Promise<void> {
-  return run(async () => {
-    const result = await props.desk.request('agent.inject', {
-      session: props.session,
-      agent: name.value!,
-    });
-    return {
-      type: 'injected',
-      line: injectedLine(name.value!, result.lineCount),
-      message: summarize ? summarizeMessage(name.value!, result.part) : null,
-    };
-  });
-}
-
-async function openPromote(kind: string): Promise<void> {
-  state.step = { type: 'promote', kind };
-  Object.assign(state.promote, { mode: null, mission: '', repo: '', repos: [] });
+async function openPromote(option: NextOptionData): Promise<Step> {
+  Object.assign(state.promote, { mode: null, mission: '', repo: '', repos: [], asked: null });
   state.promote.forkUnavailable = null;
-  try {
-    const suggestion = await props.desk.request('launch.suggest', {
-      session: props.session,
-      kind,
-    });
-    // A worktree it already has is kept: no repo to pick.
-    const needsRepo = suggestion.repos.length > 0 && !state.summary?.agent.sandbox;
-    state.promote.repos = needsRepo && suggestion.repos.length > 1 ? suggestion.repos : [];
-    state.promote.forkUnavailable = suggestion.forkUnavailable;
-  } catch (error) {
-    state.error = (error as Error).message;
-  }
-  void focusFirst();
+  const { forkUnavailable } = await report.promotion(props.session, option.kind!);
+  state.promote.forkUnavailable = forkUnavailable;
+  return { type: 'promote', option };
 }
 
-function promote(kind: string): Promise<void> {
-  const { mode, mission, repo } = state.promote;
+// What the server did with the option, or where the supervisor goes on.
+function carry(
+  option: NextOptionData,
+  extras: { text?: string; mode?: AgentMode | null; mission?: string; repo?: string } = {},
+): Promise<void> {
   return run(async () => {
-    const result = await props.desk.request('agent.promote', {
-      session: props.session,
-      agent: name.value!,
-      kind,
-      ...(mode ? { mode } : {}),
-      ...(mission.trim() ? { mission: mission.trim() } : {}),
-      ...(repo ? { repo } : {}),
-    });
-    return {
-      type: 'done',
-      line: result.replaced
-        ? `${result.agent.name} starts as ${kind} (cold), ${result.replaced} closes.`
-        : `${name.value} continues as ${kind} (${result.mode}).`,
-    };
+    const result = await report.next(props.session, name.value!, option, extras);
+    switch (result.open) {
+      case 'questions':
+        emit('answer', name.value!);
+        return null;
+      case 'triage':
+        emit('triage', name.value!);
+        return null;
+      case 'proposal':
+        if (result.proposal) emit('proposal', result.proposal);
+        return null;
+      case 'promote': {
+        const { repos } = await report.promotion(props.session, option.kind!);
+        state.promote.repos = repos;
+        state.promote.asked = result.done;
+        return { type: 'promote', option };
+      }
+      default:
+        return { type: 'done', line: result.done };
+    }
   });
 }
 
-async function pick(option: NextOption): Promise<void> {
-  const agent = name.value;
-  if (!agent || state.busy) return;
-  switch (option.type) {
-    case 'answer':
-      emit('answer', agent);
-      return;
-    case 'triage':
-      emit('triage', agent);
-      return;
-    case 'later':
-      emit('close');
-      return;
-    case 'close':
-      return close(
-        state.summary?.agent.status === 'blocked'
-          ? (state.summary.agent.blockedCause ?? undefined)
-          : undefined,
-      );
-    case 'resume':
-      return modify(agent, RESUME_MESSAGE, `${agent} resumes.`);
-    case 'inject':
-      return inject(false);
-    case 'summarize':
-      return inject(true);
-    case 'apply':
-    case 'commit':
-      state.text = option.type === 'apply' ? applyMessage(agent) : commitMessage(agent);
-      state.step = { type: 'message', text: state.text };
-      void focusFirst();
-      return;
-    case 'promote':
-      return openPromote(option.kind!);
-    case 'spawn':
-      emit(
-        'spawn',
-        spawnPreset(option, { name: agent, sandbox: state.summary?.agent.sandbox ?? null }),
-      );
-      return;
-    case 'send-back':
-      state.text = '';
-      state.step = { type: 'send-back', target: option.target! };
-      void focusFirst();
-      return;
+async function pick(option: NextOptionData): Promise<void> {
+  if (!name.value || state.busy) return;
+  if (option.type === 'promote') {
+    await run(() => openPromote(option));
+    return;
   }
+  if (option.type === 'send-back') {
+    state.text = '';
+    state.step = { type: 'send-back', option };
+    void focusFirst();
+    return;
+  }
+  await carry(option);
 }
 
 function sendModify(): Promise<void> | undefined {
   const text = state.modify.trim();
-  if (!text || !name.value) return;
+  const agent = name.value;
+  if (!text || !agent) return;
   state.modify = '';
-  return modify(name.value, text, `${name.value} revises its work.`);
-}
-
-async function finishInjected(closeIt: boolean, message: string | null): Promise<void> {
-  if (!message) {
-    if (closeIt) await close(INJECTED_NOTE);
-    else emit('close');
-    return;
-  }
-  if (closeIt) {
-    await run(async () => {
-      await closeAgent(INJECTED_NOTE);
-      return null;
-    });
-    if (state.error) return;
-  }
-  emit('inMain', message);
+  return run(async () => {
+    await report.modify(props.session, agent, text);
+    return { type: 'done', line: `${agent} revises its work.` };
+  });
 }
 
 function shortcut(event: KeyboardEvent): void {
@@ -454,32 +359,21 @@ onMounted(() => {
     </template>
 
     <form
-      v-else-if="state.step.type === 'message'"
-      class="free"
-      @submit.prevent="emit('inMain', state.text)"
-    >
-      <p>The main does it until the server applies: this message goes to it.</p>
-      <TextEditor v-model="state.text" label="Message to the main" testid="report-main-message" />
-      <div class="actions">
-        <button
-          type="submit"
-          class="recommended"
-          data-testid="report-ask-main"
-          :disabled="!state.text.trim()"
-        >
-          Ask the main
-        </button>
-        <button type="button" @click="state.step = { type: 'options' }">Back</button>
-      </div>
-    </form>
-
-    <form
       v-else-if="state.step.type === 'promote'"
       class="free"
       data-testid="report-promote"
-      @submit.prevent="promote((state.step as { kind: string }).kind)"
+      @submit.prevent="
+        carry((state.step as { option: NextOptionData }).option, {
+          mode: state.promote.mode,
+          mission: state.promote.mission,
+          repo: state.promote.repo,
+        })
+      "
     >
-      <p>{{ name }} continues as {{ state.step.kind }}.</p>
+      <p>{{ name }} continues as {{ state.step.option.kind }}.</p>
+      <p v-if="state.promote.asked" class="muted" data-testid="promote-asked">
+        {{ state.promote.asked }}
+      </p>
       <fieldset class="modes">
         <legend>Mode</legend>
         <label>
@@ -529,11 +423,7 @@ onMounted(() => {
           type="submit"
           class="recommended"
           data-testid="promote-send"
-          :disabled="
-            state.busy ||
-            (state.promote.mode === 'cold' && !state.promote.mission.trim()) ||
-            (state.promote.repos.length > 0 && !state.promote.repo)
-          "
+          :disabled="state.busy || (state.promote.repos.length > 0 && !state.promote.repo)"
         >
           Promote
         </button>
@@ -545,14 +435,10 @@ onMounted(() => {
       v-else-if="state.step.type === 'send-back'"
       class="free"
       @submit.prevent="
-        modify(
-          (state.step as { target: string }).target,
-          state.text.trim(),
-          `${(state.step as { target: string }).target} reworks it.`,
-        )
+        carry((state.step as { option: NextOptionData }).option, { text: state.text })
       "
     >
-      <p>What {{ state.step.target }} should rework:</p>
+      <p>{{ state.step.option.label }}: what {{ state.step.option.target }} should rework.</p>
       <TextEditor
         v-model="state.text"
         :rows="3"
@@ -565,36 +451,13 @@ onMounted(() => {
           type="submit"
           class="recommended"
           data-testid="send-back-send"
-          :disabled="state.busy || !state.text.trim()"
+          :disabled="state.busy || (!state.step.option.round && !state.text.trim())"
         >
           Send back
         </button>
         <button type="button" @click="state.step = { type: 'options' }">Back</button>
       </div>
     </form>
-
-    <div v-else-if="state.step.type === 'injected'" class="done" data-testid="report-injected">
-      <p>{{ state.step.line }}</p>
-      <p v-if="state.step.message" class="muted">Then the main summarizes it.</p>
-      <div class="actions">
-        <button
-          type="button"
-          class="recommended"
-          data-testid="injected-close"
-          :disabled="state.busy"
-          @click="finishInjected(true, (state.step as { message: string | null }).message)"
-        >
-          Close {{ name }} (Recommended)
-        </button>
-        <button
-          type="button"
-          data-testid="injected-later"
-          @click="finishInjected(false, (state.step as { message: string | null }).message)"
-        >
-          Later
-        </button>
-      </div>
-    </div>
 
     <div v-if="state.loaded && !state.summary" class="done">
       <button type="button" @click="emit('close')">Close</button>

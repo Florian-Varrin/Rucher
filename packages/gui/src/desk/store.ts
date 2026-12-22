@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import {
+  type ChangeData,
   type Client,
   type ContextGaugeView,
   createClient,
@@ -77,14 +78,18 @@ export interface Desk {
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
   showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
-  // answers: AskUserQuestion's, by question index. scope: 'session' also allows what the
+  // answers: the main's question, by question index. scope: 'session' also allows what the
   // permission's sessionGrants list, until the runner ends.
   resolvePermission(
     id: string,
     decision: 'allow' | 'deny',
-    answers?: Record<string, string>,
+    answers?: Record<string, string | string[]>,
     scope?: 'once' | 'session',
   ): Promise<void>;
+  // Reads the state again now, when a gesture's next step needs what it just changed.
+  refresh(): Promise<void>;
+  // Each batch of changes the server pushes; returns how to stop.
+  onChanges(listener: (changes: ChangeData[]) => void): () => void;
   // Stops the older server and starts the installed one again, once the human agreed.
   restartServer(): Promise<void>;
   declineRestart(): void;
@@ -130,6 +135,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     warning: null,
     gate: null,
   });
+  const changeListeners = new Set<(changes: ChangeData[]) => void>();
   let client: Client | undefined;
   let unsubscribeOpen: (() => void) | undefined;
 
@@ -174,7 +180,8 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
 
   function listen(current: Client): void {
     // Activity and age move with agents, permissions and the journal, not only with the session row.
-    current.on('changes', () => {
+    current.on('changes', ({ changes }) => {
+      for (const listener of changeListeners) listener(changes);
       void refresh().catch(fail);
       void refreshSessions().catch(fail);
     });
@@ -493,6 +500,13 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
         ...(answers ? { answers } : {}),
         ...(scope ? { scope } : {}),
       });
+      await refresh();
+    },
+    onChanges(listener) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
+    refresh: async () => {
       await refresh();
     },
     restartServer,

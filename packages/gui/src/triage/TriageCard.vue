@@ -1,49 +1,32 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import type { DecideResultData, FindingData } from '@rucher/protocol';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import type { DecideResultData, FindingData, Thread } from '@rucher/protocol';
 import { closesPanel } from '../center/center.ts';
+import { createDiscussions } from '../discussion/store.ts';
 import { isTyping } from '../shell/commands.ts';
 import type { Desk } from '../desk/store.ts';
+import { createTriage } from './store.ts';
 import {
-  type Decision,
-  IGNORE,
-  IN_MAIN,
   currentFinding,
-  inMainMessage,
-  isAgentRoute,
-  kindWords,
-  launchParams,
-  type PlannedAgent,
-  plannedAgents,
-  recommendedRoute,
+  type Decision,
+  plannedLine,
+  queued,
   type RouteChoice,
-  routeChoices,
   routeDecision,
-  spawnName,
-  toDecide,
+  routeOption,
   toRoute,
 } from './triage.ts';
 
 const props = defineProps<{ desk: Desk; session: string; agent: string }>();
-const emit = defineEmits<{ close: []; discuss: []; inMain: [text: string] }>();
-
-interface Launched {
-  planned: PlannedAgent;
-  state: 'launched' | 'repo' | 'failed';
-  // The workspace's repos, when the kind needs a worktree and the workspace has several.
-  repos: string[];
-  repo: string;
-  mission: string | null;
-  error: string | null;
-}
+const emit = defineEmits<{ close: []; discuss: [thread: Thread]; proposal: [id: number] }>();
+const triage = createTriage(props.desk);
+const discussions = createDiscussions(props.desk);
 
 const root = ref<HTMLElement | null>(null);
 const reasonField = ref<HTMLInputElement | null>(null);
 const state = reactive({
   findings: [] as FindingData[],
   discussing: [] as number[],
-  routes: [] as string[],
-  inRun: false,
   loaded: false,
   busy: false,
   error: null as string | null,
@@ -52,35 +35,54 @@ const state = reactive({
   perFinding: false,
   choices: {} as Record<number, RouteChoice>,
   result: null as DecideResultData | null,
-  launched: [] as Launched[],
-  askedMain: false,
   picked: null as number | null,
-  kindWords: new Set<string>(),
+  // The server's name for the agent fixing a finding, by finding and kind.
+  names: {} as Record<string, string>,
 });
 
-const deciding = computed(() => toDecide(state.findings, state.discussing));
+const deciding = computed(() => queued(state.findings));
 const current = computed(() => currentFinding(deciding.value, state.picked));
 const routing = computed(() => (deciding.value.length === 0 ? toRoute(state.findings) : []));
 const ended = computed(() => state.result !== null && state.result.outcome !== 'pending');
 const fixedInMain = computed(() =>
-  ended.value ? state.findings.filter((finding) => finding.decision === 'fixed') : [],
+  ended.value ? state.result!.findings.filter((finding) => finding.decision === 'fixed') : [],
 );
 
 function isDeciding(finding: FindingData): boolean {
   return deciding.value.some((item) => item.n === finding.n);
 }
 
-function recommended(finding: FindingData): string | undefined {
-  return recommendedRoute(state.routes, finding, state.inRun);
-}
+const nameKey = (finding: FindingData, route: string): string => `${finding.n}/${route}`;
+
+const startsAgent = (finding: FindingData, route: string): boolean =>
+  routeOption(finding, route)?.kind !== undefined;
+
+const ignores = (finding: FindingData, route: string): boolean =>
+  routeOption(finding, route)?.decision === 'ignored';
 
 function defaultChoice(finding: FindingData): RouteChoice {
-  const route = recommended(finding) ?? IN_MAIN;
-  return isAgentRoute(route) ? { route, name: spawnName(finding, state.kindWords) } : { route };
+  const route = finding.recommendedRoute ?? '';
+  return startsAgent(finding, route)
+    ? { route, name: state.names[nameKey(finding, route)] ?? '' }
+    : { route };
 }
 
 function choiceOf(finding: FindingData): RouteChoice {
   return state.choices[finding.n] ?? defaultChoice(finding);
+}
+
+// The server names the agent: asked once per finding and kind, and a name already typed stays.
+async function nameAgent(finding: FindingData, route: string): Promise<void> {
+  const kind = routeOption(finding, route)?.kind;
+  if (!kind || state.names[nameKey(finding, route)] !== undefined) return;
+  try {
+    const name = await triage.agentName(props.session, kind, finding.text);
+    state.names[nameKey(finding, route)] = name ?? '';
+    const choice = state.choices[finding.n];
+    if (name && choice?.route === route && !choice.name) choice.name = name;
+  } catch {
+    state.names[nameKey(finding, route)] = '';
+  }
 }
 
 function choosePerFinding(): void {
@@ -89,7 +91,7 @@ function choosePerFinding(): void {
 }
 
 function routeLabel(choice: RouteChoice): string {
-  return isAgentRoute(choice.route) ? `${choice.route} ${choice.name ?? ''}`.trim() : choice.route;
+  return `${choice.route} ${choice.name ?? ''}`.trim();
 }
 
 // Back on the recommended choice after each step, for the keyboard.
@@ -100,27 +102,11 @@ async function focusFirst(): Promise<void> {
     ?.focus();
 }
 
-async function loadKinds(): Promise<void> {
-  const workspace = props.desk.state.sessions.find((item) => item.id === props.session)?.workspace;
-  try {
-    const listed = await props.desk.request('kinds.list', workspace ? { workspace } : {});
-    state.kindWords = kindWords(listed.kinds);
-  } catch {
-    state.kindWords = new Set();
-  }
-}
-
 async function load(): Promise<void> {
   try {
-    const result = await props.desk.request('findings.list', {
-      session: props.session,
-      agent: props.agent,
-      all: true,
-    });
+    const result = await triage.list(props.session, props.agent);
     state.findings = result.findings;
     state.discussing = result.discussing;
-    state.routes = result.routes;
-    state.inRun = result.inRun;
     state.error = null;
   } catch (error) {
     state.error = (error as Error).message;
@@ -132,18 +118,13 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
   if (state.busy) return null;
   state.busy = true;
   try {
-    const result = await props.desk.request('findings.decide', {
-      session: props.session,
-      agent: props.agent,
-      decisions,
-    });
+    const result = await triage.decide(props.session, props.agent, decisions);
     state.result = result;
     state.ignoring = false;
     state.reason = '';
     state.picked = null;
     state.error = null;
     await load();
-    if (result.outcome !== 'pending') await launchPlanned(result.findings);
     return result;
   } catch (error) {
     state.error = (error as Error).message;
@@ -151,53 +132,6 @@ async function decide(decisions: Decision[]): Promise<DecideResultData | null> {
   } finally {
     state.busy = false;
     void focusFirst();
-  }
-}
-
-// Choosing Fix with a new agent is the human's request to launch it, once every finding is routed;
-// only a worktree in a workspace of several repos waits for the human to pick one.
-async function launchPlanned(findings: readonly FindingData[]): Promise<void> {
-  for (const planned of plannedAgents(findings)) {
-    const item = reactive<Launched>({
-      planned,
-      state: 'failed',
-      repos: [],
-      repo: '',
-      mission: null,
-      error: null,
-    });
-    state.launched.push(item);
-    try {
-      const params = launchParams(props.session, props.agent, planned);
-      const suggestion = await props.desk.request('launch.suggest', {
-        session: props.session,
-        kind: params.kind,
-        task: params.task,
-        attachments: params.attachments,
-      });
-      item.mission =
-        suggestion.mode === 'cold' ? (suggestion.mission ?? params.task ?? null) : null;
-      if (suggestion.repos.length > 1) {
-        Object.assign(item, { state: 'repo', repos: suggestion.repos, repo: suggestion.repos[0] });
-        continue;
-      }
-      await launch(item);
-    } catch (error) {
-      item.error = (error as Error).message;
-    }
-  }
-}
-
-async function launch(item: Launched): Promise<void> {
-  try {
-    await props.desk.request('agent.create', {
-      ...launchParams(props.session, props.agent, item.planned),
-      ...(item.repo ? { repo: item.repo } : {}),
-      ...(item.mission ? { mission: item.mission } : {}),
-    });
-    Object.assign(item, { state: 'launched', error: null });
-  } catch (error) {
-    Object.assign(item, { state: 'failed', error: (error as Error).message });
   }
 }
 
@@ -247,41 +181,50 @@ function shortcut(event: KeyboardEvent): void {
   }
 }
 
+// The supervisor talks the finding over with its agent in a thread; it stays open until settled.
 async function discuss(): Promise<void> {
   const finding = current.value;
-  if (finding && (await decide([{ n: finding.n, decision: 'discuss' }]))) emit('discuss');
+  if (!finding || state.busy) return;
+  state.busy = true;
+  try {
+    emit('discuss', await discussions.open(props.session, props.agent, 'finding', finding.n));
+  } catch (error) {
+    state.error = (error as Error).message;
+  } finally {
+    state.busy = false;
+  }
 }
 
 // A refused route (a name Carnet will not take) opens the per-finding choice, where names edit.
 async function acceptAll(): Promise<DecideResultData | null> {
+  await Promise.all(
+    routing.value.map((finding) => nameAgent(finding, defaultChoice(finding).route)),
+  );
   const result = await decide(
-    routing.value.map((finding) => routeDecision(finding.n, defaultChoice(finding))),
+    routing.value.map((finding) => routeDecision(finding, defaultChoice(finding))),
   );
   if (!result && state.error) choosePerFinding();
   return result;
 }
 
 function recordRoutes(): Promise<DecideResultData | null> {
-  return decide(routing.value.map((finding) => routeDecision(finding.n, choiceOf(finding))));
+  return decide(routing.value.map((finding) => routeDecision(finding, choiceOf(finding))));
 }
 
 const routesValid = computed(() =>
   routing.value.every((finding) => {
     const choice = choiceOf(finding);
-    if (choice.route === IGNORE) return Boolean(choice.reason?.trim());
-    return !isAgentRoute(choice.route) || Boolean(choice.name?.trim());
+    if (ignores(finding, choice.route)) return Boolean(choice.reason?.trim());
+    return !startsAgent(finding, choice.route) || Boolean(choice.name?.trim());
   }),
 );
 
 function setRoute(finding: FindingData, route: string): void {
   const choice = (state.choices[finding.n] ??= defaultChoice(finding));
   choice.route = route;
-  if (isAgentRoute(route)) choice.name ||= spawnName(finding, state.kindWords);
-}
-
-function askMain(): void {
-  state.askedMain = true;
-  emit('inMain', inMainMessage(props.agent, fixedInMain.value));
+  if (startsAgent(finding, route)) choice.name = state.names[nameKey(finding, route)] ?? '';
+  else delete choice.name;
+  void nameAgent(finding, route);
 }
 
 function outcomeText(result: DecideResultData): string {
@@ -298,8 +241,13 @@ function outcomeText(result: DecideResultData): string {
   return `${props.agent} triaged: ${result.note ?? 'done'}, closed.`;
 }
 
+// The names of the agents the recommended routes would start, ready before the routes show.
+watch(routing, (findings) => {
+  for (const finding of findings) void nameAgent(finding, defaultChoice(finding).route);
+});
+
 onMounted(() => {
-  void Promise.all([loadKinds(), load()]).then(focusFirst);
+  void load().then(focusFirst);
 });
 </script>
 
@@ -320,38 +268,25 @@ onMounted(() => {
       <p v-if="state.result.sent.length > 0" data-testid="triage-sent">
         Sent back: {{ state.result.sent.join(', ') }}; the server hands them to its target.
       </p>
-      <ul v-if="state.launched.length > 0" class="launched" data-testid="triage-launched">
-        <li v-for="item in state.launched" :key="item.planned.name">
-          <span v-if="item.state === 'launched'">
-            {{ item.planned.kind }} {{ item.planned.name }} launched
-          </span>
-          <form
-            v-else-if="item.state === 'repo'"
-            class="repo"
-            :data-testid="`triage-repo-${item.planned.name}`"
-            @submit.prevent="launch(item)"
-          >
-            {{ item.planned.kind }} {{ item.planned.name }} in
-            <select v-model="item.repo" :aria-label="`Repo of ${item.planned.name}`">
-              <option v-for="repo in item.repos" :key="repo" :value="repo">{{ repo }}</option>
-            </select>
-            <button type="submit" class="recommended">Launch</button>
-          </form>
-          <span v-else class="error">
-            {{ item.planned.kind }} {{ item.planned.name }} not launched: {{ item.error }}
-          </span>
+      <p v-if="state.result.planned.length > 0" data-testid="triage-planned">
+        {{ plannedLine(state.result.planned) }}
+      </p>
+      <p v-if="state.result.launched.length > 0" data-testid="triage-launched">
+        Launched: {{ state.result.launched.join(', ') }}.
+      </p>
+      <ul v-if="state.result.proposals.length > 0" class="launched" data-testid="triage-proposals">
+        <li v-for="id in state.result.proposals" :key="id">
+          A launch proposal is ready
+          <button type="button" class="recommended" @click="emit('proposal', id)">Open it</button>
         </li>
       </ul>
       <p v-if="fixedInMain.length > 0" data-testid="triage-in-main">
-        In main: {{ fixedInMain.map((finding) => finding.n).join(', ') }}.
-        <button
-          type="button"
-          data-testid="triage-ask-main"
-          :disabled="state.askedMain"
-          @click="askMain"
-        >
-          {{ state.askedMain ? 'Sent to the main' : 'Ask the main to fix them' }}
-        </button>
+        In main: {{ fixedInMain.map((finding) => finding.n).join(', ') }};
+        {{
+          state.result.askedMain
+            ? 'the main is asked to fix them.'
+            : 'the main was not asked: tell it yourself.'
+        }}
       </p>
       <button type="button" data-testid="triage-close" @click="emit('close')">Close</button>
     </section>
@@ -400,7 +335,7 @@ onMounted(() => {
                 @click="decide([{ n: current.n, decision: 'fix' }])"
               >
                 Fix (Recommended)
-                <span class="muted">· route: {{ recommended(current) ?? 'none' }}</span>
+                <span class="muted">· route: {{ current.recommendedRoute }}</span>
               </button>
               <button
                 type="button"
@@ -424,7 +359,7 @@ onMounted(() => {
                 :disabled="state.busy"
                 @click="discuss"
               >
-                Discuss with the main
+                Discuss with {{ agent }}
               </button>
             </div>
             <form v-if="state.ignoring" class="reason" @submit.prevent="ignore">
@@ -466,24 +401,24 @@ onMounted(() => {
                 @change="setRoute(finding, ($event.target as HTMLSelectElement).value)"
               >
                 <option
-                  v-for="route in routeChoices(state.routes, recommended(finding))"
-                  :key="route"
-                  :value="route"
+                  v-for="option in finding.routeOptions"
+                  :key="option.route"
+                  :value="option.route"
                 >
-                  {{ route }}{{ route === recommended(finding) ? ' (Recommended)' : '' }}
+                  {{ option.route
+                  }}{{ option.route === finding.recommendedRoute ? ' (Recommended)' : '' }}
                 </option>
-                <option :value="IGNORE">ignore</option>
               </select>
             </label>
             <input
-              v-if="isAgentRoute(choiceOf(finding).route)"
+              v-if="startsAgent(finding, choiceOf(finding).route)"
               v-model="choiceOf(finding).name"
               :aria-label="`Agent name for finding ${finding.n}`"
               :data-testid="`triage-route-name-${finding.n}`"
               placeholder="agent name"
             />
             <input
-              v-else-if="choiceOf(finding).route === IGNORE"
+              v-else-if="ignores(finding, choiceOf(finding).route)"
               v-model="choiceOf(finding).reason"
               :aria-label="`Why ignore finding ${finding.n}`"
               :data-testid="`triage-route-reason-${finding.n}`"
@@ -652,11 +587,6 @@ select {
   display: flex;
   gap: 6px;
   margin-top: 4px;
-}
-.repo {
-  display: inline-flex;
-  gap: 6px;
-  align-items: baseline;
 }
 .launched {
   margin: 6px 0;

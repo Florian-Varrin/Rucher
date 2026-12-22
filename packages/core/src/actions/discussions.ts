@@ -5,9 +5,16 @@ import {
   type DiscussionItem,
   statusWhenDone,
 } from '@rucher/carnet';
-import { type FindingDecision, RucherError, type Thread } from '@rucher/protocol';
+import {
+  type DiscussionSettlement,
+  type FindingDecision,
+  LATER,
+  RucherError,
+  type Thread,
+} from '@rucher/protocol';
 import { renderThreadMessage, renderThreadOpening } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
+import type { TriageInput } from './findings.ts';
 
 // An agent with an open discussion is discussing; once the last one settles, it waits again on
 // the gesture its open items call for.
@@ -99,6 +106,31 @@ export function requireThread(
     throw new RucherError('DISCUSSION_NOT_FOUND', `Thread ${id} is settled: nothing to discuss`);
   }
   return thread;
+}
+
+/** The answer or the decision that settles an open thread's item. */
+export function settlementOf(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  settle: DiscussionSettlement,
+): { agent: string } & (
+  | { item: 'question'; answer: { n: number; answer: string } }
+  | { item: 'finding'; decision: TriageInput }
+) {
+  const { discussion } = requireThread(carnet, session, id);
+  const { agent, item, n } = discussion;
+  const proposal = settle === 'accept' ? discussion.proposal : null;
+  if (settle === 'accept' && !proposal) {
+    throw new RucherError('INVALID_PROPOSAL', `${agent} has proposed nothing on ${item} ${n}`);
+  }
+  if (item === 'question') {
+    const answer = proposal && 'answer' in proposal ? proposal.answer : LATER;
+    return { agent, item, answer: { n, answer } };
+  }
+  const decision: TriageInput =
+    proposal && 'decision' in proposal ? { n, ...proposal } : { n, decision: 'deferred' };
+  return { agent, item, decision };
 }
 
 export function threadView(discussion: Discussion): Thread {
