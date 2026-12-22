@@ -503,6 +503,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
       const forkUnavailable = runners.forkUnavailable(session);
       const stored =
         params.proposal !== undefined
@@ -545,6 +546,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
         kind: params.kind,
         worktree: params.worktree,
@@ -612,6 +614,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     'agent.next': async (params: ParsedMethodParams<'agent.next'>, connection) => {
       const { carnet, session } = runners.resolve(params.session);
+      runners.refuseWhileClosing(session);
       const { label: _label, recommended: _recommended, ...pick } = params.option;
       const result = carnet.agents.next(session.id, params.agent, pick, params.text, {
         forkUnavailable: runners.forkUnavailable(session),

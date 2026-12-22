@@ -65,10 +65,13 @@ async function run(action: () => Promise<void>): Promise<void> {
 
 function send(): Promise<void> {
   const typed = text.value.trim();
-  if (!typed) return Promise.resolve();
+  if (!typed || busy.value) return Promise.resolve();
   text.value = '';
   return run(async () => {
-    await props.chat.send(target.value, { to: 'thread', id: props.thread }, typed, { working: [] });
+    const failed = await props.chat.send(target.value, { to: 'thread', id: props.thread }, typed, {
+      working: [],
+    });
+    if (failed && !text.value) text.value = typed;
   });
 }
 

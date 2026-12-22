@@ -326,3 +326,35 @@ test('the runtime carries effects out in order', async () => {
   await applyEffects(runtime, effects);
   expect(calls).toEqual(['close 1', 'launch 1', 'wake 2 go', 'restart 3 moved']);
 });
+
+test("a reviewer that takes over its target's worktree is asked no repo", () => {
+  const { carnet, session } = serverSession(2);
+  const { agent: target } = carnet.agents.create(session, {
+    name: 'expiry',
+    task: 't',
+    kind: 'implement',
+    cold: true,
+    mission: MISSION,
+    repo: 'shop-0',
+  });
+  carnet.agents.finishWith(session, 'expiry', { reportPath: '/tmp/expiry.md' });
+  carnet.agents.create(session, {
+    name: 'expiry-check',
+    task: 't',
+    kind: 'review',
+    target: 'expiry',
+    cold: true,
+    mission: MISSION,
+  });
+  carnet.agents.finishWith(session, 'expiry-check', {
+    reportPath: '/tmp/expiry-check.md',
+    findings: [{ severity: 'blocking', text: 'never expires' }],
+  });
+  carnet.findings.decideAndClose(session, 'expiry-check', [{ n: 1, decision: 'promoted' }]);
+  const pick = { type: 'promote' as const, kind: 'implement' };
+  const outcome = carnet.agents.next(session, 'expiry-check', pick, undefined, {
+    forkUnavailable: null,
+  });
+  expect(outcome.open).toBeUndefined();
+  expect(carnet.agents.list(session).map((agent) => agent.worktree)).toContain(target.worktree);
+});

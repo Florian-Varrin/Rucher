@@ -113,17 +113,22 @@ export function sessionSummary(
   };
 }
 
-function refuseClosing(live: Live, session: Session): void {
-  if (!live.closing) return;
-  throw new ProtocolError(
+function closingError(session: Session): ProtocolError {
+  return new ProtocolError(
     ERROR_CODES.INVALID_PARAMS,
     `Session ${session.name ?? session.id} is closing: session.resume once it is closed`,
   );
 }
 
+function refuseClosing(live: Live, session: Session): void {
+  if (live.closing) throw closingError(session);
+}
+
 // The sessions this server drives: one runner per session for its main, and one per working agent.
 export class Runners {
   private readonly live = new Map<string, Live>();
+  // Until the main has stopped too: an agent started meanwhile would outlive its session.
+  private readonly closings = new Map<string, Promise<SessionSummary>>();
   private readonly permissions: Permissions;
   private readonly agents: AgentRunners;
 
@@ -141,6 +146,7 @@ export class Runners {
       ...options,
       permissions: this.permissions,
       main: (session) => this.mainState(session),
+      closing: (session) => this.closings.has(session),
       openMain: (session) => {
         if (session.mode !== 'server' || this.live.has(session.id)) return;
         try {
@@ -652,8 +658,22 @@ export class Runners {
     return this.permissions.resolve(id, allow, reason, answers, scope);
   }
 
+  /** Refuses what would start an agent of a session that is closing. */
+  refuseWhileClosing(session: Session): void {
+    if (this.closings.has(session.id)) throw closingError(session);
+  }
+
   async close(reference: string): Promise<SessionSummary> {
     const { carnet, session } = this.resolve(reference);
+    let closing = this.closings.get(session.id);
+    if (!closing) {
+      closing = this.stopSession(carnet, session).finally(() => this.closings.delete(session.id));
+      this.closings.set(session.id, closing);
+    }
+    return closing;
+  }
+
+  private async stopSession(carnet: Carnet, session: Session): Promise<SessionSummary> {
     const live = this.live.get(session.id);
     if (!live) {
       await this.agents.closeSession(carnet, session.id);

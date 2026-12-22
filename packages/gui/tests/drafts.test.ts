@@ -2,6 +2,7 @@ import { expect, test } from 'vite-plus/test';
 import {
   createDrafts,
   draftLabel,
+  landsHere,
   MAX_DRAFT_BYTES,
   MAX_DRAFTS,
   REMOVE_NOTICE,
@@ -193,4 +194,16 @@ test('a picked draft is never lost when what is written cannot be set aside', as
   expect(await drafts.swap('s', kept!.id, { text: 'now', images: [] })).toMatchObject({
     draft: { text: 'kept' },
   });
+});
+
+test('a draft taken for a conversation left meanwhile goes back to its own stack, even full', async () => {
+  const drafts = createDrafts(memoryStore());
+  for (let i = 0; i < MAX_DRAFTS; i++) await drafts.push('s1', { text: `d${i}`, images: [] });
+  const swapped = await drafts.swap('s1', drafts.stacks.s1![0]!.id, { text: 'typed', images: [] });
+  if (!('draft' in swapped)) throw new Error('not swapped');
+  expect(await landsHere(drafts, 's1', 's1', swapped.draft)).toEqual({ here: true });
+  expect(await landsHere(drafts, 's1', 's2', swapped.draft)).toEqual({ here: false });
+  expect(drafts.stacks.s1!.map((draft) => draft.text)).toContain('d0');
+  expect(drafts.stacks.s1!.map((draft) => draft.text)).toContain('typed');
+  expect(drafts.stacks.s2).toBeUndefined();
 });

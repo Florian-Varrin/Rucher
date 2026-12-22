@@ -55,6 +55,8 @@ interface AgentLive {
   turnTokens?: number | undefined;
   context?: ContextGaugeView;
   closing?: Promise<void>;
+  // A new conversation that has received nothing: there is none to resume.
+  unsent: boolean;
   // Until the first messages are sent, so none overtakes the brief.
   briefing?: { done: Promise<void>; settle: () => void } | undefined;
 }
@@ -75,6 +77,7 @@ export interface AgentRunnersOptions {
   changed: () => void;
   log: (line: string) => void;
   main: (session: Session) => MainState;
+  closing: (session: string) => boolean;
   openMain: (session: Session) => void;
   history: HistoryReader;
   closeTimeoutMs?: number | undefined;
@@ -110,11 +113,11 @@ function shortNote(text: string): string {
 export function stopRunningAgents(carnet: Carnet, session: string, note: string): Agent[] {
   const ended: Agent[] = [];
   for (const agent of carnet.agents.list(session)) {
-    if (agent.status !== 'running') continue;
     if (agent.pendingStatus) {
       const after = carnet.agents.turnEnded(agent.id);
       if (after) ended.push(after);
-    } else carnet.agents.moveStatus(agent.id, 'running', note);
+    } else if (agent.status !== 'running') continue;
+    else carnet.agents.moveStatus(agent.id, 'running', note);
     // A restart keeps deferred: the next resume starts the fork, since the main is idle.
     if (agent.deferred && note !== STOPPED_BY_RESTART) carnet.agents.setDeferred(agent.id, false);
   }
@@ -239,8 +242,18 @@ export class AgentRunners {
     });
   }
 
+  private refuseClosing(carnet: Carnet, agent: Agent): void {
+    if (!this.closingSessions.has(agent.session) && !this.options.closing(agent.session)) return;
+    const { name, id } = carnet.sessions.require(agent.session);
+    throw new ProtocolError(
+      ERROR_CODES.INVALID_PARAMS,
+      `Session ${name ?? id} is closing: session.resume once it is closed`,
+    );
+  }
+
   // A fork of a main in its turn waits for the turn's end, so it sees the whole turn.
   private async begin(carnet: Carnet, agent: Agent, messages: RunnerInput[]): Promise<void> {
+    this.refuseClosing(carnet, agent);
     const main = carnet.sessions.require(agent.session);
     const fork = agent.context !== 'cold' && this.canFork(main);
     if (fork && this.options.main(main).working) {
@@ -334,6 +347,7 @@ export class AgentRunners {
       activity: 'idle',
       since: new Date().toISOString(),
       usage: undefined,
+      unsent: sessionId !== undefined,
     };
     let settle!: () => void;
     const done = new Promise<void>((resolve) => (settle = resolve));
@@ -351,14 +365,27 @@ export class AgentRunners {
     this.options.log(
       `agent ${agent.name} of ${agent.session} ${how === 'resume' ? 'resumed' : `started (${how})`}`,
     );
+    let sent = false;
     try {
       // Before the first message, the gauge holds what the agent starts with: a cold brief shows
       // it.
       if (how !== 'resume') await this.refresh(agent.id);
       const first = how === 'resume' ? [] : [prepared.firstMessage(this.resources(agent.id))];
       for (const input of [...first.map((text) => ({ text })), ...messages]) {
+        if (live.closing || this.live.get(agent.id) !== live) {
+          if (messages.length === 0) break;
+          throw new ProtocolError(
+            ERROR_CODES.INVALID_PARAMS,
+            `${agent.name} stopped before it read the message`,
+          );
+        }
         await runner.send(input);
+        sent = true;
+        live.unsent = false;
       }
+    } catch (error) {
+      if (!sent && this.live.get(agent.id) === live) await this.stop(agent.id);
+      throw error;
     } finally {
       live.briefing = undefined;
       settle();
@@ -390,13 +417,7 @@ export class AgentRunners {
     if (agent.status === 'closed') {
       throw new RucherError('INVALID_STATUS', `${agent.name} is closed`);
     }
-    if (this.closingSessions.has(agent.session)) {
-      const { name, id: session } = carnet.sessions.require(agent.session);
-      throw new ProtocolError(
-        ERROR_CODES.INVALID_PARAMS,
-        `Session ${name ?? session} is closing: session.resume once it is closed`,
-      );
-    }
+    this.refuseClosing(carnet, agent);
     if (!agent.harnessRef) {
       await this.begin(carnet, agent, [input]);
       return;
@@ -653,6 +674,7 @@ export class AgentRunners {
 
   private release(live: AgentLive): void {
     if (this.live.get(live.id) === live) this.live.delete(live.id);
+    if (live.unsent) this.forgetConversation(live);
     // Closing, stop() ended its turn already; else its process died.
     if (!live.closing) this.endThread(live.id);
     this.options.tokens.revoke(live.token);
@@ -661,6 +683,14 @@ export class AgentRunners {
     this.status(live, null);
     // A start that never comes back must not keep its waiting messages.
     live.briefing?.settle();
+  }
+
+  private forgetConversation(live: AgentLive): void {
+    try {
+      this.locate(live.id).carnet.agents.setHarnessRef(live.id, null);
+    } catch (error) {
+      this.options.log(`agent ${live.name} conversation kept: ${(error as Error).message}`);
+    }
   }
 
   private status(live: AgentLive, activity: string | null = live.activity): void {
@@ -698,7 +728,7 @@ export class AgentRunners {
     const before = carnet.agents.byId(live.id);
     const after = carnet.agents.turnEnded(live.id, live.usage) ?? carnet.agents.byId(live.id);
     this.options.changed();
-    if (before?.status === 'running' && after && after.status !== 'running') this.done(after);
+    if (before?.pendingStatus && after) this.done(after);
     // Waiting on the human, it needs no process: a gesture resumes it.
     if (!after || after.status !== 'running') void this.stop(live.id);
   }
@@ -778,7 +808,7 @@ export class AgentRunners {
     try {
       const before = carnet.agents.byId(live.id);
       const after = carnet.agents.turnEnded(live.id, live.usage);
-      if (before?.status === 'running' && after && after.status !== 'running') this.done(after);
+      if (before?.pendingStatus && after) this.done(after);
       this.options.changed();
     } catch (error) {
       log(`agent ${live.name} release failed: ${(error as Error).message}`);

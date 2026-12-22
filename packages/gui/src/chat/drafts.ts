@@ -215,8 +215,23 @@ export interface Drafts {
     id: number,
     current: DraftContent,
   ): Promise<{ draft: Draft; problem?: string } | { problem: string }>;
+  // Keeps a draft taken a moment ago again, past the caps: it is the only copy left.
+  putBack(target: string, draft: DraftContent): Promise<PushResult>;
   // The problem, when the draft could not be removed.
   remove(target: string, id: number): Promise<string | undefined>;
+}
+
+// Whether a draft taken for a conversation may go in the composer; once another conversation is
+// open, it goes back to its own stack.
+export async function landsHere(
+  drafts: Drafts,
+  key: string,
+  shown: string | null,
+  draft: Draft,
+): Promise<{ here: boolean; problem?: string }> {
+  if (shown === key) return { here: true };
+  const result = await drafts.putBack(key, draft);
+  return result === 'failed' ? { here: false, problem: PUSH_NOTICE.failed } : { here: false };
 }
 
 export function createDrafts(store: DraftStore = defaultStore()): Drafts {
@@ -255,6 +270,11 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     if (held.reduce((sum, draft) => sum + sizeOf(draft), 0) + sizeOf(content) > MAX_DRAFT_BYTES) {
       return 'size';
     }
+    return write(target, content);
+  }
+
+  async function write(target: string, content: DraftContent): Promise<PushResult> {
+    await open(target);
     const id = await store.add({
       target,
       text: content.text,
@@ -266,7 +286,7 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
       })),
       bytes: sizeOf(content),
     });
-    held.push({ id, text: content.text, images: content.images });
+    stack(target).push({ id, text: content.text, images: content.images });
     return 'saved';
   }
 
@@ -310,6 +330,7 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
         }
         return { draft };
       }),
+    putBack: (target, draft) => serial(() => write(target, draft).catch(() => 'failed' as const)),
     remove: (target, id) =>
       serial(async () => ((await drop(target, id)) === 'failed' ? REMOVE_NOTICE : undefined)),
   };

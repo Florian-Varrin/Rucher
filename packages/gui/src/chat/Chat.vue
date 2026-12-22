@@ -16,7 +16,7 @@ import {
   targetRuns,
   workingRow,
 } from './activity.ts';
-import { type Draft, draftLabel, PUSH_NOTICE, stillWritten } from './drafts.ts';
+import { type Draft, draftLabel, landsHere, PUSH_NOTICE, stillWritten } from './drafts.ts';
 import { createFollow } from './follow.ts';
 import {
   clipboardImages,
@@ -439,10 +439,18 @@ const draftList = computed(() =>
 );
 const draftsOpen = ref(false);
 
-function restoreDraft(restored: Draft): void {
+// False when another conversation opened since the draft was taken: it is not shown there.
+async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
+  const shown = target.value ? threadKey(target.value) : null;
+  const { here, problem } = await landsHere(props.chat.drafts, key, shown, restored);
+  if (!here) {
+    if (problem) imageNotice.value = problem;
+    return false;
+  }
   draft.value = restored.text;
   images.value = restored.images;
   imageNotice.value = null;
+  return true;
 }
 
 // Sets what is being written aside, or brings the last draft back when nothing is written.
@@ -473,17 +481,18 @@ async function keepDraft(): Promise<void> {
   const last = await props.chat.drafts.take(key);
   if (!last) return;
   if ('problem' in last) imageNotice.value = last.problem;
-  else if (target.value && threadKey(target.value) === key) restoreDraft(last.draft);
+  else await restoreDraft(key, last.draft);
 }
 
 async function pickDraft(picked: Draft): Promise<boolean> {
   if (!target.value) return false;
-  const result = await props.chat.drafts.swap(threadKey(target.value), picked.id, {
+  const key = threadKey(target.value);
+  const result = await props.chat.drafts.swap(key, picked.id, {
     text: draft.value,
     images: images.value,
   });
   if ('draft' in result) {
-    restoreDraft(result.draft);
+    if (!(await restoreDraft(key, result.draft))) return false;
     draftsOpen.value = false;
     if (result.problem) imageNotice.value = result.problem;
     return !result.problem;

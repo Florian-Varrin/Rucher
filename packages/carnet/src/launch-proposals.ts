@@ -21,6 +21,7 @@ export interface LaunchProposal {
   problem: string | null;
   agentId: number | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 interface LaunchProposalRow {
@@ -32,6 +33,7 @@ interface LaunchProposalRow {
   problem: string | null;
   agent_id: number | null;
   created_at: string;
+  updated_at: string;
 }
 
 function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
@@ -49,6 +51,7 @@ function toProposal(row: LaunchProposalRow): LaunchProposal | undefined {
     problem: row.problem,
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -89,28 +92,37 @@ export function requireLaunchProposal(ctx: Ctx, session: string, id: number): La
   return proposal;
 }
 
-/** The proposals still waiting: being prepared, or ready for the human. */
-export function openLaunchProposals(ctx: Ctx, session: string): LaunchProposal[] {
+function proposalsIn(
+  ctx: Ctx,
+  session: string,
+  statuses: readonly LaunchProposalStatus[],
+): LaunchProposal[] {
   const rows = ctx.db
     .prepare(
-      `SELECT * FROM launch_proposals WHERE session = ? AND status IN ('requested', 'ready') ORDER BY id`,
+      `SELECT * FROM launch_proposals
+       WHERE session = ? AND status IN (${statuses.map(() => '?').join(', ')}) ORDER BY id`,
     )
-    .all(session) as unknown as LaunchProposalRow[];
+    .all(session, ...statuses) as unknown as LaunchProposalRow[];
   return rows.flatMap((row) => {
     const proposal = toProposal(row);
     return proposal ? [proposal] : [];
   });
 }
 
-export function hasReadyLaunchProposal(ctx: Ctx, session: string): boolean {
-  return openLaunchProposals(ctx, session).some((proposal) => proposal.status === 'ready');
+/** The proposals still waiting: being prepared, or ready for the human. */
+export function openLaunchProposals(ctx: Ctx, session: string): LaunchProposal[] {
+  return proposalsIn(ctx, session, ['requested', 'ready']);
+}
+
+export function dismissedLaunchProposals(ctx: Ctx, session: string): LaunchProposal[] {
+  return proposalsIn(ctx, session, ['dismissed']);
 }
 
 function setStatus(
   ctx: Ctx,
   proposal: LaunchProposal,
   status: LaunchProposalStatus,
-  extra: { fields?: LaunchProposalFields; agentId?: number; problem?: string } = {},
+  extra: { fields?: LaunchProposalFields; agentId?: number; problem?: string | null } = {},
 ): LaunchProposal {
   ctx.db
     .prepare(
@@ -124,7 +136,7 @@ function setStatus(
           ? JSON.stringify(proposal.fields)
           : null,
       extra.agentId ?? proposal.agentId,
-      extra.problem ?? proposal.problem,
+      extra.problem === undefined ? proposal.problem : extra.problem,
       nowIso(ctx),
       proposal.id,
     );
@@ -152,7 +164,7 @@ export function readyLaunchProposal(
 ): LaunchProposal {
   return setStatus(ctx, requireOpen(ctx, session, id), 'ready', {
     fields,
-    ...(problem ? { problem } : {}),
+    problem: problem ?? null,
   });
 }
 

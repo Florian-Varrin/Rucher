@@ -75,6 +75,7 @@ import {
   linkSpawned,
   listFindings,
   replaceFindings,
+  findingsDecidedAfter,
 } from '@rucher/carnet';
 import { routesOf, spawnKindsOf } from '@rucher/carnet';
 import {
@@ -115,6 +116,7 @@ import {
   consumeLaunchProposal,
   dismissOpenLaunchProposals,
   launchedLaunchProposal,
+  dismissedLaunchProposals,
   openLaunchProposals,
   readyLaunchProposal,
   requireLaunchProposal,
@@ -256,10 +258,11 @@ import {
   proposeOutcome,
   requireThread,
   settlementOf,
+  syncDiscussionStatus,
   threadMessage,
 } from './actions/discussions.ts';
 import { decideAndClose, type DecideResult, type TriageInput } from './actions/findings.ts';
-import { consumeFixProposals } from './actions/fix-proposals.ts';
+import { consumeFixProposals, dismissReplacedFixes } from './actions/fix-proposals.ts';
 import { type BriefResult, receiveBrief } from './actions/brief.ts';
 import { type Brief, buildBrief } from './brief.ts';
 import {
@@ -526,6 +529,11 @@ export class Carnet {
       mergeWorkspaces(this.db, from, into, { env: this.env, ...options }),
   };
 
+  // A thread opened before the turn ended is still open once the pending end is published.
+  private publishedEnd(agent: Agent | undefined): Agent | undefined {
+    return agent && (syncDiscussionStatus(this, agent.id) ?? agent);
+  }
+
   private releaseSandbox(agent: Agent): ClosedAgent {
     if (!agent.sandbox) return { ...agent, sandboxRemoved: false };
     const sandboxRemoved = removeSandbox(this.workspace, agent.sandbox);
@@ -587,7 +595,7 @@ export class Carnet {
     // A kind or a workflow step, checked (run settings, worktree, mission) then started.
     create: (session: string, input: CreateAgentInput): CreateResult =>
       this.write(() => create(this, session, parseAction('agent.create', input))),
-    setHarnessRef: (id: number, harnessRef: string) =>
+    setHarnessRef: (id: number, harnessRef: string | null) =>
       this.write(() => setAgentHarnessRef(this.ctx, id, harnessRef)),
     setEffort: (id: number, effort: string | null) =>
       this.write(() => setAgentEffort(this.ctx, id, effort)),
@@ -680,7 +688,12 @@ export class Carnet {
       this.write(() => inject(this, session, name, parseAction('agent.inject', input))),
     list: (session: string, options?: ListAgentsOptions) => listAgents(this.ctx, session, options),
     worktrees: () => agentWorktrees(this.ctx),
-    sweepOverdue: (session?: string) => this.write(() => sweepOverdue(this.ctx, session)),
+    sweepOverdue: (session?: string) =>
+      this.write(() => {
+        const published = sweepOverdue(this.ctx, session);
+        for (const agent of published) syncDiscussionStatus(this, agent.id);
+        return published;
+      }),
     reorderQueue: (session: string, names: string[]) =>
       this.write(() => reorderQueue(this.ctx, session, names)),
     setLater: (id: number, later: 'plain' | 'after', after: string | null = null) =>
@@ -706,7 +719,10 @@ export class Carnet {
       harnessAgentId: string,
       names?: string[],
       usage?: TranscriptUsage,
-    ) => this.write(() => stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+    ) =>
+      this.write(() =>
+        this.publishedEnd(stopSubagent(this.ctx, session, harnessAgentId, names, usage)),
+      ),
     // The reason to keep a stopping agent going, when its end is not declared yet.
     nudgeSubagent: (session: string, harnessAgentId: string, names?: string[]) =>
       this.write(() => nudgeSubagent(this.ctx, session, harnessAgentId, names)),
@@ -715,7 +731,7 @@ export class Carnet {
     turnEnded: (id: number, usage?: TranscriptUsage) =>
       this.write(() => {
         const agent = getAgentById(this.ctx, id);
-        return agent && agentTurnEnded(this.ctx, agent, usage);
+        return agent && this.publishedEnd(agentTurnEnded(this.ctx, agent, usage));
       }),
   };
 
@@ -770,15 +786,14 @@ export class Carnet {
       inputs: readonly FindingInput[],
       routes?: readonly string[],
     ) =>
-      this.write(() =>
-        replaceFindings(
-          this.ctx,
-          session,
-          agent,
-          inputs,
-          routes ?? routesOf(requireAgent(this.ctx, session, agent), this.kinds()),
-        ),
-      ),
+      this.write(() => {
+        const review = requireAgent(this.ctx, session, agent);
+        const kept = routes ?? routesOf(review, this.kinds());
+        const findings = replaceFindings(this.ctx, session, agent, inputs, kept);
+        dismissReplacedFixes(this, session, review);
+        return findings;
+      }),
+    decidedAfter: (reviewId: number, at: string) => findingsDecidedAfter(this.ctx, reviewId, at),
     decide: (
       session: string,
       agent: string,
@@ -834,6 +849,7 @@ export class Carnet {
     requireReady: (session: string, id: number) =>
       requireReadyLaunchProposal(this.ctx, session, id),
     open: (session: string) => openLaunchProposals(this.ctx, session),
+    dismissed: (session: string) => dismissedLaunchProposals(this.ctx, session),
     add: (session: string, request: LaunchRequest) =>
       this.write(() => addLaunchRequest(this.ctx, session, request)),
     // Asks the main to prepare a proposal: the request is stored, its message returned.

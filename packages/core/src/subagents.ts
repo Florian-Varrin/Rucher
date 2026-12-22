@@ -225,12 +225,13 @@ export function nudgeSubagent(
 
 /** The end of an agent's turn, whatever runs it: its pending end is published, else it is noted stopped. */
 export function agentTurnEnded(ctx: Ctx, agent: Agent, usage?: TranscriptUsage): Agent | undefined {
-  if (agent.status !== 'running' && usage) attachUsage(ctx, agent.id, usage);
-  if (agent.status !== 'running') return undefined;
-  const payload = usage ? { usage } : undefined;
   if (agent.pendingStatus) {
-    publishPending(ctx, agent.id, payload);
+    publishPending(ctx, agent.id, usage ? { usage } : undefined);
     return getAgentById(ctx, agent.id);
+  }
+  if (agent.status !== 'running') {
+    if (usage) attachUsage(ctx, agent.id, usage);
+    return undefined;
   }
   // Only agent_done finishes an agent: one that ended its turn may be waiting on background tasks.
   setNote(ctx, agent.id, STOPPED_NOTE);

@@ -388,7 +388,7 @@ export function promote(
 }
 
 // A reviewer promoted to a worktree kind fixes its findings where the reviewed agent's work is.
-function reviewedWorktree(
+export function reviewedWorktree(
   carnet: Carnet,
   session: string,
   current: Agent,

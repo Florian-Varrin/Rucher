@@ -4,6 +4,7 @@ import type { Carnet } from '../carnet.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import type { LaunchHost } from '../launch-suggest.ts';
 import { launchedContext } from '../main-context.ts';
+import { settleFixProposals } from './fix-proposals.ts';
 import type { DecideResult, TriageInput } from './findings.ts';
 
 export interface FixOutcome {
@@ -120,8 +121,10 @@ export function launchFixes(
   const runs = runsAgents(carnet, session);
   const inMain = runs && fixed.length ? inMainMessage(review, fixed) : undefined;
   if (result.outcome === 'pending') return { ...NO_FIXES, inMain };
-  const agents = plannedAgents(carnet.findings.list(session, review));
-  if (!runs) return { ...NO_FIXES, planned: agents };
+  const findings = carnet.findings.list(session, review);
+  if (!runs) return { ...NO_FIXES, planned: plannedAgents(findings) };
+  const held = settleFixProposals(carnet, session, result.agent);
+  const agents = plannedAgents(findings.filter((finding) => !held.has(finding.n)));
   const outcome: FixOutcome = {
     launched: [],
     proposals: [],

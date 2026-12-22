@@ -257,3 +257,12 @@ test('a proposal view carries the request as one line', () => {
   const view = enrichStatusView(carnet.status.view({ all: true }), { compact: false });
   expect(view.sessions[0]!.proposals[0]!.label).toBe('Audit the TTLs.');
 });
+
+test('a proposal prepared again drops the problem it had', () => {
+  const { carnet } = withSession();
+  const { id } = carnet.launchProposals.add(SESSION, { instruction: 'Look at the cache' });
+  expect(carnet.launchProposals.ready(SESSION, id, PREPARED, 'No repo').problem).toBe('No repo');
+  expect(carnet.launchProposals.prepare(SESSION, id, PREPARED).problem).toBeNull();
+  carnet.launchProposals.ready(SESSION, id, PREPARED, 'No repo');
+  expect(carnet.launchProposals.dismiss(SESSION, id).problem).toBe('No repo');
+});

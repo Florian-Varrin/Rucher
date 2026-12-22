@@ -137,3 +137,13 @@ test('a promotion ends a Later', () => {
   carnet.agents.promote(SESSION, 'scout', { kind: 'plan' });
   expect(carnet.agents.get(SESSION, 'scout')).toMatchObject({ later: null, laterAfter: null });
 });
+
+test('a Later ends the pin of its item', () => {
+  const { carnet, names, finish, start } = setup();
+  for (const name of ['first', 'second']) start(name);
+  for (const name of ['first', 'second']) finish(name);
+  carnet.agents.reorderQueue(SESSION, ['first']);
+  carnet.agents.later(SESSION, 'first');
+  expect(carnet.agents.get(SESSION, 'first')?.queueOrder).toBeNull();
+  expect(names()).toEqual(['second', 'first']);
+});

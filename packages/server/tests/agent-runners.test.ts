@@ -710,3 +710,165 @@ test("a message with images to a fork deferred behind the main's turn reaches it
   await until(() => fork.sent.length === 2, 'the fork messages');
   expect(fork.sent[1]).toEqual({ text: 'with this', images });
 });
+
+const LOOK = {
+  name: 'look',
+  task: 'Look',
+  kind: 'research',
+  mode: 'cold' as const,
+  mission: 'Find where carts expire.',
+};
+
+test('an agent stopped before its brief gets it with the next message', async () => {
+  const { client, session, harness } = await boot();
+  let release!: () => void;
+  harness.usageGate = new Promise((resolve) => (release = resolve));
+  const created = client.request('agent.create', { session: session.id, ...LOOK });
+  await until(() => harness.runners.length === 2, 'the runner');
+  delete harness.usageGate;
+  const first = harness.runners[1]!;
+  await client.request('session.close', { session: session.id });
+  release();
+  const { agent } = await created;
+  expect(first.sent).toEqual([]);
+
+  await client.request('session.resume', { session: session.id });
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Go on' });
+  const again = runnerOf(harness, agent.id)!;
+  expect(again).not.toBe(first);
+  expect(again.resumed).toBeUndefined();
+  expect(again.sent).toHaveLength(2);
+  expect(again.sent[0]!.text).toContain('Find where carts expire.');
+  expect(again.sent[1]!.text).toBe('Go on');
+});
+
+test('a brief that fails to go out stops the runner, and the next message carries it', async () => {
+  const { client, session, harness } = await boot();
+  const start = harness.start.bind(harness);
+  harness.start = (opts) => {
+    const runner = start(opts);
+    runner.send = () => Promise.reject(new Error('boom'));
+    return runner;
+  };
+  const { agent } = await client.request('agent.create', { session: session.id, ...LOOK });
+  harness.start = start;
+  expect(agent.note).toBe('did not start: boom');
+  expect(runnerOf(harness, agent.id)!.closed).toBe(true);
+  expect((await client.request('server.status', {})).runners).toBe(1);
+
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Go on' });
+  const again = runnerOf(harness, agent.id)!;
+  expect(again.sent.map((input) => input.text)).toEqual([
+    expect.stringContaining('Find where carts expire.'),
+    'Go on',
+  ]);
+});
+
+test('a session refuses new agents until its main has stopped, and keeps no runner', async () => {
+  const { client, session, main, harness, report } = await boot();
+  await client.request('agent.create', { session: session.id, ...LOOK });
+  const done = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: call('agent_done', { name: 'look', report_path: report('look') }),
+  });
+  await done;
+  let release!: () => void;
+  main.closeGate = new Promise((resolve) => (release = resolve));
+  const closing = client.request('session.close', { session: session.id });
+  await until(() => main.closed, 'the main to start closing');
+
+  const started = harness.runners.length;
+  await expect(
+    client.request('agent.create', { session: session.id, ...LOOK, name: 'late' }),
+  ).rejects.toThrow(/is closing/);
+  await expect(
+    client.request('agent.promote', { session: session.id, agent: 'look', kind: 'plan' }),
+  ).rejects.toThrow(/is closing/);
+  await expect(
+    client.request('agent.next', {
+      session: session.id,
+      agent: 'look',
+      option: { type: 'promote', label: 'Promote', recommended: false, kind: 'plan' },
+    }),
+  ).rejects.toThrow(/is closing/);
+  // A gesture that is not refused starts nothing either.
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Go on' });
+  release();
+  await closing;
+
+  const { agents } = await client.request('agent.list', { session: session.id, all: true });
+  expect(agents.map((agent) => [agent.name, agent.kind])).toEqual([['look', 'research']]);
+  expect(harness.runners).toHaveLength(started);
+  expect((await client.request('server.status', {})).runners).toBe(0);
+});
+
+test('a hand-in is published when a thread settled while its agent worked', async () => {
+  const { client, session, report } = await boot();
+  await client.request('agent.create', { session: session.id, ...LOOK, name: 'ttl', kind: 'plan' });
+  const say = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'ttl' },
+      text,
+    });
+  const asked = next(client, 'agent.done');
+  await say(
+    call('agent_done', {
+      name: 'ttl',
+      report_path: report('ttl', '## Plan\n\n1. x\n'),
+      questions: [
+        { text: 'Where?', recommendation: 'Redis' },
+        { text: 'How long?', recommendation: '1 h' },
+      ],
+    }),
+  );
+  await asked;
+  const answer = (n: number, text: string) =>
+    client.request('questions.answer', {
+      session: session.id,
+      agent: 'ttl',
+      answers: [{ n, answer: text }],
+    });
+  await answer(1, 'discuss');
+  await answer(2, 'discuss');
+  await client.request('agent.modify', { session: session.id, agent: 'ttl', text: 'Rework' });
+  expect((await answer(1, 'Redis')).agent.status).toBe('running');
+  const again = next(client, 'agent.done');
+  await say(call('agent_done', { name: 'ttl', report_path: report('ttl', '## Plan\n\n1. y\n') }));
+  expect((await again).agent).toBe('ttl');
+});
+
+test('a thread opened after agent_done leaves the agent discussing, announced once', async () => {
+  const { env, client, session, harness, report } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    ...LOOK,
+    name: 'ttl',
+    kind: 'plan',
+  });
+  const done: EventPayload<'agent.done'>[] = [];
+  client.on('agent.done', (payload) => done.push(payload));
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const carnet = store.forSession(session.id);
+  // The brief's turn is over: only the turn reported below publishes the end.
+  await until(() => /turn ended/.test(carnet.agents.byId(agent.id)?.note ?? ''), 'the first turn');
+  carnet.agents.finishWith(session.id, 'ttl', {
+    reportPath: report('ttl', '## Plan\n\n1. x\n'),
+    questions: [{ text: 'Where?', recommendation: 'Redis' }],
+  });
+  const discussed = await client.request('questions.answer', {
+    session: session.id,
+    agent: 'ttl',
+    answers: [{ n: 1, answer: 'discuss' }],
+  });
+  expect(discussed.agent.status).toBe('running');
+  const runner = runnerOf(harness, agent.id)!;
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await until(() => runner.closed, 'the runner to close');
+  const { agents } = await client.request('agent.list', { session: session.id });
+  expect(agents.find((item) => item.name === 'ttl')?.status).toBe('discussing');
+  expect(done).toMatchObject([{ agent: 'ttl', status: 'discussing' }]);
+});

@@ -1,5 +1,5 @@
 import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protocol';
-import type { Agent, EnqueueMainContextInput } from '@rucher/carnet';
+import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
   applyMessage,
   commitMessage,
@@ -19,7 +19,7 @@ import {
   promotedContext,
 } from '../main-context.ts';
 import { nextOptions } from '../next-options.ts';
-import { promotionIsCold } from './launch.ts';
+import { promotionIsCold, reviewedWorktree } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
 // An option as a client hands it back, with what only the supervisor chose.
@@ -76,12 +76,15 @@ function spawnProposal(
   host: LaunchHost,
 ): NextOutcome {
   const task = `${option.kind![0]!.toUpperCase()}${option.kind!.slice(1)} the work of ${agent.name}`;
+  const targeted =
+    agentAccess(agent) === 'worktree' && carnet.kindDefinition(option.kind!).target !== 'none';
+  const target = targeted ? { target: agent.name } : {};
   const suggestion = carnet.suggestLaunch(
     session,
     {
       kind: option.kind!,
       ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
-      ...(agent.sandbox ? { target: agent.name } : {}),
+      ...target,
       task,
     },
     host,
@@ -94,18 +97,24 @@ function spawnProposal(
     kind: suggestion.kind,
   });
   const cold = suggestion.mode === 'cold';
-  carnet.launchProposals.ready(session, proposal.id, {
+  const fields = {
     name,
     task: suggestion.label ?? taskLabel(task),
     kind: suggestion.kind,
     ...(option.workflowRun ? { workflowRun: option.workflowRun } : {}),
-    ...(agent.sandbox && suggestion.targets.includes(agent.name) ? { target: agent.name } : {}),
+    ...target,
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),
     ...(suggestion.effort ? { effort: suggestion.effort } : {}),
     ...(cold && suggestion.mission ? { mission: suggestion.mission } : {}),
-  });
+  };
+  carnet.launchProposals.ready(
+    session,
+    proposal.id,
+    fields,
+    suggestion.problems.join('; ') || undefined,
+  );
   return outcome(`${option.label}: its launch proposal is ready.`, {
     open: 'proposal',
     proposal: proposal.id,
@@ -121,7 +130,11 @@ function promoteOutcome(
 ): NextOutcome {
   const kind = pick.kind!;
   const suggestion = carnet.suggestLaunch(session, { kind }, host);
-  const pickRepo = suggestion.repos.length > 1 && !agent.sandbox && !pick.repo;
+  const pickRepo =
+    suggestion.repos.length > 1 &&
+    !pick.repo &&
+    !agent.worktree &&
+    !reviewedWorktree(carnet, session, agent, carnet.kindDefinition(kind), { kind });
   const cold = pick.mode
     ? pick.mode === 'cold'
     : suggestion.forkUnavailable !== null ||

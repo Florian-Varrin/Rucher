@@ -152,3 +152,22 @@ test("the main's options text and the supervisor's options offer the same loop a
   expect(options('ring')[0]).toMatchObject({ type: 'back', target: 'ring-two' });
   expect(text('ring')).toContain('**Back to ring-two');
 });
+
+test('a review spawned outside a run targets the finished agent', () => {
+  const { carnet, options, next } = setup();
+  carnet.agents.start(SESSION, {
+    name: 'cart',
+    task: 't',
+    kind: 'implement',
+    worktree: '/run/shop/wt/cart',
+  });
+  carnet.agents.finish(SESSION, 'cart', { reportPath: 'r.md', hasQuestions: false });
+  expect(options('cart')).toContainEqual(
+    expect.objectContaining({ type: 'spawn', kind: 'review' }),
+  );
+  const { proposal } = next('cart', { type: 'spawn', kind: 'review' });
+  const made = carnet.launchProposals.require(SESSION, proposal!);
+  expect(made).toMatchObject({ status: 'ready', problem: null, fields: { target: 'cart' } });
+  const { agent } = carnet.agents.create(SESSION, { proposal: made.id, name: made.fields!.name });
+  expect(agent).toMatchObject({ kind: 'review', target: 'cart' });
+});

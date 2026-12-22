@@ -1,4 +1,4 @@
-import type { Attachment } from '@rucher/carnet';
+import type { Agent, Attachment, Finding, LaunchProposal } from '@rucher/carnet';
 import { type LaunchProposalFields, RucherError } from '@rucher/protocol';
 import type { Carnet } from '../carnet.ts';
 
@@ -24,8 +24,69 @@ function attachedFindings(carnet: Carnet, session: string, fields: LaunchProposa
   });
 }
 
+const plannedBy = ({ fields }: LaunchProposal, finding: Finding) =>
+  finding.decision === 'spawned' &&
+  finding.spawnName === fields?.name &&
+  finding.spawnKind === fields?.kind;
+
 const numbered = (findings: readonly { n: number }[]) =>
   `${findings.length > 1 ? 'findings' : 'finding'} ${findings.map((finding) => finding.n).join(', ')}`;
+
+// One of the review's findings now has another plan, and no other review needs the proposal.
+function isOutdated(carnet: Carnet, review: Agent, proposal: LaunchProposal): boolean {
+  const attached = attachedFindings(carnet, review.session, proposal.fields);
+  const replanned = attached.some(
+    (item) =>
+      item.review.id === review.id &&
+      item.findings.some((finding) => !plannedBy(proposal, finding)),
+  );
+  const neededElsewhere = attached.some(
+    (item) =>
+      item.review.id !== review.id &&
+      item.findings.some(
+        (finding) => finding.spawnedAgent === null && plannedBy(proposal, finding),
+      ),
+  );
+  return replanned && !neededElsewhere;
+}
+
+function plannedFindings(carnet: Carnet, review: Agent, proposal: LaunchProposal): number[] {
+  return attachedFindings(carnet, review.session, proposal.fields)
+    .filter((attached) => attached.review.id === review.id)
+    .flatMap(({ findings }) => findings.filter((finding) => plannedBy(proposal, finding)))
+    .map((finding) => finding.n);
+}
+
+/**
+ * Dismisses the open proposals the plan of a review's findings has left behind, and gives the
+ * findings that need no new launch: an open proposal still plans their agent, or the supervisor
+ * dismissed it and has not decided them again since.
+ */
+export function settleFixProposals(carnet: Carnet, session: string, review: Agent): Set<number> {
+  const held = new Set<number>();
+  for (const proposal of carnet.launchProposals.dismissed(session)) {
+    const decidedAgain = carnet.findings.decidedAfter(review.id, proposal.updatedAt);
+    for (const n of plannedFindings(carnet, review, proposal)) {
+      if (!decidedAgain.has(n)) held.add(n);
+    }
+  }
+  for (const proposal of carnet.launchProposals.open(session)) {
+    if (isOutdated(carnet, review, proposal)) {
+      carnet.launchProposals.dismiss(session, proposal.id);
+    } else for (const n of plannedFindings(carnet, review, proposal)) held.add(n);
+  }
+  return held;
+}
+
+/** Dismisses the open proposals made for the findings a review's new hand-in replaces. */
+export function dismissReplacedFixes(carnet: Carnet, session: string, review: Agent): void {
+  for (const proposal of carnet.launchProposals.open(session)) {
+    const attached = attachedFindings(carnet, session, proposal.fields);
+    if (attached.some((item) => item.review.id === review.id)) {
+      carnet.launchProposals.dismiss(session, proposal.id);
+    }
+  }
+}
 
 /** Marks launched the open proposals left with no untaken finding by what an agent just took. */
 export function consumeFixProposals(

@@ -840,12 +840,18 @@ test('messages sent while an agent starts arrive after its brief, in order', asy
   expect(runner.sent.slice(1).map((message) => message.text)).toEqual(['first', 'second']);
 });
 
-test('a failed start leaves no message waiting', async () => {
-  const { runner, created, replies, release } = await heldStart();
+test('messages waiting on a failed start get a new one, brief first', async () => {
+  const { runner, own, created, replies, release } = await heldStart();
   vi.spyOn(runner, 'send').mockRejectedValueOnce(new Error('brief refused'));
   release();
   await Promise.all([created, ...replies]);
-  expect(runner.sent.map((message) => message.text)).toEqual(['first', 'second']);
+  expect(runner.sent).toEqual([]);
+  expect(runner.closed).toBe(true);
+  expect(own()).toHaveLength(2);
+  const texts = own()[1]!.sent.map((message) => message.text);
+  expect(own()[1]!.resumed).toBeUndefined();
+  expect(texts[0]).toContain('Look.');
+  expect(texts.slice(1)).toEqual(['first', 'second']);
 });
 
 test.each(['agent.close', 'session.close'] as const)(

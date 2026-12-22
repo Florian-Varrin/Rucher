@@ -16,12 +16,13 @@ import { renderThreadMessage, renderThreadOpening } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import type { TriageInput } from './findings.ts';
 
-// An agent with an open discussion is discussing; once the last one settles, it waits again on
-// the gesture its open items call for.
+// An agent with an open discussion is discussing, unless it is at work; once the last one settles,
+// it waits again on the gesture its open items call for.
 export function syncDiscussionStatus(carnet: Carnet, agentId: number): Agent | undefined {
   const agent = carnet.agents.byId(agentId);
   if (!agent || agent.status === 'closed') return agent;
   const discussing = carnet.discussions.openOf(agentId).length > 0;
+  if (agent.status === 'running') return agent;
   if (discussing && agent.status !== 'discussing') {
     carnet.agents.moveStatus(agentId, 'discussing', agent.note);
   } else if (!discussing && agent.status === 'discussing') {

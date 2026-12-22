@@ -1,4 +1,4 @@
-import { createSSRApp } from 'vue';
+import { createSSRApp, getCurrentInstance } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, test } from 'vite-plus/test';
 import { type Client, type EventName, memoryTransportPair, type Thread } from '@rucher/protocol';
@@ -154,4 +154,33 @@ test('the thread view opens under a way back to its card', async () => {
   expect(html).toContain('data-testid="thread-view"');
   expect(html).toContain('data-testid="thread-back"');
   expect(html).toContain('Back to the questions');
+});
+
+test('a message the server refuses goes back in the thread input', async () => {
+  const chat = createChat();
+  const desk = createDesk(mockPlatform(), { attach: chat.attach });
+  let view: { text: string; send: () => Promise<void> } | undefined;
+  const app = createSSRApp(ThreadView, {
+    desk,
+    chat,
+    session: 's1',
+    agent: 'plan',
+    thread: 7,
+  });
+  app.mixin({
+    created() {
+      const instance = getCurrentInstance() as unknown as { setupState: typeof view } | null;
+      view ??= instance?.setupState;
+    },
+  });
+  await renderToString(app);
+
+  // Detached from any server, the chat refuses every message.
+  view!.text = 'why not?';
+  await view!.send();
+  expect(view!.text).toBe('why not?');
+
+  chat.send = () => Promise.resolve(false);
+  await view!.send();
+  expect(view!.text).toBe('');
 });

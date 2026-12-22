@@ -626,7 +626,7 @@ function checkSandbox(
 
 // Cleared once the folder is gone, so a later agent may take the same path.
 // The agent's conversation on its harness, to resume it there.
-export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string): Agent {
+export function setAgentHarnessRef(ctx: Ctx, id: number, harnessRef: string | null): Agent {
   agentById(ctx, id);
   ctx.db.prepare('UPDATE agents SET harness_ref = ? WHERE id = ?').run(harnessRef, id);
   return agentById(ctx, id);
@@ -1033,7 +1033,10 @@ export function agentWorktrees(ctx: Ctx): AgentWorktree[] {
   }));
 }
 
-/** Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. */
+/**
+ * Puts a waiting agent off: to the end of the queue, or until `after` has handed in or closed. Its
+ * pin ends: the latest gesture wins.
+ */
 export function setAgentLater(
   ctx: Ctx,
   id: number,
@@ -1041,7 +1044,9 @@ export function setAgentLater(
   after: string | null,
 ): Agent {
   ctx.db
-    .prepare('UPDATE agents SET later = ?, later_after = ?, updated_at = ? WHERE id = ?')
+    .prepare(
+      'UPDATE agents SET later = ?, later_after = ?, queue_order = NULL, updated_at = ? WHERE id = ?',
+    )
     .run(later, after, nowIso(ctx), id);
   return agentById(ctx, id);
 }

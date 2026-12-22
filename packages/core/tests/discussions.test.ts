@@ -315,3 +315,45 @@ test('discussion_propose is a tool of the discussing agent, in a server session'
   expect(definition).toMatchObject({ caller: 'agent', modes: ['server'] });
   expect(carnet.discussions.listThreads(SESSION)[0]?.proposal).toEqual({ answer: 'Redis' });
 });
+
+test('an agent back at work stays running when a thread settles, and its hand-in is published', () => {
+  const { carnet, root } = withSession();
+  plan(carnet, root);
+  carnet.agents.answer(SESSION, 'cache', [
+    { n: 1, answer: 'discuss' },
+    { n: 2, answer: 'discuss' },
+  ]);
+  expect(status(carnet, 'cache')).toBe('discussing');
+  carnet.agents.modify(SESSION, 'cache', 'Rework it');
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'Redis' }]);
+  expect(status(carnet, 'cache')).toBe('running');
+});
+
+test("a pending end is published at the turn's end while the agent is discussing", () => {
+  const { carnet, root } = withSession();
+  plan(carnet, root);
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'discuss' }]);
+  const { id } = carnet.agents.require(SESSION, 'cache');
+  carnet.agents.setHarnessRef(id, 'sdk-1');
+  carnet.agents.finishWith(SESSION, 'cache', { reportPath: join(root, 'cache.md') });
+  expect(carnet.agents.byId(id)?.status).toBe('discussing');
+  expect(carnet.agents.turnEnded(id)).toMatchObject({ pendingStatus: null });
+  expect(status(carnet, 'cache')).not.toBe('discussing');
+});
+
+test("a thread opened before the turn's end keeps the agent discussing once it is published", () => {
+  const { carnet } = withSession();
+  carnet.agents.start(SESSION, { name: 'cache', task: 't', kind: 'plan' });
+  const { id } = carnet.agents.require(SESSION, 'cache');
+  carnet.agents.setHarnessRef(id, 'sdk-1');
+  carnet.agents.finishWith(SESSION, 'cache', {
+    reportPath: '/tmp/cache.md',
+    questions: [{ text: 'Where?', recommendation: 'Redis' }],
+  });
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'discuss' }]);
+  expect(status(carnet, 'cache')).toBe('running');
+  expect(carnet.agents.turnEnded(id)).toMatchObject({ status: 'discussing', pendingStatus: null });
+  expect(carnet.agents.turnEnded(id)).toBeUndefined();
+  carnet.agents.answer(SESSION, 'cache', [{ n: 1, answer: 'later' }]);
+  expect(status(carnet, 'cache')).toBe('answer');
+});
