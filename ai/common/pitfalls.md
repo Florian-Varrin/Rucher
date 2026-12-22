@@ -8,6 +8,7 @@ Traps met while building Rucher. Each one says what goes wrong and what to do.
 - **Several sessions migrate at once** after an install, from their hooks: migrations run under `BEGIN IMMEDIATE` with the version re-read inside.
 - **Migrations run on the first `rucher` call of any kind**, even completion. A data fix they need must land before the install.
 - **A migration that must refuse some rows needs a check before the SQL**: a NOT NULL rebuild alone fails with an unhelpful constraint error.
+- **`sessions.parent_id` has no `ON DELETE`**: deleting a session that others point to fails (`FOREIGN KEY constraint failed`) unless their `parent_id` is cleared in the same transaction.
 - **WAL:** copying only `carnet.db` can miss recent data. Back up with `VACUUM INTO`.
 - **A table rebuild keeps foreign keys that reference it by name valid**, since the parent is resolved when the child is checked.
 - **`RENAME COLUMN` follows partial unique indexes and their WHERE clause**; only the index names stay.
