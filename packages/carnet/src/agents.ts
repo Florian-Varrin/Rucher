@@ -127,7 +127,7 @@ export interface Agent {
   promotedFrom: string | null;
   // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
   target: string | null;
-  // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
+  // Another open agent of the session this one waits on; the view holds it until that one closes.
   blockedOn: string | null;
   task: string | null;
   status: AgentStatus;

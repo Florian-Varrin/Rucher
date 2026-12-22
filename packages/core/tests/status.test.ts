@@ -88,7 +88,8 @@ test('renderStatus matches the spec format', () => {
       'Waiting on supervisor',
       '  1. 👀 [pl] setParent fix (develop)  validate · plan — review, name branch',
       '',
-      'Running',
+      'No job',
+      '  👀 [pl] setParent fix (develop)  validate · plan — review, name branch',
       '  ⏳ [pl] Step 13 — bricks moved to sidebar',
       '',
       '[pl] plan',
@@ -100,7 +101,7 @@ test('renderStatus matches the spec format', () => {
 test('renderStatus without table and with empty sections', () => {
   const { carnet } = withSession();
   const view = carnet.status.view({ session: SESSION });
-  expect(renderStatus(view)).toContain('Waiting on supervisor\n  nothing\n\nRunning\n  nothing\n');
+  expect(renderStatus(view)).toContain('Waiting on supervisor\n  nothing\n\n⚙️');
   expect(renderStatus(view)).toContain('Main\n  idle\n\nWaiting on supervisor');
 });
 

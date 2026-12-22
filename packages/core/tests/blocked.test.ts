@@ -12,7 +12,7 @@ function fixture() {
   return { carnet, view };
 }
 
-test('an agent waiting on another open agent leaves Waiting on supervisor for Waiting on agents', () => {
+test('an agent waiting on another open agent leaves Waiting on supervisor for its job block', () => {
   const { carnet, view } = fixture();
   carnet.agents.update(SESSION, 'theme-pass', { status: 'discussing', blockedOn: 'theme-vue' });
   expect(renderSections(view())).toBe(
@@ -23,11 +23,9 @@ test('an agent waiting on another open agent leaves Waiting on supervisor for Wa
       'Waiting on supervisor',
       '  nothing',
       '',
-      'Waiting on agents',
-      '  💬 [pl] theme-pass  → theme-vue',
-      '',
-      'Running',
+      'No job',
       '  ⏳ [im] theme-vue',
+      '  💬 [pl] theme-pass  → theme-vue',
     ].join('\n'),
   );
 });
@@ -81,7 +79,7 @@ test('null, a step, a close and a promotion clear the blocker', () => {
   expect(carnet.agents.get(SESSION, 'theme-pass')?.blockedOn).toBeNull();
 });
 
-test('a running agent with a blocker shows under Waiting on agents, not Running, until the blocker closes', () => {
+test('a running agent with a blocker shows what it waits on until the blocker closes', () => {
   const { carnet, view } = fixture();
   carnet.agents.start(SESSION, { name: 'later', task: 't', kind: 'plan' });
   carnet.agents.update(SESSION, 'later', { status: 'running', blockedOn: 'theme-vue' });

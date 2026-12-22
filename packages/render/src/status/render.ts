@@ -22,7 +22,8 @@ export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interfa
 
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
-export const BLOCKED_HEADER = 'Waiting on agents';
+export const NO_JOB_HEADER = 'No job';
+export const JOB_HEADER_PATTERN = new RegExp(`^(?:Job \\d+ · |${NO_JOB_HEADER}$)`);
 export const MAIN_WAITING_SUFFIX = '(waiting on supervisor)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
@@ -139,15 +140,23 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   view.waiting.forEach((agent, index) => {
     out.push(`  ${index + 1}.${agent.pinned ? '📌' : ''} ${line(agent, waitingWidth)}`);
   });
-  if (view.blocked.length > 0) {
-    out.push('', BLOCKED_HEADER);
-    const blockedWidth = widthOf(view.blocked);
-    for (const agent of view.blocked) out.push(`  ${line(agent, blockedWidth)}`);
+  const jobIds = new Set(view.jobs.map((job) => job.id));
+  const blocks = [
+    ...view.jobs.map((job) => ({
+      header: `Job ${job.id} · ${job.title}`,
+      agents: view.agents.filter((agent) => agent.job === job.id),
+    })),
+    {
+      header: NO_JOB_HEADER,
+      agents: view.agents.filter((agent) => agent.job === null || !jobIds.has(agent.job)),
+    },
+  ];
+  for (const { header, agents } of blocks) {
+    if (agents.length === 0) continue;
+    out.push('', header);
+    const width = widthOf(agents);
+    for (const agent of agents) out.push(`  ${line(agent, width)}`);
   }
-  out.push('', 'Running');
-  if (view.running.length === 0) out.push('  nothing');
-  const runningWidth = widthOf(view.running);
-  for (const agent of view.running) out.push(`  ${line(agent, runningWidth)}`);
   return out.join('\n');
 }
 
@@ -179,7 +188,8 @@ export function renderAgentListLine(agent: AgentView): string {
       ? ` blocked by environment: ${agent.blockedCause}`
       : '';
   const note = agent.note ? ` — ${agent.note}` : '';
+  const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}`;
+  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}${job}`;
 }

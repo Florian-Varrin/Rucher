@@ -88,16 +88,16 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 ## See what is going on
 
-| Command                                  | Shows                                                                                                                                                                            |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, Running, legend          |
-| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                       |
-| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                         |
-| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                  |
-| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                            |
-| `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones |
-| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                          |
-| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                           |
+| Command                                  | Shows                                                                                                                                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, one block per open job, legend |
+| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                             |
+| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                               |
+| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                        |
+| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                                  |
+| `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones       |
+| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                                |
+| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                                 |
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 

@@ -13,6 +13,7 @@ import {
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
+import { jobOf } from '../jobs.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -44,6 +45,8 @@ export interface CreateAgentInput {
   workflowRun?: number | undefined;
   // The steps after `kind`, an inline workflow.
   then?: readonly ChainStep[] | undefined;
+  // An open job's number, or the objective of a new one.
+  job?: number | string | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
   // False: a worktree kind the human allows to run without one.
@@ -98,6 +101,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     kind: input.kind ?? stored.kind,
     workflowRun: input.workflowRun ?? stored.workflowRun,
     then: input.then ?? stored.then,
+    job: input.job ?? stored.job,
     target: input.target ?? stored.target,
     harness: input.harness ?? stored.harness,
     model: input.model ?? stored.model,
@@ -215,9 +219,19 @@ function createAgent(
       `${input.name} runs cold and does not see the conversation: pass a mission`,
     );
   }
+  const job = jobOf(carnet, session, {
+    job: input.job,
+    task: input.task,
+    run: runStart?.run,
+    previous: runStart?.previous,
+    origin: input.origin,
+    target,
+    attachments: input.attachments,
+  });
   const agent = carnet.agents.startWith(
     session,
     {
+      job,
       name: input.name,
       task: input.task,
       kind,
@@ -544,6 +558,7 @@ function promoteCold(
       name: newName,
       task: current.task ?? current.name,
       kind: definition.name,
+      job: current.job ?? undefined,
       cold: true,
       mission,
       target: input.target,

@@ -89,6 +89,7 @@ export const LaunchProposalFieldsSchema = z.object({
   kind: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
+  job: z.union([z.number().int(), z.string().min(1)]).optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),

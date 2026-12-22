@@ -537,6 +537,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         from: params.from,
         workflowRun: params.workflowRun,
         then: params.then,
+        job: params.job,
         target: params.target,
         baseCommit: params.baseCommit,
         worktree: params.worktree,

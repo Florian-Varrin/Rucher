@@ -648,7 +648,8 @@ export class Carnet {
       this.write(() => {
         const run =
           runStart &&
-          (runStart.run ?? createRun(this.ctx, session, runStart.workflow, runStart.index));
+          (runStart.run ??
+            createRun(this.ctx, session, runStart.workflow, runStart.index, input.job));
         let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),

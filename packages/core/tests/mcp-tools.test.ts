@@ -88,7 +88,9 @@ test('main and fork lifecycle through the protocol', async () => {
     report_path: '/repo/forks/banner.md',
   });
   const list = await call('agent_list');
-  expect(list.text).toBe('❓ banner plan [answer] → validate (report: /repo/forks/banner.md)');
+  expect(list.text).toBe(
+    '❓ banner plan [answer] → validate (report: /repo/forks/banner.md) (job 1)',
+  );
 
   expect((await call('agent_drop', { name: 'banner', reason: 'merged' })).text).toBe(
     'banner closed',

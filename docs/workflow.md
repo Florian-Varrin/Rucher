@@ -137,7 +137,7 @@ The kind is shown as a tag before each agent's name, its kind's `abbr`: `[rs]` r
 
 ## What the human sees
 
-- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on supervisor" list with each agent's kind and next action, the agents waiting on another agent ("Waiting on agents", back in "Waiting on supervisor" once that agent closes), the running agents, and the legends pinned to the bottom.
+- `rucher status --watch` in a side pane: the Main line (`idle` when the main agent has nothing on), the numbered "Waiting on supervisor" list with each agent's kind and next action, one block per job with its open agents (one waiting on another agent shows `→ <agent>`, back in "Waiting on supervisor" once that agent closes), and the legends pinned to the bottom.
 - `rucher log` for the journal: started, finished, answered, injected, promoted, applied, tested, committed, pushed, pr, triaged, dropped, with report links, commit shas and PR links.
 - Nothing about status in the chat.
 

@@ -48,7 +48,8 @@ export interface FitInput {
   body: string[];
   bottom: string[];
   rows: number;
-  cutOrder: readonly string[];
+  // Cut in this order: a header's section is trimmed, a pattern's blocks may go entirely.
+  cutOrder: readonly (string | RegExp)[];
   more: (count: number) => string;
 }
 
@@ -61,19 +62,41 @@ export function fitToRows({ head, body, bottom, rows, cutOrder, more }: FitInput
     ...head,
     ...sections.flatMap((section, index) => (index ? ['', ...section] : section)),
   ];
-  for (const name of cutOrder) {
-    const overflow = content().length - room;
-    if (overflow <= 0) break;
-    const section = sections.find((candidate) => sectionName(candidate[0] ?? '') === name);
-    if (!section || section.length <= 2) continue;
-    const items = section.length - 1;
-    const keep = Math.max(items - overflow - 1, 0);
-    section.splice(1 + keep, items - keep, more(items - keep));
+  const trimmed = new Map<string[], number>();
+  const overflow = () => content().length - room;
+  for (const match of cutOrder) {
+    // The lowest block gives way first.
+    const matching = sections
+      .filter((section) => {
+        const name = sectionName(section[0] ?? '');
+        return typeof match === 'string' ? name === match : match.test(name);
+      })
+      .reverse();
+    for (const section of matching) {
+      if (overflow() <= 0) break;
+      if (section.length <= 2) continue;
+      const items = section.length - 1;
+      const keep = Math.max(items - overflow() - 1, 0);
+      trimmed.set(section, items - keep);
+      section.splice(1 + keep, items - keep, more(items - keep));
+    }
+    if (typeof match === 'string') continue;
+    // Trimming was not enough: whole blocks go, counted on one line where the lowest was.
+    const summary: string[] = [];
+    let hidden = 0;
+    for (const section of matching) {
+      if (overflow() <= 0) break;
+      const cut = trimmed.get(section);
+      hidden += cut === undefined ? section.length - 1 : section.length - 2 + cut;
+      sections.splice(sections.indexOf(section), 1, ...(summary.length ? [] : [summary]));
+      summary[0] = more(hidden);
+    }
   }
   let lines = content();
   if (lines.length > room) {
     const kept = lines.slice(0, room - 1);
-    lines = [...kept, more(lines.length - kept.length)];
+    // Cut entries, blank lines and headers alike: no count would be right.
+    lines = [...kept, '…'];
   }
   return [...lines, ...Array<string>(rows - bottom.length - lines.length).fill(''), ...bottom];
 }

@@ -294,7 +294,7 @@ export {
   renderStatus,
   renderMainLine,
   renderTableLine,
-  BLOCKED_HEADER,
+  JOB_HEADER_PATTERN,
   RUN_TAG_PATTERN,
   runTag,
   statusEmoji,

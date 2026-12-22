@@ -79,6 +79,12 @@ function checkProposal(
     host,
   );
   const found = [...problems, ...suggestion.problems];
+  if (
+    typeof fields.job === 'number' &&
+    !carnet.jobs.list(session).some((job) => job.id === fields.job)
+  ) {
+    found.push(`No job ${fields.job} in this session`);
+  }
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
     found.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);
   }

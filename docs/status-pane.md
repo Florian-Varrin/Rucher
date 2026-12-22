@@ -26,12 +26,19 @@ Waiting on supervisor
   4. 👀 [rs] auth cc·haiku          inject
   5. 📥 [im] webhook cc·opus·high   apply
 
-Waiting on agents
-  💬 [pl] theme-pass cc·opus·high  → webhook
-
-Running
+Job 1 · Checkout webhooks
+  👀 [rv] webhook-check cc·sonnet  triage · 2 findings (1 blocking) → webhook
+  📥 [im] webhook cc·opus·high     apply
+  💬 [pl] theme-pass cc·opus·high   → webhook
   ⏳ [im] billing cc·opus·high — bricks moved to sidebar
-  ⏳ [im] sso cc·opus·high  promoted from plan
+
+Job 2 · Sign-in
+  👀 [pl] login cc·opus·high  validate · plan
+  👀 [rs] auth cc·haiku       inject
+  ⏳ [im] sso cc·opus·high    promoted from plan
+
+No job
+  ❓ [pl] cache cc·opus·high  validate · 2 questions
 
 [im] implement · [pl] plan · [rs] research · [rv] review
 ⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running
@@ -39,11 +46,12 @@ Running
 
 - **The clock line** names the session and the workspace whose database is read (`16:41 - shop-auth · shop`), so a session recorded in the wrong workspace shows at once. With `--all`, it holds the clock and the workspace, and each session block starts with its name.
 - **Main** is always there: what the main agent is doing (see below).
-- **Waiting on supervisor** is your queue: applied agents on test first, since their work sits uncommitted in the repo; then questions, then by next action (validate, triage, apply, inject, the rest), then the reviews whose open findings were all put off for later, the agent waiting longest first inside each (since its last status change). The main agent can pin an order with `queue_reorder`, shown as `1.📌`: a pin comes before everything and lasts until that agent's status changes or a Later puts it off. **Later** puts an item off, until its status changes: a plain Later (`agent_step later`) sends it to the end of the queue, after the reviews of deferred findings, and its line says `later`; **Later, after an agent** (`agent_step later_after`, with `after` naming a running or blocked agent) moves it to Waiting on agents as `→ <agent>`, and it comes back at the head of Waiting on supervisor, `back from <agent>`, as soon as that agent hands in (leaves running and blocked) or closes, and stays back even if it runs again, without waiting for its apply or commit. An item pinned since still comes before it. An agent named on the Main line is left out until the line moves on.
-- **Waiting on agents** lists the agents waiting on another open agent of the session (`blocked_on`), whatever their status, with `→ <agent>`; each goes back to its own section once that agent closes.
-- **An agent to apply with an open review** (running, finished with findings not triaged yet, or blocked by its environment) is listed there too, with `→ <review>`: the review's triage comes first, so apply is not its next action. It goes back to Waiting on supervisor once the review is triaged or dropped. A review sent back to its target does not hold its view, and neither does one whose open findings are all deferred: deferring is the choice to move on. In a workflow loop the looper holds its target for every round (`→ <looper>` while the looper works, apply and promotion no longer offered), until the loop ends.
-- **Running** lists the agents at work. An agent that called `agent_done` but hasn't stopped yet shows `reporting`; one that ended its turn without `agent_done` shows `turn ended without agent_done, waiting`; one promoted from a research or a plan agent says so, and a cold promotion's new agent says `from plan sso`. Running also takes any open agent no other section shows, such as one named on the Main line, so no open agent ever drops off the pane.
-- **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: running first, then waiting, each cut to `… N more`.
+- **Waiting on supervisor** is your queue: applied agents on test first, since their work sits uncommitted in the repo; then questions, then by next action (validate, triage, apply, inject, the rest), then the reviews whose open findings were all put off for later, the agent waiting longest first inside each (since its last status change). The main agent can pin an order with `queue_reorder`, shown as `1.📌`: a pin comes before everything and lasts until that agent's status changes or a Later puts it off. **Later** puts an item off, until its status changes: a plain Later (`agent_step later`) sends it to the end of the queue, after the reviews of deferred findings, and its line says `later`; **Later, after an agent** (`agent_step later_after`, with `after` naming a running or blocked agent) takes it out of Waiting on supervisor, its line saying `→ <agent>`, and it comes back at the head of Waiting on supervisor, `back from <agent>`, as soon as that agent hands in (leaves running and blocked) or closes, and stays back even if it runs again, without waiting for its apply or commit. An item pinned since still comes before it. An agent named on the Main line is left out until the line moves on.
+- **One block per open job** (`Job 3 · <title>`) lists all its open agents, those waiting on you included, oldest first. A job is the objective agents work for: an agent joins the job given at its launch (`job`, an open job's number or a new objective), else its workflow run's, else that of the agent it replaces, targets or takes findings or a deliverable from, else it opens one titled with its task. A promotion keeps the job; a job closes once its last agent closes and no run of it goes on. Open agents with no job come last, under **No job**.
+- **An agent waiting on another** open agent of the session (`blocked_on`), whatever its status, leaves Waiting on supervisor and shows `→ <agent>` in its block, until that agent closes.
+- **An agent to apply with an open review** (running, finished with findings not triaged yet, or blocked by its environment) also waits, with `→ <review>`: the review's triage comes first, so apply is not its next action. It goes back to Waiting on supervisor once the review is triaged or dropped. A review sent back to its target does not hold its view, and neither does one whose open findings are all deferred: deferring is the choice to move on. In a workflow loop the looper holds its target for every round (`→ <looper>` while the looper works, apply and promotion no longer offered), until the loop ends.
+- **An agent at work** shows no action. One that called `agent_done` but hasn't stopped yet shows `reporting`; one that ended its turn without `agent_done` shows `turn ended without agent_done, waiting`; one promoted from a research or a plan agent says so, and a cold promotion's new agent says `from plan sso`.
+- **The legends** sit on the last lines of the terminal with `--watch`. When the content is too tall, it gives way above them: the job blocks first, from the bottom, then Waiting on supervisor, each cut to `… N more`.
 
 Each agent line shows its kind as a tag, the `abbr` of the kind it runs (`[rs]` research, `[pl]` plan, `[im]` implement, `[rv]` review, or a user or workspace kind's own, see [agents.md](agents.md#kind-definitions)), dimmed in a terminal; the first legend lists only the kinds on screen, then, while it waits on you, its next action from Carnet: `validate` with the open questions or the plan for a plan agent (`answer` for another kind with questions), `triage` with the open findings (to decide or to route, or `N deferred` when all were put off) and the target for a review, `inject` for a research, `apply` for an implement, then `test`, or `close` when it ended with nothing to apply. See [agents.md](agents.md) for what each action does.
 

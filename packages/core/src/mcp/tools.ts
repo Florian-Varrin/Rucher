@@ -126,6 +126,12 @@ const launchFields = {
       'With a kind (not a workflow): the steps after it, fixed now, as an inline workflow: {kind, via spawn|promote, loop?: {rounds?, exhausted?}, mode?, run?}',
     ),
   target: z.string().optional().describe('Kinds with a target: agent name or main[:<range>]'),
+  job: z
+    .union([z.number().int(), z.string().min(1)])
+    .optional()
+    .describe(
+      "An open job's number, or the objective of a new one; omitted: the job of the agent it follows, else its own",
+    ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
   fork: z.boolean().optional().describe('--fork'),
@@ -157,6 +163,7 @@ function launchInput(args: z.infer<typeof launchSchema>) {
     workflowRun: args.workflow_run,
     then: args.then,
     target: args.target,
+    job: args.job,
     baseCommit: args.base_commit,
     cold: args.cold,
     fork: args.fork,
@@ -237,6 +244,7 @@ const proposalSchema = z.object({
   repo,
   then: launchFields.then,
   target: launchFields.target,
+  job: launchFields.job,
   mission: z
     .string()
     .min(1)
@@ -256,6 +264,7 @@ function proposalFields(args: z.infer<typeof proposalSchema>): LaunchProposalFie
     workflowRun: args.workflow_run,
     then: args.then,
     target: args.target,
+    job: args.job,
     mode: args.mode,
     model: args.model,
     harness: args.harness,
@@ -643,7 +652,7 @@ const agentPromote = defineTool({
   caller: 'main',
   modes: INTERACTIVE_ONLY,
   description:
-    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the message line it returns. Cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the worktree of the agent it reviewed.',
+    'Main only, when asked. Continue an agent as a kind its then promotes to: send the fork the returned message line. Cold, a new agent starts from its report and the old one closes: launch the new one. A review promoted to implement takes over the reviewed worktree.',
   schema: promoteSchema,
   run: promoteOutput,
 });
@@ -680,7 +689,7 @@ const reviewDecide = defineTool({
   access: 'write',
   caller: 'main',
   description:
-    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), promoted (the reviewer keeps it to fix once promoted), spawned (agent name and kind) or ignored. discuss keeps it open. Closes the review once no finding is open; an override leaving one open reopens it.',
+    'Main only. Record decisions on findings. Pass 1: fix, deferred (review stays open) or ignored (reason required). Pass 2: sent, fixed (in main), promoted (reviewer keeps it to fix once promoted), spawned (agent and kind) or ignored. discuss keeps it open. The review closes once no finding is open; an override leaving one open reopens it.',
   schema: z.object({
     name: agentName,
     decisions: z
@@ -792,7 +801,7 @@ const agentStep = defineTool({
   caller: 'main',
   domain: 'code',
   description:
-    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (a workflow loop's round: the agent hands its deliverable back to the agent before it; note = what you add), later (put a waiting agent off to the end of the queue), later_after (put it off until `after` has handed in or closed: it then comes back first).",
+    "Main only. One call per step of a fork's work: answered → apply or review (running when blocked), applying, applied → test, tested, committed (commit required) → closed (apply for a PR), pushed, pr (link: PR URL) → closed, dropped (note = reason) → closed, sent_back (workflow loop round: hands its deliverable back to the agent before it; note = your additions), later (waiting agent to the end of the queue), later_after (off until `after` hands in or closes, then first).",
   schema: z.object({
     name: agentName,
     step: z.enum(AGENT_STEPS),

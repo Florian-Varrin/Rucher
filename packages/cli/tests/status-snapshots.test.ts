@@ -8,23 +8,24 @@ const EMPTY = 'a1b2c3d4-0000-4000-8000-000000000003';
 function fixture() {
   const made = makeCarnet();
   const { carnet } = made;
-  const start = (name: string, kind: string, target?: string) =>
-    carnet.agents.start(SESSION, { name, task: 't', kind, target });
+  const start = (name: string, kind: string, target?: string, job?: number) =>
+    carnet.agents.start(SESSION, { name, task: 't', kind, target, job });
   const finish = (name: string, hasQuestions = false) =>
     carnet.agents.finish(SESSION, name, { reportPath: `${name}.md`, hasQuestions });
   carnet.sessions.name(SESSION, 'shop');
-  start('webhook', 'implement');
+  const checkout = carnet.jobs.open(SESSION, 'Checkout flow').id;
+  start('webhook', 'implement', undefined, checkout);
   start('auth', 'research');
   start('cache', 'plan');
-  start('billing', 'implement');
-  start('waiter', 'plan');
+  start('billing', 'implement', undefined, checkout);
+  start('waiter', 'plan', undefined, checkout);
   finish('webhook');
   finish('auth');
   carnet.questions.add(SESSION, 'cache', [{ text: 'Where?', recommendation: 'Redis' }]);
   finish('cache', true);
   carnet.agents.update(SESSION, 'billing', { status: 'running', note: 'migrating the schema' });
   carnet.agents.update(SESSION, 'waiter', { status: 'running', blockedOn: 'billing' });
-  start('webhook-qa', 'review', 'webhook');
+  start('webhook-qa', 'review', 'webhook', checkout);
   carnet.findings.replace(SESSION, 'webhook-qa', [
     { severity: 'blocking', location: 'route.ts:12', text: 'no auth' },
   ]);

@@ -15,6 +15,11 @@ import { SESSION, withSession } from './helpers.ts';
 const OTHER = 'a1b2c3d4-0000-4000-8000-000000000002';
 const EMPTY = 'a1b2c3d4-0000-4000-8000-000000000003';
 
+const JOBS = [
+  { title: 'Checkout flow', agents: ['webhook', 'billing', 'waiter', 'gone'] },
+  { title: 'Sign-in', agents: ['auth', 'login', 'sso'] },
+];
+
 function fixture() {
   const { carnet, root } = withSession();
   const report = (name: string) => {
@@ -22,11 +27,12 @@ function fixture() {
     writeFileSync(path, `# ${name}\n\n## For the main\n\nDone.\n`);
     return path;
   };
-  const start = (name: string, kind: string, target?: string) =>
-    carnet.agents.start(SESSION, { name, task: 't', kind, target });
+  const start = (name: string, kind: string, target?: string, job?: number) =>
+    carnet.agents.start(SESSION, { name, task: 't', kind, target, job });
   const finish = (name: string, hasQuestions = false) =>
     carnet.agents.finish(SESSION, name, { reportPath: report(name), hasQuestions });
   carnet.sessions.name(SESSION, 'shop');
+  for (const { title } of JOBS) carnet.jobs.open(SESSION, title);
   for (const [name, kind] of [
     ['webhook', 'implement'],
     ['auth', 'research'],
@@ -42,9 +48,10 @@ function fixture() {
     ['loose', 'research'],
     ['gone', 'research'],
   ] as const) {
-    start(name, kind);
+    const job = JOBS.findIndex((jobbed) => jobbed.agents.includes(name)) + 1;
+    start(name, kind, undefined, job || undefined);
   }
-  start('webhook-qa', 'review', 'main');
+  start('webhook-qa', 'review', 'main', 1);
   finish('webhook');
   finish('auth');
   finish('login');

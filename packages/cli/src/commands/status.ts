@@ -1,7 +1,7 @@
 import {
   type Carnet,
   workspaceLabel,
-  BLOCKED_HEADER,
+  JOB_HEADER_PATTERN,
   KIND_TAG_PATTERN,
   type KindInUse,
   kindLegend,
@@ -29,7 +29,7 @@ export interface StatusOptions {
   rows?: number | undefined;
 }
 
-const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on supervisor', BLOCKED_HEADER, 'Running']);
+const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on supervisor']);
 
 const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
 const AGENT_RUN_TAG = new RegExp(
@@ -46,7 +46,7 @@ function colorizeLine(line: string, io: Io): string {
   const colors = paint(io);
   if (line === LEGEND) return colors.dim(line);
   const cut = truncate(line, io.columns);
-  if (SECTION_HEADERS.has(line)) return colors.bold(cut);
+  if (SECTION_HEADERS.has(line) || JOB_HEADER_PATTERN.test(line)) return colors.bold(cut);
   const main = MAIN_RUN_TAG.exec(cut);
   if (main) return `${colors.bold(MAIN_HEADER)} ${colors.dim(main[1]!)}`;
   if (line.startsWith('  ⚠')) return colors.red(cut);
@@ -88,7 +88,7 @@ function sessionBlock(view: SessionView, io: Io): string {
   return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
 }
 
-const CUT_ORDER = ['Running', 'Waiting on agents', 'Waiting on supervisor'];
+const CUT_ORDER = [JOB_HEADER_PATTERN, 'Waiting on supervisor'];
 
 function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);
@@ -106,7 +106,7 @@ function layout(
   parts: {
     head: string[];
     body: string[];
-    cutOrder: readonly string[];
+    cutOrder: readonly (string | RegExp)[];
     kinds: readonly KindInUse[];
   },
 ): string {
