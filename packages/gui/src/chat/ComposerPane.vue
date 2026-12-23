@@ -539,6 +539,17 @@ function withdraw(id: string): void {
   if (target.value) void props.chat.withdraw(target.value, id);
 }
 
+// Into the running turn. Unset, the server takes the first one still queued.
+async function forceQueued(id: string | undefined): Promise<void> {
+  if (target.value && !offline()) await props.chat.force(target.value, id);
+}
+
+// Leaves the field, an edit and the drafts as they are.
+function steerQueued(id: string): void {
+  void forceQueued(id);
+  composer.value?.focus();
+}
+
 // Ctrl+Enter: into the running turn, whatever it is pointed at.
 async function steer(): Promise<void> {
   const shown = target.value;
@@ -559,7 +570,7 @@ async function steer(): Promise<void> {
     await send('steer');
   } else if (ownQueue.value && queued.value.length > 0) {
     // One already on its way goes first: forcing it again interrupts the turn.
-    await props.chat.force(shown, queued.value.find((each) => each.state === 'forced')?.id);
+    await forceQueued(queued.value.find((each) => each.state === 'forced')?.id);
   }
 }
 
@@ -852,7 +863,9 @@ const addressee = computed(() => {
     :session="ownQueue"
     :running="running"
     :picked="picked?.id"
+    :editing="editing?.id"
     @withdraw="withdraw"
+    @steer="steerQueued"
   />
   <button
     v-if="canWrite && draftList.length > 0"

@@ -43,6 +43,7 @@
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
+    "happy-dom": "catalog:",
     "typescript": "6.0.3",
     "vite-plus": "catalog:",
     "vue-tsc": "~3.3.0",
