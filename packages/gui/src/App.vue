@@ -8,7 +8,9 @@ import { createChat, threadKey } from './chat/store.ts';
 import LaunchProposal from './launch/LaunchProposal.vue';
 import { createLauncher } from './launch/store.ts';
 import Palette from './palette/Palette.vue';
-import { foundSession, foundSessions } from './palette/search.ts';
+import { type GotoRow, gotoRows } from './palette/goto.ts';
+import { agentRecent, createRecents, recording, sessionRecent } from './palette/recents.ts';
+import { foundSessions } from './palette/search.ts';
 import { createLayout, leaveSide } from './layout/layout.ts';
 import Splitter from './layout/Splitter.vue';
 import { currentPlatform } from './platform/index.ts';
@@ -20,9 +22,8 @@ import { createReferences } from './references/store.ts';
 import StatusLine from './shell/StatusLine.vue';
 import TopBar from './shell/TopBar.vue';
 import VersionGate from './shell/VersionGate.vue';
-import { COMMANDS, dispatch, keepPage, isTyping } from './shell/commands.ts';
+import { COMMANDS, dispatch, isTyping, keepPage, keysOf, listed } from './shell/commands.ts';
 import { createHost } from './shell/host.ts';
-import { commandRows } from './shell/rows.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
@@ -57,6 +58,8 @@ const state = desk.state;
 const paletteOpen = ref(false);
 const dormantOnly = ref(false);
 const paletteQuery = ref('');
+const paletteRecents = ref<string[]>([]);
+const recents = createRecents();
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {
   if (workspaces.active.value) return workspaces.active.value;
@@ -66,25 +69,6 @@ const workspace = computed(() => {
   );
   return (selected ?? views?.[0])?.workspace ?? null;
 });
-const sessionActions = computed(() =>
-  treeOf(state)
-    .filter((item) => workspaces.opened.value.includes(item.name))
-    .flatMap((item) =>
-      item.sessions
-        .filter((session) => session.age === 'recent' || session.age === 'past')
-        .map((session) => ({
-          id: `session-${session.id}`,
-          label: `${item.name} / ${session.name}`,
-          run: () => workspaces.reveal({ session: session.id, agent: null }),
-        })),
-    ),
-);
-const dormantSessions = computed(() =>
-  state.sessions
-    .filter((session) => session.age === 'dormant' && session.workspace === workspace.value)
-    .map((session) => foundSession(session)),
-);
-
 async function findSessions(question: string, all: boolean) {
   const result = await desk.find({
     question,
@@ -96,12 +80,22 @@ async function findSessions(question: string, all: boolean) {
 function openPalette(dormant = false, query = ''): void {
   dormantOnly.value = dormant;
   paletteQuery.value = query;
+  paletteRecents.value = recents.list();
   paletteOpen.value = true;
 }
 
-function revealFound(session: string, resume: boolean): void {
+function reveal(session: string): void {
   workspaces.reveal({ session, agent: null });
-  if (resume) desk.resumeSession(session).catch(fail);
+}
+
+function resumeFound(session: string): void {
+  reveal(session);
+  desk.resumeSession(session).catch(fail);
+}
+
+function openFound(session: string, report?: string): void {
+  reveal(session);
+  if (report) modal.open({ type: 'report', session, agent: report });
 }
 const chatView = ref<InstanceType<typeof Chat> | null>(null);
 const treeView = ref<InstanceType<typeof Tree> | null>(null);
@@ -176,7 +170,45 @@ const { host, open } = createHost({
   tree: () => treeView.value,
   jobs: () => jobsView.value,
 });
-const registry = { commands: COMMANDS, host };
+const registry = { commands: recording(COMMANDS, recents), host };
+
+function goToJob(key: string): void {
+  layout.hidden.right = false;
+  void nextTick(() => jobsView.value?.focus(key));
+}
+
+const goto = computed((): GotoRow[] => {
+  if (!paletteOpen.value) return [];
+  return gotoRows({
+    tree: treeOf(state),
+    opened: workspaces.opened.value,
+    current: state.selected?.session ?? null,
+    places: listed(COMMANDS, host)
+      .filter((command) => command.namespace === undefined)
+      .map((command) => ({
+        id: command.id,
+        label: command.label!,
+        keys: keysOf(command),
+        run: () => void command.run(host, ''),
+      })),
+    session: reveal,
+    resume: resumeFound,
+    job: goToJob,
+    agent(session, name) {
+      reveal(session);
+      modal.open({ type: 'thread', session, agent: name });
+    },
+  });
+});
+
+watch(
+  () => state.selected?.session,
+  (session) => session && recents.record(sessionRecent(session)),
+);
+watch(
+  () => modal.state.view,
+  (view) => view?.type === 'thread' && recents.record(agentRecent(view.session, view.agent)),
+);
 
 function editProposal(item: PendingItem): void {
   const session = selectedSession.value;
@@ -246,11 +278,6 @@ watch(
   },
   { immediate: true },
 );
-
-const paletteActions = computed(() => [
-  ...sessionActions.value,
-  ...commandRows(COMMANDS, host, notice.show),
-]);
 
 function onKey(event: KeyboardEvent): void {
   // A selected line takes Ctrl+O for itself.
@@ -426,14 +453,17 @@ onUnmounted(() => {
     <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"
-      :actions="paletteActions"
-      :dormant="dormantSessions"
+      :registry="registry"
+      :goto="goto"
+      :recents="paletteRecents"
+      :current="state.selected?.session ?? null"
       :dormant-only="dormantOnly"
       :initial="paletteQuery"
       :find="findSessions"
       @close="paletteOpen = false"
-      @open="(session) => revealFound(session, false)"
-      @resume="(session) => revealFound(session, true)"
+      @open="openFound"
+      @resume="resumeFound"
+      @refused="notice.show"
     />
   </div>
 </template>

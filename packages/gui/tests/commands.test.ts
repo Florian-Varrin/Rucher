@@ -23,8 +23,9 @@ import {
   parseAction,
   runAction,
 } from '../src/shell/actions.ts';
-import { commandRows } from '../src/shell/rows.ts';
+import { createPalette } from '../src/palette/results.ts';
 import { suggest } from '../src/chat/complete.ts';
+import { host } from './command-host.ts';
 
 function key(code: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent {
   let prevented = false;
@@ -44,79 +45,6 @@ function key(code: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent {
     },
     ...init,
   } as unknown as KeyboardEvent;
-}
-
-function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] } {
-  const calls: string[] = [];
-  const record =
-    (name: string) =>
-    (...args: unknown[]) =>
-      void calls.push(`${name}${args.join(',')}`);
-  return {
-    calls,
-    canLaunch: true,
-    canMessage: true,
-    composing: true,
-    canOpenPending: true,
-    canOpenDetail: false,
-    canSelectLine: true,
-    selectLine: record('line'),
-    canModify: true,
-    canStream: true,
-    running: false,
-    canCompact: false,
-    canResume: false,
-    canArchive: false,
-    canCreateSession: true,
-    canReference: true,
-    canRenameSession: true,
-    references: (path) => Promise.resolve(record('ref')(path) ?? null),
-    documents: () => Promise.resolve([{ value: '3', label: 'spec', detail: '/tmp/spec.md' }]),
-    removeReference: (id) => Promise.resolve(record('unref')(id) ?? null),
-    launchTypes: () => [{ value: 'review' }, { value: 'feature' }],
-    waitingAgents: () => [{ value: 'cache' }],
-    nextOptions: () => Promise.resolve([{ value: 'apply', detail: 'Apply' }]),
-    workingAgents: () => [{ value: 'redis' }],
-    stopAgent: record('stop-agent'),
-    compactableAgents: () => [{ value: 'redis' }],
-    compactAgent: record('compact-agent'),
-    requestedLaunches: () => [{ value: '4', detail: 'audit' }],
-    dismissLaunch: record('dismiss'),
-    renamableJobs: () => [{ value: '7', label: 'cache layer' }],
-    renameJob: record('rename-job'),
-    stoppableJobs: () => [{ value: '7', label: 'cache layer' }],
-    stopJob: record('stop-job'),
-    renameSession: record('rename'),
-    canPickImages: false,
-    pickImages: record('image'),
-    canTakeOver: false,
-    takeOver: record('take-over'),
-    togglePalette: record('palette'),
-    cycleWorkspace: record('cycle'),
-    launch: record('launch'),
-    focusComposer: record('composer'),
-    sendMessage: record('send'),
-    focusTree: record('tree'),
-    focusDesk: record('desk'),
-    toggleSessions: record('sessions-panel'),
-    toggleJobs: record('jobs-panel'),
-    canCloseSession: false,
-    closeSession: record('close'),
-    openDetail: record('detail'),
-    modalOpen: false,
-    moveSession: record('session'),
-    openPending: record('pending'),
-    next: (args) => Promise.resolve(record('next')(args) ?? null),
-    modify: (args) => Promise.resolve(record('modify')(args) ?? null),
-    toggleStream: record('stream'),
-    toggleVim: record('vim'),
-    stop: record('stop'),
-    compact: record('compact'),
-    resume: record('resume'),
-    archive: record('archive'),
-    createSession: record('new'),
-    ...over,
-  };
 }
 
 const free = { typing: false, modal: false };
@@ -359,6 +287,23 @@ const offered = (over: Partial<CommandHost> = {}) =>
 const everything = () => offered({ canResume: true, canArchive: true, canCloseSession: true });
 const rowsOf = async (text: string, target = everything()) =>
   (await matchActions(text, COMMANDS, target)).map((row) => row.label);
+function paletteOf(text: string, target: CommandHost, commands = COMMANDS) {
+  const palette = createPalette(
+    () => ({ registry: { commands, host: target }, goto: [], recents: [] }),
+    {
+      close: () => {},
+      open: () => {},
+      resume: () => {},
+      refused: () => {},
+    },
+  );
+  palette.reset(text);
+  return {
+    labels: () => palette.groups.value.flatMap((group) => group.rows.map((row) => row.label)),
+    notes: () => palette.groups.value.flatMap((group) => group.note ?? []),
+    enter: () => palette.key({ key: 'Enter', preventDefault: () => {} }),
+  };
+}
 const popupOf = async (text: string, target: CommandHost, commands = COMMANDS) =>
   (await suggest(text, { commands, host: target, agents: [] }))?.rows.map((row) => row.label);
 
@@ -369,13 +314,10 @@ test('every action has one of the five namespaces and a name of its own', async 
   );
   expect(new Set(names).size).toBe(names.length);
   const target = everything();
-  const palette = commandRows(COMMANDS, target, () => {}).map((row) => row.label);
   for (const namespace of ['gui', 'session', 'agent', 'job', 'ref']) {
-    for (const name of await rowsOf(`${namespace} `, target)) {
-      const action = ACTIONS.find((item) => fullName(item) === name)!;
-      if (action.params?.some((param) => param.required)) continue;
-      expect(palette).toContain(name);
-    }
+    expect(paletteOf(`/${namespace} `, target).labels()).toEqual(
+      await rowsOf(`${namespace} `, target),
+    );
   }
 });
 
@@ -391,8 +333,9 @@ test('one entry added to the registry shows in the palette and after `/`, and ru
   const commands = [...COMMANDS, probe];
   const target = host();
   expect(await popupOf('/probe', target, commands)).toEqual(['/gui probe']);
-  const row = commandRows(commands, target, () => {}).find((item) => item.label === 'gui probe')!;
-  row.run();
+  const palette = paletteOf('probe', target, commands);
+  expect(palette.labels()).toEqual(['gui probe']);
+  palette.enter();
   const call = actionCall('/gui probe', commands, target);
   if (call?.type !== 'run') throw new Error('not run');
   await runAction(call.action, target, call.args);
@@ -412,12 +355,27 @@ test('what is not possible now is in neither list', async () => {
   const target = host({ stoppableJobs: () => [], canStream: false });
   expect(await rowsOf('job ', target)).toEqual(['job rename']);
   expect(await rowsOf('gui ', target)).not.toContain('gui stream');
-  const palette = commandRows(COMMANDS, target, () => {}).map((row) => row.label);
-  expect(palette.filter((label) => label.startsWith('job stop'))).toEqual([]);
+  expect(paletteOf('job ', target).labels()).toEqual(['job rename']);
+  expect(paletteOf('gui ', target).labels()).not.toContain('gui stream');
   expect(actionCall('/job stop 7', COMMANDS, target)).toEqual({
     type: 'notice',
     text: 'No job has an agent at work.',
   });
+});
+
+test('an action named whole that is not possible gives its reason, never another row', async () => {
+  const target = host({ running: false, canCompact: false });
+  for (const [typed, reason] of [
+    ['session stop', '/session stop is not available now.'],
+    ['compact', '/session compact is not available now.'],
+  ] as const) {
+    expect(await rowsOf(typed, target)).toEqual([]);
+    expect(await popupOf(`/${typed}`, target)).toBeUndefined();
+    expect(actionCall(`/${typed}`, COMMANDS, target)).toEqual({ type: 'notice', text: reason });
+    const palette = paletteOf(`/${typed}`, target);
+    expect(palette.labels()).toEqual([]);
+    expect(palette.notes()).toEqual([reason]);
+  }
 });
 
 test('a line is an action, a namespace alone, or nothing', () => {
@@ -520,23 +478,10 @@ test('every function of before is an action, a place or a key', () => {
   for (const id of Object.values(before)) expect(ids).toContain(id);
 });
 
-test('the flat list has a row per value of an action that needs a choice', () => {
+test('the palette names a job by its title and sends its number', () => {
   const target = everything();
-  const refused: string[] = [];
-  const rows = commandRows(COMMANDS, target, (why) => refused.push(why));
-  const labels = rows.map((row) => row.label);
-  expect(labels).toEqual(
-    expect.arrayContaining([
-      'agent launch',
-      'agent launch review',
-      'agent stop redis',
-      'agent dismiss 4',
-      'job stop cache layer',
-      'ref list',
-    ]),
-  );
-  expect(labels).not.toContain('agent stop');
-  expect(labels).not.toContain('session rename');
-  rows.find((row) => row.label === 'job stop cache layer')!.run();
+  const palette = paletteOf('job stop ', target);
+  expect(palette.labels()).toEqual(['job stop cache layer']);
+  palette.enter();
   expect(target.calls).toEqual(['stop-job7']);
 });

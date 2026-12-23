@@ -261,7 +261,7 @@ function key(
           data-testid="tree-find"
           aria-label="Find a session"
           title="Find a session (Ctrl+K)"
-          @click="emit('palette', false, filter)"
+          @click="emit('palette', false, `?${filter}`)"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="7" cy="7" r="4.5" />
@@ -275,7 +275,7 @@ function key(
           aria-label="Filter sessions by name"
           aria-keyshortcuts="Enter"
           data-testid="tree-filter"
-          @keydown.enter.exact.prevent="emit('palette', false, filter)"
+          @keydown.enter.exact.prevent="emit('palette', false, `?${filter}`)"
         />
       </div>
       <div class="filters" role="group" aria-label="Sessions shown">

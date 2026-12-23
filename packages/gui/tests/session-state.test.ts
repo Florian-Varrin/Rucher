@@ -6,7 +6,6 @@ import ChatView from '../src/chat/Chat.vue';
 import { createLauncher } from '../src/launch/store.ts';
 import { createReferences } from '../src/references/store.ts';
 import { serveMock } from '../src/mock/server.ts';
-import Palette from '../src/palette/Palette.vue';
 import { foundSession, foundSessions } from '../src/palette/search.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { runnerOf } from '../src/chat/activity.ts';
@@ -156,28 +155,6 @@ test('find results become palette rows with their age, best snippet and resumabi
   desk.stop();
 });
 
-test('the dormant palette lists the dormant sessions before any query', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const dormant = desk.state.sessions
-    .filter((session) => session.age === 'dormant')
-    .map((session) => foundSession(session));
-  const html = await renderToString(
-    createSSRApp(Palette, {
-      open: true,
-      actions: [{ id: 'config', label: 'Config', run: () => {} }],
-      dormant,
-      dormantOnly: true,
-      find: async () => [],
-    }),
-  );
-  desk.stop();
-  expect(html).toContain('data-testid="palette-session-legacy-import"');
-  expect(html).toContain('data-testid="palette-resume-spike-cache"');
-  expect(html).toMatch(/data-testid="palette-age"[^>]*>dormant</);
-  expect(html).not.toContain('data-testid="palette-config"');
-});
-
 test('a Stop button with its key shows in the working row only while the target runs', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
@@ -195,30 +172,4 @@ test('a Stop button with its key shows in the working row only while the target 
   expect(html).toMatch(/<button[^>]*data-testid="interrupt"[^>]*aria-keyshortcuts="Alt\+X"/);
   expect(html).not.toContain('<kbd>esc</kbd>');
   desk.stop();
-});
-
-test('the palette shows each action with its key', async () => {
-  const html = await renderToString(
-    createSSRApp(Palette, {
-      open: true,
-      actions: [
-        { id: 'launch', label: 'Launch an agent', keys: 'Alt+L', run: () => {} },
-        { id: 'config', label: 'Config', run: () => {} },
-      ],
-    }),
-  );
-  expect(html).toMatch(/palette-launch[\s\S]*Launch an agent[\s\S]*<kbd[^>]*>Alt\+L<\/kbd>/);
-  expect(html.match(/<kbd/g)).toHaveLength(1);
-});
-
-test('a confirm action arms on the first pick and runs on the second', async () => {
-  const { enterPick, pickOutcome } = await import('../src/palette/confirm.ts');
-  const drop = { id: 'drop-agent', confirm: 'Confirm' };
-  expect(pickOutcome(drop, null)).toEqual({ run: false, armed: 'drop-agent' });
-  expect(pickOutcome(drop, 'drop-agent')).toEqual({ run: true, armed: null });
-  expect(pickOutcome(drop, 'archive')).toEqual({ run: false, armed: 'drop-agent' });
-  expect(pickOutcome({ id: 'config' }, null)).toEqual({ run: true, armed: null });
-  const rows = [{ id: 'config' }, drop];
-  expect(enterPick(rows, 'drop-agent')).toEqual(drop);
-  expect(enterPick(rows, null)).toEqual(rows[0]);
 });

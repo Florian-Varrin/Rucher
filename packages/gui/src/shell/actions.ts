@@ -265,6 +265,9 @@ export function matchActions<Host>(
   commands: readonly Command<Host>[],
   host: Host,
 ): ActionRow<Host>[] | Promise<ActionRow<Host>[]> {
+  const named = parseAction(text, commands);
+  // Named whole and not possible: no other action stands in for it.
+  if (named?.type === 'action' && !available(named.action, host)) return [];
   const [first = '', ...rest] = text.replace(/^\//, '').split(/\s+/);
   const actions = actionsOf(commands).filter((action) => available(action, host));
   if (rest.length === 0) return firstWordRows(actions, first.toLowerCase(), host);

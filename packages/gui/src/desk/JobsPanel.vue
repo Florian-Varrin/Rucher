@@ -79,8 +79,11 @@ function rows(): HTMLElement[] {
   return [...(root.value?.querySelectorAll<HTMLElement>('button.row') ?? [])];
 }
 
-function focus(): void {
-  (rows()[0] ?? root.value)?.focus();
+// A job with no open agent has no row to take the focus.
+function focus(job?: string): void {
+  const group = job && root.value?.querySelector<HTMLElement>(`[data-testid="job-${job}"]`);
+  const target = group ? (group.querySelector<HTMLElement>('button.row') ?? group) : rows()[0];
+  (target ?? root.value)?.focus();
 }
 
 defineExpose({ focus });
@@ -141,7 +144,13 @@ function move(event: KeyboardEvent): void {
       </section>
       <section v-if="jobs.length > 0" aria-labelledby="jobs-title">
         <h2 id="jobs-title">Jobs</h2>
-        <div v-for="job in jobs" :key="job.key" class="job" :data-testid="`job-${job.key}`">
+        <div
+          v-for="job in jobs"
+          :key="job.key"
+          class="job"
+          :data-testid="`job-${job.key}`"
+          tabindex="-1"
+        >
           <h3 :title="job.title">{{ job.title }}</h3>
           <ul>
             <AgentRow

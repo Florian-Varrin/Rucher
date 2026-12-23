@@ -580,8 +580,8 @@ function claim(event: KeyboardEvent, vim: VimMode | null): ComposerAction | null
     pickedId.value = undefined;
     draftsOpen.value = false;
   } else if (action === 'submit') {
-    // A held key must not confirm what its first press asked.
-    if (!event.repeat || armed.value === null) void send();
+    // A held key must not confirm, or run what its first press completed.
+    if (!event.repeat) void send();
   } else if (drafting) {
     void draftKey(action, letter);
   } else if (action === 'previous' || action === 'next') {

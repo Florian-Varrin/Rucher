@@ -140,6 +140,8 @@ function popupKey(event: KeyboardEvent, editor: EditorView): boolean {
     case 'Escape':
       return closeCompletion(editor);
     case 'Enter':
+      // A held key takes no row: the next one may run an action.
+      if (event.repeat) return true;
       // Nothing left to write: the key sends.
       if ((selectedCompletion(editor.state) as { typed?: boolean } | null)?.typed) return false;
       return acceptCompletion(editor);
