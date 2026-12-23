@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { contextOf } from '../chat/activity.ts';
 import { contextText } from '../desk/context.ts';
 import type { Desk } from '../desk/store.ts';
@@ -9,7 +9,6 @@ import { vimStore } from '../ui/vim.ts';
 const props = defineProps<{
   desk: Desk;
   session: TreeSession;
-  workspace: string | null;
 }>();
 const state = props.desk.state;
 
@@ -22,21 +21,6 @@ const context = computed(() => {
   const gauge = contextOf(state, props.session.id, null);
   return gauge ? contextText(gauge) : null;
 });
-
-const autonomy = ref<string | null>(null);
-watch(
-  () => [state.connection, props.workspace] as const,
-  async ([connection, workspace]) => {
-    if (connection !== 'open') return;
-    try {
-      const value = (await props.desk.showConfig(workspace)).values['autonomy'];
-      if (workspace === props.workspace) autonomy.value = typeof value === 'string' ? value : null;
-    } catch {
-      autonomy.value = null;
-    }
-  },
-  { immediate: true },
-);
 </script>
 
 <template>
@@ -46,7 +30,6 @@ watch(
     }}</span>
     <span v-if="run" class="run">{{ run }}</span>
     <span v-if="context">{{ context }}</span>
-    <span v-if="autonomy">autonomy: {{ autonomy }}</span>
     <span>
       {{ session.view?.running.length ?? 0 }} running ·
       <span :class="{ waits: session.waiting > 0 }">{{ session.waiting }} waiting</span>

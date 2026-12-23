@@ -43,7 +43,6 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
       void calls.push(`${name}${args.join(',')}`);
   return {
     calls,
-    sessionsView: true,
     canLaunch: true,
     canMessage: true,
     composing: true,
@@ -80,7 +79,6 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     resume: record('resume'),
     archive: record('archive'),
     createSession: record('new'),
-    show: record('show'),
     ...over,
   };
 }
@@ -191,9 +189,7 @@ test('the palette lists the available commands with their keys', () => {
   const ids = rows.map((command) => command.id);
   expect(ids).not.toContain('palette');
   expect(ids).not.toContain('workspaces');
-  expect(ids).toEqual(
-    expect.arrayContaining(['launch', 'compact', 'sessions', 'editors', 'config']),
-  );
+  expect(ids).toEqual(expect.arrayContaining(['launch', 'compact']));
   const keys = Object.fromEntries(rows.map((command) => [command.id, keysOf(command)]));
   expect(keys['launch']).toBe('Alt+L');
   expect(keys['session-next']).toBe('Alt+Shift+↓');

@@ -1,15 +1,7 @@
 <script setup lang="ts">
 import type { DeskState } from '../desk/store.ts';
-import type { View } from './view.ts';
 
-defineProps<{ view: View; connection: DeskState['connection'] }>();
-const emit = defineEmits<{ view: [view: View] }>();
-
-const ENTRIES: { id: View; label: string; testid?: string }[] = [
-  { id: 'sessions', label: 'Sessions', testid: 'open-sessions' },
-  { id: 'editors', label: 'Types & workflows', testid: 'open-editors' },
-  { id: 'config', label: 'Config', testid: 'open-config' },
-];
+defineProps<{ connection: DeskState['connection'] }>();
 </script>
 
 <template>
@@ -17,20 +9,6 @@ const ENTRIES: { id: View; label: string; testid?: string }[] = [
     <h1>rucher</h1>
     <div id="tabs" class="tabs"><slot name="tabs" /></div>
     <slot name="actions" />
-    <nav aria-label="Views">
-      <button
-        v-for="entry in ENTRIES"
-        :key="entry.id"
-        type="button"
-        :class="{ on: view === entry.id }"
-        :aria-current="view === entry.id ? 'page' : undefined"
-        :data-testid="entry.testid"
-        :disabled="entry.id !== 'sessions' && connection !== 'open'"
-        @click="emit('view', entry.id)"
-      >
-        {{ entry.label }}
-      </button>
-    </nav>
     <p role="status" data-testid="connection" :data-state="connection">
       <span class="dot" aria-hidden="true"></span>server
       <span class="sr">{{ connection }}</span>
@@ -61,24 +39,6 @@ h1 {
   min-width: 0;
   display: flex;
   align-items: center;
-}
-nav {
-  display: flex;
-  gap: 2px;
-}
-nav button {
-  padding: 4px 9px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--muted);
-}
-nav button:hover:not(:disabled) {
-  color: var(--fg);
-}
-nav button.on {
-  color: var(--fg);
-  background: var(--panel-2);
 }
 p {
   margin: 0;

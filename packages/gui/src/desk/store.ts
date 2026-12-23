@@ -84,7 +84,6 @@ export interface Desk {
   closeAgent(session: string, agent: string): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
-  showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
   refresh(): Promise<void>;
   // Each batch of changes the server pushes; returns how to stop.
@@ -521,9 +520,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async dismissProposal(session, proposal) {
       await connected().request('launch.dismiss', { session, proposal });
-    },
-    async showConfig(workspace) {
-      return connected().request('config.show', workspace ? { workspace } : {});
     },
     onChanges(listener) {
       changeListeners.add(listener);

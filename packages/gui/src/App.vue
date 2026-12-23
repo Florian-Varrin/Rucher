@@ -5,11 +5,8 @@ import { composerFocused, focusComposer, submitComposer } from './chat/focus.ts'
 import { isCompacting, runnerOf, targetRuns } from './chat/activity.ts';
 import Chat from './chat/Chat.vue';
 import { createChat, threadKey } from './chat/store.ts';
-import Config from './config/Config.vue';
 import LaunchProposal from './launch/LaunchProposal.vue';
 import { createLauncher } from './launch/store.ts';
-import Editors from './editors/Editors.vue';
-import { createEditors, editorsWorkspace } from './editors/store.ts';
 import Palette from './palette/Palette.vue';
 import { foundSession, foundSessions } from './palette/search.ts';
 import { createLayout, leaveSide } from './layout/layout.ts';
@@ -42,7 +39,6 @@ import { typedOption } from './report/typed.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
-import { createView, showsWorkspaceTabs } from './shell/view.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
 import { vimStore } from './ui/vim.ts';
@@ -52,13 +48,11 @@ import WorkspaceTabs from './workspaces/WorkspaceTabs.vue';
 const chat = createChat();
 const launcher = createLauncher();
 const references = createReferences();
-const editors = createEditors();
 const desk = createDesk(currentPlatform(), {
   attach: (client) => {
     chat.attach(client);
     launcher.attach(client);
     references.attach(client);
-    editors.attach(client);
   },
 });
 const modal = createModal();
@@ -75,9 +69,15 @@ const layout = createLayout();
 const state = desk.state;
 const paletteOpen = ref(false);
 const dormantOnly = ref(false);
-const view = createView();
 const workspaces = createWorkspaces(desk);
-const workspace = computed(() => workspaces.active.value ?? editorsWorkspace(state));
+const workspace = computed(() => {
+  if (workspaces.active.value) return workspaces.active.value;
+  const views = state.snapshot?.workspaces;
+  const selected = views?.find((view) =>
+    view.sessions.some((item) => item.id === state.selected?.session),
+  );
+  return (selected ?? views?.[0])?.workspace ?? null;
+});
 const sessionActions = computed(() =>
   treeOf(state)
     .filter((item) => workspaces.opened.value.includes(item.name))
@@ -170,22 +170,18 @@ function waitingAgent(typed: string): { session: string; agent: AgentView } | st
 }
 
 const host: CommandHost = {
-  get sessionsView() {
-    return view.current === 'sessions';
-  },
   get canLaunch() {
-    return view.current === 'sessions' && served.value !== null;
+    return served.value !== null;
   },
   get canMessage() {
     const can = selectedSession.value?.can;
-    return view.current === 'sessions' && (can?.message === true || can?.takeOver === true);
+    return can?.message === true || can?.takeOver === true;
   },
   get canOpenPending() {
-    if (view.current !== 'sessions') return false;
     return openedItem.value !== undefined || (selectedSession.value?.pending.length ?? 0) > 0;
   },
   get canOpenDetail() {
-    return view.current === 'sessions' && readable.value !== undefined;
+    return readable.value !== undefined;
   },
   get modalOpen() {
     return modal.state.view !== null;
@@ -316,11 +312,9 @@ const host: CommandHost = {
     if (state.selected) desk.archiveSession(state.selected.session).catch(fail);
   },
   createSession() {
-    view.set('sessions');
     layout.hidden.left = false;
     void nextTick(() => treeView.value?.openNew());
   },
-  show: (next) => view.set(next),
 };
 
 // Opens a waiting item of the session in view, the first one without an id.
@@ -462,15 +456,6 @@ function onKey(event: KeyboardEvent): void {
   if (command) event.stopPropagation();
 }
 
-watch(
-  () => [view.current, state.connection] as const,
-  ([current, connection]) => {
-    if (current === 'editors') {
-      if (connection === 'open' && !editors.state.open) void editors.show(workspace.value);
-    } else if (editors.state.open) editors.hide();
-  },
-  { immediate: true },
-);
 for (const side of ['left', 'right'] as const) {
   watch(
     () => layout.hidden[side],
@@ -497,16 +482,6 @@ watch(
   },
 );
 
-watch(workspace, (name) => {
-  if (editors.state.open && editors.state.workspace !== name) void editors.setWorkspace(name);
-});
-watch(
-  () => editors.state.open,
-  (open) => {
-    if (!open && view.current === 'editors') view.set('sessions');
-  },
-);
-
 onMounted(() => {
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keydown', keepPage);
@@ -515,16 +490,15 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey, true);
   window.removeEventListener('keydown', keepPage);
-  view.dispose();
   desk.stop();
 });
 </script>
 
 <template>
   <div class="app">
-    <TopBar :view="view.current" :connection="state.connection" @view="view.set">
+    <TopBar :connection="state.connection">
       <template #tabs>
-        <WorkspaceTabs v-if="showsWorkspaceTabs(view.current)" :workspaces="workspaces" />
+        <WorkspaceTabs :workspaces="workspaces" />
       </template>
       <template #actions>
         <LaunchProposal :desk="desk" :chat="chat" :launcher="launcher" />
@@ -536,7 +510,7 @@ onUnmounted(() => {
       {{ state.warning }}
     </p>
     <div
-      v-if="view.current === 'sessions' && !workspaces.active.value && workspaces.state.loaded"
+      v-if="!workspaces.active.value && workspaces.state.loaded"
       class="empty"
       data-testid="no-workspace"
     >
@@ -556,7 +530,7 @@ onUnmounted(() => {
         </li>
       </ul>
     </div>
-    <div v-show="view.current === 'sessions' && workspaces.active.value" class="panels">
+    <div v-show="workspaces.active.value" class="panels">
       <div
         v-show="!layout.hidden.left"
         class="panel"
@@ -616,12 +590,7 @@ onUnmounted(() => {
             </template>
           </Chat>
         </div>
-        <StatusLine
-          v-if="selectedSession"
-          :desk="desk"
-          :session="selectedSession"
-          :workspace="workspaces.active.value"
-        />
+        <StatusLine v-if="selectedSession" :desk="desk" :session="selectedSession" />
       </main>
       <Splitter
         v-show="!layout.hidden.right"
@@ -648,26 +617,6 @@ onUnmounted(() => {
         />
       </div>
     </div>
-    <p
-      v-if="view.current !== 'sessions' && state.connection !== 'open'"
-      class="waiting"
-      data-testid="view-waiting"
-    >
-      Waiting for the server…
-    </p>
-    <Editors
-      v-if="view.current === 'editors' && editors.state.open"
-      page
-      :editors="editors"
-      :desk="state"
-    />
-    <Config
-      page
-      :desk="desk"
-      :open="view.current === 'config' && state.connection === 'open'"
-      :workspace="workspace"
-      @close="view.set('sessions')"
-    />
     <Modal :desk="desk" :chat="chat" :modal="modal" @returned="returnFocus" />
     <Palette
       :open="paletteOpen"
@@ -849,10 +798,5 @@ dialog::backdrop {
 .empty button {
   padding: 4px 10px;
   font-family: var(--mono);
-}
-.waiting {
-  margin: auto;
-  color: var(--muted);
-  font-size: var(--fs);
 }
 </style>

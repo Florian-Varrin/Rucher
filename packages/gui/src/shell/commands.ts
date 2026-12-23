@@ -136,7 +136,6 @@ export function step<T>(list: readonly T[], current: T | undefined, delta: 1 | -
 
 // What the commands need from the app: state they test and effects they run.
 export interface CommandHost {
-  readonly sessionsView: boolean;
   readonly canLaunch: boolean;
   readonly canMessage: boolean;
   // The message field holds the focus.
@@ -177,7 +176,6 @@ export interface CommandHost {
   resume(): void;
   archive(): void;
   createSession(): void;
-  show(view: 'sessions' | 'editors' | 'config'): void;
 }
 
 const alt = (code: string, shift: Chord['shift'] = false): Chord => ({ code, alt: true, shift });
@@ -198,7 +196,6 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     label: 'Next workspace',
     keys: [{ code: 'Tab', mod: true, shift: 'any' }],
     unlisted: true,
-    when: (host) => host.sessionsView,
     run: (host, event) => host.cycleWorkspace(event?.shiftKey ? -1 : 1),
   },
   {
@@ -240,41 +237,35 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     id: 'tree',
     label: 'Focus the sessions',
     keys: [alt('KeyT')],
-    when: (host) => host.sessionsView,
     run: (host) => host.focusTree(),
   },
   {
     id: 'desk',
     label: 'Focus the jobs panel',
-    when: (host) => host.sessionsView,
     run: (host) => host.focusDesk(),
   },
   {
     id: 'toggle-sessions',
     label: 'Show or hide the sessions panel',
     keys: [alt('KeyS')],
-    when: (host) => host.sessionsView,
     run: (host) => host.toggleSessions(),
   },
   {
     id: 'toggle-jobs',
     label: 'Show or hide the jobs panel',
     keys: [alt('KeyD')],
-    when: (host) => host.sessionsView,
     run: (host) => host.toggleJobs(),
   },
   {
     id: 'session-previous',
     label: 'Previous session',
     keys: [alt('ArrowUp', true)],
-    when: (host) => host.sessionsView,
     run: (host) => host.moveSession(-1),
   },
   {
     id: 'session-next',
     label: 'Next session',
     keys: [alt('ArrowDown', true)],
-    when: (host) => host.sessionsView,
     run: (host) => host.moveSession(1),
   },
   {
@@ -376,7 +367,4 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     when: (host) => host.canArchive,
     run: (host) => host.archive(),
   },
-  { id: 'sessions', label: 'Sessions', run: (host) => host.show('sessions') },
-  { id: 'editors', label: 'Types & workflows', run: (host) => host.show('editors') },
-  { id: 'config', label: 'Config', run: (host) => host.show('config') },
 ];
