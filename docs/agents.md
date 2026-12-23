@@ -159,6 +159,8 @@ After a compaction, manual or automatic, an agent is told what to reread before 
 
 Each compaction of an agent is recorded once, as a `compacted` event, which `rucher log` leaves out. The server records it as it happens. In a terminal session the plugin's hooks read it from the subagent's transcript, after its next tool call or, at the latest, when it stops.
 
+On the server, an agent whose context passes [`context.compactAbove`](config.md) percent of its compaction threshold is told, with the result of a tool call, to bring its notes up to date and go on. It is told once, and again only after a compaction; no message is sent and no turn opened. The server answers from the last context it read and reads it again behind the call, at most every 30 seconds, so the text comes a tool call or more after the threshold. A worktree agent is told nothing, but the warning is recorded for it too, as a `context_warned` event, which `rucher log` leaves out. Nothing is said or recorded while auto-compaction is off. Terminal sessions give no such warning.
+
 ## The guard
 
 A `PreToolUse` hook enforces each agent's `access`, read from the definition kept on it, on its own tool calls. With a list of accesses, the first applies, and `worktree` when the agent started with a worktree:

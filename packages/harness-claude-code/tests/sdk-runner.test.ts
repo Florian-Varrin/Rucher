@@ -597,3 +597,38 @@ test('a catalogue that hangs or fails is waited for once, then tried again behin
   await expect(again.read(lists)).rejects.toThrow('not read yet');
   expect(await again.read(lists)).toMatchObject([{ id: 'opus' }]);
 });
+
+test("an agent's subagent is not handed what a tool call gives the agent", async () => {
+  const asked: (number | undefined)[] = [];
+  const harness = claudeCodeHarness({
+    path: '/opt/claude',
+    env: {},
+    writeFence: false,
+    hooks: {
+      ...hooks,
+      postToolUse: (_session: string, agent: number | undefined) => {
+        asked.push(agent);
+        return 'note';
+      },
+    },
+  });
+  harness.start({
+    cwd: '/run',
+    dirs: [],
+    systemAppend: '',
+    mcp: { url: 'http://127.0.0.1:9/mcp', token: 't' },
+    access: 'read-only',
+    roots: ['/run'],
+    permissionMode: 'default',
+    agent: { session: 's1', id: 3 },
+  });
+  const options = queries.at(-1)!.options as {
+    hooks: { PostToolUse: { hooks: ((input: object) => Promise<object>)[] }[] };
+  };
+  const postToolUse = options.hooks.PostToolUse[0]!.hooks[0]!;
+  expect(await postToolUse({ hook_event_name: 'PostToolUse', agent_id: 'sub' })).toEqual({});
+  expect(await postToolUse({ hook_event_name: 'PostToolUse' })).toEqual({
+    hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'note' },
+  });
+  expect(asked).toEqual([3]);
+});

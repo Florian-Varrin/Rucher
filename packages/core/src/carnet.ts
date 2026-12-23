@@ -65,6 +65,7 @@ import {
   type CompactionRecord,
   hasAgentEvent,
   logCompaction,
+  logContextWarning,
   refusedPlan,
   sentPlanVersion,
   logEvent,
@@ -1020,6 +1021,7 @@ export class Carnet {
         for (const compaction of compactions) logCompaction(this.ctx, agent, compaction);
       }),
     compactions: (agentId: number) => compactionCount(this.ctx, agentId),
+    contextWarned: (agent: Agent) => this.write(() => logContextWarning(this.ctx, agent)),
   };
 
   readonly launchProposals = {

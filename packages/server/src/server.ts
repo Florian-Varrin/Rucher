@@ -125,6 +125,8 @@ export interface ServerOptions {
 export interface MainChannel {
   context(session: string, via: 'tool' | 'compaction'): string | undefined;
   inThread(agent: number): boolean;
+  // Context for an agent to read with the result of a tool call.
+  agentToolDone(agent: number): string | undefined;
 }
 
 export interface HarnessStatus {
@@ -1310,6 +1312,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     harness = options.harness(store, {
       context: (session, via) => runners.mainContext(session, via),
       inThread: (agent) => runners.inThread(agent),
+      agentToolDone: (agent) => runners.agentToolDone(agent),
     });
     runners = new Runners({
       store,

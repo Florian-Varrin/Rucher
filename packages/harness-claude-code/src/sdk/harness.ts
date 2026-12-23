@@ -337,6 +337,8 @@ export function sessionOptions(
   };
   const postToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {};
+    // An agent's subagent must not take what is meant for the agent.
+    if (agent !== undefined && input.agent_id !== undefined) return {};
     const context = harness.hooks.postToolUse(session, agent);
     return context
       ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }

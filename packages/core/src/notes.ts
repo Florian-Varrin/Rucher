@@ -1,5 +1,5 @@
 import { type Agent, agentAccess } from '@rucher/carnet';
-import { compactionText } from '@rucher/render';
+import { compactionText, contextWarningText } from '@rucher/render';
 import {
   isPlainFile,
   notesDirectory,
@@ -28,4 +28,14 @@ export function compactionReminder(workspace: RunDirectoryOwner | null, agent: A
     keepsNotes: agentAccess(agent) === 'read-only',
     promoted: agent.promotedFrom !== null,
   });
+}
+
+/** What an agent near a compaction is told; undefined when it keeps no notes. */
+export function contextWarning(
+  workspace: RunDirectoryOwner | null,
+  agent: Agent,
+): string | undefined {
+  if (!workspace || agentAccess(agent) !== 'read-only') return undefined;
+  const path = agentNotes(workspace, agent);
+  return path && contextWarningText(path);
 }

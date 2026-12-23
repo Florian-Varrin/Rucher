@@ -6,6 +6,7 @@ import {
   type CarnetStore,
   type AgentLiveResources,
   contextSettings,
+  contextWarning,
   type Discussion,
   endedContext,
   prepareAgentStart,
@@ -46,6 +47,7 @@ import type { Tokens } from './tokens.ts';
 export const STOPPED_BY_RESTART = 'stopped: server restarted';
 const STOPPED_BY_CLOSE = 'stopped: session closed';
 const NOTE_LIMIT = 60;
+const GAUGE_READ_MS = 30_000;
 
 interface AgentLive extends CompactionState {
   // The mode asked of the harness; the one it runs comes with its first run event.
@@ -66,6 +68,13 @@ interface AgentLive extends CompactionState {
   // Its turn ended, but it goes on with a message it holds: the end is told once none is left.
   goesOn: boolean;
   context?: ContextGaugeView;
+  compactions: number;
+  // The gauge predates the last compaction.
+  gaugeStale?: boolean;
+  // Whether Carnet already answered for the warning since the last compaction.
+  warned?: boolean;
+  gaugeReadAt?: number;
+  gaugeReading?: boolean;
   closing?: Promise<void>;
   // A new conversation that has received nothing: there is none to resume.
   unsent: boolean;
@@ -239,11 +248,15 @@ export class AgentRunners {
   async refresh(id: number): Promise<void> {
     const live = this.live.get(id);
     if (!live?.runner.readUsage || live.closing) return;
+    const { compactions } = live;
     try {
       const usage = await live.runner.readUsage();
       if (this.live.get(id) !== live) return;
       live.turnTokens = usage.turnTokens;
-      if (usage.context) this.setContext(this.locate(id).carnet, live, usage.context);
+      // Read across a compaction, it may hold what came before.
+      if (usage.context && live.compactions === compactions) {
+        this.setContext(this.locate(id).carnet, live, usage.context);
+      }
     } catch (error) {
       this.options.log(`agent ${live.name} usage not read: ${(error as Error).message}`);
     }
@@ -251,8 +264,40 @@ export class AgentRunners {
 
   private setContext(carnet: Carnet, live: AgentLive, gauge: ContextGauge): void {
     live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+    live.gaugeStale = false;
     this.lastTokens.set(live.id, live.context.tokens);
     this.options.emit('context', { session: live.session, agent: live.name, ...live.context });
+  }
+
+  /**
+   * Answers from the last gauge and reads a new one behind: a hook holds the agent's tool result.
+   */
+  toolDone(id: number): string | undefined {
+    const live = this.live.get(id);
+    if (!live || live.closing) return undefined;
+    const warning = this.warning(live);
+    const now = Date.now();
+    if (!live.gaugeReading && now - (live.gaugeReadAt ?? -Infinity) >= GAUGE_READ_MS) {
+      live.gaugeReading = true;
+      live.gaugeReadAt = now;
+      void this.refresh(id).finally(() => (live.gaugeReading = false));
+    }
+    return warning;
+  }
+
+  private warning(live: AgentLive): string | undefined {
+    if (live.warned || live.gaugeStale || !live.context?.compactSuggested) return undefined;
+    try {
+      const { carnet, agent } = this.locate(live.id);
+      // Its hand-in is done: the turn is ending.
+      if (agent.pendingStatus) return undefined;
+      const first = carnet.events.contextWarned(agent);
+      live.warned = true;
+      return first ? contextWarning(carnet.workspace, agent) : undefined;
+    } catch (error) {
+      this.options.log(`agent ${live.name} context warning failed: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   isLive(id: number): boolean {
@@ -433,6 +478,7 @@ export class AgentRunners {
       usage: undefined,
       unsent: sessionId !== undefined,
       goesOn: false,
+      compactions: 0,
       how,
     };
     let settle!: () => void;
@@ -1020,6 +1066,9 @@ export class AgentRunners {
     live: AgentLive,
     { id, trigger, preTokens, postTokens }: Extract<RunnerEvent, { type: 'compacted' }>,
   ): void {
+    live.compactions++;
+    live.gaugeStale = true;
+    live.warned = false;
     try {
       const agent = carnet.agents.byId(live.id);
       if (agent) carnet.events.compacted(agent, [{ uuid: id, trigger, preTokens, postTokens }]);

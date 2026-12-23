@@ -290,6 +290,10 @@ export class Runners {
     refreshResources: (agent) => this.agents.refresh(agent),
   };
 
+  agentToolDone(agent: number): string | undefined {
+    return this.agents.toolDone(agent);
+  }
+
   inThread(agent: number): boolean {
     return this.agents.isAnsweringThread(agent);
   }

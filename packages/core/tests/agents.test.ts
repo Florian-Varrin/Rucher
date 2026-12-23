@@ -173,6 +173,22 @@ test('compactions are counted, and never push the other events out of a read', (
   expect(carnet.events.read(SESSION, 5).map((event) => event.type)).toContain('started');
 });
 
+test('a context warning is recorded once until the next compaction, and left out of reads', () => {
+  const { carnet } = withSession();
+  const agent = carnet.agents.start(SESSION, { name: 'dig', task: 'Dig', kind: 'research' });
+  const other = carnet.agents.start(SESSION, { name: 'map', task: 'Map', kind: 'research' });
+  expect(carnet.events.contextWarned(agent)).toBe(true);
+  expect(carnet.events.contextWarned(agent)).toBe(false);
+  expect(carnet.events.contextWarned(other)).toBe(true);
+  carnet.events.compacted(agent, [{ uuid: 'b1' }]);
+  expect(carnet.events.contextWarned(agent)).toBe(true);
+  expect(carnet.events.contextWarned(other)).toBe(false);
+  expect(carnet.events.read(SESSION, 20).map((event) => event.type)).toEqual([
+    'started',
+    'started',
+  ]);
+});
+
 test('events.read returns the last N in chronological order', () => {
   const { carnet } = withSession();
   for (let index = 0; index < 5; index++)

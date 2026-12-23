@@ -32,7 +32,7 @@ export {
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
 export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
-export { compactionReminder } from './notes.ts';
+export { compactionReminder, contextWarning } from './notes.ts';
 export {
   contextSettings,
   permissionModeSetting,

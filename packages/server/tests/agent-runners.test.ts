@@ -2,19 +2,21 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   agentFence,
+  type Carnet,
   createWorkspace,
   openCarnetStore,
   prepareServerNew,
   globalConfigPath,
 } from '@rucher/core';
 import { claudeProjectFolder } from '@rucher/harness-claude-code';
-import type { Client, EventName, EventPayload } from '@rucher/protocol';
+import type { Client, ContextGauge, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
-import { startServer } from '../src/index.ts';
+import { type MainChannel, startServer } from '../src/index.ts';
+import { hooks } from '../src/run.ts';
 import { fakeHarness, type FakeRunner } from './fake-harness.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -48,10 +50,14 @@ function home() {
 
 async function serve(root: string, env: NodeJS.ProcessEnv) {
   const harness = fakeHarness();
+  let channel!: MainChannel;
   const server = await startServer({
     env,
     version: '0.0.0-test',
-    harness: () => harness,
+    harness: (_store, main) => {
+      channel = main;
+      return harness;
+    },
     history: (ref: string, cwd: string) =>
       Promise.resolve({
         messages: [{ id: 'm1', role: 'user' as const, text: `${ref} in ${cwd}`, context: [] }],
@@ -66,12 +72,12 @@ async function serve(root: string, env: NodeJS.ProcessEnv) {
     log: { path: join(root, 'server.log'), write: () => undefined },
   });
   cleanups.unshift(() => server.stop());
-  return { harness, server };
+  return { harness, server, channel };
 }
 
 async function boot() {
   const { root, env } = home();
-  const { harness, server } = await serve(root, env);
+  const { harness, server, channel } = await serve(root, env);
   const client = await connectOrSpawn({
     socketPath: server.socketPath,
     clientInfo: { name: 'test' },
@@ -87,7 +93,8 @@ async function boot() {
     writeFileSync(path, body);
     return path;
   };
-  return { env, root, server, harness, client, session, main: harness.runners[0]!, report };
+  const main = harness.runners[0]!;
+  return { env, root, server, channel, harness, client, session, main, report };
 }
 
 function next<E extends EventName>(
@@ -1366,4 +1373,168 @@ test("an agent's compactions are counted once, across a restart and a session me
     store.close();
   }
   expect(counted()).toBe(2);
+});
+
+const NEAR = { ...GAUGE, tokens: 300_000 };
+const WARNING = 'Your context is close to being compacted.';
+
+// The PostToolUse hook as the server wires it, for one agent.
+function toolHook(env: NodeJS.ProcessEnv, channel: MainChannel, session: string, agent: number) {
+  return () => {
+    const store = openCarnetStore({ env });
+    try {
+      return hooks(store, channel).postToolUse(session, agent);
+    } finally {
+      store.close();
+    }
+  };
+}
+
+function inCarnet<T>(env: NodeJS.ProcessEnv, read: (carnet: Carnet) => T): T {
+  const store = openCarnetStore({ env });
+  try {
+    return read(store.workspace('shop'));
+  } finally {
+    store.close();
+  }
+}
+
+async function agentAt(
+  booted: Awaited<ReturnType<typeof boot>>,
+  gauge: ContextGauge,
+  kind = 'research',
+) {
+  const { env, client, channel, session, harness } = booted;
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind,
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  runner.report({ type: 'context', ...gauge });
+  await context;
+  return { agent, runner, hook: toolHook(env, channel, session.id, agent.id) };
+}
+
+const warned = (env: NodeJS.ProcessEnv, id: number) =>
+  inCarnet(env, (carnet) => carnet.events.hasAgentEvent(id, 'context_warned'));
+
+test('an agent near a compaction is warned once, across a restart, and again after one', async () => {
+  const booted = await boot();
+  const { env, root, server, client, session } = booted;
+  const { agent, runner, hook } = await agentAt(booted, NEAR);
+  const sent = runner.sent.length;
+
+  const warning = hook();
+  expect(warning).toContain(WARNING);
+  expect(warning).toContain(`look-${agent.id}.md`);
+  for (let i = 0; i < 5; i++) expect(hook()).toBeUndefined();
+  expect(runner.sent).toHaveLength(sent);
+  const { runners } = await client.request('state.snapshot', { workspace: 'shop' });
+  expect(runners.find((info) => info.agent === 'look')?.activity).toBe('idle');
+
+  client.close();
+  await server.stop();
+  const again = await serve(root, env);
+  const other = await connectOrSpawn({
+    socketPath: again.server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => other.close());
+  await other.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  const resumed = runnerOf(again.harness, agent.id)!;
+  const report = async (gauge: ContextGauge) => {
+    const context = next(other, 'context', (payload) => payload.agent === 'look');
+    resumed.report({ type: 'context', ...gauge });
+    await context;
+  };
+  const after = toolHook(env, again.channel, session.id, agent.id);
+  await report(NEAR);
+  expect(after()).toBeUndefined();
+
+  resumed.report({ type: 'compacted', id: 'u1', trigger: 'auto', preTokens: 300_000 });
+  await until(
+    () => inCarnet(env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  // The gauge still holds what came before.
+  expect(after()).toBeUndefined();
+  await report(NEAR);
+  expect(after()).toContain(WARNING);
+  expect(after()).toBeUndefined();
+  const types = inCarnet(env, (carnet) => carnet.events.read(session.id, 100)).map(
+    (event) => event.type,
+  );
+  expect(types).not.toContain('context_warned');
+});
+
+test('no warning while auto-compaction is off', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, {
+    tokens: 390_000,
+    window: 400_000,
+    autoCompact: false,
+  });
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
+});
+
+test('a worktree agent near a compaction is told nothing, and it is recorded', async () => {
+  const booted = await boot();
+  const { agent, hook } = await agentAt(booted, NEAR, 'implement');
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(true);
+});
+
+test('a tool call reads the gauge again at most every 30 seconds', async () => {
+  const booted = await boot();
+  const { runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  cleanups.push(() => clock.mockRestore());
+  const read = vi.spyOn(runner, 'readUsage');
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+
+  expect(hook()).toBeUndefined();
+  now += 60_000;
+  // One read at a time.
+  expect(hook()).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(1);
+  const context = next(booted.client, 'context', (payload) => payload.tokens === NEAR.tokens);
+  release();
+  await context;
+  expect(hook()).toContain(WARNING);
+  expect(read).toHaveBeenCalledTimes(2);
+  now += 29_000;
+  hook();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('a gauge read across a compaction is dropped', async () => {
+  const booted = await boot();
+  const { agent, runner, hook } = await agentAt(booted, { ...GAUGE, tokens: 100_000 });
+  let release!: () => void;
+  runner.usageGate = new Promise((resolve) => (release = resolve));
+  runner.live = { turnTokens: 0, context: NEAR };
+  expect(hook()).toBeUndefined();
+  runner.report({ type: 'compacted', id: 'u1', trigger: 'auto' });
+  await until(
+    () => inCarnet(booted.env, (carnet) => carnet.events.compactions(agent.id)) === 1,
+    'the compaction',
+  );
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(hook()).toBeUndefined();
+  expect(warned(booted.env, agent.id)).toBe(false);
 });

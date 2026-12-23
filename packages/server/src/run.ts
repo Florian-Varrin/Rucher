@@ -30,7 +30,7 @@ export function hooks(store: CarnetStore, main: MainChannel): ClaudeCodeHooks {
         fenced,
       }),
     postToolUse: (session, agent) =>
-      agent === undefined ? main.context(session, 'tool') : undefined,
+      agent === undefined ? main.context(session, 'tool') : main.agentToolDone(agent),
     sessionStart: (id, source, agent) => {
       if (agent !== undefined && source !== 'compact') return undefined;
       const carnet = store.forSession(id);

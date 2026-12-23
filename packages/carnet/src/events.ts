@@ -20,9 +20,16 @@ export const EVENT_TYPES = [
   'plan_refused',
   'told',
   'compacted',
+  'context_warned',
 ] as const;
 
-const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused', 'told', 'compacted'] as const;
+const SERVER_EVENT_TYPES = [
+  'plan_sent',
+  'plan_refused',
+  'told',
+  'compacted',
+  'context_warned',
+] as const;
 
 export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
   (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>
@@ -151,7 +158,7 @@ export function readEvents(
 ): CarnetEvent[] {
   const filters = [
     // Frequent, and they would push out what a short read is for.
-    "AND type NOT IN ('session.active', 'compacted')",
+    "AND type NOT IN ('session.active', 'compacted', 'context_warned')",
     agentOnly ? "AND type NOT LIKE 'session.%'" : '',
     kind
       ? 'AND agent_id IN (SELECT id FROM agents WHERE session = events.session AND kind = ?)'
@@ -201,6 +208,23 @@ export function compactionCount(ctx: Ctx, agentId: number): number {
     .prepare(`SELECT COUNT(*) AS count FROM events WHERE agent_id = ? AND type = 'compacted'`)
     .get(agentId) as { count: number };
   return Number(row.count);
+}
+
+// False when the agent was already warned since its last compaction.
+export function logContextWarning(
+  ctx: Ctx,
+  agent: { id: number; name: string; session: string },
+): boolean {
+  const warned = ctx.db
+    .prepare(
+      `SELECT 1 FROM events
+       WHERE agent_id = ?1 AND type = 'context_warned' AND id > COALESCE(
+         (SELECT MAX(id) FROM events WHERE agent_id = ?1 AND type = 'compacted'), 0)`,
+    )
+    .get(agent.id);
+  if (warned) return false;
+  logEvent(ctx, agent.session, { type: 'context_warned', agent: agent.name, agentId: agent.id });
+  return true;
 }
 
 /** The last plan version an agent was sent, 0 when none. */

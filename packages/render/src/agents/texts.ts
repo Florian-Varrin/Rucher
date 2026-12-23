@@ -24,7 +24,7 @@ export const ENVIRONMENT_RULE =
   "If your environment keeps you from working (a service down, a missing dependency, a port taken, a key absent, a tool failing with no message), stop: end with `agent_done` and `blocked: { on: 'environment', cause, tried }` instead of working around it, such as by disabling a test or changing a config.";
 
 export const RESOURCES_RULE =
-  'When a Resources line shows you near a limit, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off.';
+  'When a Resources line shows you near a limit of time, tokens or rounds, wrap up with a clean deliverable (partial report, state, next steps) rather than be cut off. The context limit is not one of these: near it, bring your notes up to date if you keep some, then go on.';
 
 export function loopRule(target: string | null): string {
   const before = target ? `\`${target}\`` : 'the agent before you';
@@ -33,6 +33,10 @@ export function loopRule(target: string | null): string {
 
 export function notesRule(path: string): string {
   return `Keep working notes in \`${path}\`, with Write, not the shell. Add to them at each real finding or decision, not every turn: findings with file:line, decisions and why, rejected options and why, open questions, what is left to do. Keep them short: they are for you after a compaction, not a second report.`;
+}
+
+export function contextWarningText(path: string): string {
+  return `Your context is close to being compacted. Bring your notes in \`${path}\` up to date now, then go on: this is not a reason to cut the work short.`;
 }
 
 export function compactionText(agent: {
