@@ -209,9 +209,14 @@ export function entryContext(
   return { results, thinkingMs, compactions };
 }
 
+// Claude Code writes it to close a cut turn when it resumes; its other synthetic entries carry errors.
+const RESUME_FILLER = 'No response requested.';
+
 function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   const blocks = blocksOf(record);
-  const text = textOf((record.message as { content?: unknown } | undefined)?.content);
+  const message = record.message as { content?: unknown; model?: unknown } | undefined;
+  const text = textOf(message?.content);
+  if (message?.model === '<synthetic>' && text.trim() === RESUME_FILLER) return null;
   const reasoning = blocks
     .flatMap((block) =>
       block.type === 'thinking' && typeof block.thinking === 'string' ? [block.thinking] : [],

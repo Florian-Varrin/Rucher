@@ -114,6 +114,18 @@ test('assistant text is kept and an empty turn is dropped', () => {
   ).toBeNull();
 });
 
+test('the filler Claude Code writes on a resume is dropped, not its errors nor the same words of a model', () => {
+  const said = (text: string, model: string) =>
+    entry({
+      type: 'assistant',
+      uuid: 'a1',
+      message: { model, content: [{ type: 'text', text }] },
+    });
+  expect(said('No response requested.', '<synthetic>')).toBeNull();
+  expect(said('API Error: 529', '<synthetic>')).toMatchObject({ text: 'API Error: 529' });
+  expect(said('No response requested.', 'claude-haiku-5-5')).not.toBeNull();
+});
+
 test('an interruption marker is an event, but the phrase inside human text is not', () => {
   for (const text of [
     '[Request interrupted by user]',
