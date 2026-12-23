@@ -145,6 +145,7 @@ const ACTION_RANK: Record<string, number> = {
   test: 0,
   answer: 1,
   unblock: 1,
+  resume: 1,
   validate: 2,
   triage: 3,
   apply: 4,

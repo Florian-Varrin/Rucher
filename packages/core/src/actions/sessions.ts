@@ -19,6 +19,7 @@ export function archiveSession(
 ): Session & { transcripts: string[] } {
   const archived = carnet.sessions.drop(id, {
     purge: options.purge,
+    byHand: true,
     overlay: { permissionPending: options.permissionPending, ownTurn: options.own },
   });
   if (options.report) gitCleanup(carnet, options.report);

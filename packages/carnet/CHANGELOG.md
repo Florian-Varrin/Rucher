@@ -1,91 +1,36 @@
 # @rucher/carnet
 
-## 0.7.0-beta.4
+## 0.7.0
 
 ### Minor Changes
 
-- a8d292b: Every agent belongs to a job, a short-named goal that related agents share: `rucher status` and the GUI group agents by job.
+- be40a2d: A cold promotion starts a new agent (`<name>-2`, or the given `new_name` / `newName`) and closes the old one, whose report stays readable; a fork promotion stays the same agent. `agent.promote` takes `newName` and returns `replaced`, and the agent view gains `origin`. The committed step removes the agent's worktree and its merged branch.
+- 446040e: Discuss an agent's question or finding in its own thread: `discussion.open`, `discussion.list` and `discussion.settle`, with `chat.send` and `chat.history` on a thread. The agent proposes an answer or a decision with the new `discussion_propose` tool, and the supervisor accepts it or leaves it for later. A thread turn stays apart from the agent's work: a direct message is refused with `THREAD_BUSY` meanwhile, and other actions reach the agent once the turn ends.
+- 9cde6d2: In the Rucher server, Claude Code's own permission system now decides what is asked, in the mode the autonomy profile picks: the new `autonomy.permissions` (`default` or `auto`; `off` and `assist` use `default`, `auto` and `bot` use `auto`). The `permission` gesture and the `permission` decision are gone: `autonomy.gestures.permission` and `decide.decisions.permission` are ignored, with a warning from `config check` and `profiles check`. A permission question carries its `cause` and, when the harness can grant it, an "allow for the session" choice (`permission.resolve` takes `scope`), offered on the waiting item in the GUI and at the prompt of `rucher server chat`; it lasts for the agent's run and is lost on resume. `Agent`, `Workflow`, `RemoteTrigger`, `CronCreate`, `ScheduleWakeup`, `EnterWorktree` and `ExitWorktree` are denied to the main and the agents, a write into another open agent's worktree or sandbox is refused, and agents' Bash runs in Claude Code's OS sandbox where the host supports it.
+- a8d292b: Every agent belongs to a job, a short-named goal that related agents share: `rucher status` and the GUI group agents by job, and in the GUI conversation each job has one line that updates in place as its agents move on.
+- 446040e: A waiting agent can be put off: Later sends it to the end of the queue, and Later after another agent brings it back to the head once that one has handed in or closed (`agent.later`, or the `later` and `later_after` steps of `agent_step`). It takes the pin off a pinned item.
+- 40baad4: In the GUI, launch an agent or a workflow by writing what you want: the main prepares a launch proposal that you confirm, edit or dismiss, or you open one already filled in and launch it yourself.
 - a8d292b: In a server session, an agent the session thinks of on its own is only proposed: it runs once you confirm it.
 - a8d292b: An agent can pass your reply on to the session when it goes beyond its task, which wakes the session.
 - a8d292b: Edit an agent's plan, in the GUI or by asking the session: each save is a version, the agent gets what changed and cannot hand in over an edit it has not read, and starting work on the plan freezes it.
 - a8d292b: A message sent while a session works waits in a queue you can edit: Enter queues it for the next turn, Ctrl+Enter puts it into the running one, and after a Stop or a failure it is held.
 - a8d292b: Rename a session or a job, and interrupt every running agent of a job at once, from the GUI or by asking the session.
+- 0062b2b: While a review of an agent's work is open, that agent waits on the review: it shows `→ <review>` and Apply is not offered until the review is triaged or dropped.
+- 32aaf27: A review can be promoted to implement to fix the findings it kept: triage routes a finding `promote implement`, recorded as `promoted`, and the promoted reviewer takes over the reviewed agent's worktree and base, the reviewed agent being closed (refused while it still runs). A cold reviewer is replaced by a new cold implement agent that gets its report and kept findings, not its conversation. A workflow loop's `exhausted` step is taken only when the rounds are spent with findings still open; the built-in `feature` review step loops `back: resume source, rounds: 3, exhausted: promote implement`.
+- 32aaf27: Each agent and session shows what it runs on: model and effort, and for an agent whether it is a fork or cold. `xhigh` joins the efforts.
 - a8d292b: The Carnet database moves to schema 47, one way: an earlier rucher refuses it, so keep every `rucher` of the machine on this version once it has opened the database.
+- 32aaf27: Breaking change. The Rucher server runs a session's agents, at parity with the interactive mode: its main gets `agent_create`, `agent_modify`, `agent_promote`, `agent_inject`, `agent_step` and `agent_report` worded for the server, a client launches with `agent.create`, and each agent runs fork or cold in its own Claude Code conversation with its own token, in a worktree the server makes (`repo` names it in a workspace of several repos), woken and resumed across restarts and ended by `agent_done`. A fork launched during a main turn starts when that turn ends; a main with no conversation yet gives a cold agent. The main is told what happened without it (an agent launched, answered, triaged, injected, finished or blocked from a client) in a `<rucher-context>` block delivered ahead of the human's next message, with a tool result or after a compaction. An agent token naming another session is refused (`AGENT_BOUND`).
+- 446040e: Breaking change: the server decides and clients only show, so what you are offered on an agent, a finding or a session is what is possible now, and an older client is refused. After a triage, the server launches the agents that fix the findings, or asks you to confirm them.
+- be40a2d: Breaking change. A session summary and a session view carry a computed `activity` (`running`, `waiting` or `idle`), an `age` (`recent`, `past`, `dormant` or `archived`) and `archivedAt` instead of `status`. Sessions archive by age: a sweep at session start, at server start and on `session.create` and `session.resume` stamps the idle ones that reached the archive age (live sessions wait for their process to end), and the new `sessions.age` config sets the thresholds. `session.archive` and `find` are final methods; `session.archive` refuses a session that is not idle (`SESSION_NOT_IDLE`) and `session.resume` an archived one (`SESSION_ARCHIVED`). `rucher sessions drop` becomes `rucher sessions archive` and the MCP tool `session_drop` becomes `session_archive`, with no alias; `rucher sessions clean --older-than` is removed, `clean` archives by age. A named session is now deleted after 3 idle days only when you archived it by hand and it has no agent history: one archived by age, by the sweep or by `clean`, is kept. `--purge` also deletes the conversations of the agents the server ran for the session, except those of read-only agents closed before it was archived. `rucher sessions` lists temp sessions and hides dormant ones, `session.list` always includes temp sessions, and `rucher find` leaves archived sessions out. The GUI sidebar shows recent sessions, a folded Past group and a dormant counter, with a dormant search and an archive action.
 - a8d292b: The session learns what you did without it, answers, replies and launches, and you see when it has read it.
+- 12e76fc: A Claude Code session left in a terminal can move to the server and go on in the GUI: attach it, or just send it a message once its terminal is closed. The move is for good.
 - a8d292b: Everything waiting on you, permissions, questions, findings, agents and launches, is one ordered list, and you answer each item where the message field is, without leaving the conversation.
+- 446040e: A launch can carry the steps that follow it: `then` on `agent.create`, `agent_start` and launch proposals makes an inline workflow, with chains suggested by `launch.suggest` and a selector in the GUI. Its steps are fixed at launch, and the supervisor is asked between two steps. A workflow can also loop between any two kinds, not only on a review. While a loop runs, its target is held: applying, promoting or reviewing it is refused with `TARGET_HELD`.
 
 ### Patch Changes
 
 - a8d292b: An agent that ends with nothing changed in its worktree is offered Close instead of Apply, or Resume when you answered its questions since.
 - a8d292b: Cleaning sessions that had been forked no longer breaks every later session start.
-- a8d292b: Restarting the server no longer makes every session it held look recent.
-
-## 0.7.0-beta.3
-
-### Minor Changes
-
-- 446040e: Discuss an agent's question or finding in its own thread: `discussion.open`, `discussion.list` and `discussion.settle`, with `chat.send` and `chat.history` on a thread. The agent proposes an answer or a decision with the new `discussion_propose` tool, and the supervisor accepts it or leaves it for later. A thread turn stays apart from the agent's work: a direct message is refused with `THREAD_BUSY` meanwhile, and other actions reach the agent once the turn ends.
-- 446040e: A waiting agent can be put off: Later sends it to the end of the queue, and Later after another agent brings it back to the head once that one has handed in or closed (`agent.later`, or the `later` and `later_after` steps of `agent_step`). It takes the pin off a pinned item.
-- 40baad4: Launches go through launch proposals: the supervisor writes an instruction (`launch.request`), the main prepares the proposal with the new `launch_prepare` tool (`launch.prepare`: kind, name, task, mission, model, attachments), and the supervisor confirms it with `agent.create` and its `proposal`, or dismisses it (`launch.dismiss`). Proposals are stored in Carnet and listed in the session view. The GUI's launch dialog opens on the instruction with an optional kind or workflow, sends it to the main or launches directly after showing the proposal, shows the proposals waiting on the Desk, and offers each kind and workflow in the palette. Chat and workflow spawns keep `agent.create` without a proposal. A kind that takes a target (`kinds.list` gives each kind's `target`) gets it on the request and the proposal, and `launch.suggest` reports a bad target as a problem. `agent.create` with a `proposal` takes `name` and `task` from it, and fields the client sends override the proposal's. The name of an open proposal counts as taken, and a launch or a proposal on an archived session is refused with `SESSION_ARCHIVED`.
-- 446040e: Breaking change: the server decides and the clients only show. Each waiting item comes with its next actions, carried out by the new `agent.next`; findings come with their order, recommended route and route options; sessions with what they allow (`can`), their mode and title; agents with their step and lines; questions with their options, answered by index; tool calls and permissions with a readable line and the full input; harnesses with their capabilities; the kind and workflow editors with their defaults and resolved draft. The server also keeps the agents' log in the main's chat history and tells clients when the supervisor is needed. After a triage it launches the fix agents, or leaves a launch proposal with the reason when it cannot. These protocol fields are required, so an older client is refused.
-- 446040e: A launch can carry the steps that follow it: `then` on `agent.create`, `agent_start` and launch proposals makes an inline workflow, with chains suggested by `launch.suggest` and a selector in the GUI. Its steps are fixed at launch, and the supervisor is asked between two steps. A workflow can also loop between any two kinds, not only on a review. While a loop runs, its target is held: applying, promoting or reviewing it is refused with `TARGET_HELD`.
-
-### Patch Changes
-
-- Updated dependencies [6f84cce]
-- Updated dependencies [40baad4]
-- Updated dependencies [446040e]
-- Updated dependencies [446040e]
-- Updated dependencies [40baad4]
-- Updated dependencies [446040e]
-- Updated dependencies [40baad4]
-- Updated dependencies [446040e]
-  - @rucher/protocol@0.4.0-beta.3
-
-## 0.7.0-beta.2
-
-### Minor Changes
-
-- be40a2d: A cold promotion starts a new agent (`<name>-2`, or the given `new_name` / `newName`) and closes the old one, whose report stays readable; a fork promotion stays the same agent. `agent.promote` takes `newName` and returns `replaced`, and the agent view gains `origin`. The committed step removes the agent's worktree and its merged branch.
-- 9cde6d2: In the Rucher server, Claude Code's own permission system now decides what is asked, in the mode the autonomy profile picks: the new `autonomy.permissions` (`default` or `auto`; `off` and `assist` use `default`, `auto` and `bot` use `auto`). The server's level 1 rules and its forced ask for the main are gone, and so are the `permission` gesture and the `permission` decision: `autonomy.gestures.permission` and `decide.decisions.permission` are ignored, with a warning from `config check` and `profiles check`. A permission question carries its `cause` and, when the harness can grant it, an "allow for the session" choice (`permission.resolve` takes `scope`), offered in the GUI card and the chat prompt; it lasts for the agent's run and is lost on resume. `Agent`, `Workflow`, `RemoteTrigger`, `CronCreate`, `ScheduleWakeup`, `EnterWorktree` and `ExitWorktree` are denied to the main and the agents, a write into another open agent's worktree or sandbox is refused, and agents' Bash runs in Claude Code's OS sandbox where the host supports it.
-- be40a2d: Breaking change. A session summary and a session view carry a computed `activity` (`running`, `waiting` or `idle`), an `age` (`recent`, `past`, `dormant` or `archived`) and `archivedAt` instead of `status`. Sessions archive by age: a sweep at session start, at server start and on `session.create` and `session.resume` stamps the idle ones that reached the archive age (live sessions wait for their process to end), and the new `sessions.age` config sets the thresholds. `session.archive` and `find` are final methods; `session.archive` refuses a session that is not idle (`SESSION_NOT_IDLE`) and `session.resume` an archived one (`SESSION_ARCHIVED`). `rucher sessions drop` becomes `rucher sessions archive` and the MCP tool `session_drop` becomes `session_archive`, with no alias; `rucher sessions clean --older-than` is removed, `clean` archives by age. `rucher sessions` lists temp sessions and hides dormant ones, `session.list` always includes temp sessions, and `rucher find` leaves archived sessions out. The GUI sidebar shows recent sessions, a folded Past group and a dormant counter, with a dormant search and an archive action. Schema v34 adds `archived_at` and drops `sessions.summary`: this migration is one-way, and an earlier rucher refuses a Carnet at v34, so keep every `rucher` of the machine on this beta once it opened the database.
-- 12e76fc: `session.resume` takes `takeOver`: the server takes over a detached Claude Code session started in the workspace's run directory, which moves to the server for good with its conversation; the GUI offers it as "Attach to the server" on such a session. The GUI reads larger and lighter, switches workspace tabs with Ctrl+Tab and Ctrl+Shift+Tab, folds Elsewhere, resizes the Config page's panels, has a real vim mode in its composer behind a toggle (off by default; Esc leaves insert mode, a second Esc leaves the composer), and its palette finds the sessions of the open workspaces only. `parseChatInput` reads an unfinished `/agent` with the kind and name it already names, and the GUI opens the launch card on it, prefilled, instead of an error. The workspace tabs show on the Sessions view only, a workflow step's gesture is the supervisor's, the chat thread ends with a live working row while its runner works, and clicking a Waiting row opens its pending gesture: the questions card, the triage card or the report dock. Elsewhere lists the sessions of open workspaces only. The right panel is the Desk, which holds only what waits on the supervisor, and `next` opens the report in the main's view. The main's thread logs what happens on the session's agents (launched, finished, questions or findings posted, blocked, closed…) as lines for the GUI only, not sent to the main.
-
-### Patch Changes
-
-- Updated dependencies [be40a2d]
-- Updated dependencies [9cde6d2]
-- Updated dependencies [be40a2d]
-- Updated dependencies [12e76fc]
-  - @rucher/protocol@0.4.0-beta.2
-
-## 0.7.0-beta.1
-
-### Minor Changes
-
-- 0062b2b: An agent waiting on apply while one of its reviews is open shows under "Waiting on agents" as `-> <review>` until that review is triaged or dropped, in `rucher status`, the statusline, the digest, `agent_list` and the GUI pupitre; its report offers no Apply meanwhile. A review sent back to its target, or whose open findings are all deferred, does not hold it. The agent view carries the review as `awaiting`.
-
-### Patch Changes
-
-- Updated dependencies [0062b2b]
-- Updated dependencies [0062b2b]
-  - @rucher/protocol@0.4.0-beta.1
-
-## 0.7.0-beta.0
-
-### Minor Changes
-
-- 32aaf27: A review can be promoted to implement to fix the findings it kept: triage routes a finding `promote implement`, recorded as `promoted`, and the promoted reviewer takes over the reviewed agent's worktree and base, the reviewed agent being closed (refused while it still runs). A cold reviewer stays cold: it keeps its harness and model and gets its report and kept findings, not its conversation. A workflow loop's `exhausted` step is taken only when the rounds are spent with findings still open; the built-in `feature` review step loops `back: resume source, rounds: 3, exhausted: promote implement`.
-- 32aaf27: Each agent and the main show a run tag `harness·model·effort` on their line in `rucher status`, the GUI pupitre, the chat header and the report card. A fork runs at its main's harness, model and effort; a cold agent at what its launch names. The harness's own reports fill what is unknown: the main's model at session start, the effort of its tool calls, the model the SDK names at init. A server session with no model set keeps the first one the SDK reports on later resumes and forks. `xhigh` joins the efforts. Schema v33 adds the main's effort.
-- 32aaf27: Breaking change. The Rucher server runs a session's agents, at parity with the interactive mode: its main gets `agent_create`, `agent_modify`, `agent_promote`, `agent_inject`, `agent_step` and `agent_report` worded for the server, a client launches with `agent.create`, and each agent runs fork or cold in its own Claude Code conversation with its own token, in a worktree the server makes (`repo` names it in a workspace of several repos), woken and resumed across restarts and ended by `agent_done`. A fork launched during a main turn starts when that turn ends; a main with no conversation yet gives a cold agent. The main is told what happened without it (an agent launched, answered, triaged, injected, finished or blocked from a client) in a `<rucher-context>` block delivered ahead of the human's next message, with a tool result or after a compaction, never as a message of its own. Permission asks are answered by level 1 rules first (read-only tools, Carnet tools, an agent's writes inside its roots), and every decision is journaled with its actor; the main's writes outside the workspace are asked instead of refused, and its `AskUserQuestion` is answered through `permission.resolve` `answers`. An agent token naming another session is refused (`AGENT_BOUND`). Schema v31 adds the decision journal, the main context queue and the agent `harness_ref`, v32 an agent's effort and deferred fork, and v33 the main's effort: these migrations are one-way, and rucher 0.6.x refuses a Carnet at v32 or later, so keep every `rucher` of the machine on this beta once it opened the database.
-
-### Patch Changes
-
-- Updated dependencies [32aaf27]
-- Updated dependencies [32aaf27]
-- Updated dependencies [32aaf27]
-- Updated dependencies [32aaf27]
-  - @rucher/protocol@0.4.0-beta.0
 
 ## 0.6.0
 

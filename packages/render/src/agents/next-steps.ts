@@ -5,6 +5,7 @@ import {
   gesturesOf,
   onlyCloses,
   recommendedStep,
+  resumesWithAnswers,
   type WorkflowRun,
 } from '@rucher/carnet';
 import { discussionLabel } from './items.ts';
@@ -379,13 +380,16 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
     parts.push(pullRequestPart(agent, delivery));
     return parts.filter(Boolean).join('\n\n');
   }
-  const own =
+  const deliverOption =
     delivery && commitsOnOwnBranch(delivery) && !delivery.problem
       ? {
           option: part('deliver', 'option') ?? '',
           steps: deliveryPart('steps', agent, delivery),
         }
       : undefined;
+  const own = resumesWithAnswers(agent)
+    ? { option: part('apply', 'resume', server) ?? '', steps: '' }
+    : deliverOption;
   if (agent.nothingToApply) parts.push(part('apply', 'nothing', server) ?? '');
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {

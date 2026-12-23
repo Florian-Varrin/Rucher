@@ -74,6 +74,13 @@ export interface MainState {
   conversed: boolean;
 }
 
+interface SendOptions {
+  // A text of the server's own.
+  silent?: boolean;
+  // Read after something else; worked out when it is sent if absent.
+  waits?: boolean | undefined;
+}
+
 export interface AgentRunnersOptions {
   store: CarnetStore;
   harness: Harness;
@@ -469,8 +476,7 @@ export class AgentRunners {
     input: RunnerInput,
     thread: number | undefined,
     send: () => Promise<void>,
-    silent = false,
-    onRead?: () => void,
+    { silent = false, waits, onRead }: SendOptions & { onRead?: (() => void) | undefined } = {},
   ): Promise<void> {
     if (input.id === undefined) return send();
     const conversation = { session: agent.session, agent: agent.name };
@@ -486,7 +492,7 @@ export class AgentRunners {
         ...imageCount(input),
         at,
       },
-      this.mustWait(agent),
+      waits ?? this.mustWait(agent),
     );
     try {
       await send();
@@ -497,7 +503,7 @@ export class AgentRunners {
   }
 
   /** A message to the agent: sent to its runner, or resuming its conversation. */
-  async send(id: number, message: string | RunnerInput, silent = false): Promise<void> {
+  async send(id: number, message: string | RunnerInput, options: SendOptions = {}): Promise<void> {
     const input = typeof message === 'string' ? { text: message } : message;
     // Followed only once a closing runner is gone: its release forgets what it was given.
     for (let live = this.live.get(id); live?.closing; live = this.live.get(id)) await live.closing;
@@ -516,7 +522,10 @@ export class AgentRunners {
       read?.();
       return;
     }
-    await this.tracked(agent, input, undefined, () => this.forward(id, sent), silent, read);
+    await this.tracked(agent, input, undefined, () => this.forward(id, sent), {
+      ...options,
+      onRead: read,
+    });
   }
 
   private planRead(carnet: Carnet, agent: Agent, version: number): void {
@@ -683,6 +692,8 @@ export class AgentRunners {
   private deliver(id: number, messages: string[], before?: () => Promise<void>): Promise<void> {
     if (messages.length === 0) return Promise.resolve();
     this.delivering.add(id);
+    // Read before the runner is marked working: a text it takes while idle opens its next turn.
+    const waits = before ? undefined : this.waitsBehind(id);
     // Taken before any await, so a thread message cannot pass before the runner reports it.
     const live = this.live.get(id);
     if (live && !live.closing) live.activity = 'working';
@@ -690,13 +701,26 @@ export class AgentRunners {
       await before?.();
       if (this.locate(id).agent.status === 'closed') return this.stop(id);
       try {
-        await this.send(id, { id: randomUUID(), text: messages.join('\n\n') }, true);
+        await this.send(
+          id,
+          { id: randomUUID(), text: messages.join('\n\n') },
+          { silent: true, waits },
+        );
       } catch (error) {
         const failed = this.live.get(id);
         if (failed) failed.activity = 'idle';
         throw error;
       }
     }).finally(() => this.delivering.delete(id));
+  }
+
+  private waitsBehind(id: number): boolean | undefined {
+    try {
+      return this.mustWait(this.locate(id).agent);
+    } catch {
+      // The row may be gone: the delivery itself says so.
+      return undefined;
+    }
   }
 
   isAnsweringThread(id: number): boolean {

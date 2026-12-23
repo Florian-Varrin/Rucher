@@ -6,7 +6,7 @@ import {
   actionsOf,
   available,
   fullName,
-  matchActions,
+  matchActionsLoosely,
   nothingToOffer,
   parseAction,
   type Registry,
@@ -350,7 +350,7 @@ export function createPalette<Host>(from: () => PaletteSources<Host>, out: Palet
   });
   const found = computed(() => {
     const { commands, host } = from().registry;
-    return asked.value === null ? [] : matchActions(asked.value, commands, host);
+    return asked.value === null ? [] : matchActionsLoosely(asked.value, commands, host);
   });
   const matched = computed((): Matched<Host> => {
     if (Array.isArray(found.value)) return { rows: found.value };

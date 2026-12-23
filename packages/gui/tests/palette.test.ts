@@ -318,6 +318,19 @@ test('a name equal to what is typed ranks first', () => {
   expect(matchGoto('cache', rows).map((one) => one.label)).toEqual(['cache', 'Cache lib']);
 });
 
+test('letters alone find an action or a place, after the literal matches', () => {
+  const goto = [row('session:a', 'shop / search history'), row('session:b', 'shop / sehi')];
+  const view = open({ goto }, 'sehi');
+  expect(view.labels()).toEqual(['session archive', 'shop / sehi', 'shop / search history']);
+  view.type('/sehi');
+  expect(view.labels()).toEqual(['session archive']);
+  view.type('session arv');
+  expect(view.labels()).toEqual(['session archive']);
+  view.press('Enter');
+  expect(view.ran).toEqual([]);
+  expect(view.palette.state.armed).toBe('session archive');
+});
+
 test('the answer of an old search never replaces that of a newer one', async () => {
   vi.useFakeTimers();
   const answers: ((rows: FoundSession[]) => void)[] = [];

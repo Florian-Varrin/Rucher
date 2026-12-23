@@ -10,13 +10,20 @@ export function purgeDays(value: string | undefined): number {
 }
 
 // Only sessions without agent events go: the agent journal is never deleted, lifecycle events are.
+// A named session goes only when its last archive was by hand, never when age archived it.
 const PURGEABLE = `
   workspace = ? AND id != ? AND last_active_at < ?
   AND NOT EXISTS (
     SELECT 1 FROM events WHERE events.session = sessions.id AND events.type NOT LIKE 'session.%'
   )
   AND (
-    archived_at IS NOT NULL
+    (archived_at IS NOT NULL AND (
+      kind = 'temp'
+      OR EXISTS (
+        SELECT 1 FROM events WHERE events.session = sessions.id
+          AND events.type = 'session.archived' AND events.at >= sessions.archived_at
+      )
+    ))
     OR (kind = 'temp' AND NOT EXISTS (SELECT 1 FROM agents WHERE agents.session = sessions.id))
   )`;
 

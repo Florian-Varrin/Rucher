@@ -18,7 +18,7 @@ metadata:
 - Attach: `packages/core/src/attach.ts`, `attachSession`/`detachSession` in `packages/carnet/src/sessions.ts`, `runLaunch` in `packages/cli/src/commands/launch.ts`.
 - Claude Code specifics: `packages/harness-claude-code/src/`; the contract and registry: `packages/core/src/harnesses/registry.ts`; registration: `packages/cli/src/harnesses.ts`.
 - Status pane and line: `packages/render/src/status/` (line text in `line.ts`), the line file written by `packages/core/src/status/line.ts`; CLI side `packages/cli/src/commands/status.ts`, `statusline.ts`.
-- Paths, processes, git, commands, editor and folder helpers: `packages/system/src/`; worktrees and sandboxes keep their rules in core (`sandbox.ts`, `code/git-trees.ts`), git clean in `packages/cli/src/commands/git-clean.ts`.
+- Paths, processes, git, commands, editor and folder helpers: `packages/system/src/`; worktrees and sandboxes keep their rules in core (`sandbox.ts`, `code/git-trees.ts`), `rucher sessions clean` in `packages/cli/src/commands/sessions.ts`.
 - Code domain (rule 9): `packages/core/src/code/` (`git-branches.ts`, `worktree-name.ts`, `git-clean.ts`, `git-trees.ts`, `agent-worktree.ts` with `WORKTREE_PROVIDER`, `deliver.ts`); the port `workspace-provider.ts`, composed in `domains.ts`; the lint lists `CODE_DEBT` in `vite.config.ts`.
 - Workspaces: `packages/core/src/workspace/`, the `Workspace` type in `packages/carnet/src/workspace/model.ts`; launches: `packages/cli/src/commands/launch.ts`.
 - Kinds, workflows, profiles, config schema and resolver, layered loader and the generated texts: `packages/config/src/`.

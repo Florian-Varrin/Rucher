@@ -4,6 +4,7 @@ import {
   activeDays,
   agedSessions,
   listSessions,
+  logEvent,
   type Ctx,
   createSession,
   demoteSession,
@@ -78,6 +79,13 @@ test('session.active is written once per local day and left out of the journal',
   expect(readEvents(ctx, { session: 'a' }).map((event) => event.type)).not.toContain(
     'session.active',
   );
+});
+
+test('an archive by hand is no active day of the workspace', () => {
+  const { ctx } = setup();
+  newSession(ctx, 'a');
+  logEvent(ctx, 'a', { type: 'session.archived' });
+  expect(activeDays(ctx)).toEqual([]);
 });
 
 test('a live session is running, or waiting when its turn waits', () => {

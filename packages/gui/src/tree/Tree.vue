@@ -536,14 +536,30 @@ button:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  margin-bottom: 12px;
   font-size: var(--fs);
 }
 .new-session input {
-  flex: 1;
-  min-width: 6rem;
+  flex: 1 0 100%;
+  min-width: 0;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-color: var(--field-border);
+  border-radius: 8px;
+  font-size: var(--fs-l);
+}
+.new-session input::placeholder {
+  color: var(--muted);
+}
+.new-session input:focus {
+  border-color: var(--focus);
+  outline: none;
 }
 .new-session button {
-  padding: 3px 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
 }
 .new-session .error {
   flex-basis: 100%;

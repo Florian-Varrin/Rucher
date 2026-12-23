@@ -168,6 +168,8 @@ export interface Agent {
   deferred: boolean;
   // It ended with nothing changed in its worktree.
   nothingToApply: boolean;
+  // Every question is answered, one at least since it ended: it has not read the answers.
+  answered: boolean;
   job: number | null;
 }
 
@@ -263,6 +265,7 @@ export interface AgentRow {
   effort: string | null;
   deferred: number;
   nothing_to_apply: number;
+  answered?: number;
   job: number | null;
 }
 
@@ -306,6 +309,7 @@ export function toAgent(row: AgentRow): Agent {
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
     nothingToApply: row.nothing_to_apply === 1,
+    answered: row.answered === 1,
     job: row.job === null ? null : Number(row.job),
   };
 }
@@ -397,8 +401,14 @@ export function sweepOverdue(ctx: Ctx, session?: string): Pick<Agent, 'id' | 'se
   return rows.map((row) => ({ id: Number(row.id), session: row.session }));
 }
 
+const AGENT_COLUMNS = `agents.*, (
+    EXISTS (SELECT 1 FROM agent_questions
+      WHERE agent_id = agents.id AND answered_at >= agents.done_at)
+    AND NOT EXISTS (SELECT 1 FROM agent_questions WHERE agent_id = agents.id AND answer IS NULL)
+  ) AS answered`;
+
 // Closed agents keep their rows, so a name can match several: the open one, else the latest.
-export const AGENT_BY_NAME_SQL = `SELECT * FROM agents WHERE session = ? AND name = ?
+export const AGENT_BY_NAME_SQL = `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? AND name = ?
   ORDER BY status = 'closed', id DESC LIMIT 1`;
 
 export function getAgent(ctx: Ctx, session: string, name: string): Agent | undefined {
@@ -419,7 +429,9 @@ export function requireAgentId(ctx: Ctx, session: string, name: string): number 
 }
 
 export function getAgentById(ctx: Ctx, id: number): Agent | undefined {
-  const row = ctx.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as AgentRow | undefined;
+  const row = ctx.db.prepare(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = ?`).get(id) as
+    | AgentRow
+    | undefined;
   return row && toAgent(row);
 }
 
@@ -1013,7 +1025,9 @@ export function kindHistory(ctx: Ctx, id: number): KindStep[] {
 export function listAgents(ctx: Ctx, session: string, options: ListAgentsOptions = {}): Agent[] {
   const where = options.includeClosed ? '' : "AND status != 'closed'";
   const rows = ctx.db
-    .prepare(`SELECT * FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`)
+    .prepare(
+      `SELECT ${AGENT_COLUMNS} FROM agents WHERE session = ? ${where} ORDER BY started_at ASC, name ASC`,
+    )
     .all(session) as unknown as unknown as AgentRow[];
   return rows.map(toAgent);
 }

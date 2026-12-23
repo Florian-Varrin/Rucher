@@ -1,6 +1,6 @@
 # apply
 
-The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended.
+The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended, or Resume (`resume`) when the questions the agent asked are now answered: it has not read the answers.
 
 <!-- next:ask -->
 
@@ -9,6 +9,14 @@ The summary showed what was done. Ask with `AskUserQuestion`, unless the human's
 <!-- next:nothing -->
 
 **Nothing to apply:** the agent ended with no change and no commit in its worktree. Say so in the question.
+
+<!-- next:resume -->
+
+- **Resume:** `agent_step answered` with `next: running`, then `SendMessage` the answers to the agent (`agent_questions` lists them): it goes on with its task.
+
+<!-- next:resume_server -->
+
+- **Resume:** `agent_modify` with the answers (`agent_questions` lists them): the server sends them to the agent, which goes on with its task.
 
 <!-- next:option -->
 

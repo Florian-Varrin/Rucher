@@ -1,5 +1,5 @@
 import { type NextOptionData, type NextType, parseThen } from '@rucher/protocol';
-import type { Agent } from '@rucher/carnet';
+import { type Agent, resumesWithAnswers } from '@rucher/carnet';
 import { optionLabel, type OptionLabelInput } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
 import { nextThen } from './next-steps.ts';
@@ -126,8 +126,7 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   }
   const back = backOption(carnet, agent, step);
   const lead: NextOptionData[] = back ? [back] : [];
-  const unread = agent.nothingToApply ? answeredSinceEnd(carnet, session, agent) : [];
-  if (unread.length > 0) lead.unshift(option('resume', { answers: true }));
+  if (resumesWithAnswers(agent)) lead.unshift(option('resume', { answers: true }));
   if (carnet.questions.list(session, agent.name, true).length > 0) lead.push(option('answer'));
   else if ((view.detail.findings?.pending ?? 0) > 0) {
     return recommendFirst([...lead, option('triage'), ...laterOptions(carnet, session, agent)]);

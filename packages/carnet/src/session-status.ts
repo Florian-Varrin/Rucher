@@ -38,7 +38,8 @@ export function activeDays(ctx: Ctx): string[] {
     .prepare(
       `SELECT DISTINCT date(events.at, 'localtime') AS day FROM events
        JOIN sessions ON sessions.id = events.session
-       WHERE sessions.workspace = ? AND events.type != 'session.ended' ORDER BY day DESC`,
+       WHERE sessions.workspace = ? AND events.type NOT IN ('session.ended', 'session.archived')
+       ORDER BY day DESC`,
     )
     .all(ctx.workspace) as { day: string }[];
   return rows.map((row) => row.day);

@@ -1135,3 +1135,51 @@ test("a session keeps the context its runner last told once it's closed", async 
   const { sessions } = await client.request('session.list', {});
   expect(sessions[0]).toMatchObject({ contextTokens: 61_000 });
 });
+
+test("a Modify sent during an agent's turn holds its runner, and clients see nothing queued", async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'ask look',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`queued ${event.text}`));
+  client.on('chat.message', (event) => {
+    if (event.kind === undefined && event.role === 'user') events.push(`user ${event.text}`);
+  });
+  const activity = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === 'look')
+      ?.activity;
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'ask first',
+  });
+  runner.holding = true;
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Wider.' });
+  expect(runner.unread.map((input) => input.text)).toEqual(['Wider.']);
+  runner.report({ type: 'turn-end', reason: 'done' });
+  expect(await activity()).toBe('working');
+  await runner.read('prompt');
+  await until(() => runner.unread.length === 0, 'the read');
+  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(await activity()).toBe('idle');
+  expect(events).toEqual(['user ask first']);
+
+  // Taken while idle, it opens the turn: that turn's end is the runner's, read or not.
+  await client.request('agent.modify', { session: session.id, agent: 'look', text: 'Deeper.' });
+  runner.report({ type: 'turn-end', reason: 'done' });
+  for (let i = 0; i < 300 && (await activity()) !== 'idle'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(await activity()).toBe('idle');
+  expect(events).toEqual(['user ask first']);
+});
