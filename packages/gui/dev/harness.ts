@@ -338,17 +338,15 @@ class ScriptedRunner implements Runner {
   private ask(messageId: string, question: string): Promise<void> {
     const id = randomUUID();
     const input = {
-      questions: [
-        {
-          question,
-          header: 'Choice',
-          options: [
-            { label: 'Redis', description: 'already deployed' },
-            { label: 'Memory', description: 'lost on restart' },
-          ],
-          multiSelect: false,
-        },
-      ],
+      questions: question.split(' | ').map((question) => ({
+        question,
+        header: 'Choice',
+        options: [
+          { label: 'Redis', description: 'already deployed' },
+          { label: 'Memory', description: 'lost on restart' },
+        ],
+        multiSelect: false,
+      })),
     };
     const tool = {
       id: `tool-${id}`,
@@ -359,8 +357,9 @@ class ScriptedRunner implements Runner {
     };
     this.output.push({ type: 'tool', ...tool, status: 'started' });
     this.pending.set(id, (allow, answers) => {
-      const picked = answers?.[0];
-      const answer = Array.isArray(picked) ? picked.join(', ') : picked;
+      const answer = Object.values(answers ?? {})
+        .flat()
+        .join(', ');
       this.output.push({
         type: 'tool',
         ...tool,

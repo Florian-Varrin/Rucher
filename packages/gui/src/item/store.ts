@@ -16,6 +16,9 @@ interface Typed {
   text: string;
   // What an option asks for, by option and field.
   fields: Record<string, string>;
+  // The form of several questions, by question index.
+  picks: Record<number, string[]>;
+  free: Record<number, string>;
 }
 
 export interface SeriesState {
@@ -72,7 +75,8 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
   const key = (item: string): string => `${state.session}/${item}`;
   const listed = (): Map<string, PendingItem> =>
     new Map(items(state.session!).map((item) => [item.id, item]));
-  const typedFor = (item: string): Typed => (state.typed[key(item)] ??= { text: '', fields: {} });
+  const typedFor = (item: string): Typed =>
+    (state.typed[key(item)] ??= { text: '', fields: {}, picks: {}, free: {} });
 
   // What was typed for items that left without it goes to the drafts.
   function keep(): void {
@@ -84,7 +88,7 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
       // The one on screen is still being written.
       if (waiting.has(item) || item === state.item?.id) continue;
       delete state.typed[at];
-      const text = [typed.text, ...Object.values(typed.fields)]
+      const text = [typed.text, ...Object.values(typed.fields), ...Object.values(typed.free)]
         .map((part) => part.trim())
         .filter(Boolean)
         .join('\n\n');
@@ -206,6 +210,15 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
     writeField(item: string, option: string, field: string, value: string): void {
       typedFor(item).fields[`${option} ${field}`] = value;
     },
+    picksOf: (item: string): Readonly<Record<number, string[]>> =>
+      state.typed[key(item)]?.picks ?? {},
+    pickAnswer(item: string, question: number, labels: string[]): void {
+      typedFor(item).picks[question] = labels;
+    },
+    freeOf: (item: string): Readonly<Record<number, string>> => state.typed[key(item)]?.free ?? {},
+    writeFree(item: string, question: number, text: string): void {
+      typedFor(item).free[question] = text;
+    },
     open(session: string, id?: string): void {
       const waiting = items(session);
       const target = waiting.find((each) => each.id === id) ?? waiting[0];
@@ -246,6 +259,10 @@ export function createSeries({ desk, chat, items, now = Date.now }: SeriesOption
         if (typed) {
           if (input.text !== undefined && typed.text === written) typed.text = '';
           if (input.fields) typed.fields = {};
+          if (input.answers) {
+            typed.picks = {};
+            typed.free = {};
+          }
         }
         await desk.refresh().catch(() => undefined);
         // A discussion keeps the item open, with the options the reply itself changed.

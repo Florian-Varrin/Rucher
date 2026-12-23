@@ -21,20 +21,23 @@ const session = computed(() =>
 );
 
 const TITLES: Record<ModalView['type'], string> = {
-  plan: 'Plan',
-  report: 'Report',
-  triage: 'Findings',
-  thread: 'Agent',
+  plan: 'plan',
+  report: 'report',
+  triage: 'findings',
+  thread: 'read-only',
 };
-const title = computed(() => {
-  const shown = view.value;
-  if (!shown) return '';
-  return shown.type === 'thread'
-    ? `Agent ${shown.agent} · read-only`
-    : `${TITLES[shown.type]} · ${shown.agent}`;
-});
+
+// What a layer adds to the window's head.
+interface Head {
+  version?: number | undefined;
+  editing?: boolean;
+  unsaved?: boolean;
+  vim?: string | undefined;
+  hint?: string;
+}
 
 interface Layer {
+  head?: Head;
   keydown?(event: KeyboardEvent): void;
   escape?(): boolean;
   focus(): void;
@@ -43,6 +46,16 @@ interface Layer {
 const dialog = ref<HTMLDialogElement | null>(null);
 const layer = ref<Layer | null>(null);
 let opener: HTMLElement | null = null;
+
+const head = computed<Head>(() => layer.value?.head ?? {});
+const title = computed(() => {
+  const shown = view.value;
+  if (!shown) return '';
+  const name = shown.type === 'thread' ? `Agent ${shown.agent}` : shown.agent;
+  const { version, editing } = head.value;
+  const more = `${version ? ` · version ${version}` : ''}${editing ? ' · editing' : ''}`;
+  return `${name} · ${TITLES[shown.type]}${more}`;
+});
 
 // Its content mounts before the dialog opens, and opening it focuses its first button.
 function enter(): void {
@@ -114,7 +127,7 @@ function keydown(event: KeyboardEvent): void {
     v-if="view"
     ref="dialog"
     class="modal"
-    :class="view.type"
+    :class="[view.type, { editing: head.editing }]"
     :aria-label="title"
     data-testid="modal"
     @keydown="keydown"
@@ -123,8 +136,15 @@ function keydown(event: KeyboardEvent): void {
     @focusout="left"
   >
     <header>
-      <h2 data-testid="modal-title">{{ title }}</h2>
-      <button type="button" data-testid="modal-close" @click="close">Close</button>
+      <h2 data-testid="modal-title">
+        {{ title }}<span v-if="head.vim" data-testid="plan-vim-mode"> · {{ head.vim }}</span>
+      </h2>
+      <p class="hint">
+        {{ head.hint }}
+        <button type="button" data-testid="modal-close" @click="close">
+          {{ head.editing ? (head.unsaved ? 'Close and keep' : 'Close') : 'Esc to close' }}
+        </button>
+      </p>
     </header>
     <template v-if="session" :key="shown ?? ''">
       <PlanView
@@ -171,30 +191,64 @@ function keydown(event: KeyboardEvent): void {
 .modal[open] {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   box-sizing: border-box;
-  width: min(1000px, 92vw);
-  height: 88vh;
-  max-height: 88vh;
-  padding: 16px 20px;
-  border-radius: 14px;
-  font-size: var(--fs-xl);
+  width: min(760px, 100vw - 80px);
+  max-height: calc(100vh - 80px);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  font-size: 17px;
+}
+.modal::backdrop {
+  background: rgb(8 9 11 / 0.62);
+}
+.modal.editing {
+  background: var(--bg);
+  border-color: #8a6420;
 }
 .modal.thread {
-  background: var(--panel-3);
+  --fg-2: #c9dbf0;
+  --muted: #a9c0dc;
+  --border: #34506e;
+  --border-strong: #3d648d;
+  --field: #14263a;
+  background: #14263a;
+  border-color: #3d648d;
 }
 header {
   display: flex;
+  flex: none;
   justify-content: space-between;
-  align-items: center;
-  gap: 12px;
+  align-items: baseline;
+  gap: 16px;
+  padding: 16px 24px;
+  background: var(--selected);
+  font-size: var(--fs-xl);
+}
+.thread header {
+  background: #1f3b59;
 }
 h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: inherit;
+  font-weight: 500;
 }
-header button {
-  padding: 2px 10px;
+.hint {
+  margin: 0;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.hint button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.hint button:hover {
+  color: var(--fg-strong);
+}
+.hint button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 </style>

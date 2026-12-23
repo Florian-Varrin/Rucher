@@ -14,11 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ withdraw: [id: string] }>();
 
 // The server sends a queued message as soon as its turn ends, unless it holds the queue.
-const title = computed(() =>
-  props.session && !props.running
-    ? 'On hold · your next message goes first, these follow'
-    : `Queued for ${props.name}`,
-);
+const held = computed(() => props.session && !props.running);
 const announced = computed(() => {
   const at = props.messages.findIndex((message) => message.id === props.picked);
   const message = props.messages[at];
@@ -26,9 +22,14 @@ const announced = computed(() => {
   const state = message.state === 'forced' ? 'sending after this tool' : 'queued';
   return `${at + 1} of ${props.messages.length}, ${state}: ${message.label ?? message.text}`;
 });
+// The one Ctrl+Enter acts on from the field.
+const next = computed(() => {
+  if (!props.session || props.picked !== undefined) return undefined;
+  return (props.messages.find((message) => message.state === 'forced') ?? props.messages[0])?.id;
+});
 const hint = computed(() => {
   const picked = props.messages.find((message) => message.id === props.picked);
-  if (!picked) return props.session ? 'Ctrl+Enter sends now · ↑ selects' : '↑ selects';
+  if (!picked) return null;
   if (!props.session || picked.label !== undefined) return 'Delete removes · Esc goes back';
   return picked.state === 'forced'
     ? 'Ctrl+Enter interrupts the turn · Delete removes · Esc goes back'
@@ -43,7 +44,9 @@ const hint = computed(() => {
     :aria-label="`Not read by ${name} yet`"
     data-testid="queued"
   >
-    <p class="title" data-testid="queued-title">{{ title }}</p>
+    <p v-if="held" class="note" data-testid="queued-title">
+      On hold · your next message goes first, these follow
+    </p>
     <ul>
       <li
         v-for="message in messages"
@@ -62,28 +65,29 @@ const hint = computed(() => {
           :src="imageUrl(image)"
           alt="attached image"
         />
+        <span v-if="message.id === next" class="how">Ctrl+Enter</span>
         <button
           type="button"
           data-testid="queued-cancel"
           :aria-label="`Remove: ${message.label ?? (message.text || 'image')}`"
+          title="Remove"
           @click="emit('withdraw', message.id)"
         >
-          Remove
+          ×
         </button>
       </li>
     </ul>
     <p class="sr" aria-live="polite" data-testid="queued-announced">{{ announced }}</p>
-    <p class="title" aria-live="polite" data-testid="queued-hint">{{ hint }}</p>
+    <p class="note" aria-live="polite" data-testid="queued-hint">{{ hint }}</p>
   </section>
 </template>
 
 <style scoped>
 .queued {
-  margin: 0 14px 6px;
-  padding: 6px 8px;
-  border: 1px dashed var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  font-size: var(--fs, 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-l);
 }
 .sr {
   position: absolute;
@@ -93,13 +97,19 @@ const hint = computed(() => {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.title {
+.note {
   margin: 0;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
+  padding: 0 4px;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.note:empty {
+  position: absolute;
 }
 ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -107,18 +117,20 @@ ul {
   overflow-y: auto;
 }
 li {
+  position: relative;
   display: flex;
+  flex: none;
   align-items: baseline;
-  gap: 6px;
-  padding: 0 4px;
-  border-radius: 4px;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--panel-2);
 }
 li.picked {
-  background: var(--selected, #23242a);
+  background: var(--selected);
 }
 .state {
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
+  color: var(--muted);
   white-space: nowrap;
 }
 .text {
@@ -128,7 +140,11 @@ li.picked {
   overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--fg-2, #c9c9c4);
+}
+.how {
+  font-size: var(--fs);
+  color: var(--muted);
+  white-space: nowrap;
 }
 img {
   height: 32px;
@@ -137,13 +153,25 @@ img {
   border-radius: 4px;
 }
 button {
-  border: 1px solid var(--border-strong, #3a3c43);
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 0 6px;
+  border: 0;
   background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 0 8px;
-  font: inherit;
-  cursor: pointer;
+  color: var(--muted);
+  opacity: 0;
+}
+li:hover button,
+button:focus-visible {
+  opacity: 1;
+  color: var(--fg-strong);
+}
+li:is(:hover, :focus-within) .how {
+  visibility: hidden;
+}
+li:not(:has(.how)):is(:hover, :focus-within) {
+  padding-right: 36px;
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

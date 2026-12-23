@@ -35,8 +35,6 @@ const props = defineProps<{
   series: Series;
   session: string;
   item: PendingItem;
-  // What the composer holds meanwhile.
-  kept: string;
   // The plan this item is about has an edit neither saved nor discarded.
   unsaved?: 'here' | 'elsewhere' | undefined;
 }>();
@@ -170,10 +168,13 @@ const cut = ref(false);
 const below = ref(0);
 
 function measureChoices(): void {
-  const list = choices.value;
+  // The form scrolls its questions itself.
+  const list = choices.value?.querySelector('.questions') ?? choices.value;
   if (!list) return;
   cut.value = list.scrollHeight > list.clientHeight + 1;
-  const bottoms = [...list.querySelectorAll('li')].map((row) => row.getBoundingClientRect().bottom);
+  const bottoms = [...list.querySelectorAll('li, fieldset')].map(
+    (row) => row.getBoundingClientRect().bottom,
+  );
   below.value = cutBelow(bottoms, list.getBoundingClientRect().bottom);
 }
 
@@ -318,25 +319,16 @@ defineExpose({ focus });
     <p v-if="overflows" class="hint more" :class="{ end: atEnd }" data-testid="item-more">
       PgDn for more
     </p>
-    <button
-      v-if="item.detail && item.detail.type !== 'raw'"
-      type="button"
-      class="link"
-      data-testid="item-detail"
-      @click="emit('detail', item)"
-    >
-      {{
-        item.detail.type === 'triage' ? 'Findings' : item.detail.type === 'plan' ? 'Plan' : 'Report'
-      }}
-      · Ctrl+O
-    </button>
-
-    <div ref="choices" class="choices" @scroll="measureChoices">
+    <div ref="choices" class="choices" @scroll.capture="measureChoices">
       <QuestionForm
         v-if="form"
         :questions="item.question!.questions"
         :options="item.options.filter((option) => option.role !== 'act')"
         :disabled="locked"
+        :picks="series.picksOf(item.id)"
+        :free="series.freeOf(item.id)"
+        @toggle="(question, labels) => series.pickAnswer(item.id, question, labels)"
+        @write="(question, text) => series.writeFree(item.id, question, text)"
         @answer="(answers) => series.reply({ answers })"
         @pick="(option) => series.reply({ option })"
       />
@@ -385,7 +377,7 @@ defineExpose({ focus });
     </div>
 
     <p v-if="cut" class="hint more" :class="{ end: below === 0 }" data-testid="item-below">
-      {{ below }} more · ↓
+      {{ form ? 'More below' : `${below} more · ↓` }}
     </p>
 
     <div v-if="item.freeText && !form && !asking" class="free">
@@ -395,7 +387,7 @@ defineExpose({ focus });
         v-model="written"
         :rows="1"
         :label="item.freeText"
-        :placeholder="item.freeText"
+        placeholder="or type your answer"
         testid="item-text-field"
         enter-submits
         enter-only
@@ -415,10 +407,16 @@ defineExpose({ focus });
       </template>
     </p>
     <p class="hint">
-      ↑↓ or 1-9, then Enter<template v-if="item.freeText"> · type to write</template> · Alt+N next ·
-      Esc back
+      <template v-if="form">Space to select · Enter to answer ·</template>
+      <template v-else>Enter to select ·</template>
+      <template v-if="item.detail && item.detail.type !== 'raw'">
+        <button type="button" data-testid="item-detail" @click="emit('detail', item)">
+          Ctrl+O to read
+        </button>
+        ·
+      </template>
+      Esc to go back
     </p>
-    <p v-if="kept" class="hint kept" data-testid="item-kept">Your text is kept: “{{ kept }}”</p>
   </section>
 </template>
 
@@ -427,13 +425,13 @@ defineExpose({ focus });
   flex: 0 1 auto;
   min-height: 0;
   max-height: 80%;
+  margin-block: 8px 10px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 8px 14px 6px;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  gap: 12px;
+  padding: 18px 18px 14px;
+  border: 1px solid #8a6420;
   border-radius: 14px;
   background: var(--panel-2);
   font-size: var(--fs-xl);
@@ -461,11 +459,12 @@ defineExpose({ focus });
 .choices > * {
   flex: none;
 }
+/* The form scrolls its questions itself, so that its buttons always show. */
+.choices > form:not(.ask) {
+  flex: 0 1 auto;
+}
 .dock:focus {
   outline: none;
-}
-.dock:focus-visible {
-  border-color: var(--accent);
 }
 header {
   display: flex;
@@ -517,6 +516,15 @@ pre {
   padding: 2px 10px;
   font-size: var(--fs);
 }
+.hint button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.hint button:hover {
+  color: var(--fg-strong);
+}
 .thread ol {
   list-style: none;
   margin: 0;
@@ -543,12 +551,30 @@ pre {
 }
 .free {
   display: flex;
+  margin-top: -10px;
   gap: 12px;
-  align-items: center;
-  padding-left: 12px;
+  align-items: baseline;
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+.free:focus-within {
+  background: #33363e;
+}
+.dock:has(.free:focus-within) :deep(.options button.active) {
+  background: none;
 }
 .free > span {
+  width: 12px;
   color: var(--muted);
+}
+.free :deep(.cm-editor) {
+  border: 0;
+  background: none;
+  outline: none;
+}
+.free :deep(.cm-content) {
+  min-height: 1.5em;
+  padding: 0;
 }
 .free .text-editor {
   flex: 1;
@@ -569,10 +595,5 @@ pre {
 .hint {
   color: var(--muted);
   font-size: var(--fs);
-}
-.kept {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

@@ -97,7 +97,19 @@ const editedLine = computed(() => {
   return `Edited by ${who} · ${parts.join(' · ')} · ${props.agent} gets only the change`;
 });
 
-defineExpose({ keydown, escape: () => view.escape(), focus });
+const head = computed(() => {
+  const version = state.plan && state.plan.version > 1 ? state.plan.version : undefined;
+  if (!edit.value) return { version, hint: editable.value ? 'E to edit · ' : '' };
+  return {
+    version,
+    editing: true,
+    unsaved: dirty.value,
+    vim: vimStore.on ? vimStore.mode?.toUpperCase() : undefined,
+    hint: `Ctrl+S to save · Esc ${dirty.value ? 'twice ' : ''}to cancel · `,
+  };
+});
+
+defineExpose({ keydown, escape: () => view.escape(), focus, head });
 </script>
 
 <template>
@@ -175,24 +187,14 @@ defineExpose({ keydown, escape: () => view.escape(), focus });
       </template>
     </div>
 
-    <footer>
+    <footer v-if="state.plan?.frozen || !served || dirty || editedLine">
       <p v-if="state.plan?.frozen" data-testid="plan-frozen">
         Approved at version {{ state.plan.version }}: read-only.
         <template v-if="dirty">Your text cannot be saved; Esc twice discards it.</template>
       </p>
       <p v-else-if="!served">This session runs in its terminal: the plan is read-only here.</p>
       <p v-else-if="dirty" data-testid="plan-dirty">Unsaved changes · Ctrl+S saves a version</p>
-      <p v-else-if="editedLine" data-testid="plan-edited">{{ editedLine }}</p>
-      <p class="keys">
-        <template v-if="edit">
-          <span v-if="vimStore.on && vimStore.mode" data-testid="plan-vim-mode"
-            >{{ vimStore.mode.toUpperCase() }} · </span
-          >Ctrl+S save · Esc leaves the edit
-        </template>
-        <template v-else>
-          <template v-if="editable">E edit · </template>Esc close · decided in the thread
-        </template>
-      </p>
+      <p v-else data-testid="plan-edited">{{ editedLine }}</p>
     </footer>
   </div>
 </template>
@@ -222,6 +224,12 @@ defineExpose({ keydown, escape: () => view.escape(), focus });
 .mine :deep(.cm-editor) {
   flex: 1;
   min-height: 0;
+  border: 0;
+  background: none;
+  outline: none;
+}
+.mine :deep(.cm-content) {
+  padding: 0;
 }
 .mine :deep(.cm-scroller) {
   max-height: none;

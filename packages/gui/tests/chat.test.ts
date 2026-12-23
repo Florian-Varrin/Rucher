@@ -474,7 +474,7 @@ test('a followed transcript adds new entries on a timer and on its session chang
   expect(reads()).toBe(count);
 });
 
-test('vim motions are off until the composer toggle turns them on', async () => {
+test('vim motions are off until they are turned on', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const session = treeOf(desk.state)[0]!.sessions.find((item) => item.served)!;
@@ -488,9 +488,6 @@ test('vim motions are off until the composer toggle turns them on', async () => 
     }),
   );
   desk.stop();
-  expect(html).toMatch(
-    /data-testid="vim-toggle"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*data-testid="vim-toggle"/,
-  );
   expect(html).not.toContain('data-testid="vim-mode"');
 });
 
@@ -516,8 +513,8 @@ test("the session's thread goes by its name", async () => {
   );
   expect(html).toMatch(/id="chat-title"[^>]*>cache</);
   expect(html).toMatch(/class="gutter" title="cache"[^>]*>cache</);
-  expect(html).toContain('→ cache');
-  expect(html).toContain('Send to cache');
+  expect(html).toContain('data-testid="composer-form"');
+  expect(html).not.toContain('data-testid="addressee"');
   desk.stop();
 });
 
@@ -935,9 +932,9 @@ test('the composer shows on every session a message can reach', async () => {
       }),
     );
   };
-  expect(await render('term-free')).toContain('data-testid="send"');
-  expect(await render('old-search')).toContain('data-testid="send"');
-  expect(await render('term-open')).not.toContain('data-testid="send"');
+  expect(await render('term-free')).toContain('data-testid="composer-form"');
+  expect(await render('old-search')).toContain('data-testid="composer-form"');
+  expect(await render('term-open')).not.toContain('data-testid="composer-form"');
   desk.stop();
 });
 

@@ -57,9 +57,11 @@ button {
   border-radius: 8px;
   background: none;
   text-align: left;
+  color: var(--fg-2);
 }
 button.active {
-  background: var(--selected);
+  background: #33363e;
+  color: var(--fg-strong);
 }
 button[aria-disabled='true'] {
   opacity: 0.5;
@@ -68,9 +70,12 @@ button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+button.active:focus-visible {
+  outline: none;
+}
 .number {
   flex: none;
-  width: 1ch;
+  width: 12px;
   color: var(--muted);
 }
 .label {

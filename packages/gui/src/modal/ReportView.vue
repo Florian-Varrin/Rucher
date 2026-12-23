@@ -49,7 +49,9 @@ function keydown(event: KeyboardEvent): void {
   }
 }
 
-defineExpose({ keydown, focus: () => reading.value?.focus() });
+const head = computed(() => ({ hint: summary.value?.plan ? 'E for the plan · ' : '' }));
+
+defineExpose({ keydown, focus: () => reading.value?.focus(), head });
 </script>
 
 <template>
@@ -63,7 +65,9 @@ defineExpose({ keydown, focus: () => reading.value?.focus() });
       <template v-if="summary">
         <p class="who">
           [{{ summary.agent.abbr }}] {{ summary.agent.action }}
-          <template v-if="summary.agent.runTag">· {{ summary.agent.runTag }}</template>
+          <template v-if="summary.agent.runTag"
+            >· {{ summary.agent.runLabel ?? summary.agent.runTag }}</template
+          >
         </p>
         <p v-if="summary.step">
           Workflow {{ summary.step.run.name }} (run {{ summary.step.run.id }}): step
@@ -98,11 +102,6 @@ defineExpose({ keydown, focus: () => reading.value?.focus() });
         <p class="path">{{ summary.reportPath }}</p>
       </template>
     </div>
-    <footer>
-      <p class="keys">
-        <template v-if="summary?.plan">E plan · </template>Esc close · decided in the thread
-      </p>
-    </footer>
   </div>
 </template>
 

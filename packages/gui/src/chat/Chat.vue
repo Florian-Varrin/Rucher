@@ -220,6 +220,9 @@ defineExpose({
         {{ dormant ? 'Dormant' : 'Detached' }} ·
         <button type="button" data-testid="resume-session" @click="resume">Resume</button>
       </p>
+      <p v-if="item && series && chat.field.text" class="kept" data-testid="item-kept">
+        Your text is kept: “{{ chat.field.text }}”
+      </p>
       <ItemDock
         :unsaved="unsavedItem"
         v-if="item && series"
@@ -231,7 +234,6 @@ defineExpose({
         :series="series"
         :session="session.id"
         :item="item"
-        :kept="chat.field.text"
         @edit="(one) => emit('edit', one)"
         @detail="(one) => emit('detail', one)"
       />
@@ -270,8 +272,6 @@ defineExpose({
           :interactive="interactive"
           :served="served"
           :running="running"
-          :permissions="permissions"
-          :compacting="compacting"
           :attach="attachToServer"
           @sent="threadPane?.followBottom()"
         />
@@ -306,18 +306,21 @@ header {
 .chat > .item-column,
 .count,
 .detached,
-.hint {
+.hint,
+.kept,
+.composer-pane {
   width: min(var(--column) - 2 * var(--column-pad), 100% - 2 * var(--column-pad));
   margin-inline: auto;
 }
 .chat > .item-column {
   box-sizing: border-box;
 }
-/* The composer's own parts are inset by 14px. */
 .composer-pane {
   flex: none;
-  width: min(var(--column) - 2 * var(--column-pad) + 28px, 100% - 2 * var(--column-pad) + 28px);
-  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 10px;
 }
 .count {
   box-sizing: border-box;
@@ -337,6 +340,14 @@ header {
 }
 .count:focus-visible {
   outline: 2px solid var(--focus);
+}
+.kept {
+  flex: none;
+  margin-block: 8px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 .empty {
   flex: 1;

@@ -37,7 +37,6 @@ defineExpose({ focus: () => reading.value?.focus() });
         </li>
       </ol>
     </div>
-    <footer><p class="keys">Esc close · decided in the thread</p></footer>
   </div>
 </template>
 

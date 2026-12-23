@@ -1,12 +1,13 @@
 .view {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+  padding: 24px 28px 28px;
 }
 .reading {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-wrap: anywhere;
@@ -35,6 +36,15 @@ pre {
 .reading :deep(.markdown p) {
   white-space: pre-wrap;
 }
+.reading :deep(.markdown > :first-child) {
+  margin-top: 0;
+}
+.reading :deep(.markdown h1) {
+  font-size: 24px;
+}
+.reading :deep(.markdown h2) {
+  font-size: var(--fs-title);
+}
 .error {
   color: var(--danger);
 }
@@ -45,12 +55,11 @@ pre {
 footer {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  color: var(--muted);
-  font-size: var(--fs);
-}
-.keys {
-  margin-left: auto;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -28px -28px;
+  padding: 14px 28px;
+  border-top: 1px solid var(--border-strong);
+  color: var(--fg-2);
+  font-size: var(--fs-l);
 }

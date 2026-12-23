@@ -127,6 +127,19 @@ test('skipping goes round without answering, and each item keeps its text', () =
   expect(series.textOf('a')).toBe('half');
 });
 
+test('the form of several questions keeps its picks and texts until the item is answered', async () => {
+  const { series, later } = world(['a', 'b']);
+  series.open('s1');
+  series.pickAnswer('a', 0, ['yes']);
+  series.writeFree('a', 1, 'ioredis');
+  series.leave();
+  series.open('s1', 'a');
+  expect([series.picksOf('a'), series.freeOf('a')]).toEqual([{ 0: ['yes'] }, { 1: 'ioredis' }]);
+  later();
+  await series.reply({ answers: { 0: 'yes', 1: 'ioredis' } });
+  expect([series.picksOf('a'), series.freeOf('a')]).toEqual([{}, {}]);
+});
+
 test('a refused reply keeps the text in place', async () => {
   const { series, kept, refuse } = world(['a', 'b']);
   series.open('s1');
@@ -261,7 +274,7 @@ test('the rows are the options, a question adds its descriptions', () => {
   expect(digitRow({ code: 'KeyA', key: 'a' })).toBeNull();
 });
 
-test('the dock shows what the server says of the item, and what is being kept', async () => {
+test('the dock shows what the server says of the item', async () => {
   const { series } = world(['a', 'b']);
   series.open('s1');
   const html = await renderToString(
@@ -271,7 +284,6 @@ test('the dock shows what the server says of the item, and what is being kept', 
       series,
       session: 's1',
       item: item('a', { detail: { type: 'raw', text: '{"command":"x"}' }, note: 'why' }),
-      kept: 'my draft',
     }),
   );
   expect(html).toContain('a asks');
@@ -280,7 +292,6 @@ test('the dock shows what the server says of the item, and what is being kept', 
   expect(html).toContain('data-testid="item-raw"');
   expect(html).toContain('aria-describedby="item-text item-note"');
   expect(html).toContain('data-testid="option-no"');
-  expect(html).toContain('my draft');
 });
 
 test('several picks draw the whole form, with what else the item offers', async () => {
@@ -300,7 +311,6 @@ test('several picks draw the whole form, with what else the item offers', async 
           ],
         },
       }),
-      kept: '',
     }),
   );
   expect(html).toContain('data-testid="ask-option-1-1"');
@@ -328,7 +338,6 @@ test('a discussed item shows its thread and what the agent proposes', async () =
       series,
       session: 's1',
       item: item('a', { thread: { id: 7, proposal: 'fix it' } }),
-      kept: '',
     }),
   );
   expect(html).toContain('It leaks a socket.');
@@ -393,7 +402,6 @@ test('a plan item with an unsaved edit says its approval waits', async () => {
       series: { state: { ids: ['a'], typed: {} }, textOf: () => '' },
       session: 's1',
       item: item('a', { type: 'plan' }),
-      kept: '',
       unsaved: 'here',
     } as never),
   );

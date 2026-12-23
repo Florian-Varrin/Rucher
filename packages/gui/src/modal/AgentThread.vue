@@ -124,71 +124,6 @@ defineExpose({
 
 <template>
   <div ref="root" class="view" data-testid="agent-thread">
-    <div class="tools">
-      <span class="meta">
-        <template v-if="agent">
-          {{ agent.kind }} · {{ agent.actionText ?? agent.status }}
-          <template v-if="agent.runTag"> · {{ agent.runTag }}</template>
-        </template>
-        <template v-else>No longer listed</template>
-      </span>
-      <button
-        type="button"
-        data-testid="agent-brief"
-        :aria-expanded="briefOpen"
-        @click="toggleBrief"
-      >
-        Brief
-      </button>
-      <button v-if="hasPlan" type="button" data-testid="agent-plan" @click="emit('plan')">
-        Plan
-      </button>
-      <button
-        v-if="agent?.reportPath"
-        type="button"
-        data-testid="agent-report"
-        @click="emit('report')"
-      >
-        Report
-      </button>
-      <button
-        type="button"
-        data-testid="agent-stream"
-        :aria-pressed="mode === 'full'"
-        @click="toggleStream"
-      >
-        Full stream
-      </button>
-      <button
-        v-if="running && served"
-        type="button"
-        data-testid="agent-stop"
-        @click="chat.interrupt(target)"
-      >
-        Stop · Alt+X
-      </button>
-      <template v-if="canCompact">
-        <button type="button" data-testid="compact" @click="compact">Compact</button>
-        <input
-          v-model="compactFocus"
-          class="focus"
-          data-testid="agent-compact-focus"
-          placeholder="Compact focus"
-          aria-label="Optional compact focus"
-          @keydown.enter.prevent="compact"
-        />
-      </template>
-      <button
-        v-if="agent && served"
-        type="button"
-        class="danger"
-        data-testid="drop-agent"
-        @click="drop"
-        @blur="confirmDrop = false"
-      >
-        {{ confirmDrop ? 'Confirm: drop this agent' : 'Drop this agent' }}
-      </button>
-    </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="briefOpen" class="brief" data-testid="agent-mission">
       <p v-if="brief.state.error" class="error">{{ brief.state.error }}</p>
@@ -224,7 +159,71 @@ defineExpose({
         <template v-if="served">To write to it: @{{ name }} in the session</template>
         <template v-else>This session runs in its terminal.</template>
       </p>
-      <p class="keys">Esc close</p>
+      <div class="tools">
+        <span class="meta">
+          <template v-if="agent">
+            {{ agent.kind }} · {{ agent.actionText ?? agent.status }}
+            <template v-if="agent.runTag"> · {{ agent.runLabel ?? agent.runTag }}</template>
+          </template>
+          <template v-else>No longer listed</template>
+        </span>
+        <button
+          type="button"
+          data-testid="agent-brief"
+          :aria-expanded="briefOpen"
+          @click="toggleBrief"
+        >
+          Brief
+        </button>
+        <button v-if="hasPlan" type="button" data-testid="agent-plan" @click="emit('plan')">
+          Plan
+        </button>
+        <button
+          v-if="agent?.reportPath"
+          type="button"
+          data-testid="agent-report"
+          @click="emit('report')"
+        >
+          Report
+        </button>
+        <button
+          type="button"
+          data-testid="agent-stream"
+          :aria-pressed="mode === 'full'"
+          @click="toggleStream"
+        >
+          Full stream
+        </button>
+        <button
+          v-if="running && served"
+          type="button"
+          data-testid="agent-stop"
+          @click="chat.interrupt(target)"
+        >
+          Stop · Alt+X
+        </button>
+        <template v-if="canCompact">
+          <button type="button" data-testid="compact" @click="compact">Compact</button>
+          <input
+            v-model="compactFocus"
+            class="focus"
+            data-testid="agent-compact-focus"
+            placeholder="Compact focus"
+            aria-label="Optional compact focus"
+            @keydown.enter.prevent="compact"
+          />
+        </template>
+        <button
+          v-if="agent && served"
+          type="button"
+          class="danger"
+          data-testid="drop-agent"
+          @click="drop"
+          @blur="confirmDrop = false"
+        >
+          {{ confirmDrop ? 'Confirm: drop this agent' : 'Drop this agent' }}
+        </button>
+      </div>
     </footer>
   </div>
 </template>
@@ -232,27 +231,40 @@ defineExpose({
 <style scoped src="./view.css"></style>
 <style scoped>
 .tools {
-  flex: none;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 4px 14px;
   font-size: var(--fs);
-}
-.meta {
-  margin-right: auto;
-  font-family: var(--mono);
   color: var(--muted);
 }
+.meta {
+  flex-basis: 100%;
+}
 .tools button {
-  padding: 2px 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.tools button:hover:not(:disabled) {
+  color: var(--fg-strong);
+}
+.tools button[aria-pressed='true'],
+.tools button[aria-expanded='true'] {
+  color: var(--fg-strong);
+  text-decoration: underline;
+}
+.tools button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .focus {
-  width: 11rem;
-  padding: 2px 8px;
+  width: 9rem;
+  padding: 0 8px;
   font-size: var(--fs);
 }
-.danger {
+.tools .danger {
   color: var(--danger);
 }
 .brief {
@@ -263,7 +275,6 @@ defineExpose({
 }
 .view :deep(.thread) {
   background: transparent;
-  padding-left: 0;
-  padding-right: 0;
+  padding: 0;
 }
 </style>

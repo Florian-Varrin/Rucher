@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRef, watch } from 'vue';
-import type { PendingPermission } from '@rucher/protocol';
-import { contextGauge } from '../desk/context.ts';
+import { parseChatInput } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { readClipboardImage, readNativeImages, routeDrop } from '../platform/native-files.ts';
@@ -11,7 +10,7 @@ import { createReport } from '../report/store.ts';
 import { type SlashCommand, slashCall } from '../shell/slash.ts';
 import type { TreeSession } from '../tree/tree.ts';
 import { vimStore } from '../ui/vim.ts';
-import { activityLine, capabilitiesOf, contextOf, harnessIdOf } from './activity.ts';
+import { capabilitiesOf, harnessIdOf } from './activity.ts';
 import { harnessName, suggest } from './complete.ts';
 import Composer from './Composer.vue';
 import { type ComposerAction, composerAction, neighbour, type VimMode } from './composer.ts';
@@ -51,8 +50,6 @@ const props = defineProps<{
   interactive: boolean;
   served: boolean;
   running: boolean;
-  permissions: readonly PendingPermission[];
-  compacting: boolean;
   // Moves a terminal's session to the server; it throws when it cannot.
   attach: (written: Target) => Promise<void>;
 }>();
@@ -67,8 +64,6 @@ const recipient = computed(() => props.recipient);
 const interactive = computed(() => props.interactive);
 const served = computed(() => props.served);
 const running = computed(() => props.running);
-const permissions = computed(() => props.permissions);
-const compacting = computed(() => props.compacting);
 const summary = computed(() => state.sessions.find((item) => item.id === session.value?.id));
 const canWrite = computed(
   () => session.value?.can.message === true || session.value?.can.takeOver === true,
@@ -82,10 +77,6 @@ const working = computed(() =>
 );
 
 const composer = ref<InstanceType<typeof Composer> | null>(null);
-function toggleVim(): void {
-  vimStore.toggle();
-  composer.value?.focus();
-}
 
 watch(
   () => (target.value ? threadKey(target.value) : undefined),
@@ -95,15 +86,6 @@ watch(
     void props.chat.drafts.open(key);
   },
   { immediate: true },
-);
-const activity = computed(() =>
-  activityLine(thread.value, running.value, permissions.value[0], compacting.value),
-);
-const gauge = computed(
-  () => (target.value && contextOf(state, target.value.session, target.value.agent)) || undefined,
-);
-const compactWarning = computed(() =>
-  gauge.value ? contextGauge(gauge.value, !running.value).warning : null,
 );
 const draft = toRef(props.chat.field, 'text');
 const images = toRef(props.chat.field, 'images');
@@ -115,9 +97,7 @@ const editorNotice = ref<string | null>(null);
 const routeNotice = ref<string | null>(null);
 let editorChord = false;
 const placeholder = computed(() =>
-  interactive.value
-    ? `write to ${recipient.value} · Enter sends and moves this session to the server, for good`
-    : `write to ${targetName.value} · @ for an agent · / for commands · Enter sends or queues · Ctrl+Enter steers`,
+  interactive.value ? 'Message the session' : 'Message the session, or @agent',
 );
 const imagesAccepted = computed(
   () =>
@@ -261,9 +241,14 @@ watch(
     if (count === 0) draftsOpen.value = false;
   },
 );
-const draftLine = computed(() => {
+const draftCount = computed(() => {
   const count = draftList.value.length;
-  return `${count} ${count === 1 ? 'draft' : 'drafts'} · Ctrl+S to reopen`;
+  return `${count} ${count === 1 ? 'draft' : 'drafts'}`;
+});
+// The draft Ctrl+S on an empty field starts from.
+const lastDraft = computed(() => {
+  const last = draftList.value.at(-1);
+  return last ? draftLabel(last) : '';
 });
 
 const announcedDraft = computed(() => {
@@ -702,38 +687,35 @@ function over(event: DragEvent): void {
   if (carriesFiles(event.dataTransfer)) event.preventDefault();
 }
 
-const queueNote = computed(() => (running.value ? `(${targetName.value} working)` : null));
+// Who gets the text, when it is not the session.
+const addressee = computed(() => {
+  if (interactive.value || editing.value) return null;
+  const input = parseChatInput(draft.value, { agents: agentNames.value, kinds: [] });
+  if (input.type !== 'message') return null;
+  if (input.target.to === 'all') return 'the session and every agent at work';
+  return input.target.to === 'agent' ? input.target.name : null;
+});
 </script>
 
 <template>
-  <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
+  <p v-if="editorNotice" class="notice" role="status" data-testid="editor-notice">
     {{ editorNotice }}
   </p>
   <p
     v-if="heldBack && state.connection !== 'open'"
-    class="hint"
+    class="notice"
     role="status"
     data-testid="offline"
   >
     Not connected to a Rucher server: what you wrote is kept, send it once it is back.
   </p>
-  <p v-for="check in checks" :key="check.id" class="hint check" role="status" data-testid="check">
+  <p v-for="check in checks" :key="check.id" class="notice check" role="status" data-testid="check">
     {{ check.note }}: {{ check.text }}
   </p>
-  <p v-if="routeNotice" class="hint" role="status" data-testid="route-notice">
+  <p v-if="routeNotice" class="notice" role="status" data-testid="route-notice">
     {{ routeNotice }}
   </p>
-  <p v-if="canWrite" class="queue" data-testid="queue">
-    <span class="arrow">→ {{ recipient }}</span>
-    <span v-if="compactWarning" class="warn" data-testid="compact-warning">
-      · {{ compactWarning }}</span
-    >
-    <span v-if="queueNote"> · {{ queueNote }}</span>
-    <span v-if="activity" class="act" role="status" data-testid="activity"> · {{ activity }}</span>
-    <span v-else-if="failed" class="act failed" role="status" data-testid="activity">
-      · ⚠ turn failed
-    </span>
-  </p>
+  <p v-if="canWrite && failed" class="notice" role="status" data-testid="activity">⚠ turn failed</p>
   <QueuedMessages
     :messages="queued"
     :name="targetName"
@@ -750,19 +732,53 @@ const queueNote = computed(() => (running.value ? `(${targetName.value} working)
     :aria-expanded="draftsOpen"
     @click="toggleDrafts"
   >
-    {{ draftLine }}
+    <span class="count">{{ draftCount }}</span>
+    <span class="last">{{ lastDraft }}</span>
+    <span class="how">Ctrl+S to reopen</span>
   </button>
+  <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
+    <li
+      v-for="item in draftList"
+      :key="item.id"
+      :class="{ picked: item.id === draftPick }"
+      :aria-current="item.id === draftPick ? 'true' : undefined"
+      data-testid="draft"
+    >
+      <span class="label">{{ draftLabel(item) }}</span>
+      <button type="button" data-testid="draft-edit" @click="pickDraft(item)">Edit</button>
+      <button
+        type="button"
+        data-testid="draft-send"
+        :disabled="state.connection !== 'open'"
+        @click="sendDraft(item)"
+      >
+        Send
+      </button>
+      <button
+        type="button"
+        data-testid="draft-delete"
+        :aria-label="`Delete draft: ${draftLabel(item)}`"
+        @click="removeDraft(item)"
+      >
+        ×
+      </button>
+    </li>
+  </ul>
   <p class="sr" aria-live="polite" data-testid="draft-announced">{{ announcedDraft }}</p>
   <p v-if="editing" class="editing" role="status" data-testid="editing">
     Editing a queued message · Enter saves · Esc cancels
   </p>
-  <p v-if="imageNotice" class="hint" role="status" data-testid="image-notice">
+  <p v-if="imageNotice" class="notice" role="status" data-testid="image-notice">
     {{ imageNotice }}
+  </p>
+  <p v-if="canWrite && addressee" class="addressee" role="status" data-testid="addressee">
+    → <strong>{{ addressee }}</strong>
   </p>
   <form
     v-if="canWrite"
     class="composer"
-    @submit.prevent="send()"
+    data-testid="composer-form"
+    @submit.prevent
     @steer="steer"
     @dragover="over"
     @drop="drop"
@@ -792,182 +808,132 @@ const queueNote = computed(() => (running.value ? `(${targetName.value} working)
       :claim="claim"
       @keydown="key"
     />
-    <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
-      <li
-        v-for="item in draftList"
-        :key="item.id"
-        :class="{ picked: item.id === draftPick }"
-        :aria-current="item.id === draftPick ? 'true' : undefined"
-        data-testid="draft"
-      >
-        <span class="label">{{ draftLabel(item) }}</span>
-        <button type="button" data-testid="draft-edit" @click="pickDraft(item)">Edit</button>
-        <button
-          type="button"
-          data-testid="draft-send"
-          :disabled="state.connection !== 'open'"
-          @click="sendDraft(item)"
-        >
-          Send
-        </button>
-        <button
-          type="button"
-          data-testid="draft-delete"
-          :aria-label="`Delete draft: ${draftLabel(item)}`"
-          @click="removeDraft(item)"
-        >
-          ×
-        </button>
-      </li>
-    </ul>
-    <div class="foot">
-      <span class="modes">
-        <button
-          type="button"
-          class="vim-toggle"
-          data-testid="vim-toggle"
-          :aria-pressed="vimStore.on"
-          title="Vim mode: Esc for normal mode, Esc again to leave the composer"
-          @click="toggleVim"
-        >
-          vim
-        </button>
-        <button
-          v-if="desk.platform.id === 'tauri' && imagesAccepted"
-          type="button"
-          class="vim-toggle"
-          data-testid="pick-image"
-          title="Attach images from disk"
-          @click="pickImages"
-        >
-          image
-        </button>
-      </span>
-      <span class="actions">
-        <button
-          type="submit"
-          data-testid="send"
-          :aria-label="editing ? 'Save the queued message' : `Send to ${recipient}`"
-          aria-keyshortcuts="Enter"
-          :disabled="(!draft.trim() && images.length === 0) || state.connection !== 'open'"
-        >
-          {{ editing ? 'Save' : 'Send' }} <kbd>Enter</kbd>
-        </button>
-      </span>
-    </div>
   </form>
 </template>
 
 <style scoped>
-.warn {
-  color: var(--accent, #f59e0b);
-}
-.hint {
+p {
   margin: 0;
-  padding: 0 14px;
-  color: var(--danger, #f87171);
-  font-size: var(--fs-s, 11px);
+}
+.notice,
+.editing,
+.addressee {
+  padding: 0 4px;
+  font-size: var(--fs);
+}
+.notice {
+  color: var(--danger);
+}
+.editing {
+  color: var(--muted);
+}
+.addressee {
+  color: var(--muted);
+}
+.addressee strong {
+  color: var(--fg);
+  font-weight: 500;
 }
 .check {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.queue {
-  margin: 0;
-  padding: 4px 14px;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  border-top: 1px solid var(--border, #2c2e34);
-}
-.queue .arrow {
-  color: var(--fg-2, #c9c9c4);
-}
-.queue .act.failed {
-  color: var(--danger, #f87171);
-}
 .composer {
-  margin: 0 14px 12px;
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  background: var(--panel, #17181b);
-}
-.composer:focus-within {
-  border-color: var(--focus);
-}
-kbd {
-  font-family: var(--mono);
-  color: var(--muted, #9c9c96);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--panel-2);
 }
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
-  padding: 6px 8px 0;
+  padding: 16px 18px 0;
   list-style: none;
 }
 .chip {
   position: relative;
-  border: 1px solid var(--border, #2c2e34);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 1px 7px;
-  font: inherit;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
 }
 .chip img {
   display: block;
   height: 48px;
   max-width: 96px;
   object-fit: cover;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong, #3a3c43);
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
 }
 .chip button {
   position: absolute;
   top: -6px;
   right: -6px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  line-height: 14px;
+  line-height: 16px;
   border-radius: 50%;
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: var(--panel, #17181b);
-  color: inherit;
-  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+}
+.draft-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: var(--fs-l);
+  color: var(--muted);
+}
+.draft-line .count {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.draft-line .last,
+.drafts .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-line .how {
+  font-size: var(--fs);
+  white-space: nowrap;
 }
 .drafts {
   margin: 0;
-  padding: 4px 8px 0;
+  padding: 4px;
   list-style: none;
   max-height: 10rem;
   overflow-y: auto;
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: var(--fs-l);
 }
 .drafts li {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 0 4px;
-  border-radius: 4px;
+  gap: 10px;
+  padding: 2px 10px;
+  border-radius: 8px;
 }
 .drafts li.picked {
-  background: var(--selected, #23242a);
+  background: var(--selected);
 }
-.draft-line {
-  align-self: flex-start;
-  margin: 0 14px 4px;
+.drafts .label {
+  color: var(--muted);
+}
+.drafts button {
   padding: 0 4px;
   border: 0;
   background: none;
-  color: var(--muted, #9c9c96);
-  font: inherit;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
+  font-size: var(--fs);
+  color: var(--fg-2);
+}
+.drafts button:hover:not(:disabled) {
+  color: var(--fg-strong);
 }
 .sr {
   position: absolute;
@@ -976,79 +942,6 @@ kbd {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.editing {
-  margin: 0;
-  padding: 0 14px 4px;
-  color: var(--muted, #9c9c96);
-  font-size: var(--fs-s, 11px);
-}
-.drafts .label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted, #9c9c96);
-}
-.drafts button {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 0 8px;
-  font: inherit;
-  cursor: pointer;
-}
-.drafts button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-}
-.modes {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-s, 11px);
-}
-.actions {
-  display: flex;
-  gap: 6px;
-}
-.foot .vim-toggle {
-  padding: 0 6px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  color: var(--muted, #9c9c96);
-  border-color: var(--border, #2c2e34);
-}
-.foot .vim-toggle[aria-pressed='true'] {
-  background: var(--panel-2, #1c1d21);
-  color: var(--fg, #e6e6e3);
-  border-color: var(--accent, #f59e0b);
-}
-.foot button {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 2px 10px;
-  font: inherit;
-  cursor: pointer;
-}
-.foot button[type='submit']:not(:disabled) {
-  background: var(--accent, #f59e0b);
-  border-color: var(--accent, #f59e0b);
-  color: #1a1204;
-}
-.foot button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

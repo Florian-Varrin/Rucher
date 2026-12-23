@@ -253,3 +253,17 @@ defineExpose({
 <template>
   <div ref="host" class="editor" @keydown.capture="capture" @focusin="report()" @focusout="left" />
 </template>
+
+<style scoped>
+.editor {
+  font-size: 17px;
+}
+.editor :deep(.cm-content) {
+  min-height: 1.5em;
+  padding: 16px 18px;
+  caret-color: var(--fg);
+}
+.editor :deep(.cm-cursor) {
+  border-left-color: var(--fg);
+}
+</style>
