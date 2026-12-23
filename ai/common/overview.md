@@ -32,6 +32,7 @@ Rucher is a set of components and workflows for multi-agent development with cod
 - **Session:** a Claude Code conversation tracked in Carnet, `active` (named) or temporary.
 - **Main agent:** the session's own conversation. It prepares and launches agents only when the human asks.
 - **Agent:** a sub-agent with a kind, a fork (sees the conversation) or cold (sees only its prompt).
+- **Job:** the objective agents work for, with a short title; every launched agent belongs to one.
 - **Main line:** what the main agent is handling, shown in the status pane.
 - **Waiting on you:** the agents whose next action is the human's, in Carnet's order.
 - **Harness:** the agent runtime a session or agent runs on (`claude-code`, `grok-build` declared). Claude-specific code sits in `packages/harness-claude-code`.
