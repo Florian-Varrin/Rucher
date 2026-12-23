@@ -43,13 +43,6 @@ pub fn parse_open_args(args: &[String]) -> Option<OpenTarget> {
     target.session.is_some().then_some(target)
 }
 
-pub fn waiting_label(count: u32) -> String {
-    match count {
-        0 => "Nothing waiting on you".to_string(),
-        n => format!("{n} waiting on you"),
-    }
-}
-
 // The paths of the last drops and picks: the only files the webview can ask to read.
 #[derive(Default)]
 pub struct Allowed(Mutex<HashSet<PathBuf>>);
@@ -223,12 +216,6 @@ mod tests {
         assert_eq!(parse_open_args(&args(&["--agent", "review"])), None);
         assert_eq!(parse_open_args(&args(&["--session"])), None);
         assert_eq!(parse_open_args(&args(&["--session="])), None);
-    }
-
-    #[test]
-    fn waiting_label_counts() {
-        assert_eq!(waiting_label(0), "Nothing waiting on you");
-        assert_eq!(waiting_label(3), "3 waiting on you");
     }
 
     #[test]

@@ -279,31 +279,6 @@ test('an attention event notifies with its target', async () => {
   ]);
 });
 
-test('the tray counts what waits in server sessions only', async () => {
-  const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
-  const server = state.workspaces[0]!.sessions[0]!;
-  server.waitingCount = 2;
-  state.workspaces[0]!.sessions.push({
-    ...structuredClone(server),
-    id: 'terminal',
-    mode: 'interactive',
-    waitingCount: 5,
-  });
-  const counts: number[] = [];
-  const desk = createDesk({
-    ...mockPlatform(),
-    connect() {
-      const [client, transport] = memoryTransportPair();
-      serveMock(transport, state);
-      return Promise.resolve(client);
-    },
-    setWaiting: (count) => counts.push(count),
-  });
-  await desk.start();
-  desk.stop();
-  expect(counts.at(-1)).toBe(2);
-});
-
 async function renderPanel(desk: ReturnType<typeof createDesk>, name = 'cache'): Promise<string> {
   const session = treeOf(desk.state)
     .flatMap((workspace) => workspace.sessions)

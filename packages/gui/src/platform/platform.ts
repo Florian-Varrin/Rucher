@@ -43,7 +43,5 @@ export interface Platform {
   readImage?(path: string): Promise<NativeImage>;
   // The system clipboard's image, for a webview whose paste event leaves it out.
   clipboardImage?(): Promise<NativeImage | null>;
-  // How many items wait on the supervisor, for the tray.
-  setWaiting?(count: number): void;
   editText(text: string): Promise<string | null>;
 }

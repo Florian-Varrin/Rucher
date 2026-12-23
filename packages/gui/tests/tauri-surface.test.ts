@@ -13,7 +13,6 @@ const COMMANDS = [
   'rucher_close',
   'edit_text',
   'take_pending_open',
-  'set_tray_waiting',
   'pick_files',
   'read_image',
   'clipboard_image',

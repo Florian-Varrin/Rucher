@@ -175,7 +175,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   const refresh = coalesced(async () => {
     const snapshot = await connected().request('state.snapshot', {});
     state.snapshot = snapshot;
-    platform.setWaiting?.(waitingCount());
   });
   async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
     const viewed = new Set(
@@ -452,16 +451,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       return;
     }
     state.error = (error as Error).message;
-  }
-
-  // A terminal session's waits are told in its terminal.
-  function waitingCount(): number {
-    return (state.snapshot?.workspaces ?? [])
-      .flatMap((workspace) => workspace.sessions)
-      .reduce(
-        (total, session) => total + (session.mode === 'server' ? session.waitingCount : 0),
-        0,
-      );
   }
 
   return {
