@@ -1,0 +1,23 @@
+{
+  "method": "job.rename",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "method": "job.rename",
+    "params": {
+      "session": "cache",
+      "job": 3,
+      "title": "Cart expiry"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 91,
+    "result": {
+      "job": {
+        "id": 3,
+        "title": "Cart expiry"
+      }
+    }
+  }
+}

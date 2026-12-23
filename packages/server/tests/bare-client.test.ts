@@ -443,3 +443,74 @@ test('a bare client applies, commits and unblocks through the list and the reply
   expect(sent.line).toMatchObject({ to: { type: 'agent', name: 'stuck' } });
   await resumed;
 });
+
+test('a bare client renames a session and a job, and stops the job, by what the server says', async () => {
+  const { host, client, id, running, handIn, sessionView } = await bare();
+  const launch = async (name: string) => {
+    await client.request('agent.create', {
+      session: id,
+      name,
+      task: 'Expire carts',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Expire carts',
+    });
+    await running(name);
+  };
+  const say = (text: string, name?: string) =>
+    client.request('chat.send', {
+      session: id,
+      target: name ? { to: 'agent', name } : { to: 'main' },
+      text,
+    });
+  const job = async (title: string) =>
+    (await sessionView()).jobs.find((entry) => entry.title === title);
+  await launch('ttl');
+  await launch('other');
+
+  // The session runs, and keeps running.
+  expect((await sessionView()).can.rename).toBe(true);
+  const renamed = await client.request('session.rename', { session: id, name: 'carts' });
+  expect(renamed.session).toMatchObject({
+    name: 'carts',
+    title: 'carts [rucher]',
+    holder: 'server',
+  });
+  await client.request('session.create', { workspace: 'shop', name: 'taken', kind: 'active' });
+  await expect(client.request('session.rename', { session: id, name: 'taken' })).rejects.toThrow(
+    'A session named "taken" already exists',
+  );
+  await expect(client.request('session.rename', { session: id, name: '  ' })).rejects.toThrow();
+
+  // Neither is in a turn until it is given something that waits.
+  await expect.poll(async () => (await job('Ttl'))!.can).toEqual({ rename: true, stop: false });
+  await say('ask ls', 'ttl');
+  await say('ask ls', 'other');
+  await expect.poll(async () => (await job('Ttl'))!.can!.stop).toBe(true);
+  await expect.poll(async () => (await job('Other'))!.can!.stop).toBe(true);
+
+  const changed: string[] = [];
+  client.on('job.changed', ({ line }) => changed.push(line.title ?? ''));
+  const target = (await job('Ttl'))!;
+  await expect(
+    client.request('job.rename', { session: id, job: target.id, title: 'Other' }),
+  ).rejects.toThrow('already named');
+  await client.request('job.rename', { session: id, job: target.id, title: 'Cart expiry' });
+  await expect.poll(() => changed).toContain('Cart expiry');
+  await say('hi');
+  await expect
+    .poll(() => host.harness.runners.flatMap((runner) => runner.sent.map((input) => input.text)))
+    .toContainEqual(
+      expect.stringContaining(`job ${target.id} "Ttl" renamed "Cart expiry" by the human (bare)`),
+    );
+
+  const stopped = await client.request('job.stop', { session: id, job: target.id });
+  expect(stopped).toEqual({ interrupted: ['ttl'], waiting: [], goesOn: [] });
+  await expect.poll(async () => (await job('Cart expiry'))!.can!.stop).toBe(false);
+  expect((await job('Cart expiry'))!.agents).toEqual(['ttl']);
+  expect((await job('Other'))!.can!.stop).toBe(true);
+
+  await handIn('ttl', '## For the main\n\nCarts never expire zebra.\n');
+  const found = await client.request('find', { question: 'zebra', workspace: 'shop' });
+  expect(found.sessions[0]!.hits).toContainEqual(expect.objectContaining({ agent: 'ttl' }));
+});

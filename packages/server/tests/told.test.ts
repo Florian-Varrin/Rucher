@@ -567,3 +567,47 @@ test('a job has one line, told whole on each change', async () => {
   const placed = (await history()).filter((entry) => entry.kind === 'job');
   expect(placed).toMatchObject([{ id: first.id, at: first.at }]);
 });
+
+test('job_rename and agent_interrupt take a job by number or name', async () => {
+  const { say, launch, tool, id, client } = await boot();
+  await say('hello carts');
+  await launch('look');
+  await launch('map');
+  expect(await tool('job_rename', { job: 'look', title: 'Carts' })).toContain('is now "Carts"');
+  await say('ask ls', 'look');
+  await say('ask ls', 'map');
+  expect(await tool('agent_interrupt', { job: 'carts' })).toContain('Interrupted: look');
+  expect(await tool('agent_interrupt', { name: 'map', job: 'carts' })).toContain('not both');
+  expect(await tool('agent_interrupt', { job: 'nowhere' })).toContain('No open job named');
+  // The main's own rename is not told back to it.
+  await say('hi');
+  const history = await client.request('chat.history', { session: id });
+  expect(JSON.stringify(history.jobs)).toContain('Carts');
+});
+
+test('job.stop names the forks still to start and the agents a queued message sends on', async () => {
+  const { client, id, say, launch, host } = await boot();
+  await say('hello carts');
+  await launch('look');
+  await say('ask ls', 'look');
+  const look = host.harness.runners.find((runner) =>
+    runner.sent[0]?.text.startsWith('You are agent `look`'),
+  )!;
+  look.holding = true;
+  await say('then the tests', 'look');
+  await say('ask ls');
+  await client.request('agent.create', {
+    session: id,
+    name: 'ttl',
+    task: 't',
+    kind: 'plan',
+    mode: 'fork',
+    job: 'Look',
+  });
+  const [view] = (await client.request('state.snapshot', {})).workspaces[0]!.sessions;
+  expect(await client.request('job.stop', { session: id, job: view!.jobs[0]!.id })).toEqual({
+    interrupted: ['look'],
+    waiting: ['ttl'],
+    goesOn: ['look'],
+  });
+});

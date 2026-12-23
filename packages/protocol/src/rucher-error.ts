@@ -77,6 +77,7 @@ export type RucherErrorCode =
   | 'PENDING_GONE'
   | 'OPTION_NOT_OFFERED'
   | 'JOB_NOT_FOUND'
+  | 'JOB_TITLE_TAKEN'
   | 'PLAN_CHANGED'
   | 'PLAN_FROZEN';
 

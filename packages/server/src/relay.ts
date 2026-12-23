@@ -85,6 +85,11 @@ export class Relay {
         this.turns.set(change.session, turn);
         notify('turn.changed', { session: change.session, turn });
       }
+    } else if (change.entity === 'job' && change.op === 'update') {
+      // A renamed job's line in the thread has no new agent line to bring it.
+      const lines = jobLines(this.store.forSession(change.session), change.session);
+      const line = lines.find((entry) => entry.job === Number(change.id));
+      if (line) notify('job.changed', { session: change.session, line });
     } else if (change.entity === 'event' && change.op === 'insert') {
       notify('journal.appended', { session: change.session, change });
     }

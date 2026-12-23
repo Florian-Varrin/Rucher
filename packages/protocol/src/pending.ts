@@ -101,5 +101,7 @@ export const JobViewSchema = z.object({
   // Its open agents, by name.
   agents: z.array(z.string()),
   finished: z.array(z.object({ name: z.string(), abbr: z.string() })),
+  // Absent on an older server. stop: one of its agents is in a turn.
+  can: z.object({ rename: z.boolean(), stop: z.boolean() }).optional(),
 });
 export type JobView = z.infer<typeof JobViewSchema>;

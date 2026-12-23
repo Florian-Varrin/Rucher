@@ -165,6 +165,8 @@ export const SessionCanSchema = z.object({
   // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
+  // Absent on an older server.
+  rename: z.boolean().optional(),
 });
 export type SessionCan = z.infer<typeof SessionCanSchema>;
 

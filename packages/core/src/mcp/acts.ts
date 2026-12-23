@@ -32,6 +32,16 @@ export function counted(wording: ToolWording): ToolWording {
 
 export const askedToStop: ToolWording = (input) => {
   const name = nameOf(input);
+  const { job } = input;
+  if (typeof job === 'number' || typeof job === 'string') {
+    const text = `the agents of job ${job}`;
+    return {
+      text: `asked ${text} to stop`,
+      now: `asking ${text} to stop`,
+      many: 'asked the agents of {n} jobs to stop',
+      key: String(job),
+    };
+  }
   const who = name ?? 'the running agents';
   return {
     text: `asked ${who} to stop`,

@@ -3,6 +3,7 @@ import {
   DISCUSS,
   type Discussion,
   type EnqueueMainContextInput,
+  type Job,
   type LaunchProposal,
   type MainContextVia,
 } from '@rucher/carnet';
@@ -13,6 +14,7 @@ import {
   type DiscussionLine,
   type EndedLine,
   type InjectedLine,
+  type JobRenamedLine,
   type MessagedLine,
   type PutOffLine,
   type LaunchedLine,
@@ -94,6 +96,11 @@ export function modifiedContext(agent: Agent, text: string): EnqueueMainContextI
 export function messagedContext(agent: Agent, text: string): EnqueueMainContextInput {
   const data: MessagedLine = { name: agent.name, text };
   return { kind: 'agent.messaged', agentId: agent.id, data };
+}
+
+export function jobRenamedContext({ id, title }: Job, from: string): EnqueueMainContextInput {
+  const data: JobRenamedLine = { job: id, from, title };
+  return { kind: 'job.renamed', data };
 }
 
 export function laterContext(agent: Agent): EnqueueMainContextInput {

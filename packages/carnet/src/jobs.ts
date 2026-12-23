@@ -3,6 +3,8 @@ import { type Ctx, nowIso } from './context.ts';
 
 export type JobState = 'open' | 'closed';
 
+export const JOB_TITLE_MAX = 40;
+
 export interface Job {
   id: number;
   session: string;
@@ -52,6 +54,26 @@ export function requireJob(ctx: Ctx, session: string, id: number): Job {
     | undefined;
   if (!row) throw new RucherError('JOB_NOT_FOUND', `No job ${id} in this session`);
   return toJob(row);
+}
+
+export function renameJob(ctx: Ctx, session: string, id: number, title: string): Job {
+  const job = requireJob(ctx, session, id);
+  const next = title.replace(/\s+/g, ' ').trim();
+  if (!next) throw new RucherError('INVALID_INPUT', 'A job needs its title');
+  if (next.length > JOB_TITLE_MAX) {
+    throw new RucherError('INVALID_INPUT', `A job title has at most ${JOB_TITLE_MAX} characters`);
+  }
+  // It would read as a job's number.
+  if (/^\d+$/.test(next)) throw new RucherError('INVALID_INPUT', 'A job title needs a word');
+  if (next === job.title) return job;
+  const taken = listJobs(ctx, session, 'open').some(
+    (other) => other.id !== id && other.title.toLowerCase() === next.toLowerCase(),
+  );
+  if (taken) throw new RucherError('JOB_TITLE_TAKEN', `An open job is already named "${next}"`);
+  ctx.db
+    .prepare('UPDATE jobs SET title = ?, updated_at = ? WHERE id = ?')
+    .run(next, nowIso(ctx), id);
+  return requireJob(ctx, session, id);
 }
 
 // Oldest first.

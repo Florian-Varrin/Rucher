@@ -19,6 +19,8 @@ import {
 export interface ViewCapabilities {
   // The harness can compact a conversation.
   compact: boolean;
+  // Known only to the process that runs the agents.
+  inTurn?: (agent: number) => boolean;
 }
 
 export type EnrichedAgentView = AgentView & {
@@ -72,6 +74,8 @@ export function sessionCan(session: CanInput, capabilities: ViewCapabilities): S
     archive: live && (session.activity === 'idle' || (!held && session.status !== 'running')),
     message: served && live,
     compact: served && held && live && capabilities.compact,
+    // A terminal keeps its own title, and its main cannot be told: only once it has ended.
+    rename: live && (served || (!held && session.status !== 'running')),
   };
 }
 
@@ -182,12 +186,24 @@ export function enrichStatusView(
         ]),
       );
       const pick = (agents: readonly AgentView[]) => agents.map((agent) => byId.get(agent.id)!);
+      const can = sessionCan(session, capabilities);
+      const { inTurn } = capabilities;
+      const jobs = inTurn
+        ? session.jobs.map((job) => ({
+            ...job,
+            can: {
+              rename: can.rename!,
+              stop: session.agents.some((agent) => agent.job === job.id && inTurn(agent.id)),
+            },
+          }))
+        : session.jobs;
       return {
         ...session,
+        jobs,
         title: sessionTitle(session),
         runTag: runTag(session),
         runLabel: runLongTag(session),
-        can: sessionCan(session, capabilities),
+        can,
         holder: sessionHolder(session),
         contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
         pending: pending ?? [],

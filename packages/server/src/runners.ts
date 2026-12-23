@@ -59,6 +59,7 @@ import {
   type RunnerInput,
   type SessionSummary,
   slashName,
+  type MethodResult,
 } from '@rucher/protocol';
 import { AgentRunners, type MainState } from './agent-runners.ts';
 import { harnessInfo } from './harness-info.ts';
@@ -1425,6 +1426,43 @@ export class Runners {
 
   summarize(carnet: Carnet, session: Session): SessionSummary {
     return this.summaries(carnet, [session])[0]!;
+  }
+
+  refuseRename(carnet: Carnet, session: Session): void {
+    if (this.summarize(carnet, session).can.rename) return;
+    const label = session.name ?? session.id;
+    if (session.archivedAt !== null) {
+      throw new RucherError('SESSION_ARCHIVED', `Session ${label} is archived`);
+    }
+    throw new RucherError(
+      'SESSION_RUNNING',
+      `Session ${label} runs in its terminal: rename it once it has ended`,
+    );
+  }
+
+  rename(reference: string, name: string): SessionSummary {
+    const { carnet, session } = this.resolve(reference);
+    this.refuseRename(carnet, session);
+    const renamed = carnet.sessions.name(session.id, name);
+    this.options.changed();
+    return this.summarize(carnet, renamed);
+  }
+
+  /** Interrupts the job's agents that are in a turn; they stay open. */
+  async stopJob(reference: string, job: number): Promise<MethodResult<'job.stop'>> {
+    const { carnet, session } = this.resolve(reference);
+    carnet.jobs.require(session.id, job);
+    const own = carnet.agents.list(session.id).filter((agent) => agent.job === job);
+    const waiting = own.filter((agent) => agent.status === 'running' && agent.deferred);
+    const interrupted: string[] = [];
+    const goesOn: string[] = [];
+    for (const agent of own) {
+      const queued = this.agents.inTurn(agent.id) && this.agents.goesOn(agent.id);
+      if (!(await this.agents.interrupt(agent.id))) continue;
+      interrupted.push(agent.name);
+      if (queued) goesOn.push(agent.name);
+    }
+    return { interrupted, waiting: waiting.map((agent) => agent.name), goesOn };
   }
 
   // A live session must be idle: its runner is closed first. One that is not live archives as is.

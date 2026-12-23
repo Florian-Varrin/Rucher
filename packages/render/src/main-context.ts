@@ -43,6 +43,12 @@ export interface DiscussionLine {
   total: number;
 }
 
+export interface JobRenamedLine {
+  job: number;
+  from: string;
+  title: string;
+}
+
 export interface MessagedLine {
   name: string;
   text: string;
@@ -176,6 +182,9 @@ const REGISTRY: Record<string, (data: never, actor: string | null) => Fragment> 
   }),
   'agent.modified': (data: ModifiedLine, actor) => ({
     line: `modified${by(actor)}${data.text ? ` · ${short(data.text, TASK_LIMIT)}` : ''}`,
+  }),
+  'job.renamed': (data: JobRenamedLine, actor) => ({
+    line: `job ${data.job} "${data.from}" renamed "${data.title}"${by(actor)}`,
   }),
   'agent.messaged': (data: MessagedLine, actor) => ({
     line: `messaged${by(actor)} · ${short(data.text, TEXT_LIMIT)}`,

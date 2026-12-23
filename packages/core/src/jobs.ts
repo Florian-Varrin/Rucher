@@ -1,7 +1,15 @@
-import type { Agent, AgentOrigin, AttachmentInput, WorkflowRun } from '@rucher/carnet';
+import {
+  type Agent,
+  type AgentOrigin,
+  type AttachmentInput,
+  type Job,
+  JOB_TITLE_MAX,
+  type LaunchProposal,
+  type WorkflowRun,
+} from '@rucher/carnet';
+import { RucherError } from '@rucher/protocol';
+import type { JobRenamedLine } from '@rucher/render';
 import type { Carnet } from './carnet.ts';
-
-const JOB_TITLE_MAX = 40;
 
 export interface JobSource {
   // An open job's number or name, or the name of a new one.
@@ -65,7 +73,68 @@ function jobNamed(
   if (inherited != null && sameName(carnet.jobs.require(session, inherited).title, text)) {
     return inherited;
   }
-  return carnet.jobs.list(session, 'open').findLast((job) => sameName(job.title, text))?.id;
+  const open = carnet.jobs.list(session, 'open');
+  return (
+    open.findLast((job) => sameName(job.title, text))?.id ??
+    renamedFrom(carnet, session, text, open)
+  );
+}
+
+// The main has not read the rename yet, so it still says the old name.
+function renamedFrom(
+  carnet: Carnet,
+  session: string,
+  text: string,
+  open: readonly Job[],
+): number | undefined {
+  const line = carnet.mainContext
+    .pending(session)
+    .findLast(
+      (item) => item.kind === 'job.renamed' && sameName((item.data as JobRenamedLine).from, text),
+    );
+  const job = line && (line.data as JobRenamedLine).job;
+  return open.find((entry) => entry.id === job)?.id;
+}
+
+/** The job as given, or its number when the text is a name the main does not know is gone. */
+export function currentJob(
+  carnet: Carnet,
+  session: string,
+  job: number | string | undefined,
+): number | string | undefined {
+  if (!job || jobNumber(job) !== undefined) return job;
+  const text = oneLine(String(job));
+  const open = carnet.jobs.list(session, 'open');
+  if (open.some((entry) => sameName(entry.title, text))) return job;
+  return renamedFrom(carnet, session, text, open) ?? job;
+}
+
+/** The open proposals whose text `job` would give this job at launch. */
+export function proposalsNaming(carnet: Carnet, session: string, job: number): LaunchProposal[] {
+  return carnet.launchProposals.open(session).filter(({ fields }) => {
+    if (!fields?.job || jobNumber(fields.job) !== undefined) return false;
+    const run = fields.workflowRun === undefined ? undefined : carnet.runs.get(fields.workflowRun);
+    const inherited =
+      run?.job ??
+      followed(carnet, session, {
+        name: fields.name,
+        task: fields.task,
+        target: fields.target,
+        attachments: fields.attachments,
+      }).find((agent) => agent?.job != null)?.job;
+    return jobNamed(carnet, session, oneLine(String(fields.job)), inherited) === job;
+  });
+}
+
+/** A job of the session by number or by the name of an open one. */
+export function findJob(carnet: Carnet, session: string, job: number | string): number {
+  const number = jobNumber(job);
+  if (number !== undefined) return carnet.jobs.require(session, number).id;
+  const found = jobNamed(carnet, session, oneLine(String(job)), undefined);
+  if (found === undefined) {
+    throw new RucherError('JOB_NOT_FOUND', `No open job named "${job}" in this session`);
+  }
+  return found;
 }
 
 /** The job a launched agent belongs to, opened when it starts a new objective. */

@@ -71,6 +71,25 @@ export const SessionArchiveParamsSchema = SessionRefParamsSchema.extend({
   purge: z.boolean().optional(),
 });
 
+export const SessionRenameParamsSchema = SessionRefParamsSchema.extend({
+  name: z.string().trim().min(1),
+});
+
+const jobRef = { session, job: z.number().int().positive() };
+export const JobRenameParamsSchema = z.object({ ...jobRef, title: z.string() });
+export const JobRenameResultSchema = z.object({
+  job: z.object({ id: z.number().int().positive(), title: z.string() }),
+});
+export const JobStopParamsSchema = z.object(jobRef);
+export const JobStopResultSchema = z.object({
+  // The agents whose turn was interrupted: they stay open.
+  interrupted: z.array(z.string()),
+  // Forks of the job that still start when the main's turn ends.
+  waiting: z.array(z.string()).optional(),
+  // Interrupted agents a queued message puts back to work.
+  goesOn: z.array(z.string()).optional(),
+});
+
 export const FindParamsSchema = z
   .object({
     question: z.string().min(1),
@@ -91,6 +110,8 @@ export const FindResultSchema = z.object({
           title: z.string(),
           snippet: z.string(),
           at: z.string(),
+          // The agent it comes from. Absent for the session's own, and on an older server.
+          agent: z.string().optional(),
         }),
       ),
       partial: z.boolean(),

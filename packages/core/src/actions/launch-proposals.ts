@@ -3,7 +3,7 @@ import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
 import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
-import { jobNumber } from '../jobs.ts';
+import { currentJob, jobNumber } from '../jobs.ts';
 
 function requireLive(carnet: Carnet, session: string) {
   const row = carnet.sessions.require(session);
@@ -103,6 +103,17 @@ function checkProposal(
   if (found.length > 0) throw problemsError([...found, `Fix them and call ${tool} again.`]);
 }
 
+// A stored name outlives the line that says it changed, so the job's number is kept instead.
+function keepReady(
+  carnet: Carnet,
+  session: string,
+  id: number,
+  fields: LaunchProposalFields,
+): LaunchProposal {
+  const job = currentJob(carnet, session, fields.job);
+  return carnet.launchProposals.ready(session, id, { ...fields, job });
+}
+
 /** Keeps ready a launch that is the main's own idea, with no request from the human. */
 export function proposeLaunch(
   carnet: Carnet,
@@ -114,7 +125,7 @@ export function proposeLaunch(
   checkProposal(carnet, session, fields, host, { tool: 'launch_propose' });
   const instruction = fields.mission?.trim() || fields.task;
   const { id } = carnet.launchProposals.add(session, { instruction });
-  return carnet.launchProposals.ready(session, id, fields);
+  return keepReady(carnet, session, id, fields);
 }
 
 /** Checks what the main prepared as the launch proposal would show it, then keeps it as ready. */
@@ -143,5 +154,5 @@ export function prepareProposal(
       given.attachments && given.attachments.length > 0 ? given.attachments : request.attachments,
   };
   checkProposal(carnet, session, fields, host, { problems, tool: 'launch_prepare', revised: id });
-  return carnet.launchProposals.ready(session, id, fields);
+  return keepReady(carnet, session, id, fields);
 }

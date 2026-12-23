@@ -32,6 +32,9 @@ export const PARITY: Record<FinalMethodName, ParityEntry> = {
   'session.resume': { action: 'runners.resume', tool: null, reason: HUMAN },
   'session.close': { action: 'runners.close', tool: null, reason: HUMAN },
   'session.archive': { action: 'runners.archive', tool: 'session_archive' },
+  'session.rename': { action: 'runners.rename', tool: 'session_new' },
+  'job.rename': { action: 'jobs.rename', tool: 'job_rename' },
+  'job.stop': { action: 'runners.stopJob', tool: 'agent_interrupt' },
   find: { action: 'search.find', tool: 'session_find' },
   'launch.suggest': {
     action: 'suggestLaunch',
@@ -133,7 +136,6 @@ export const TOOLS_WITHOUT_METHOD: Readonly<Record<string, string>> = {
   table_clear: "The Main line is the main's own; clients read it from the changes feed",
   launch_propose:
     "The main's own idea of a launch; a client has launch.request, and agent.next for a Spawn",
-  session_new: 'A client names a session at session.create',
   session_resume_info: "A text recap for the main's context; a client reads state.snapshot",
   agent_step:
     "Code domain until step 5: apply steps stay the main's until the server applies; a client's agent.next asks the main. Its later steps are agent.later, its sent_back step a client's agent.next send-back",

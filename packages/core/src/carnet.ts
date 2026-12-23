@@ -44,6 +44,7 @@ import {
 } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { proposalsNaming } from './jobs.ts';
 import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
@@ -128,6 +129,7 @@ import {
   listReplyLines,
   moveMessage,
   openJob,
+  renameJob,
   type PlanAuthor,
   purgeReplyLines,
   putOffLaunchProposal,
@@ -422,6 +424,17 @@ export class Carnet {
   readonly jobs = {
     open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
     require: (session: string, id: number) => requireJob(this.ctx, session, id),
+    // Open proposals that named it by its old title follow, or their launch would open a second job.
+    rename: (session: string, id: number, title: string) =>
+      this.write(() => {
+        const following = proposalsNaming(this, session, id);
+        const job = renameJob(this.ctx, session, id, title);
+        for (const { id: proposal, fields, problem } of following) {
+          const named = { ...fields!, job: job.id };
+          readyLaunchProposal(this.ctx, session, proposal, named, problem ?? undefined);
+        }
+        return job;
+      }),
     list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
   };
 

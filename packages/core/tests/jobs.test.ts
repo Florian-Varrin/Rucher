@@ -52,6 +52,53 @@ describe.each([
     return { carnet, session, launch, done, titles };
   }
 
+  test('a renamed job keeps its agents, and a title in use or unreadable is refused', () => {
+    const { carnet, session, launch, titles } = setup();
+    const first = launch('auth').job!;
+    launch('video');
+    const rename = (title: string) => carnet.jobs.rename(session, first, title);
+    expect(() => rename('  ')).toThrow('needs its title');
+    expect(() => rename('x'.repeat(41))).toThrow('at most 40');
+    expect(() => rename('12')).toThrow('needs a word');
+    expect(() => rename('video')).toThrow('already named');
+    expect(rename('  Sign\n in ').title).toBe('Sign in');
+    expect(rename('sign in').title).toBe('sign in');
+    expect(launch('tokens', { job: 'Sign in' }).job).toBe(first);
+    expect(titles()).toEqual(['sign in', 'Video']);
+    expect(() => carnet.jobs.rename(session, 99, 'x')).toThrow('No job 99');
+  });
+
+  test('a rename is followed by an open proposal, and by the old name until the main reads it', () => {
+    const { carnet, session, launch, titles } = setup();
+    const first = launch('ttl').job!;
+    const proposal = carnet.launchProposals.propose(session, {
+      name: 'ttl-check',
+      task: 'Check the ttl',
+      kind: 'research',
+      mission: 'Check the ttl',
+      job: ' ttl ',
+    });
+    carnet.jobs.rename(session, first, 'Cart expiry');
+    expect(carnet.launchProposals.require(session, proposal.id).fields!.job).toBe(first);
+    expect(carnet.agents.create(session, { proposal: proposal.id } as never).agent.job).toBe(first);
+
+    carnet.mainContext.enqueue(session, {
+      kind: 'job.renamed',
+      data: { job: first, from: 'Ttl', title: 'Cart expiry' },
+    });
+    expect(launch('again', { job: 'TTL' }).job).toBe(first);
+    const late = carnet.launchProposals.propose(session, {
+      name: 'ttl-late',
+      task: 'Check the ttl again',
+      kind: 'research',
+      mission: 'Check the ttl again',
+      job: 'ttl',
+    });
+    carnet.mainContext.deliver(session, 'tool');
+    expect(carnet.agents.create(session, { proposal: late.id } as never).agent.job).toBe(first);
+    expect(titles()).toEqual(['Cart expiry']);
+  });
+
   test('an agent with nothing to follow opens a job titled with its name, made readable', () => {
     const { launch, titles } = setup();
     expect(launch('auth').job).not.toBeNull();

@@ -19,6 +19,7 @@ test('a server session no process holds can resume, and a message reopens it', (
     archive: true,
     message: true,
     compact: false,
+    rename: true,
   });
 });
 
@@ -36,6 +37,7 @@ test('a session the server holds takes messages and closes; compact follows the 
     archive: false,
     message: true,
     compact: true,
+    rename: true,
   });
   expect(sessionCan(held, { compact: false }).compact).toBe(false);
 });
@@ -46,8 +48,10 @@ test('a detached terminal session can be taken over, a held one cannot', () => {
     takeOver: true,
     resume: false,
     message: false,
+    rename: true,
   });
-  expect(sessionCan({ ...terminal, attachedTo: holder }, { compact: true }).takeOver).toBe(false);
+  const attached = sessionCan({ ...terminal, attachedTo: holder }, { compact: true });
+  expect(attached).toMatchObject({ takeOver: false, rename: false });
 });
 
 test('an archived session can do nothing', () => {

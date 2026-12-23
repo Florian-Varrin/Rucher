@@ -20,6 +20,7 @@ import {
   type EnqueueMainContextInput,
   findingsData,
   injectedContext,
+  jobRenamedContext,
   kindsListData,
   launchFixes,
   kindsShowData,
@@ -488,7 +489,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The feed is caught up inside the same read, so subscribing from seq replays nothing.
       const overlays = runners.overlays();
       return store!.read(() => {
-        const capabilities = { compact: runners.compactAvailable() };
+        const capabilities = {
+          compact: runners.compactAvailable(),
+          inTurn: (agent: number) => runners.runtime.inTurn!(agent),
+        };
         const workspaces = names.map((name) => {
           const carnet = store!.workspace(name);
           return enrichStatusView(
@@ -568,12 +572,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return sessions.map((match, index) => ({
           score: match.score,
           session: summaries[index]!,
-          hits: match.hits.map((hit) => ({
-            source: hit.source,
-            title: hit.title,
-            snippet: hit.snippet,
-            at: hit.at ?? match.session.lastActiveAt,
-          })),
+          hits: match.hits.map((hit) => {
+            const agent = hit.agentId === null ? undefined : carnet.agents.byId(hit.agentId)?.name;
+            return {
+              source: hit.source,
+              title: hit.title,
+              snippet: hit.snippet,
+              at: hit.at ?? match.session.lastActiveAt,
+              ...(agent ? { agent } : {}),
+            };
+          }),
           partial: match.partial,
         }));
       });
@@ -599,6 +607,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'session.archive': async (params: { session: string; purge?: boolean }) => ({
       session: await runners.archive(params.session, params.purge),
     }),
+    'session.rename': (params: { session: string; name: string }) => ({
+      session: runners.rename(params.session, params.name),
+    }),
+    'job.rename': (params: MethodParams<'job.rename'>, connection) => {
+      const { carnet, session } = runners.resolve(params.session);
+      runners.refuseRename(carnet, session);
+      const from = carnet.jobs.require(session.id, params.job).title;
+      const job = carnet.jobs.rename(session.id, params.job, params.title);
+      if (job.title !== from)
+        tellMain(connection, carnet, session.id, [jobRenamedContext(job, from)]);
+      return { job: { id: job.id, title: job.title } };
+    },
+    'job.stop': (params: MethodParams<'job.stop'>) => runners.stopJob(params.session, params.job),
     'chat.send': async (params: ChatSendParams, connection) => {
       const messageId = params.messageId ?? randomUUID();
       let lines: StoredReplyLine[] = [];

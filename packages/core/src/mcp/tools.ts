@@ -32,7 +32,8 @@ import {
   renderReportSummary,
   sandboxRemovedSuffix,
 } from '@rucher/render';
-import { MAX_ALTERNATIVES } from '@rucher/carnet';
+import { JOB_TITLE_MAX, MAX_ALTERNATIVES } from '@rucher/carnet';
+import { findJob } from '../jobs.ts';
 import { referenceLine } from '@rucher/render';
 import { askedToStop, counted, on, said, type ToolWording } from './acts.ts';
 import { renderBrief } from './brief.ts';
@@ -1068,6 +1069,25 @@ const passToSession = defineTool({
   },
 });
 
+const jobRef = z.union([z.number().int(), z.string().min(1)]).describe("A job's number or name");
+
+const jobRename = defineTool({
+  name: 'job_rename',
+  act: said('renamed a job', 'renaming a job', 'renamed {n} jobs'),
+  access: 'write',
+  caller: 'main',
+  modes: SERVER_ONLY,
+  description: 'Main only, when the supervisor asks. Rename a job.',
+  schema: z.object({
+    job: jobRef,
+    title: z.string().min(1).describe(`New title, ${JOB_TITLE_MAX} characters at most`),
+  }),
+  run: (carnet, sessionId, args) => {
+    const job = carnet.jobs.rename(sessionId, findJob(carnet, sessionId, args.job), args.title);
+    return { text: `Job ${job.id} is now "${job.title}"` };
+  },
+});
+
 const agentInterrupt = defineTool({
   name: 'agent_interrupt',
   act: askedToStop,
@@ -1075,11 +1095,17 @@ const agentInterrupt = defineTool({
   caller: 'main',
   modes: SERVER_ONLY,
   description:
-    "Main only, when the supervisor asks to stop or pause. Interrupts an agent's turn, or every running agent's; they stay open, agent_modify sends them on.",
-  schema: z.object({ name: agentName.optional() }),
+    "Main only, when the supervisor asks to stop or pause. Interrupts an agent's turn, a job's, or every running agent's; they stay open, agent_modify sends them on.",
+  schema: z.object({ name: agentName.optional(), job: jobRef.optional() }),
   run: (carnet, sessionId, args, _currentId, runtime) => {
+    if (args.name !== undefined && args.job !== undefined) {
+      throw new RucherError('INVALID_INPUT', 'Give an agent or a job, not both');
+    }
+    const job = args.job === undefined ? undefined : findJob(carnet, sessionId, args.job);
     const named = args.name === undefined ? undefined : carnet.agents.require(sessionId, args.name);
-    const asked = named ? [named] : carnet.agents.list(sessionId);
+    const asked = named
+      ? [named]
+      : carnet.agents.list(sessionId).filter((agent) => job === undefined || agent.job === job);
     const running = asked.filter((agent) => runtime?.inTurn?.(agent.id) ?? false);
     const waiting = asked.filter((agent) => agent.status === 'running' && agent.deferred);
     const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
@@ -1088,7 +1114,7 @@ const agentInterrupt = defineTool({
         ? `${named.name}: its running turn is interrupted, if it has one`
         : running.length
           ? `Interrupted: ${names(running)}`
-          : 'No agent is running a turn',
+          : `No agent ${job === undefined ? '' : `of job ${job} `}is running a turn`,
       ...running
         .filter((agent) => runtime?.goesOn?.(agent.id))
         .map((agent) => `${agent.name} goes on with a queued message`),
@@ -1240,6 +1266,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   sessionDrop,
   sessionResumeInfo,
   passToSession,
+  jobRename,
   agentInterrupt,
   agentCompact,
   launchDismiss,
