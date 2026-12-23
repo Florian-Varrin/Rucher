@@ -1,5 +1,22 @@
 # @rucher/protocol
 
+## 0.4.0-beta.4
+
+### Minor Changes
+
+- a8d292b: Actions are named after what they change (`session compact`, `agent stop`, `gui vim`) and run from `/` in the message field. A former name such as `/stop` tells you the new one, and the harness's own commands are listed under its name.
+- a8d292b: A compaction shows in the conversation while it runs, then with what it saved.
+- a8d292b: An image has its place in your message, as `[Image #N]`, and numbers go up through a conversation so you can name an earlier one.
+- a8d292b: In the conversation, each job has one line that updates in place as its agents move on.
+- a8d292b: Every agent belongs to a job, a short-named goal that related agents share: `rucher status` and the GUI group agents by job.
+- a8d292b: Edit an agent's plan, in the GUI or by asking the session: each save is a version, the agent gets what changed and cannot hand in over an edit it has not read, and starting work on the plan freezes it.
+- a8d292b: Breaking change: the server protocol moves to version 5, so update the CLI and the desktop app together.
+- a8d292b: A message sent while a session works waits in a queue you can edit: Enter queues it for the next turn, Ctrl+Enter puts it into the running one, and after a Stop or a failure it is held.
+- a8d292b: Rename a session or a job, and interrupt every running agent of a job at once, from the GUI or by asking the session.
+- a8d292b: The conversation is easier to scan: each stretch of work folds to one line that says what was done, and you open lines one by one, by mouse or with Alt and the arrows.
+- a8d292b: The session learns what you did without it, answers, replies and launches, and you see when it has read it.
+- a8d292b: Everything waiting on you, permissions, questions, findings, agents and launches, is one ordered list, and you answer each item where the message field is, without leaving the conversation.
+
 ## 0.4.0-beta.3
 
 ### Minor Changes

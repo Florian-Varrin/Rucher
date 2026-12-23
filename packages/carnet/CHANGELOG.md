@@ -1,5 +1,25 @@
 # @rucher/carnet
 
+## 0.7.0-beta.4
+
+### Minor Changes
+
+- a8d292b: Every agent belongs to a job, a short-named goal that related agents share: `rucher status` and the GUI group agents by job.
+- a8d292b: In a server session, an agent the session thinks of on its own is only proposed: it runs once you confirm it.
+- a8d292b: An agent can pass your reply on to the session when it goes beyond its task, which wakes the session.
+- a8d292b: Edit an agent's plan, in the GUI or by asking the session: each save is a version, the agent gets what changed and cannot hand in over an edit it has not read, and starting work on the plan freezes it.
+- a8d292b: A message sent while a session works waits in a queue you can edit: Enter queues it for the next turn, Ctrl+Enter puts it into the running one, and after a Stop or a failure it is held.
+- a8d292b: Rename a session or a job, and interrupt every running agent of a job at once, from the GUI or by asking the session.
+- a8d292b: The Carnet database moves to schema 47, one way: an earlier rucher refuses it, so keep every `rucher` of the machine on this version once it has opened the database.
+- a8d292b: The session learns what you did without it, answers, replies and launches, and you see when it has read it.
+- a8d292b: Everything waiting on you, permissions, questions, findings, agents and launches, is one ordered list, and you answer each item where the message field is, without leaving the conversation.
+
+### Patch Changes
+
+- a8d292b: An agent that ends with nothing changed in its worktree is offered Close instead of Apply, or Resume when you answered its questions since.
+- a8d292b: Cleaning sessions that had been forked no longer breaks every later session start.
+- a8d292b: Restarting the server no longer makes every session it held look recent.
+
 ## 0.7.0-beta.3
 
 ### Minor Changes

@@ -1,5 +1,35 @@
 # @rucher/gui
 
+## 0.1.0-beta.4
+
+### Minor Changes
+
+- a8d292b: Actions are named after what they change (`session compact`, `agent stop`, `gui vim`) and run from `/` in the message field. A former name such as `/stop` tells you the new one, and the harness's own commands are listed under its name.
+- a8d292b: A compaction shows in the conversation while it runs, then with what it saved.
+- a8d292b: Reports, plans, findings and an agent's thread open in a window over the session, so the session stays your one conversation.
+- a8d292b: What you are writing stays with its session and is not sent twice after a lost connection. Ctrl+S sets it aside for later, images included.
+- a8d292b: An image has its place in your message, as `[Image #N]`, and numbers go up through a conversation so you can name an earlier one.
+- a8d292b: In the conversation, each job has one line that updates in place as its agents move on.
+- a8d292b: Every agent belongs to a job, a short-named goal that related agents share: `rucher status` and the GUI group agents by job.
+- a8d292b: In a server session, an agent the session thinks of on its own is only proposed: it runs once you confirm it.
+- a8d292b: A "New" separator marks what arrived since you last looked, and a blue dot the sessions with an unread reply.
+- a8d292b: Agent types, workflows and the config are edited with the CLI and their files: the GUI has no screen for them for now.
+- a8d292b: Ctrl+K opens on your recent items and three categories, actions (`/`), places to go (`@`) and search (`?`), instead of one long list.
+- a8d292b: Edit an agent's plan, in the GUI or by asking the session: each save is a version, the agent gets what changed and cannot hand in over an edit it has not read, and starting work on the plan freezes it.
+- a8d292b: Breaking change: the server protocol moves to version 5, so update the CLI and the desktop app together.
+- a8d292b: A message sent while a session works waits in a queue you can edit: Enter queues it for the next turn, Ctrl+Enter puts it into the running one, and after a Stop or a failure it is held.
+- a8d292b: The desktop app has no tray icon: closing its window quits it, and the server and your sessions keep running.
+- a8d292b: Rename a session or a job, and interrupt every running agent of a job at once, from the GUI or by asking the session.
+- a8d292b: The GUI is one screen: your sessions on the left, the conversation in the middle, what waits on you and the jobs on the right, and a status line under the message field.
+- a8d292b: The conversation is easier to scan: each stretch of work folds to one line that says what was done, and you open lines one by one, by mouse or with Alt and the arrows.
+- a8d292b: The session learns what you did without it, answers, replies and launches, and you see when it has read it.
+- a8d292b: A waiting item is either selected from or written in, vim keys on or off: arrows, `j` `k` or digits select, Enter chooses, `i` starts writing and Esc comes back.
+- a8d292b: Everything waiting on you, permissions, questions, findings, agents and launches, is one ordered list, and you answer each item where the message field is, without leaving the conversation.
+
+### Patch Changes
+
+- a8d292b: Pasting an image works in the Linux desktop app; it needs `wl-clipboard` or `xclip`.
+
 ## 0.1.0-beta.3
 
 ### Patch Changes
