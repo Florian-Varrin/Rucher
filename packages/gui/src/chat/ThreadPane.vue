@@ -2,10 +2,10 @@
 import { computed, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import type { PendingPermission } from '@rucher/protocol';
 import type { Desk, Target } from '../desk/store.ts';
-import { activityLine, workingRow } from './activity.ts';
+import { treeOf } from '../tree/tree.ts';
+import { activityLine, canRun, workingRow } from './activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from './folds.ts';
 import { createFollow } from './follow.ts';
-import { gutterLabel } from './gutter.ts';
 import NewMarker from './NewMarker.vue';
 import {
   type Anchor,
@@ -19,6 +19,7 @@ import {
 } from './paging.ts';
 import { type Chat, threadKey } from './store.ts';
 import {
+  openCalls,
   type Received,
   receivedOf,
   type Thread,
@@ -58,9 +59,30 @@ const items = computed<ViewItem[]>(() => {
     ? workItems(thread.value.items)
     : visibleItems(thread.value);
 });
-function waitingOn(tool: ToolCall): boolean {
-  return permissions.value.some((permission) => permission.toolCallId === tool.id);
+function waitingOn(tool: ToolCall): PendingPermission | undefined {
+  return permissions.value.find((permission) => permission.toolCallId === tool.id);
 }
+
+const openIds = computed(() => (thread.value ? openCalls(thread.value) : new Set<string>()));
+const session = computed(() =>
+  treeOf(props.desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((item) => item.id === props.target?.session),
+);
+function cut(tool: ToolCall): boolean {
+  if (tool.status !== 'started') return false;
+  if (!openIds.value.has(tool.id)) return true;
+  return !canRun(tool, props, session.value, props.target?.agent ?? null);
+}
+// The call line says what is asked: the closing row does not say it again.
+const saidAtCall = computed(() => {
+  const asked = permissions.value[0]?.toolCallId;
+  return items.value.some(
+    (item) =>
+      item.kind === 'work' &&
+      item.tools.some((tool) => tool.id === asked && tool.status === 'started'),
+  );
+});
 
 const received = (line: { id: string; received?: Received | undefined }) =>
   receivedOf(thread.value, line);
@@ -68,9 +90,7 @@ const received = (line: { id: string; received?: Received | undefined }) =>
 const activity = computed(() =>
   activityLine(thread.value, props.running, permissions.value[0], props.compacting),
 );
-const workRow = computed(() =>
-  workingRow(thread.value, props.running, permissions.value[0], props.compacting),
-);
+const workRow = computed(() => workingRow(props.running, permissions.value[0], props.compacting));
 const scroller = ref<HTMLElement | null>(null);
 const spacer = ref<HTMLElement | null>(null);
 const follow = createFollow();
@@ -101,8 +121,11 @@ const unread = useUnread({
 });
 const { marker, fading, above } = unread;
 
-function onScroll(): void {
-  if (scroller.value) follow.scrolled(scroller.value);
+function onScroll(event?: Event): void {
+  const element = scroller.value;
+  // Only a line toggled in place sends a scroll of its own.
+  if (element && event?.isTrusted === false) follow.toggled(element);
+  else if (element) follow.scrolled(element);
   unread.look();
 }
 
@@ -277,16 +300,6 @@ watch(
   },
 );
 
-const briefId = computed(
-  () =>
-    thread.value?.items.find((item) => item.kind === 'message' && item.role === 'user')?.id ?? null,
-);
-
-function label(index: number): string {
-  const item = items.value[index]!;
-  return gutterLabel(item, props.targetName, props.agent, item.id === briefId.value);
-}
-
 defineExpose({ followBottom: () => follow.reset() });
 </script>
 
@@ -325,31 +338,28 @@ defineExpose({ followBottom: () => follow.reset() });
       >
     </li>
     <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-    <template v-for="(item, index) in items" :key="item.id">
+    <template v-for="item in items" :key="item.id">
       <NewMarker v-if="marker?.id === item.id" :fading="fading" />
-      <ThreadItem :item="item" :label="label(index)" :waiting="waitingOn" :received-of="received" />
+      <ThreadItem :item="item" :waiting="waitingOn" :cut="cut" :received-of="received" />
     </template>
     <li
-      v-if="served && workRow"
+      v-if="served && workRow && (!saidAtCall || (running && !agent))"
       class="working"
       :class="{ waiting: workRow.waiting }"
       data-testid="thread-working"
     >
-      <span class="gutter" :title="targetName">{{ targetName }}</span>
-      <span>
-        <span class="work">{{ workRow.text }}</span>
-        <button
-          v-if="running && !agent"
-          type="button"
-          class="stop"
-          data-testid="interrupt"
-          :aria-label="`Stop ${targetName}`"
-          aria-keyshortcuts="Alt+X"
-          @click="emit('stop')"
-        >
-          Stop <kbd>Alt+X</kbd>
-        </button>
-      </span>
+      <span v-if="!saidAtCall" class="work">{{ workRow.text }}</span>
+      <button
+        v-if="running && !agent"
+        type="button"
+        class="stop"
+        data-testid="interrupt"
+        :aria-label="`Stop ${targetName}`"
+        aria-keyshortcuts="Alt+X"
+        @click="emit('stop')"
+      >
+        Stop <kbd>Alt+X</kbd>
+      </button>
     </li>
   </ol>
 </template>
@@ -363,15 +373,21 @@ defineExpose({ followBottom: () => follow.reset() });
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   font-size: var(--fs-xl);
   background: var(--bg, #131417);
+}
+/* A line's outline and hover reach past its text. */
+ol.thread:not(.column) {
+  margin: 0 -10px;
+  padding-left: 10px;
+  padding-right: 10px;
 }
 .thread.column {
   padding: 8px max(var(--column-pad), (100% - var(--column) + 2 * var(--column-pad)) / 2) 16px;
 }
 .new-marker {
-  margin: -6px 0;
+  margin: -7px 0;
 }
 .jump {
   position: relative;
@@ -415,34 +431,26 @@ defineExpose({ followBottom: () => follow.reset() });
   white-space: nowrap;
 }
 .working {
-  display: grid;
-  grid-template-columns: 90px minmax(0, 1fr);
-  column-gap: 14px;
+  display: flex;
+  gap: 10px;
   align-items: baseline;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-}
-.working .gutter {
-  text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--muted);
 }
 .working .work {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .working:not(.waiting) .work {
   animation: pulse 1.4s ease-in-out infinite;
 }
 .stop {
-  margin-left: 10px;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: none;
   color: var(--fg-2);
   font: inherit;
+  font-size: var(--fs);
 }
 kbd {
   font-family: var(--mono);

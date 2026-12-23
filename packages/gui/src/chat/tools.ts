@@ -1,4 +1,4 @@
-import type { ToolCategory } from '@rucher/protocol';
+import type { PendingPermission, ReplyLine, ToolAct, ToolCategory } from '@rucher/protocol';
 
 export type ToolStatus = 'started' | 'done' | 'failed';
 
@@ -9,9 +9,15 @@ export interface ToolCall {
   line: string;
   category: ToolCategory;
   target?: string;
+  act?: ToolAct;
+  args?: string;
   raw: unknown;
   status: ToolStatus;
   output?: unknown;
+  // Came by the live stream: it runs until its turn ends.
+  live?: boolean;
+  // Its turn ended with no result.
+  cut?: boolean;
 }
 
 const MAX_LINE = 80;
@@ -79,44 +85,121 @@ export function failureText(output: unknown): string | null {
   return line ? shorten(line) : null;
 }
 
-const SEGMENTS = 3;
+export type ToolState = 'done' | 'failed' | 'waiting' | 'running' | 'cut';
 
-function count(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
+// The permission or the question a call is held on.
+export type Ask = Pick<PendingPermission, 'line' | 'question'>;
+
+export function toolState(tool: ToolCall, waiting: boolean, cut: boolean): ToolState {
+  if (tool.status !== 'started') return tool.status;
+  if (waiting) return 'waiting';
+  return cut || tool.cut ? 'cut' : 'running';
 }
 
-// A stretch of calls in a few words: "Edited 3 files, explored 8 files, 7 searches +2". A file
-// counts once, as edited when it was also read; the segments come in order of first appearance.
-export function workSummary(tools: Pick<ToolCall, 'id' | 'category' | 'target'>[]): string {
-  const files = new Map<ToolCategory, Set<string>>();
-  const counts = new Map<ToolCategory, number>();
-  const order: ToolCategory[] = [];
+type Call = { tool: ToolCall; state: ToolState; ask?: Ask | undefined };
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+// What the calls done did: those of one `many` joined, those of one `key` counting once.
+function didSegments(tools: ToolCall[]): string[] {
+  const groups = new Map<string, { act: ToolAct; keys: Set<string> }>();
   for (const tool of tools) {
-    if (!order.includes(tool.category)) order.push(tool.category);
-    counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1);
-    const seen = files.get(tool.category) ?? new Set<string>();
-    seen.add(tool.target ?? `#${tool.id}`);
-    files.set(tool.category, seen);
+    const act = tool.act ?? { text: plainLine(tool.line) };
+    const group = act.many ?? act.text;
+    const known = groups.get(group) ?? { act, keys: new Set<string>() };
+    known.keys.add(act.key ?? tool.id);
+    groups.set(group, known);
   }
-  for (const target of files.get('edit') ?? []) files.get('read')?.delete(target);
-  const phrases = order.flatMap((category): string[] => {
-    const n = counts.get(category) ?? 0;
-    const distinct = files.get(category)?.size ?? 0;
-    switch (category) {
-      case 'edit':
-        return [`edited ${count(distinct, 'file')}`];
-      case 'read':
-        return distinct > 0 ? [`explored ${count(distinct, 'file')}`] : [];
-      case 'search':
-        return [count(n, 'search', 'searches')];
-      case 'run':
-        return [`ran ${count(n, 'command')}`];
-      case 'other':
-        return [count(n, 'other call')];
+  return [...groups.values()].map(({ act, keys }) =>
+    visible(keys.size > 1 && act.many ? act.many.replace('{n}', String(keys.size)) : act.text),
+  );
+}
+
+const STATUSES = ['waiting', 'failed', 'running', 'cut'] as const;
+
+export function askText({ line, question }: Ask): string {
+  const asked = question?.questions[0]?.text;
+  return asked
+    ? `waiting for your answer: ${visible(asked)}`
+    : `waiting for your permission: ${plainLine(line)}`;
+}
+
+function statusText(state: (typeof STATUSES)[number], calls: Call[]): string {
+  const tools = calls.map((call) => call.tool);
+  const [tool] = tools;
+  const one = tools.length === 1;
+  const now = visible(tool!.act?.now ?? plainLine(tool!.line));
+  const many = `${tools.length} calls`;
+  switch (state) {
+    case 'waiting': {
+      const asked = calls.flatMap((call) => (call.ask ? [askText(call.ask)] : []));
+      if (asked.length === tools.length) return `⏸ ${asked.join(' · ')}`;
+      return one
+        ? `⏸ waiting for your permission: ${now}`
+        : `⏸ ${many} waiting for your permission`;
     }
+    case 'failed': {
+      if (!one) return `✗ ${many} failed`;
+      const failure = failureText(tool!.output);
+      return `✗ failed: ${now}${failure ? ` · ${failure}` : ''}`;
+    }
+    case 'running':
+      return one ? `${now}…` : `${many} running…`;
+    case 'cut':
+      return one ? `not finished: ${now}` : `${many} not finished`;
+  }
+}
+
+// A stretch of calls in a sentence: what was done, its first part apart, then every call not done.
+export function toolSummary(calls: Call[]): {
+  first: string;
+  rest: string;
+  statuses: { state: ToolState; text: string }[];
+} {
+  const of = (state: ToolState) => calls.filter((call) => call.state === state);
+  const [first = '', ...others] = didSegments(of('done').map((call) => call.tool));
+  const statuses = STATUSES.flatMap((state) => {
+    const held = of(state);
+    return held.length > 0 ? [{ state, text: statusText(state, held) }] : [];
   });
-  const shown = phrases.slice(0, SEGMENTS).join(', ');
-  const rest = phrases.length - SEGMENTS;
-  const line = rest > 0 ? `${shown} +${rest}` : shown;
-  return line.charAt(0).toUpperCase() + line.slice(1);
+  if (!first && statuses[0]) {
+    statuses[0].text = statuses[0].text.replace(/[a-z]/, (letter) => letter.toUpperCase());
+  }
+  return { first: capital(first), rest: others.map((each) => `, ${each}`).join(''), statuses };
+}
+
+const RUCHER_TOOL = /^mcp__(?:rucher|plugin_rucher_[^_]+)__/;
+const MCP_SERVER = /^mcp__(.+?)__.+$/;
+
+// A Rucher tool by its own name, any other MCP tool by its server: its argument names the tool.
+export function toolLabel(name: string): string {
+  const own = name.replace(RUCHER_TOOL, '');
+  const server = MCP_SERVER.exec(own)?.[1];
+  return server?.replace(/^(?:claude_ai_|plugin_[^_]+_)/, '').replaceAll('_', ' ') ?? own;
+}
+
+const PATH_PARTS = 3;
+
+// A file's path keeps its end.
+export function shortArgs({ args, category }: ToolCall): string | null {
+  if (!args) return null;
+  const file = (category === 'read' || category === 'edit') && /^[/…]/.test(args);
+  const parts = args.split('/');
+  return visible(
+    file && parts.length > PATH_PARTS + 1 ? `…/${parts.slice(-PATH_PARTS).join('/')}` : args,
+  );
+}
+
+// "Allow → session" reads as a scope: the session as a recipient is said in words.
+export function replyParts({ text, to }: Pick<ReplyLine, 'text' | 'to'>): {
+  answer: string;
+  rest: string;
+} {
+  const at = text.indexOf(' → ');
+  if (at < 0) return { answer: text, rest: '' };
+  const answer = text.slice(0, at);
+  const after = text.slice(at + 3);
+  if (to.type !== 'session') return { answer, rest: ` → ${after}` };
+  const acting = after.startsWith('session is ');
+  return { answer, rest: acting ? ` · the ${after}` : ` · sent to the ${after}` };
 }

@@ -9,7 +9,7 @@ import {
 } from 'vue';
 import { focusComposer } from './focus.ts';
 
-export type FoldKind = 'thought' | 'tool' | 'job' | 'reply' | 'event' | 'context';
+export type FoldKind = 'thought' | 'tool' | 'call' | 'job' | 'reply' | 'event' | 'context';
 
 // The open lines of one thread, by member id.
 export type Folds = Set<string>;

@@ -1,7 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import type { ToolCategory } from '@rucher/protocol';
-import { activityLine, isCompacting, workingRow } from '../src/chat/activity.ts';
-import { gutterLabel } from '../src/chat/gutter.ts';
+import { activityLine, canRun, isCompacting, turnRuns, workingRow } from '../src/chat/activity.ts';
 import {
   addContext,
   addUserMessage,
@@ -20,8 +18,23 @@ import {
   visibleItems,
   workItems,
   applyReply,
+  cutCalls,
+  forgetLive,
+  openCalls,
 } from '../src/chat/thread.ts';
-import { failureDetail, failureText, lineParts, rawText, workSummary } from '../src/chat/tools.ts';
+import {
+  type Ask,
+  failureDetail,
+  failureText,
+  lineParts,
+  rawText,
+  replyParts,
+  shortArgs,
+  toolLabel,
+  type ToolState,
+  toolState,
+  toolSummary,
+} from '../src/chat/tools.ts';
 
 const session = 's1';
 
@@ -435,48 +448,12 @@ test('the activity line reads the runner: its permission, its running call, its 
 });
 
 test('the working row closes the thread while the runner works, or waits on a permission', () => {
-  const thread = newThread('full');
-  expect(workingRow(thread, false, undefined)).toBeNull();
-  expect(workingRow(undefined, true, undefined)).toEqual({ waiting: false, text: 'working…' });
-  expect(workingRow(thread, true, undefined)).toEqual({ waiting: false, text: 'thinking…' });
-  applyEvent(thread, { type: 'delta', session, messageId: 'm0', text: 'Wri' });
-  expect(workingRow(thread, true, undefined)).toEqual({ waiting: false, text: 'working… writes' });
-  thread.items.pop();
-  applyEvent(thread, {
-    type: 'tool',
-    session,
-    id: 't1',
-    name: 'Bash',
-    line: 'runs `pnpm test`',
-    category: 'run',
-    raw: { command: 'pnpm test' },
-    status: 'started',
+  expect(workingRow(false, undefined)).toBeNull();
+  expect(workingRow(true, undefined)).toEqual({ waiting: false, text: 'Working…' });
+  expect(workingRow(true, { line: 'runs `rm -rf dist`' } as never)).toEqual({
+    waiting: true,
+    text: 'Waiting for permission: runs rm -rf dist',
   });
-  expect(workingRow(thread, true, undefined)).toEqual({
-    waiting: false,
-    text: 'working… runs pnpm test',
-  });
-  expect(
-    workingRow(thread, true, {
-      id: 'p1',
-      tool: 'Bash',
-      line: 'runs `rm -rf dist`',
-      category: 'run',
-      raw: { command: 'rm -rf dist' },
-      toolCallId: 'p1',
-    }),
-  ).toEqual({ waiting: true, text: 'waiting for permission: runs rm -rf dist' });
-});
-
-test('the gutter names the role of each line', () => {
-  const message = (role: 'user' | 'assistant') =>
-    ({ kind: 'message', id: 'm', role, text: 't', streaming: false, reasoning: null }) as const;
-  expect(gutterLabel(message('user'), 'main', false, true)).toBe('›');
-  expect(gutterLabel(message('user'), 'plan-a', true, true)).toBe('#');
-  expect(gutterLabel(message('user'), 'plan-a', true, false)).toBe('›');
-  expect(gutterLabel(message('assistant'), 'plan-a', true, false)).toBe('plan-a');
-  expect(gutterLabel({ kind: 'event', id: 'e', text: 'x' }, 'main', false, false)).toBe('server');
-  expect(gutterLabel({ kind: 'notice', id: 'n', text: 'x' }, 'main', false, false)).toBe('!');
 });
 
 test('a message of kind event is an event line, not a user message', () => {
@@ -639,31 +616,196 @@ test('the thought row sums the times it has, and names none it lacks', () => {
   expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought for 1m 35s');
 });
 
-test('a stretch sums up in a few words by category, files once, the first three segments then +N', () => {
-  const calls = (...list: [ToolCategory, string?][]) =>
-    list.map(([category, target], index) => ({
-      id: `c${index}`,
-      category,
-      ...(target === undefined ? {} : { target }),
-    }));
+const act = (text: string, now: string, many?: string, key?: string) => ({
+  text,
+  now,
+  ...(many ? { many } : {}),
+  ...(key ? { key } : {}),
+});
+const summed = (id: string, state: ToolState, wording: ReturnType<typeof act>, ask?: Ask) => ({
+  ask,
+  tool: {
+    id,
+    name: 'Bash',
+    line: 'runs',
+    category: 'run' as const,
+    act: wording,
+    raw: null,
+    status: state === 'done' || state === 'failed' ? state : ('started' as const),
+    ...(state === 'failed' ? { output: 'Denied from a Rucher client\nmore' } : {}),
+  },
+  state,
+});
+const read = (file: string) => act(`read ${file}`, `reading ${file}`, 'read {n} files', file);
+const ran = act('ran a command', 'running a command', 'ran {n} commands');
+
+test('a stretch says what was done, one segment per many, a key counting once', () => {
   expect(
-    workSummary(
-      calls(
-        ['read', '/a.ts'],
-        ['read', '/a.ts'],
-        ['read', '/b.ts'],
-        ['edit', '/b.ts'],
-        ['edit', '/c.ts'],
-        ['search'],
-        ['search'],
-      ),
-    ),
-  ).toBe('Explored 1 file, edited 2 files, 2 searches');
-  expect(workSummary(calls(['run'], ['run'], ['search'], ['other'], ['edit', '/a.ts']))).toBe(
-    'Ran 2 commands, 1 search, 1 other call +1',
+    toolSummary([
+      summed('1', 'done', read('a.ts')),
+      summed('2', 'done', ran),
+      summed('3', 'done', read('a.ts')),
+      summed('4', 'done', read('b.ts')),
+      summed('5', 'done', act('launched nuxt-player', 'launching nuxt-player')),
+    ]),
+  ).toEqual({
+    first: 'Read 2 files',
+    rest: ', ran a command, launched nuxt-player',
+    statuses: [],
+  });
+  expect(
+    toolSummary([summed('1', 'done', read('a.ts')), summed('2', 'done', read('a.ts'))]).first,
+  ).toBe('Read a.ts');
+});
+
+test('a call not done never reads as done', () => {
+  for (const [state, text] of [
+    ['waiting', '⏸ Waiting for your permission: running a command'],
+    ['failed', '✗ Failed: running a command · Denied from a Rucher client'],
+    ['running', 'Running a command…'],
+    ['cut', 'Not finished: running a command'],
+  ] as const) {
+    expect(toolSummary([summed('1', state, ran)])).toEqual({
+      first: '',
+      rest: '',
+      statuses: [{ state, text }],
+    });
+  }
+  expect(toolSummary([summed('1', 'done', read('a.ts')), summed('2', 'waiting', ran)])).toEqual({
+    first: 'Read a.ts',
+    rest: '',
+    statuses: [{ state: 'waiting', text: '⏸ waiting for your permission: running a command' }],
+  });
+  const [started] = [summed('1', 'running', ran).tool];
+  expect(toolState(started!, true, true)).toBe('waiting');
+  expect(toolState(started!, false, true)).toBe('cut');
+  expect(toolState({ ...started!, cut: true }, false, false)).toBe('cut');
+});
+
+test('a held call says what is asked, a question waits for an answer', () => {
+  const asked = summed('1', 'waiting', ran, { line: 'runs `pnpm add ioredis`' });
+  expect(toolSummary([asked]).statuses[0]!.text).toBe(
+    '⏸ Waiting for your permission: runs pnpm add ioredis',
   );
-  expect(workSummary(calls(['other'], ['other']))).toBe('2 other calls');
-  expect(workSummary([])).toBe('');
+  const question = {
+    line: 'uses AskUserQuestion',
+    question: {
+      questions: [{ text: 'Which store?', header: '', options: [], multiSelect: false }],
+    },
+  };
+  expect(toolSummary([summed('1', 'waiting', ran, question)]).statuses[0]!.text).toBe(
+    '⏸ Waiting for your answer: Which store?',
+  );
+  expect(workingRow(true, question as never)!.text).toBe('Waiting for your answer: Which store?');
+});
+
+test('a call from the live stream stays running until its turn ends or the client loses it', () => {
+  const thread = newThread('full');
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 'c1',
+    name: 'Bash',
+    line: 'runs',
+    category: 'run',
+    raw: {},
+    status: 'started',
+  });
+  const calls = () => thread.items.flatMap((item) => (item.kind === 'tools' ? item.tools : []));
+  expect(calls()[0]!.live).toBe(true);
+  forgetLive(thread);
+  expect(calls()[0]!.live).toBeUndefined();
+});
+
+test('the status view says whether a turn is on, for a terminal session and its agents', () => {
+  const view = (turn: string | null, status: string, live = true) =>
+    ({
+      activity: 'idle',
+      view: {
+        status: live ? 'running' : 'idle',
+        holder: live ? 'terminal' : 'none',
+        turn,
+        agents: [{ name: 'a', status }],
+      },
+    }) as never;
+  expect(turnRuns(view('working', 'answer'), null)).toBe(true);
+  expect(turnRuns(view('waiting', 'answer'), null)).toBe(true);
+  expect(turnRuns(view(null, 'running'), null)).toBe(false);
+  expect(turnRuns(view(null, 'running'), 'a')).toBe(true);
+  expect(turnRuns(view('working', 'answer'), 'a')).toBe(false);
+  // Stored by a session that ended.
+  expect(turnRuns(view('working', 'running', false), null)).toBe(false);
+  expect(turnRuns(view('working', 'running', false), 'a')).toBe(false);
+  expect(turnRuns({ activity: 'running', view: null }, null)).toBe(true);
+  expect(turnRuns(undefined, null)).toBe(false);
+  const terminal = { served: false, running: false };
+  expect(canRun({ live: true }, terminal, view(null, 'answer'), null)).toBe(true);
+  expect(canRun({ live: true }, terminal, view('working', 'running', false), null)).toBe(false);
+  expect(canRun({ live: true }, terminal, view('working', 'running', false), 'a')).toBe(false);
+  expect(canRun({}, terminal, view('working', 'answer'), null)).toBe(true);
+  expect(canRun({}, { served: true, running: false }, undefined, null)).toBe(false);
+  expect(canRun({ live: true }, { served: true, running: false }, undefined, null)).toBe(true);
+});
+
+test('a call can run until an answer or a reread message comes after it, or its turn ends', () => {
+  const thread = newThread('full');
+  const tool = (id: string) =>
+    applyEvent(thread, {
+      type: 'tool',
+      session,
+      id,
+      name: 'Bash',
+      line: 'runs',
+      category: 'run',
+      raw: {},
+      status: 'started',
+    });
+  tool('c1');
+  applyEvent(thread, say('a1', 'assistant', 'Done.'));
+  tool('c2');
+  // A message sent meanwhile to someone else leaves it running.
+  addUserMessage(thread, 'sent-1', '@cache go');
+  expect([...openCalls(thread)]).toEqual(['c2']);
+  cutCalls(thread);
+  const calls = thread.items.flatMap((item) => (item.kind === 'tools' ? item.tools : []));
+  expect(calls.map((each) => each.cut)).toEqual([true, true]);
+});
+
+test('a message forced into the running turn says it was read during it', () => {
+  const thread = newThread('full');
+  const queued = (messageId: string, state: 'queued' | 'forced') =>
+    applyEvent(thread, { type: 'queued', session, messageId, text: 'x', state, at: '' });
+  queued('u1', 'forced');
+  queued('u2', 'queued');
+  applyEvent(thread, say('u1', 'user', 'x'));
+  applyEvent(thread, say('u2', 'user', 'x'));
+  expect(thread.items.map((item) => item.kind === 'message' && item.during === true)).toEqual([
+    true,
+    false,
+  ]);
+});
+
+test('a reply to the session names it as the recipient, never as a scope', () => {
+  const session = { type: 'session' as const, name: null };
+  expect(replyParts({ text: 'Allow → session', to: session })).toEqual({
+    answer: 'Allow',
+    rest: ' · sent to the session',
+  });
+  expect(replyParts({ text: 'Apply → session is applying cart', to: session }).rest).toBe(
+    ' · the session is applying cart',
+  );
+  expect(replyParts({ text: 'redis → cart', to: { type: 'agent', name: 'cart' } }).rest).toBe(
+    ' → cart',
+  );
+});
+
+test('a long path keeps its end, a command stays whole', () => {
+  const tool = { id: 'c', name: 'Read', line: 'reads', raw: null, status: 'done' as const };
+  const args = '/home/x/repo/pages/product/[id].vue';
+  expect(shortArgs({ ...tool, category: 'read', args })).toBe('…/pages/product/[id].vue');
+  expect(shortArgs({ ...tool, category: 'run', args })).toBe(args);
+  expect(toolLabel('mcp__rucher__agent_create')).toBe('agent_create');
+  expect(toolLabel('mcp__plugin_playwright_playwright__browser_click')).toBe('playwright');
 });
 
 test('history entries carry their reasoning and calls, with the error as the output', () => {
@@ -1040,12 +1182,12 @@ test('history joins the live thread by the ids of the messages, read together or
 test('a compaction is said whether or not a turn runs; a permission still comes first', () => {
   const permission = { line: 'runs `ls`' } as never;
   expect(activityLine(undefined, false, undefined, true)).toBe('⏳ compacting…');
-  expect(workingRow(undefined, false, undefined, true)).toEqual({
+  expect(workingRow(false, undefined, true)).toEqual({
     waiting: false,
-    text: 'compacting…',
+    text: 'Compacting…',
   });
   expect(activityLine(undefined, true, permission, true)).toContain('permission');
-  expect(workingRow(undefined, true, permission, true)?.waiting).toBe(true);
+  expect(workingRow(true, permission, true)?.waiting).toBe(true);
 });
 
 test('the snapshot tells a compaction begun before the client came, until an event says more', () => {

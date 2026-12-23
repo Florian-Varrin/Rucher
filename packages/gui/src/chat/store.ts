@@ -24,7 +24,9 @@ import {
   applyJob,
   applyReply,
   type ChatEvent,
+  cutCalls,
   endTurn,
+  forgetLive,
   loadHistory,
   marked,
   newThread,
@@ -441,6 +443,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   function resetThreads(): void {
     for (const each of Object.values(threads)) {
       endTurn(each);
+      forgetLive(each);
       each.queued = [];
       if (each.history === 'loaded') resetThread(each);
     }
@@ -503,6 +506,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         if (event.turn !== 'working') {
           const target = { session: event.session, agent: event.agent ?? null };
           endTurn(thread(target));
+          if (event.turn !== 'waiting') cutCalls(thread(target));
           // An agent's end is pulled once, from agent.status.
           if (!event.agent) pull(target);
         }
@@ -511,6 +515,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         if (event.activity !== 'working' && event.activity !== 'waiting') {
           const target = { session: event.session, agent: event.agent };
           endTurn(thread(target));
+          cutCalls(thread(target));
           pull(target);
           pull({ session: event.session, agent: null });
         }

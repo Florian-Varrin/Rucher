@@ -1,180 +1,97 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import FoldLine from './FoldLine.vue';
 import { useFold } from './folds.ts';
-import {
-  failureDetail,
-  failureText,
-  lineParts,
-  plainLine,
-  rawText,
-  type ToolCall,
-  workSummary,
-} from './tools.ts';
+import ToolRow from './ToolRow.vue';
+import { type Ask, type ToolCall, toolState, toolSummary } from './tools.ts';
 
-const props = defineProps<{ tools: ToolCall[]; waiting: (tool: ToolCall) => boolean }>();
-const { open, line: head } = useFold('tool', () => props.tools.map((tool) => tool.id));
+const props = defineProps<{
+  tools: ToolCall[];
+  waiting: (tool: ToolCall) => Ask | boolean | undefined;
+  // No result, and none can come.
+  cut?: ((tool: ToolCall) => boolean) | undefined;
+}>();
+const { open, line } = useFold('tool', () => props.tools.map((tool) => tool.id));
 
-interface Line {
-  tool: ToolCall;
-  mark: '' | '✗' | '⏸' | '…';
-  failure: string | null;
-  // What the line cuts: the whole input and error, shown once the group is open.
-  raw: string | null;
-  error: string | null;
-}
-
-const lines = computed<Line[]>(() =>
+const calls = computed(() =>
   props.tools.map((tool) => {
-    const waiting = tool.status === 'started' && props.waiting(tool);
-    const failure = tool.status === 'failed' ? failureText(tool.output) : null;
-    const raw = rawText(tool.raw);
-    const error = tool.status === 'failed' ? failureDetail(tool.output) : null;
+    const held = props.waiting(tool);
     return {
       tool,
-      mark: tool.status === 'failed' ? '✗' : waiting ? '⏸' : tool.status === 'started' ? '…' : '',
-      failure,
-      raw,
-      error: error !== failure ? error : null,
+      state: toolState(tool, Boolean(held), props.cut?.(tool) === true),
+      ask: typeof held === 'object' ? held : undefined,
     };
   }),
 );
-
-// The group's line sums the calls up, and keeps what needs an eye: the call running, a failure, a
-// pending gesture.
-const summary = computed(() => workSummary(props.tools));
-const running = computed(() => {
-  const tool = props.tools.at(-1);
-  return tool?.status === 'started' && !props.waiting(tool) ? plainLine(tool.line) : null;
-});
-const failed = computed(() => lines.value.filter((line) => line.mark === '✗'));
-const waitingLine = computed(() => lines.value.find((line) => line.mark === '⏸'));
-const opens = computed(
-  () =>
-    props.tools.length > 1 || lines.value.some((line) => line.raw !== null || line.error !== null),
-);
+const summary = computed(() => toolSummary(calls.value));
 </script>
 
 <template>
   <div class="tools" data-testid="tool-group" :data-count="tools.length">
-    <button
-      type="button"
-      class="head"
-      v-bind="opens ? head : {}"
-      :aria-label="`${tools.length} tool calls: ${summary}`"
-      data-testid="tool-group-toggle"
-      :disabled="!opens"
-    >
-      <span class="chevron" aria-hidden="true">{{ opens ? (open ? '▾' : '▸') : '·' }}</span>
-      <svg class="icon" viewBox="0 0 18 18" aria-hidden="true">
-        <path d="M3 5l4 4-4 4M9.5 13H15" />
-      </svg>
-      <span class="summary" data-testid="tool-group-summary">{{ summary }}</span>
-      <span v-if="running" class="pending" data-testid="tool-group-running">· {{ running }} …</span>
-      <span v-if="failed.length > 0" class="failed" data-testid="tool-group-failed"
-        >✗
-        {{
-          failed.length === 1 && failed[0]!.failure ? failed[0]!.failure : `${failed.length} failed`
-        }}</span
-      >
-      <span v-if="waitingLine" class="waiting" data-testid="tool-group-waiting"
-        >⏸ waiting for your permission</span
-      >
-    </button>
-    <ul v-if="open && opens" data-testid="tool-group-calls">
-      <li v-for="line in lines" :key="line.tool.id" :data-status="line.tool.status">
-        <div class="call">
-          <span class="line" data-testid="tool-line"
-            ><template v-for="(part, index) in lineParts(line.tool.line)" :key="index"
-              ><code v-if="part.code">{{ part.text }}</code
-              ><template v-else>{{ part.text }}</template></template
-            ></span
-          >
-          <span v-if="line.mark === '✗'" class="failed">✗ {{ line.failure ?? 'failed' }}</span>
-          <span v-else-if="line.mark === '⏸'" class="waiting">⏸</span>
-          <span v-else-if="line.mark === '…'" class="pending">…</span>
-        </div>
-        <pre v-if="line.raw" data-testid="tool-detail">{{ line.raw }}</pre>
-        <pre v-if="line.error" class="failed" data-testid="tool-error">{{ line.error }}</pre>
+    <FoldLine icon="tools" chevron :open="open" v-bind="line" data-testid="tool-group-toggle">
+      <span class="line">
+        <span v-if="summary.first" class="summary" data-testid="tool-group-summary"
+          ><span class="strong">{{ summary.first }}</span
+          >{{ summary.rest }}</span
+        >
+        <span
+          v-for="status in summary.statuses"
+          :key="status.state"
+          class="status"
+          :class="status.state"
+          :data-testid="`tool-group-${status.state}`"
+          >{{ status.text }}</span
+        >
+      </span>
+    </FoldLine>
+    <ul v-if="open" class="detail" data-testid="tool-group-calls">
+      <li v-for="call in calls" :key="call.tool.id" :data-status="call.tool.status">
+        <ToolRow :tool="call.tool" :state="call.state" :ask="call.ask" />
       </li>
     </ul>
   </div>
 </template>
 
+<style scoped src="./line.css"></style>
 <style scoped>
-.tools {
-  font-size: var(--fs-s);
-  color: var(--muted, #9c9c96);
-}
-.head {
-  all: unset;
-  display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
-  width: 100%;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.head:disabled {
-  cursor: default;
-}
-.head:focus {
-  outline: 2px solid var(--focus);
-}
-.chevron {
-  width: 0.8em;
-}
-.icon {
-  flex: none;
-  align-self: center;
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 .line {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.line > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-code {
-  font-family: var(--mono);
-}
+/* What still needs an eye is cut last. */
 .summary {
-  flex: none;
+  flex: 0 1000 auto;
 }
-.pending {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.status {
+  flex: 0 1 auto;
 }
-.failed {
-  color: var(--danger, #f87171);
+.summary ~ .status {
+  max-width: 55%;
 }
-.waiting {
-  color: var(--accent, #f59e0b);
+.status.failed {
+  color: var(--danger);
+}
+.status.waiting {
+  color: var(--accent);
+}
+/* What is asked is read whole: it is said nowhere else in the thread. */
+.line:has(.waiting) {
+  flex-wrap: wrap;
+}
+.line > .status.waiting {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 ul {
   list-style: none;
-  margin: 0.2rem 0 0 1.2rem;
-  padding: 0;
-}
-li + li {
-  margin-top: 0.15rem;
-}
-.call {
-  display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
-  white-space: nowrap;
-}
-pre {
-  margin: 0.1rem 0 0.2rem 1rem;
-  font-family: var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 16rem;
-  overflow-y: auto;
 }
 </style>

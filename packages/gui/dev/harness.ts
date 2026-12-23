@@ -12,6 +12,7 @@ import type {
   StartOpts,
   ToolCategory,
 } from '@rucher/protocol';
+import { mockCall } from '../src/mock/history.ts';
 
 export interface TranscriptEntry {
   id: string;
@@ -182,7 +183,7 @@ class ScriptedRunner implements Runner {
       const id = randomUUID();
       const tool = {
         id: `tool-${id}`,
-        name: 'Bash',
+        ...mockCall('Bash', { command }),
         line: `runs \`${command}\``,
         category: 'run' as const,
         raw: { command },
@@ -205,6 +206,8 @@ class ScriptedRunner implements Runner {
         tool: tool.name,
         line: tool.line,
         category: tool.category,
+        act: tool.act,
+        args: command,
         raw: tool.raw,
         toolCallId: tool.id,
         cause: 'mode',
@@ -232,9 +235,7 @@ class ScriptedRunner implements Runner {
             event: {
               type: 'tool',
               id,
-              name: call.name,
-              line: `uses ${call.name}`,
-              category: 'other',
+              ...mockCall(call.name, call.input),
               raw: call.input,
               status: 'started',
             },
@@ -244,9 +245,7 @@ class ScriptedRunner implements Runner {
             event: {
               type: 'tool',
               id,
-              name: call.name,
-              line: `uses ${call.name}`,
-              category: 'other',
+              ...mockCall(call.name, call.input),
               raw: null,
               status: call.failed ? 'failed' : 'done',
               output: call.output,
@@ -262,9 +261,7 @@ class ScriptedRunner implements Runner {
                 tools: [
                   {
                     id,
-                    name: call.name,
-                    line: `uses ${call.name}`,
-                    category: 'other',
+                    ...mockCall(call.name, call.input),
                     raw: call.input,
                     status: call.failed ? 'failed' : 'done',
                     ...(call.failed ? { error: call.output } : {}),

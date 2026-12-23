@@ -17,6 +17,27 @@ const WORK: { name: string; input: Record<string, string>; failed?: string }[] =
 
 // A long conversation, oldest first: each round is a question, two stretches of thinking and calls
 // around a short note, and a reply; a compaction closes every few rounds.
+// The calls of the script, worded as the server does.
+export function mockCall(name: string, input: Record<string, unknown>) {
+  const file = typeof input.file_path === 'string' ? input.file_path : '';
+  const base = file.split('/').at(-1);
+  const acts: Record<string, [text: string, now: string, many: string]> = {
+    Read: [`read ${base}`, `reading ${base}`, 'read {n} files'],
+    Edit: [`edited ${base}`, `editing ${base}`, 'edited {n} files'],
+    Grep: ['searched the code', 'searching the code', 'searched the code'],
+    Bash: ['ran a command', 'running a command', 'ran {n} commands'],
+  };
+  const [text, now, many] = acts[name] ?? [`used ${name}`, `using ${name}`, `used ${name}`];
+  const args = file || input.pattern || input.command;
+  return {
+    name,
+    line: `uses ${name}`,
+    category: 'other' as const,
+    act: { text, now, many, ...(file ? { key: file } : {}) },
+    ...(typeof args === 'string' ? { args } : {}),
+  };
+}
+
 export function longConversation(rounds: number, name: string, tail: Entry[] = []): Entry[] {
   const entries: Entry[] = [];
   const add = (entry: Omit<Entry, 'id' | 'at' | 'context'>): void => {
@@ -43,9 +64,7 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
         tools: [
           {
             id: `${name}-${round}-${index}`,
-            name: call.name,
-            line: `uses ${call.name}`,
-            category: 'other',
+            ...mockCall(call.name, call.input),
             raw: call.input,
             status: 'done',
           },
@@ -65,9 +84,7 @@ export function longConversation(rounds: number, name: string, tail: Entry[] = [
         tools: [
           {
             id: `${name}-${round}-${index + 2}`,
-            name: call.name,
-            line: `uses ${call.name}`,
-            category: 'other',
+            ...mockCall(call.name, call.input),
             raw: call.input,
             status: call.failed ? 'failed' : 'done',
             ...(call.failed ? { error: call.failed } : {}),

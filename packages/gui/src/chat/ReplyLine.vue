@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import FoldLine from './FoldLine.vue';
 import { useFold } from './folds.ts';
 import type { Received, ReplyItem } from './thread.ts';
-import { lineParts } from './tools.ts';
+import { lineParts, replyParts } from './tools.ts';
 
 const props = defineProps<{ item: ReplyItem; received?: Received | undefined }>();
 const { open, line } = useFold('reply', () => [props.item.id]);
+const parts = computed(() => replyParts(props.item.line));
 const state = computed(() => {
   const { state } = props.item.line;
   return state === 'failed' ? 'failed' : state === 'passed-on' ? 'passed on' : null;
@@ -14,29 +16,20 @@ const state = computed(() => {
 
 <template>
   <div class="reply" data-testid="reply-line" :data-state="item.line.state">
-    <button type="button" class="head" v-bind="line">
-      <svg class="icon" viewBox="0 0 18 18" aria-hidden="true">
-        <path d="M4 4v5h10M10.5 5.5L14 9l-3.5 3.5" />
-      </svg>
+    <FoldLine icon="reply" :got="Boolean(received)" v-bind="line">
       <span class="text"
-        ><template v-for="(part, index) in lineParts(item.line.text)" :key="index"
+        ><span class="strong"
+          ><template v-for="(part, index) in lineParts(parts.answer)" :key="index"
+            ><code v-if="part.code">{{ part.text }}</code
+            ><template v-else>{{ part.text }}</template></template
+          ></span
+        ><template v-for="(part, index) in lineParts(parts.rest)" :key="index"
           ><code v-if="part.code">{{ part.text }}</code
           ><template v-else>{{ part.text }}</template></template
         ></span
       >
       <span v-if="state" class="state" :class="item.line.state">{{ state }}</span>
-      <span class="chevron" aria-hidden="true">{{ open ? '▾' : '▸' }}</span>
-      <svg
-        v-if="received"
-        class="got"
-        viewBox="0 0 18 18"
-        role="img"
-        aria-label="received by the session"
-        data-testid="received-mark"
-      >
-        <path d="M9 3v7M6 7.5L9 10.5l3-3M3 11v3.5h12V11" />
-      </svg>
-    </button>
+    </FoldLine>
     <div v-if="open" class="detail" data-testid="line-detail">
       <template v-if="item.line.sent">
         <span class="label">Sent</span>
@@ -54,3 +47,8 @@ const state = computed(() => {
 </template>
 
 <style scoped src="./line.css"></style>
+<style scoped>
+.state.failed {
+  color: var(--danger);
+}
+</style>

@@ -3,7 +3,13 @@ import { memoryTransportPair, type ReportSummaryData } from '@rucher/protocol';
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
 import { createDesk } from '../src/desk/store.ts';
-import { markdownBlocks } from '../src/report/markdown.ts';
+import {
+  type Block,
+  type List,
+  markdownBlocks,
+  markdownSpans,
+  type Span,
+} from '../src/report/markdown.ts';
 import { createReport } from '../src/report/store.ts';
 
 const labels = (data: ReportSummaryData) =>
@@ -106,16 +112,154 @@ test('a plan reads as blocks, a fence nested in a list item kept as code', () =>
   expect(markdownBlocks(plan)).toEqual([
     { type: 'heading', level: 1, text: 'p: the plan as answered' },
     { type: 'heading', level: 2, text: 'Plan' },
-    { type: 'list', ordered: true, items: ['Create it with:'] },
+    { type: 'list', ordered: true, items: [['Create it with:']] },
     {
       type: 'code',
       lang: 'markdown',
       text: 'Requires Go.\n\nBuild with `go build`.',
       indent: 3,
     },
-    { type: 'list', ordered: true, items: ['Check'] },
+    { type: 'list', ordered: true, start: 2, items: [['Check']] },
   ]);
   expect(markdownBlocks('```\nopen')).toEqual([
     { type: 'code', lang: '', text: 'open', indent: 0 },
+  ]);
+});
+
+test('code shows inside bold, and inside a link', () => {
+  expect(markdownSpans('**run `a ** b` now**')).toEqual([
+    {
+      type: 'strong',
+      children: [
+        { type: 'text', text: 'run ' },
+        { type: 'code', text: 'a ** b' },
+        { type: 'text', text: ' now' },
+      ],
+    },
+  ]);
+  expect(markdownSpans('[*`x`*](https://a.b)')).toEqual([
+    {
+      type: 'link',
+      href: 'https://a.b',
+      children: [{ type: 'em', children: [{ type: 'code', text: 'x' }] }],
+    },
+  ]);
+});
+
+test('lists nest by indentation and keep their wrapped lines', () => {
+  const item = (...parts: unknown[]) => parts;
+  const list = (ordered: boolean, ...items: unknown[]) => ({ ordered, items });
+  const source = [
+    '- one',
+    '  wrapped',
+    '  1. sub',
+    '     wrapped too',
+    '     - deeper',
+    '  2. next',
+    '  back to one',
+    '- two',
+    'after',
+  ].join('\n');
+  expect(markdownBlocks(source)).toEqual([
+    {
+      type: 'list',
+      ...list(
+        false,
+        item(
+          'one wrapped',
+          list(true, item('sub wrapped too', list(false, item('deeper'))), item('next')),
+          'back to one',
+        ),
+        item('two'),
+      ),
+    },
+    { type: 'text', text: 'after' },
+  ]);
+});
+
+test('an unclosed marker followed by many spans is read at once', () => {
+  const spans = '`a` *b* **c** [d](https://e.f) '.repeat(3000);
+  const markers = ['**', '*', '***', '[', '`', '](https:', '**[*`', '[]', '*a [] '];
+  const sources = markers.flatMap((marker) => [
+    `${marker} ${spans}`,
+    `${marker}x ${'`a`, '.repeat(5000)}`,
+    `${marker}x `.repeat(3000),
+  ]);
+  sources.push(`${'[*'.repeat(50_000)}${spans}`, `${'*a '.repeat(30_000)}${' a*'.repeat(30_000)}`);
+  const blanks = ' '.repeat(50_000);
+  const started = performance.now();
+  for (const source of sources) markdownSpans(source);
+  for (const start of ['```', '# ', '- ', 'a', '1. a']) {
+    markdownBlocks(`${start}${blanks}\u2028!`);
+    markdownBlocks(`${start}${'\n'.repeat(5000)}x`);
+  }
+  expect(performance.now() - started).toBeLessThan(2000);
+});
+
+test('stars that are not emphasis stay, three are bold and italic', () => {
+  const word = (value: string) => ({ type: 'text', text: value });
+  for (const source of ['*.ts and *.vue', '2 * 3 * 4', 'a ** b ** c', '****', '**open `x`']) {
+    const read = markdownSpans(source)
+      .map((span) => (span.type === 'text' ? span.text : span.type === 'code' ? '`x`' : '?'))
+      .join('');
+    expect(read).toBe(source);
+  }
+  const em = (value: string) => ({ type: 'em', children: [word(value)] });
+  const strong = (...children: unknown[]) => ({ type: 'strong', children });
+  expect(markdownSpans('***both*** and *it*')).toEqual([
+    strong(em('both')),
+    word(' and '),
+    em('it'),
+  ]);
+  expect(markdownSpans('***a** b*')).toEqual([
+    { type: 'em', children: [strong(word('a')), word(' b')] },
+  ]);
+  expect(markdownSpans('**a *b***')).toEqual([strong(word('a '), em('b'))]);
+});
+
+test('a numbered list keeps its numbers, over blank lines and after a code block', () => {
+  const items = (...texts: string[]) => texts.map((text) => [text]);
+  expect(markdownBlocks('1. a\n\n2. b\n\n\n3. c\n\nafter')).toEqual([
+    { type: 'list', ordered: true, items: items('a', 'b', 'c') },
+    { type: 'text', text: 'after' },
+  ]);
+  expect(markdownBlocks('10. a\n```\nx\n```\n11. b')).toEqual([
+    { type: 'list', ordered: true, start: 10, items: items('a') },
+    { type: 'code', lang: '', text: 'x', indent: 0 },
+    { type: 'list', ordered: true, start: 11, items: items('b') },
+  ]);
+});
+
+const spanText = (span: Span): string =>
+  span.type === 'text' || span.type === 'code' ? span.text : span.children.map(spanText).join('');
+const read = (value: string): string => markdownSpans(value).map(spanText).join('');
+const listText = (list: List): string[] =>
+  list.items.flatMap((item) =>
+    item.flatMap((part) => (typeof part === 'string' ? [read(part)] : listText(part))),
+  );
+const blockText = (block: Block): string[] =>
+  block.type === 'list' ? listText(block) : [block.type === 'text' ? read(block.text) : block.text];
+
+test('every word comes out, in the order it came in', () => {
+  const documents = [
+    '1. w1:\n   - w2\n   - w3\n   w4\n2. w5',
+    '- w1\n  - w2\n    - w3\n  w4\n    w5\n  - w6\nw7\n- w8',
+    '- w1\n    - w2\n  1. w3\n  w4\n- w5\n\n  w6\n\n- w7',
+    '    - w1\n- w2\n  w3\n      - w4\n1. w5\n   ```\n   w6\n   ```\n   w7\n   - w8\n# w9\nw10',
+    '- **w1\n  w2** [w3] w4\n  - `w5`\n  *w6*\n\nw7 [w8](https://a.b) w9',
+  ];
+  for (const source of documents) {
+    const out = markdownBlocks(source).flatMap(blockText).join(' ');
+    expect(out.match(/w\d+/g)).toEqual(source.match(/w\d+/g));
+  }
+});
+
+test('a bracket that makes no link opens nothing', () => {
+  const pairs = 'a[0] '.repeat(40);
+  expect(markdownSpans(`${pairs}**bold** [l](https://x.y)`)).toEqual([
+    { type: 'text', text: pairs },
+    { type: 'strong', children: [{ type: 'text', text: 'bold' }] },
+    { type: 'text', text: ' ' },
+    { type: 'link', href: 'https://x.y', children: [{ type: 'text', text: 'l' }] },
   ]);
 });

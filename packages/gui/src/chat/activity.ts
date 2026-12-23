@@ -1,4 +1,4 @@
-import { plainLine } from './tools.ts';
+import { plainLine, visible } from './tools.ts';
 import type {
   ContextGaugeView,
   HarnessCapabilities,
@@ -7,6 +7,7 @@ import type {
   RunnerInfo,
 } from '@rucher/protocol';
 import { activityKey, type DeskState } from '../desk/store.ts';
+import type { TreeSession } from '../tree/tree.ts';
 import { runningTool, type Thread } from './thread.ts';
 
 export const COMPACTING = 'compacting…';
@@ -26,19 +27,19 @@ export function activityLine(
 
 // The row closing the thread while its runner is at work.
 export function workingRow(
-  thread: Thread | undefined,
   running: boolean,
   permission: PendingPermission | undefined,
   compacting = false,
 ): { waiting: boolean; text: string } | null {
   if (permission) {
-    return { waiting: true, text: `waiting for permission: ${permissionLine(permission)}` };
+    const asked = permission.question?.questions[0]?.text;
+    const text = asked
+      ? `Waiting for your answer: ${visible(asked)}`
+      : `Waiting for permission: ${permissionLine(permission)}`;
+    return { waiting: true, text };
   }
-  if (compacting) return { waiting: false, text: COMPACTING };
-  if (!running) return null;
-  const line = workLine(thread);
-  if (line === 'thinking') return { waiting: false, text: 'thinking…' };
-  return { waiting: false, text: line ? `working… ${line}` : 'working…' };
+  if (compacting) return { waiting: false, text: 'Compacting…' };
+  return running ? { waiting: false, text: 'Working…' } : null;
 }
 
 function permissionLine(permission: PendingPermission): string {
@@ -144,4 +145,35 @@ export function isCompacting(
     state.compactions[activityKey(session, agent)] ??
     runnerOf(state, session, agent)?.compacting === true
   );
+}
+
+// What a process that ended had stored, a turn or an agent's status, stays as it was.
+function ended(session: Pick<TreeSession, 'view'> | undefined): boolean {
+  const view = session?.view;
+  return !!view && view.status !== 'running' && view.holder === 'none';
+}
+
+// Whether a turn is on as the status view tells it: a terminal's session has no runner to ask.
+export function turnRuns(
+  session: Pick<TreeSession, 'view' | 'activity'> | undefined,
+  agent: string | null,
+): boolean {
+  if (!session || ended(session)) return false;
+  if (agent !== null) {
+    return session.view?.agents.find((item) => item.name === agent)?.status === 'running';
+  }
+  if (!session.view) return session.activity !== 'idle';
+  return session.view.turn === 'working' || session.view.turn === 'waiting';
+}
+
+// Whether a started call can still be running. A live one was received as it started.
+export function canRun(
+  call: { live?: boolean | undefined },
+  thread: { served: boolean; running: boolean },
+  session: Pick<TreeSession, 'view' | 'activity'> | undefined,
+  agent: string | null,
+): boolean {
+  if (thread.served) return !!call.live || thread.running;
+  // A terminal's process can end with no event of its turn: nothing received live outlasts it.
+  return !ended(session) && (!!call.live || turnRuns(session, agent));
 }

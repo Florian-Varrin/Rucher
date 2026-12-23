@@ -107,17 +107,22 @@ interface Line {
   open: boolean;
 }
 
-async function lines(thread: Thread, folds: Folds): Promise<Line[]> {
+async function lines(thread: Thread, folds: Folds, calls = false): Promise<Line[]> {
   let html = '';
   for (const item of workItems(thread.items)) {
     const app = createSSRApp(ThreadItem, { item, label: '', waiting: () => false });
     app.provide(FOLDS, () => folds);
     html += await renderToString(app);
   }
-  return [...html.matchAll(/<[^>]*data-fold="([^"]*)"[^>]*>/g)].map(([head, members]) => ({
-    members: members!.split(' '),
-    open: head.includes('aria-expanded="true"'),
-  }));
+  return (
+    [...html.matchAll(/<[^>]*data-fold="([^"]*)"[^>]*>/g)]
+      .map(([head, members]) => ({
+        members: members!.split(' '),
+        open: head.includes('aria-expanded="true"'),
+      }))
+      // A call of an open group has its own line, inside it.
+      .filter((line) => calls || !line.members[0]!.startsWith('call:'))
+  );
 }
 
 const openOf = (list: Line[]) => list.filter((line) => line.open).map((line) => line.members[0]);
@@ -344,4 +349,12 @@ test("a job's mark is that of its last event sent to the session, the never sent
   };
   expect(await marked({})).toBe(true);
   expect(await marked({ pending: true })).toBe(false);
+});
+
+test('a call of an open group opens on its own', async () => {
+  const thread = live();
+  const folds = createFolds();
+  toggleFold(folds, ['tool:call-1', 'tool:call-2']);
+  toggleFold(folds, ['call:call-2']);
+  expect(openOf(await lines(thread, folds, true))).toEqual(['tool:call-1', 'call:call-2']);
 });

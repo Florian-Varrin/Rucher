@@ -1,21 +1,29 @@
 export type Span =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
-  | { type: 'strong'; text: string }
-  | { type: 'em'; text: string }
-  | { type: 'link'; text: string; href: string };
+  | { type: 'strong'; children: Span[] }
+  | { type: 'em'; children: Span[] }
+  | { type: 'link'; href: string; children: Span[] };
+
+export interface List {
+  ordered: boolean;
+  // The first number of an ordered list that does not begin at 1.
+  start?: number;
+  // Each item's texts and sublists, in the order written.
+  items: (string | List)[][];
+}
 
 export type Block =
   | { type: 'heading'; level: number; text: string }
   // indent: the columns the fence sat at, inside a list item.
   | { type: 'code'; lang: string; text: string; indent: number }
-  | { type: 'list'; ordered: boolean; items: string[] }
+  | ({ type: 'list' } & List)
   | { type: 'text'; text: string };
 
-const FENCE = /^( *)(`{3,}|~{3,})\s*([\w+-]*)\s*$/;
-const HEADING = /^(#{1,6})\s+(.*)$/;
-const BULLET = /^[-*]\s+(.*)$/;
-const NUMBERED = /^\d+\.\s+(.*)$/;
+// No two neighbouring parts take the same characters, so that a failing match stays linear.
+const FENCE = /^( *)(`{3,}|~{3,})\s*(?:([\w+-]+)\s*)?$/;
+const HEADING = /^(#{1,6})\s(.*)$/;
+const ITEM = /^( *)([-*]|\d+\.)\s(.*)$/;
 
 function closes(line: string, marker: string): boolean {
   const trimmed = line.trim();
@@ -27,16 +35,23 @@ function closes(line: string, marker: string): boolean {
 export function markdownBlocks(source: string): Block[] {
   const blocks: Block[] = [];
   let text: string[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  // The open list and its sublists, each at the column of its markers.
+  let lists: { indent: number; list: List }[] = [];
+  // A blank line since the last item: only another item keeps the list open.
+  let gap = false;
   const flushText = () => {
-    const joined = text.join('\n').replace(/^\n+|\s+$/g, '');
+    const joined = text.join('\n').replace(/^\n+/, '').trimEnd();
     if (joined) blocks.push({ type: 'text', text: joined });
     text = [];
   };
   const flushList = () => {
-    if (!list) return;
-    blocks.push({ type: 'list', ordered: list.ordered, items: list.items });
-    list = null;
+    if (lists[0]) blocks.push({ type: 'list', ...lists[0].list });
+    lists = [];
+    gap = false;
+  };
+  const addList = (ordered: boolean, marker: string): List => {
+    const start = ordered ? Number.parseInt(marker, 10) : 1;
+    return { ordered, ...(start === 1 ? {} : { start }), items: [] };
   };
   const lines = source.split('\n');
   for (let index = 0; index < lines.length; index++) {
@@ -62,16 +77,45 @@ export function markdownBlocks(source: string): Block[] {
       blocks.push({ type: 'heading', level: heading[1]!.length, text: heading[2]!.trim() });
       continue;
     }
-    const bullet = BULLET.exec(line);
-    const numbered = NUMBERED.exec(line);
-    if (bullet || numbered) {
+    if (lists.length > 0 && line.trim() === '') {
+      gap = true;
+      continue;
+    }
+    const item = ITEM.exec(line);
+    if (item) {
+      gap = false;
       flushText();
-      const ordered = numbered !== null;
-      if (!list || list.ordered !== ordered) {
-        flushList();
-        list = { ordered, items: [] };
+      const [, spaces = '', marker = '', content = ''] = item;
+      const indent = spaces.length;
+      const ordered = marker.endsWith('.');
+      while (lists.length > 1 && indent < lists.at(-1)!.indent) lists.pop();
+      let level = lists.at(-1);
+      if (level && indent > level.indent + 1) {
+        const list = addList(ordered, marker);
+        level.list.items.at(-1)!.push(list);
+        lists.push((level = { indent, list }));
+      } else if (level && level.list.ordered !== ordered) {
+        if (lists.length === 1) {
+          flushList();
+          level = undefined;
+        } else {
+          const list = addList(ordered, marker);
+          lists.at(-2)!.list.items.at(-1)!.push(list);
+          level = lists[lists.length - 1] = { indent, list };
+        }
       }
-      list.items.push((bullet ?? numbered)![1]!);
+      if (!level) lists.push((level = { indent, list: addList(ordered, marker) }));
+      level.list.items.push([content.trimStart()]);
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (lists.length > 0 && !gap && indent > lists[0]!.indent) {
+      while (lists.length > 1 && indent <= lists.at(-1)!.indent) lists.pop();
+      const parts = lists.at(-1)!.list.items.at(-1)!;
+      const last = parts.at(-1);
+      // After a sublist, the line stays after it.
+      if (typeof last === 'string') parts[parts.length - 1] = `${last} ${line.trim()}`;
+      else parts.push(line.trim());
       continue;
     }
     flushList();
@@ -82,20 +126,140 @@ export function markdownBlocks(source: string): Block[] {
   return blocks;
 }
 
-const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\((https?:[^)\s]+)\)/g;
+type Stars = '*' | '**' | '***';
 
-export function markdownSpans(source: string): Span[] {
-  const spans: Span[] = [];
-  let last = 0;
-  for (const match of source.matchAll(INLINE)) {
-    const at = match.index ?? 0;
-    if (at > last) spans.push({ type: 'text', text: source.slice(last, at) });
-    if (match[1] !== undefined) spans.push({ type: 'code', text: match[1] });
-    else if (match[2] !== undefined) spans.push({ type: 'strong', text: match[2] });
-    else if (match[3] !== undefined) spans.push({ type: 'em', text: match[3] });
-    else spans.push({ type: 'link', text: match[4]!, href: match[5]! });
-    last = at + match[0].length;
+interface Opener {
+  kind: Stars | '[';
+  // Where it stands in the output: its text stays there if nothing closes it.
+  at: number;
+}
+
+// Past this, a marker stays as written: the spans are drawn by recursion.
+const MAX_DEPTH = 32;
+const SPECIAL = /[`*[\]]/g;
+const URL_END = /[)\s]/g;
+const SCHEME = /\((https?:)/y;
+const SPACE = /\s/;
+
+const text = (value: string): Span => ({ type: 'text', text: value });
+
+function joined(spans: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const span of spans) {
+    const last = out.at(-1);
+    if (span.type !== 'text') out.push(span);
+    else if (span.text === '') continue;
+    else if (last?.type === 'text') last.text += span.text;
+    else out.push(text(span.text));
   }
-  if (last < source.length) spans.push({ type: 'text', text: source.slice(last) });
-  return spans;
+  return out;
+}
+
+function starred(length: number, children: Span[]): Span {
+  if (length === 1) return { type: 'em', children };
+  return { type: 'strong', children: length === 2 ? children : [{ type: 'em', children }] };
+}
+
+// Code, emphasis and links, read in one pass: the time stays linear whatever is left open.
+export function markdownSpans(source: string): Span[] {
+  const out: Span[] = [];
+  const open: Opener[] = [];
+  const counts = { '*': 0, '**': 0, '***': 0, '[': 0 };
+  let urlEnd = -1;
+  const push = (kind: Opener['kind']): void => {
+    if (open.length < MAX_DEPTH) {
+      open.push({ kind, at: out.length });
+      counts[kind]++;
+    }
+    out.push(text(kind));
+  };
+  const pop = (): Opener => {
+    const opener = open.pop()!;
+    counts[opener.kind]--;
+    return opener;
+  };
+  // Closes as many of the run's stars as openers take, and answers how many are left.
+  const close = (stars: number): number => {
+    const takes = (kind: Opener['kind']): boolean =>
+      kind !== '[' && (stars === 3 || kind === '***' || kind.length === stars);
+    while (stars > 0) {
+      if (!(Object.keys(counts) as Opener['kind'][]).some((k) => counts[k] > 0 && takes(k))) break;
+      while (!takes(open.at(-1)!.kind)) pop();
+      const opener = open.at(-1)!;
+      const used = Math.min(stars, opener.kind.length);
+      const children = joined(out.splice(opener.at + 1));
+      if (used === opener.kind.length) {
+        pop();
+        out.pop();
+      } else {
+        counts[opener.kind]--;
+        opener.kind = '*'.repeat(opener.kind.length - used) as Stars;
+        counts[opener.kind]++;
+        out[opener.at] = text(opener.kind);
+      }
+      out.push(starred(used, children));
+      stars -= used;
+    }
+    return stars;
+  };
+  const link = (at: number): number | null => {
+    SCHEME.lastIndex = at;
+    const scheme = SCHEME.exec(source)?.[1];
+    if (!scheme) return null;
+    const from = at + 1 + scheme.length;
+    if (urlEnd < from) {
+      URL_END.lastIndex = from;
+      urlEnd = URL_END.exec(source)?.index ?? source.length;
+    }
+    return source[urlEnd] === ')' && urlEnd > from ? urlEnd : null;
+  };
+  let last = 0;
+  SPECIAL.lastIndex = 0;
+  for (let match = SPECIAL.exec(source); match; match = SPECIAL.exec(source)) {
+    const at = match.index;
+    const char = match[0];
+    out.push(text(source.slice(last, at)));
+    last = at + 1;
+    if (char === '`') {
+      const end = source.indexOf('`', at + 1);
+      if (end > at + 1) {
+        out.push({ type: 'code', text: source.slice(at + 1, end) });
+        last = end + 1;
+      } else out.push(text(char));
+    } else if (char === '[') {
+      push('[');
+    } else if (char === ']') {
+      const end = counts['['] > 0 ? link(at + 1) : null;
+      if (end === null) {
+        out.push(text(char));
+        // Its bracket opens nothing any more: the text stays.
+        const bracket = open.findLastIndex((opener) => opener.kind === '[');
+        if (bracket >= 0) {
+          open.splice(bracket, 1);
+          counts['[']--;
+        }
+      } else {
+        while (open.at(-1)!.kind !== '[') pop();
+        const opener = pop();
+        const children = joined(out.splice(opener.at + 1));
+        out.pop();
+        out.push({ type: 'link', href: source.slice(at + 2, end), children });
+        last = end + 1;
+      }
+    } else {
+      while (source[last] === '*') last++;
+      let stars = last - at;
+      // A star with a space on the side it would hold is only a star.
+      const opens = last < source.length && !SPACE.test(source[last]!);
+      const closes = at > 0 && !SPACE.test(source[at - 1]!);
+      if (stars <= 3) {
+        if (closes) stars = close(stars);
+        if (stars > 0 && opens) push('*'.repeat(stars) as Stars);
+        else out.push(text('*'.repeat(stars)));
+      } else out.push(text(source.slice(at, last)));
+    }
+    SPECIAL.lastIndex = last;
+  }
+  out.push(text(source.slice(last)));
+  return joined(out);
 }

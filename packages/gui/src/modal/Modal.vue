@@ -212,6 +212,9 @@ function keydown(event: KeyboardEvent): void {
   --border: #34506e;
   --border-strong: #3d648d;
   --field: #14263a;
+  --bubble: #1f3b59;
+  --card: #1f3b59;
+  --danger: #fca5a5;
   background: #14263a;
   border-color: #3d648d;
 }

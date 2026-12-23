@@ -12,7 +12,6 @@ import {
 } from 'vue';
 import { targetRuns } from '../chat/activity.ts';
 import { FOLDS, threadFolds, useKeptSelection } from '../chat/folds.ts';
-import { gutterLabel } from '../chat/gutter.ts';
 import QueuedMessages from '../chat/QueuedMessages.vue';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { workItems } from '../chat/thread.ts';
@@ -289,10 +288,9 @@ defineExpose({ focus });
       <div v-if="target && thread" class="thread" data-testid="item-thread">
         <ol role="log" aria-live="polite">
           <ThreadItem
-            v-for="(message, index) in messages"
+            v-for="message in messages"
             :key="message.id"
             :item="message"
-            :label="gutterLabel(messages[index]!, item.agent!, true, false)"
             :waiting="() => false"
           />
         </ol>

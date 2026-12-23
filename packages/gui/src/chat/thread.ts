@@ -14,6 +14,8 @@ export interface MessageItem {
   // Deltas still arriving: the final chat.message replaces the text.
   streaming: boolean;
   reasoning: Reasoning | null;
+  // Read while a turn ran; the history does not say it.
+  during?: boolean;
   // The id the live stream gave a message the history holds under another one.
   ref?: string;
   // The transcript's time, else when the final live message came.
@@ -233,12 +235,15 @@ function findTool(thread: Thread, id: string): ToolCall | undefined {
 export function mergeTool(thread: Thread, call: ToolCall): void {
   const known = findTool(thread, call.id);
   if (known) {
+    if (call.live) known.live = true;
     known.status = call.status;
     if (call.output !== undefined) known.output = call.output;
     if (call.raw !== null && call.raw !== undefined) {
       known.raw = call.raw;
       known.line = call.line;
       known.category = call.category;
+      if (call.act) known.act = call.act;
+      if (call.args !== undefined) known.args = call.args;
       if (call.target !== undefined) known.target = call.target;
     }
     return;
@@ -306,7 +311,10 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
       item.streaming = false;
       if (at) item.at = at;
       const sent = thread.queued.findIndex((each) => each.id === event.messageId);
-      if (sent >= 0) thread.queued.splice(sent, 1);
+      if (sent >= 0) {
+        if (thread.queued[sent]!.state === 'forced') item.during = true;
+        thread.queued.splice(sent, 1);
+      }
       break;
     }
     case 'queued': {
@@ -344,11 +352,14 @@ export function applyEvent(thread: Thread, event: ChatEvent, at?: string): void 
     }
     case 'tool':
       mergeTool(thread, {
+        live: true,
         id: event.id,
         name: event.name,
         line: event.line,
         category: event.category,
         ...(event.target === undefined ? {} : { target: event.target }),
+        ...(event.act ? { act: event.act } : {}),
+        ...(event.args === undefined ? {} : { args: event.args }),
         raw: event.raw,
         status: event.status,
         ...(event.output === undefined ? {} : { output: event.output }),
@@ -363,6 +374,30 @@ export function endTurn(thread: Thread): void {
   for (const item of thread.items) {
     if (item.kind === 'message') item.streaming = false;
   }
+}
+
+// What streamed live may have ended unheard.
+export function forgetLive(thread: Thread): void {
+  for (const call of thread.items.flatMap(callsOf)) delete call.live;
+}
+
+export function cutCalls(thread: Thread): void {
+  for (const call of thread.items.flatMap(callsOf)) {
+    if (call.status === 'started') call.cut = true;
+  }
+}
+
+// The calls no answer or reread message came after: the only ones that can still be running.
+export function openCalls(thread: Thread): Set<string> {
+  const open = new Set<string>();
+  for (let index = thread.items.length - 1; index >= 0; index--) {
+    const item = thread.items[index]!;
+    if (item.kind === 'tools') for (const call of item.tools) open.add(call.id);
+    else if (item.kind === 'message' && item.text !== '') {
+      if (item.role === 'assistant' || thread.fromHistory.has(item.id)) break;
+    }
+  }
+  return open;
 }
 
 export function applyReply(thread: Thread, line: ReplyLine): void {
@@ -516,6 +551,8 @@ function entryItems(entry: HistoryEntry, jobs: ReadonlyMap<string, JobLine>): En
         line: tool.line,
         category: tool.category,
         ...(tool.target === undefined ? {} : { target: tool.target }),
+        ...(tool.act ? { act: tool.act } : {}),
+        ...(tool.args === undefined ? {} : { args: tool.args }),
         raw: tool.raw,
         status: tool.status,
         ...(tool.error === undefined ? {} : { output: tool.error }),

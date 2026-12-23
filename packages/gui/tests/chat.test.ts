@@ -234,7 +234,7 @@ test('assistant markdown is escaped and keeps a small subset', () => {
     { type: 'text', text: '**bold** <script>' },
   ]);
   expect(markdownSpans('**bold** <script>')).toEqual([
-    { type: 'strong', text: 'bold' },
+    { type: 'strong', children: [{ type: 'text', text: 'bold' }] },
     { type: 'text', text: ' <script>' },
   ]);
 });
@@ -512,7 +512,6 @@ test("the session's thread goes by its name", async () => {
     }),
   );
   expect(html).toMatch(/id="chat-title"[^>]*>cache</);
-  expect(html).toMatch(/class="gutter" title="cache"[^>]*>cache</);
   expect(html).toContain('data-testid="composer-form"');
   expect(html).not.toContain('data-testid="addressee"');
   desk.stop();
@@ -722,6 +721,7 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
           {
             id: 'k1',
             name: 'Read',
+            act: { text: 'read a.ts', now: 'reading a.ts', many: 'read {n} files', key: '/a.ts' },
             line: 'reads `/a.ts`',
             category: 'read',
             target: '/a.ts',
@@ -731,6 +731,7 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
           {
             id: 'k2',
             name: 'Edit',
+            act: { text: 'edited a.ts', now: 'editing a.ts', many: 'edited {n} files' },
             line: 'edits `/a.ts`',
             category: 'edit',
             target: '/a.ts',
@@ -740,6 +741,7 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
           {
             id: 'k3',
             name: 'Grep',
+            act: { text: 'searched the code', now: 'searching the code' },
             line: 'searches',
             category: 'search',
             raw: { pattern: 'x' },
@@ -763,9 +765,11 @@ test('the thread shows each stretch as a Thought row and an action row, and a sp
       }),
     );
   const html = await render();
-  expect(html).toMatch(/data-testid="thought-summary"[^>]*>Thought for 5s</);
-  expect(html).toMatch(/data-testid="tool-group-summary"[^>]*>Edited 1 file, 1 search</);
-  expect(html).toContain('✗ boom');
+  expect(html).toMatch(/>Thought for 5s</);
+  expect(html).toMatch(
+    /data-testid="tool-group-summary"[^>]*><span class="strong"[^>]*>Read a.ts<\/span>, edited a.ts</,
+  );
+  expect(html).toContain('✗ failed: searching the code · boom');
   expect(html).not.toContain('data-testid="reasoning"');
   expect(html).toMatch(/class="spacer" style="height:1600px;"/);
   expect(html).toContain('4 of 44 entries shown');
@@ -847,15 +851,14 @@ test('a tool group sums calls up by category, whatever the tool, and shows its f
     },
   ];
   const html = await renderToString(createSSRApp(ToolGroup, { tools, waiting: () => false }));
-  expect(html).toContain('1 other call');
-  expect(html).toContain('✗ knob stuck');
+  expect(html).toContain('✗ Failed: uses mcp__x__frobnicate · knob stuck');
   const waiting = await renderToString(
     createSSRApp(ToolGroup, {
       tools: [{ ...tools[0]!, status: 'started' as const }],
       waiting: (tool: { id: string }) => tool.id === 'k1',
     }),
   );
-  expect(waiting).toContain('waiting for your permission');
+  expect(waiting).toContain('Waiting for your permission');
 });
 
 test('a detached terminal session is attached before its message, whole and to the main', async () => {
@@ -995,7 +998,7 @@ test('a compaction shows from the click to its line, in the thread', async () =>
   await asked;
   expect(thread.compactAsked).toBe(false);
   const during = await render();
-  expect(during).toMatch(/class="work"[^>]*>compacting…/);
+  expect(during).toMatch(/class="work"[^>]*>Compacting…/);
 
   await until(() => desk.state.compactions[`${session}/`] === false);
   await until(() => thread.items.some((item) => item.kind === 'event'));

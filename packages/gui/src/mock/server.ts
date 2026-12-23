@@ -26,7 +26,7 @@ import workflowsList from '@rucher/protocol/fixtures/workflows.list.json' with {
 import workspaceList from '@rucher/protocol/fixtures/workspace.list.json' with { type: 'json' };
 import { mockGestures, NOT_HANDLED } from './gestures.ts';
 import { withPending } from './pending.ts';
-import { longConversation, pageHistory } from './history.ts';
+import { longConversation, pageHistory, mockCall } from './history.ts';
 
 type Snapshot = MethodResult<'state.snapshot'>;
 type Reference = MethodResult<'ref.list'>['references'][number];
@@ -242,9 +242,7 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
       {
         ...from,
         id: `${id}-${tool}`,
-        name,
-        line: `uses ${name}`,
-        category: 'other',
+        ...mockCall(name, input),
         raw: input,
         status: 'started',
       },
@@ -254,9 +252,7 @@ function turn(from: Record<string, string>, text: string, n: number): Played[] {
       {
         ...from,
         id: `${id}-${tool}`,
-        name,
-        line: `uses ${name}`,
-        category: 'other',
+        ...mockCall(name, input),
         raw: null,
         ...outcome,
       },
