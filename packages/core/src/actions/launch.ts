@@ -1,4 +1,4 @@
-import { type ChainStep, type DeliverInput, RucherError } from '@rucher/protocol';
+import { type ChainStep, type DeliverInput, type Effort, RucherError } from '@rucher/protocol';
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import type { KindDefinition } from '@rucher/protocol';
 import type { Attachment, AttachmentInput } from '@rucher/carnet';
@@ -35,7 +35,7 @@ import { withDeliver } from '../code/deliver.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { WORKSPACE_PROVIDER } from '../domains.ts';
 import type { ProvidedWorkspace } from '../workspace-provider.ts';
-import { promotedMessage, taskLabel } from '@rucher/render';
+import { type EffortReport, promotedMessage, taskLabel, untakenEffortText } from '@rucher/render';
 
 export interface CreateAgentInput {
   name?: string | undefined;
@@ -58,6 +58,8 @@ export interface CreateAgentInput {
   model?: string | undefined;
   harness?: Harness | undefined;
   effort?: string | undefined;
+  // The efforts a model takes, when the harness lists them.
+  efforts?: ((model: string) => readonly string[]) | undefined;
   mission?: string | undefined;
   attachments?: readonly AttachmentInput[] | undefined;
   deliver?: DeliverInput | undefined;
@@ -73,6 +75,10 @@ export interface CreateResult {
   agent: Agent;
   cold: boolean;
   run: ResolvedRun;
+  // An effort set aside because the model does not take it.
+  ignoredEffort?: Effort | undefined;
+  // An effort asked for a fork the interface cannot set it on.
+  unappliedEffort?: { effort: Effort; source: string } | undefined;
   step?: RunStep | undefined;
   // Where the report is kept; none outside a workspace.
   reportPath?: string | undefined;
@@ -196,6 +202,7 @@ function createAgent(
   const parent = {
     harness: (main.harness ?? undefined) as Harness | undefined,
     model: main.model ?? undefined,
+    effort: (main.effort ?? undefined) as Effort | undefined,
   };
   // A step's fork is a fork of the main: its run may only name the main's own.
   if (!cold && !given && step?.run) {
@@ -213,10 +220,24 @@ function createAgent(
     bases,
     context: cold ? 'cold' : 'fork',
     override: given ? { harness: input.harness, model: input.model } : cold ? step?.run : undefined,
+    effort: input.effort as Effort | undefined,
+    stepEffort: step?.run?.effort,
     parent: cold ? undefined : parent,
     interface: 'claude-code',
     config: cold ? configLevels(carnet.env, carnet.workspace) : undefined,
   });
+  // The claude-code interface starts a fork with the Agent call, which takes no effort.
+  const asked = (input.effort as Effort | undefined) ?? step?.run?.effort;
+  const unapplied =
+    !cold && !resolved.server && asked && asked !== parent.effort
+      ? { effort: asked, source: run.effortSource! }
+      : undefined;
+  const takes = run.model && !unapplied ? input.efforts?.(run.model) : undefined;
+  const untaken = !!run.effort && !!takes && !takes.includes(run.effort);
+  // Only what was said at this launch is refused: the rest is set aside.
+  if (untaken && input.effort) {
+    throw new RucherError('INVALID_INPUT', untakenEffortText(run.model!, run.effort!, takes!));
+  }
   if (cold && !input.mission?.trim()) {
     throw new RucherError(
       'MISSION_REQUIRED',
@@ -248,8 +269,7 @@ function createAgent(
       sandbox: input.sandbox,
       harness: run.harness,
       model: run.model,
-      // A fork runs at its main's effort.
-      effort: input.effort ?? (cold ? undefined : (main.effort ?? undefined)),
+      effort: unapplied ? parent.effort : untaken ? undefined : run.effort,
       context: cold ? 'cold' : 'fork',
       mission: input.mission,
       origin: input.origin,
@@ -267,6 +287,8 @@ function createAgent(
     agent,
     cold,
     run,
+    ...(untaken ? { ignoredEffort: run.effort } : {}),
+    ...(unapplied ? { unappliedEffort: unapplied } : {}),
     step: runStepOf(carnet, agent),
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
@@ -295,6 +317,8 @@ export type PromoteInput = Omit<
   repo?: string | undefined;
   // The name of the new agent, when the promotion starts one.
   newName?: string | undefined;
+  // The efforts a model takes, when the harness lists them.
+  efforts?: CreateAgentInput['efforts'];
 };
 
 export interface PromoteResult {
@@ -309,6 +333,8 @@ export interface PromoteResult {
   run?: { run: WorkflowRun; left: boolean } | undefined;
   // The report of the former kind, copied aside.
   kept?: string | undefined;
+  // What became of the effort the promotion asked for.
+  effort?: EffortReport | undefined;
   // The reviewed agent dropped, its worktree taken over by the promoted reviewer.
   handedOver?: string | undefined;
   effects: AgentEffect[];
@@ -500,7 +526,7 @@ function promoteAgent(
   }
   const stepIndex = onPath ? step.index + 1 : undefined;
   const kept = promotedFindings(carnet, session, name);
-  const agent = carnet.agents.promote(session, name, {
+  let agent: ClosedAgent = carnet.agents.promote(session, name, {
     ...input,
     worktree: input.worktree || undefined,
     worktreeRequired:
@@ -515,6 +541,10 @@ function promoteAgent(
     stepIndex,
     untold: server && !!current.harnessRef,
   });
+  const effort = stepEffort(current, nextStep?.run?.effort, input.efforts, server);
+  if (effort && !effort.untakenBy && !effort.unapplied) {
+    agent = { ...agent, ...carnet.agents.setEffort(agent.id, effort.effort) };
+  }
   if (agentAccess(agent) === 'worktree') approvePlan(carnet, current);
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
@@ -530,8 +560,23 @@ function promoteAgent(
     cold: agent.context === 'cold',
     run,
     kept: keptReport,
+    ...(effort ? { effort } : {}),
     effects: server ? promoteEffects(current, agent) : [],
   };
+}
+
+// A step's effort for the agent that continues, checked against its own model.
+function stepEffort(
+  current: Agent,
+  effort: Effort | undefined,
+  efforts: CreateAgentInput['efforts'],
+  server: boolean,
+): (EffortReport & { effort: Effort }) | undefined {
+  if (!effort) return undefined;
+  const said = { effort, source: 'step' };
+  if (!server) return { ...said, unapplied: true };
+  const takes = current.model ? efforts?.(current.model) : undefined;
+  return takes && !takes.includes(effort) ? { ...said, untakenBy: current.model! } : said;
 }
 
 function promotedFindings(carnet: Carnet, session: string, name: string): number[] {
@@ -601,6 +646,7 @@ function promoteAsNew(
       baseCommit,
       worktree,
       deliver: input.deliver,
+      efforts: input.efforts,
       attachments,
       origin: { kind: current.kind, agent: current.name },
     },
@@ -638,6 +684,7 @@ function promoteAsNew(
     replaced: current.name,
     from: current.kind,
     cold: true,
+    ...effortOf(created),
     run,
     effects: server
       ? [
@@ -646,6 +693,12 @@ function promoteAsNew(
         ]
       : [],
   };
+}
+
+function effortOf({ run, ignoredEffort }: CreateResult): Pick<PromoteResult, 'effort'> {
+  if (!run.effort || !run.effortSource) return {};
+  const untakenBy = ignoredEffort ? run.model : undefined;
+  return { effort: { effort: run.effort, source: run.effortSource, untakenBy } };
 }
 
 // A runner is fenced where it started, and a cold one's prompt holds its contract: both restart it.

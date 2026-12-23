@@ -598,6 +598,12 @@ export const LaunchSuggestResultSchema = z.object({
   effort: EffortSchema.nullable(),
   // Where harness and model come from: the main's for a fork, else the config key and its level.
   runSource: z.string(),
+  // The efforts the model takes, under any of its names; absent when the harness does not say.
+  modelEfforts: z.array(EffortSchema).optional(),
+  // Where the effort comes from; null without one.
+  effortSource: z.string().nullable().optional(),
+  // What the human should know of the run, which refuses nothing.
+  notes: z.array(z.string()).optional(),
   // The `then` given, as one line; null without one.
   thenLabel: z.string().nullable(),
   // Chains the kind's then offers, to launch as `then`. None for a workflow or a run, which have
@@ -619,7 +625,13 @@ export const LaunchSuggestResultSchema = z.object({
   targets: z.array(z.string()),
   // What the harness the agent would run on offers; empty when it lists none.
   models: z.array(
-    z.object({ id: z.string(), label: z.string().optional(), default: z.boolean().optional() }),
+    z.object({
+      id: z.string(),
+      label: z.string().optional(),
+      default: z.boolean().optional(),
+      // Empty: the model takes none. Absent: not known.
+      efforts: z.array(EffortSchema).optional(),
+    }),
   ),
   // Why agent.create would refuse these choices as they stand, and unsupported settings.
   problems: z.array(z.string()),

@@ -46,7 +46,7 @@ steps:
 - `kind`: a registered kind.
 - `via`: `promote` (the same agent, `agent_promote`) or `spawn` (a new agent, `agent_start` with `workflow_run`). Every step but the first has one.
 - `then`: the step's own transition, one of its kind's `then`. Without it, the transition is the next step's `via` and kind; on the last step, without it, the agent keeps its kind's whole list.
-- `run`: the step's harness and model, the launch level of the [configuration](config.md#resolution). A fork keeps the main's, so a fork step's `run` may only name the main's own (`RUN_FIXED`), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
+- `run`: the step's harness, model and effort, the launch level of the [configuration](config.md#resolution). A fork keeps the main's harness and model, so a fork step's `run` may only name the main's own (`RUN_FIXED`) but any [effort](config.md#effort), and the claude-code interface runs the `claude-code` harness only (`HARNESS_UNAVAILABLE`).
 - `mode`: `fork` or `cold`, the launch level like `--fork` and `--cold`, which still win when given. Without it, the step takes its kind's default. A step's fork is always a fork of the main, never of the agent before: the main holds the discussion. On a promotion, `mode: cold` starts a new cold agent that takes the old one's place in the run, even when the old one ran cold.
 - `loop`: `{ back, rounds, exhausted }`, a step that sends its work back to the agent before it (see below). It works for any pair of steps: a review sends findings back, any other kind sends its deliverable. `rounds` defaults to `autonomy.budget.reviewRounds` (3). `exhausted`, optional, is one of the kind's `then`, taken only when the rounds are spent with work still to send back.
 
@@ -56,7 +56,7 @@ Workflows load in the same layers as kinds: the built-in ones, yours in `~/.conf
 
 - every step's kind exists and is valid; a workflow never has a kind's name;
 - the first step has no `via` and no `loop`, every other one has a `via`;
-- `via: promote` needs `promote <kind>` in the step before's `then`, and no `run` other than the agent's own, since a promotion keeps its harness and model;
+- `via: promote` needs `promote <kind>` in the step before's `then`, and no harness or model in `run` other than the agent's own, since a promotion keeps them; its effort may differ;
 - `mode: fork` needs `via: spawn`, since a promotion keeps its agent;
 - a step's `then` is one of its kind's, and leads to the next step when there is one;
 - `loop` goes on a `via: spawn` step that has a step before it, with `back: resume source`, which its kind has in its `then`, and an `exhausted` among them too, other than `resume source`;

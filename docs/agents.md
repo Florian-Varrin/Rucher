@@ -95,13 +95,14 @@ Each step is one of your gestures, carried out by the main: `deliver` says how f
 You launch agents; the main agent never does on its own. In Claude Code, one command launches every kind, custom ones included:
 
 ```text
-/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--sandbox <name>] [--worktree] [--deliver <how>]
+/rucher:start <kind|workflow> <task> [--fork|--cold] [--model <model>] [--effort <level>] [--sandbox <name>] [--worktree] [--deliver <how>]
 ```
 
 | Option             | Effect                                                                                                                                    |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `--fork`, `--cold` | the mode, when it differs from the kind's `mode` (review is cold by default, the other built-ins fork)                                    |
 | `--model`          | a cold agent's model, over the [configuration](config.md)                                                                                 |
+| `--effort`         | how hard the model thinks, over the [configuration](config.md#effort)                                                                     |
 | `--sandbox <name>` | a throwaway folder a read-only agent may build and run things in, removed when it closes                                                  |
 | `--worktree`       | a git worktree for a kind whose `access` allows one besides read-only (`free`); implement gets one by default, when you allow worktrees   |
 | `--from <kind>`    | a [workflow](workflows.md) started at that step instead of its first                                                                      |

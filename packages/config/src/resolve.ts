@@ -3,6 +3,7 @@ import {
   type Deliver,
   deliverProblem,
   deliverText,
+  type Effort,
   RucherError,
 } from '@rucher/protocol';
 import { builtInProfileSource, RUCHER_DEFAULTS } from './defaults.ts';
@@ -26,6 +27,8 @@ export interface KeySource {
 export interface ResolvedConfig {
   values: Map<string, unknown>;
   sources: Map<string, KeySource>;
+  /** Who set the effort of a pair: a level writing only the model keeps the one below. */
+  effortSources: Map<string, KeySource>;
   problems: string[];
 }
 
@@ -57,10 +60,12 @@ function write(resolved: ResolvedConfig, source: Source, level: ConfigLevel, ori
   for (const [key, value] of source) {
     resolved.values.set(key, overlay(key, resolved.values.get(key), value));
     resolved.sources.set(key, { level, origin });
+    if (isPair(key) && (value as RunPair).effort)
+      resolved.effortSources.set(key, { level, origin });
   }
 }
 
-type Written = Pick<ResolvedConfig, 'values' | 'sources'>;
+type Written = Pick<ResolvedConfig, 'values' | 'sources' | 'effortSources'>;
 
 // A profile chosen at a level replaces the one below it whole: a key only the lower profile set
 // goes back to the defaults, so bot's deliver never outlives a switch to auto.
@@ -70,6 +75,7 @@ function dropLowerProfile(resolved: ResolvedConfig, defaults: Written): void {
     if (defaults.values.has(key)) {
       resolved.values.set(key, defaults.values.get(key));
       resolved.sources.set(key, defaults.sources.get(key)!);
+      resolved.effortSources.delete(key);
     } else {
       resolved.values.delete(key);
       resolved.sources.delete(key);
@@ -147,10 +153,19 @@ function crossChecks(values: Map<string, unknown>): string[] {
 
 /** Levels stack from Rucher defaults to the session; per key the last write wins */
 export function resolveConfig(levels: ConfigLevels = {}): ResolvedConfig {
-  const resolved: ResolvedConfig = { values: new Map(), sources: new Map(), problems: [] };
+  const resolved: ResolvedConfig = {
+    values: new Map(),
+    sources: new Map(),
+    effortSources: new Map(),
+    problems: [],
+  };
   const profiles = levels.profiles ?? builtInProfileSource;
   writeLevel(resolved, DEFAULTS, 'default', profiles);
-  const defaults = { values: new Map(resolved.values), sources: new Map(resolved.sources) };
+  const defaults = {
+    values: new Map(resolved.values),
+    sources: new Map(resolved.sources),
+    effortSources: new Map(resolved.effortSources),
+  };
   for (const level of ['global', 'workspace', 'session'] as const) {
     const source = levels[level];
     if (source) writeLevel(resolved, source, level, profiles, defaults);
@@ -166,8 +181,12 @@ export interface ResolveRunInput {
   /** The kinds it extends, nearest first: their run.kinds keys come before run.default. */
   bases?: readonly string[] | undefined;
   context: RunContext;
+  /** Harness and model said at launch; its effort is not read. */
   override?: RunPair | undefined;
-  /** The main's pair for a fork, the agent's for a promotion; unknown fields stay undefined. */
+  /** The effort said at launch, then the one of the step: either wins over the rest. */
+  effort?: Effort | undefined;
+  stepEffort?: Effort | undefined;
+  /** The main's run for a fork, the agent's for a promotion; unknown fields stay undefined. */
   parent?: RunPair | undefined;
   interface: string;
   config?: Omit<ConfigLevels, 'session'> | undefined;
@@ -178,6 +197,9 @@ export interface ResolvedRun {
   model?: string | undefined;
   source: KeySource | 'parent';
   key?: string | undefined;
+  effort?: Effort | undefined;
+  /** Where the effort comes from, in words; absent without one. */
+  effortSource?: string | undefined;
 }
 
 const FIXED_BY: Record<'fork' | 'promote', string> = {
@@ -189,26 +211,62 @@ function pairText(pair: RunPair): string {
   return [pair.harness, pair.model].filter(Boolean).join('/');
 }
 
+export interface EffectiveRun {
+  pair: RunPair;
+  key: string;
+  source: KeySource;
+  effort?: { value: Effort; key: string; source: KeySource } | undefined;
+}
+
 export function effectiveRun(
   resolved: ResolvedConfig,
   kind: string,
   bases: readonly string[] = [],
-): { pair: RunPair; key: string; source: KeySource } {
-  const key =
-    [kind, ...bases].map((name) => `run.kinds.${name}`).find((name) => resolved.values.has(name)) ??
-    'run.default';
-  const pair = { ...(resolved.values.get(key) as RunPair) };
-  if (!pair.harness) pair.harness = (resolved.values.get('run.default') as RunPair).harness;
-  return { pair, key, source: resolved.sources.get(key) as KeySource };
+): EffectiveRun {
+  const chain = [...[kind, ...bases].map((name) => `run.kinds.${name}`), 'run.default'].filter(
+    (name) => resolved.values.has(name),
+  );
+  const pairOf = (name: string) => resolved.values.get(name) as RunPair;
+  const places = (name: string) => !!(pairOf(name).harness || pairOf(name).model);
+  // An entry naming only an effort says nothing of where the kind runs.
+  const key = chain.find(places) ?? 'run.default';
+  const { harness = pairOf('run.default').harness, model } = pairOf(key);
+  let effort: EffectiveRun['effort'];
+  for (const name of chain) {
+    const value = pairOf(name).effort;
+    const source = resolved.effortSources.get(name) ?? resolved.sources.get(name)!;
+    if (value) effort = { value, key: name, source };
+    // The pair that places the kind replaces what comes after it whole.
+    if (value || name === key) break;
+  }
+  const general = resolved.values.get('run.effort') as Effort | undefined;
+  if (!effort && general) {
+    effort = { value: general, key: 'run.effort', source: resolved.sources.get('run.effort')! };
+  }
+  return {
+    pair: { ...(harness ? { harness } : {}), ...(model ? { model } : {}) },
+    key,
+    source: resolved.sources.get(key)!,
+    ...(effort ? { effort } : {}),
+  };
+}
+
+function saidEffort(input: ResolveRunInput): Pick<ResolvedRun, 'effort' | 'effortSource'> {
+  if (input.effort) return { effort: input.effort, effortSource: 'launch' };
+  if (input.stepEffort) return { effort: input.stepEffort, effortSource: 'step' };
+  return {};
 }
 
 export function resolveRun(input: ResolveRunInput): ResolvedRun {
   const override = Object.fromEntries(
-    Object.entries(input.override ?? {}).filter(([, value]) => value !== undefined),
+    Object.entries(input.override ?? {}).filter(
+      ([field, value]) => field !== 'effort' && value !== undefined,
+    ),
   ) as RunPair;
+  const said = saidEffort(input);
   if (input.context !== 'cold') {
     const parent = input.parent ?? {};
-    const changed = (Object.keys(override) as (keyof RunPair)[]).some(
+    const changed = (Object.keys(override) as ('harness' | 'model')[]).some(
       (field) => override[field] !== parent[field],
     );
     if (changed) {
@@ -217,12 +275,16 @@ export function resolveRun(input: ResolveRunInput): ResolvedRun {
         `${FIXED_BY[input.context]}: no harness or model for ${input.kind} here`,
       );
     }
-    return { ...parent, source: 'parent' };
+    const kept = parent.effort
+      ? { effortSource: input.context === 'fork' ? "the session's" : "the agent's" }
+      : {};
+    return { ...parent, ...kept, ...said, source: 'parent' };
   }
+  const configured = resolveConfig(input.config);
   const session = Object.keys(override).length
     ? parseConfig({ run: { kinds: { [input.kind]: override } } }, 'launch')
     : undefined;
-  const resolved = resolveConfig({ ...input.config, session });
+  const resolved = session ? resolveConfig({ ...input.config, session }) : configured;
   const { pair, key, source } = effectiveRun(resolved, input.kind, input.bases);
   if (input.interface === 'claude-code' && pair.harness !== 'claude-code') {
     throw new RucherError(
@@ -230,7 +292,12 @@ export function resolveRun(input: ResolveRunInput): ResolvedRun {
       `${source.level} ${key} asks ${pairText(pair)} for ${input.kind}: the claude-code interface runs the claude-code harness only; launch with --harness claude-code or change ${key}`,
     );
   }
-  return { ...pair, source, key };
+  // Read without the launch's pair, so a model said there does not sign the config's effort.
+  const { effort } = effectiveRun(configured, input.kind, input.bases);
+  const own = effort
+    ? { effort: effort.value, effortSource: `${effort.key} (${sourceLabel(effort.source)})` }
+    : {};
+  return { ...pair, ...own, ...said, source, key };
 }
 
 export interface ResolveDeliverInput {

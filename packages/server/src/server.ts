@@ -69,6 +69,7 @@ import {
   type EventName,
   type EventPayload,
   failure,
+  type Effort,
   type Harness,
   type HarnessId,
   type Id,
@@ -171,6 +172,12 @@ function configuredIdleMinutes(env: NodeJS.ProcessEnv): number {
   const resolved = resolvedConfig(env, undefined, { profiles: false });
   const value = resolved.values.get('server.idleMinutes');
   return typeof value === 'number' ? value : 15;
+}
+
+// Read before a launch, so an effort is checked against the account's catalogue.
+async function knownEfforts(harness: Harness): Promise<(model: string) => Effort[]> {
+  await harness.models().catch(() => []);
+  return (model) => harness.capabilities.effort(model);
 }
 
 function absolutePath(path: string): void {
@@ -806,6 +813,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return { summary: agentReportData(carnet, session.id, params.agent) };
     },
     'agent.create': async (params: ParsedMethodParams<'agent.create'>, connection) => {
+      // Awaited first: nothing may yield between the checks below and the write.
+      const efforts = await knownEfforts(harness);
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const forkUnavailable = runners.forkUnavailable(session);
@@ -831,6 +840,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         model: params.model,
         harness: params.harness,
         effort: params.effort,
+        efforts,
         mission: params.mission,
         attachments: params.attachments,
         deliver: params.deliver,
@@ -850,6 +860,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       };
     },
     'agent.promote': async (params: MethodParams<'agent.promote'>, connection) => {
+      const efforts = await knownEfforts(harness);
       const { carnet, session } = runners.resolve(params.session);
       runners.refuseWhileClosing(session);
       const result = carnet.agents.promoteWith(session.id, params.agent, {
@@ -863,6 +874,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         target: params.target,
         deliver: params.deliver,
         repo: params.repo,
+        efforts,
       });
       tellMain(connection, carnet, session.id, [
         promotedContext(result.agent, result.cold, result.replaced),

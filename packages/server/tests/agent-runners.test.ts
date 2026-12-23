@@ -1,9 +1,15 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { agentFence, createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import {
+  agentFence,
+  createWorkspace,
+  openCarnetStore,
+  prepareServerNew,
+  globalConfigPath,
+} from '@rucher/core';
 import { claudeProjectFolder } from '@rucher/harness-claude-code';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
@@ -613,6 +619,145 @@ test("a fork launched with no effort runs at the main's, which survives the main
   await client.request('session.close', { session: session.id });
   await client.request('session.resume', { session: session.id });
   expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main', effort: 'high' });
+});
+
+test("a config's model and effort reach a cold agent's runner, a main's agent_create too", async () => {
+  const { client, session, harness, env } = await boot();
+  const path = globalConfigPath(rucherPaths(env).config);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ run: { review: { model: 'opus', effort: 'low' } } }));
+  const review = await client.request('agent.create', {
+    session: session.id,
+    name: 'audit',
+    task: 'Review the cart',
+    kind: 'review',
+    mode: 'cold',
+    mission: 'Review the cart.',
+    target: 'main',
+  });
+  expect(review).toMatchObject({ model: 'opus', effort: 'low' });
+  await until(() => runnerOf(harness, review.agent.id) !== undefined, 'the review');
+  expect(runnerOf(harness, review.agent.id)!.opts).toMatchObject({ model: 'opus', effort: 'low' });
+
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: call('agent_create', {
+      name: 'ttl',
+      task: 'Find the ttl',
+      kind: 'research',
+      cold: true,
+      mission: 'Find the ttl.',
+      effort: 'medium',
+    }),
+  });
+  await until(() => harness.runners.length === 3, 'the research');
+  expect(harness.runners[2]!.opts.effort).toBe('medium');
+  await expect(
+    client.request('agent.create', {
+      session: session.id,
+      name: 'far',
+      task: 't',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Look.',
+      model: 'opus',
+      effort: 'max',
+    }),
+  ).rejects.toThrow('does not take effort max');
+});
+
+test('a message waits for a changed effort, in order, whether the runner stops or refuses', async () => {
+  const { client, session, harness, env } = await boot();
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+    effort: 'low',
+  });
+  const id = created.agent.id;
+  const store = openCarnetStore({ env });
+  cleanups.unshift(() => store.close());
+  const asks: { effort: string; done: () => void; refuse: () => void }[] = [];
+  const runner = () => runnerOf(harness, id)!;
+  const slow = (target: FakeRunner) =>
+    Object.assign(target, {
+      setEffort: (effort: string) =>
+        new Promise<void>((done, reject) => {
+          asks.push({ effort, done, refuse: () => reject(new Error('refused')) });
+        }),
+    });
+  const change = (effort: string) => store.forSession(session.id).agents.setEffort(id, effort);
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  const read = (target: FakeRunner) => target.sent.map((input) => input.text.split('\n').at(-1));
+  await until(() => runner() !== undefined && runner().sent.length === 1, 'the brief');
+  const first = slow(runner());
+
+  change('medium');
+  const one = send('one');
+  await until(() => asks.length === 1, 'the change');
+  const two = send('two');
+  expect(first.sent).toHaveLength(1);
+  asks[0]!.done();
+  await Promise.all([one, two]);
+  await until(() => first.sent.length === 3, 'both messages');
+  expect(read(first).slice(1)).toEqual(['one', 'two']);
+  expect(asks).toHaveLength(1);
+
+  change('high');
+  const three = send('three');
+  await until(() => asks.length === 2, 'the change');
+  asks[1]!.refuse();
+  await three;
+  await until(() => first.sent.length === 4, 'the message');
+  const four = send('four');
+  await until(() => asks.length === 3, 'the retry');
+
+  await first.close();
+  asks[2]!.done();
+  await four;
+  await until(() => runner() !== first, 'the resumed runner');
+  await until(() => read(runner()).includes('four'), 'the message');
+  expect(runner().opts.effort).toBe('high');
+  expect(read(first)).not.toContain('four');
+});
+
+test('a session closing by the time the catalogue is read gets no agent', async () => {
+  const { client, session, harness, main } = await boot();
+  let closed!: () => void;
+  main.closeGate = new Promise((resolve) => (closed = resolve));
+  let release!: () => void;
+  let reading = false;
+  harness.models = () =>
+    new Promise((resolve) => {
+      reading = true;
+      release = () => resolve([]);
+    });
+  const created = client.request('agent.create', {
+    session: session.id,
+    name: 'late',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const refused = expect(created).rejects.toThrow();
+  await until(() => reading, 'the read');
+  const closing = client.request('session.close', { session: session.id });
+  await until(() => main.closed, 'the close');
+  release();
+  await refused;
+  closed();
+  await closing;
+  expect(harness.runners).toHaveLength(1);
 });
 
 test('the model a runner reports fills an unknown model, never one already known', async () => {

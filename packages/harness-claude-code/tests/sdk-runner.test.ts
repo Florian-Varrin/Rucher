@@ -8,6 +8,7 @@ let prompted: AsyncIterable<unknown> | undefined;
 let contextUsage: unknown;
 let supported: () => Promise<unknown[]> = () => Promise.resolve([]);
 const cancellable = new Set<string>();
+let catalogue: () => Promise<unknown[]> = () => Promise.resolve([]);
 const queries: { options: Record<string, unknown> }[] = [];
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
@@ -30,25 +31,24 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
       cancelAsyncMessage: (id: string) => Promise.resolve(cancellable.has(id)),
       getContextUsage: () => Promise.resolve(contextUsage),
       supportedCommands: () => supported(),
+      supportedModels: () => catalogue(),
     };
   },
   getSessionMessages: () => Promise.resolve([]),
 }));
 
 const { claudeCodeHarness } = await import('../src/sdk/index.ts');
+const { ModelCatalogue } = await import('../src/sdk/models.ts');
+
+const hooks = {
+  preToolUse: () => undefined,
+  postToolUse: () => undefined,
+  sessionStart: () => undefined,
+  stop: () => undefined,
+};
 
 test('an interrupt ends the turn as interrupted, not failed', async () => {
-  const harness = claudeCodeHarness({
-    path: '/opt/claude',
-    env: {},
-    writeFence: false,
-    hooks: {
-      preToolUse: () => undefined,
-      postToolUse: () => undefined,
-      sessionStart: () => undefined,
-      stop: () => undefined,
-    },
-  });
+  const harness = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
   const runner = harness.start({
     cwd: '/run',
     dirs: [],
@@ -539,4 +539,61 @@ test('a steered message goes in with priority next, a sent one with none', async
   expect((await sent.next()).value).not.toHaveProperty('priority');
   expect((await sent.next()).value).toMatchObject({ priority: 'next' });
   await runner.close();
+});
+
+test('the catalogue is the one Claude Code lists, with the efforts each model takes', async () => {
+  const harness = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
+  catalogue = () => Promise.resolve([]);
+  await expect(harness.models()).rejects.toThrow('did not list');
+  // Unread, no effort is refused.
+  expect(harness.capabilities.effort('haiku')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  const read = claudeCodeHarness({ path: '/opt/claude', env: {}, writeFence: false, hooks });
+
+  catalogue = () =>
+    Promise.resolve([
+      {
+        value: 'fable',
+        displayName: 'Fable',
+        resolvedModel: 'claude-fable-5-2',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'high'],
+      },
+      { value: 'haiku', displayName: 'Haiku' },
+    ]);
+  expect(await read.models()).toEqual([
+    { id: 'fable', label: 'Fable', resolved: 'claude-fable-5-2', efforts: ['low', 'high'] },
+    { id: 'haiku', label: 'Haiku', efforts: [] },
+  ]);
+  expect(read.capabilities.effort('claude-fable-5-2[1m]')).toEqual(['low', 'high']);
+  expect(read.capabilities.effort('haiku')).toEqual([]);
+  expect(read.capabilities.effort('claude-next')).toHaveLength(5);
+});
+
+test('a catalogue that hangs or fails is waited for once, then tried again behind', async () => {
+  let reads = 0;
+  const hangs = new ModelCatalogue(20, 0);
+  const never = () => {
+    reads += 1;
+    return new Promise<never>(() => {});
+  };
+  await expect(hangs.read(never)).rejects.toThrow('not read yet');
+  const started = Date.now();
+  await expect(hangs.read(never)).rejects.toThrow('not read yet');
+  expect(Date.now() - started).toBeLessThan(20);
+  expect(reads).toBe(1);
+
+  const fails = () => {
+    reads += 1;
+    return Promise.reject(new Error('no claude'));
+  };
+  const failing = new ModelCatalogue(1000, 60_000);
+  await expect(failing.read(fails)).rejects.toThrow('no claude');
+  await expect(failing.read(fails)).rejects.toThrow('not read yet');
+  expect(reads).toBe(2);
+
+  const again = new ModelCatalogue(1000, 0);
+  await expect(again.read(fails)).rejects.toThrow('no claude');
+  const lists = () => Promise.resolve([{ value: 'opus', displayName: 'Opus', description: '' }]);
+  await expect(again.read(lists)).rejects.toThrow('not read yet');
+  expect(await again.read(lists)).toMatchObject([{ id: 'opus' }]);
 });

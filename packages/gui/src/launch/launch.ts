@@ -4,6 +4,7 @@ import {
   type ChainStep,
   type DeliverInput,
   type Effort,
+  EFFORTS,
   type HarnessId,
   type LaunchProposalView,
   type MethodParams,
@@ -143,6 +144,7 @@ export function sameChain(left: readonly ChainStep[], right: readonly ChainStep[
       step.mode === other.mode &&
       step.run?.harness === other.run?.harness &&
       step.run?.model === other.run?.model &&
+      step.run?.effort === other.run?.effort &&
       step.loop?.rounds === other.loop?.rounds &&
       step.loop?.exhausted === other.loop?.exhausted &&
       Boolean(step.loop) === Boolean(other.loop)
@@ -275,6 +277,15 @@ export function modelChoices(
   return current && !models.some((model) => model.id === current)
     ? [{ id: current, label: current }, ...models]
     : models;
+}
+
+// The efforts the chosen model takes, all of them when the server does not say, and the chosen one.
+export function effortChoices(
+  suggestion: Suggestion | null,
+  current: Effort | null,
+): readonly Effort[] {
+  const efforts = suggestion?.modelEfforts ?? EFFORTS;
+  return current && !efforts.includes(current) ? [current, ...efforts] : efforts;
 }
 
 export function attachmentKey(attachment: AttachmentInput): string {

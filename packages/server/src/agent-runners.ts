@@ -18,6 +18,7 @@ import {
   type ContextGauge,
   type ContextGaugeView,
   ERROR_CODES,
+  type Effort,
   type Harness,
   isEffort,
   ProtocolError,
@@ -53,6 +54,9 @@ interface AgentLive extends CompactionState {
   id: number;
   name: string;
   runner: Runner;
+  // The effort asked of it, at its start or since.
+  effort?: Effort | undefined;
+  effortChange?: Promise<void> | undefined;
   token: string;
   activity: RunnerInfo['activity'];
   since: string;
@@ -357,6 +361,14 @@ export class AgentRunners {
     }
   }
 
+  // An effort the model does not take is not passed on.
+  private takenEffort(agent: Agent): Effort | undefined {
+    const { effort, model } = agent;
+    if (!isEffort(effort)) return undefined;
+    const takes = model ? this.options.harness.capabilities.effort(model) : undefined;
+    return !takes || takes.includes(effort) ? effort : undefined;
+  }
+
   private async start(
     carnet: Carnet,
     agent: Agent,
@@ -375,7 +387,7 @@ export class AgentRunners {
     const cold = how === 'cold' || (how === 'resume' && agent.context === 'cold');
     const prepared = prepareAgentStart(carnet, agent, main, { cold });
     const token = tokens.mint({ session: agent.session, agent: agent.id });
-    const effort = isEffort(agent.effort) ? agent.effort : undefined;
+    const effort = this.takenEffort(agent);
     this.lastEffort.delete(agent.id);
     const sessionId = how === 'resume' ? undefined : randomUUID();
     const { compactAt } = contextSettings(carnet);
@@ -414,6 +426,7 @@ export class AgentRunners {
       id: agent.id,
       name: agent.name,
       runner,
+      effort,
       token,
       activity: 'idle',
       since: new Date().toISOString(),
@@ -581,9 +594,31 @@ export class AgentRunners {
     return true;
   }
 
+  // The change of effort a message waits for, shared by those that arrive meanwhile.
+  private effortChange(live: AgentLive): Promise<void> | undefined {
+    if (live.effortChange) return live.effortChange;
+    const effort = this.takenEffort(this.locate(live.id).agent);
+    if (!effort || effort === live.effort || !live.runner.setEffort) return undefined;
+    live.effortChange = live.runner
+      .setEffort(effort)
+      .then(
+        () => {
+          live.effort = effort;
+        },
+        (error: Error) => {
+          this.options.log(`agent ${live.name} effort not set: ${error.message}`);
+        },
+      )
+      .finally(() => {
+        live.effortChange = undefined;
+      });
+    return live.effortChange;
+  }
+
   private async forward(id: number, input: RunnerInput): Promise<void> {
     // Looked up again after each wait: another message may have started the runner meanwhile. A
     // start lists its runner before it first yields, so none starts twice.
+    let changed = false;
     for (;;) {
       const waiting = this.deferred.get(id);
       if (waiting) {
@@ -595,6 +630,13 @@ export class AgentRunners {
       if (live.closing) await live.closing;
       else if (live.briefing) await live.briefing.done;
       else {
+        // Once per message: a change that failed is tried again with the next one.
+        const change = changed ? undefined : this.effortChange(live);
+        if (change) {
+          changed = true;
+          await change;
+          continue;
+        }
         await live.runner.send(input);
         return;
       }

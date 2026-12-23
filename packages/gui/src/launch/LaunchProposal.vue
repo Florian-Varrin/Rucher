@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { direction, stepOf } from '../shell/commands.ts';
-import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
+import type { AttachmentInput } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
 import { submitLaunch } from '../desk/actions.ts';
@@ -15,6 +15,7 @@ import {
   LAUNCH_GROUPS,
   type LaunchGroup,
   launchOptions,
+  effortChoices,
   modelChoices,
   moveActive,
   sameChain,
@@ -62,6 +63,11 @@ const sessionTitle = computed(
 const choices = computed(() => launchOptions(state.kinds, state.workflows, state.group));
 const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
 const models = computed(() => modelChoices(suggestion.value, form.model));
+const efforts = computed(() => effortChoices(suggestion.value, form.effort));
+const defaultEffort = computed(() => {
+  const { effort, effortSource } = suggestion.value ?? {};
+  return !form.effort && effort ? ` (${effort}, ${effortSource})` : '';
+});
 
 const options = computed(() => {
   const view = treeOf(props.desk.state)
@@ -441,8 +447,8 @@ function key(event: KeyboardEvent): void {
           <label class="field">
             <span>Effort</span>
             <select v-model="form.effort" data-testid="launch-effort" @change="launcher.changed()">
-              <option :value="null">default</option>
-              <option v-for="effort in EFFORTS" :key="effort" :value="effort">{{ effort }}</option>
+              <option :value="null">default{{ defaultEffort }}</option>
+              <option v-for="effort in efforts" :key="effort" :value="effort">{{ effort }}</option>
             </select>
           </label>
           <div v-if="cold" class="field mission">
@@ -519,6 +525,9 @@ function key(event: KeyboardEvent): void {
         data-testid="launch-problem"
       >
         {{ problem }}
+      </p>
+      <p v-for="note in suggestion?.notes ?? []" :key="note" class="hint" data-testid="launch-note">
+        {{ note }}
       </p>
 
       <div class="buttons">

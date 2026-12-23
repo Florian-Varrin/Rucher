@@ -112,7 +112,6 @@ function spawnProposal(
     mode: suggestion.mode,
     harness: suggestion.harness,
     ...(suggestion.model ? { model: suggestion.model } : {}),
-    ...(suggestion.effort ? { effort: suggestion.effort } : {}),
     ...(cold && suggestion.mission ? { mission: suggestion.mission } : {}),
   };
   carnet.launchProposals.ready(
@@ -175,6 +174,7 @@ function promoteOutcome(
   }
   const result = carnet.agents.promoteWith(session, agent.name, {
     kind,
+    efforts: host.efforts,
     ...(pick.mode === 'cold' ? { cold: true } : {}),
     ...(pick.mode === 'fork' ? { fork: true } : {}),
     ...(pick.mission?.trim() ? { mission: pick.mission.trim() } : {}),

@@ -110,7 +110,7 @@ A session is driven by at most one process, `sessions.attached_to`: `{kind: 'int
 
 `@rucher/protocol` reserves every method and event in `METHODS` and `EVENTS` (`final` with its schemas, or `draft`); `tests/registry.test.ts` checks the exact list of finals, a fixture for each final method and a line of `fixtures/events.ndjson` for each final event. The agent, questions, findings, `launch.suggest` and reference schemas live in `src/agents.ts`, the kinds and workflows reads in `src/catalog.ts`, with the status, severity and decision enums and the attachment shapes that Carnet re-exports under its own names. `PARITY` (`src/parity.ts`) maps each final method to the facade action it calls and the tool a server main gets, or why it has none; `TOOLS_WITHOUT_METHOD` gives the reverse reasons. `core/tests/parity.test.ts` checks both ways against `toolsFor('server')`, and `server/tests/parity.test.ts` checks the `runners.*` actions.
 
-Protocol 5 carries the waiting list, reply lines, jobs, the message queue and plan versions. What came after it (renaming and stopping jobs and sessions, image numbers) is optional fields and new methods, with no bump. The agents' log lines became job lines (`job.changed`, history kind `job`) without a bump, since no published build spoke version 5 yet.
+Protocol 5 carries the waiting list, reply lines, jobs, the message queue and plan versions; 6, the one of 0.8, the effort in a `run`. What came after it (renaming and stopping jobs and sessions, image numbers) is optional fields and new methods, with no bump. The agents' log lines became job lines (`job.changed`, history kind `job`) without a bump, since no published build spoke version 5 yet.
 
 ## GUI
 

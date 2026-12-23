@@ -103,7 +103,7 @@ test('choices agent.create would refuse come back as problems', () => {
   expect(result.problems).toEqual([
     'No fork: the main has not started',
     expect.stringMatching(/^A fork keeps the session's harness and model/),
-    'opus does not take effort max',
+    'opus does not take effort max: it takes only low, high',
     'No agent ghost in this session',
     'A document is given by absolute path, not docs/cache.md',
     'No reference 9 in this session',

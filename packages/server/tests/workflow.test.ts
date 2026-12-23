@@ -348,6 +348,35 @@ test('a cold reviewer promoted after its last round keeps its conversation', asy
   expect(fixing.sent[0]?.text).toContain('You are now an implement agent');
 });
 
+test("a cold agent promoted in place resumes at its step's effort", async () => {
+  const { root, harness, client, session } = await boot();
+  const { runnerOf, finish } = scripted(root, harness, client, session.id);
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Expire carts',
+    kind: 'plan',
+    mode: 'cold',
+    effort: 'low',
+    mission: 'Plan the expiry',
+    then: [{ kind: 'implement', via: 'promote', run: { effort: 'high' } }],
+  });
+  await until(() => runnerOf(agent.id)?.sent.length === 1, 'the plan brief');
+  const planning = runnerOf(agent.id);
+  expect(planning.opts.effort).toBe('low');
+  await finish('ttl', PLAN);
+
+  const promoted = await client.request('agent.promote', {
+    session: session.id,
+    agent: 'ttl',
+    kind: 'implement',
+  });
+  expect(promoted.agent.id).toBe(agent.id);
+  await until(() => runnerOf(agent.id).sent.length === 1, 'the promotion message');
+  expect(runnerOf(agent.id).resumed).toBe(planning.id);
+  expect(runnerOf(agent.id).opts.effort).toBe('high');
+});
+
 test('a promotion that failed to resume is told ahead of the next message', async () => {
   const { root, harness, client, session } = await boot();
   const { runnerOf, finish } = scripted(root, harness, client, session.id);

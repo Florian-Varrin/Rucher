@@ -73,7 +73,8 @@ export function launchText(agent: Agent): string {
   const report = `the report path <scratchpad>/${agent.name}.md`;
   if (agent.context === 'cold') {
     const model = agent.model ? `, model ${agent.model}` : '';
-    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
+    const effort = agent.effort ? `, effort ${agent.effort}` : '';
+    return `Launch: Agent, subagent_type rucher:${kindDefOf(agent).root}, description ${agent.name}${model}${effort}, ${prompt}, then ${report}; it reads the rest with agent_brief`;
   }
   const given = [
     agent.baseCommit && `the base commit ${agent.baseCommit}`,
@@ -87,7 +88,9 @@ export interface CreateTextInput {
   agent: Agent;
   job?: { id: number; title: string } | undefined;
   cold: boolean;
-  run: Pick<ResolvedRun, 'model' | 'source'>;
+  run: Pick<ResolvedRun, 'model' | 'source' | 'effort' | 'effortSource'>;
+  ignoredEffort?: string | undefined;
+  unappliedEffort?: Pick<EffortReport, 'effort' | 'source'> | undefined;
   step?: RunStep | undefined;
   reportPath?: string | undefined;
   workspace?: string | undefined;
@@ -121,6 +124,40 @@ function deliverLine(agent: Agent): string {
   return usual ? '' : `\nDeliver: ${deliverText(deliver)}`;
 }
 
+export function untakenEffortText(model: string, effort: string, takes: readonly string[]): string {
+  const list = takes.length ? `only ${takes.join(', ')}` : 'no effort';
+  return `${model} does not take effort ${effort}: it takes ${list}`;
+}
+
+export interface EffortReport {
+  effort: string;
+  source: string;
+  // The model that does not take it, so it was not passed.
+  untakenBy?: string | undefined;
+  // The interface has no way to set it on this agent.
+  unapplied?: boolean | undefined;
+}
+
+function effortText({ effort, source, untakenBy, unapplied }: EffortReport): string {
+  const said = `Effort: ${effort} (${source})`;
+  if (unapplied) {
+    return `${said} not applied: in the claude-code interface a fork runs at the session's`;
+  }
+  return untakenBy ? `${said} not passed, ${untakenBy} does not take it` : said;
+}
+
+function effortLine({ cold, run, ignoredEffort, unappliedEffort }: CreateTextInput): string {
+  if (unappliedEffort) return `\n${effortText({ ...unappliedEffort, unapplied: true })}`;
+  const source = run.effortSource;
+  if (!run.effort || !source) return '';
+  if (ignoredEffort) {
+    return `\n${effortText({ effort: ignoredEffort, source, untakenBy: run.model })}`;
+  }
+  // A fork's effort goes without saying unless this launch chose it.
+  if (!cold && source !== 'launch' && source !== 'step') return '';
+  return `\n${effortText({ effort: run.effort, source })}`;
+}
+
 export function createText(input: CreateTextInput): string {
   const { agent, cold, run, step } = input;
   const model = cold && run.model ? `\nModel: ${run.model} (${sourceLabel(run.source)})` : '';
@@ -132,7 +169,7 @@ export function createText(input: CreateTextInput): string {
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
   const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
-  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
+  const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}${effortLine(input)}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
     return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
@@ -336,6 +373,7 @@ export interface PromoteTextInput {
   // The agent a new one replaced, closed.
   replaced?: string | undefined;
   server?: boolean | undefined;
+  effort?: EffortReport | undefined;
 }
 
 export function promoteResultText(result: PromoteTextInput): string {
@@ -362,6 +400,7 @@ export function promoteResultText(result: PromoteTextInput): string {
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   if (agent.sandbox) lines.push(`sandbox kept: ${agent.sandbox}`);
   if (agent.sandboxRemoved) lines.push('sandbox removed');
+  if (result.effort) lines.push(effortText(result.effort));
   if (result.server) {
     lines.push(
       result.replaced

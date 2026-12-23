@@ -21,7 +21,7 @@ import {
 
 import { EffortSchema } from './effort.ts';
 
-export { EFFORTS, EffortSchema, isEffort } from './effort.ts';
+export { EFFORTS, EffortSchema, isEffort, modelNamed } from './effort.ts';
 
 const session = z.string().min(1);
 

@@ -20,6 +20,10 @@ export interface ModelInfo {
   label?: string;
   contextWindow?: number;
   default?: boolean;
+  // The full id an alias stands for.
+  resolved?: string;
+  // Empty: the model takes none. Absent: not known.
+  efforts?: Effort[];
 }
 
 // What the harness declares, as the schema says it, plus what depends on the model.
