@@ -480,6 +480,7 @@ const recorded = [
   {
     type: 'system',
     subtype: 'compact_boundary',
+    uuid: 'b1',
     compact_metadata: { trigger: 'auto', pre_tokens: 1 },
   },
   {
@@ -583,6 +584,8 @@ test('the translator keys streamed text and its message by the API message id', 
       line: 'runs `ls`',
       category: 'run',
       target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
       raw: { command: 'ls' },
       status: 'started',
     },
@@ -593,11 +596,13 @@ test('the translator keys streamed text and its message by the API message id', 
       line: 'runs `ls`',
       category: 'run',
       target: 'ls',
+      act: { text: 'ran a command', now: 'running a command', many: 'ran {n} commands' },
+      args: 'ls',
       raw: null,
       status: 'done',
       output: 'a.ts',
     },
-    { type: 'compacted', trigger: 'auto', preTokens: 1 },
+    { type: 'compacted', id: 'b1', trigger: 'auto', preTokens: 1 },
     { type: 'usage', inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, costUsd: 0.01 },
     { type: 'turn-end', reason: 'done' },
   ]);
@@ -679,4 +684,58 @@ test('the main entry never reaches the Agent SDK, so hooks and rucher mcp never 
     }
   }
   expect([...seen].some((file) => file.includes('/sdk/'))).toBe(false);
+});
+
+test('a compaction starts, then ends well or with its error, and its boundary gives both counts', () => {
+  const translate = createTranslator();
+  const system = (message: object) => translate({ type: 'system', ...message } as never);
+  const status = (message: object) => system({ subtype: 'status', ...message });
+  expect(status({ status: 'compacting' })).toEqual([{ type: 'compacting', active: true }]);
+  expect(status({ status: 'requesting' })).toEqual([]);
+  expect(status({ status: null })).toEqual([]);
+  expect(status({ status: null, compact_result: 'success' })).toEqual([
+    { type: 'compacting', active: false },
+  ]);
+  expect(status({ status: null, compact_result: 'failed', compact_error: 'too short' })).toEqual([
+    { type: 'compacting', active: false, error: 'too short' },
+  ]);
+  expect(status({ status: null, compact_result: 'failed' })).toEqual([
+    { type: 'compacting', active: false, error: 'no reason given' },
+  ]);
+  expect(
+    system({
+      subtype: 'compact_boundary',
+      uuid: 'b2',
+      compact_metadata: { trigger: 'manual', pre_tokens: 180_000, post_tokens: 25_000 },
+    }),
+  ).toEqual([
+    { type: 'compacted', id: 'b2', trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+  ]);
+});
+
+test("the hooks report the conversation's effort, not a subagent's", async () => {
+  const efforts: string[] = [];
+  const options = sessionOptions(
+    {
+      path: '/opt/claude',
+      env: {},
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    },
+    startOpts({}),
+    { ...runner, onEffort: (level) => efforts.push(level) },
+  );
+  const fire = async (event: 'PreToolUse' | 'Stop', input: object) => {
+    const hook = options.hooks![event]![0]!.hooks[0]!;
+    await hook({ hook_event_name: event, ...input } as never, undefined, {} as never);
+  };
+  await fire('PreToolUse', { tool_name: 'Read', tool_input: {}, effort: { level: 'high' } });
+  await fire('PreToolUse', { tool_name: 'Read', agent_id: 'sub', effort: { level: 'low' } });
+  await fire('Stop', { stop_hook_active: true, effort: { level: 'medium' } });
+  await fire('Stop', {});
+  expect(efforts).toEqual(['high', 'medium']);
 });

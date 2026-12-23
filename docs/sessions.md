@@ -19,11 +19,11 @@ A session has a **kind**, which says whether it is worth keeping, and two comput
 | `temp`   | the default for a new session; it may have a name; tidied sooner than a named one                         |
 | `active` | a session to keep and come back to; always named (by `session_new`, or the first title of an unnamed one) |
 
-| Activity  | Meaning                                                                                                                                        |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                           |
-| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on supervisor list (question, review, apply, test, blocked) |
-| `idle`    | nothing works and nothing waits                                                                                                                |
+| Activity  | Meaning                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                    |
+| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on you list (question, review, apply, test, blocked) |
+| `idle`    | nothing works and nothing waits                                                                                                         |
 
 The age counts only while the session is idle, in active days of the workspace (days on which any of its sessions had work). A session that works or waits is `recent`.
 
@@ -90,7 +90,7 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 | Command                                  | Shows                                                                                                                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, Running, legend          |
+| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, one block per open job, legend  |
 | `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                       |
 | `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                         |
 | `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                  |
@@ -182,7 +182,7 @@ rucher sessions move shop-auth --to shop --merge     # when shop already has the
 
 ## Housekeeping
 
-Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, and archived sessions with no agent events. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
+Each time a session starts, the hook purges sessions idle for more than 3 days that never held any work: temp sessions with no agents and no agent events, and archived sessions with no agent events. Session lifecycle events don't count as work and go with the session. Sessions with an agent journal are kept, and so is the session being started. A kept session forked from a purged one stays, without a parent. Set `RUCHER_PURGE_DAYS` (a positive number of days) in the environment Claude Code runs in to change the delay.
 
 Each session start (and each session the server creates or resumes) also archives the idle sessions that reached the archive age (never one whose process still runs): it stamps them and closes their agents, with no git work. Cleaning by hand does the git part too:
 

@@ -28,3 +28,4 @@ export {
   sessionGrants,
   sessionOptions,
 } from './harness.ts';
+export { describeTool } from './tool-line.ts';

@@ -155,7 +155,9 @@ test("a Bash call goes to the clients and the human's answer is journaled", asyn
   });
   const request = await asked;
   expect(decisions()).toEqual([]);
+  await client.request('state.subscribe', {});
   const resolved = next(client, 'permission.resolved');
+  const replied = next(client, 'reply.changed');
   expect(
     await client.request('permission.resolve', {
       id: request.id,
@@ -163,6 +165,11 @@ test("a Bash call goes to the clients and the human's answer is journaled", asyn
       reason: 'not this one',
     }),
   ).toEqual({ resolved: true });
+  expect((await replied).line).toMatchObject({
+    text: 'Deny: not this one → session · runs `ask pnpm add ioredis`',
+    sent: 'not this one',
+    state: 'done',
+  });
   expect(await resolved).toMatchObject({ decision: 'deny', by: { kind: 'client' } });
   expect(decisions()).toEqual([
     expect.objectContaining({

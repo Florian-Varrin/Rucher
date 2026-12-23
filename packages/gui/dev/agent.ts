@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { stopGroup } from './group.ts';
 
 // The GUI for one agent: the seeded dev server and Vite, each on a free port, so worktrees never
 // share a server. Prints the URLs, then runs until stopped.
@@ -26,6 +27,7 @@ function start(command: string, args: string[], env: NodeJS.ProcessEnv = {}): Ch
     cwd: gui,
     env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'inherit'],
+    detached: true,
   });
   children.push(child);
   child.once('exit', (code) => {
@@ -65,7 +67,7 @@ async function stop(code = 0): Promise<void> {
         new Promise<void>((resolve) => {
           if (child.exitCode !== null) return resolve();
           child.once('exit', () => resolve());
-          child.kill('SIGTERM');
+          stopGroup(child);
         }),
     ),
   );
@@ -73,10 +75,20 @@ async function stop(code = 0): Promise<void> {
 }
 process.on('SIGINT', () => void stop());
 process.on('SIGTERM', () => void stop());
+process.on('SIGHUP', () => void stop());
+// Restarts the dev server on its home, clients and Vite left running.
+let restart = () => {};
+process.on('SIGUSR2', () => restart());
 
 const [serverPort, vitePort] = [await freePort(), await freePort()];
-const server = start(process.execPath, ['dev/server.ts', '--port', String(serverPort)]);
-const { ws } = JSON.parse(await firstLine(server)) as { ws: string };
+const server = start(process.execPath, [
+  'dev/server.ts',
+  '--port',
+  String(serverPort),
+  ...process.argv.slice(2),
+]);
+const { ws, home } = JSON.parse(await firstLine(server)) as { ws: string; home: string };
+restart = () => void server.kill('SIGUSR2');
 const vite = start(
   join(gui, 'node_modules', '.bin', 'vp'),
   ['dev', '--port', String(vitePort), '--strictPort'],
@@ -85,4 +97,4 @@ const vite = start(
 vite.stdout!.resume();
 const url = `http://127.0.0.1:${vitePort}/`;
 await waitForHttp(url);
-console.log(`seeded: ${url}\nmocked: ${url}?mock\nserver: ${ws}`);
+console.log(`seeded: ${url}\nmocked: ${url}?mock\nserver: ${ws}\nhome: ${home}`);

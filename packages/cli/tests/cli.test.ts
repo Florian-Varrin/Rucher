@@ -37,7 +37,7 @@ binaryTest('built binary runs help, ws create, hook and status', slow, () => {
   const runDirectory = run(['ws', 'path', '--ws', 'demo']).trimEnd();
   run(['hook', 'session-start'], JSON.stringify({ session_id: 's1', cwd: runDirectory }));
   const status = run(['status', '--ws', 'demo']);
-  expect(status).toContain('Waiting on supervisor\n  nothing');
+  expect(status).toContain('Waiting on you\n  nothing');
   expect(run(['log', '--ws', 'demo'])).toBe('no events yet\n');
   expect(run(['complete', 'zsh'])).toContain('#compdef rucher');
   expect(run(['complete', '--', 'sessions', 'move', 's1', '--to', ''])).toContain('demo');

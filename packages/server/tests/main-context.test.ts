@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -129,16 +130,15 @@ test("an agent launched from a client and its end reach the main with the human'
 
   const delivered = next(client, 'main.context');
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
-  const block = [
-    '<rucher-context>',
-    'agent look launched by the human (gui) · research · cold · task: Find where carts expire; then ended · review · waits on the human',
-    '</rucher-context>',
-  ].join('\n');
-  expect(main.sent[0]?.text).toBe(`${block}\n\nhi`);
+  const line = (await delivered).lines[0]!;
+  expect(line).toMatch(
+    /^agent look launched by the human \(gui\) · research · cold · task: Find where carts expire; then messaged by the human \(gui\) · call agent_done .*…; then ended · review · waits on the human$/,
+  );
+  expect(main.sent[0]?.text).toBe(`<rucher-context>\n${line}\n</rucher-context>\n\nhi`);
   expect(await delivered).toMatchObject({
     session: session.id,
     via: 'prompt',
-    lines: [block.split('\n')[1]],
+    messageId: main.sent[0]!.id,
   });
 
   await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'again' });
@@ -260,4 +260,60 @@ test('a line leaves the queue once, whatever the route, even across a server res
   expect(after).toContain('agent second launched');
   expect(after).not.toContain('first');
   expect(again.channel.context(session.id, 'compaction')).toBeUndefined();
+});
+
+test('lines sent with a queued message are told when it is read, and wait again if it is taken back', async () => {
+  const { client, session, main } = await boot();
+  const told: string[][] = [];
+  client.on('main.context', (event) => told.push(event.lines));
+  const send = (text: string, messageId: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'main' },
+      text,
+      messageId,
+      mode: 'steer',
+    });
+  await send('ask first', randomUUID());
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  main.holding = true;
+  const messageId = randomUUID();
+  await send('second', messageId);
+  expect(main.sent.at(-1)?.text).toContain('agent look launched');
+  await client.request('chat.withdraw', { session: session.id, messageId });
+  expect(told).toEqual([]);
+
+  const context = next(client, 'main.context');
+  await send('third', randomUUID());
+  expect(main.sent.at(-1)?.text).toContain('agent look launched');
+  await main.read('mid-turn');
+  expect((await context).lines[0]).toContain('agent look launched');
+  expect(told).toHaveLength(1);
+});
+
+test('a command of the harness goes out as typed, and the context waits for the next message', async () => {
+  const { client, session, main } = await boot();
+  await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Find where carts expire',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Find where carts expire.',
+  });
+  const send = (text: string) =>
+    client.request('chat.send', { session: session.id, target: { to: 'main' }, text });
+  await send('/shop:release 1.2');
+  expect(main.sent.at(-1)?.text).toBe('/shop:release 1.2');
+  await send('/srv/shop/cart.ts is wrong');
+  expect(main.sent.at(-1)?.text).toMatch(
+    /agent look launched[\s\S]*\/srv\/shop\/cart\.ts is wrong$/,
+  );
 });

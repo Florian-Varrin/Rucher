@@ -14,11 +14,11 @@ import {
 import snapshotFixture from '@rucher/protocol/fixtures/state.snapshot.json' with { type: 'json' };
 import { serveMock } from '../src/mock/server.ts';
 import type { Platform } from '../src/platform/index.ts';
-import { type Center, createCenter } from '../src/center/center.ts';
-import PermissionCard from '../src/desk/PermissionCard.vue';
-import DeskView from '../src/desk/Desk.vue';
-import { createReorder, launchAgent, reorderedQueue, revealTarget } from '../src/desk/actions.ts';
-import { mainWaits, sessionIcons, strayPermissions } from '../src/desk/status.ts';
+import JobsPanel from '../src/desk/JobsPanel.vue';
+import { launchAgent, submitLaunch } from '../src/desk/actions.ts';
+import { jobGroups, waitingLines } from '../src/desk/jobs.ts';
+import { createChat } from '../src/chat/store.ts';
+import { treeOf } from '../src/tree/tree.ts';
 import { createDesk, HEARTBEAT_MS } from '../src/desk/store.ts';
 
 function mockPlatform(): Platform {
@@ -43,62 +43,14 @@ test('the desk loads the fixtures state and answers a permission', async () => {
   const runner = desk.state.snapshot!.runners[0]!;
   expect(runner.permissions.map((permission) => permission.id)).toEqual(['perm-3', 'perm-ask']);
 
-  await desk.resolvePermission('perm-3', 'allow');
-  await desk.resolvePermission('perm-ask', 'allow', { 0: 'Redis' });
+  await desk.request('permission.resolve', { id: 'perm-3', decision: 'allow' });
+  await desk.request('permission.resolve', {
+    id: 'perm-ask',
+    decision: 'allow',
+    answers: { 0: 'Redis' },
+  });
+  await desk.refresh();
   expect(desk.state.snapshot!.runners[0]!.permissions).toEqual([]);
-});
-
-test('a permission card offers allow for the session with its grants', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const [card] = desk.state.snapshot!.runners[0]!.permissions;
-  const html = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: card!, who: 'impl' }),
-  );
-  expect(html).toContain('Allow once');
-  expect(html).toContain('data-testid="permission-allow-session"');
-  expect(html).toContain('Bash(pnpm add:*)');
-  expect(html).toContain('Asked by the permission mode');
-  const bare = {
-    id: 'p',
-    tool: 'Bash',
-    line: 'runs `ls`',
-    category: 'run' as const,
-    raw: { command: 'ls' },
-    toolCallId: 'toolu_p',
-  };
-  const without = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: bare, who: 'impl' }),
-  );
-  expect(without).not.toContain('permission-allow-session');
-  await desk.resolvePermission(card!.id, 'allow', undefined, 'session');
-  expect(desk.state.snapshot!.runners[0]!.permissions.map((item) => item.id)).not.toContain(
-    card!.id,
-  );
-});
-
-test("a question the main asks reads from the permission's question, not its raw input", async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const asked = desk.state.snapshot!.runners[0]!.permissions.find(
-    (item) => item.id === 'perm-ask',
-  )!;
-  const html = await renderToString(
-    createSSRApp(PermissionCard, { desk, permission: asked, who: 'main' }),
-  );
-  expect(html).toContain('main asks');
-  expect(html).toContain('Which cache store for the sessions?');
-  expect(html).toContain('data-testid="ask-option-1-2"');
-  expect(html).toContain('data-testid="ask-answer"');
-  const plain = await renderToString(
-    createSSRApp(PermissionCard, {
-      desk,
-      permission: { ...asked, question: undefined },
-      who: 'main',
-    }),
-  );
-  expect(plain).not.toContain('ask-answer');
-  expect(plain).toContain('data-testid="permission-allow"');
 });
 
 test('the mock refuses what its fixtures do not play', async () => {
@@ -122,16 +74,19 @@ test('a new session is created active in its workspace, listed and selected', as
     'old-search',
     'legacy-import',
     'spike-cache',
+    'term-open',
+    'term-free',
     'ttl',
   ]);
   expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 
-  const unnamed = await desk.createSession('shop');
-  expect(unnamed.name).toBeNull();
+  await expect(
+    desk.request('session.create', { workspace: 'shop', kind: 'active' }),
+  ).rejects.toThrow('An active session needs a name');
   await expect(desk.createSession('shop', 'ttl')).rejects.toThrow(
     'A session named "ttl" already exists',
   );
-  expect(desk.state.selected).toEqual({ session: unnamed.id, agent: null });
+  expect(desk.state.selected).toEqual({ session: session.id, agent: null });
 });
 
 test('the desk shows the harness warning from server.status', async () => {
@@ -314,228 +269,161 @@ test('an attention event notifies with its target', async () => {
   const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
   const send = (params: Record<string, unknown>) =>
     server.send(encodeLine(notification('attention', params)));
-  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on supervisor', body: 'plan' });
-  send({ session, reason: 'permission', title: 'Permission', body: 'main' });
+  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on you', body: 'plan' });
+  send({ session, reason: 'permission', title: 'Permission', body: 'cache' });
   await vi.waitFor(() => expect(notified).toHaveLength(2));
   desk.stop();
   expect(notified).toEqual([
-    { title: 'Waiting on supervisor', body: 'plan', target: { session, agent: 'plan' } },
-    { title: 'Permission', body: 'main', target: { session, agent: null } },
+    { title: 'Waiting on you', body: 'plan', target: { session, agent: 'plan' } },
+    { title: 'Permission', body: 'cache', target: { session, agent: null } },
   ]);
 });
 
-test('the tray counts what waits in server sessions only', async () => {
-  const state = structuredClone(snapshotFixture.response.result) as MethodResult<'state.snapshot'>;
-  const server = state.workspaces[0]!.sessions[0]!;
-  server.waitingCount = 2;
-  state.workspaces[0]!.sessions.push({
-    ...structuredClone(server),
-    id: 'terminal',
-    mode: 'interactive',
-    waitingCount: 5,
-  });
-  const counts: number[] = [];
-  const desk = createDesk({
-    ...mockPlatform(),
-    connect() {
-      const [client, transport] = memoryTransportPair();
-      serveMock(transport, state);
-      return Promise.resolve(client);
-    },
-    setWaiting: (count) => counts.push(count),
-  });
-  await desk.start();
-  desk.stop();
-  expect(counts.at(-1)).toBe(2);
-});
-
-async function renderDesk(
-  props: { workspace?: string | null; opened?: string[]; center?: Center } = {},
-) {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const html = await renderToString(
-    createSSRApp(DeskView, {
-      desk,
-      ...props,
-    }),
-  );
-  desk.stop();
-  return { html, desk };
+async function renderPanel(desk: ReturnType<typeof createDesk>, name = 'cache'): Promise<string> {
+  const session = treeOf(desk.state)
+    .flatMap((workspace) => workspace.sessions)
+    .find((item) => item.name === name)!;
+  return renderToString(createSSRApp(JobsPanel, { desk, chat: createChat(), session }));
 }
 
-test('the center holds one view and goes back to the chat', () => {
-  const center = createCenter();
-  expect(center.state.view).toEqual({ type: 'chat' });
-  center.open({ type: 'questions', session: 's1', agent: 'plan' });
-  expect(center.state.view).toEqual({ type: 'questions', session: 's1', agent: 'plan' });
-  center.open({ type: 'report', session: 's1', agent: null });
-  expect(center.state.view).toEqual({ type: 'report', session: 's1', agent: null });
-  center.close();
-  expect(center.state.view).toEqual({ type: 'chat' });
-});
-
-test('session icons: the turn mark then each distinct waiting status', () => {
-  expect(sessionIcons(null)).toBe('');
-  expect(sessionIcons({ turn: null, waiting: [] })).toBe('');
-  const waiting = [{ status: 'review' }, { status: 'answer' }, { status: 'review' }] as never;
-  expect(sessionIcons({ turn: 'working', waiting })).toBe('⚙️ 👀 ❓');
-});
-
-test('a permission of a running agent shows once, in Waiting under its agent name', async () => {
+test('the jobs panel lists what the server says waits, then each open job', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const runner = desk.state.snapshot!.runners[0]!;
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const running = sessionView.agents.find((agent) => agent.status === 'running')!;
-  expect(sessionView.waiting.map((agent) => agent.name)).not.toContain(running.name);
-  runner.permissions = [];
-  const held = {
-    id: 'perm-run',
-    tool: 'Bash',
-    line: 'runs `ls`',
-    category: 'run' as const,
-    raw: { command: 'ls' },
-    toolCallId: 'toolu_run',
-  };
-  desk.state.snapshot!.runners.push({
-    ...runner,
-    agent: running.name,
-    permissions: [held],
-  } as never);
-  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const html = await renderPanel(desk);
   desk.stop();
-  expect(html.split('data-testid="permission-perm-run"')).toHaveLength(2);
-  expect(html).not.toContain('data-testid="running"');
-  const card = html.slice(html.indexOf('data-testid="permission-perm-run"'));
-  expect(card.slice(0, card.indexOf('</div>'))).toContain(running.name);
+  expect(view.pending.length).toBeGreaterThan(0);
+  expect(html).toContain('Waiting on you');
+  expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.pending.length}<`));
+  for (const item of view.pending) expect(html).toContain(`data-testid="item-${item.id}"`);
+  for (const job of view.jobs) expect(html).toContain(`data-testid="job-${job.id}"`);
+  for (const agent of view.agents) expect(html).toContain(`data-testid="agent-${agent.name}"`);
 });
 
-test('an agent held by a review is not on the Desk', async () => {
+test('a list row is one control that opens, with no action inside it', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const [held] = sessionView.waiting;
-  sessionView.waiting = sessionView.waiting.slice(1);
-  sessionView.blocked = [
-    { ...held!, blocked: true, blockedOn: 'held-review', awaiting: 'held-review' } as never,
-  ];
-  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  const html = await renderPanel(desk);
   desk.stop();
-  expect(html).not.toContain(`data-testid="agent-${held!.name}"`);
-  expect(html).not.toContain(`data-testid="next-${held!.name}"`);
-  expect(html).not.toContain('data-testid="blocked"');
+  const rows = html.match(/<li[\s>][\s\S]*?<\/li>/g)!;
+  for (const row of rows) {
+    expect(row.match(/<button/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    if (row.includes('<button')) expect(row).toMatch(/<button[^>]*class="[^"]*row/);
+  }
 });
 
-test('an apply agent the Main line is about has no row and no next on the Desk', async () => {
+test('an agent row shows the run tag and the context the server says, the effort kept whole', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const [done] = sessionView.waiting;
-  sessionView.waiting = sessionView.waiting.slice(1);
-  sessionView.agents = sessionView.agents.map((agent) =>
-    agent.name === done!.name ? ({ ...agent, status: 'apply' } as never) : agent,
-  );
-  sessionView.main = {
-    ...sessionView.main!,
-    text: `${done!.name}: applying the patch`,
-  };
-  const html = await renderToString(createSSRApp(DeskView, { desk }));
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  const agent = view.agents[0]!;
+  Object.assign(agent, {
+    runTag: 'cc·fork·opus-5-6·medium',
+    runLabel: 'claude·fork·opus·medium',
+    doing: '2 questions',
+    contextTokens: 48_000,
+  });
+  view.jobs = [{ ...view.jobs[0]!, finished: [{ name: 'old-plan', abbr: 'pl' }] }];
+  const html = await renderPanel(desk);
   desk.stop();
-  expect(html).not.toContain(`data-testid="agent-${done!.name}"`);
-  expect(html).not.toContain(`data-testid="next-${done!.name}"`);
-  expect(html).not.toContain('data-testid="running"');
+  const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
+  expect(row).toMatch(/class="head"[^>]*>claude·fork·opus<\/span><span class="tail"[^>]*>·medium</);
+  expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
+  expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
+  expect(html).toContain('data-testid="finished-old-plan"');
 });
 
-test('a main waiting on the supervisor or failed is a Waiting row, and counts in Elsewhere', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  sessionView.turn = 'waiting';
-  const waiting = await renderToString(createSSRApp(DeskView, { desk }));
-  expect(waiting).toContain('data-testid="main-waiting"');
-  expect(waiting).toContain('main · waiting on supervisor');
-  sessionView.turn = 'failed';
-  const failed = await renderToString(createSSRApp(DeskView, { desk }));
-  expect(failed).toContain('main · turn failed');
-  sessionView.turn = 'working';
-  const working = await renderToString(createSSRApp(DeskView, { desk }));
-  expect(working).not.toContain('data-testid="main-waiting"');
-  expect(mainWaits({ turn: 'waiting' })).toBe(true);
-  expect(mainWaits({ turn: 'failed' })).toBe(true);
-  expect(mainWaits({ turn: 'working' })).toBe(false);
-  expect(mainWaits(null)).toBe(false);
-  desk.stop();
-});
-
-test('stray permissions cover every agent outside the given lists', () => {
-  const permission = { id: 'p', tool: 'Bash', input: {} };
-  const runners = [
-    { session: 's', agent: null, permissions: [permission] },
-    { session: 's', agent: 'run', permissions: [permission] },
-    { session: 's', agent: 'wait', permissions: [permission] },
-    { session: 'other', agent: 'run', permissions: [permission] },
-  ] as never;
-  expect(strayPermissions(runners, 's', ['wait']).map((item) => item.who)).toEqual(['run']);
-});
-
-test('session icons start with the permission mark', () => {
-  expect(sessionIcons(null, 1)).toBe('⏸');
-  expect(sessionIcons({ turn: 'waiting', waiting: [] }, 2)).toBe('⏸');
-  expect(sessionIcons({ turn: 'working', waiting: [] }, 1)).toBe('⏸ ⚙️');
-});
-
-test('reordering moves an agent within the queue', () => {
-  expect(reorderedQueue(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
-  expect(reorderedQueue(['a', 'b', 'c'], 'b', 1)).toEqual(['a', 'c', 'b']);
-  expect(reorderedQueue(['a', 'b'], 'a', -1)).toBeNull();
-  expect(reorderedQueue(['a', 'b'], 'b', 1)).toBeNull();
-  expect(reorderedQueue(['a', 'b'], 'z', 1)).toBeNull();
-});
-
-test('the reorder mode toggles, moves on arrows through pinWaiting and leaves on Enter or Esc', async () => {
-  const pinned: [string, string[]][] = [];
-  const reorder = createReorder(
-    { pinWaiting: (session, agents) => (pinned.push([session, agents]), Promise.resolve()) },
-    () => ({ session: 's1', waiting: ['a', 'b', 'c'] }),
-  );
-  expect(reorder.key('ArrowDown', 'a')).toBe(false);
-  reorder.toggle();
-  expect(reorder.active.value).toBe(true);
-  expect(reorder.key('ArrowDown', 'a')).toBe(true);
-  expect(reorder.key('ArrowUp', 'c')).toBe(true);
-  expect(reorder.key('x', 'c')).toBe(false);
-  await flush();
-  expect(pinned).toEqual([
-    ['s1', ['b', 'a', 'c']],
-    ['s1', ['a', 'c', 'b']],
+test('agents no job lists are kept under their own group', () => {
+  const agents = [{ name: 'a' }, { name: 'b' }] as never;
+  const job = { id: 4, title: 'Cache', agents: ['b'], finished: [] } as never;
+  expect(
+    jobGroups({ jobs: [job], agents }).map((group) => [
+      group.title,
+      group.agents.map((agent) => agent.name),
+    ]),
+  ).toEqual([
+    ['Cache', ['b']],
+    ['No job', ['a']],
   ]);
-  expect(reorder.key('Enter', 'a')).toBe(true);
-  expect(reorder.active.value).toBe(false);
-  reorder.toggle();
-  expect(reorder.key('Escape', 'a')).toBe(true);
-  expect(reorder.active.value).toBe(false);
 });
 
-test('a rejected reorder is swallowed and reports no move', async () => {
-  const reorder = createReorder({ pinWaiting: () => Promise.reject(new Error('refused')) }, () => ({
-    session: 's1',
-    waiting: ['a', 'b'],
-  }));
-  expect(await reorder.move('a', 1)).toBe(false);
-  reorder.toggle();
-  expect(reorder.key('ArrowDown', 'a')).toBe(true);
-  await flush();
+test('a waiting row reads its job then who asks, and without a job the item itself', () => {
+  const item = { title: 'ioredis asks', text: '\nWhich client?\nMore', job: null } as never;
+  expect(waitingLines(item)).toEqual({ work: 'ioredis asks', what: 'Which client?' });
+  expect(waitingLines({ ...(item as object), job: { id: 1, title: 'Cache' } } as never)).toEqual({
+    work: 'Cache',
+    what: 'ioredis asks',
+  });
 });
 
-test('an Elsewhere click reveals the target, or selects it without a reveal', () => {
-  const revealed: unknown[] = [];
+test('a held tool call says what it asks, not only who', () => {
+  const item = {
+    type: 'permission',
+    agent: 'audit',
+    what: 'permission',
+    title: 'audit asks',
+    text: 'runs pnpm audit',
+    job: { id: 1, title: 'Audit' },
+  } as never;
+  expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit · permission' });
+});
+
+test('nothing waiting says so', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.pending = [];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('Nothing waiting');
+  expect(html).not.toContain('data-testid="waiting-count"');
+});
+
+test('a launch request being prepared is a line, not a waiting row', async () => {
+  const desk = createDesk(mockPlatform());
+  await desk.start();
+  const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
+  view.proposals = [
+    {
+      id: 4,
+      status: 'requested',
+      request: { instruction: 'Bench it. Twice.' },
+      label: 'Bench it.',
+      problem: null,
+      fields: null,
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  ];
+  const html = await renderPanel(desk);
+  desk.stop();
+  expect(html).toContain('data-testid="launch-proposal-requested-4"');
+  expect(html).toContain('preparing · Bench it.');
+});
+
+test('asking the main and launching both show the main, a refusal moves nothing', async () => {
   const selected: unknown[] = [];
-  const desk = { select: (target: unknown) => selected.push(target) };
-  revealTarget(desk, (target) => revealed.push(target), 's2');
-  expect(revealed).toEqual([{ session: 's2', agent: null }]);
-  revealTarget(desk, undefined, 's3');
-  expect(selected).toEqual([{ session: 's3', agent: null }]);
+  const on = (session: string) =>
+    ({
+      state: { selected: { session, agent: null } },
+      select: (target: unknown) => selected.push(target),
+    }) as never;
+  const desk = on('s2');
+  const launcher = (step: string, result: unknown) =>
+    ({
+      state: { session: 's1', step },
+      ask: () => Promise.resolve(step === 'request' ? result : null),
+      launch: () => Promise.resolve(step === 'proposal' ? result : null),
+    }) as never;
+  await submitLaunch(desk, launcher('proposal', { agent: { name: 'audit' } }));
+  await submitLaunch(desk, launcher('request', 4));
+  expect(selected).toEqual([
+    { session: 's1', agent: null },
+    { session: 's1', agent: null },
+  ]);
+  await submitLaunch(desk, launcher('proposal', null));
+  await submitLaunch(desk, launcher('request', null));
+  await submitLaunch(on('s1'), launcher('proposal', { agent: { name: 'audit' } }));
+  expect(selected).toHaveLength(2);
 });
 
 test('the launcher opens on the session, with its workspace', async () => {
@@ -547,103 +435,6 @@ test('the launcher opens on the session, with its workspace', async () => {
     ['s1', null, {}],
     ['s1', 'shop', {}],
   ]);
-});
-
-test('the desk lists Waiting and Elsewhere only', async () => {
-  const { html } = await renderDesk();
-  expect(html).toMatch(/data-testid="waiting-title"[^>]*>Waiting · \d+/);
-  expect(html).toMatch(/data-testid="elsewhere-title"[^>]*>Elsewhere · \d+/);
-  for (const gone of ['new-agent', 'running', 'blocked', 'main-line', 'agent-context', 'legend']) {
-    expect(html).not.toContain(`data-testid="${gone}"`);
-  }
-  expect(html).not.toContain('Waiting on agents');
-});
-
-test('Elsewhere leaves out a session with nothing to do', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const docs = desk.state
-    .snapshot!.workspaces.flatMap((workspace) => workspace.sessions)
-    .find((session) => session.name === 'docs')!;
-  desk.select({ session: desk.state.sessions[0]!.id, agent: null });
-  const shop = await renderToString(
-    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
-  );
-  expect(shop).toContain('data-testid="elsewhere-docs"');
-  const summary = desk.state.sessions.find((session) => session.name === 'docs')!;
-  summary.activity = 'idle';
-  docs.waiting = [];
-  docs.turn = null;
-  const idle = await renderToString(
-    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
-  );
-  expect(idle).not.toContain('data-testid="elsewhere-docs"');
-  summary.activity = 'waiting';
-  docs.turn = 'waiting';
-  const asking = await renderToString(
-    createSSRApp(DeskView, { desk, workspace: 'shop', opened: ['shop', 'shop-docs'] }),
-  );
-  expect(asking).toContain('data-testid="elsewhere-docs"');
-  desk.stop();
-});
-
-test('Elsewhere starts open and folds from its title', async () => {
-  const { html } = await renderDesk();
-  expect(html).toMatch(/data-testid="elsewhere-fold"[^>]*aria-expanded="true"/);
-  expect(html).toContain('data-testid="elsewhere"');
-});
-
-test('the active workspace decides which waiting items show', async () => {
-  const shop = await renderDesk({ workspace: 'shop' });
-  const docs = await renderDesk({ workspace: 'shop-docs' });
-  expect(shop.html).toContain('data-testid="permission-perm-3"');
-  expect(shop.html).toContain('data-testid="elsewhere-docs"');
-  expect(docs.html).not.toContain('data-testid="permission-perm-3"');
-  expect(docs.html).toMatch(/Elsewhere · \d+/);
-});
-
-test('Elsewhere leaves out the workspaces not open in tabs', async () => {
-  const open = await renderDesk({ workspace: 'shop', opened: ['shop', 'shop-docs'] });
-  const closed = await renderDesk({ workspace: 'shop', opened: ['shop'] });
-  expect(open.html).toContain('data-testid="elsewhere-docs"');
-  expect(closed.html).not.toContain('data-testid="elsewhere-docs"');
-  expect(closed.html).toMatch(/Elsewhere · 0/);
-});
-
-test('a ready launch proposal waits on the human, a requested one is only a line', async () => {
-  const desk = createDesk(mockPlatform());
-  await desk.start();
-  const sessionView = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
-  const count = (html: string) => Number(/Waiting · (\d+)/.exec(html)![1]);
-  const before = count(await renderToString(createSSRApp(DeskView, { desk })));
-  const createdAt = '2026-01-01T00:00:00Z';
-  sessionView.proposals = [
-    {
-      id: 3,
-      status: 'ready',
-      request: { instruction: 'Audit the TTLs' },
-      label: 'Audit the TTLs',
-      problem: null,
-      fields: { name: 'ttl-audit', task: 'Audit the TTLs' },
-      createdAt,
-    },
-    {
-      id: 4,
-      status: 'requested',
-      request: { instruction: 'Bench it. Twice.' },
-      label: 'Bench it.',
-      problem: null,
-      fields: null,
-      createdAt,
-    },
-  ];
-  const html = await renderToString(createSSRApp(DeskView, { desk }));
-  desk.stop();
-  expect(count(html)).toBe(before + 1);
-  expect(html).toContain('data-testid="launch-proposal-ready-3"');
-  expect(html).toContain('launch proposal ready · ttl-audit');
-  expect(html).toContain('main preparing · Bench it.');
-  expect(html).toContain('data-testid="launch-proposal-requested-4"');
 });
 
 test('selecting a detached server session never resumes it', async () => {
@@ -658,4 +449,31 @@ test('selecting a detached server session never resumes it', async () => {
   expect(desk.state.selected?.session).toBe(detached!.id);
   expect(desk.state.sessions.find((item) => item.id === detached!.id)?.attachedTo).toBeNull();
   desk.stop();
+});
+
+test('the session shown last is selected again, unless one was asked for', async () => {
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  const first = createDesk(mockPlatform(), { storage });
+  await first.start();
+  const session = await first.createSession('shop', 'ttl');
+  await vi.waitFor(() => expect([...kept.values()]).toEqual([session.id]));
+  const last = first.state.sessions.find((item) => item.name === 'docs')!;
+  first.stop();
+
+  kept.set('rucher.gui.session', last.id);
+  const second = createDesk(mockPlatform(), { storage });
+  await second.start();
+  await vi.waitFor(() => expect(second.state.selected?.session).toBe(last.id));
+  second.stop();
+
+  const gone = createDesk(mockPlatform(), { storage });
+  kept.set('rucher.gui.session', 'gone');
+  await gone.start();
+  await vi.waitFor(() => expect(gone.state.selected).not.toBeNull());
+  expect(gone.state.selected!.session).not.toBe('gone');
+  gone.stop();
 });

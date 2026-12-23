@@ -50,6 +50,12 @@ test("instructions fit Claude Code's limit and tools are listed", async () => {
   expect(start?.inputSchema).toMatchObject({ type: 'object', required: ['name', 'task'] });
 });
 
+test('log_event takes no type the server alone writes', async () => {
+  for (const type of ['plan_sent', 'plan_refused']) {
+    expect((await call('log_event', { type })).isError).toBe(true);
+  }
+});
+
 test('main and fork lifecycle through the protocol', async () => {
   const started = await call('agent_start', {
     name: 'banner',
@@ -59,7 +65,7 @@ test('main and fork lifecycle through the protocol', async () => {
   const id = carnet.agents.require(SESSION, 'banner').id;
   const destination = join(made.root, 'reports', `banner-${id}.md`);
   expect(started.text).toBe(
-    `⏳ banner started in workspace ${carnet.workspace?.name}\nagent_done copies the report to ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
+    `⏳ banner started in workspace ${carnet.workspace?.name}\nJob 1: Banner\nagent_done copies the report to ${destination}\nLaunch: Agent, subagent_type fork, description banner, prompt starting "You are agent \`banner\`.", then the task, "Your contract and brief: \`agent_brief\` with your name.", the report path <scratchpad>/banner.md`,
   );
   expect(started.structured).toBeUndefined();
   expect(existsSync(dirname(destination))).toBe(true);
@@ -88,7 +94,9 @@ test('main and fork lifecycle through the protocol', async () => {
     report_path: '/repo/forks/banner.md',
   });
   const list = await call('agent_list');
-  expect(list.text).toBe('❓ banner plan [answer] → validate (report: /repo/forks/banner.md)');
+  expect(list.text).toBe(
+    '❓ banner plan [answer] → validate (report: /repo/forks/banner.md) (job 1)',
+  );
 
   expect((await call('agent_drop', { name: 'banner', reason: 'merged' })).text).toBe(
     'banner closed',
@@ -242,7 +250,7 @@ test('agent_start gives a cold agent its model from the config, a fork none, and
     }),
   ).toBe('Model: haiku (session · key)');
   const fork = await call('agent_start', { name: 'tuned', task: 't', kind: 'plan', model: 'opus' });
-  expect(fork.text).toContain("A fork keeps the main's harness and model");
+  expect(fork.text).toContain("A fork keeps the session's harness and model");
   expect(carnet.agents.get(SESSION, 'tuned')).toBeUndefined();
   writeFileSync(path, JSON.stringify({ run: { review: 'grok-build/grok-4.7' } }));
   const other = await call('agent_start', {

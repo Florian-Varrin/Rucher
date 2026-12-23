@@ -115,7 +115,7 @@ export function formatTokens(tokens: number): string {
   return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
 }
 
-// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · ctx main 38k`.
+// The interactive proposal's line: `cache · plan · fork · claude-code/opus · high · session ctx 38k`.
 export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
   const kind = suggestion.workflow
     ? `${suggestion.workflow} › ${suggestion.kind}`
@@ -127,7 +127,7 @@ export function summaryLine(form: LaunchForm, suggestion: Suggestion): string {
     suggestion.mode,
     run,
     suggestion.effort,
-    suggestion.mainContext && `ctx main ${formatTokens(suggestion.mainContext.tokens)}`,
+    suggestion.mainContext && `session ctx ${formatTokens(suggestion.mainContext.tokens)}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -169,49 +169,40 @@ export function targetOptions(suggestion: Suggestion | null, current: string | n
   return current && !targets.includes(current) ? [...targets, current] : targets;
 }
 
+export const LAUNCH_GROUPS = ['Agents', 'Workflows'] as const;
+export type LaunchGroup = (typeof LAUNCH_GROUPS)[number];
+
 export interface LaunchOption {
+  // Empty: the main chooses.
   name: string;
-  group: 'Agents' | 'Workflows';
   hint: string;
-  layer: string;
+  layer: string | null;
 }
 
-export interface LaunchGroup {
-  group: LaunchOption['group'];
-  options: LaunchOption[];
-}
-
-// The optional selector of the first step: the kinds then the workflows, filtered by name.
+// The rows of the first step's list: leaving the choice to the main, then the group's own.
 export function launchOptions(
   kinds: readonly KindRow[],
   workflows: readonly WorkflowRow[],
-  query: string,
-): LaunchGroup[] {
-  const needle = query.trim().toLowerCase();
-  const keep = (option: LaunchOption) => !needle || option.name.toLowerCase().includes(needle);
-  const groups: LaunchGroup[] = [
-    {
-      group: 'Agents',
-      options: kinds.map((row) => ({
-        name: row.name,
-        group: 'Agents' as const,
-        hint: '',
-        layer: row.layer,
-      })),
-    },
-    {
-      group: 'Workflows',
-      options: workflows.map((row) => ({
-        name: row.name,
-        group: 'Workflows' as const,
-        hint: (row.steps ?? []).join(' › '),
-        layer: row.layer,
-      })),
-    },
-  ];
-  return groups
-    .map((item) => ({ ...item, options: item.options.filter(keep) }))
-    .filter((item) => item.options.length > 0);
+  group: LaunchGroup,
+): LaunchOption[] {
+  const rows =
+    group === 'Agents'
+      ? kinds.map((row) => ({ name: row.name, hint: '', layer: row.layer }))
+      : workflows.map((row) => ({
+          name: row.name,
+          hint: (row.steps ?? []).join(' › '),
+          layer: row.layer,
+        }));
+  return [{ name: '', hint: '', layer: null }, ...rows];
+}
+
+export function groupOf(
+  pick: string,
+  kinds: readonly Pick<KindRow, 'name'>[],
+  workflows: readonly Pick<WorkflowRow, 'name'>[],
+): LaunchGroup {
+  const isKind = kinds.some((row) => row.name === pick);
+  return !isKind && workflows.some((row) => row.name === pick) ? 'Workflows' : 'Agents';
 }
 
 // The next index of a list the arrows walk, stopping at its ends.
@@ -233,6 +224,10 @@ export function requestParams(
     ...(form.target ? { target: form.target } : {}),
     ...(form.attachments.length > 0 ? { attachments: form.attachments } : {}),
   };
+}
+
+export function targetLabel(target: string): string {
+  return target === 'main' ? 'uncommitted changes' : target;
 }
 
 // The proposal as the main prepared it: the form the confirmation step shows and edits.
@@ -258,24 +253,14 @@ export function formFromProposal(proposal: LaunchProposalView): LaunchForm {
   };
 }
 
-export function readyProposals(
-  view: { proposals: readonly LaunchProposalView[] } | null,
-): LaunchProposalView[] {
-  return (view?.proposals ?? []).filter((proposal) => proposal.status === 'ready');
-}
-
 export function requestedProposals(
   view: { proposals: readonly LaunchProposalView[] } | null,
 ): LaunchProposalView[] {
   return (view?.proposals ?? []).filter((proposal) => proposal.status === 'requested');
 }
 
-export function readyLine(proposal: LaunchProposalView): string {
-  return `launch proposal ready · ${proposal.fields?.name ?? proposal.id}`;
-}
-
 export function requestedLine(proposal: LaunchProposalView): string {
-  return `main preparing · ${proposal.label}`;
+  return `preparing · ${proposal.label}`;
 }
 
 // The models a proposal offers: the harness's, and the chosen one when the harness does not list it.

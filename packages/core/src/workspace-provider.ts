@@ -25,6 +25,8 @@ export interface WorkspaceProvider {
   provide(carnet: Carnet, session: string, input: WorkspaceInput): ProvidedWorkspace;
   // Why an interactive launch needs one, and how the main makes it.
   required(carnet: Carnet, session: string, input: WorkspaceInput): string;
+  // Whether the agent leaves its workspace as it found it; false when that cannot be told.
+  unchanged(agent: Agent): boolean;
   // Takes back the workspace of an agent closed on its committed work: what it did, if anything.
   release(carnet: Carnet, agent: Agent): string | undefined;
 }

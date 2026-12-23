@@ -1,13 +1,14 @@
 import { expect, test } from 'vite-plus/test';
-import type { AgentLine } from '@rucher/core';
-import { mergeAgentLines } from '../src/history-lines.ts';
+import type { JobLine } from '@rucher/protocol';
+import { mergeLines } from '../src/history-lines.ts';
 
-const line = (id: string, at: string): AgentLine => ({
+const line = (id: string, at: string): JobLine => ({
   id,
-  session: 's',
-  agent: 'ttl',
+  job: null,
+  title: null,
   text: id,
   at,
+  events: [],
 });
 const entry = (id: string, at: string | null) => ({ id, at });
 
@@ -15,7 +16,7 @@ const lines = [line('l1', '10:00'), line('l2', '10:05'), line('l3', '10:12'), li
 const ids = (merged: { id: string }[]) => merged.map((one) => one.id);
 
 test('the newest page takes the lines from its first entry on, each after the entry before it', () => {
-  const merged = mergeAgentLines([entry('m2', '10:03'), entry('m3', '10:10')], lines, {
+  const merged = mergeLines([entry('m2', '10:03'), entry('m3', '10:10')], lines, {
     start: 1,
     total: 3,
     count: 2,
@@ -25,7 +26,7 @@ test('the newest page takes the lines from its first entry on, each after the en
 });
 
 test('the first page of a conversation also takes what happened before its first entry', () => {
-  const merged = mergeAgentLines([entry('m1', '10:03')], lines, {
+  const merged = mergeLines([entry('m1', '10:03')], lines, {
     start: 0,
     total: 3,
     count: 1,
@@ -35,24 +36,24 @@ test('the first page of a conversation also takes what happened before its first
 });
 
 test('an older page stops where the entry after it begins, and an empty conversation has them all', () => {
-  const older = mergeAgentLines([entry('m1', '10:01'), entry('m2', '10:03')], lines, {
+  const older = mergeLines([entry('m1', '10:01'), entry('m2', '10:03')], lines, {
     start: 1,
     total: 5,
     count: 2,
     nextAt: '10:10',
   });
   expect(ids(older)).toEqual(['m1', 'm2', 'l2']);
-  expect(ids(mergeAgentLines([], lines, { start: 0, total: 0, count: 0, nextAt: null }))).toEqual([
+  expect(ids(mergeLines([], lines, { start: 0, total: 0, count: 0, nextAt: null }))).toEqual([
     'l1',
     'l2',
     'l3',
     'l4',
   ]);
-  expect(mergeAgentLines([], lines, { start: 3, total: 5, count: 0, nextAt: null })).toEqual([]);
+  expect(mergeLines([], lines, { start: 3, total: 5, count: 0, nextAt: null })).toEqual([]);
 });
 
 test('an entry with no time stays where it is', () => {
-  const merged = mergeAgentLines([entry('m1', '10:01'), entry('m2', null)], lines, {
+  const merged = mergeLines([entry('m1', '10:01'), entry('m2', null)], lines, {
     start: 0,
     total: 2,
     count: 2,
@@ -86,7 +87,7 @@ function reader(entries: Entry[]) {
   };
 }
 
-test('an agent line as the after cursor continues from the entry it follows, with the lines after it', async () => {
+test('a job line as the after cursor continues from the entry it follows, with the lines after it', async () => {
   const { messages } = await mainHistory(
     reader(conversation),
     lines,
@@ -98,7 +99,7 @@ test('an agent line as the after cursor continues from the entry it follows, wit
   expect(fromEnd.messages).toEqual([]);
 });
 
-test('an agent line as the before cursor ends the page at the entry it follows', async () => {
+test('a job line as the before cursor ends the page at the entry it follows', async () => {
   const { messages } = await mainHistory(
     reader(conversation),
     lines,
@@ -117,7 +118,7 @@ test('before pages over agent lines keep their lower bound and repeat nothing', 
   expect(new Set(all).size).toBe(all.length);
 });
 
-test('an empty page before an agent line keeps the real total', async () => {
+test('an empty page before a job line keeps the real total', async () => {
   const early = [line('l0', '09:00')];
   const { page } = await mainHistory(reader(conversation), early, { limit: 5, before: 'l0' }, 50);
   expect(page.total).toBe(3);

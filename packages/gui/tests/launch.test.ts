@@ -7,9 +7,9 @@ import {
   emptyForm,
   type KindRow,
   formFromProposal,
+  groupOf,
   launchOptions,
   moveActive,
-  readyProposals,
   sameChain,
   requestedProposals,
   requestedLine,
@@ -18,6 +18,7 @@ import {
   modelChoices,
   suggestParams,
   summaryLine,
+  targetLabel,
   targetOptions,
   thenChoices,
   type WorkflowRow,
@@ -73,6 +74,7 @@ test('agent.create takes the suggested mode, and the mission only when cold', ()
 });
 
 test('the targets and the chains come from the suggestion', () => {
+  expect(['main', 'redis-plan'].map(targetLabel)).toEqual(['uncommitted changes', 'redis-plan']);
   expect(targetOptions(suggestion, null)).toEqual(['main', 'redis-plan']);
   expect(targetOptions(suggestion, 'busy')).toEqual(['main', 'redis-plan', 'busy']);
   expect(targetOptions(null, null)).toEqual([]);
@@ -94,7 +96,7 @@ test('the targets and the chains come from the suggestion', () => {
 test('the summary reads as the interactive proposal', () => {
   const form = { ...emptyForm(), name: 'cache' };
   expect(summaryLine(form, suggestion)).toBe(
-    'cache · implement · cold · claude-code/opus · high · ctx main 212k',
+    'cache · implement · cold · claude-code/opus · high · session ctx 212k',
   );
   expect(summaryLine(form, { ...suggestion, workflow: 'feature', mainContext: null })).toBe(
     'cache · feature › implement · cold · claude-code/opus · high',
@@ -212,18 +214,32 @@ test('the mock main prepares the requested proposal, and a dismissed proposal go
   expect(await proposalsNow()).toEqual([]);
 });
 
-test('the selector groups agents and workflows and filters by name', () => {
+test('the list holds one group, after leaving the choice to the main', () => {
   const kinds = kindsList.response.result.kinds as KindRow[];
   const workflows = [
     { name: 'feature', layer: 'built-in', steps: ['plan', 'implement'] },
   ] as unknown as WorkflowRow[];
-  const all = launchOptions(kinds, workflows, '');
-  expect(all.map((group) => group.group)).toEqual(['Agents', 'Workflows']);
-  expect(all[1]!.options[0]).toMatchObject({ name: 'feature', hint: 'plan › implement' });
-  expect(launchOptions(kinds, workflows, ' FEAT ').map((group) => group.group)).toEqual([
-    'Workflows',
+  const agents = launchOptions(kinds, workflows, 'Agents');
+  expect(agents.map((option) => option.name)).toEqual(['', ...kinds.map((row) => row.name)]);
+  expect(launchOptions(kinds, workflows, 'Workflows')).toEqual([
+    { name: '', hint: '', layer: null },
+    { name: 'feature', hint: 'plan › implement', layer: 'built-in' },
   ]);
-  expect(launchOptions(kinds, workflows, 'zzz')).toEqual([]);
+  expect(groupOf('feature', kinds, workflows)).toBe('Workflows');
+  expect(groupOf(kinds[0]!.name, kinds, workflows)).toBe('Agents');
+  expect(groupOf('', kinds, workflows)).toBe('Agents');
+});
+
+test('a preset opens on its group, and switching clears the pick', async () => {
+  const { launcher } = await launcherOnMock();
+  await launcher.open(SESSION, 'shop', { pick: 'feature' });
+  expect(launcher.state.group).toBe('Workflows');
+  launcher.setGroup('Workflows');
+  expect(launcher.state.form.pick).toBe('feature');
+  launcher.setGroup('Agents');
+  expect(launcher.state.form.pick).toBe('');
+  await launcher.open(SESSION, 'shop', {});
+  expect(launcher.state.group).toBe('Agents');
 });
 
 test('the arrows stop at the ends of the list', () => {
@@ -288,15 +304,10 @@ test('a ready proposal fills the form, and the launch carries the proposal', () 
   });
   expect(createParams(SESSION, form, suggestion)).not.toHaveProperty('proposal');
   expect(
-    readyProposals({
-      proposals: [proposal, { ...proposal, id: 8, status: 'requested', fields: null }],
-    }),
-  ).toHaveLength(1);
-  expect(
     requestedProposals({ proposals: [{ ...proposal, status: 'requested', fields: null }] }),
   ).toHaveLength(1);
   expect(requestedLine({ ...proposal, status: 'requested', fields: null })).toBe(
-    'main preparing · Audit the TTLs.',
+    'preparing · Audit the TTLs.',
   );
 });
 

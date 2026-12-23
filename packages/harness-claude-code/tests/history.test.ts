@@ -68,16 +68,35 @@ test('an agent hand-back is an event named after its sender', () => {
   });
 });
 
-test('a slash command is an event with its arguments', () => {
-  const text =
-    '<command-message>rucher:next</command-message>\n<command-name>/rucher:next</command-name>\n<command-args>translation-tab-error</command-args>';
-  expect(entry(user(text, { origin: { kind: 'human' } }))).toMatchObject({
-    text: '/rucher:next translation-tab-error',
-    kind: 'event',
-  });
-  expect(
-    entry(user('<command-name>/login</command-name>\n<command-args></command-args>')),
-  ).toMatchObject({ text: '/login', kind: 'event' });
+test('a compaction stays an event, with or without a focus', () => {
+  const compact = (args: string) =>
+    entry(
+      user(
+        `<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>${args}</command-args>`,
+      ),
+    );
+  expect(compact('')).toMatchObject({ kind: 'event', text: '/compact' });
+  expect(compact('the tests')).toMatchObject({ kind: 'event', text: '/compact the tests' });
+});
+
+test('a slash command reads as it was typed', () => {
+  const command = (args: string, name = '/rucher:next') =>
+    `<command-message>x</command-message>\n<command-name>${name}</command-name>\n<command-args>${args}</command-args>`;
+  const read = (args: string, name?: string) =>
+    entry(user(command(args, name), { origin: { kind: 'human' } }));
+  for (const args of [
+    'translation-tab-error',
+    ' two  spaces\n\n  and a line\n\tmore [Image #3]',
+    '\nbelow the name',
+    'x'.repeat(400),
+    'a </command-args> quoted',
+  ]) {
+    expect(read(args)).toMatchObject({ text: `/rucher:next ${args}`, context: [] });
+    expect(read(args)).not.toHaveProperty('kind');
+  }
+  expect(read('', '/login')).toMatchObject({ text: '/login' });
+  // What the harness ran on its own stays a line of its own.
+  expect(entry(user(command('now'), { is_meta: true }))).toMatchObject({ kind: 'event' });
 });
 
 test('a human message keeps its text and loses the injected block around it', () => {
@@ -112,6 +131,18 @@ test('assistant text is kept and an empty turn is dropped', () => {
   expect(
     entry({ type: 'assistant', uuid: 'a2', message: { content: [{ type: 'tool_use' }] } }),
   ).toBeNull();
+});
+
+test('the filler Claude Code writes on a resume is dropped, not its errors nor the same words of a model', () => {
+  const said = (text: string, model: string) =>
+    entry({
+      type: 'assistant',
+      uuid: 'a1',
+      message: { model, content: [{ type: 'text', text }] },
+    });
+  expect(said('No response requested.', '<synthetic>')).toBeNull();
+  expect(said('API Error: 529', '<synthetic>')).toMatchObject({ text: 'API Error: 529' });
+  expect(said('No response requested.', 'claude-haiku-5-5')).not.toBeNull();
 });
 
 test('an interruption marker is an event, but the phrase inside human text is not', () => {
@@ -277,13 +308,22 @@ test('an assistant record keeps its thinking and tool calls, with the status fro
     line: 'reads `a.ts`',
     category: 'read',
     target: 'a.ts',
+    act: {
+      text: 'read a.ts',
+      now: 'reading a.ts',
+      many: 'read {n} files',
+      key: 'a.ts',
+    },
+    args: 'a.ts',
     raw: { file_path: 'a.ts', offset: 3 },
     status: 'done',
     output: 'ok',
   });
   expect(tools[1]).toMatchObject({ status: 'failed', error: 'e'.repeat(900) });
   expect((tools[1]!.raw as { command: string }).command).toHaveLength(5000);
-  expect(tools[2]!.status).toBe('started');
+  expect(tools[1]!.act?.now).toBe('running a command');
+  // Cut before its result: still started.
+  expect(tools[2]).toMatchObject({ status: 'started', act: { now: 'searching the code' } });
 });
 
 test('thinking without text and without a recorded duration has no duration, an empty one is dropped', () => {
@@ -408,6 +448,7 @@ test('a tool the table does not know is named, and the others read in words', ()
     name: 'mcp__rucher__agent_list',
     line: 'uses mcp__rucher__agent_list',
     category: 'other',
+    act: { text: 'listed the agents', now: 'listing the agents', many: 'listed the agents' },
     raw: { a: 1 },
     status: 'started',
   });
@@ -422,4 +463,96 @@ test('an entry keeps the time the transcript recorded', () => {
   };
   expect(entry(transcriptRecord(raw)!)).toMatchObject({ id: 'u2', at: '2026-12-06T10:00:00.000Z' });
   expect(entry(user('hi'))).not.toHaveProperty('at');
+});
+
+test('a message read during a turn is an entry at its place, under the uuid it was sent with', () => {
+  const midTurn = (uuid: string, parentUuid: string, source: string, prompt: string, extra = {}) =>
+    transcriptRecord({
+      type: 'attachment',
+      uuid,
+      parentUuid,
+      timestamp: '2026-12-22T10:00:00.000Z',
+      attachment: {
+        type: 'queued_command',
+        commandMode: 'prompt',
+        source_uuid: source,
+        prompt,
+        ...extra,
+      },
+    })!;
+  const assistant = (uuid: string, parentUuid: string, text: string) =>
+    transcriptRecord({
+      type: 'assistant',
+      uuid,
+      parentUuid,
+      message: { content: [{ type: 'text', text }] },
+    })!;
+  const go = transcriptRecord({
+    type: 'user',
+    uuid: 'u1',
+    parentUuid: null,
+    message: { content: 'go' },
+  })!;
+  const transcript = [
+    go,
+    midTurn('x1', 'u1', 'q1', 'also the docs'),
+    midTurn('x2', 'x1', 'q2', 'note', { commandMode: 'task-notification' }),
+    assistant('a1', 'x2', 'Both.'),
+  ];
+  const entries = (records: Parameters<typeof historyEntries>[0]) =>
+    historyEntries(withTranscriptEvents(records, transcript)).map(({ id, text }) => [id, text]);
+  const expected = [
+    ['u1', 'go'],
+    ['q1', 'also the docs'],
+    ['a1', 'Both.'],
+  ];
+  expect(entries([go, transcript[3]!])).toEqual(expected);
+  // As the SDK gives it: already there, under the uuid it was sent with.
+  const given = { ...transcript[1]!, uuid: 'q1' };
+  delete given.sourceUuid;
+  expect(entries([go, given, transcript[3]!])).toEqual(expected);
+});
+
+test('a compaction reads under its boundary, with its trigger and counts when they are known', () => {
+  const compactMetadata = [
+    { trigger: 'manual', preTokens: 180_000, postTokens: 25_000 },
+    { trigger: 'auto', preTokens: 367_400 },
+    undefined,
+  ];
+  const records = compactMetadata.flatMap((metadata, index) => [
+    row({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: `b${index}`,
+      parentUuid: null,
+      compactMetadata: metadata,
+    }),
+    row({
+      type: 'user',
+      uuid: `s${index}`,
+      parentUuid: `b${index}`,
+      isCompactSummary: true,
+      timestamp: '2026-12-01T08:00:00.000Z',
+      message: { content: 'sum' },
+    }),
+  ]);
+  expect(historyEntries(records).map(({ id, text, kind, at }) => [id, text, kind, at])).toEqual(
+    [
+      ['b0', 'Compacted (manual): 180k → 25k tokens'],
+      ['b1', 'Compacted (auto): 367k tokens'],
+      ['s2', 'Chat context summarized'],
+    ].map((entry) => [...entry, 'event', '2026-12-01T08:00:00.000Z']),
+  );
+});
+
+test('the message that woke a session is an event that keeps what was read', () => {
+  const wake =
+    '<rucher-wake from="api">\napi passed the supervisor\'s reply on:\nDrop the cron.\n</rucher-wake>';
+  const context = '<rucher-context>\nagent api launched\n</rucher-context>';
+  expect(entry(user(`${context}\n\n${wake}`))).toMatchObject({
+    text: 'Session woken up · api passed your message on',
+    kind: 'event',
+    context: ['agent api launched'],
+    received: { text: wake },
+  });
 });

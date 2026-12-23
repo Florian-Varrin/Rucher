@@ -10,6 +10,8 @@ export interface OptionLabelInput {
   target?: string | undefined;
   after?: string | undefined;
   round?: { used: number; rounds: number } | undefined;
+  // Resume on an agent whose questions were answered.
+  answers?: boolean | undefined;
   // Later on an applied agent that is only waiting for a commit.
   notYet?: boolean | undefined;
 }
@@ -22,7 +24,7 @@ export function optionLabel(type: NextType, input: OptionLabelInput = {}): strin
     case 'triage':
       return 'Triage the findings';
     case 'resume':
-      return 'Resume';
+      return input.answers ? 'Resume with the answers' : 'Resume';
     case 'apply':
       return 'Apply';
     case 'commit':
@@ -60,11 +62,37 @@ export function summarizeMessage(agent: string, part: string): string {
   return `Summarize what ${agent} handed in (${part}), just injected, in at most 10 lines: the answer or findings, the ranked options with their trade-offs, and the decision now mine, with a recommendation.`;
 }
 
+export function answersMessage(questions: readonly { n: number; answer: string | null }[]): string {
+  const lines = questions.map((question) => `${question.n}. ${question.answer}`);
+  return ['Your questions are answered:', ...lines].join('\n');
+}
+
+export const COMPACT_LABEL = 'Compact';
+
+export function applyLabel(agent: string): string {
+  return `Apply ${agent}`;
+}
+
+export function commitLabel(agent: string): string {
+  return `Commit ${agent}`;
+}
+
+export function summarizeLabel(agent: string): string {
+  return `Summarize ${agent}`;
+}
+
+export function inMainLabel(review: string): string {
+  return `Fix findings of ${review}`;
+}
+
 export const INJECTED_NOTE = 'injected';
 
 export function injectedLine(agent: string, lineCount: number): string {
   return `${agent} injected (${lineCount} line${lineCount === 1 ? '' : 's'}).`;
 }
+
+export const NOTHING_TO_APPLY =
+  'Nothing to apply: its worktree holds no change and no commit since its base.';
 
 interface FixedFinding {
   n: number;
@@ -72,6 +100,7 @@ interface FixedFinding {
   location: string | null;
   text: string;
   fix: string | null;
+  reason?: string | null | undefined;
 }
 
 /** What the main is asked when the supervisor has findings fixed in main. */
@@ -79,9 +108,10 @@ export function inMainMessage(review: string, findings: readonly FixedFinding[])
   const lines = findings.map((finding) => {
     const where = finding.location ? ` ${finding.location}` : '';
     const fix = finding.fix ? ` (fix: ${finding.fix})` : '';
-    return `${finding.n}. [${finding.severity}]${where}: ${finding.text}${fix}`;
+    const added = finding.reason ? `\n   The supervisor adds: ${finding.reason}` : '';
+    return `${finding.n}. [${finding.severity}]${where}: ${finding.text}${fix}${added}`;
   });
-  return [`Fix in main, one at a time, these findings of ${review}:`, ...lines].join('\n');
+  return [`Fix these findings of ${review} yourself, one at a time:`, ...lines].join('\n');
 }
 
 /** The task of an agent launched to fix findings of a review. */

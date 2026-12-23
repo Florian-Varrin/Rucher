@@ -1,0 +1,21 @@
+{
+  "method": "job.stop",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "method": "job.stop",
+    "params": {
+      "session": "cache",
+      "job": 3
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 92,
+    "result": {
+      "interrupted": ["ttl"],
+      "waiting": ["cart-review"],
+      "goesOn": []
+    }
+  }
+}

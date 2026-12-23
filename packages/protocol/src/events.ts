@@ -4,14 +4,21 @@ import { type Draft, draft, type FinalEvent, finalEvent } from './registry.ts';
 import {
   AttentionEventSchema,
   ChangesEventSchema,
+  ChatCompactingEventSchema,
   ChatDeltaEventSchema,
   ChatMessageEventSchema,
+  ChatQueuedEventSchema,
   ChatReasoningEventSchema,
   ChatToolEventSchema,
+  ChatWithdrawnEventSchema,
   ContextEventSchema,
+  JobChangedEventSchema,
   JournalAppendedEventSchema,
+  LineReceivedEventSchema,
+  PendingChangedEventSchema,
   PermissionRequestedEventSchema,
   PermissionResolvedEventSchema,
+  ReplyChangedEventSchema,
   SessionChangedEventSchema,
   TurnChangedEventSchema,
   UsageEventSchema,
@@ -32,6 +39,9 @@ export const EVENTS = {
 
   'chat.delta': finalEvent(ChatDeltaEventSchema),
   'chat.message': finalEvent(ChatMessageEventSchema),
+  'chat.queued': finalEvent(ChatQueuedEventSchema),
+  'chat.withdrawn': finalEvent(ChatWithdrawnEventSchema),
+  'chat.compacting': finalEvent(ChatCompactingEventSchema),
   'chat.reasoning': finalEvent(ChatReasoningEventSchema),
   'chat.tool': finalEvent(ChatToolEventSchema),
   usage: finalEvent(UsageEventSchema),
@@ -39,6 +49,11 @@ export const EVENTS = {
 
   'permission.requested': finalEvent(PermissionRequestedEventSchema),
   'permission.resolved': finalEvent(PermissionResolvedEventSchema),
+
+  'pending.changed': finalEvent(PendingChangedEventSchema),
+  'reply.changed': finalEvent(ReplyChangedEventSchema),
+  'line.received': finalEvent(LineReceivedEventSchema),
+  'job.changed': finalEvent(JobChangedEventSchema),
 
   'pilot.state': draft('server step 10', ['session', 'state', 'budget']),
   'pilot.escalated': draft('server step 10', ['session', 'item', 'reason']),

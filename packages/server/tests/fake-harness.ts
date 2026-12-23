@@ -6,6 +6,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  HarnessCommand,
   LiveUsage,
   Runner,
   RunnerEvent,
@@ -21,6 +22,9 @@ export class FakeRunner implements Runner {
   readonly id: string;
   readonly harnessRef: Promise<string>;
   readonly sent: RunnerInput[] = [];
+  // Keeps the messages sent with an id, as a harness does during a turn, until read() takes one.
+  holding = false;
+  readonly unread: RunnerInput[] = [];
   effort: Effort | undefined;
   closed = false;
   // Holds close() open, which then emits a late event as a real runner may.
@@ -55,9 +59,46 @@ export class FakeRunner implements Runner {
     this.output.push(event);
   }
 
+  // The model reads the oldest message kept: within the running turn, or as the next one's prompt.
+  async read(as: 'mid-turn' | 'prompt'): Promise<void> {
+    const input = this.unread.shift()!;
+    if (as === 'prompt') return this.take(input);
+    this.output.push({ type: 'delivered', id: input.id! });
+  }
+
+  // What the harness lists; undefined when it does not answer.
+  listed: HarnessCommand[] | undefined;
+
+  commands(): Promise<HarnessCommand[] | undefined> {
+    return Promise.resolve(this.listed);
+  }
+
+  // What steer() answers; requeue keeps the message out of the turn.
+  steering: 'delivered' | 'requeue' = 'delivered';
+
+  async steer(input: RunnerInput): Promise<'delivered' | 'requeue'> {
+    if (this.steering === 'delivered') await this.send(input);
+    return this.steering;
+  }
+
+  withdraw(id: string): Promise<boolean> {
+    const index = this.unread.findIndex((input) => input.id === id);
+    if (index >= 0) this.unread.splice(index, 1);
+    return Promise.resolve(index >= 0);
+  }
+
   async send(input: RunnerInput): Promise<void> {
     this.sent.push(input);
+    if (this.holding && input.id !== undefined) {
+      this.unread.push(input);
+      return;
+    }
+    return this.take(input);
+  }
+
+  private async take(input: RunnerInput): Promise<void> {
     this.output.push({ type: 'activity', activity: 'working' });
+    if (input.id !== undefined) this.output.push({ type: 'delivered', id: input.id });
     // What the supervisor wrote: the server's own context block is not part of the script.
     const text = input.text.replace(/^<rucher-context>[\s\S]*?<\/rucher-context>\s*/, '');
     // Each line of "queue" asks its own permission in the same turn.
@@ -98,7 +139,9 @@ export class FakeRunner implements Runner {
       void allowed.then((allow) => this.reply(allow ? 'allowed' : 'denied'));
       return;
     }
-    const calls = text.split('\n').filter((line) => line.startsWith('call '));
+    // What a wake quotes is no script either.
+    const script = text.startsWith('<rucher-wake') ? '' : text;
+    const calls = script.split('\n').filter((line) => line.startsWith('call '));
     if (calls.length > 0) {
       this.script = this.script.then(() => this.run(calls));
       return this.script;
@@ -254,6 +297,8 @@ type FakeHarness = Harness & {
   // What each new runner's reads find.
   live?: LiveUsage;
   usageGate?: Promise<void> | undefined;
+  // The highest image number each conversation's record holds.
+  recordedImages?: Record<string, number>;
 };
 
 export function fakeHarness(): FakeHarness {
@@ -273,7 +318,7 @@ export function fakeHarness(): FakeHarness {
     capabilities: {
       fork: true,
       resume: true,
-      steer: true,
+      steer: 'full',
       permission: 'callback',
       permissionModes: ['default', 'auto'],
       worktree: 'rucher',
@@ -285,13 +330,16 @@ export function fakeHarness(): FakeHarness {
       cost: false,
       compact: true,
       reasoning: true,
+      delivery: true,
       setCompactAt: false,
       effort: () => ['low', 'medium', 'high'],
     },
+    clearCommands: ['clear', 'new'],
     models: () => Promise.resolve([{ id: 'fake', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
     fork: (parent, opts) => make(opts, undefined, parent),
+    lastImage: (id) => harness.recordedImages?.[id] ?? 0,
   };
   return harness;
 }

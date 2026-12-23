@@ -28,7 +28,8 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
   apply: 'apply',
 };
 
-type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'>;
+type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
+  Partial<Pick<Agent, 'nothingToApply'>>;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
 
 /** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
@@ -62,15 +63,21 @@ export function deliverablesOf(agent: EndAgent): readonly Deliverable[] {
 
 /** The supervisor's gestures, from the kind or from the declared deliverable. */
 export function gesturesOf(agent: EndAgent): readonly SupervisorGesture[] {
-  const kindDef = kindDefOf(agent);
-  if (kindDef.supervisor) return kindDef.supervisor;
   const produced = deliverablesOf(agent);
-  return GESTURE_ORDER.filter((gesture) => produced.includes(GESTURE_DELIVERABLE[gesture]));
+  const gestures =
+    kindDefOf(agent).supervisor ??
+    GESTURE_ORDER.filter((gesture) => produced.includes(GESTURE_DELIVERABLE[gesture]));
+  return agent.nothingToApply ? gestures.filter((gesture) => gesture !== 'apply') : gestures;
 }
 
 /** The gesture the agent waits for once its questions are answered. */
 export function mainGesture(agent: EndAgent): SupervisorGesture | undefined {
   return gesturesOf(agent).find((gesture) => gesture !== 'question');
+}
+
+/** Applying was all that was left to do with it, and there is nothing to apply. */
+export function onlyCloses(agent: EndAgent): boolean {
+  return agent.nothingToApply === true && mainGesture(agent) === undefined;
 }
 
 /** A worktree kept as is is read, not applied: the agent waits under review. */
@@ -99,12 +106,14 @@ export function actionWord(
     const word = deliverWord(agent, committed);
     if (word) return word;
   }
+  if (status === 'review' && onlyCloses(agent)) return 'close';
   if (status === 'review' && gesture && gesture !== 'apply') return GESTURE_WORDS[gesture];
   return status === 'discussing' ? 'discuss' : status;
 }
 
 /** The word of the gesture the agent ends on, whatever its status. */
 export function gestureWord(agent: EndAgent & Pick<Agent, 'worktree'>): string {
+  if (onlyCloses(agent)) return 'close';
   const gesture = mainGesture(agent) ?? gesturesOf(agent)[0];
   if (gesture === 'apply') return deliverWord(agent, false) ?? GESTURE_WORDS.apply;
   return gesture ? GESTURE_WORDS[gesture] : 'read';
@@ -215,7 +224,7 @@ export interface ThenContext {
   drop?: string | undefined;
 }
 
-/** The then steps that still apply, in the kind's order. */
+/** The then steps that still apply, in the kind's order; none first when it only closes. */
 export function applicableThen(
   agent: EndAgent & Pick<Agent, 'worktree' | 'status'>,
   context: ThenContext,
@@ -224,13 +233,16 @@ export function applicableThen(
   const own = thenOf(agent, context.kinds).filter(
     (text) => text !== context.drop && !first.includes(text),
   );
-  return [...first, ...own].filter((text) => {
+  const steps = [...first, ...own];
+  const ordered = onlyCloses(agent) ? ['none', ...steps.filter((text) => text !== 'none')] : steps;
+  return ordered.filter((text) => {
     const step = parseThen(text);
     if (!step || !context.primitives.includes(step.primitive)) return false;
     switch (step.primitive) {
       case 'apply':
         return (
           agent.worktree !== null &&
+          !agent.nothingToApply &&
           !skipsApply(agent) &&
           agent.status !== 'test' &&
           agent.status !== 'closed'

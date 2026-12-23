@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { registerInterface } from '@rucher/core';
 import { claudeCode } from '@rucher/harness-claude-code';
 import { runServer } from '@rucher/server';
+import { stopGroup } from './group.ts';
 import { startRelay } from './relay.ts';
 
 // The GUI on the user's Claude Code and a cloned RUCHER_HOME (dev/clone-home.ts): the server as
@@ -23,10 +24,11 @@ const vite = spawn(join(gui, 'node_modules', '.bin', 'vp'), ['dev'], {
   cwd: gui,
   env: { ...process.env, VITE_RUCHER_WS: relay.url },
   stdio: 'inherit',
+  detached: true,
 });
 
 async function stop(): Promise<void> {
-  vite.kill('SIGTERM');
+  stopGroup(vite);
   for (const ws of relay.wss.clients) ws.terminate();
   relay.wss.close();
   await server.stop();
@@ -34,6 +36,7 @@ async function stop(): Promise<void> {
 }
 process.on('SIGINT', () => void stop());
 process.on('SIGTERM', () => void stop());
+process.on('SIGHUP', () => void stop());
 vite.once('exit', () => void stop());
 await server.stopped;
 await stop();

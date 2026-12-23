@@ -28,6 +28,8 @@
 - The client shows, the server decides: a `.vue` renders and calls one named action per human gesture; it never calls the protocol itself. The GUI's `.ts` (stores, composables) hold interface state, protocol calls and the formatting of server data, never a product decision. What is possible on a session or agent, the next action and the card it opens, launched agents and their instructions, names, defaults, validation and any text sent to an agent live in core (text in render) and reach clients as data. No harness tool format, code-domain word or constant copied from core, render or config in the GUI. Selecting is not resuming: a domain action needs a human gesture. Test: would a CLI or mobile client have to rewrite this logic to behave the same? Then it goes to the server.
 - `packages/gui/tests/architecture.test.ts` enforces it with debt lists (a file may hold at most its listed count of matches; an entry above the real count fails). The lists only shrink: a lane that removes a violation lowers its entry, and a new violation is never added to a list.
 
+- The GUI never says "main" to the human, who talks to a session: a name slot (speaker, recipient, back button, row) shows the session's name; a sentence says "the session", or nothing when the subject is obvious; a code location says what it is ("uncommitted changes", "in this session"). `main` stays in protocol and Carnet values (`{to: 'main'}`, the target `main`, the route `in main`), in texts for the model and in the terminal. `architecture.test.ts` (R7) guards the client's texts; a server text the GUI shows follows the same rules.
+
 ## Docs
 
 - `docs/` describes the current state only; history lives in Git and the changelogs.

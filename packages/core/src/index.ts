@@ -31,7 +31,7 @@ export {
   planWorkspaceMerge,
 } from './workspace/merge.ts';
 export { type GitTreeHolder, type TreeMove } from './code/git-trees.ts';
-export { AGENT_BRIEF_HINT, forkStartContext } from '@rucher/render';
+export { AGENT_BRIEF_HINT, forkStartContext, jobText } from '@rucher/render';
 export {
   contextSettings,
   permissionModeSetting,
@@ -250,6 +250,7 @@ export {
   type AgentRuntime,
   type AgentStart,
   applyEffects,
+  type PassOn,
   prepareAgentStart,
   runsAgents,
 } from './agent-runtime.ts';
@@ -259,6 +260,12 @@ export { type NextOutcome, type NextPick } from './actions/next.ts';
 export {
   answeredContexts,
   closedContext,
+  confirmMainContext,
+  jobRenamedContext,
+  laterContext,
+  messagedContext,
+  proposalContext,
+  receivedLines,
   discussionContexts,
   endedContext,
   injectedContext,
@@ -267,6 +274,7 @@ export {
   promotedContext,
   type MainContextDelivery,
   queueForMain,
+  planEditedContext,
   takeMainContext,
   triagedContexts,
 } from './main-context.ts';
@@ -286,6 +294,7 @@ export {
   MAIN_HEADER,
   MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
+  WAITING_HEADER,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderAgentListLine,
@@ -294,7 +303,7 @@ export {
   renderStatus,
   renderMainLine,
   renderTableLine,
-  BLOCKED_HEADER,
+  JOB_HEADER_PATTERN,
   RUN_TAG_PATTERN,
   runTag,
   statusEmoji,
@@ -307,12 +316,15 @@ export {
   enrichAgent,
   enrichProposal,
   enrichStatusView,
+  withAsk,
+  type ObservedEfforts,
   type EnrichedAgentView,
   type EnrichedProposalView,
   type EnrichedSessionView,
   type EnrichedStatusView,
   sessionCan,
   sessionExtras,
+  sessionHolder,
   type ViewCapabilities,
 } from './status/view.ts';
 export { AGENT_STEPS, type AgentStep, stepAgent, type StepAgentInput } from './steps.ts';
@@ -333,6 +345,16 @@ export type {
   PromoteResult,
 } from './actions/launch.ts';
 export type { InjectInput, InjectResult } from './actions/report.ts';
+export {
+  type DirectLine,
+  putOffAgent,
+  replyLineView,
+  type ReplyHost,
+  type ReplyInput,
+  type ReplyOutcome,
+  type SessionText,
+} from './actions/reply.ts';
+export { type AskedPermission, nextOptionId, pendingItems } from './pending.ts';
 export { ACTION_SCHEMAS, type ActionMethod, parseAction } from './actions/schemas.ts';
 export { type RenderResult, renderRunDirectory, type RunDirectoryRenderOptions } from './render.ts';
 export {

@@ -27,21 +27,22 @@ test('renders the default session as plain text without color', () => {
     'Main cc',
     '  ⚙️ Step 1 — applying (main working)',
     '',
-    'Waiting on supervisor',
+    'Waiting on you',
     '  1. ❓ [pl] dto cc  validate · questions',
     '',
-    'Running',
+    'No job',
     '  ⏳ [pl] banner cc',
+    '  ❓ [pl] dto cc     validate · questions',
     '',
     '[pl] plan',
-    '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
   ]);
 });
 
 test('colors headers and the main working line when color is on', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
-  expect(text).toContain('\x1b[1mWaiting on supervisor\x1b[22m');
+  expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
   expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
 });
 
@@ -137,11 +138,11 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
   expect(lines.filter((line) => line === LEGEND)).toHaveLength(1);
   expect(lines.at(-1)).toBe(LEGEND);
-  expect(lines.filter((line) => line === 'Waiting on supervisor')).toHaveLength(2);
+  expect(lines.filter((line) => line === 'Waiting on you')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
       line !== '' &&
-      (lines[index + 1] === 'Waiting on supervisor' || lines[index + 1]?.startsWith('Main')),
+      (lines[index + 1] === 'Waiting on you' || lines[index + 1]?.startsWith('Main')),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });
@@ -302,7 +303,7 @@ test('without a height, the output is unchanged: no padding, legend on one line'
   const lines = renderStatusView(carnet, makeIo(), {}).split('\n');
   expect(lines.at(-1)).toBe(LEGEND);
   expect(lines.at(-3)).toBe('');
-  expect(lines.at(-4)).toBe('  ⏳ [pl] banner cc');
+  expect(lines.at(-4)).toBe('  ❓ [pl] dto cc     validate · questions');
 });
 
 test('watch with a height ends its frame on the last row and repaints on resize', async () => {
@@ -331,4 +332,36 @@ test('watch with a height ends its frame on the last row and repaints on resize'
   controller.abort();
   await done;
   expect(unsubscribed).toBe(true);
+});
+
+test('a short pane cuts the job blocks before the waiting list', () => {
+  const { carnet } = makeCarnet();
+  const job = carnet.jobs.open(SESSION, 'Checkout flow').id;
+  for (const name of ['auth', 'cache']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'plan' });
+    carnet.agents.finish(SESSION, name, { reportPath: `${name}.md`, hasQuestions: false });
+  }
+  for (const name of ['billing', 'cart', 'sso', 'webhook']) {
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'implement', job });
+  }
+  const text = renderStatusView(carnet, makeIo({ columns: 200 }), { session: SESSION, rows: 17 });
+  expect(text).toContain('cache');
+  expect(text).toContain('Job 1 · Checkout flow');
+  expect(text).not.toContain('webhook');
+});
+
+test('small job blocks give way entirely before the waiting list', () => {
+  const { carnet } = makeCarnet();
+  const names = ['auth', 'cache', 'cart', 'login', 'sso'];
+  for (const name of names) {
+    const job = carnet.jobs.open(SESSION, `${name} flow`).id;
+    carnet.agents.start(SESSION, { name, task: 't', kind: 'plan', job });
+    carnet.agents.finish(SESSION, name, { reportPath: `${name}.md`, hasQuestions: false });
+  }
+  const text = renderStatusView(carnet, makeIo({ columns: 200 }), { session: SESSION, rows: 20 });
+  const waiting = text.slice(text.indexOf('Waiting on you'), text.indexOf('Job 1'));
+  for (const name of names) expect(waiting).toContain(name);
+  expect(text).toContain('Job 1 · auth flow');
+  expect(text).not.toContain('Job 2');
+  expect(text).toContain('\n\n  … 4 more\n');
 });

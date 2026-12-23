@@ -16,7 +16,16 @@ export const EVENT_TYPES = [
   'triaged',
   'reopened',
   'briefed',
+  'plan_sent',
+  'plan_refused',
 ] as const;
+
+const SERVER_EVENT_TYPES = ['plan_sent', 'plan_refused'] as const;
+
+export const LOGGABLE_EVENT_TYPES = EVENT_TYPES.filter(
+  (type): type is Exclude<(typeof EVENT_TYPES)[number], (typeof SERVER_EVENT_TYPES)[number]> =>
+    !(SERVER_EVENT_TYPES as readonly string[]).includes(type),
+);
 
 export const SESSION_EVENT_TYPES = [
   'session.started',
@@ -151,6 +160,29 @@ export function readEvents(
     )
     .all(...parameters, limit) as unknown as EventRow[];
   return rows.map(toEvent);
+}
+
+/** The last plan version an agent was sent, 0 when none. */
+export function sentPlanVersion(ctx: Ctx, agentId: number): number {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'plan_sent' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row ? (JSON.parse(row.payload) as { version: number }).version : 0;
+}
+
+/** The plan a hand-in last refused, so an unchanged report is refused again. */
+export function refusedPlan(
+  ctx: Ctx,
+  agentId: number,
+): { version: number; content: string } | undefined {
+  const row = ctx.db
+    .prepare(
+      `SELECT payload FROM events WHERE agent_id = ? AND type = 'plan_refused' ORDER BY id DESC LIMIT 1`,
+    )
+    .get(agentId) as { payload: string } | undefined;
+  return row ? (JSON.parse(row.payload) as { version: number; content: string }) : undefined;
 }
 
 export function hasAgentEvent(ctx: Ctx, agentId: number, type: EventType): boolean {

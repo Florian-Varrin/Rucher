@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import {
+  type AskedPermission,
   attentionNotice,
   type Carnet,
+  compactedLabel,
+  compactionFailedLabel,
   permissionModeSetting,
   type PermissionVerdict,
   type ServerToolCall,
@@ -46,6 +50,7 @@ interface Held extends PendingPermission {
   agent: RunnerAgent | undefined;
   runner: Runner;
   askedAt: number;
+  at: string;
 }
 
 function from(session: string, agent: string | undefined) {
@@ -66,6 +71,7 @@ export class Permissions {
     private readonly emit: Emit,
     private readonly policy: PermissionPolicy,
     private readonly log: (line: string) => void,
+    private readonly sessionName: (session: string) => string,
   ) {}
 
   of(session: string, agent: string | undefined): PendingPermission[] {
@@ -78,6 +84,8 @@ export class Permissions {
           line,
           category,
           target,
+          act,
+          args,
           raw,
           toolCallId,
           question,
@@ -90,6 +98,8 @@ export class Permissions {
           line,
           category,
           ...(target === undefined ? {} : { target }),
+          ...(act === undefined ? {} : { act }),
+          ...(args === undefined ? {} : { args }),
           raw,
           toolCallId,
           ...(question === undefined ? {} : { question }),
@@ -98,6 +108,16 @@ export class Permissions {
           ...(sessionGrants === undefined ? {} : { sessionGrants }),
         }),
       );
+  }
+
+  // Those of the session and its agents, in the order asked.
+  asked(session: string): AskedPermission[] {
+    return [...this.held.values()]
+      .filter((held) => held.session === session)
+      .map(({ session: _session, agent, runner: _runner, askedAt: _askedAt, ...permission }) => ({
+        ...permission,
+        agent: agent?.name ?? null,
+      }));
   }
 
   // Any held permission of the session, its agents included.
@@ -118,14 +138,16 @@ export class Permissions {
     const { type: _type, ...permission } = event;
     const askedAt = performance.now();
     this.emit('permission.requested', { ...from(session, agent?.name), ...permission });
-    this.held.set(event.id, { ...permission, session, agent, runner, askedAt });
+    const at = new Date().toISOString();
+    this.held.set(event.id, { ...permission, session, agent, runner, askedAt, at });
+    const who = agent?.name ?? this.sessionName(session);
     const asking = event.tool === 'AskUserQuestion';
     this.emit('attention', {
       ...from(session, agent?.name),
       reason: asking ? 'question' : 'permission',
       ...attentionNotice(
         asking ? 'question' : 'permission',
-        asking ? (agent?.name ?? 'main') : agent ? `${agent.name} · ${event.tool}` : event.tool,
+        asking ? who : `${who} · ${event.tool}`,
       ),
     });
   }
@@ -248,4 +270,47 @@ export function forwardStream(
     default:
       return false;
   }
+}
+
+export interface CompactionState {
+  compacting?: boolean;
+}
+
+/** Records whether a runner compacts, and tells clients when that changes. */
+export function setCompacting(
+  emit: Emit,
+  live: CompactionState,
+  session: string,
+  agent: string | undefined,
+  active: boolean,
+): void {
+  if ((live.compacting ?? false) === active) return;
+  live.compacting = active;
+  emit('chat.compacting', { ...from(session, agent), active });
+}
+
+/** A compaction as clients see it: its state, then the line it leaves in the conversation. */
+export function forwardCompaction(
+  emit: Emit,
+  live: CompactionState,
+  session: string,
+  agent: string | undefined,
+  event: Extract<RunnerEvent, { type: 'compacting' | 'compacted' }>,
+  thread?: number,
+): void {
+  setCompacting(emit, live, session, agent, event.type === 'compacting' && event.active);
+  const line =
+    event.type === 'compacted'
+      ? { messageId: event.id, text: compactedLabel(event) }
+      : event.error === undefined
+        ? undefined
+        : { messageId: randomUUID(), text: compactionFailedLabel(event.error) };
+  if (!line) return;
+  emit('chat.message', {
+    ...from(session, agent),
+    ...(thread === undefined ? {} : { thread }),
+    ...line,
+    role: 'user',
+    kind: 'event',
+  });
 }

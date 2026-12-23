@@ -5,13 +5,10 @@ mod server;
 
 use desktop::{Allowed, ImageData, OpenTarget, DROP_EVENT, OPEN_EVENT};
 use relay::{Relay, RelayEvent};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     ipc::Channel, webview::PageLoadEvent, AppHandle, DragDropEvent, Emitter, Manager, State,
-    Window, WindowEvent, Wry,
+    Window, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -21,8 +18,6 @@ struct AppState {
     allowed: Allowed,
     // The launch argv, kept until the webview asks: it is not listening yet when the app starts.
     pending_open: Mutex<Option<OpenTarget>>,
-    waiting_item: Mutex<Option<MenuItem<Wry>>>,
-    tray: AtomicBool,
 }
 
 #[tauri::command]
@@ -93,13 +88,6 @@ fn take_pending_open(state: State<'_, AppState>) -> Option<OpenTarget> {
 }
 
 #[tauri::command]
-fn set_tray_waiting(state: State<'_, AppState>, count: u32) {
-    if let Some(item) = state.waiting_item.lock().unwrap().as_ref() {
-        let _ = item.set_text(desktop::waiting_label(count));
-    }
-}
-
-#[tauri::command]
 async fn pick_files(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -126,6 +114,11 @@ async fn pick_files(
 #[tauri::command]
 async fn read_image(state: State<'_, AppState>, path: String) -> Result<ImageData, String> {
     desktop::read_image(&state.allowed, &path).await
+}
+
+#[tauri::command]
+async fn clipboard_image() -> Result<Option<ImageData>, String> {
+    desktop::clipboard_image().await
 }
 
 fn focus_window(app: &AppHandle) {
@@ -180,72 +173,15 @@ fn notify(
     }
 }
 
-fn toggle_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
-            let _ = window.hide();
-        } else {
-            focus_window(app);
-        }
-    }
-}
-
-fn build_tray(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
-    let toggle = MenuItem::with_id(app, "toggle", "Show / Hide", true, None::<&str>)?;
-    let waiting = MenuItem::with_id(
-        app,
-        "waiting",
-        desktop::waiting_label(0),
-        false,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &waiting, &quit])?;
-    let mut builder = TrayIconBuilder::new()
-        .tooltip("Rucher")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "toggle" => toggle_window(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle_window(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(waiting)
-}
-
 fn on_window_event(window: &Window, event: &WindowEvent) {
-    let app = window.app_handle();
-    match event {
-        // Without a tray there is no way back to a hidden window.
-        WindowEvent::CloseRequested { api, .. } => {
-            if app.state::<AppState>().tray.load(Ordering::Relaxed) {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-        }
-        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-            app.state::<AppState>().allowed.add(paths.iter().cloned());
-            let paths: Vec<String> = paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = app.emit(DROP_EVENT, paths);
-        }
-        _ => {}
+    if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+        let app = window.app_handle();
+        app.state::<AppState>().allowed.add(paths.iter().cloned());
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let _ = app.emit(DROP_EVENT, paths);
     }
 }
 
@@ -264,13 +200,6 @@ pub fn run() {
             let state = app.state::<AppState>();
             let args: Vec<String> = std::env::args().skip(1).collect();
             *state.pending_open.lock().unwrap() = desktop::parse_open_args(&args);
-            match build_tray(app.handle()) {
-                Ok(item) => {
-                    *state.waiting_item.lock().unwrap() = Some(item);
-                    state.tray.store(true, Ordering::Relaxed);
-                }
-                Err(error) => eprintln!("No tray icon: {error}"),
-            }
             Ok(())
         })
         .on_window_event(on_window_event)
@@ -288,9 +217,9 @@ pub fn run() {
             rucher_close,
             edit_text,
             take_pending_open,
-            set_tray_waiting,
             pick_files,
             read_image,
+            clipboard_image,
             notify
         ])
         .run(tauri::generate_context!())

@@ -1,0 +1,514 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { createWorkspace } from '@rucher/core';
+import type { Client, MethodParams, RunnerInput } from '@rucher/protocol';
+import { connectOrSpawn } from '@rucher/protocol/node';
+import { startServer } from '../src/index.ts';
+import { fakeHarness } from './fake-harness.ts';
+
+const stops: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+const SESSION = 'queue';
+
+function home() {
+  const root = mkdtempSync(join(tmpdir(), 'rucher-queue-'));
+  const env: NodeJS.ProcessEnv = {
+    RUCHER_HOME: root,
+    HOME: root,
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+  };
+  const repo = join(root, 'repos', 'shop-api');
+  mkdirSync(repo, { recursive: true });
+  createWorkspace('shop', { repos: [repo], env });
+  return { root, env };
+}
+
+// `transcript`: the ids the harness recorded.
+async function serve({ root, env } = home(), transcript: string[] = []) {
+  const harness = fakeHarness();
+  const server = await startServer({
+    env,
+    version: '0.0.0-test',
+    harness: () => harness,
+    history: () =>
+      Promise.resolve({
+        messages: transcript.map((id) => ({ id, role: 'user' as const, text: id, context: [] })),
+        start: 0,
+        total: transcript.length,
+      }),
+    socketPath: join(root, 'run', 'server.sock'),
+    pollMs: 20,
+    idleMinutes: 0,
+  });
+  let stopped: Promise<void> | undefined;
+  const stop = () => (stopped ??= server.stop());
+  stops.push(stop);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  stops.unshift(() => Promise.resolve(client.close()));
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`${event.state} ${event.text}`));
+  client.on('chat.withdrawn', (event) => events.push(`${event.reason} ${event.text}`));
+  client.on('chat.message', (event) => {
+    if (event.role === 'user') events.push(`user ${event.text}`);
+  });
+  return { client, harness, events, stop, home: { root, env } };
+}
+
+type Extra = Partial<MethodParams<'chat.send'>>;
+
+function chat(client: Client) {
+  const send = (text: string, extra: Extra = {}) =>
+    client.request('chat.send', { session: SESSION, target: { to: 'main' }, text, ...extra });
+  const waiting = async () =>
+    (await client.request('chat.history', { session: SESSION })).queued?.map(
+      (item) => `${item.state} ${item.text}`,
+    );
+  const activity = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === null)
+      ?.activity;
+  const idle = () => vi.waitFor(async () => expect(await activity()).toBe('idle'));
+  const stopTurn = () =>
+    client.request('chat.interrupt', { session: SESSION, target: { to: 'main' } });
+  return { send, waiting, activity, idle, stopTurn };
+}
+
+// A turn held open by a permission, during which the harness keeps what it is sent.
+async function working(served: Awaited<ReturnType<typeof serve>>) {
+  const actions = chat(served.client);
+  await served.client.request('session.create', {
+    workspace: 'shop',
+    name: SESSION,
+    kind: 'active',
+  });
+  await actions.send('ask go');
+  const runner = served.harness.runners.at(-1)!;
+  runner.holding = true;
+  const sent = () => runner.sent.map((input) => input.text);
+  const done = () => runner.report({ type: 'turn-end', reason: 'done' });
+  return { ...served, ...actions, runner, sent, done };
+}
+
+test('a queued message waits for the turn to end, and one goes out per turn in order', async () => {
+  const { send, waiting, runner, sent, done, idle } = await working(await serve());
+  expect(await send('second')).toMatchObject({ state: 'queued' });
+  await send('third');
+  expect(sent()).toEqual(['ask go']);
+  expect(await waiting()).toEqual(['queued second', 'queued third']);
+  done();
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second']));
+  expect(await waiting()).toEqual(['queued third']);
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'second', 'third']));
+  await runner.read('prompt');
+  await idle();
+  expect(await waiting()).toEqual([]);
+});
+
+test('a queued message is edited, forced and withdrawn; a read one no longer is', async () => {
+  const { client, send, waiting, runner, events } = await working(await serve());
+  const messageId = randomUUID();
+  await send('second', { messageId });
+  await send('third');
+  const edit = (text: string) => client.request('chat.edit', { session: SESSION, messageId, text });
+  expect(await edit('second, edited')).toEqual({ edited: true });
+  expect(await client.request('chat.force', { session: SESSION })).toEqual({ state: 'forced' });
+  expect(runner.sent.at(-1)?.text).toBe('second, edited');
+  expect(await edit('too late')).toEqual({ edited: false });
+  expect(await waiting()).toEqual(['forced second, edited', 'queued third']);
+  await runner.read('mid-turn');
+  await vi.waitFor(() => expect(events.at(-1)).toBe('user second, edited'));
+  expect(await client.request('chat.withdraw', { session: SESSION, messageId })).toEqual({
+    withdrawn: false,
+  });
+  expect(await client.request('chat.force', { session: SESSION, messageId })).toEqual({
+    state: 'none',
+  });
+});
+
+test('forcing a forced message interrupts, and it opens the next turn alone', async () => {
+  const { client, send, runner, sent, activity, events } = await working(await serve());
+  const messageId = randomUUID();
+  await send('now', { messageId, mode: 'steer' });
+  await send('later');
+  expect(await client.request('chat.force', { session: SESSION, messageId })).toEqual({
+    state: 'interrupted',
+  });
+  expect(await activity()).not.toBe('idle');
+  expect(sent()).toEqual(['ask go', 'now']);
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']));
+  expect(events.filter((event) => event === 'user now')).toHaveLength(1);
+});
+
+test.each(['none', 'requeue'] as const)('a harness that cannot steer (%s)', async (how) => {
+  const served = await serve();
+  if (how === 'none') served.harness.capabilities = { ...served.harness.capabilities, steer: how };
+  const { client, send, waiting, runner, sent } = await working(served);
+  if (how === 'requeue') runner.steering = how;
+  await send('first');
+  expect(await send('now', { mode: 'steer' })).toMatchObject({ state: 'queued' });
+  expect(await waiting()).toEqual(['queued now', 'queued first']);
+  if (how === 'requeue') return;
+  expect(await client.request('chat.force', { session: SESSION })).toEqual({
+    state: 'interrupted',
+  });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now']));
+});
+
+test('a Stop holds the queue, forced messages back at its head, until the next message', async () => {
+  const { send, waiting, sent, idle, stopTurn, runner } = await working(await serve());
+  await send('queued one');
+  await send('forced one', { mode: 'steer' });
+  await stopTurn();
+  await idle();
+  expect(await waiting()).toEqual(['queued forced one', 'queued queued one']);
+  expect(runner.unread).toEqual([]);
+  runner.holding = false;
+  expect(await send('go on')).toMatchObject({ state: 'sent' });
+  await vi.waitFor(() =>
+    expect(sent()).toEqual(['ask go', 'forced one', 'go on', 'forced one', 'queued one']),
+  );
+});
+
+test('a Stop too late for a forced message leaves it to open the next turn', async () => {
+  const { send, waiting, sent, activity, idle, stopTurn, runner } = await working(await serve());
+  await send('forced one', { mode: 'steer' });
+  await send('queued one');
+  runner.withdraw = () => Promise.resolve(false);
+  await stopTurn();
+  expect(await activity()).toBe('working');
+  await runner.read('prompt');
+  await idle();
+  expect(sent()).toEqual(['ask go', 'forced one']);
+  expect(await waiting()).toEqual(['queued queued one']);
+});
+
+test('a failed turn keeps the queue unsent', async () => {
+  const { send, waiting, runner, sent, idle } = await working(await serve());
+  await send('second');
+  runner.report({ type: 'turn-end', reason: 'failed' });
+  await idle();
+  expect(await waiting()).toEqual(['queued second']);
+  expect(sent()).toEqual(['ask go']);
+});
+
+test('a server text waits its turn under its label, and cannot be edited', async () => {
+  const { client, harness, send, waiting, sent, done, activity, events } = await working(
+    await serve(),
+  );
+  await send('second');
+  await client.request('launch.request', { session: SESSION, instruction: 'Plan the cache' });
+  const { queued } = await client.request('chat.history', { session: SESSION });
+  const row = queued![1]!;
+  expect(row.label).toBe('Launch request 1: Plan the cache');
+  expect(
+    await client.request('chat.edit', { session: SESSION, messageId: row.messageId, text: 'x' }),
+  ).toEqual({ edited: false });
+  done();
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await harness.runners[0]!.read('prompt');
+  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  expect(await activity()).toBe('working');
+  expect(await waiting()).toEqual([]);
+  expect(events.at(-1)).toBe('user Launch request 1: Plan the cache');
+});
+
+test('withdrawing a launch request dismisses its proposal', async () => {
+  const { client, waiting } = await working(await serve());
+  await client.request('launch.request', { session: SESSION, instruction: 'Plan the cache' });
+  const { queued } = await client.request('chat.history', { session: SESSION });
+  await client.request('chat.withdraw', { session: SESSION, messageId: queued![0]!.messageId });
+  expect(await waiting()).toEqual([]);
+  await expect(
+    client.request('launch.dismiss', { session: SESSION, proposal: 1 }),
+  ).rejects.toMatchObject({ data: { code: 'LAUNCH_PROPOSAL_NOT_READY' } });
+});
+
+test.each([false, true])('a restart keeps the queue (forced message read: %s)', async (read) => {
+  const first = await working(await serve());
+  const forced = randomUUID();
+  await first.send('queued one');
+  await first.send('forced one', { mode: 'steer', messageId: forced });
+  await first.stop();
+
+  const again = await serve(first.home, read ? [forced] : []);
+  const actions = chat(again.client);
+  await again.client.request('session.resume', { session: SESSION });
+  const left = read ? ['queued queued one'] : ['queued forced one', 'queued queued one'];
+  await vi.waitFor(async () => expect(await actions.waiting()).toEqual(left));
+  const runner = again.harness.runners.at(-1)!;
+  expect(runner.sent).toEqual([]);
+  await actions.send('go on');
+  const out = ['go on', ...(read ? [] : ['forced one']), 'queued one'];
+  await vi.waitFor(() => expect(runner.sent.map((input) => input.text)).toEqual(out));
+});
+
+test('an agent woken during its turn is not told as ended while the text waits', async () => {
+  const { client, harness } = await serve();
+  await client.request('session.create', { workspace: 'shop', name: SESSION, kind: 'active' });
+  await chat(client).send('hi');
+  await client.request('agent.create', {
+    session: SESSION,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'ask look',
+  });
+  const agent = harness.runners.find((runner) => runner.opts.agent !== undefined)!;
+  agent.holding = true;
+  const heard: string[] = [];
+  client.on('chat.queued', (event) => heard.push(event.text));
+  client.on('chat.message', (event) => {
+    if (event.agent === 'look') heard.push(event.text);
+  });
+  await client.request('agent.modify', { session: SESSION, agent: 'look', text: 'Also the cron.' });
+  await vi.waitFor(() => expect(agent.unread).toHaveLength(1));
+  agent.report({ type: 'turn-end', reason: 'done' });
+  await client.request('state.snapshot', {});
+  expect(agent.closed).toBe(false);
+  expect(heard).toEqual([]);
+});
+
+// Holds withdraw() open until the returned function is called.
+function gateWithdraw(runner: Awaited<ReturnType<typeof working>>['runner']) {
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const withdraw = runner.withdraw.bind(runner);
+  const asked = vi.fn();
+  runner.withdraw = async (id) => {
+    asked();
+    await gate;
+    return withdraw(id);
+  };
+  return { open, asked: () => vi.waitFor(() => expect(asked).toHaveBeenCalled()) };
+}
+
+test('a message sent after a Stop, before the turn ends, goes out ahead of the held ones', async () => {
+  const { send, waiting, sent, stopTurn, runner } = await working(await serve());
+  await send('held one');
+  runner.interrupt = () => Promise.resolve();
+  await stopTurn();
+  await send('correction');
+  expect(await waiting()).toEqual(['queued correction', 'queued held one']);
+  runner.report({ type: 'turn-end', reason: 'interrupted' });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'correction']));
+});
+
+test('a message sent while a failed turn takes its forced ones back goes out', async () => {
+  const { send, sent, runner } = await working(await serve());
+  await send('forced one', { mode: 'steer' });
+  const gate = gateWithdraw(runner);
+  runner.report({ type: 'turn-end', reason: 'failed' });
+  await gate.asked();
+  await send('again');
+  gate.open();
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']));
+});
+
+test('a message sent while a Stop takes the forced ones back goes out, uninterrupted', async () => {
+  const { client, send, sent, stopTurn, runner, done } = await working(await serve());
+  await send('forced one', { mode: 'steer' });
+  const gate = gateWithdraw(runner);
+  const interrupted = vi.spyOn(runner, 'interrupt');
+  done();
+  await client.request('state.snapshot', {});
+  const stopping = stopTurn();
+  await gate.asked();
+  await send('again');
+  gate.open();
+  expect(await stopping).toEqual({ interrupted: true });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'forced one', 'again']));
+  expect(interrupted).not.toHaveBeenCalled();
+});
+
+test.each(['failed turn', 'Stop'])(
+  'a message steered while a %s takes the forced ones back is sent once',
+  async (during) => {
+    const { send, sent, stopTurn, runner } = await working(await serve());
+    await send('forced one', { mode: 'steer' });
+    const gate = gateWithdraw(runner);
+    const stopping = during === 'Stop' ? stopTurn() : undefined;
+    if (!stopping) runner.report({ type: 'turn-end', reason: 'failed' });
+    await gate.asked();
+    expect(await send('correction', { mode: 'steer' })).toMatchObject({ state: 'forced' });
+    gate.open();
+    await stopping;
+    await runner.read('prompt');
+    await vi.waitFor(() => expect(sent()).toContain('forced one'));
+    expect(sent().filter((text) => text === 'correction')).toHaveLength(1);
+  },
+);
+
+test('a second force that comes just after the read leaves the queue going', async () => {
+  const { client, send, sent, runner } = await working(await serve());
+  const messageId = randomUUID();
+  await send('now', { messageId, mode: 'steer' });
+  await send('later');
+  runner.interrupt = async () => {
+    await runner.read('mid-turn');
+    runner.report({ type: 'turn-end', reason: 'interrupted' });
+  };
+  await client.request('chat.force', { session: SESSION, messageId });
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'now', 'later']));
+});
+
+test('a compaction asked during a turn takes its place in the queue', async () => {
+  const served = await working(await serve());
+  const { client, send, waiting, sent, done, runner, events } = served;
+  await send('first');
+  await client.request('chat.compact', {
+    session: SESSION,
+    target: { to: 'main' },
+    focus: 'the cart',
+  });
+  await send('second');
+  expect(sent()).toEqual(['ask go']);
+  expect(await waiting()).toEqual(['queued first', 'queued /compact the cart', 'queued second']);
+  done();
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first']));
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(sent()).toEqual(['ask go', 'first', '/compact the cart']));
+  expect(events).toContain('user /compact the cart');
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(sent().at(-1)).toBe('second'));
+});
+
+test('a send the runner refuses leaves the session idle, its queue held', async () => {
+  const { send, idle, runner } = await working(await serve());
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await idle();
+  runner.send = () => Promise.reject(new Error('gone'));
+  await expect(send('lost')).rejects.toThrow('gone');
+  await idle();
+});
+
+test('a queued message stays queued when the harness send fails', async () => {
+  const { send, waiting, idle, runner, done } = await working(await serve());
+  await send('later');
+  expect(await waiting()).toEqual(['queued later']);
+  runner.send = () => Promise.reject(new Error('gone'));
+  done();
+  await idle();
+  expect(await waiting()).toEqual(['queued later']);
+});
+
+test.each([false, true])(
+  'a forced message of a closed session is settled when withdrawn (read: %s)',
+  async (read) => {
+    const messageId = randomUUID();
+    const first = await working(await serve(home(), read ? [messageId] : []));
+    await first.send('forced one', { mode: 'steer', messageId });
+    await first.client.request('session.close', { session: SESSION });
+    expect(await first.client.request('chat.withdraw', { session: SESSION, messageId })).toEqual({
+      withdrawn: !read,
+    });
+    expect(await first.waiting()).toEqual([]);
+  },
+);
+
+test('a queued message says how many images it carries', async () => {
+  const served = await working(await serve());
+  served.harness.capabilities.images = true;
+  const image = { mediaType: 'image/png' as const, data: 'AA==' };
+  await served.send('look [Image #1]', { images: [image, image] });
+  const { queued } = await served.client.request('chat.history', { session: SESSION });
+  expect(queued).toMatchObject([{ text: 'look [Image #1]\n[image]', images: 2 }]);
+});
+
+const image = { mediaType: 'image/png' as const, data: 'AA==' };
+const given = (input: RunnerInput) => [input.text, input.images?.map((each) => each.number)];
+
+async function pictured() {
+  const served = await working(await serve());
+  served.harness.capabilities.images = true;
+  const images = (count: number, first = 1) =>
+    Array.from({ length: count }, (_, at) => ({ ...image, number: first + at }));
+  const next = async () =>
+    (await served.client.request('chat.history', { session: SESSION })).nextImage;
+  return { ...served, images, next };
+}
+
+test('image numbers go on through the conversation, for a client that numbers from 1', async () => {
+  const { send, next, client, runner, done, idle } = await pictured();
+  done();
+  await idle();
+  runner.holding = false;
+  const shown: [string, number | undefined][] = [];
+  client.on('chat.message', (event) => {
+    if (event.role === 'user') shown.push([event.text, event.firstImage]);
+  });
+  await send('[Image #1] and [Image #2]', { images: [image, image] });
+  await idle();
+  await send('not [Image #2], but [Image #1]', { images: [image] });
+  await vi.waitFor(() => expect(shown).toHaveLength(2));
+  expect(shown).toEqual([
+    ['[Image #1] and [Image #2]', 1],
+    ['not [Image #2], but [Image #3]', 3],
+  ]);
+  expect(given(runner.sent.at(-1)!)).toEqual(['not [Image #2], but [Image #3]', [3]]);
+  expect(await next()).toBe(4);
+});
+
+test('a waiting message keeps its numbers when edited, and frees them when withdrawn', async () => {
+  const { send, images, next, client, runner, done } = await pictured();
+  const first = randomUUID();
+  const second = randomUUID();
+  await send('a [Image #1]', { images: images(1), messageId: first });
+  // Numbered by a client that had not heard of the first; a number typed by hand stays.
+  await send('as in [Image #1]: [Image #5]', { images: images(1, 5), messageId: second });
+  const queued = async () =>
+    (await client.request('chat.history', { session: SESSION })).queued?.map((each) => [
+      each.text,
+      each.firstImage,
+    ]);
+  expect(await queued()).toEqual([
+    ['a [Image #1]', 1],
+    ['as in [Image #1]: [Image #2]', 2],
+  ]);
+  const edit = (messageId: string, text: string, count: number, from: number) =>
+    client.request('chat.edit', {
+      session: SESSION,
+      messageId,
+      text,
+      images: images(count, from),
+    });
+  await edit(second, '[Image #2] [Image #3]', 2, 2);
+  expect((await queued())![1]).toEqual(['[Image #2] [Image #3]', 2]);
+  // The first grows past the second's numbers: it moves after them, text and labels together.
+  await edit(first, '[Image #1] [Image #2]', 2, 1);
+  expect((await queued())![0]).toEqual(['[Image #4] [Image #5]', 4]);
+  expect(await next()).toBe(6);
+  await client.request('chat.withdraw', { session: SESSION, messageId: first });
+  expect(await next()).toBe(4);
+  await send('again [Image #1]', { images: images(1) });
+  expect((await queued())!.at(-1)).toEqual(['again [Image #4]', 4]);
+  done();
+  await vi.waitFor(() =>
+    expect(given(runner.sent.at(-1)!)).toEqual(['[Image #2] [Image #3]', [2, 3]]),
+  );
+  await runner.read('prompt');
+});
+
+test('the numbers go on after a restart, from the record and from the queue', async () => {
+  const first = await pictured();
+  await first.send('[Image #1]', { images: first.images(1) });
+  await first.stop();
+  const served = await serve(first.home);
+  served.harness.capabilities.images = true;
+  const { nextImage } = await served.client.request('chat.history', { session: SESSION });
+  expect(nextImage).toBe(2);
+  const { sessions } = await served.client.request('session.list', {});
+  served.harness.recordedImages = { [sessions[0]!.id]: 8 };
+  expect((await served.client.request('chat.history', { session: SESSION })).nextImage).toBe(9);
+});

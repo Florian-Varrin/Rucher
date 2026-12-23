@@ -184,6 +184,7 @@ test('the feature workflow runs from plan to review through the protocol alone',
     () => runnerOf(impl)?.opts.access === 'worktree',
     'the implement agent in the worktree',
   );
+  writeFileSync(join(runnerOf(impl).opts.cwd, 'ttl.ts'), 'export {};\n');
   expect((await finish('ttl-2', IMPLEMENTED)).status).toBe('apply');
 
   const reviewProposal = await client.request('launch.suggest', {

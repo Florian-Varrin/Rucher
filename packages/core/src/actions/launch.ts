@@ -13,6 +13,8 @@ import {
 } from '@rucher/carnet';
 import type { Carnet, ClosedAgent } from '../carnet.ts';
 import { requireUntakenFindings } from './fix-proposals.ts';
+import { jobOf } from '../jobs.ts';
+import { approvePlan } from '../plans.ts';
 import { configLevels } from '../config.ts';
 import { type ResolvedRun, resolveRun } from '@rucher/config';
 import type { Harness } from '@rucher/config';
@@ -44,6 +46,8 @@ export interface CreateAgentInput {
   workflowRun?: number | undefined;
   // The steps after `kind`, an inline workflow.
   then?: readonly ChainStep[] | undefined;
+  // An open job's number or name, or the name of a new one.
+  job?: number | string | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
   // False: a worktree kind the human allows to run without one.
@@ -98,6 +102,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
     kind: input.kind ?? stored.kind,
     workflowRun: input.workflowRun ?? stored.workflowRun,
     then: input.then ?? stored.then,
+    job: input.job ?? stored.job,
     target: input.target ?? stored.target,
     harness: input.harness ?? stored.harness,
     model: input.model ?? stored.model,
@@ -112,6 +117,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
 }
 
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
+  const reopenJob = input.proposal !== undefined && input.job === undefined;
   input = fromProposal(carnet, session, input);
   const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
   if (!input.name || !task) {
@@ -144,6 +150,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       worktree: made?.path ?? (named.worktree || undefined),
       baseCommit: named.baseCommit ?? made?.base,
       server,
+      reopenJob,
     });
     // Its own findings attachment may have marked it already.
     if (
@@ -166,6 +173,7 @@ function createAgent(
     worktree: string | undefined;
     baseCommit: string | undefined;
     server: boolean;
+    reopenJob?: boolean;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
@@ -215,9 +223,21 @@ function createAgent(
       `${input.name} runs cold and does not see the conversation: pass a mission`,
     );
   }
+  const job = jobOf(carnet, session, {
+    job: input.job,
+    name: input.name,
+    reopen: resolved.reopenJob,
+    task: input.task,
+    run: runStart?.run,
+    previous: runStart?.previous,
+    origin: input.origin,
+    target,
+    attachments: input.attachments,
+  });
   const agent = carnet.agents.startWith(
     session,
     {
+      job,
       name: input.name,
       task: input.task,
       kind,
@@ -237,6 +257,7 @@ function createAgent(
     input.attachments,
     runStart,
   );
+  approveSources(carnet, session, agent);
   if (workspace) mkdirSync(reportsDirectory(workspace), { recursive: true });
   return {
     agent,
@@ -246,6 +267,18 @@ function createAgent(
     reportPath: workspace ? reportPath(workspace, agent.name, agent.id) : undefined,
     effects: resolved.server ? [{ type: 'launch', agent: agent.id }] : [],
   };
+}
+
+// Work on a plan approves it; reading it does not.
+function approveSources(carnet: Carnet, session: string, agent: Agent): void {
+  if (agentAccess(agent) !== 'worktree') return;
+  const target = agent.target ? carnet.agents.get(session, agent.target) : undefined;
+  const sources = (agent.attachments ?? []).flatMap((attachment) =>
+    attachment.type === 'deliverable' && attachment.section === 'plan'
+      ? (carnet.agents.byId(attachment.agent) ?? [])
+      : [],
+  );
+  for (const source of target ? [...sources, target] : sources) approvePlan(carnet, source);
 }
 
 export type PromoteInput = Omit<
@@ -466,6 +499,7 @@ function promoteAgent(
     kindDef,
     stepIndex,
   });
+  if (agentAccess(agent) === 'worktree') approvePlan(carnet, current);
   if (kept.length)
     carnet.agents.attach(agent.id, [{ type: 'findings', review: agent.id, n: kept }]);
   const run = leaveRun(carnet, step, input.kind, stepIndex, agent.id);
@@ -544,6 +578,7 @@ function promoteCold(
       name: newName,
       task: current.task ?? current.name,
       kind: definition.name,
+      job: current.job ?? undefined,
       cold: true,
       mission,
       target: input.target,

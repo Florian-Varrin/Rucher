@@ -10,8 +10,9 @@ import {
   runThen,
 } from '@rucher/render';
 import { delivery } from './code/deliver.ts';
-import { interfaceById } from './harnesses/registry.ts';
-import { extractSection, planSteps, readReport } from './report.ts';
+import { allInterfaces } from './harnesses/registry.ts';
+import { reportWithPlan } from './plans.ts';
+import { extractSection, planSteps } from './report.ts';
 import { heldBy, loopRounds, loopSpent, type RunStep, runStepOf } from './workflow-steps.ts';
 import { runsAgents } from './agent-runtime.ts';
 
@@ -32,13 +33,17 @@ export function thenContext(
   session: string,
   agent: Agent,
   step: RunStep | undefined = runStepOf(carnet, agent),
+  report: string | undefined = reportWithPlan(carnet, agent),
 ): ThenContext {
   const plan = deliverablesOf(agent).includes('plan')
-    ? extractSection(readReport(agent.reportPath) ?? '', ['plan'])
+    ? extractSection(report ?? '', ['plan'])
     : undefined;
   return {
     kinds: carnet.kinds(),
-    primitives: interfaceById(carnet.sessions.require(session).interface).thenPrimitives,
+    // A server lists the sessions of interfaces it does not ship too.
+    primitives:
+      allInterfaces().find((iface) => iface.id === carnet.sessions.require(session).interface)
+        ?.thenPrimitives ?? [],
     canResumeSource: canSendBack(carnet, session, agent.target) && !loopSpent(step),
     planSteps: planSteps(plan).length,
     ...runThen(step),

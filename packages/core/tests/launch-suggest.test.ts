@@ -43,7 +43,7 @@ test("a fork takes the main's run and needs no mission", () => {
     mode: 'fork',
     forkUnavailable: null,
     harness: 'claude-code',
-    runSource: "the main's",
+    runSource: "the session's",
     repos: [],
     mission: null,
     problems: [],
@@ -102,7 +102,7 @@ test('choices agent.create would refuse come back as problems', () => {
   expect(result.mode).toBe('fork');
   expect(result.problems).toEqual([
     'No fork: the main has not started',
-    expect.stringMatching(/^A fork keeps the main's harness and model/),
+    expect.stringMatching(/^A fork keeps the session's harness and model/),
     'opus does not take effort max',
     'No agent ghost in this session',
     'A document is given by absolute path, not docs/cache.md',
@@ -229,12 +229,12 @@ test('attachable lists what each agent with a report hands on, a plan only from 
       label: 'the report of redis',
       attachment: { type: 'deliverable', agent: 'redis', section: 'report' },
     },
-    { label: 'For the main of redis', attachment: { type: 'for_main', agent: 'redis' } },
+    { label: 'the summary of redis', attachment: { type: 'for_main', agent: 'redis' } },
     {
       label: 'the report of scan',
       attachment: { type: 'deliverable', agent: 'scan', section: 'report' },
     },
-    { label: 'For the main of scan', attachment: { type: 'for_main', agent: 'scan' } },
+    { label: 'the summary of scan', attachment: { type: 'for_main', agent: 'scan' } },
   ]);
   const view = carnet.status.view({ all: true });
   const archived = { ...view, sessions: [{ ...view.sessions[0]!, age: 'archived' as const }] };

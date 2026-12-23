@@ -106,14 +106,15 @@ test('the open tabs, the active one and the selections survive a restart', async
   const first = await setup(storage);
   first.workspaces.open('shop-docs');
   first.workspaces.activate('shop-docs');
-  first.workspaces.remember('shop-docs', { session: DOCS, agent: 'docs-plan' });
+  first.workspaces.reveal({ session: DOCS, agent: null });
   await nextTick();
   first.desk.stop();
 
   const second = await setup(storage);
   expect(second.workspaces.opened.value).toEqual(['shop', 'shop-docs']);
   expect(second.workspaces.active.value).toBe('shop-docs');
-  expect(second.workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(second.workspaces.selection('shop-docs')).toEqual({ session: DOCS });
+  expect(second.desk.state.selected).toEqual({ session: DOCS, agent: null });
   second.desk.stop();
 });
 
@@ -151,11 +152,11 @@ test('a broken stored value falls back to the first run', async () => {
 
 test('revealing a target opens its workspace, activates it and selects the target', async () => {
   const { workspaces, desk } = await setup();
-  workspaces.reveal({ session: DOCS, agent: 'docs-plan' });
+  workspaces.reveal({ session: DOCS, agent: null });
   expect(workspaces.opened.value).toEqual(['shop', 'shop-docs']);
   expect(workspaces.active.value).toBe('shop-docs');
-  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
-  expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
+  expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS });
   desk.stop();
 });
 
@@ -164,7 +165,8 @@ test('the badge counts the waiting agents and the pending permissions of a works
   expect(workspaces.badge('shop-docs')).toBe(1);
   expect(workspaces.badge('shop')).toBe(7);
   expect(workspaces.badge('nowhere')).toBe(0);
-  await desk.resolvePermission('perm-3', 'allow');
+  await desk.request('permission.resolve', { id: 'perm-3', decision: 'allow' });
+  await desk.refresh();
   expect(workspaces.badge('shop')).toBe(6);
   desk.stop();
 });
@@ -176,7 +178,7 @@ test('the tabs show each open workspace with its badge and a close button', asyn
   expect(html).toContain('data-testid="workspace-tab-shop"');
   expect(html).toContain('data-testid="workspace-tab-shop-docs"');
   expect(html).toContain('data-testid="workspace-close-shop-docs"');
-  expect(html).toMatch(/1 !/);
+  expect(html).toMatch(/data-testid="workspace-badge"[^>]*>1</);
   expect(html).toContain('aria-selected="true"');
   desk.stop();
 });
@@ -215,21 +217,19 @@ test('a refresh asked while another is pending never lets the older answer win',
   expect(workspaces.state.listed).toEqual(['new']);
 });
 
-test('switching tabs moves the selection to the tab and brings back what it last selected', async () => {
+test('switching tabs moves the selection to the tab and brings back its last session, on the main', async () => {
   const { workspaces, desk } = await setup();
   const shop = desk.state.selected!;
   workspaces.open('shop-docs');
   workspaces.activate('shop-docs');
   await nextTick();
   expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
-  desk.select({ session: DOCS, agent: 'docs-plan' });
-  await nextTick();
   workspaces.activate('shop');
   await nextTick();
   expect(desk.state.selected).toEqual(shop);
   workspaces.activate('shop-docs');
   await nextTick();
-  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
   desk.stop();
 });
 
@@ -239,7 +239,7 @@ test('following a tab never resumes a session, whatever the remembered or first 
   const shop = desk.state.selected!.session;
   workspaces.open('shop-docs');
   workspaces.activate('shop-docs');
-  workspaces.remember('shop-docs', { session: DOCS, agent: 'docs-plan' });
+  workspaces.remember('shop-docs', { session: DOCS });
   await nextTick();
   for (const session of [DOCS, shop]) await desk.closeSession(session);
   await vi.waitFor(() => {
@@ -254,8 +254,8 @@ test('following a tab never resumes a session, whatever the remembered or first 
   workspaces.activate('shop');
   workspaces.activate('shop-docs');
   await nextTick();
-  expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS, agent: 'docs-plan' });
-  expect(desk.state.selected).toEqual({ session: DOCS, agent: 'docs-plan' });
+  expect(workspaces.selection('shop-docs')).toEqual({ session: DOCS });
+  expect(desk.state.selected).toEqual({ session: DOCS, agent: null });
   workspaces.state.selected = {};
   workspaces.activate('shop');
   await nextTick();
@@ -280,7 +280,7 @@ test('an archived session selected in the active tab stays selected and is remem
   });
   desk.state.selected = { session: archived, agent: null };
   await nextTick();
-  expect(workspaces.selection('shop')).toEqual({ session: archived, agent: null });
+  expect(workspaces.selection('shop')).toEqual({ session: archived });
   desk.state.sessions.push({ ...desk.state.sessions[0]!, id: 'other-1', activity: 'idle' });
   await nextTick();
   expect(desk.state.selected).toEqual({ session: archived, agent: null });

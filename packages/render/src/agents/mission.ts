@@ -86,6 +86,12 @@ export function launchRequestText(input: LaunchRequestInput): string {
   return lines.join('\n');
 }
 
+/** The proposal a launch request's text is about; undefined for any other text. */
+export function launchRequestOf(text: string): number | undefined {
+  const found = /^Launch request (\d+)\./.exec(text);
+  return found ? Number(found[1]) : undefined;
+}
+
 const LABEL_MAX_CHARACTERS = 120;
 
 /** The one-line event a launch request shows as in the main's thread. */

@@ -4,6 +4,7 @@ import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server
 import {
   type AgentRuntime,
   applyEffects,
+  gestureFailure,
   type Carnet,
   INSTRUCTIONS,
   openCarnet,
@@ -21,6 +22,8 @@ import { toolsFor } from '@rucher/core';
 
 export const SERVER_NAME = 'rucher';
 export const SERVER_VERSION = '0.0.0';
+
+const GESTURES: ReadonlySet<string> = new Set(['interrupt', 'compact', 'pass-on']);
 
 export interface CarnetServerOptions extends Omit<SessionResolverOptions, 'carnet'> {
   carnet: Carnet | (() => Carnet);
@@ -131,7 +134,11 @@ export function createCarnetServer(options: CarnetServerOptions): McpServer {
             try {
               await applyEffects(options.runtime, out.effects);
             } catch (error) {
-              text += `\n${runtimeFailure((error as Error).message)}`;
+              const { message } = error as Error;
+              // These save nothing: their answer is the failure alone.
+              if (out.effects.every(({ type }) => GESTURES.has(type))) {
+                text = gestureFailure(message);
+              } else text += `\n${runtimeFailure(message)}`;
             }
           }
           return { content: [{ type: 'text', text }] };

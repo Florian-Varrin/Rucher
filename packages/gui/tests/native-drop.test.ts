@@ -55,7 +55,7 @@ test('a native drop attaches to an open proposal, and the references leave it al
   await desk.start();
   const launcher = createLauncher();
   const references = createReferences();
-  const add = vi.spyOn(references, 'add').mockResolvedValue(undefined);
+  const add = vi.spyOn(references, 'drop').mockResolvedValue(undefined);
   await renderToString(createSSRApp(LaunchProposal, { desk, chat: createChat(), launcher }));
   await renderToString(createSSRApp(References, { desk, references, launcher }));
   desk.select({ session: SESSION, agent: null });

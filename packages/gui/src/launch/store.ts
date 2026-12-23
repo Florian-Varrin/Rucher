@@ -4,8 +4,10 @@ import {
   createParams,
   emptyForm,
   formFromProposal,
+  groupOf,
   type KindRow,
   type LaunchForm,
+  type LaunchGroup,
   requestParams,
   type Suggestion,
   suggestParams,
@@ -25,6 +27,8 @@ export interface LauncherState {
   kinds: KindRow[];
   workflows: WorkflowRow[];
   form: LaunchForm;
+  // What the first step lists.
+  group: LaunchGroup;
   // Set by a hand edit: the suggestion no longer fills it.
   nameEdited: boolean;
   labelEdited: boolean;
@@ -62,6 +66,8 @@ export interface Launcher {
   // The first step's secondary action: the proposal pre-filled from the instruction, the main left out.
   direct(): Promise<void>;
   back(): void;
+  // Shows the other group, dropping a pick the list would no longer show.
+  setGroup(group: LaunchGroup): void;
   dismiss(): Promise<boolean>;
   close(): void;
   setLabel(label: string): void;
@@ -85,6 +91,7 @@ export function createLauncher(): Launcher {
     kinds: [],
     workflows: [],
     form: emptyForm(),
+    group: 'Agents',
     nameEdited: false,
     labelEdited: false,
     missionEdited: false,
@@ -139,6 +146,7 @@ export function createLauncher(): Launcher {
     Object.assign(state, {
       session,
       step: 'request',
+      group: 'Agents',
       proposal: null,
       proposalProblem: null,
       nameEdited: false,
@@ -192,6 +200,7 @@ export function createLauncher(): Launcher {
       begin(session, { ...emptyForm(), ...preset });
       state.step = opensProposal(preset) ? 'proposal' : 'request';
       await load(workspace);
+      if (state.form.pick) state.group = groupOf(state.form.pick, state.kinds, state.workflows);
       if (state.step === 'proposal') await suggest();
     },
     async openProposal(session, workspace, proposal) {
@@ -224,6 +233,11 @@ export function createLauncher(): Launcher {
       if (!state.labelEdited) state.form.label = '';
       state.form.then = null;
       state.suggestion = null;
+    },
+    setGroup(group) {
+      if (group === state.group) return;
+      state.group = group;
+      state.form.pick = '';
     },
     async dismiss() {
       const session = state.session;

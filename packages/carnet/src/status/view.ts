@@ -1,9 +1,10 @@
-import { type AgentRunStep, kindDefOf, type Mode } from '@rucher/protocol';
+import { type AgentRunStep, type JobView, kindDefOf, type Mode } from '@rucher/protocol';
 import { type Agent, listAgents, originOf } from '../agents.ts';
 import { actionWord, deliverOf, gesturesOf, gestureWord, mayProduce } from '../end-steps.ts';
 import { hasAgentEvent } from '../events.ts';
 import type { Ctx } from '../context.ts';
 import { listFindings } from '../findings.ts';
+import { listJobs } from '../jobs.ts';
 import { type LaunchProposal, openLaunchProposals } from '../launch-proposals.ts';
 import { listQuestions } from '../questions.ts';
 import {
@@ -77,6 +78,7 @@ export interface AgentView {
   effort: string | null;
   context: string | null;
   step: AgentRunStep | null;
+  job: number | null;
 }
 
 export interface LaunchProposalView {
@@ -108,6 +110,8 @@ export interface SessionView {
   effort: string | null;
   turn: Turn | null;
   main: TableItem | null;
+  // The open jobs, oldest first.
+  jobs: JobView[];
   agents: AgentView[];
   waiting: AgentView[];
   blocked: AgentView[];
@@ -282,6 +286,7 @@ function toView(ctx: Ctx, agent: Agent, open: OpenAgents, withStep = true): Agen
     effort: agent.effort,
     context: agent.context,
     step: withStep ? stepOf(ctx, agent, open) : null,
+    job: agent.job,
   };
 }
 
@@ -364,6 +369,27 @@ export function launchProposalView(proposal: LaunchProposal): LaunchProposalView
   };
 }
 
+function jobViews(ctx: Ctx, session: string, kind: string | undefined): JobView[] {
+  const jobs = listJobs(ctx, session, 'open');
+  if (jobs.length === 0) return [];
+  const agents = listAgents(ctx, session, { includeClosed: true }).filter(
+    (agent) => !kind || agent.kind === kind,
+  );
+  return jobs.map(({ id, title, owner, state }) => {
+    const own = agents.filter((agent) => agent.job === id);
+    return {
+      id,
+      title,
+      owner,
+      state,
+      agents: own.filter((agent) => agent.status !== 'closed').map((agent) => agent.name),
+      finished: own
+        .filter((agent) => agent.status === 'closed')
+        .map((agent) => ({ name: agent.name, abbr: kindDefOf(agent).abbr })),
+    };
+  });
+}
+
 function buildSession(
   ctx: Ctx,
   session: Session,
@@ -414,6 +440,7 @@ function buildSession(
       effort: session.effort,
       turn: getTurn(ctx, session.id),
       main,
+      jobs: jobViews(ctx, session.id, kind),
       agents,
       waiting,
       // Whatever its status, even one registered as running before its launch.

@@ -3,11 +3,14 @@ import { AttachmentInputSchema } from './attachments.ts';
 import { EffortSchema } from './effort.ts';
 import { InterfaceSchema, ModeSchema } from './interface.ts';
 import { AgentModeSchema, ChainStepSchema, DeliverInputSchema } from './kinds.ts';
+import { JobViewSchema, PendingItemSchema, PermissionQuestionSchema } from './pending.ts';
 import { HARNESS_IDS } from './run.ts';
 
 // The structured status view Carnet computes, as plain data: every string a client shows is built
 // from it by the client.
 const count = z.number().int().nonnegative();
+
+export { type PermissionQuestion, PermissionQuestionSchema } from './pending.ts';
 
 export const TurnSchema = z.enum(['working', 'waiting', 'failed']);
 
@@ -67,6 +70,12 @@ export const AgentViewSchema = z.object({
   actionText: z.string().nullable(),
   // Its harness, context, model and effort, as a short tag.
   runTag: z.string().nullable(),
+  // The tag in full words, without the context.
+  runLabel: z.string().nullable().optional(),
+  // What it does or waits for, in a few words.
+  doing: z.string().nullable().optional(),
+  job: z.number().int().positive().nullable(),
+  contextTokens: count.nullable(),
 });
 
 export const AttachableSchema = z.object({
@@ -84,6 +93,7 @@ export const LaunchProposalFieldsSchema = z.object({
   kind: z.string().min(1).optional(),
   workflowRun: z.number().int().positive().optional(),
   then: z.array(ChainStepSchema).optional(),
+  job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   mode: AgentModeSchema.optional(),
   harness: z.enum(HARNESS_IDS).optional(),
   model: z.string().min(1).optional(),
@@ -139,6 +149,10 @@ export const AttachedToSchema = z
   ])
   .nullable();
 
+// Where a session runs, in a word: in the server, in a terminal, or nowhere (detached).
+export const SessionHolderSchema = z.enum(['server', 'terminal', 'none']);
+export type SessionHolder = z.infer<typeof SessionHolderSchema>;
+
 // What a client may do with a session, from its mode, its holder and its age.
 export const SessionCanSchema = z.object({
   // A server session no process holds.
@@ -148,9 +162,11 @@ export const SessionCanSchema = z.object({
   // The server holds it and its runners can close.
   close: z.boolean(),
   archive: z.boolean(),
-  // A message can be sent to its main.
+  // A message can be sent to its main; a detached server session is reopened by it.
   message: z.boolean(),
   compact: z.boolean(),
+  // Absent on an older server.
+  rename: z.boolean().optional(),
 });
 export type SessionCan = z.infer<typeof SessionCanSchema>;
 
@@ -166,11 +182,19 @@ export const SessionViewSchema = z.object({
   status: z.enum(['running', 'idle']),
   mode: ModeSchema,
   attachedTo: AttachedToSchema,
+  // Absent on an older server.
+  holder: SessionHolderSchema.optional(),
   title: z.string(),
   // The main's harness, model and effort, as a short tag.
   runTag: z.string().nullable(),
+  runLabel: z.string().nullable().optional(),
+  // The context the main last held.
+  contextTokens: count.nullable().optional(),
   // The agents waiting on the supervisor and the launch proposals ready for it.
   waitingCount: count,
+  // What waits on the supervisor, in order.
+  pending: z.array(PendingItemSchema),
+  jobs: z.array(JobViewSchema),
   can: SessionCanSchema,
   harness: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
@@ -209,9 +233,14 @@ export const SessionSummarySchema = z.object({
   model: z.string().nullable(),
   effort: z.string().nullable().optional(),
   attachedTo: AttachedToSchema,
+  // Absent on an older server.
+  holder: SessionHolderSchema.optional(),
   lastActiveAt: z.string().optional(),
   title: z.string(),
   runTag: z.string().nullable(),
+  runLabel: z.string().nullable().optional(),
+  // The context the main last held.
+  contextTokens: count.nullable().optional(),
   waitingCount: count,
   can: SessionCanSchema,
 });
@@ -229,6 +258,18 @@ export const SessionGrantsSchema = z.array(z.string());
 export const TOOL_CATEGORIES = ['read', 'edit', 'run', 'search', 'other'] as const;
 export const ToolCategorySchema = z.enum(TOOL_CATEGORIES);
 
+// What a call did, to be joined into a sentence: `text` and `many` hold only for status `done`.
+// A client joins the calls of one `many` into it, `{n}` their number, those of one `key` counting
+// once, and a count of 1 reads `text`. `now` words a call running, waiting, refused, failed or cut,
+// next to its status.
+export const ToolActSchema = z.object({
+  text: z.string(),
+  many: z.string().optional(),
+  key: z.string().optional(),
+  now: z.string().optional(),
+});
+export type ToolAct = z.infer<typeof ToolActSchema>;
+
 // A tool call in words, with the harness's own input.
 export const ToolFields = {
   // The call in words, such as "reads `src/a.ts`".
@@ -236,22 +277,12 @@ export const ToolFields = {
   category: ToolCategorySchema,
   // The file or the pattern it works on, when it has one.
   target: z.string().optional(),
+  act: ToolActSchema.optional(),
+  // Its argument, short.
+  args: z.string().optional(),
   // The harness's own input, whole.
   raw: z.unknown(),
 };
-
-// What the harness's own question tool (AskUserQuestion) asks, as plain data.
-export const PermissionQuestionSchema = z.object({
-  questions: z.array(
-    z.object({
-      text: z.string(),
-      header: z.string(),
-      options: z.array(z.object({ label: z.string(), description: z.string().optional() })),
-      multiSelect: z.boolean(),
-    }),
-  ),
-});
-export type PermissionQuestion = z.infer<typeof PermissionQuestionSchema>;
 
 // A question the main still waits on, so a client that connects later can answer it.
 export const PendingPermissionSchema = z.object({
@@ -280,7 +311,8 @@ export type ContextGaugeView = z.infer<typeof ContextGaugeSchema>;
 export const HarnessCapabilitiesSchema = z.object({
   fork: z.boolean(),
   resume: z.boolean(),
-  steer: z.boolean(),
+  // What a message can add to a running turn: nothing, text only, or images too.
+  steer: z.enum(['none', 'text', 'full']),
   permission: z.enum(['callback', 'hook']),
   // The `StartOpts.permissionMode` values the harness accepts.
   permissionModes: z.array(z.string()),
@@ -297,6 +329,8 @@ export const HarnessCapabilitiesSchema = z.object({
   compact: z.boolean(),
   // The model's thinking reaches the stream.
   reasoning: z.boolean(),
+  // Reports when the model reads each message, and withdraws one it has not read.
+  delivery: z.boolean(),
   // Honours `StartOpts.compactAt`.
   setCompactAt: z.boolean(),
 });
@@ -321,6 +355,8 @@ export const RunnerInfoSchema = z.object({
   compact: z.boolean().optional(),
   // The harness takes images in a message. Absent on an older server.
   images: z.boolean().optional(),
+  // Its conversation is being compacted now.
+  compacting: z.boolean().optional(),
 });
 export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 

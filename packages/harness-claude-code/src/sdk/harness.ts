@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, type UUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import {
   type CanUseTool,
   getSessionMessages,
   type HookCallback,
+  type HookInput,
   type Options,
   type PermissionResult,
   type PermissionUpdate,
@@ -15,6 +16,7 @@ import {
   type SDKControlGetContextUsageResponse,
   type SDKMessage,
   type SDKUserMessage,
+  type SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   Access,
@@ -22,6 +24,7 @@ import type {
   ContextGauge,
   Effort,
   Harness,
+  HarnessCommand,
   LiveUsage,
   ModelInfo,
   PermissionCause,
@@ -30,7 +33,7 @@ import type {
   RunnerInput,
   StartOpts,
 } from '@rucher/protocol';
-import { RucherError } from '@rucher/protocol';
+import { imageMark, RucherError } from '@rucher/protocol';
 import { AsyncQueue, withoutSessionEnv } from '@rucher/core';
 import { claudeProjectFolder, projectsDirectory } from '../claude-code-store.ts';
 import { ConversationCache } from './conversation.ts';
@@ -43,6 +46,7 @@ import {
   pageOf,
   textOf,
 } from './history.ts';
+import { lastImageNumber } from '../claude-code-transcript.ts';
 
 export type { HistoryMessage, HistoryPage, HistoryQuery };
 
@@ -100,7 +104,7 @@ const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CAPABILITIES: Capabilities = {
   fork: true,
   resume: true,
-  steer: true,
+  steer: 'full',
   permission: 'hook',
   permissionModes: ['default', 'auto', 'acceptEdits', 'plan'],
   worktree: 'rucher',
@@ -112,11 +116,68 @@ const CAPABILITIES: Capabilities = {
   cost: true,
   compact: true,
   reasoning: true,
+  delivery: true,
   setCompactAt: true,
   effort: () => EFFORTS,
 };
 
-const CONTEXT_TIMEOUT_MS = 2000;
+const READ_TIMEOUT_MS = 2000;
+
+// `/clear` starts another conversation, which the session would not follow.
+const CLEAR_COMMANDS = ['clear', 'reset', 'new'];
+
+// Undefined when the harness does not answer in time or fails: such a read is informative.
+async function readInTime<T>(read: () => Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, READ_TIMEOUT_MS, undefined);
+  });
+  try {
+    return await Promise.race([read(), timeout]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type MessageContent = SDKUserMessage['message']['content'];
+
+// Claude Code takes the last block as what was typed, so the text stays whole and comes last. Each
+// image follows the label that its mark in the text names.
+function messageContent({ text, images = [] }: RunnerInput): MessageContent {
+  if (images.length === 0) return text;
+  return [
+    ...images.flatMap((image, index) => [
+      { type: 'text' as const, text: imageMark(image.number ?? index + 1) },
+      {
+        type: 'image' as const,
+        source: {
+          type: 'base64' as const,
+          media_type: image.mediaType as 'image/png',
+          data: image.data,
+        },
+      },
+    ]),
+    ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+  ];
+}
+
+// What a message can call from a client: nothing bound to a terminal, internal (`__name`), or that
+// a `/name` cannot spell.
+export function clientCommands(
+  commands: readonly SlashCommand[],
+  terminal: ReadonlySet<string>,
+): HarnessCommand[] {
+  return commands
+    .filter(({ name }) => name !== 'clear' && !terminal.has(name) && !/^_|\s/.test(name))
+    .map(({ name, description, argumentHint, aliases }) => ({
+      name,
+      description,
+      ...(argumentHint ? { args: argumentHint } : {}),
+      ...(aliases?.length ? { aliases } : {}),
+    }));
+}
 
 export function gaugeOf(usage: SDKControlGetContextUsageResponse): ContextGauge {
   const compactAt = usage.isAutoCompactEnabled
@@ -230,7 +291,7 @@ function deny(reason: string) {
 export function sessionOptions(
   harness: ClaudeCodeHarnessOptions,
   opts: StartOpts,
-  runner: { canUseTool: CanUseTool; session: string },
+  runner: { canUseTool: CanUseTool; session: string; onEffort?: (level: string) => void },
 ): Options {
   const session = opts.agent?.session ?? runner.session;
   const agent = opts.agent?.id;
@@ -242,8 +303,13 @@ export function sessionOptions(
     agent !== undefined &&
     opts.access !== 'main' &&
     opts.roots.some((root) => inside(opts.cwd, root));
+  // A subagent's effort is not the conversation's.
+  const noteEffort = (input: HookInput) => {
+    if (input.agent_id === undefined && input.effort) runner.onEffort?.(input.effort.level);
+  };
   const preToolUse: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
+    noteEffort(input);
     const blocked = BLOCKED[input.tool_name];
     if (blocked) return deny(blocked);
     const verdict = harness.hooks.preToolUse({
@@ -273,7 +339,9 @@ export function sessionOptions(
       : {};
   };
   const stop: HookCallback = async (input) => {
-    if (input.hook_event_name !== 'Stop' || input.stop_hook_active) return {};
+    if (input.hook_event_name !== 'Stop') return {};
+    noteEffort(input);
+    if (input.stop_hook_active) return {};
     const reason = harness.hooks.stop(session, agent);
     return reason ? { decision: 'block', reason } : {};
   };
@@ -316,6 +384,8 @@ export function sessionOptions(
       },
     },
     includePartialMessages: true,
+    // Each prompt comes back in the stream where the model reads it, a mid-turn one included.
+    extraArgs: { 'replay-user-messages': null },
     env: {
       ...withoutSessionEnv(harness.env),
       ...opts.env,
@@ -396,10 +466,7 @@ export function createTranslator(
           events.push({
             type: 'tool',
             id: block.tool_use_id,
-            name: known?.name ?? '',
-            line: known?.line ?? 'uses a tool',
-            category: known?.category ?? 'other',
-            ...(known?.target === undefined ? {} : { target: known.target }),
+            ...(known ?? { name: '', line: 'uses a tool', category: 'other' as const }),
             raw: null,
             status: block.is_error ? 'failed' : 'done',
             output: block.content,
@@ -418,15 +485,32 @@ export function createTranslator(
             },
           ];
         }
-        return message.subtype === 'compact_boundary'
-          ? [
-              {
-                type: 'compacted',
-                trigger: message.compact_metadata.trigger,
-                preTokens: message.compact_metadata.pre_tokens,
-              },
-            ]
-          : [];
+        if (message.subtype === 'status') {
+          if (message.status === 'compacting') return [{ type: 'compacting', active: true }];
+          if (message.compact_result === undefined) return [];
+          return [
+            {
+              type: 'compacting',
+              active: false,
+              ...(message.compact_result === 'failed'
+                ? { error: message.compact_error || 'no reason given' }
+                : {}),
+            },
+          ];
+        }
+        if (message.subtype === 'compact_boundary') {
+          const { trigger, pre_tokens, post_tokens } = message.compact_metadata;
+          return [
+            {
+              type: 'compacted',
+              id: message.uuid,
+              trigger,
+              preTokens: pre_tokens,
+              ...(post_tokens === undefined ? {} : { postTokens: post_tokens }),
+            },
+          ];
+        }
+        return [];
       case 'result':
         streaming = undefined;
         thinkingSince = undefined;
@@ -448,6 +532,21 @@ export function createTranslator(
         return [];
     }
   };
+}
+
+// The sent messages the model has read by this point of the stream: its own replay, or a message
+// that names those its turn answers (all a merged batch or a slash command may give).
+export function readIds(message: SDKMessage): string[] {
+  const { type, uuid, isReplay, user_message_uuids } = message as {
+    type: string;
+    uuid?: string;
+    isReplay?: boolean;
+    user_message_uuids?: string[];
+  };
+  return [
+    ...(user_message_uuids ?? []),
+    ...(type === 'user' && isReplay && uuid !== undefined ? [uuid] : []),
+  ];
 }
 
 // Fields the SDK passes to canUseTool at runtime but does not type.
@@ -544,11 +643,16 @@ export class ClaudeCodeRunner implements Runner {
       resolve: (result: PermissionResult) => void;
     }
   >();
+  // Messages sent with an id, until the model reads them.
+  private readonly unread = new Set<string>();
   private readonly translate = createTranslator();
+  // The commands Claude Code ties to a terminal, as each turn's init message names them.
+  private terminalCommands: ReadonlySet<string> = new Set();
   private readonly query: Query;
   private resolveRef: ((id: string) => void) | undefined;
   // The SDK reports an interrupted turn as an error result.
   private interrupted = false;
+  private effort: string | undefined;
   // The turn's API calls by message id: a message comes once per content block.
   private readonly turnUsage = new Map<string, number>();
 
@@ -565,6 +669,11 @@ export class ClaudeCodeRunner implements Runner {
       session: this.id,
       canUseTool: (tool, input, options) =>
         this.ask(tool, input, options.signal, options as typeof options & AskDetails),
+      onEffort: (level) => {
+        if (level === this.effort) return;
+        this.effort = level;
+        this.output.push({ type: 'run', effort: level });
+      },
     });
     this.query = query({
       prompt: this.input,
@@ -652,6 +761,14 @@ export class ClaudeCodeRunner implements Runner {
           this.turnUsage.clear();
           await this.readContext();
         }
+        if (message.type === 'system' && message.subtype === 'init') {
+          this.terminalCommands = new Set(message.terminal_slash_commands);
+        }
+        for (const id of readIds(message)) {
+          if (!this.unread.delete(id)) continue;
+          this.output.push({ type: 'activity', activity: 'working' });
+          this.output.push({ type: 'delivered', id });
+        }
         for (const event of this.translate(message)) {
           if (event.type === 'turn-end' && this.interrupted) {
             this.interrupted = false;
@@ -676,22 +793,13 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   private async gauge(): Promise<ContextGauge | undefined> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(resolve, CONTEXT_TIMEOUT_MS, undefined);
-    });
-    try {
-      const usage = await Promise.race([
-        this.query.getContextUsage({ detail: 'summary' }),
-        timeout,
-      ]);
-      return usage && gaugeOf(usage);
-    } catch {
-      // The gauge is informative: a failed read leaves the last one in place.
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-    }
+    const usage = await readInTime(() => this.query.getContextUsage({ detail: 'summary' }));
+    return usage && gaugeOf(usage);
+  }
+
+  async commands(): Promise<HarnessCommand[] | undefined> {
+    const commands = await readInTime(() => this.query.supportedCommands());
+    return commands && clientCommands(commands, this.terminalCommands);
   }
 
   async readUsage(): Promise<LiveUsage> {
@@ -702,22 +810,35 @@ export class ClaudeCodeRunner implements Runner {
   }
 
   send(input: RunnerInput): Promise<void> {
-    const content = input.images?.length
-      ? [
-          ...input.images.map((image) => ({
-            type: 'image' as const,
-            source: {
-              type: 'base64' as const,
-              media_type: image.mediaType as 'image/png',
-              data: image.data,
-            },
-          })),
-          ...(input.text.trim() ? [{ type: 'text' as const, text: input.text }] : []),
-        ]
-      : input.text;
+    return this.push(input);
+  }
+
+  // Claude Code reads it after the running tool's result, without cutting the call.
+  async steer(input: RunnerInput): Promise<'delivered'> {
+    await this.push(input, 'next');
+    return 'delivered';
+  }
+
+  private push(input: RunnerInput, priority?: 'next'): Promise<void> {
+    const content = messageContent(input);
     this.output.push({ type: 'activity', activity: 'working' });
-    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    if (input.id) this.unread.add(input.id);
+    this.input.push({
+      type: 'user',
+      message: { role: 'user', content },
+      parent_tool_use_id: null,
+      ...(input.id ? { uuid: input.id as UUID } : {}),
+      ...(priority ? { priority } : {}),
+    });
     return Promise.resolve();
+  }
+
+  async withdraw(id: string): Promise<boolean> {
+    if (!this.unread.has(id)) return false;
+    // The SDK has it without typing it.
+    const query = this.query as Query & { cancelAsyncMessage(id: string): Promise<boolean> };
+    if (!(await query.cancelAsyncMessage(id))) return false;
+    return this.unread.delete(id);
   }
 
   async interrupt(): Promise<void> {
@@ -760,6 +881,11 @@ export function claudeCodeHarness(given: ClaudeCodeHarnessOptions): Harness {
   return {
     id: 'claude-code',
     capabilities: { ...CAPABILITIES, writeFence },
+    clearCommands: CLEAR_COMMANDS,
+    lastImage: (id, cwd) => {
+      const path = transcriptPath(id, cwd);
+      return path === undefined ? 0 : lastImageNumber(path);
+    },
     models: (): Promise<ModelInfo[]> =>
       Promise.resolve([{ id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }]),
     start: (opts) => new ClaudeCodeRunner(options, opts, { kind: 'start' }),

@@ -110,6 +110,17 @@ const RULES: Rule[] = [
     ],
     debt: {},
   },
+  {
+    // `apply on main` stays: it is the value a kind's file holds.
+    name: 'R7: the client names the session, never "the main"',
+    files: /\.(vue|ts)$/,
+    patterns: [
+      /\b(the|session's) main\b/gi,
+      /\?\? 'main'|\bwho="main"|[←→] main\b/g,
+      /\b(In|ctx) main\b|\bmain (·|working|asks|preparing)/g,
+    ],
+    debt: {},
+  },
 ];
 
 for (const rule of RULES) {

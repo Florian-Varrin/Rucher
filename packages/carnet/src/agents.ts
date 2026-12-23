@@ -25,9 +25,11 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
+import { requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
-import { endRunsOf, getRun } from './workflow-runs.ts';
+import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
+import { transaction } from './db/transaction.ts';
 import { type AgentStatus, isAgentStatus } from './status/model.ts';
 import { sanitizeNote } from './status/note.ts';
 import { type ObservedRun, observedColumns } from './observed-run.ts';
@@ -125,7 +127,7 @@ export interface Agent {
   promotedFrom: string | null;
   // The agent whose worktree it works on, or main[:<range>], when its kind takes a target.
   target: string | null;
-  // Another open agent of the session this one waits on; the view derives Waiting on agents from it.
+  // Another open agent of the session this one waits on; the view holds it until that one closes.
   blockedOn: string | null;
   task: string | null;
   status: AgentStatus;
@@ -164,6 +166,9 @@ export interface Agent {
   effort: string | null;
   // A fork waiting for its main's turn; kept across a server restart.
   deferred: boolean;
+  // It ended with nothing changed in its worktree.
+  nothingToApply: boolean;
+  job: number | null;
 }
 
 export interface StartAgentInput {
@@ -186,6 +191,7 @@ export interface StartAgentInput {
   effort?: string | undefined;
   workflowRun?: number | undefined;
   stepIndex?: number | undefined;
+  job?: number | undefined;
   // The agent a cold promotion replaces: recorded in the journal and shown on the line.
   origin?: AgentOrigin | undefined;
 }
@@ -211,6 +217,7 @@ export interface FinishAgentInput {
   recommendedThen?: RecommendedThen | undefined;
   // Ends blocked by its environment instead of handing work in.
   blockedCause?: string | undefined;
+  nothingToApply?: boolean | undefined;
 }
 
 export interface ListAgentsOptions {
@@ -255,6 +262,8 @@ export interface AgentRow {
   blocked_cause: string | null;
   effort: string | null;
   deferred: number;
+  nothing_to_apply: number;
+  job: number | null;
 }
 
 export function toAgent(row: AgentRow): Agent {
@@ -296,6 +305,8 @@ export function toAgent(row: AgentRow): Agent {
     blockedCause: row.blocked_cause,
     effort: row.effort ?? null,
     deferred: row.deferred === 1,
+    nothingToApply: row.nothing_to_apply === 1,
+    job: row.job === null ? null : Number(row.job),
   };
 }
 
@@ -325,11 +336,13 @@ export function closeAgentsWhere(
   params: SQLInputValue[],
   at: string,
 ): number {
-  return Number(
-    db
+  return transaction(db, () => {
+    const closed = db
       .prepare(`UPDATE agents SET ${CLOSE_SET} WHERE status != 'closed' AND (${where})`)
-      .run(at, at, ...params).changes,
-  );
+      .run(at, at, ...params).changes;
+    leaveRunsOf(db, where, params, at);
+    return Number(closed);
+  });
 }
 
 export function moveAgentStatus(
@@ -495,13 +508,14 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (existing && existing.status !== 'closed') {
     throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
+  if (input.job !== undefined) requireOpenJob(ctx, session, input.job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(
       `INSERT INTO agents (session, name, kind, target, task, status, base_commit, worktree,
          sandbox, started_at, updated_at, status_since, harness, model, effort, context, mission,
-         attachments, kind_def, workflow_run, step_index)
-       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         attachments, kind_def, workflow_run, step_index, job)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       session,
@@ -524,6 +538,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
       toJsonColumn(snapshot, input.kindDef, 'kind_def'),
       input.workflowRun ?? null,
       input.stepIndex ?? null,
+      input.job ?? null,
     );
   const id = Number(result.lastInsertRowid);
   logEvent(ctx, session, {
@@ -743,7 +758,9 @@ export function updateAgent(
     .prepare(
       `UPDATE agents SET note = ?, ${statusChangeSql('?')}, status = ?,
          report_path = COALESCE(?, report_path), blocked_on = ?, updated_at = ?,
-         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END
+         blocked_cause = CASE WHEN ? = 'blocked' THEN blocked_cause END,
+         nothing_to_apply =
+           CASE WHEN ? IN ('running', 'apply', 'test') THEN 0 ELSE nothing_to_apply END
        WHERE id = ?`,
     )
     .run(
@@ -753,6 +770,7 @@ export function updateAgent(
       input.reportPath ?? null,
       blockedOn,
       nowIso(ctx),
+      input.status,
       input.status,
       current.id,
     );
@@ -767,9 +785,13 @@ export function finishAgent(
   input: FinishAgentInput,
 ): Agent {
   const agent = requireAgent(ctx, session, name);
+  const nothingToApply = input.nothingToApply === true;
   const status = input.blockedCause
     ? 'blocked'
-    : statusWhenDone({ ...agent, produced: input.produced ?? agent.produced }, input.hasQuestions);
+    : statusWhenDone(
+        { ...agent, produced: input.produced ?? agent.produced, nothingToApply },
+        input.hasQuestions,
+      );
   const at = nowIso(ctx);
   // A paired fork, or an agent a server runs, keeps writing its final message after agent_done; the
   // end of its turn marks the real end.
@@ -777,7 +799,7 @@ export function finishAgent(
     .prepare(
       `UPDATE agents SET pending_status = ?, note = ?, report_path = ?, done_at = ?, updated_at = ?,
          produced = COALESCE(?, produced), recommended_then = COALESCE(?, recommended_then),
-         blocked_cause = ?
+         blocked_cause = ?, nothing_to_apply = ?
        WHERE id = ?`,
     )
     .run(
@@ -789,6 +811,7 @@ export function finishAgent(
       toJsonColumn(producedSchema, input.produced, 'produced'),
       toJsonColumn(recommendedThenSchema, input.recommendedThen, 'recommended_then'),
       input.blockedCause ?? null,
+      nothingToApply ? 1 : 0,
       agent.id,
     );
   if (!agent.harnessAgentId && !agent.harnessRef) publishPending(ctx, agent.id);
@@ -927,7 +950,7 @@ export function promoteAgent(
          pending_status = NULL, note = NULL, blocked_on = NULL, worktree = COALESCE(?, worktree),
          base_commit = COALESCE(?, base_commit), queue_order = NULL, later = NULL,
          later_after = NULL, status_since = ?, updated_at = ?,
-         kind_def = ?, produced = NULL, recommended_then = NULL,
+         kind_def = ?, produced = NULL, recommended_then = NULL, nothing_to_apply = 0,
          workflow_run = CASE WHEN ? IS NULL THEN NULL ELSE workflow_run END, step_index = ?
        WHERE id = ?`,
     )

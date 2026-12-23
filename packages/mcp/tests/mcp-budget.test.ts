@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { expect, test } from 'vite-plus/test';
-import { INSTRUCTIONS } from '@rucher/core';
+import { INSTRUCTIONS, SERVER_INSTRUCTIONS } from '@rucher/core';
 import { createCarnetServer } from '../src/index.ts';
 import { makeCarnet, SESSION } from '../../core/tests/helpers.ts';
 
@@ -41,5 +41,27 @@ test('the MCP instructions and tool definitions stay within their token budget',
     .map((tool) => tool.name)
     .sort();
   expect(withSession).toEqual(READS_OF_OTHER_SESSIONS);
+  await client.close();
+});
+
+// Server mode adds the launch tools; their definitions sit just under this cap.
+const SERVER_TOOLS_BUDGET = 29_000;
+
+test('the server MCP instructions and tool definitions stay within their token budget', async () => {
+  const { carnet, root } = makeCarnet();
+  const server = createCarnetServer({
+    carnet,
+    env: { CLAUDE_CODE_SESSION_ID: SESSION },
+    cwd: root,
+    ppid: 1,
+    mode: 'server',
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: 'budget', version: '0.0.0' });
+  await client.connect(clientTransport);
+  const { tools } = await client.listTools();
+  expect(Buffer.byteLength(SERVER_INSTRUCTIONS)).toBeLessThan(4096);
+  expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThan(SERVER_TOOLS_BUDGET);
   await client.close();
 });

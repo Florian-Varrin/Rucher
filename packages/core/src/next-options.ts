@@ -82,6 +82,15 @@ function backOption(carnet: Carnet, agent: Agent, step: RunStep | undefined) {
   return undefined;
 }
 
+/** The questions answered since the agent last ended; none while one is still open. */
+export function answeredSinceEnd(carnet: Carnet, session: string, agent: Agent) {
+  const asked = carnet.questions.list(session, agent.name);
+  if (asked.some((question) => question.answer === null)) return [];
+  return asked.filter(
+    (question) => !!agent.doneAt && !!question.answeredAt && question.answeredAt >= agent.doneAt,
+  );
+}
+
 function recommendFirst(options: NextOptionData[]): NextOptionData[] {
   return options.map((item, index) => ({ ...item, recommended: index === 0 }));
 }
@@ -117,6 +126,8 @@ export function nextOptions(carnet: Carnet, session: string, agent: Agent): Next
   }
   const back = backOption(carnet, agent, step);
   const lead: NextOptionData[] = back ? [back] : [];
+  const unread = agent.nothingToApply ? answeredSinceEnd(carnet, session, agent) : [];
+  if (unread.length > 0) lead.unshift(option('resume', { answers: true }));
   if (carnet.questions.list(session, agent.name, true).length > 0) lead.push(option('answer'));
   else if ((view.detail.findings?.pending ?? 0) > 0) {
     return recommendFirst([...lead, option('triage'), ...laterOptions(carnet, session, agent)]);

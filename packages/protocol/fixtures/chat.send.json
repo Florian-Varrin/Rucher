@@ -16,7 +16,9 @@
     "jsonrpc": "2.0",
     "id": 17,
     "result": {
-      "accepted": true
+      "accepted": true,
+      "messageId": "5cb6dd16-9d61-4f03-af20-75ac62b67b97",
+      "state": "sent"
     }
   }
 }

@@ -8,7 +8,7 @@ A new agent of another kind starts from this one. The spawning agent keeps waiti
 
 <!-- next:option_server -->
 
-- **Spawn {{kind}}:** a {{kind}} agent on this one: `agent_create` with `kind: {{kind}}`, a name, a task, this agent as `target` when the kind takes one, and a `mission` when it runs cold; the server runs it. This agent keeps waiting for its own next action, which comes after.
+- **Spawn {{kind}}:** a {{kind}} agent on this one: `launch_propose` with `kind: {{kind}}`, a name, a task, this agent as `target` when the kind takes one, and a `mission` when it runs cold; the human launches the proposal. This agent keeps waiting for its own next action, which comes after.
 
 <!-- next:route -->
 

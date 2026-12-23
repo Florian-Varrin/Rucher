@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vite-plus/test';
-import type { RunnerEvent } from '@rucher/protocol';
+import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { RunnerEvent, RunnerInput } from '@rucher/protocol';
 import { claudeCodeHarness, claudeHistory, findClaudeCode } from '../src/sdk/index.ts';
 
 // Runs the user's own Claude Code with their login: kept out of CI.
@@ -235,6 +236,159 @@ test.skipIf(!process.env.RUCHER_LIVE_SDK)(
     const thought = messages.find((message) => message.reasoning);
     expect(thought?.reasoning?.length).toBeGreaterThan(0);
     expect(thought?.reasoningMs).toBeGreaterThan(0);
+  },
+  180_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: a message sent during a tool call is delivered after its result, and history agrees',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), sessionId });
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+    await main.send({
+      id: first,
+      text: 'Run the Bash command `sleep 4; echo one`, then say done.',
+    });
+    const seen: string[] = [];
+    let withdrawn: boolean | undefined;
+    for await (const event of main.events()) {
+      if (event.type === 'permission') main.resolvePermission(event.id, true);
+      if (event.type === 'delivered') seen.push(event.id);
+      if (event.type === 'tool') seen.push(event.status);
+      if (event.type === 'tool' && event.status === 'started') {
+        await main.send({ id: second, text: 'Also say bravo.' });
+        await main.send({ id: third, text: 'Also say golf.' });
+        setTimeout(() => void main.withdraw!(third).then((done) => (withdrawn = done)), 1000);
+      }
+      if (event.type === 'turn-end') break;
+    }
+    expect(seen).toEqual([first, 'started', 'done', second]);
+    expect(withdrawn).toBe(true);
+    await main.close();
+    const { messages } = await claudeHistory(sessionId, cwd, { limit: 50 });
+    const human = messages.filter((message) => message.role === 'user');
+    expect(human.map((message) => message.id)).toEqual([first, second]);
+    expect(human[1]!.at).toBeTruthy();
+    expect(messages.indexOf(human[1]!)).toBeLessThan(messages.length - 1);
+  },
+  180_000,
+);
+
+// The adapter sets no priority of its own, so it is added to the SDK message on its way in.
+function sendNext(runner: LiveRunner, input: RunnerInput): Promise<void> {
+  const queue = (runner as unknown as { input: { push(message: SDKUserMessage): void } }).input;
+  const push = queue.push.bind(queue);
+  queue.push = (message) => push({ ...message, priority: 'next' });
+  const sent = runner.send(input);
+  queue.push = push;
+  return sent;
+}
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  "live: a message of priority 'next' sent during a tool call keeps its order and cuts nothing",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), sessionId });
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+    await main.send({
+      id: first,
+      text: 'Run the Bash command `sleep 4; echo one`, then say done.',
+    });
+    const seen: string[] = [];
+    let withdrawn: boolean | undefined;
+    for await (const event of main.events()) {
+      if (event.type === 'permission') main.resolvePermission(event.id, true);
+      if (event.type === 'delivered') seen.push(event.id);
+      if (event.type === 'tool') seen.push(event.status);
+      if (event.type === 'tool' && event.status === 'started') {
+        await sendNext(main, { id: second, text: 'Also say bravo.' });
+        await sendNext(main, { id: third, text: 'Also say golf.' });
+        setTimeout(() => void main.withdraw!(third).then((done) => (withdrawn = done)), 1000);
+      }
+      if (event.type === 'turn-end') break;
+    }
+    expect(seen).toEqual([first, 'started', 'done', second]);
+    expect(withdrawn).toBe(true);
+    await main.close();
+    const { messages } = await claudeHistory(sessionId, cwd, { limit: 50 });
+    const human = messages.filter((message) => message.role === 'user');
+    expect(human.map((message) => message.id)).toEqual([first, second]);
+  },
+  180_000,
+);
+
+test.skipIf(!process.env.RUCHER_LIVE_SDK)(
+  'live: a message unread at an interrupt is delivered once, in a new turn',
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rucher-live-'));
+    const harness = claudeCodeHarness({
+      path: findClaudeCode(process.env).path,
+      env: process.env,
+      hooks: {
+        preToolUse: () => undefined,
+        postToolUse: () => undefined,
+        sessionStart: () => undefined,
+        stop: () => undefined,
+      },
+    });
+    const sessionId = randomUUID();
+    const main = harness.start({ ...liveOpts(cwd), sessionId });
+    const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+    await main.send({
+      id: first,
+      text: 'Run the Bash command `sleep 15; echo one`, then say done.',
+    });
+    const seen: string[] = [];
+    let answer = '';
+    // A lost message would leave no turn to wait for: closing ends the events.
+    const giveUp = setTimeout(() => void main.close(), 120_000);
+    for await (const event of main.events()) {
+      if (event.type === 'permission') main.resolvePermission(event.id, true);
+      if (event.type === 'delivered') seen.push(event.id);
+      if (event.type === 'message' && seen.includes(second)) answer += event.text.toLowerCase();
+      if (event.type === 'tool' && event.status === 'started' && !seen.includes(second)) {
+        await sendNext(main, {
+          id: second,
+          text: 'Run nothing. Reply with the single word bravo.',
+        });
+        setTimeout(() => void main.interrupt(), 1500);
+      }
+      if (event.type !== 'turn-end') continue;
+      seen.push(event.reason);
+      if (seen.includes(third)) break;
+      // A later turn shows that the message does not come a second time.
+      if (event.reason === 'done')
+        await main.send({ id: third, text: 'Reply with the word golf.' });
+    }
+    clearTimeout(giveUp);
+    expect(seen).toEqual([first, 'interrupted', second, 'done', third, 'done']);
+    expect(answer).toContain('bravo');
+    await main.close();
+    const { messages } = await claudeHistory(sessionId, cwd, { limit: 50 });
+    expect(messages.filter((message) => message.id === second)).toHaveLength(1);
   },
   180_000,
 );

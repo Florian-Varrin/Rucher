@@ -1,0 +1,20 @@
+{
+  "method": "chat.edit",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 70,
+    "method": "chat.edit",
+    "params": {
+      "session": "cache",
+      "messageId": "5cb6dd16-9d61-4f03-af20-75ac62b67b97",
+      "text": "Use node-redis"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 70,
+    "result": {
+      "edited": true
+    }
+  }
+}

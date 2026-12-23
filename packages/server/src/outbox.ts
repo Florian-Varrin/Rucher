@@ -1,0 +1,173 @@
+import { type QueuedMessage, type RunnerInput, shownMessage } from '@rucher/protocol';
+import type { Emit } from './runner-events.ts';
+
+/** The conversation a message goes to: an absent agent is the session's main. */
+export interface Conversation {
+  session: string;
+  agent?: string | undefined;
+}
+
+export interface OutboxMessage extends Omit<QueuedMessage, 'state'>, Conversation {
+  thread?: number | undefined;
+  // A text of the server's own: it counts as unread, and clients hear nothing of it.
+  silent?: boolean | undefined;
+  // It carries changes of a plan: called once the model has them.
+  onRead?: (() => void) | undefined;
+}
+
+interface Held extends OutboxMessage {
+  // Clients already have it in the conversation: it was sent to an idle runner.
+  shown: boolean;
+}
+
+/** The message as `chat.history` gives it once read. */
+export function shownText({ text, images = [] }: RunnerInput): string {
+  return shownMessage(
+    text,
+    images.map((image, at) => image.number ?? at + 1),
+  );
+}
+
+export function imageCount({ images }: { images?: RunnerInput['images'] | null }) {
+  if (!images?.length) return {};
+  const first = images[0]!.number;
+  return { images: images.length, ...(first === undefined ? {} : { firstImage: first }) };
+}
+
+const imagesOf = ({ images, firstImage }: Pick<OutboxMessage, 'images' | 'firstImage'>) => ({
+  ...(images === undefined ? {} : { images }),
+  ...(firstImage === undefined ? {} : { firstImage }),
+});
+
+function source({ session, agent, thread }: OutboxMessage) {
+  return {
+    session,
+    ...(agent === undefined ? {} : { agent }),
+    ...(thread === undefined ? {} : { thread }),
+  };
+}
+
+/**
+ * The messages the model has not read yet. One sent to an idle runner opens its next turn,
+ * so clients get it at once; one sent during a turn waits, and enters the conversation where the
+ * model reads it.
+ */
+export class Outbox {
+  private held: Held[] = [];
+
+  constructor(
+    private readonly emit: Emit,
+    private readonly unsent: (conversation: Conversation, messageId: string) => void = () => {},
+  ) {}
+
+  private of({ session, agent }: Conversation): Held[] {
+    return this.held.filter((item) => item.session === session && item.agent === agent);
+  }
+
+  private take(conversation: Conversation, messageId: string): Held | undefined {
+    const item = this.of(conversation).find((held) => held.messageId === messageId);
+    if (item) this.held = this.held.filter((held) => held !== item);
+    return item;
+  }
+
+  private show(item: OutboxMessage): void {
+    if (item.silent) return;
+    this.emit('chat.message', {
+      ...source(item),
+      messageId: item.messageId,
+      role: 'user',
+      text: item.text,
+      ...imagesOf(item),
+    });
+  }
+
+  private drop(item: Held, reason: 'withdrawn' | 'failed' | 'stopped'): void {
+    this.unsent(item, item.messageId);
+    if (item.silent) return;
+    this.emit('chat.withdrawn', {
+      ...source(item),
+      messageId: item.messageId,
+      text: item.text,
+      reason,
+    });
+  }
+
+  /** Any message its runner has not said it read, one already shown included. */
+  unread(conversation: Conversation): boolean {
+    return this.of(conversation).length > 0;
+  }
+
+  carriesPlan(conversation: Conversation): boolean {
+    return this.of(conversation).some((item) => item.onRead !== undefined);
+  }
+
+  /** In any conversation. */
+  waiting(messageId: string): boolean {
+    return this.held.some((item) => item.messageId === messageId && !item.shown);
+  }
+
+  queued(conversation: Conversation, thread?: number): QueuedMessage[] {
+    return this.of(conversation)
+      .filter((item) => !item.shown && !item.silent && item.thread === thread)
+      .map(({ messageId, text, at, images, firstImage }) => ({
+        messageId,
+        text,
+        at,
+        ...imagesOf({ images, firstImage }),
+        state: 'queued' as const,
+      }));
+  }
+
+  /** Whether the runner goes on by itself after this turn, with a message it holds. */
+  waits(conversation: Conversation): boolean {
+    return this.of(conversation).some((item) => !item.shown);
+  }
+
+  has(conversation: Conversation, messageId: string): boolean {
+    return this.of(conversation).some((item) => item.messageId === messageId && !item.shown);
+  }
+
+  add(message: OutboxMessage, waits: boolean): void {
+    this.held.push({ ...message, shown: !waits });
+    if (!waits) {
+      this.show(message);
+      return;
+    }
+    if (message.silent) return;
+    const { messageId, text, at } = message;
+    this.emit('chat.queued', {
+      ...source(message),
+      messageId,
+      text,
+      at,
+      ...imagesOf(message),
+      state: 'queued',
+    });
+  }
+
+  read(conversation: Conversation, messageId: string): void {
+    const item = this.take(conversation, messageId);
+    item?.onRead?.();
+    if (!item || item.shown) return;
+    this.show(item);
+  }
+
+  remove(conversation: Conversation, messageId: string, reason: 'withdrawn' | 'failed'): void {
+    const item = this.take(conversation, messageId);
+    if (item) this.drop(item, reason);
+  }
+
+  /** A turn's end settles what was shown, whatever the runner said of it. */
+  turnEnded(conversation: Conversation): void {
+    const shown = new Set(this.of(conversation).filter((item) => item.shown));
+    this.held = this.held.filter((item) => !shown.has(item));
+    for (const item of shown) item.onRead?.();
+  }
+
+  /** Its runner stopped: nothing it held will be read. */
+  stopped(conversation: Conversation): void {
+    const items = new Set(this.of(conversation));
+    this.held = this.held.filter((item) => !items.has(item));
+    for (const item of items) if (!item.shown) this.drop(item, 'stopped');
+  }
+}

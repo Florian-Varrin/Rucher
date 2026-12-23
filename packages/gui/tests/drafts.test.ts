@@ -8,6 +8,7 @@ import {
   REMOVE_NOTICE,
   memoryStore,
   stillWritten,
+  takesBack,
   withFallback,
 } from '../src/chat/drafts.ts';
 import type { PendingImage } from '../src/chat/images.ts';
@@ -206,4 +207,23 @@ test('a draft taken for a conversation left meanwhile goes back to its own stack
   expect(drafts.stacks.s1!.map((draft) => draft.text)).toContain('d0');
   expect(drafts.stacks.s1!.map((draft) => draft.text)).toContain('typed');
   expect(drafts.stacks.s2).toBeUndefined();
+});
+
+test('reopening takes the only draft, and leaves several to choose from', async () => {
+  const drafts = createDrafts(memoryStore());
+  expect(await drafts.reopen('s')).toBeUndefined();
+  await drafts.push('s', { text: 'one', images: [] });
+  await drafts.push('s', { text: 'two', images: [] });
+  expect(await drafts.reopen('s')).toBe('several');
+  expect(drafts.stacks.s).toHaveLength(2);
+  await drafts.take('s');
+  expect(await drafts.reopen('s')).toMatchObject({ draft: { text: 'one' } });
+  expect(drafts.stacks.s).toEqual([]);
+});
+
+test('the field takes a refused message back only where it left it empty', () => {
+  expect(takesBack('s', { key: 's', text: '' })).toBe(true);
+  expect(takesBack('s', { key: 's', text: 'new' })).toBe(false);
+  expect(takesBack('s', { key: 's/agent', text: '' })).toBe(false);
+  expect(takesBack('s', { key: null, text: '' })).toBe(false);
 });

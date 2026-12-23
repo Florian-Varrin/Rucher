@@ -1,6 +1,6 @@
-import { launchRequestLabel } from '@rucher/core';
-import type { ToolCategory } from '@rucher/protocol';
-import { INJECTED_BLOCK } from '../claude-code-transcript.ts';
+import { compactedLabel, type Compaction, launchRequestLabel, passOnLabel } from '@rucher/core';
+import type { ToolAct, ToolCategory } from '@rucher/protocol';
+import { INJECTED_BLOCK, unmarkedImages, withoutImageLabels } from '../claude-code-transcript.ts';
 import { describeTool } from './tool-line.ts';
 
 export interface HistoryMessage {
@@ -10,8 +10,12 @@ export interface HistoryMessage {
   kind?: 'event';
   // The lines the server gave the main with this message, out of their tag.
   context: string[];
+  // On the event of a session woken up: what it read.
+  received?: { at: string; text: string };
   // When the transcript recorded it, ISO.
   at?: string;
+  // The message's id as the live stream gave it.
+  ref?: string;
   reasoning?: string;
   reasoningMs?: number;
   tools?: HistoryTool[];
@@ -23,6 +27,8 @@ export interface HistoryTool {
   line: string;
   category: ToolCategory;
   target?: string;
+  act?: ToolAct;
+  args?: string;
   raw: unknown;
   status: 'started' | 'done' | 'failed';
   output?: unknown;
@@ -48,16 +54,21 @@ export interface HistoryQuery {
 export interface EntryContext {
   results: Map<string, { failed: boolean; output: unknown; error?: string }>;
   thinkingMs: Map<string, number>;
+  // By the summary's uuid: the boundary it follows, when that says what was compacted.
+  compactions: Map<string, { id: string; compaction: Compaction }>;
 }
 
 // The SDK's typed SessionMessage omits these fields, which its transcript reader returns.
 export interface HistoryRecord {
   type: 'user' | 'assistant' | 'system';
   uuid: string;
+  // The uuid it was sent under, for a message read during a turn: its own row has another.
+  sourceUuid?: string;
   timestamp?: string;
   parentUuid?: string | null;
   logicalParentUuid?: string | null;
   subtype?: string;
+  compaction?: Compaction;
   thinkingDurationMs?: number;
   message?: unknown;
   is_meta?: boolean;
@@ -82,12 +93,9 @@ export function textOf(content: unknown): string {
     .join('');
 }
 
-function imageMarkers(content: unknown): string {
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((block) => block?.type === 'image')
-    .map(() => '[image]')
-    .join('\n');
+// A line for each image the text has no mark for.
+function imageMarkers(content: unknown, text: string): string {
+  return Array<string>(unmarkedImages(content, text)).fill('[image]').join('\n');
 }
 
 function tag(text: string, name: string): string | undefined {
@@ -119,21 +127,48 @@ function eventLabel(text: string, record: HistoryRecord): string | undefined {
   return undefined;
 }
 
+// The human's own command, as typed: Claude Code records its name and its arguments apart.
+function typedCommand(text: string): string | undefined {
+  // A record of its own: a message that quotes these tags is not one.
+  if (!/^\s*<command-(?:name|message)>/.test(text)) return undefined;
+  const name = tag(text, 'command-name');
+  // Rucher compacts through its own action, never through a message.
+  if (!name?.startsWith('/') || name === '/compact') return undefined;
+  const args = /<command-args>([\s\S]*)<\/command-args>/.exec(text)?.[1];
+  return args ? `${name} ${args}` : name;
+}
+
 // A user record is the human's own text, a one-line event for what the harness sent, or nothing.
 function classifyUser(record: HistoryRecord): Omit<HistoryMessage, 'id' | 'role'> | null {
   if (record.isCompactSummary) {
     return { text: 'Chat context summarized', kind: 'event', context: [] };
   }
   const content = (record.message as { content?: unknown } | undefined)?.content;
-  const text = textOf(content);
+  const text = textOf(withoutImageLabels(content));
   const origin = record.origin?.kind;
   const injected = origin !== undefined && origin !== 'human';
   const typed = text.replace(INJECTED_BLOCK, '').replace(PEER_PREFIX, '').trim();
-  const human = injected ? typed : [typed, imageMarkers(content)].filter(Boolean).join('\n');
+  const human = injected
+    ? typed
+    : [typed, imageMarkers(content, typed.replace(RUCHER_CONTEXT, ''))].filter(Boolean).join('\n');
   if (!injected && INTERRUPTED.test(human)) {
     return { text: 'Interrupted', kind: 'event', context: [] };
   }
+  if (!injected && record.is_meta !== true && record.isMeta !== true) {
+    const command = typedCommand(text);
+    if (command !== undefined) return { text: command, context: [] };
+  }
   const asked = typed.replace(RUCHER_CONTEXT, '');
+  const wake = !injected ? passOnLabel(asked) : undefined;
+  if (wake !== undefined) {
+    const context = RUCHER_CONTEXT.exec(typed);
+    return {
+      text: wake,
+      kind: 'event',
+      context: context ? context[1]!.split('\n') : [],
+      received: { at: record.timestamp ?? '', text: asked },
+    };
+  }
   const request = !injected ? LAUNCH_REQUEST.exec(asked) : null;
   if (request)
     return {
@@ -182,12 +217,26 @@ export function entryContext(
     if (record.thinkingDurationMs !== undefined)
       thinkingMs.set(record.uuid, record.thinkingDurationMs);
   }
-  return { results, thinkingMs };
+  const compactions: EntryContext['compactions'] = new Map();
+  const boundaries = new Map<string, Compaction>();
+  for (const { uuid, parentUuid, compaction, isCompactSummary } of transcript) {
+    if (compaction) boundaries.set(uuid, compaction);
+    const known = isCompactSummary && parentUuid ? boundaries.get(parentUuid) : undefined;
+    if (known) compactions.set(uuid, { id: parentUuid!, compaction: known });
+  }
+  return { results, thinkingMs, compactions };
 }
+
+// Claude Code writes it to close a cut turn when it resumes; its other synthetic entries carry errors.
+const RESUME_FILLER = 'No response requested.';
 
 function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   const blocks = blocksOf(record);
-  const text = textOf((record.message as { content?: unknown } | undefined)?.content);
+  const message = record.message as
+    | { id?: unknown; content?: unknown; model?: unknown }
+    | undefined;
+  const text = textOf(message?.content);
+  if (message?.model === '<synthetic>' && text.trim() === RESUME_FILLER) return null;
   const reasoning = blocks
     .flatMap((block) =>
       block.type === 'thinking' && typeof block.thinking === 'string' ? [block.thinking] : [],
@@ -217,19 +266,25 @@ function assistantEntry(record: HistoryRecord, context?: EntryContext): HistoryM
     const duration = context?.thinkingMs.get(record.uuid);
     if (duration !== undefined) entry.reasoningMs = duration;
   }
+  if (typeof message?.id === 'string') entry.ref = message.id;
   if (tools.length > 0) entry.tools = tools;
   return entry;
+}
+
+function userEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
+  const compacted = context?.compactions.get(record.uuid);
+  if (compacted) {
+    const text = compactedLabel(compacted.compaction);
+    return { id: compacted.id, role: 'user', text, kind: 'event', context: [] };
+  }
+  const classified = classifyUser(record);
+  return classified ? { id: record.sourceUuid ?? record.uuid, role: 'user', ...classified } : null;
 }
 
 export function historyEntry(record: HistoryRecord, context?: EntryContext): HistoryMessage | null {
   if (record.type === 'system') return null;
   const entry =
-    record.type === 'user'
-      ? (() => {
-          const classified = classifyUser(record);
-          return classified ? ({ id: record.uuid, role: 'user', ...classified } as const) : null;
-        })()
-      : assistantEntry(record, context);
+    record.type === 'user' ? userEntry(record, context) : assistantEntry(record, context);
   return entry && record.timestamp ? { ...entry, at: record.timestamp } : entry;
 }
 
@@ -239,6 +294,31 @@ export function historyEntries(
 ): HistoryMessage[] {
   const context = entryContext(records, transcript);
   return records.flatMap((record) => historyEntry(record, context) ?? []);
+}
+
+// A message read during a turn is no user row: Claude Code records it as an attachment.
+function readMidTurn(record: Record<string, unknown>): Partial<HistoryRecord> | null {
+  const attachment = record.attachment as Record<string, unknown> | undefined;
+  if (attachment?.type !== 'queued_command' || attachment.commandMode !== 'prompt') return null;
+  return {
+    ...(typeof attachment.source_uuid === 'string' ? { sourceUuid: attachment.source_uuid } : {}),
+    message: { role: 'user', content: attachment.prompt },
+    is_meta: attachment.isMeta === true,
+    ...(attachment.origin && typeof attachment.origin === 'object'
+      ? { origin: attachment.origin as NonNullable<HistoryRecord['origin']> }
+      : {}),
+  };
+}
+
+function compactionOf(metadata: unknown): Compaction | null {
+  if (!metadata || typeof metadata !== 'object') return null;
+  const { trigger, preTokens, postTokens } = metadata as Record<string, unknown>;
+  if (trigger !== 'manual' && trigger !== 'auto') return null;
+  return {
+    trigger,
+    ...(typeof preTokens === 'number' ? { preTokens } : {}),
+    ...(typeof postTokens === 'number' ? { postTokens } : {}),
+  };
 }
 
 // Rows other than user and assistant only carry the parent chain.
@@ -251,7 +331,12 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
     typeof record.thinkingDurationMs === 'number'
       ? { thinkingDurationMs: Math.round(record.thinkingDurationMs) }
       : {};
+  const timestamp = typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {};
+  const midTurn = readMidTurn(record);
+  if (midTurn) return { type: 'user', uuid: record.uuid, parentUuid, ...timestamp, ...midTurn };
   if (record.type !== 'user' && record.type !== 'assistant') {
+    const compaction =
+      record.subtype === 'compact_boundary' ? compactionOf(record.compactMetadata) : null;
     return {
       type: 'system',
       uuid: record.uuid,
@@ -260,6 +345,7 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
         ? { logicalParentUuid: record.logicalParentUuid }
         : {}),
       ...(typeof record.subtype === 'string' ? { subtype: record.subtype } : {}),
+      ...(compaction ? { compaction } : {}),
     };
   }
   const mapped: HistoryRecord = {
@@ -267,7 +353,7 @@ export function transcriptRecord(value: unknown): HistoryRecord | null {
     uuid: record.uuid,
     parentUuid,
     ...duration,
-    ...(typeof record.timestamp === 'string' ? { timestamp: record.timestamp } : {}),
+    ...timestamp,
     message: record.message,
     is_meta: record.isMeta === true || record.is_meta === true,
     isCompactSummary: record.isCompactSummary === true,
@@ -285,6 +371,12 @@ export function withTranscriptEvents(
   transcript: HistoryRecord[],
 ): HistoryRecord[] {
   const kept = new Set(sdk.map((record) => record.uuid));
+  // The SDK gives a message read during a turn under the uuid it was sent with.
+  const aliases = new Map(
+    transcript.flatMap(({ uuid, sourceUuid }) =>
+      sourceUuid !== undefined && kept.has(sourceUuid) ? [[uuid, sourceUuid] as const] : [],
+    ),
+  );
   const parents = new Map(transcript.map((record) => [record.uuid, record.parentUuid ?? null]));
   const anchors = new Map<string, string | null>();
   function anchorOf(uuid: string): string | null {
@@ -292,8 +384,9 @@ export function withTranscriptEvents(
     let current = parents.get(uuid) ?? null;
     let found: string | null = null;
     while (current !== null) {
-      if (kept.has(current)) {
-        found = current;
+      const shown = aliases.get(current) ?? current;
+      if (kept.has(shown)) {
+        found = shown;
         break;
       }
       const known = anchors.get(current);
@@ -310,7 +403,8 @@ export function withTranscriptEvents(
   }
   const extras = new Map<string, HistoryRecord[]>();
   for (const record of transcript) {
-    if (kept.has(record.uuid) || historyEntry(record)?.kind !== 'event') continue;
+    if (kept.has(record.uuid) || aliases.has(record.uuid)) continue;
+    if (historyEntry(record)?.kind !== 'event' && record.sourceUuid === undefined) continue;
     const anchor = anchorOf(record.uuid);
     if (anchor === null) continue;
     extras.set(anchor, [...(extras.get(anchor) ?? []), record]);

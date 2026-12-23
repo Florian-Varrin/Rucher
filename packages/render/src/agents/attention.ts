@@ -6,8 +6,8 @@ export interface AttentionNotice {
 }
 
 const TITLES: Record<AttentionReason, string> = {
-  waiting: 'Waiting on supervisor',
-  recalled: 'Back on supervisor',
+  waiting: 'Waiting on you',
+  recalled: 'Back on you',
   permission: 'Permission requested',
   question: 'Question asked',
 };

@@ -1,0 +1,64 @@
+{
+  "method": "pending.list",
+  "request": {
+    "jsonrpc": "2.0",
+    "id": 72,
+    "method": "pending.list",
+    "params": {
+      "session": "cache"
+    }
+  },
+  "response": {
+    "jsonrpc": "2.0",
+    "id": 72,
+    "result": {
+      "items": [
+        {
+          "id": "question:3:1",
+          "type": "question",
+          "author": "agent",
+          "agent": "redis-plan",
+          "job": {
+            "id": 3,
+            "title": "Cache layer"
+          },
+          "title": "redis-plan asks",
+          "text": "Which Redis client should the cache use?",
+          "note": "shop-api has none yet",
+          "options": [
+            {
+              "id": "1",
+              "label": "ioredis",
+              "recommended": true,
+              "role": "act",
+              "turn": false,
+              "ask": []
+            },
+            {
+              "id": "discuss",
+              "label": "Discuss",
+              "recommended": false,
+              "role": "discuss",
+              "turn": false,
+              "ask": []
+            },
+            {
+              "id": "later",
+              "label": "Later",
+              "recommended": false,
+              "role": "later",
+              "turn": false,
+              "ask": []
+            }
+          ],
+          "freeText": "Answer redis-plan",
+          "detail": {
+            "type": "report",
+            "agent": "redis-plan"
+          },
+          "at": "2026-12-06T10:00:06.000Z"
+        }
+      ]
+    }
+  }
+}

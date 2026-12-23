@@ -15,6 +15,10 @@ const props = defineProps<{
   testid?: string;
   rows?: number;
   enterSubmits?: boolean;
+  // Ctrl+Enter does nothing.
+  enterOnly?: boolean;
+  // Never vim: a single Esc belongs to what holds the field.
+  plain?: boolean;
 }>();
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -35,6 +39,23 @@ function modeOf(): VimMode {
   const state = vimState();
   if (!state || state.insertMode) return 'insert';
   return state.visualMode ? 'visual' : 'normal';
+}
+
+function report(mode: VimMode = modeOf()): void {
+  if (props.plain) return;
+  if (host.value?.contains(document.activeElement)) vimStore.report(host.value, mode);
+}
+
+function left(event: FocusEvent): void {
+  if (host.value && !host.value.contains(event.relatedTarget as Node | null)) {
+    vimStore.report(host.value, null);
+  }
+}
+
+function watchMode(): void {
+  const cm = view && getCM(view);
+  cm?.on('vim-mode-change', (event: { mode: VimMode }) => report(event.mode));
+  report();
 }
 
 const esc = escGuard();
@@ -82,13 +103,13 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         escape,
-        vimSlot.of(vimExtension(vimStore.on)),
+        vimSlot.of(vimExtension(vimStore.on && !props.plain)),
         Prec.high(
           keymap.of([
             {
               key: 'Mod-Enter',
               run: () => {
-                emit('submit');
+                if (!props.enterOnly) emit('submit');
                 return true;
               },
             },
@@ -116,7 +137,7 @@ onMounted(() => {
             borderRadius: '6px',
             background: 'var(--field)',
           },
-          '&.cm-focused': { outline: '1px solid var(--accent)' },
+          '&.cm-focused': { outline: '1px solid var(--focus)' },
         }),
         hint.of(placeholderText(props.placeholder ?? '')),
         attributes(),
@@ -129,10 +150,13 @@ onMounted(() => {
 });
 
 onMounted(() => {
-  if (vimStore.on) enterInsert();
+  if (!vimStore.on || props.plain) return;
+  enterInsert();
+  watchMode();
 });
 
 onBeforeUnmount(() => {
+  if (host.value) vimStore.report(host.value, null);
   view?.destroy();
   view = null;
 });
@@ -147,8 +171,10 @@ watch(
 watch(
   () => vimStore.on,
   (on) => {
-    view?.dispatch({ effects: vimSlot.reconfigure(vimExtension(on)) });
-    if (on) enterInsert();
+    view?.dispatch({ effects: vimSlot.reconfigure(vimExtension(on && !props.plain)) });
+    if (!on || props.plain) return;
+    enterInsert();
+    watchMode();
   },
 );
 watch(
@@ -160,5 +186,12 @@ defineExpose({ focus: () => view?.focus() });
 </script>
 
 <template>
-  <div ref="host" class="text-editor" @keydown.capture="leaveOnTab" @keydown="esc.settle" />
+  <div
+    ref="host"
+    class="text-editor"
+    @keydown.capture="leaveOnTab"
+    @keydown="esc.settle"
+    @focusin="report()"
+    @focusout="left"
+  />
 </template>

@@ -49,7 +49,7 @@ test('the proposed route comes first unless a run keeps its own, and ignore clos
   expect(free!.routeOptions).toEqual([
     { route: 'implement', decision: 'spawned', kind: 'implement' },
     { route: 'send back', decision: 'sent' },
-    { route: 'in main', decision: 'fixed' },
+    { route: 'in main', label: 'in this session', decision: 'fixed' },
     { route: 'promote implement', decision: 'promoted' },
     { route: 'ignore', decision: 'ignored' },
   ]);

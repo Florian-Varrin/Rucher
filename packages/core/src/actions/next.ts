@@ -1,10 +1,14 @@
 import { type AgentMode, type NextOptionData, RucherError } from '@rucher/protocol';
 import { type Agent, agentAccess, type EnqueueMainContextInput } from '@rucher/carnet';
 import {
+  answersMessage,
+  applyLabel,
   applyMessage,
+  commitLabel,
   commitMessage,
   injectedLine,
   INJECTED_NOTE,
+  summarizeLabel,
   summarizeMessage,
 } from '@rucher/render';
 import { taskLabel } from '@rucher/render';
@@ -14,11 +18,12 @@ import { runsAgents } from '../agent-runtime.ts';
 import { type LaunchHost, suggestAgentName } from '../launch-suggest.ts';
 import {
   closedContext,
+  laterContext,
   injectedContext,
   modifiedContext,
   promotedContext,
 } from '../main-context.ts';
-import { nextOptions } from '../next-options.ts';
+import { answeredSinceEnd, nextOptions } from '../next-options.ts';
 import { promotionIsCold, reviewedWorktree } from './launch.ts';
 import { requireOpenAgent } from './agents.ts';
 
@@ -38,8 +43,9 @@ export interface NextOutcome {
   effects: AgentEffect[];
   // What the main reads with its next turn.
   contexts: EnqueueMainContextInput[];
-  // A message for the main to act on.
+  // A message for the main to act on, and the line that stands for it.
   toMain?: string | undefined;
+  toMainLabel?: string | undefined;
 }
 
 const outcome = (done: string, extra: Partial<NextOutcome> = {}): NextOutcome => ({
@@ -121,13 +127,14 @@ function spawnProposal(
   });
 }
 
-function promoteOutcome(
+/** What a promotion still needs from the supervisor before it starts. */
+export function promotionNeeds(
   carnet: Carnet,
   session: string,
   agent: Agent,
   pick: NextPick,
   host: LaunchHost,
-): NextOutcome {
+): { repos: string[] | null; mission: boolean } {
   const kind = pick.kind!;
   const suggestion = carnet.suggestLaunch(session, { kind }, host);
   const pickRepo =
@@ -139,10 +146,24 @@ function promoteOutcome(
     ? pick.mode === 'cold'
     : suggestion.forkUnavailable !== null ||
       promotionIsCold(agent, { kind }, carnet.kindDefinition(kind));
-  const needsMission = cold && !pick.mission?.trim() && !agent.mission;
-  if (pickRepo || needsMission) {
+  return {
+    repos: pickRepo ? suggestion.repos : null,
+    mission: cold && !pick.mission?.trim() && !agent.mission,
+  };
+}
+
+function promoteOutcome(
+  carnet: Carnet,
+  session: string,
+  agent: Agent,
+  pick: NextPick,
+  host: LaunchHost,
+): NextOutcome {
+  const kind = pick.kind!;
+  const needs = promotionNeeds(carnet, session, agent, pick, host);
+  if (needs.repos || needs.mission) {
     return outcome(
-      pickRepo
+      needs.repos
         ? `Pick the repo ${agent.name} continues in.`
         : `${agent.name} goes cold: say what it does.`,
       { open: 'promote' },
@@ -166,6 +187,19 @@ function promoteOutcome(
   );
 }
 
+function resumeOutcome(carnet: Carnet, session: string, agent: Agent): NextOutcome {
+  if (agent.status === 'blocked') {
+    const resumed = carnet.agents.step(session, { name: agent.name, step: 'answered' });
+    return outcome(`${agent.name} resumes.`, { effects: resumed.effects });
+  }
+  const text = answersMessage(answeredSinceEnd(carnet, session, agent));
+  const result = carnet.agents.modify(session, agent.name, text);
+  return outcome(`${agent.name} resumes.`, {
+    effects: result.effects,
+    contexts: [modifiedContext(result.agent, text)],
+  });
+}
+
 function closeOutcome(carnet: Carnet, session: string, agent: Agent, reason?: string): NextOutcome {
   const closed = carnet.agents.drop(session, agent.name, reason);
   return outcome(`${agent.name} closed${closed.sandboxRemoved ? ', its sandbox removed' : ''}.`, {
@@ -185,7 +219,12 @@ function injectOutcome(
   return outcome(injectedLine(agent.name, injected.lineCount), {
     effects: runsAgents(carnet, session) ? [{ type: 'close', agent: closed.id }] : [],
     contexts: [injectedContext(injected), closedContext(closed, INJECTED_NOTE)],
-    ...(summarize ? { toMain: summarizeMessage(agent.name, injected.part) } : {}),
+    ...(summarize
+      ? {
+          toMain: summarizeMessage(agent.name, injected.part),
+          toMainLabel: summarizeLabel(agent.name),
+        }
+      : {}),
   });
 }
 
@@ -235,9 +274,10 @@ export function nextAction(
       return outcome(`${name} has findings for you to triage.`, { open: 'triage' });
     case 'later':
     case 'later-after': {
-      carnet.agents.later(session, name, option.after);
+      const put = carnet.agents.later(session, name, option.after);
       return outcome(
         option.after ? `${name} waits until ${option.after} hands in.` : `${name} put off.`,
+        { contexts: [laterContext(put)] },
       );
     }
     case 'close':
@@ -247,10 +287,8 @@ export function nextAction(
         agent,
         agent.status === 'blocked' ? (agent.blockedCause ?? undefined) : undefined,
       );
-    case 'resume': {
-      const resumed = carnet.agents.step(session, { name, step: 'answered' });
-      return outcome(`${name} resumes.`, { effects: resumed.effects });
-    }
+    case 'resume':
+      return resumeOutcome(carnet, session, agent);
     case 'back': {
       const looper = option.target!;
       const resumed = carnet.agents.step(session, {
@@ -264,9 +302,15 @@ export function nextAction(
     case 'summarize':
       return injectOutcome(carnet, session, agent, option.type === 'summarize');
     case 'apply':
-      return outcome(`${name}: the main applies it.`, { toMain: applyMessage(name) });
+      return outcome(`${name}: the session applies it.`, {
+        toMain: applyMessage(name),
+        toMainLabel: applyLabel(name),
+      });
     case 'commit':
-      return outcome(`${name}: the main commits it.`, { toMain: commitMessage(name) });
+      return outcome(`${name}: the session commits it.`, {
+        toMain: commitMessage(name),
+        toMainLabel: commitLabel(name),
+      });
     case 'promote':
       return promoteOutcome(carnet, session, agent, pick, host);
     case 'spawn':

@@ -13,6 +13,7 @@ import type { Ctx } from '@rucher/carnet';
 import { type Finding, findingsOf } from '@rucher/carnet';
 import { type Question, questionsOf } from '@rucher/carnet';
 import { getReference, getRun, listReferences } from '@rucher/carnet';
+import { latestPlan, listPlanVersions, type PlanVersion } from '@rucher/carnet';
 import { extractSection, keptReportPath, keptReports, readReport } from './report.ts';
 import { builtInKind } from '@rucher/config';
 import { agentTag } from '@rucher/render';
@@ -68,12 +69,25 @@ export function planAsAnswered(
   report: string,
   questions: readonly Question[],
 ): string | undefined {
+  const content = planContent(report);
+  return content === undefined ? undefined : answeredPlan(title, content, questions);
+}
+
+/** The part of a report that is its plan, the one kept in versions. */
+export function planContent(report: string): string | undefined {
   const plan = extractSection(report, PLAN_SECTIONS);
   if (plan === undefined) return undefined;
   const understanding = extractSection(report, ['understanding']);
-  const lines = [`# ${title}: the plan as answered`];
-  if (understanding !== undefined) lines.push('', '## Understanding', '', understanding);
-  lines.push('', '## Plan', '', plan);
+  const lines = understanding === undefined ? [] : ['## Understanding', '', understanding, ''];
+  return [...lines, '## Plan', '', plan].join('\n');
+}
+
+export function answeredPlan(
+  title: string,
+  content: string,
+  questions: readonly Question[],
+): string {
+  const lines = [`# ${title}: the plan as answered`, '', content];
   if (questions.length > 0) lines.push('', '## Decisions', '', ...decisionLines(questions));
   return lines.join('\n');
 }
@@ -98,10 +112,15 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
   const from = agent.promotedFrom ? `, promoted from ${agent.promotedFrom}` : '';
   const lines = [`target ${target} (${agent.kind}${from}, ${agent.status})`];
   if (agent.task) lines.push(`task: ${agent.task}`);
-  if (agent.reportPath) lines.push(`report: ${agent.reportPath}`);
+  // A plan kept in versions is read from them: its report may be behind.
+  const versioned = latestPlan(ctx, agent.id) !== undefined;
+  if (agent.reportPath && !(versioned && deliverablesOf(agent).includes('plan'))) {
+    lines.push(`report: ${agent.reportPath}`);
+  }
   if (agent.worktree) lines.push(`worktree: ${agent.worktree}`);
   if (agent.baseCommit) lines.push(`base: ${agent.baseCommit}`);
   for (const kept of agent.reportPath ? keptReports(agent.reportPath) : []) {
+    if (versioned && kept.kind === 'plan') continue;
     lines.push(`${kept.kind}: ${kept.path}`);
   }
   const answered = questionsOf(ctx, agent.id).filter((question) => question.answer);
@@ -114,8 +133,23 @@ export function targetText(ctx: Ctx, session: string, target: string): string | 
   return lines.join('\n');
 }
 
-function planPart(ctx: Ctx, source: Agent): BriefPart {
+// Whoever judges a plan still being written reads its latest version, any other the approved one.
+function versionFor(ctx: Ctx, reader: Agent, source: Agent): PlanVersion | undefined {
+  const versions = listPlanVersions(ctx, source.id);
+  const judges =
+    deliverablesOf(reader).includes('findings') && deliverablesOf(source).includes('plan');
+  const approved = versions.findLast((version) => version.frozenAt);
+  return (judges ? undefined : approved) ?? versions.at(-1);
+}
+
+function planPart(ctx: Ctx, reader: Agent, source: Agent): BriefPart {
   const title = `Plan of ${source.name}`;
+  const heading = `${source.name} ${agentTag(source)}`;
+  const version = versionFor(ctx, reader, source);
+  if (version) {
+    const text = answeredPlan(heading, version.content, questionsOf(ctx, source.id));
+    return { type: 'deliverable', title, text };
+  }
   // Promoted from its plan, an agent keeps it beside the report its new kind overwrites.
   const kept =
     source.reportPath && source.promotedFrom && !deliverablesOf(source).includes('plan')
@@ -123,21 +157,33 @@ function planPart(ctx: Ctx, source: Agent): BriefPart {
       : null;
   const path = kept && existsSync(kept) ? kept : source.reportPath;
   const report = readReport(path);
-  const text =
-    report &&
-    planAsAnswered(`${source.name} ${agentTag(source)}`, report, questionsOf(ctx, source.id));
+  const text = report && planAsAnswered(heading, report, questionsOf(ctx, source.id));
   return text && path
     ? { type: 'deliverable', title, path, text }
     : missingPart('deliverable', title);
 }
 
+// A target's plan is not attached to the agent that reads its work.
+function targetPlanPart(ctx: Ctx, reader: Agent): BriefPart[] {
+  const source = reader.target ? getAgent(ctx, reader.session, reader.target) : undefined;
+  if (!source || !latestPlan(ctx, source.id)) return [];
+  const attached = reader.attachments?.some(
+    (attachment) =>
+      attachment.type === 'deliverable' &&
+      attachment.section === 'plan' &&
+      attachment.agent === source.id,
+  );
+  return attached ? [] : [planPart(ctx, reader, source)];
+}
+
 function deliverablePart(
   ctx: Ctx,
+  reader: Agent,
   attachment: Extract<Attachment, { type: 'deliverable' }>,
 ): BriefPart {
   const source = getAgentById(ctx, attachment.agent);
   if (!source) return missingPart('deliverable', `Agent ${attachment.agent}`);
-  if (attachment.section === 'plan') return planPart(ctx, source);
+  if (attachment.section === 'plan') return planPart(ctx, reader, source);
   const title = `Report of ${source.name}`;
   const bytes = source.reportPath ? fileBytes(source.reportPath) : null;
   return source.reportPath && bytes !== null
@@ -220,10 +266,11 @@ export function buildBrief(ctx: Ctx, agentId: number): Brief {
         ? { type: 'target', title: `Target ${agent.target}`, text }
         : missingPart('target', `Target ${agent.target}`),
     );
+    parts.push(...targetPlanPart(ctx, agent));
   }
   parts.push(...referenceParts(ctx, agent));
   for (const attachment of agent.attachments ?? []) {
-    if (attachment.type === 'deliverable') parts.push(deliverablePart(ctx, attachment));
+    if (attachment.type === 'deliverable') parts.push(deliverablePart(ctx, agent, attachment));
     if (attachment.type === 'for_main') parts.push(forMainPart(ctx, attachment.agent));
     if (attachment.type === 'findings') parts.push(findingsPart(ctx, attachment));
   }

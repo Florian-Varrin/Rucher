@@ -66,15 +66,31 @@ import {
 } from './catalog.ts';
 import { type Draft, draft, type FinalMethod, finalMethod } from './registry.ts';
 import {
+  ChatCommandsParamsSchema,
+  ChatCommandsResultSchema,
   ChatCompactParamsSchema,
   ChatCompactResultSchema,
+  ChatEditParamsSchema,
+  ChatEditResultSchema,
+  ChatForceParamsSchema,
+  ChatForceResultSchema,
   ChatHistoryParamsSchema,
   ChatHistoryResultSchema,
   ChatInterruptParamsSchema,
   ChatInterruptResultSchema,
   ChatSendParamsSchema,
   ChatSendResultSchema,
+  ChatWithdrawParamsSchema,
+  ChatWithdrawResultSchema,
   ConfigShowParamsSchema,
+  PendingListParamsSchema,
+  PendingListResultSchema,
+  PendingReplyParamsSchema,
+  PendingReplyResultSchema,
+  PlanSaveParamsSchema,
+  PlanSaveResultSchema,
+  PlanShowParamsSchema,
+  PlanShowResultSchema,
   PermissionResolveParamsSchema,
   QueueReorderParamsSchema,
   QueueReorderResultSchema,
@@ -84,6 +100,11 @@ import {
   SessionListResultSchema,
   SessionRefParamsSchema,
   SessionArchiveParamsSchema,
+  SessionRenameParamsSchema,
+  JobRenameParamsSchema,
+  JobRenameResultSchema,
+  JobStopParamsSchema,
+  JobStopResultSchema,
   FindParamsSchema,
   FindResultSchema,
   SessionResumeParamsSchema,
@@ -167,6 +188,9 @@ export const METHODS = {
   'session.resume': finalMethod(SessionResumeParamsSchema, sessionResult),
   'session.close': finalMethod(SessionRefParamsSchema, sessionResult),
   'session.archive': finalMethod(SessionArchiveParamsSchema, sessionResult),
+  'session.rename': finalMethod(SessionRenameParamsSchema, sessionResult),
+  'job.rename': finalMethod(JobRenameParamsSchema, JobRenameResultSchema),
+  'job.stop': finalMethod(JobStopParamsSchema, JobStopResultSchema),
 
   'launch.suggest': finalMethod(LaunchSuggestParamsSchema, LaunchSuggestResultSchema),
   'launch.request': finalMethod(LaunchRequestParamsSchema, LaunchRequestResultSchema),
@@ -186,10 +210,13 @@ export const METHODS = {
 
   // One method for every target, so @agent needs nothing new.
   'chat.send': finalMethod(ChatSendParamsSchema, ChatSendResultSchema),
+  'chat.edit': finalMethod(ChatEditParamsSchema, ChatEditResultSchema),
+  'chat.force': finalMethod(ChatForceParamsSchema, ChatForceResultSchema),
+  'chat.withdraw': finalMethod(ChatWithdrawParamsSchema, ChatWithdrawResultSchema),
   'chat.interrupt': finalMethod(ChatInterruptParamsSchema, ChatInterruptResultSchema),
   'chat.compact': finalMethod(ChatCompactParamsSchema, ChatCompactResultSchema),
   'chat.history': finalMethod(ChatHistoryParamsSchema, ChatHistoryResultSchema),
-  'chat.commands': draft('server step 3'),
+  'chat.commands': finalMethod(ChatCommandsParamsSchema, ChatCommandsResultSchema),
 
   'questions.list': finalMethod(QuestionsListParamsSchema, QuestionsListResultSchema),
   'questions.answer': finalMethod(QuestionsAnswerParamsSchema, AnswerResultSchema),
@@ -202,6 +229,9 @@ export const METHODS = {
   'discussion.settle': finalMethod(DiscussionSettleParamsSchema, DiscussionSettleResultSchema),
 
   'permission.resolve': finalMethod(PermissionResolveParamsSchema, PermissionResolveResultSchema),
+
+  'pending.list': finalMethod(PendingListParamsSchema, PendingListResultSchema),
+  'pending.reply': finalMethod(PendingReplyParamsSchema, PendingReplyResultSchema),
 
   'kinds.list': finalMethod(DefinitionsParamsSchema, KindsListResultSchema),
   'kinds.show': finalMethod(DefinitionParamsSchema, KindsShowResultSchema),
@@ -228,7 +258,8 @@ export const METHODS = {
 
   find: finalMethod(FindParamsSchema, FindResultSchema),
 
-  'plan.show': draft('plans (A6)'),
+  'plan.show': finalMethod(PlanShowParamsSchema, PlanShowResultSchema),
+  'plan.save': finalMethod(PlanSaveParamsSchema, PlanSaveResultSchema),
   'plan.approve': draft('plans (A6)'),
   'waves.launch': draft('server step 6'),
 

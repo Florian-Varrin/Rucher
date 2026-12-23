@@ -1,15 +1,13 @@
 import { expect, test } from 'vite-plus/test';
-import type { ToolCategory } from '@rucher/protocol';
-import { activityLine, workingRow } from '../src/chat/activity.ts';
-import { gutterLabel } from '../src/chat/gutter.ts';
+import { activityLine, canRun, isCompacting, turnRuns, workingRow } from '../src/chat/activity.ts';
 import {
   addContext,
   addUserMessage,
   appendHistory,
   appendHistoryEvents,
   applyEvent,
+  applyJob,
   endTurn,
-  formatDuration,
   loadHistory,
   mergeTool,
   newThread,
@@ -19,8 +17,24 @@ import {
   thoughtLabel,
   visibleItems,
   workItems,
+  applyReply,
+  cutCalls,
+  forgetLive,
+  openCalls,
 } from '../src/chat/thread.ts';
-import { failureDetail, failureText, lineParts, rawText, workSummary } from '../src/chat/tools.ts';
+import {
+  type Ask,
+  failureDetail,
+  failureText,
+  lineParts,
+  rawText,
+  replyParts,
+  shortArgs,
+  toolLabel,
+  type ToolState,
+  toolState,
+  toolSummary,
+} from '../src/chat/tools.ts';
 
 const session = 's1';
 
@@ -124,6 +138,153 @@ test('history goes before the live items, without the messages they already hold
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h1', 'sent-1']);
   expect(thread.history).toBe('loaded');
+});
+
+const replyLine = (id: string, state: 'sent' | 'done' = 'sent') => ({
+  id,
+  item: 'question:1:1',
+  job: null,
+  at: '2026-12-02T00:00:00.000Z',
+  to: { type: 'agent' as const, name: 'cart' },
+  text: 'go on → cart',
+  sent: 'go on',
+  state,
+});
+
+test('a reply line is one line, updated in place from history and live', () => {
+  const thread = newThread('messages');
+  addUserMessage(thread, 'sent-1', 'hello');
+  applyEvent(thread, { type: 'delta', session, messageId: 'm1', text: 'hi there' });
+  endTurn(thread);
+  applyReply(thread, replyLine('r1', 'done'));
+  const entry = (id: string, role: 'user' | 'assistant', body: string) => ({
+    id,
+    role,
+    text: body,
+    at: null,
+    context: [],
+  });
+  loadHistory(thread, {
+    messages: [
+      entry('h1', 'user', 'hello'),
+      entry('h2', 'assistant', 'hi there'),
+      {
+        ...entry('r1', 'assistant', 'go on → cart'),
+        kind: 'reply' as const,
+        reply: replyLine('r1'),
+      },
+    ],
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['sent-1', 'm1', 'r1']);
+  applyReply(thread, { ...replyLine('r1', 'done'), text: 'go on → cart, again' });
+  expect(thread.items.at(-1)).toMatchObject({ line: { text: 'go on → cart, again' } });
+});
+
+const jobLine = (id: string, at: string, ...texts: string[]) => ({
+  id,
+  job: 1,
+  title: 'Cache',
+  text: `a ${texts.at(-1)}`,
+  at,
+  events: texts.map((text, index) => ({
+    id: `${id}-${index}`,
+    agent: 'a',
+    text,
+    at: `2026-12-0${index + 2}T00:00:00.000Z`,
+  })),
+});
+const jobEntry = (id: string, at: string) => ({
+  id,
+  role: 'assistant' as const,
+  kind: 'job' as const,
+  text: id,
+  at,
+  context: [],
+});
+
+test("a job's line is updated where it stands, and a page read before the change leaves it", () => {
+  const at = '2026-12-02T00:00:00.000Z';
+  const thread = newThread('full');
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'm1',
+    role: 'assistant',
+    text: 'ok',
+  });
+  applyJob(thread, jobLine('job-1', at, 'is planning', 'has 2 questions'));
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'm1']);
+  loadHistory(thread, {
+    messages: [jobEntry('job-1', at)],
+    jobs: [jobLine('job-1', at, 'is planning')],
+    start: 0,
+    total: 1,
+  });
+  expect(thread.items[0]).toMatchObject({ line: { text: 'a has 2 questions' } });
+});
+
+test('a job line told late goes where its time puts it, as a reload would', () => {
+  const thread = newThread('full');
+  const said = (messageId: string, at: string) =>
+    applyEvent(
+      thread,
+      { type: 'message', session: 's1', messageId, role: 'assistant', text: messageId },
+      at,
+    );
+  said('m1', '2026-12-01T00:00:00.000Z');
+  said('m2', '2026-12-03T00:00:00.000Z');
+  applyJob(thread, jobLine('job-1', '2026-12-02T00:00:00.000Z', 'is planning'));
+  expect(thread.items.map((item) => item.id)).toEqual(['m1', 'job-1', 'm2']);
+});
+
+test('a job line above the loaded page waits for its chunk, which gives its latest state', () => {
+  const at = '2026-12-02T00:00:00.000Z';
+  const thread = newThread('full');
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  const line = jobLine('job-1', at, 'is planning', 'finished the plan');
+  loadHistory(thread, {
+    messages: [{ id: 'h9', role: 'user', text: 'hi', at: '2026-12-05T00:00:00.000Z', context: [] }],
+    jobs: [line],
+    start: 2,
+    total: 3,
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['h9']);
+  applyJob(thread, line);
+  expect(thread.items.map((item) => item.id)).toEqual(['h9']);
+  prependHistory(thread, { messages: [jobEntry('job-1', at)], jobs: [line], start: 0, total: 3 });
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'h9']);
+});
+
+test('an event read after the next reply goes before the message that followed it', () => {
+  const thread = newThread('full');
+  loadHistory(thread, { messages: [], start: 0, total: 0 });
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'sent-1',
+    role: 'user',
+    text: 'mango',
+  });
+  applyEvent(thread, {
+    type: 'message',
+    session: 's1',
+    messageId: 'api-2',
+    role: 'assistant',
+    text: 'mango',
+  });
+  const entry = (id: string, more: object) =>
+    ({ id, role: 'user', text: id, at: null, context: [], ...more }) as never;
+  appendHistoryEvents(thread, {
+    messages: [
+      entry('cut', { kind: 'event', text: 'Interrupted' }),
+      entry('sent-1', { text: 'mango' }),
+      entry('h4', { role: 'assistant', ref: 'api-2', text: 'mango' }),
+    ],
+    start: 0,
+    total: 3,
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['cut', 'sent-1', 'api-2']);
 });
 
 test('a later history load appends events the live stream never sent', () => {
@@ -230,16 +391,12 @@ test('a failed call reads its first line, and its input is shown whole', () => {
   const error = `INVALID_DELIVERABLE: ${'the report misses its sections '.repeat(4)}\nsee the contract`;
   expect(failureText(error)).toMatch(/…$/);
   expect(failureDetail([{ type: 'text', text: `\n${error}` }])).toBe(error);
-  expect(formatDuration(null)).toBeNull();
-  expect(formatDuration(400)).toBe('< 1 s');
-  expect(formatDuration(7200)).toBe('7 s');
-  expect(formatDuration(95_000)).toBe('1 min 35 s');
 });
 
 test("the main's context lines fold before the message they came with, live or from history", () => {
   const thread = newThread('messages');
-  addUserMessage(thread, 'u1', 'hello');
   addContext(thread, 'c1', ['agent a launched'], 'prompt');
+  addUserMessage(thread, 'u1', 'hello');
   addContext(thread, 'c2', ['agent a done'], 'tool-result');
   expect(thread.items.map((item) => item.id)).toEqual(['c1', 'u1', 'c2']);
   expect(visibleItems(thread).map((item) => item.kind)).toEqual(['context', 'message', 'context']);
@@ -291,48 +448,12 @@ test('the activity line reads the runner: its permission, its running call, its 
 });
 
 test('the working row closes the thread while the runner works, or waits on a permission', () => {
-  const thread = newThread('full');
-  expect(workingRow(thread, false, undefined)).toBeNull();
-  expect(workingRow(undefined, true, undefined)).toEqual({ waiting: false, text: 'working…' });
-  expect(workingRow(thread, true, undefined)).toEqual({ waiting: false, text: 'thinking…' });
-  applyEvent(thread, { type: 'delta', session, messageId: 'm0', text: 'Wri' });
-  expect(workingRow(thread, true, undefined)).toEqual({ waiting: false, text: 'working… writes' });
-  thread.items.pop();
-  applyEvent(thread, {
-    type: 'tool',
-    session,
-    id: 't1',
-    name: 'Bash',
-    line: 'runs `pnpm test`',
-    category: 'run',
-    raw: { command: 'pnpm test' },
-    status: 'started',
+  expect(workingRow(false, undefined)).toBeNull();
+  expect(workingRow(true, undefined)).toEqual({ waiting: false, text: 'Working…' });
+  expect(workingRow(true, { line: 'runs `rm -rf dist`' } as never)).toEqual({
+    waiting: true,
+    text: 'Waiting for permission: runs rm -rf dist',
   });
-  expect(workingRow(thread, true, undefined)).toEqual({
-    waiting: false,
-    text: 'working… runs pnpm test',
-  });
-  expect(
-    workingRow(thread, true, {
-      id: 'p1',
-      tool: 'Bash',
-      line: 'runs `rm -rf dist`',
-      category: 'run',
-      raw: { command: 'rm -rf dist' },
-      toolCallId: 'p1',
-    }),
-  ).toEqual({ waiting: true, text: 'waiting for permission: runs rm -rf dist' });
-});
-
-test('the gutter names the role of each line', () => {
-  const message = (role: 'user' | 'assistant') =>
-    ({ kind: 'message', id: 'm', role, text: 't', streaming: false, reasoning: null }) as const;
-  expect(gutterLabel(message('user'), 'main', false, true)).toBe('›');
-  expect(gutterLabel(message('user'), 'plan-a', true, true)).toBe('#');
-  expect(gutterLabel(message('user'), 'plan-a', true, false)).toBe('›');
-  expect(gutterLabel(message('assistant'), 'plan-a', true, false)).toBe('plan-a');
-  expect(gutterLabel({ kind: 'event', id: 'e', text: 'x' }, 'main', false, false)).toBe('server');
-  expect(gutterLabel({ kind: 'notice', id: 'n', text: 'x' }, 'main', false, false)).toBe('!');
 });
 
 test('a message of kind event is an event line, not a user message', () => {
@@ -483,43 +604,208 @@ test('the thought row sums the times it has, and names none it lacks', () => {
       { text: 'a', durationMs: 2400 },
       { text: 'b', durationMs: 5600 },
     ]),
-  ).toBe('Thought 8s');
+  ).toBe('Thought for 8s');
   expect(
     thoughtLabel([
       { text: 'a', durationMs: null },
       { text: 'b', durationMs: 3000 },
     ]),
-  ).toBe('Thought 3s');
+  ).toBe('Thought for 3s');
   expect(thoughtLabel([{ text: 'a', durationMs: null }])).toBe('Thought');
-  expect(thoughtLabel([{ text: 'a', durationMs: 200 }])).toBe('Thought <1s');
-  expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought 1m 35s');
+  expect(thoughtLabel([{ text: 'a', durationMs: 200 }])).toBe('Thought for <1s');
+  expect(thoughtLabel([{ text: 'a', durationMs: 95_000 }])).toBe('Thought for 1m 35s');
 });
 
-test('a stretch sums up in a few words by category, files once, the first three segments then +N', () => {
-  const calls = (...list: [ToolCategory, string?][]) =>
-    list.map(([category, target], index) => ({
-      id: `c${index}`,
-      category,
-      ...(target === undefined ? {} : { target }),
-    }));
+const act = (text: string, now: string, many?: string, key?: string) => ({
+  text,
+  now,
+  ...(many ? { many } : {}),
+  ...(key ? { key } : {}),
+});
+const summed = (id: string, state: ToolState, wording: ReturnType<typeof act>, ask?: Ask) => ({
+  ask,
+  tool: {
+    id,
+    name: 'Bash',
+    line: 'runs',
+    category: 'run' as const,
+    act: wording,
+    raw: null,
+    status: state === 'done' || state === 'failed' ? state : ('started' as const),
+    ...(state === 'failed' ? { output: 'Denied from a Rucher client\nmore' } : {}),
+  },
+  state,
+});
+const read = (file: string) => act(`read ${file}`, `reading ${file}`, 'read {n} files', file);
+const ran = act('ran a command', 'running a command', 'ran {n} commands');
+
+test('a stretch says what was done, one segment per many, a key counting once', () => {
   expect(
-    workSummary(
-      calls(
-        ['read', '/a.ts'],
-        ['read', '/a.ts'],
-        ['read', '/b.ts'],
-        ['edit', '/b.ts'],
-        ['edit', '/c.ts'],
-        ['search'],
-        ['search'],
-      ),
-    ),
-  ).toBe('Explored 1 file, edited 2 files, 2 searches');
-  expect(workSummary(calls(['run'], ['run'], ['search'], ['other'], ['edit', '/a.ts']))).toBe(
-    'Ran 2 commands, 1 search, 1 other call +1',
+    toolSummary([
+      summed('1', 'done', read('a.ts')),
+      summed('2', 'done', ran),
+      summed('3', 'done', read('a.ts')),
+      summed('4', 'done', read('b.ts')),
+      summed('5', 'done', act('launched nuxt-player', 'launching nuxt-player')),
+    ]),
+  ).toEqual({
+    first: 'Read 2 files',
+    rest: ', ran a command, launched nuxt-player',
+    statuses: [],
+  });
+  expect(
+    toolSummary([summed('1', 'done', read('a.ts')), summed('2', 'done', read('a.ts'))]).first,
+  ).toBe('Read a.ts');
+});
+
+test('a call not done never reads as done', () => {
+  for (const [state, text] of [
+    ['waiting', '⏸ Waiting for your permission: running a command'],
+    ['failed', '✗ Failed: running a command · Denied from a Rucher client'],
+    ['running', 'Running a command…'],
+    ['cut', 'Not finished: running a command'],
+  ] as const) {
+    expect(toolSummary([summed('1', state, ran)])).toEqual({
+      first: '',
+      rest: '',
+      statuses: [{ state, text }],
+    });
+  }
+  expect(toolSummary([summed('1', 'done', read('a.ts')), summed('2', 'waiting', ran)])).toEqual({
+    first: 'Read a.ts',
+    rest: '',
+    statuses: [{ state: 'waiting', text: '⏸ waiting for your permission: running a command' }],
+  });
+  const [started] = [summed('1', 'running', ran).tool];
+  expect(toolState(started!, true, true)).toBe('waiting');
+  expect(toolState(started!, false, true)).toBe('cut');
+  expect(toolState({ ...started!, cut: true }, false, false)).toBe('cut');
+});
+
+test('a held call says what is asked, a question waits for an answer', () => {
+  const asked = summed('1', 'waiting', ran, { line: 'runs `pnpm add ioredis`' });
+  expect(toolSummary([asked]).statuses[0]!.text).toBe(
+    '⏸ Waiting for your permission: runs pnpm add ioredis',
   );
-  expect(workSummary(calls(['other'], ['other']))).toBe('2 other calls');
-  expect(workSummary([])).toBe('');
+  const question = {
+    line: 'uses AskUserQuestion',
+    question: {
+      questions: [{ text: 'Which store?', header: '', options: [], multiSelect: false }],
+    },
+  };
+  expect(toolSummary([summed('1', 'waiting', ran, question)]).statuses[0]!.text).toBe(
+    '⏸ Waiting for your answer: Which store?',
+  );
+  expect(workingRow(true, question as never)!.text).toBe('Waiting for your answer: Which store?');
+});
+
+test('a call from the live stream stays running until its turn ends or the client loses it', () => {
+  const thread = newThread('full');
+  applyEvent(thread, {
+    type: 'tool',
+    session,
+    id: 'c1',
+    name: 'Bash',
+    line: 'runs',
+    category: 'run',
+    raw: {},
+    status: 'started',
+  });
+  const calls = () => thread.items.flatMap((item) => (item.kind === 'tools' ? item.tools : []));
+  expect(calls()[0]!.live).toBe(true);
+  forgetLive(thread);
+  expect(calls()[0]!.live).toBeUndefined();
+});
+
+test('the status view says whether a turn is on, for a terminal session and its agents', () => {
+  const view = (turn: string | null, status: string, live = true) =>
+    ({
+      activity: 'idle',
+      view: {
+        status: live ? 'running' : 'idle',
+        holder: live ? 'terminal' : 'none',
+        turn,
+        agents: [{ name: 'a', status }],
+      },
+    }) as never;
+  expect(turnRuns(view('working', 'answer'), null)).toBe(true);
+  expect(turnRuns(view('waiting', 'answer'), null)).toBe(true);
+  expect(turnRuns(view(null, 'running'), null)).toBe(false);
+  expect(turnRuns(view(null, 'running'), 'a')).toBe(true);
+  expect(turnRuns(view('working', 'answer'), 'a')).toBe(false);
+  // Stored by a session that ended.
+  expect(turnRuns(view('working', 'running', false), null)).toBe(false);
+  expect(turnRuns(view('working', 'running', false), 'a')).toBe(false);
+  expect(turnRuns({ activity: 'running', view: null }, null)).toBe(true);
+  expect(turnRuns(undefined, null)).toBe(false);
+  const terminal = { served: false, running: false };
+  expect(canRun({ live: true }, terminal, view(null, 'answer'), null)).toBe(true);
+  expect(canRun({ live: true }, terminal, view('working', 'running', false), null)).toBe(false);
+  expect(canRun({ live: true }, terminal, view('working', 'running', false), 'a')).toBe(false);
+  expect(canRun({}, terminal, view('working', 'answer'), null)).toBe(true);
+  expect(canRun({}, { served: true, running: false }, undefined, null)).toBe(false);
+  expect(canRun({ live: true }, { served: true, running: false }, undefined, null)).toBe(true);
+});
+
+test('a call can run until an answer or a reread message comes after it, or its turn ends', () => {
+  const thread = newThread('full');
+  const tool = (id: string) =>
+    applyEvent(thread, {
+      type: 'tool',
+      session,
+      id,
+      name: 'Bash',
+      line: 'runs',
+      category: 'run',
+      raw: {},
+      status: 'started',
+    });
+  tool('c1');
+  applyEvent(thread, say('a1', 'assistant', 'Done.'));
+  tool('c2');
+  // A message sent meanwhile to someone else leaves it running.
+  addUserMessage(thread, 'sent-1', '@cache go');
+  expect([...openCalls(thread)]).toEqual(['c2']);
+  cutCalls(thread);
+  const calls = thread.items.flatMap((item) => (item.kind === 'tools' ? item.tools : []));
+  expect(calls.map((each) => each.cut)).toEqual([true, true]);
+});
+
+test('a message forced into the running turn says it was read during it', () => {
+  const thread = newThread('full');
+  const queued = (messageId: string, state: 'queued' | 'forced') =>
+    applyEvent(thread, { type: 'queued', session, messageId, text: 'x', state, at: '' });
+  queued('u1', 'forced');
+  queued('u2', 'queued');
+  applyEvent(thread, say('u1', 'user', 'x'));
+  applyEvent(thread, say('u2', 'user', 'x'));
+  expect(thread.items.map((item) => item.kind === 'message' && item.during === true)).toEqual([
+    true,
+    false,
+  ]);
+});
+
+test('a reply to the session names it as the recipient, never as a scope', () => {
+  const session = { type: 'session' as const, name: null };
+  expect(replyParts({ text: 'Allow → session', to: session })).toEqual({
+    answer: 'Allow',
+    rest: ' · sent to the session',
+  });
+  expect(replyParts({ text: 'Apply → session is applying cart', to: session }).rest).toBe(
+    ' · the session is applying cart',
+  );
+  expect(replyParts({ text: 'redis → cart', to: { type: 'agent', name: 'cart' } }).rest).toBe(
+    ' → cart',
+  );
+});
+
+test('a long path keeps its end, a command stays whole', () => {
+  const tool = { id: 'c', name: 'Read', line: 'reads', raw: null, status: 'done' as const };
+  const args = '/home/x/repo/pages/product/[id].vue';
+  expect(shortArgs({ ...tool, category: 'read', args })).toBe('…/pages/product/[id].vue');
+  expect(shortArgs({ ...tool, category: 'run', args })).toBe(args);
+  expect(toolLabel('mcp__rucher__agent_create')).toBe('agent_create');
+  expect(toolLabel('mcp__plugin_playwright_playwright__browser_click')).toBe('playwright');
 });
 
 test('history entries carry their reasoning and calls, with the error as the output', () => {
@@ -636,53 +922,41 @@ test('a chunk landing while the turn streams touches the head only', () => {
   expect(thread.items[2]).toMatchObject({ text: 'Writing', streaming: true });
 });
 
-test('the server logs the agents between the history entries, and a live line is not shown twice', () => {
-  const line = (id: string, at: string, about: string, body: string) =>
-    ({ id, role: 'assistant', text: body, at, kind: 'agent', about }) as never;
+test('a job line comes between the history entries, and a live one is not shown twice', () => {
+  const at = '2026-12-02T00:00:00.000Z';
   const thread = newThread('full');
-  applyEvent(thread, {
-    type: 'message',
-    session: 's1',
-    messageId: 'ag2',
-    kind: 'agent',
-    about: 'a',
-    text: 'done',
-    at: '2026-12-05T00:00:00.000Z',
-  });
+  applyJob(thread, jobLine('job-2', '2026-12-05T00:00:00.000Z', 'is planning'));
   loadHistory(thread, {
     messages: [
-      line('ag1', '2026-12-02T00:00:00.000Z', 'a', 'launched'),
+      jobEntry('job-1', at),
       { ...text('h3', 'user', 'three'), at: '2026-12-03T00:00:00.000Z' },
-      line('ag2', '2026-12-05T00:00:00.000Z', 'a', 'done'),
+      jobEntry('job-2', '2026-12-05T00:00:00.000Z'),
+    ],
+    jobs: [
+      jobLine('job-1', at, 'is planning'),
+      jobLine('job-2', '2026-12-05T00:00:00.000Z', 'is planning'),
     ],
     start: 0,
     total: 3,
   });
-  expect(thread.items.map((item) => item.id)).toEqual(['ag1', 'h3', 'ag2']);
-  expect(thread.items[0]).toMatchObject({ kind: 'agent', agent: 'a', text: 'launched' });
+  expect(thread.items.map((item) => item.id)).toEqual(['job-1', 'h3', 'job-2']);
 });
 
-test('an agent line shown live is not added again when the history stops short of it', () => {
+test('a job line shown live is not added again when the history stops short of it', () => {
+  const at = '2026-12-02T00:00:00.000Z';
   const thread = newThread('full');
-  applyEvent(thread, {
-    type: 'message',
-    session: 's1',
-    messageId: 'ag1',
-    kind: 'agent',
-    about: 'a',
-    text: 'launched',
-    at: '2026-12-02T00:00:00.000Z',
-  });
-  const entry = (id: string, kind: 'agent' | 'event') =>
-    ({ id, role: 'assistant', text: id, at: null, kind, about: 'a' }) as never;
+  applyJob(thread, jobLine('job-1', at, 'is planning'));
+  const event = { ...text('ev1', 'user', 'Interrupted'), kind: 'event' as const };
+  const jobs = [jobLine('job-1', at, 'is planning'), jobLine('job-9', at, 'is planning')];
   loadHistory(thread, {
-    messages: [entry('ev1', 'event'), entry('ag1', 'agent')],
+    messages: [event, jobEntry('job-1', at)],
+    jobs,
     start: 0,
     total: 2,
   });
-  expect(thread.items.map((item) => item.id)).toEqual(['ev1', 'ag1']);
-  appendHistoryEvents(thread, { messages: [entry('ag9', 'agent')], start: 2, total: 3 });
-  expect(thread.items.map((item) => item.id)).toContain('ag9');
+  expect(thread.items.map((item) => item.id)).toEqual(['ev1', 'job-1']);
+  appendHistoryEvents(thread, { messages: [jobEntry('job-9', at)], jobs, start: 2, total: 3 });
+  expect(thread.items.map((item) => item.id)).toContain('job-9');
 });
 
 test('refreshes ask after the newest entry: calls get their status, events are added', () => {
@@ -834,4 +1108,91 @@ test('older chunks keep an entry repeating a live text when the first chunk was 
     total: 5,
   });
   expect(thread.items.map((item) => item.id)).toEqual(['h5', 'h6', 'h7', 'live1', 'live2']);
+});
+
+const say = (messageId: string, role: 'user' | 'assistant', text: string) =>
+  ({ type: 'message', session: 's1', messageId, role, text }) as const;
+const queue = (messageId: string, text: string) =>
+  ({
+    type: 'queued',
+    session: 's1',
+    messageId,
+    text,
+    at: '2026-01-01T00:00:00Z',
+    state: 'queued',
+  }) as const;
+
+test('a queued message stays out of the thread until the model reads it, then takes that place', () => {
+  const thread = newThread('full');
+  applyEvent(thread, say('u1', 'user', 'go'));
+  applyEvent(thread, say('a1', 'assistant', 'Looking.'));
+  applyEvent(thread, queue('u2', 'also the docs'));
+  applyEvent(thread, queue('u3', 'and the changelog'));
+  applyEvent(thread, say('a2', 'assistant', 'Still looking.'));
+  expect(thread.items.map((item) => item.id)).toEqual(['u1', 'a1', 'a2']);
+  expect(thread.queued.map((item) => item.id)).toEqual(['u2', 'u3']);
+
+  applyEvent(thread, say('u2', 'user', 'also the docs'));
+  applyEvent(thread, say('a3', 'assistant', 'The docs too.'));
+  expect(thread.items.map((item) => item.id)).toEqual(['u1', 'a1', 'a2', 'u2', 'a3']);
+  expect(thread.queued.map((item) => item.id)).toEqual(['u3']);
+
+  const withdrawn = { type: 'withdrawn', session: 's1', messageId: 'u3', text: 'x' } as const;
+  applyEvent(thread, { ...withdrawn, reason: 'withdrawn' });
+  expect(thread.queued).toEqual([]);
+  expect(thread.items).toHaveLength(5);
+  applyEvent(thread, queue('u4', 'last'));
+  applyEvent(thread, { ...withdrawn, messageId: 'u4', text: 'last', reason: 'stopped' });
+  expect(thread.items.at(-1)).toMatchObject({
+    kind: 'notice',
+    text: expect.stringMatching(/last$/),
+  });
+});
+
+test('history joins the live thread by the ids of the messages, read together or with images', () => {
+  const thread = newThread('full');
+  applyEvent(thread, say('u1', 'user', 'go'));
+  applyEvent(thread, say('a1', 'assistant', 'Done.'));
+  applyEvent(thread, say('u2', 'user', 'one'));
+  applyEvent(thread, say('u3', 'user', 'two'));
+  applyEvent(thread, say('a2', 'assistant', 'Both.'));
+  addUserMessage(thread, 'u4', '', [{ mediaType: 'image/png', data: 'QQ==' }]);
+  const entry = (id: string, role: 'user' | 'assistant', text: string) => ({
+    id,
+    role,
+    text,
+    at: null,
+    context: [],
+  });
+  loadHistory(thread, {
+    messages: [
+      entry('h0', 'assistant', 'Before.'),
+      entry('u1', 'user', 'go'),
+      entry('h1', 'assistant', 'Done.'),
+      entry('u3', 'user', 'one\ntwo'),
+      entry('h2', 'assistant', 'Both.'),
+      entry('u4', 'user', '[image]'),
+    ],
+    queued: [{ messageId: 'u5', text: 'later', at: '2026-01-01T00:00:00Z', state: 'queued' }],
+  });
+  expect(thread.items.map((item) => item.id)).toEqual(['h0', 'u1', 'a1', 'u2', 'u3', 'a2', 'u4']);
+  expect(thread.queued).toEqual([{ id: 'u5', text: 'later', state: 'queued' }]);
+});
+
+test('a compaction is said whether or not a turn runs; a permission still comes first', () => {
+  const permission = { line: 'runs `ls`' } as never;
+  expect(activityLine(undefined, false, undefined, true)).toBe('⏳ compacting…');
+  expect(workingRow(false, undefined, true)).toEqual({
+    waiting: false,
+    text: 'Compacting…',
+  });
+  expect(activityLine(undefined, true, permission, true)).toContain('permission');
+  expect(workingRow(true, permission, true)?.waiting).toBe(true);
+});
+
+test('the snapshot tells a compaction begun before the client came, until an event says more', () => {
+  const snapshot = { runners: [{ session: 's1', agent: 'a', compacting: true }] } as never;
+  expect(isCompacting({ snapshot, compactions: {} }, 's1', 'a')).toBe(true);
+  expect(isCompacting({ snapshot, compactions: {} }, 's1', null)).toBe(false);
+  expect(isCompacting({ snapshot, compactions: { 's1/a': false } }, 's1', 'a')).toBe(false);
 });

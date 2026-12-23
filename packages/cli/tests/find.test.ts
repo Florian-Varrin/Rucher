@@ -23,7 +23,7 @@ test('find shows each session with where it stands, its snippets and how to resu
   const text = io.output.join('');
   expect(text).toContain('shop-cache  active · recent');
   expect(text).toContain('Main: 💬 Choosing the eviction policy');
-  expect(text).toMatch(/Waiting on supervisor: ❓ \[pl\] ttl/);
+  expect(text).toMatch(/Waiting on you: ❓ \[pl\] ttl/);
   expect(text).toContain('Last: ');
   expect(text).toContain('«cache»');
   expect(text).toContain('→ rucher resume shop-cache');

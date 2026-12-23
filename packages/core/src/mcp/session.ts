@@ -58,7 +58,12 @@ export function createSessionResolver({
   // omitted agent on a write is this agent, not the main.
   function bind(tool: ToolDefinition, args: Record<string, unknown>): void {
     const bound = boundAgent();
-    if (!bound) return;
+    if (!bound) {
+      if (identity && tool.caller === 'agent') {
+        throw new RucherError('AGENT_BOUND', `${tool.name} is for an agent, not the main`);
+      }
+      return;
+    }
     if (tool.caller === 'main') {
       throw new RucherError('AGENT_BOUND', `${tool.name} is for the main agent, not ${bound.name}`);
     }

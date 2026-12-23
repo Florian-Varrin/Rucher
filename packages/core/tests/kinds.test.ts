@@ -550,9 +550,22 @@ test('the brief of a cold reviewer gives its mission and its target', async () =
       `report: ${destination('hook')}`,
       'worktree: /wt/hook',
       'base: b1',
-      `plan: ${kept('hook', 'plan')}`,
       'answers:',
       '  1. Retry? → 5 times',
+      '',
+      '## Plan of hook',
+      '',
+      '# hook [im]: the plan as answered',
+      '',
+      '## Plan',
+      '',
+      '1. route',
+      '',
+      '## Decisions',
+      '',
+      '1. Retry?',
+      '   Recommended: 3 times',
+      '   Answered: 5 times',
     ].join('\n'),
   );
   await call('agent_start', {
@@ -766,8 +779,12 @@ test('agent_list filters by kind and shows the next action once the agent waits'
   await call('agent_start', { name: 'design', task: 't', kind: 'plan' });
   await call('agent_done', { name: 'auth', report_path: report('auth', '# a') });
   const listed = (await call('agent_list', { kind: 'research' })).text;
-  expect(listed).toBe(`👀 auth research [review] → inject (report: ${destination('auth')})`);
-  expect((await call('agent_list', { kind: 'plan' })).text).toBe('⏳ design plan [running]');
+  expect(listed).toBe(
+    `👀 auth research [review] → inject (report: ${destination('auth')}) (job 1)`,
+  );
+  expect((await call('agent_list', { kind: 'plan' })).text).toBe(
+    '⏳ design plan [running] (job 2)',
+  );
 });
 
 test('agent_report summarises a research and inject echo false only confirms', async () => {

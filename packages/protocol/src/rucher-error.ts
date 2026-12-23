@@ -73,16 +73,30 @@ export type RucherErrorCode =
   | 'HARNESS_UNAVAILABLE'
   | 'COMMAND_FAILED'
   | 'ATTACHED'
-  | 'CLAUDE_CODE_MISSING';
+  | 'CLAUDE_CODE_MISSING'
+  | 'PENDING_GONE'
+  | 'OPTION_NOT_OFFERED'
+  | 'JOB_NOT_FOUND'
+  | 'JOB_TITLE_TAKEN'
+  | 'PLAN_CHANGED'
+  | 'PLAN_FROZEN';
 
 export class RucherError extends Error {
   readonly code: RucherErrorCode;
   readonly hint: string | undefined;
+  // What a client needs beyond the code; PLAN_CHANGED: `{ version, content }`.
+  readonly data: Record<string, unknown> | undefined;
 
-  constructor(code: RucherErrorCode, message: string, hint?: string) {
+  constructor(
+    code: RucherErrorCode,
+    message: string,
+    hint?: string,
+    data?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'RucherError';
     this.code = code;
     this.hint = hint;
+    this.data = data;
   }
 }

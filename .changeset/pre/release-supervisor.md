@@ -2,4 +2,4 @@
 '@rucher/cli': patch
 ---
 
-The status section "Waiting on you" is renamed "Waiting on supervisor" everywhere: `rucher status`, the Carnet tool texts, the plugin skills, the GUI Desk and the docs.
+What waits on you is headed "Waiting on you" in `rucher status` and the GUI; the texts that agents and the main read call it "Waiting on supervisor".

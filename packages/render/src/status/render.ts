@@ -22,30 +22,40 @@ export function sessionTitle(session: Pick<SessionView, 'id' | 'name' | 'interfa
 
 export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
-export const BLOCKED_HEADER = 'Waiting on agents';
-export const MAIN_WAITING_SUFFIX = '(waiting on supervisor)';
+export const NO_JOB_HEADER = 'No job';
+export const JOB_HEADER_PATTERN = new RegExp(`^(?:Job \\d+ · |${NO_JOB_HEADER}$)`);
+export const WAITING_HEADER = 'Waiting on you';
+export const MAIN_WAITING_SUFFIX = '(waiting on you)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
 export function renderTableLine(item: TableItem): string {
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
 }
 
+// A model reads "you" as itself, so what one reads names the supervisor.
+export type Reader = 'human' | 'model';
+
 const TURN_MARKS = {
   working: { emoji: MAIN_WORKING_EMOJI, suffix: MAIN_WORKING_SUFFIX, alone: 'main working' },
-  waiting: {
-    emoji: MAIN_WAITING_EMOJI,
-    suffix: MAIN_WAITING_SUFFIX,
-    alone: 'waiting on supervisor',
-  },
+  waiting: { emoji: MAIN_WAITING_EMOJI, suffix: MAIN_WAITING_SUFFIX, alone: 'waiting on you' },
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
+const forModel = (text: string) => text.replace('waiting on you', 'waiting on supervisor');
+
 export const MAIN_IDLE = 'idle';
 
-export function renderMainLine(item: TableItem | null, turn: Turn | null): string {
+export function renderMainLine(
+  item: TableItem | null,
+  turn: Turn | null,
+  reader: Reader = 'human',
+): string {
   if (!turn) return item ? renderTableLine(item) : MAIN_IDLE;
   const mark = TURN_MARKS[turn];
-  return item ? `${mark.emoji} ${item.text} ${mark.suffix}` : `${mark.emoji} ${mark.alone}`;
+  const worded = (text: string) => (reader === 'model' ? forModel(text) : text);
+  return item
+    ? `${mark.emoji} ${item.text} ${worded(mark.suffix)}`
+    : `${mark.emoji} ${worded(mark.alone)}`;
 }
 
 export function formatClock(date: Date): string {
@@ -97,6 +107,30 @@ export function agentAction(agent: AgentView): string | null {
   return agent.recalled ? `${text} · back from ${agent.laterAfter}` : text;
 }
 
+const RUNNING_VERBS: Record<string, string> = {
+  plan: 'planning',
+  review: 'reviewing',
+  research: 'researching',
+};
+
+/** An agent's state for a client with no room for the next action: `2 questions`, `planning`. */
+export function agentDoing(agent: AgentView): string {
+  if (agent.blocked) return agent.blockedOn ? `→ ${agent.blockedOn}` : 'blocked';
+  if (agent.status === 'running') return RUNNING_VERBS[agent.kind] ?? 'working';
+  const { questions = 0, findings } = agent.detail;
+  if (agent.action === 'validate' || agent.action === 'answer') {
+    if (questions > 0) return plural(questions, 'question');
+    return agent.status === 'answer' ? 'questions' : 'plan';
+  }
+  if (agent.action === 'unblock') return 'blocked';
+  if (agent.action === 'triage' && findings && findings.pending > 0) {
+    return findings.deferred === findings.pending
+      ? `${findings.deferred} deferred`
+      : plural(findings.pending, 'finding');
+  }
+  return agent.action;
+}
+
 function labelOf(agent: AgentView, tag: string | null): string {
   return tag ? `${agent.name} ${tag}` : agent.name;
 }
@@ -116,6 +150,7 @@ export function renderAgentLine(
 export interface SectionOptions {
   // Each agent's and the main's harness, model and effort: for the human's pane only.
   runTags?: boolean | undefined;
+  reader?: Reader | undefined;
 }
 
 export function renderSections(view: SessionView, options: SectionOptions = {}): string {
@@ -130,37 +165,46 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Always shown, so the sections below never jump when a turn starts or ends.
   out.push(
     mainTag ? `${MAIN_HEADER} ${mainTag}` : MAIN_HEADER,
-    `  ${renderMainLine(view.main, view.turn)}`,
+    `  ${renderMainLine(view.main, view.turn, options.reader)}`,
     '',
   );
-  out.push('Waiting on supervisor');
+  out.push(options.reader === 'model' ? 'Waiting on supervisor' : WAITING_HEADER);
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = widthOf(view.waiting);
   view.waiting.forEach((agent, index) => {
     out.push(`  ${index + 1}.${agent.pinned ? '📌' : ''} ${line(agent, waitingWidth)}`);
   });
-  if (view.blocked.length > 0) {
-    out.push('', BLOCKED_HEADER);
-    const blockedWidth = widthOf(view.blocked);
-    for (const agent of view.blocked) out.push(`  ${line(agent, blockedWidth)}`);
+  const jobIds = new Set(view.jobs.map((job) => job.id));
+  const blocks = [
+    ...view.jobs.map((job) => ({
+      header: `Job ${job.id} · ${job.title}`,
+      agents: view.agents.filter((agent) => agent.job === job.id),
+    })),
+    {
+      header: NO_JOB_HEADER,
+      agents: view.agents.filter((agent) => agent.job === null || !jobIds.has(agent.job)),
+    },
+  ];
+  for (const { header, agents } of blocks) {
+    if (agents.length === 0) continue;
+    out.push('', header);
+    const width = widthOf(agents);
+    for (const agent of agents) out.push(`  ${line(agent, width)}`);
   }
-  out.push('', 'Running');
-  if (view.running.length === 0) out.push('  nothing');
-  const runningWidth = widthOf(view.running);
-  for (const agent of view.running) out.push(`  ${line(agent, runningWidth)}`);
   return out.join('\n');
 }
 
+// The text a resumed conversation reads.
 export function renderStatus(view: StatusView): string {
   const kinds = kindLegend(view.kinds);
-  const sections = view.sessions.map((session) => renderSections(session));
+  const sections = view.sessions.map((session) => renderSections(session, { reader: 'model' }));
   return [
     formatClock(new Date(view.at)),
     '',
     sections.join('\n\n'),
     '',
     ...(kinds ? [kinds] : []),
-    LEGEND,
+    forModel(LEGEND),
   ].join('\n');
 }
 
@@ -179,7 +223,8 @@ export function renderAgentListLine(agent: AgentView): string {
       ? ` blocked by environment: ${agent.blockedCause}`
       : '';
   const note = agent.note ? ` — ${agent.note}` : '';
+  const job = agent.job === null ? '' : ` (job ${agent.job})`;
   const report = agent.reportPath ? ` (report: ${agent.reportPath})` : '';
   const sandbox = agent.sandbox ? ` (sandbox: ${agent.sandbox})` : '';
-  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}`;
+  return `${statusEmoji(agent.status)} ${agent.name} ${agent.kind}${target} [${agent.status}]${blocked}${action}${note}${report}${sandbox}${job}`;
 }

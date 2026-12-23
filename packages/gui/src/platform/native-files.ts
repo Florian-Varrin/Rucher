@@ -1,5 +1,5 @@
 import type { AttachmentInput } from '@rucher/protocol';
-import { imageProblem, type PendingImage } from '../chat/images.ts';
+import { clipboardImages, imageProblem, type PendingImage } from '../chat/images.ts';
 import type { Platform } from './platform.ts';
 
 const IMAGE_PATH = /\.(png|jpe?g|gif|webp)$/i;
@@ -33,6 +33,20 @@ export async function readNativeImages(
     }
   }
   return { images, notice: null };
+}
+
+// The shell's clipboard image, for a paste that shows the page neither a file nor text.
+export async function readClipboardImage(
+  platform: Pick<Platform, 'clipboardImage'>,
+  pasted: DataTransfer | null,
+): Promise<{ image: Omit<PendingImage, 'id'> | null; notice: string | null }> {
+  const visible = clipboardImages(pasted).length > 0 || !!pasted?.getData('text/plain');
+  if (visible || !platform.clipboardImage) return { image: null, notice: null };
+  try {
+    return { image: await platform.clipboardImage(), notice: null };
+  } catch (error) {
+    return { image: null, notice: String((error as Error)?.message ?? error) };
+  }
 }
 
 // The dropped documents a proposal does not carry yet.

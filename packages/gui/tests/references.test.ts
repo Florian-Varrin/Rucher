@@ -51,3 +51,51 @@ test('the session references follow ref.add and ref.remove through the feed', as
   await references.remove(99);
   expect(references.state.error).toBe('No reference 99');
 });
+
+test('only what the person did asks for the list to show', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const references = createReferences();
+  references.attach({
+    on: rpc.on.bind(rpc),
+    request: ((method: string, params: never) =>
+      method === 'ref.list'
+        ? Promise.reject(new Error('Connection closed'))
+        : rpc.request(method as never, params)) as typeof rpc.request,
+  } as typeof rpc);
+  await references.show(SESSION);
+  expect(references.state.error).toBe('Connection closed');
+  await references.add(['/home/dev/src/shop-api/docs/ttl.md']);
+  expect(references.state.asked).toBe(0);
+  await references.drop(['/home/dev/src/shop-api/docs/more.md']);
+  expect(references.state.asked).toBe(1);
+  await references.remove(99);
+  expect(references.state.asked).toBe(1);
+  references.fail('no path');
+  expect(references.state.asked).toBe(2);
+});
+
+test('the error of a failed list goes once the list is read, a refused document keeps its own', async () => {
+  const [client, server] = memoryTransportPair();
+  serveMock(server);
+  const rpc = createClient(client);
+  await handshake(rpc, { name: 'test' });
+  const references = createReferences();
+  let closed = true;
+  const request = ((method: string, params: never) =>
+    closed
+      ? Promise.reject(new Error('Connection closed'))
+      : rpc.request(method as never, params)) as typeof rpc.request;
+  const connection = { on: rpc.on.bind(rpc), request } as typeof rpc;
+  references.attach(connection);
+  await references.show(SESSION);
+  expect(references.state.error).toBe('Connection closed');
+  closed = false;
+  references.attach(connection);
+  await until(() => references.state.references.length > 0);
+  expect(references.state.error).toBeNull();
+  await references.remove(99);
+  expect(references.state.error).toBe('No reference 99');
+});

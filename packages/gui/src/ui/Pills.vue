@@ -1,94 +1,49 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 
 const props = defineProps<{
   options: readonly string[];
-  modelValue: string | readonly string[] | undefined;
-  multi?: boolean;
-  // Multi only: numbers the selected pills in selection order.
-  ordered?: boolean;
-  // Multi and ordered: marks the first selected pill as the default.
-  defaultFirst?: boolean;
-  readonly?: boolean;
-  // Single only: clicking the selected pill emits an empty string.
-  clearable?: boolean;
+  modelValue: string;
   label: string;
   testid?: string;
-  labels?: Readonly<Record<string, string>>;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [value: string | string[]] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
-const selected = computed<readonly string[]>(() =>
-  props.modelValue === undefined
-    ? []
-    : typeof props.modelValue === 'string'
-      ? [props.modelValue]
-      : props.modelValue,
-);
 const group = ref<HTMLElement>();
 
-function text(option: string): string {
-  const base = props.labels?.[option] ?? option;
-  const index = selected.value.indexOf(option);
-  if (!props.multi || index === -1) return base;
-  const number = props.ordered ? `${index + 1} · ` : '';
-  const mark = props.defaultFirst && index === 0 ? ' (default)' : '';
-  return `${number}${base}${mark}`;
-}
-
-function toggle(option: string): void {
-  if (props.readonly) return;
-  if (!props.multi) {
-    emit('update:modelValue', props.clearable && selected.value[0] === option ? '' : option);
-    return;
-  }
-  const next = selected.value.filter((value) => value !== option);
-  if (next.length === selected.value.length) next.push(option);
-  emit('update:modelValue', next);
-}
-
 function tabbable(option: string): boolean {
-  if (props.multi) return true;
-  const checked = props.options.find((candidate) => selected.value.includes(candidate));
-  return option === (checked ?? props.options[0]);
+  const checked = props.options.includes(props.modelValue) ? props.modelValue : props.options[0];
+  return option === checked;
 }
 
-function move(event: KeyboardEvent, by: -1 | 1): void {
+function move(event: KeyboardEvent): void {
+  const way = event.shiftKey ? null : direction(event);
+  if (!way) return;
   const buttons = [...(group.value?.querySelectorAll<HTMLElement>('button') ?? [])];
   const index = buttons.indexOf(event.target as HTMLElement);
-  const next = (index + by + buttons.length) % buttons.length;
+  const next = (index + stepOf(way) + buttons.length) % buttons.length;
   buttons[next]?.focus();
-  if (!props.multi && !props.readonly) toggle(props.options[next]!);
+  emit('update:modelValue', props.options[next]!);
   event.preventDefault();
 }
 </script>
 
 <template>
-  <div
-    ref="group"
-    class="pills"
-    :role="multi ? 'group' : 'radiogroup'"
-    :aria-label="label"
-    :data-testid="testid"
-  >
+  <div ref="group" class="pills" role="radiogroup" :aria-label="label" :data-testid="testid">
     <button
       v-for="option in options"
       :key="option"
       type="button"
-      :role="multi ? undefined : 'radio'"
-      :aria-pressed="multi ? selected.includes(option) : undefined"
-      :aria-checked="multi ? undefined : selected.includes(option)"
+      role="radio"
+      :aria-checked="modelValue === option"
       :tabindex="tabbable(option) ? 0 : -1"
-      :aria-disabled="readonly || undefined"
-      :class="{ on: selected.includes(option) }"
+      :class="{ on: modelValue === option }"
       :data-testid="testid ? `${testid}-${option}` : undefined"
-      @click="toggle(option)"
-      @keydown.right.exact="move($event, 1)"
-      @keydown.down.exact="move($event, 1)"
-      @keydown.left.exact="move($event, -1)"
-      @keydown.up.exact="move($event, -1)"
+      @click="emit('update:modelValue', option)"
+      @keydown="move"
     >
-      {{ text(option) }}
+      {{ option }}
     </button>
   </div>
 </template>
@@ -118,11 +73,8 @@ button.on {
   border-color: var(--fg, #e6e6e3);
   color: var(--bg, #131417);
 }
-button[aria-disabled='true'] {
-  cursor: default;
-}
 button:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

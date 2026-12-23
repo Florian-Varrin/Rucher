@@ -17,7 +17,7 @@ export interface FindingRouting {
 
 function routeOption(route: string): FindingRouteOption {
   if (route === SEND_BACK) return { route, decision: 'sent' };
-  if (route === IN_MAIN) return { route, decision: 'fixed' };
+  if (route === IN_MAIN) return { route, label: 'in this session', decision: 'fixed' };
   if (route.startsWith('promote ')) return { route, decision: 'promoted' };
   return { route, decision: 'spawned', kind: route };
 }

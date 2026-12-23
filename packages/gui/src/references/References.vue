@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { focusComposer } from '../chat/focus.ts';
 import type { Desk } from '../desk/store.ts';
 import type { Launcher } from '../launch/store.ts';
 import { routeDrop } from '../platform/native-files.ts';
@@ -13,6 +14,27 @@ const path = ref('');
 const dragging = ref(false);
 
 watch(session, (id) => void props.references.show(id), { immediate: true });
+
+const dialog = useTemplateRef<HTMLDialogElement>('dialog');
+const shown = ref(false);
+
+function open(): void {
+  if (!session.value || !dialog.value || dialog.value.open) return;
+  dialog.value.showModal();
+  shown.value = true;
+}
+
+function closed(): void {
+  shown.value = false;
+  // What held the focus before may be gone, as the palette is: it stays in the closed dialog.
+  const active = document.activeElement;
+  if (active === document.body || dialog.value?.contains(active)) void focusComposer();
+}
+
+defineExpose({ open, shown });
+
+watch(session, () => dialog.value?.close());
+watch(() => state.asked, open);
 
 function fileName(full: string): string {
   return full.split(/[\\/]/).pop() ?? full;
@@ -46,7 +68,7 @@ function drop(event: DragEvent): void {
   event.preventDefault();
   dragging.value = false;
   const { paths, unnamed } = droppedPaths(event.dataTransfer);
-  if (paths.length > 0) void props.references.add(paths);
+  if (paths.length > 0) void props.references.drop(paths);
   else if (unnamed > 0) {
     props.references.fail(
       'The browser gives no path for a dropped file: type its absolute path below.',
@@ -58,7 +80,7 @@ function drop(event: DragEvent): void {
 // proposal takes the documents.
 const stopNativeDrop = props.desk.platform.onDrop?.((paths) => {
   const { references } = routeDrop(paths, !!props.launcher.state.session);
-  if (session.value && references.length > 0) void props.references.add(references);
+  if (session.value && references.length > 0) void props.references.drop(references);
 });
 
 onMounted(() => {
@@ -75,64 +97,74 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section
-    v-if="session"
-    class="references"
-    :class="{ dragging }"
+  <p v-if="dragging" class="drop" data-testid="references-drop">
+    Drop to attach to every agent of this session
+  </p>
+  <dialog
+    ref="dialog"
+    class="window"
     aria-labelledby="references-title"
-    data-testid="references"
+    data-testid="references-window"
+    @close="closed"
+    @click.self="dialog?.close()"
   >
-    <h3 id="references-title">References</h3>
-    <p v-if="dragging" class="drop" data-testid="references-drop">
-      Drop to attach to every agent of this session
-    </p>
-    <ul v-if="state.references.length > 0">
-      <li
-        v-for="reference in state.references"
-        :key="reference.id"
-        :data-testid="`reference-${reference.id}`"
-      >
-        <span class="title" :title="reference.path">
-          {{ reference.title ?? fileName(reference.path) }}
-        </span>
-        <span v-if="reference.missing" class="missing">missing</span>
-        <span v-else class="muted">{{ size(reference.bytes) }}</span>
-        <button
-          type="button"
-          class="link"
-          :aria-label="`Detach ${reference.title ?? fileName(reference.path)}`"
-          :data-testid="`reference-remove-${reference.id}`"
-          @click="references.remove(reference.id)"
+    <section
+      v-if="session"
+      class="references"
+      aria-labelledby="references-title"
+      data-testid="references"
+    >
+      <h3 id="references-title">References</h3>
+      <ul v-if="state.references.length > 0">
+        <li
+          v-for="reference in state.references"
+          :key="reference.id"
+          :data-testid="`reference-${reference.id}`"
         >
-          detach
-        </button>
-      </li>
-    </ul>
-    <p v-else class="muted empty">None. Every agent's brief lists them.</p>
-    <form class="add" @submit.prevent="add">
-      <input
-        v-model="path"
-        data-testid="references-path"
-        aria-label="Absolute path of a markdown document"
-        placeholder="/absolute/path/to/spec.md, or drop it"
-      />
-      <button type="submit" data-testid="references-add" :disabled="!path.trim()">Attach</button>
-    </form>
-    <p v-if="state.error" class="error" role="alert" data-testid="references-error">
-      {{ state.error }}
-    </p>
-  </section>
+          <span class="title" :title="reference.path">
+            {{ reference.title ?? fileName(reference.path) }}
+          </span>
+          <span v-if="reference.missing" class="missing">missing</span>
+          <span v-else class="muted">{{ size(reference.bytes) }}</span>
+          <button
+            type="button"
+            class="link"
+            :aria-label="`Detach ${reference.title ?? fileName(reference.path)}`"
+            :data-testid="`reference-remove-${reference.id}`"
+            @click="references.remove(reference.id)"
+          >
+            detach
+          </button>
+        </li>
+      </ul>
+      <p v-else class="muted empty">None. Every agent's brief lists them.</p>
+      <form class="add" @submit.prevent="add">
+        <input
+          v-model="path"
+          autofocus
+          data-testid="references-path"
+          aria-label="Absolute path of a markdown document"
+          placeholder="/absolute/path/to/spec.md, or drop it"
+        />
+        <button type="submit" data-testid="references-add" :disabled="!path.trim()">Attach</button>
+      </form>
+      <p v-if="state.error" class="error" role="alert" data-testid="references-error">
+        {{ state.error }}
+      </p>
+    </section>
+  </dialog>
 </template>
 
 <style scoped>
-.references {
-  padding: 8px 10px 10px;
-  font-size: var(--fs, 12px);
-  color: var(--fg, #e6e6e3);
+.window {
+  width: min(36rem, 92vw);
+  padding: 0;
+  border-radius: 14px;
 }
-.references.dragging {
-  outline: 2px dashed var(--accent, #f59e0b);
-  outline-offset: -4px;
+.references {
+  padding: 16px 18px;
+  font-size: var(--fs-l);
+  color: var(--fg);
 }
 h3 {
   margin: 0 0 6px;
@@ -172,7 +204,16 @@ li {
   margin: 0;
 }
 .drop {
-  color: var(--accent, #f59e0b);
+  position: fixed;
+  inset: 8px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  color: var(--accent);
+  pointer-events: none;
 }
 .add {
   display: flex;
@@ -215,7 +256,7 @@ li {
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

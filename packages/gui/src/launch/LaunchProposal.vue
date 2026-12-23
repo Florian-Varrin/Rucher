@@ -1,20 +1,25 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { direction, stepOf } from '../shell/commands.ts';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
-import { spawnAgent } from '../desk/actions.ts';
+import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
+import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
 import { newDocAttachments, routeDrop } from '../platform/native-files.ts';
 import { carriesFiles, droppedPaths } from '../references/paths.ts';
 import {
   attachmentKey,
+  LAUNCH_GROUPS,
+  type LaunchGroup,
   launchOptions,
   modelChoices,
   moveActive,
   sameChain,
   summaryLine,
+  targetLabel,
   targetOptions,
   thenChoices,
 } from './launch.ts';
@@ -24,27 +29,13 @@ const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
 const state = props.launcher.state;
 const form = state.form;
 
-const current = computed(() => {
-  const selected = props.desk.state.selected;
-  for (const workspace of treeOf(props.desk.state)) {
-    const session = workspace.sessions.find((item) => item.id === selected?.session);
-    if (session) return { workspace: workspace.name || null, session };
-  }
-  return null;
-});
-// Agents run in a server session only.
-const canLaunch = computed(
-  () => current.value?.session.served === true && props.desk.state.connection === 'open',
-);
-
 const dialog = ref<HTMLDialogElement | null>(null);
 const instruction = ref<InstanceType<typeof TextEditor> | null>(null);
 const launchButton = ref<HTMLButtonElement | null>(null);
 const firstOption = ref<HTMLInputElement | null>(null);
 const docInput = ref<HTMLInputElement | null>(null);
 const docPath = ref('');
-const query = ref('');
-const active = ref(-1);
+const list = ref<HTMLElement | null>(null);
 
 const suggestion = computed(() => state.suggestion);
 const cold = computed(() => suggestion.value?.mode === 'cold');
@@ -68,8 +59,8 @@ const sessionTitle = computed(
       .find((session) => session.id === state.session)?.title ?? '',
 );
 
-const groups = computed(() => launchOptions(state.kinds, state.workflows, query.value));
-const flat = computed(() => groups.value.flatMap((group) => group.options));
+const choices = computed(() => launchOptions(state.kinds, state.workflows, state.group));
+const active = computed(() => choices.value.findIndex((option) => option.name === form.pick));
 const models = computed(() => modelChoices(suggestion.value, form.model));
 
 const options = computed(() => {
@@ -99,8 +90,6 @@ watch(
   () => state.session,
   async (session) => {
     if (session && !dialog.value?.open) {
-      query.value = '';
-      active.value = -1;
       dialog.value?.showModal();
       await focusStep();
     } else if (!session && dialog.value?.open) {
@@ -118,12 +107,6 @@ watch(
     }
   },
 );
-watch(query, () => (active.value = flat.value.length > 0 ? 0 : -1));
-
-async function open(): Promise<void> {
-  if (!current.value || !canLaunch.value) return;
-  await spawnAgent(props.desk, props.launcher, current.value.session.id, {});
-}
 
 function attached(key: string): boolean {
   return form.attachments.some((attachment) => attachmentKey(attachment) === key);
@@ -174,20 +157,8 @@ function drop(event: DragEvent): void {
   }
 }
 
-async function launch(): Promise<void> {
-  const session = state.session;
-  const result = await props.launcher.launch();
-  if (result && session) props.desk.select({ session, agent: result.agent.name });
-}
-
-async function requestProposal(): Promise<void> {
-  const session = state.session;
-  const proposal = await props.launcher.ask();
-  if (proposal !== null && session) props.desk.select({ session, agent: null });
-}
-
 function submit(): void {
-  void (requesting.value ? requestProposal() : launch());
+  void submitLaunch(props.desk, props.launcher);
 }
 
 async function dismiss(): Promise<void> {
@@ -205,31 +176,31 @@ function layerMark(layer: string): string {
   return `·${layer === 'user' ? 'u' : layer === 'workspace' ? 'w' : layer.charAt(0)}`;
 }
 
-const pickedSteps = computed(() => {
-  const row = state.workflows.find((item) => item.name === form.pick);
-  return row ? (row.steps ?? []).join(' › ') : '';
-});
-
-function pick(name: string): void {
-  form.pick = form.pick === name ? '' : name;
+function listKey(event: KeyboardEvent): void {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const way = direction(event);
+  const next =
+    way === 'up' || way === 'down'
+      ? moveActive(active.value, stepOf(way), choices.value.length)
+      : { Home: 0, End: choices.value.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  form.pick = choices.value[next]?.name ?? '';
+  void nextTick(() => list.value?.children[next]?.scrollIntoView({ block: 'nearest' }));
 }
 
-function filterKey(event: KeyboardEvent): void {
-  if (event.isComposing) return;
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    active.value = moveActive(active.value, event.key === 'ArrowDown' ? 1 : -1, flat.value.length);
-  } else if (event.key === 'Enter') {
-    event.preventDefault();
-    const option = flat.value[active.value];
-    if (option) pick(option.name);
-  } else if (event.key === 'Backspace' && query.value === '' && form.pick) {
-    event.preventDefault();
-    form.pick = '';
-  }
+// The arrows move a radio group by themselves.
+function radioKey(event: KeyboardEvent): void {
+  const way = event.key.length === 1 ? direction(event) : null;
+  if (!way) return;
+  const group = event.currentTarget as HTMLElement;
+  const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]:enabled')];
+  const at = radios.indexOf(event.target as HTMLInputElement);
+  const next = radios[(at + stepOf(way) + radios.length) % radios.length];
+  event.preventDefault();
+  next?.focus();
+  next?.click();
 }
-
-defineExpose({ open });
 
 function typing(target: EventTarget | null): boolean {
   return (
@@ -251,7 +222,7 @@ function key(event: KeyboardEvent): void {
   } else if (event.key === 'Enter' && typing(target) && target instanceof HTMLElement) {
     if (target instanceof HTMLInputElement && !requesting.value) {
       event.preventDefault();
-      void launch();
+      submit();
     }
   } else if (
     event.key === 'Enter' &&
@@ -260,7 +231,7 @@ function key(event: KeyboardEvent): void {
     !(target instanceof HTMLSelectElement)
   ) {
     event.preventDefault();
-    void launch();
+    submit();
   } else if (event.key === 'e' && !requesting.value && !state.editing && !typing(target)) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
@@ -270,18 +241,6 @@ function key(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="open"
-    data-testid="launch-open"
-    aria-haspopup="dialog"
-    aria-keyshortcuts="Alt+L"
-    :disabled="!canLaunch"
-    :title="canLaunch ? undefined : 'Agents run in a server session'"
-    @click="open"
-  >
-    + launch
-  </button>
   <dialog
     ref="dialog"
     class="proposal"
@@ -308,69 +267,49 @@ function key(event: KeyboardEvent): void {
           v-model="form.task"
           label="Instruction"
           testid="launch-task"
-          placeholder="What to launch: the main prepares the proposal"
+          placeholder="What to launch: the session prepares the proposal"
           :rows="5"
           @submit="submit"
         />
 
         <div class="selector" data-testid="launch-selector">
-          <div class="picked">
-            <span class="muted">Agent or workflow</span>
-            <button
-              v-if="form.pick"
-              type="button"
-              class="pill picked-pill"
-              aria-label="Clear the pick"
-              data-testid="launch-picked"
-              @click="form.pick = ''"
-            >
-              {{ form.pick }} ×
-            </button>
-            <span v-else class="muted">none: the main chooses</span>
-          </div>
-          <input
-            v-model="query"
-            class="filter"
-            role="combobox"
-            aria-label="Filter the agents and workflows"
-            aria-controls="launch-list"
-            aria-expanded="true"
-            :aria-activedescendant="
-              active >= 0 ? `launch-option-${flat[active]?.group}-${flat[active]?.name}` : undefined
-            "
-            data-testid="launch-filter"
-            placeholder="filter"
-            @keydown="filterKey"
+          <Pills
+            :options="LAUNCH_GROUPS"
+            :model-value="state.group"
+            label="Agent or workflow"
+            testid="launch-group"
+            @update:model-value="launcher.setGroup($event as LaunchGroup)"
           />
-          <div id="launch-list" role="listbox" aria-label="Agents and workflows" class="list">
-            <template v-for="group in groups" :key="group.group">
-              <div class="group" role="presentation">{{ group.group }}</div>
-              <div
-                v-for="option in group.options"
-                :id="`launch-option-${group.group}-${option.name}`"
-                :key="`${group.group}-${option.name}`"
-                role="option"
-                class="option"
-                :aria-selected="form.pick === option.name"
-                :class="{
-                  active:
-                    flat[active]?.name === option.name && flat[active]?.group === option.group,
-                }"
-                :title="option.hint || (option.layer === 'built-in' ? undefined : option.layer)"
-                :data-testid="`launch-kind-${option.name}`"
-                @click="pick(option.name)"
-              >
-                {{ option.name
-                }}<small v-if="option.layer !== 'built-in'" class="layer">{{
-                  layerMark(option.layer)
-                }}</small>
-                <small v-if="option.hint" class="muted hint-steps">{{ option.hint }}</small>
-              </div>
-            </template>
-            <p v-if="groups.length === 0" class="muted">no match</p>
+          <div
+            ref="list"
+            role="listbox"
+            tabindex="0"
+            :aria-label="state.group"
+            :aria-activedescendant="active >= 0 ? `launch-option-${active}` : undefined"
+            class="list"
+            data-testid="launch-list"
+            @keydown="listKey"
+          >
+            <div
+              v-for="(option, index) in choices"
+              :id="`launch-option-${index}`"
+              :key="option.name"
+              role="option"
+              class="option"
+              :aria-selected="index === active"
+              :title="option.layer && option.layer !== 'built-in' ? option.layer : undefined"
+              :data-testid="option.name ? `launch-kind-${option.name}` : 'launch-main-chooses'"
+              @click="form.pick = option.name"
+            >
+              <span class="mark" aria-hidden="true">{{ index === active ? '●' : '○' }}</span>
+              {{ option.name || 'The session chooses'
+              }}<small v-if="option.layer && option.layer !== 'built-in'" class="layer">{{
+                layerMark(option.layer)
+              }}</small>
+              <small v-if="option.hint" class="muted hint-steps">{{ option.hint }}</small>
+            </div>
           </div>
         </div>
-        <p v-if="pickedSteps" class="muted steps" data-testid="launch-steps">{{ pickedSteps }}</p>
       </template>
 
       <template v-else>
@@ -394,7 +333,9 @@ function key(event: KeyboardEvent): void {
             "
           >
             <option value="">none</option>
-            <option v-for="name in targets" :key="name" :value="name">{{ name }}</option>
+            <option v-for="name in targets" :key="name" :value="name">
+              {{ targetLabel(name) }}
+            </option>
           </select>
         </label>
         <label v-if="chains.length > 0" class="field">
@@ -415,7 +356,7 @@ function key(event: KeyboardEvent): void {
         </p>
         <p class="label-line" data-testid="launch-label">{{ form.label }}</p>
         <p v-if="suggestion?.suggestCold && !cold" class="hint" data-testid="launch-suggest-cold">
-          The main's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
+          The session's context is above {{ suggestion.mainContext?.coldAbove }} tokens: cold is
           suggested.
         </p>
         <p
@@ -459,7 +400,7 @@ function key(event: KeyboardEvent): void {
               @input="launcher.setName(($event.target as HTMLInputElement).value)"
             />
           </label>
-          <div class="field" role="radiogroup" aria-label="Context">
+          <div class="field" role="radiogroup" aria-label="Context" @keydown="radioKey">
             <span>Context</span>
             <label v-for="mode in ['fork', 'cold'] as const" :key="mode" class="inline">
               <input
@@ -590,7 +531,9 @@ function key(event: KeyboardEvent): void {
             data-testid="launch-direct"
             :disabled="!form.pick || !form.task.trim() || state.busy"
             :title="
-              form.pick ? 'Show the proposal now, without the main' : 'Pick an agent or a workflow'
+              form.pick
+                ? 'Show the proposal now, without asking the session'
+                : 'Pick an agent or a workflow'
             "
             @click="launcher.direct()"
           >
@@ -600,10 +543,10 @@ function key(event: KeyboardEvent): void {
             type="submit"
             class="primary"
             data-testid="launch-ask-main"
-            title="The main prepares the launch proposal"
+            title="The session prepares the launch proposal"
             :disabled="!form.task.trim() || state.busy"
           >
-            Ask the main <kbd>ctrl+⏎</kbd>
+            Ask the session <kbd>ctrl+⏎</kbd>
           </button>
         </template>
         <template v-else>
@@ -634,20 +577,6 @@ function key(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.open {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: var(--panel-2, #1c1d21);
-  color: var(--fg-2, #e6e6e3);
-  font-family: var(--mono, ui-monospace, monospace);
-  border-radius: 4px;
-  padding: 0.15rem 0.6rem;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
-}
-.open:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .proposal {
   width: min(42rem, 92vw);
   max-height: 90vh;
@@ -676,62 +605,14 @@ h2 {
   color: var(--muted-2, #9c9c96);
   font-weight: normal;
 }
-.pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-}
 .layer {
   margin-left: 0.15rem;
   opacity: 0.6;
-}
-.steps {
-  margin: 0;
-  font-family: var(--mono, ui-monospace, monospace);
-}
-.sep {
-  width: 1px;
-  height: 1rem;
-  background: var(--border-strong, #3a3c43);
-  margin: 0 0.2rem;
-}
-.pill {
-  font-family: var(--mono, ui-monospace, monospace);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted-2, #9c9c96);
-  background: transparent;
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 999px;
-  padding: 0.1rem 0.6rem;
-  cursor: pointer;
-}
-.pill[aria-pressed='true'] {
-  color: var(--accent, #f59e0b);
-  border-color: var(--accent, #f59e0b);
-  background: rgb(245 158 11 / 0.12);
 }
 .selector {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-}
-.picked {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.picked-pill {
-  color: var(--accent, #f59e0b);
-  border-color: var(--accent, #f59e0b);
-}
-.filter {
-  font: inherit;
-  color: inherit;
-  background: var(--panel-2, #1c1d21);
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  padding: 0.3rem 0.5rem;
 }
 .list {
   max-height: 11rem;
@@ -740,12 +621,6 @@ h2 {
   border-radius: 6px;
   padding: 0.2rem;
 }
-.group {
-  padding: 0.2rem 0.4rem;
-  color: var(--muted-2, #9c9c96);
-  font-size: var(--fs-s, 11px);
-  text-transform: uppercase;
-}
 .option {
   padding: 0.2rem 0.5rem;
   border-radius: 4px;
@@ -753,10 +628,12 @@ h2 {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--fs-s, 11px);
 }
-.option.active {
-  background: var(--panel-2, #1c1d21);
+.mark {
+  display: inline-block;
+  width: 1rem;
 }
 .option[aria-selected='true'] {
+  background: var(--panel-2, #1c1d21);
   color: var(--accent, #f59e0b);
 }
 .hint-steps {
@@ -915,10 +792,11 @@ kbd {
   font-size: var(--fs-s, 11px);
 }
 button:focus-visible,
+.list:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

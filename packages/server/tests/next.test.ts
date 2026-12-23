@@ -148,6 +148,7 @@ test('an inline chain with a generic loop runs to its end through agent.next onl
   });
   const impl = created.agent.id;
   await until(() => runnerOf(impl)?.sent.length === 1, 'the implement brief');
+  writeFileSync(join(runnerOf(impl).opts.cwd, 'ttl.ts'), 'export {};\n');
   await finish('ttl', IMPLEMENTED);
 
   const afterImpl = await options('ttl');
@@ -360,7 +361,8 @@ test('a round of findings launches the agents it routed to and asks the main for
   );
   expect(fixer).toMatchObject({ kind: 'implement' });
   await until(
-    () => mainRunner(harness).sent.some((message) => message.text.includes('Fix in main')),
+    () =>
+      mainRunner(harness).sent.some((message) => message.text.includes('yourself, one at a time')),
     'the fix in main message',
   );
   expect(mainRunner(harness).sent.at(-1)!.text).toContain('2. [to_fix]: rename the constant');

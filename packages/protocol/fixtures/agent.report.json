@@ -38,7 +38,9 @@
           "target": null,
           "step": null,
           "actionText": null,
-          "runTag": null
+          "runTag": null,
+          "job": null,
+          "contextTokens": null
         },
         "reportPath": "/home/dev/.local/share/rucher/workspaces/shop/reports/redis-plan-12.md",
         "plan": {

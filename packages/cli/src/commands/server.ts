@@ -330,7 +330,7 @@ export async function serverChat(
     say(event.agent, event.text);
   });
   client.on('chat.message', (event) => {
-    if (event.session !== session || event.kind === 'agent' || event.role !== 'assistant') return;
+    if (event.session !== session || event.role !== 'assistant') return;
     say(event.agent, streamed.has(event.messageId) ? '\n' : `${event.text}\n`);
   });
   client.on('chat.tool', (event) => {
@@ -372,7 +372,7 @@ export async function serverChat(
   const targetOf = async (text: string): Promise<{ target: MessageTarget; text: string }> => {
     if (!text.startsWith('@')) return { target: { to: 'main' }, text };
     const { agents } = await client.request('agent.list', { session });
-    const parsed = parseChatInput(text, { agents: agents.map((agent) => agent.name), kinds: [] });
+    const parsed = parseChatInput(text, { agents: agents.map((agent) => agent.name) });
     return parsed.type === 'message' ? parsed : { target: { to: 'main' }, text };
   };
   input.prompt();

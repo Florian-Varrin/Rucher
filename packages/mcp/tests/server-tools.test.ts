@@ -63,6 +63,9 @@ function served(options: { failing?: string } = {}) {
     wake: (agent, message) => record({ type: 'wake', agent, message }),
     restart: (agent, message) => record({ type: 'restart', agent, message }),
     close: (agent) => record({ type: 'close', agent }),
+    interrupt: () => Promise.resolve(),
+    compact: () => Promise.resolve(),
+    passOn: () => Promise.resolve(),
     enqueueMain: () => undefined,
   };
   const tokens = new Map<string, CallerIdentity>([
@@ -246,12 +249,32 @@ test('launch_prepare readies the proposal the human asked for and never launches
   await client.close();
 });
 
+test('launch_propose readies a launch the human did not ask for and never launches', async () => {
+  const { carnet, session, effects, fetch } = served();
+  const { client, call } = await connect(fetch, 'main-token');
+  const listed = (await client.listTools()).tools.find((tool) => tool.name === 'launch_propose');
+  expect(listed?.inputSchema.properties?.kind).toMatchObject({
+    description: expect.stringContaining('required unless workflow_run'),
+  });
+  const fields = { name: 'expiry', task: 'Find where carts expire', kind: 'research' };
+  expect(await call('launch_propose', { ...fields, mode: 'cold' })).toMatch(/mission/);
+  expect(carnet.launchProposals.open(session)).toEqual([]);
+  expect(await call('launch_propose', { ...fields, mode: 'cold', mission: 'Find it.' })).toBe(
+    'Launch proposal 1 is ready for the supervisor. Do not launch it.',
+  );
+  expect(carnet.launchProposals.require(session, 1).status).toBe('ready');
+  expect(carnet.agents.get(session, 'expiry')).toBeUndefined();
+  expect(effects).toEqual([]);
+  await client.close();
+});
+
 test("an agent token gets AGENT_BOUND on the main's agent tools", async () => {
   const { fetch } = served();
   const { client, call } = await connect(fetch, 'agent-token');
   const calls: [string, Record<string, unknown>][] = [
     ['agent_create', { name: 'x', task: 't', kind: 'research' }],
     ['launch_prepare', { proposal: 1, name: 'x', task: 't', kind: 'research', mode: 'fork' }],
+    ['launch_propose', { name: 'x', task: 't', kind: 'research', mode: 'fork' }],
     ['agent_modify', { name: 'bound', text: 't' }],
     ['agent_report', { name: 'bound' }],
     ['agent_promote', { name: 'bound', kind: 'plan' }],

@@ -39,7 +39,7 @@ test('the main state comes first, then the first waiting agent spelled out, then
     '⚙️ working · next: ❓ [pl] cache validate · 2 questions · ❓1 👀1 · ⏳1',
   );
   carnet.turn.wait(SESSION);
-  expect(line(carnet)).toContain('⏸ waiting on supervisor · next:');
+  expect(line(carnet)).toContain('⏸ waiting on you · next:');
   carnet.turn.fail(SESSION);
   expect(line(carnet)).toContain('⚠ turn failed · next:');
 });

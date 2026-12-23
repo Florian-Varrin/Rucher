@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import {
   type ChangeData,
   type Client,
@@ -9,6 +9,7 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PendingItem,
   PROTOCOL_VERSION,
   protocolMismatch,
   type ProtocolMismatchData,
@@ -39,19 +40,29 @@ export interface DeskState {
   error: string | null;
   snapshot: Snapshot | null;
   sessions: SessionSummary[];
+  // What waits in the sessions the snapshot leaves out, those with no agent, by session.
+  unviewed: Record<string, PendingItem[]>;
   // The runner's activity line of each agent, by `session/agent`: Carnet does not hold it.
   activities: Record<string, string>;
   // The last context gauge of each runner, by `session/agent` (`session/` for the main): it outlives
   // the runner, which the snapshot does not.
   contexts: Record<string, ContextGaugeView>;
-  selected: Target | null;
+  // Whether each runner compacts, once an event said it, by `session/agent`.
+  compactions: Record<string, boolean>;
+  // The session in view. An agent is never the current chat.
+  selected: (Target & { agent: null }) | null;
+  // What the platform asked to open, until the app did.
+  opening: Target | null;
   compact: boolean;
   harnesses: string[];
   warning: string | null;
   gate: VersionGate | null;
 }
 
+const SELECTED_KEY = 'rucher.gui.session';
+
 export interface DeskOptions {
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | undefined;
   // Called once connected, before the subscription: the chat listens to the same client.
   attach?: (client: Client) => void;
 }
@@ -63,29 +74,19 @@ export interface Desk {
   start(): Promise<void>;
   stop(): void;
   // Only shows the target: resuming a detached session is its own gesture.
-  select(target: Target | null): void;
+  select(target: DeskState['selected']): void;
   // An active server session, like `rucher new --interface rucher`, then selected; it throws, for
   // the view that asked to show the error.
-  createSession(workspace: string, name?: string): Promise<SessionSummary>;
+  createSession(workspace: string, name: string): Promise<SessionSummary>;
   // takeOver: a detached terminal session moves to the server for good.
   resumeSession(session: string, options?: { takeOver?: boolean }): Promise<void>;
   closeSession(session: string): Promise<void>;
   // Cleans an idle session for good: it leaves the lists and cannot be resumed.
   archiveSession(session: string): Promise<void>;
-  pinWaiting(session: string, agents: string[]): Promise<void>;
   find(params: MethodParams<'find'>): Promise<MethodResult<'find'>>;
   closeAgent(session: string, agent: string): Promise<void>;
   agentContext(session: string, agent: string): Promise<MethodResult<'agent.context'>>;
   dismissProposal(session: string, proposal: number): Promise<void>;
-  showConfig(workspace: string | null): Promise<MethodResult<'config.show'>>;
-  // answers: the main's question, by question index. scope: 'session' also allows what the
-  // permission's sessionGrants list, until the runner ends.
-  resolvePermission(
-    id: string,
-    decision: 'allow' | 'deny',
-    answers?: Record<string, string | string[]>,
-    scope?: 'once' | 'session',
-  ): Promise<void>;
   // Reads the state again now, when a gesture's next step needs what it just changed.
   refresh(): Promise<void>;
   // Each batch of changes the server pushes; returns how to stop.
@@ -123,14 +124,18 @@ export const CLI_RECHECK_MS = 5_000;
 // session list when a session changed. A heartbeat compares the feed position, in case a batch was
 // lost.
 export function createDesk(platform: Platform, options: DeskOptions = {}): Desk {
+  const storage = 'storage' in options ? options.storage : globalThis.localStorage;
   const state = reactive<DeskState>({
     connection: 'connecting',
     error: null,
     snapshot: null,
     sessions: [],
+    unviewed: {},
     activities: {},
     contexts: {},
+    compactions: {},
     selected: null,
+    opening: null,
     compact: false,
     harnesses: [],
     warning: null,
@@ -171,11 +176,27 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   }
 
   const refresh = coalesced(async () => {
-    state.snapshot = await connected().request('state.snapshot', {});
-    platform.setWaiting?.(waitingCount());
+    const snapshot = await connected().request('state.snapshot', {});
+    state.snapshot = snapshot;
   });
+  async function readUnviewed(sessions: SessionSummary[]): Promise<void> {
+    const viewed = new Set(
+      (state.snapshot?.workspaces ?? []).flatMap((item) => item.sessions.map((one) => one.id)),
+    );
+    const waiting = sessions.filter((item) => item.waitingCount > 0 && !viewed.has(item.id));
+    const lists = await Promise.all(
+      waiting.map(async ({ id }) => [
+        id,
+        (await connected().request('pending.list', { session: id })).items,
+      ]),
+    );
+    state.unviewed = Object.fromEntries(lists);
+  }
+
   const refreshSessions = coalesced(async () => {
-    state.sessions = (await connected().request('session.list', {})).sessions;
+    const { sessions } = await connected().request('session.list', {});
+    await readUnviewed(sessions).catch(fail);
+    state.sessions = sessions;
     if (!state.selected) selectFirst();
   });
 
@@ -186,7 +207,11 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       void refresh().catch(fail);
       void refreshSessions().catch(fail);
     });
-    for (const event of ['permission.requested', 'permission.resolved'] as const) {
+    for (const event of [
+      'permission.requested',
+      'permission.resolved',
+      'pending.changed',
+    ] as const) {
       current.on(event, () => {
         void refresh().catch(fail);
         void refreshSessions().catch(fail);
@@ -200,6 +225,9 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (event.activity) state.activities[key] = event.activity;
       else delete state.activities[key];
     });
+    current.on('chat.compacting', ({ session, agent, active }) => {
+      state.compactions[activityKey(session, agent ?? null)] = active;
+    });
     current.on('context', ({ session, agent, ...gauge }) => {
       state.contexts[activityKey(session, agent ?? null)] = gauge;
     });
@@ -209,6 +237,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
   // gauge of a runner gone keeps its last value.
   function forgetLive(): void {
     for (const key of Object.keys(state.activities)) delete state.activities[key];
+    for (const key of Object.keys(state.compactions)) delete state.compactions[key];
     for (const runner of state.snapshot?.runners ?? []) {
       delete state.contexts[activityKey(runner.session, runner.agent ?? null)];
     }
@@ -310,7 +339,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
-  // Closing the window only hides the app, so it must notice an updated CLI by itself.
+  // The app can stay open for days, so it must notice an updated CLI by itself.
   function gateCli(cli: string, app: string, seen: string | undefined): void {
     state.gate = { kind: 'cli', cli, app };
     if (!platform.cliVersion) return;
@@ -412,10 +441,20 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     }
   }
 
+  // The session shown last, while it is still listed.
   function selectFirst(): void {
-    const first = firstSession(state.sessions);
+    const kept = storage?.getItem(SELECTED_KEY);
+    const first =
+      state.sessions.find((session) => session.id === kept) ?? firstSession(state.sessions);
     if (first) state.selected = { session: first.id, agent: null };
   }
+
+  watch(
+    () => state.selected?.session,
+    (session) => {
+      if (session) storage?.setItem(SELECTED_KEY, session);
+    },
+  );
 
   function fail(error: unknown): void {
     const method = invalidResultMethod(error);
@@ -427,22 +466,15 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     state.error = (error as Error).message;
   }
 
-  // A terminal session's waits are told in its terminal.
-  function waitingCount(): number {
-    return (state.snapshot?.workspaces ?? [])
-      .flatMap((workspace) => workspace.sessions)
-      .reduce(
-        (total, session) => total + (session.mode === 'server' ? session.waitingCount : 0),
-        0,
-      );
-  }
-
   return {
     state,
     platform,
     async start() {
       stopped = false;
-      unsubscribeOpen ??= platform.onOpen?.((target) => this.select(target));
+      unsubscribeOpen ??= platform.onOpen?.((target) => {
+        state.opening = target;
+        this.select({ session: target.session, agent: null });
+      });
       await connect();
     },
     stop() {
@@ -465,7 +497,7 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (!client) throw new Error('Not connected to a Rucher server');
       const { session } = await client.request('session.create', {
         workspace,
-        ...(name ? { name } : {}),
+        name,
         kind: 'active',
       });
       await refreshSessions();
@@ -491,11 +523,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
       if (state.selected?.session === session) state.selected = null;
       await Promise.all([refresh(), refreshSessions()]);
     },
-    async pinWaiting(session, agents) {
-      if (!client) throw new Error('Not connected to a Rucher server');
-      await client.request('queue.reorder', { session, agents });
-      await refresh();
-    },
     async find(params) {
       return connected().request('find', params);
     },
@@ -507,18 +534,6 @@ export function createDesk(platform: Platform, options: DeskOptions = {}): Desk 
     },
     async dismissProposal(session, proposal) {
       await connected().request('launch.dismiss', { session, proposal });
-    },
-    async showConfig(workspace) {
-      return connected().request('config.show', workspace ? { workspace } : {});
-    },
-    async resolvePermission(id, decision, answers, scope) {
-      await connected().request('permission.resolve', {
-        id,
-        decision,
-        ...(answers ? { answers } : {}),
-        ...(scope ? { scope } : {}),
-      });
-      await refresh();
     },
     onChanges(listener) {
       changeListeners.add(listener);

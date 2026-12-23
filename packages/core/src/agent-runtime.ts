@@ -1,3 +1,4 @@
+import type { SupervisorWords } from './actions/reply.ts';
 import { type ContextGaugeView, type Effort, RucherError } from '@rucher/protocol';
 import {
   type Agent,
@@ -25,6 +26,16 @@ import { withDomainRules } from './domains.ts';
 
 const SERVER_AGENT_RULE_TEXT = withDomainRules('serverAgent', SERVER_AGENT_RULES);
 
+export interface PassOn {
+  session: string;
+  from: string;
+  // In the agent's words.
+  text: string;
+  // What the supervisor sent it.
+  replies: readonly SupervisorWords[];
+  line: string;
+}
+
 /**
  * What a gesture asks of the process running a server session's agents. A launch starts the agent
  * as it was registered; a wake sends it a message, resuming its conversation when nothing runs it;
@@ -34,7 +45,11 @@ export type AgentEffect =
   | { type: 'launch'; agent: number }
   | { type: 'wake'; agent: number; message: string }
   | { type: 'restart'; agent: number; message: string }
-  | { type: 'close'; agent: number };
+  | { type: 'close'; agent: number }
+  | { type: 'interrupt'; agent: number }
+  | { type: 'compact'; agent: number; focus?: string | undefined }
+  // An agent hands its session a reply of the supervisor; `line` is the reply it was.
+  | ({ type: 'pass-on' } & PassOn);
 
 /** The port a server implements so core gestures move the agents it runs. */
 export interface AgentRuntime {
@@ -42,12 +57,21 @@ export interface AgentRuntime {
   wake(agent: number, message: string): Promise<void>;
   restart(agent: number, message: string): Promise<void>;
   close(agent: number): Promise<void>;
+  interrupt(agent: number): Promise<unknown>;
+  compact(agent: number, focus?: string): Promise<unknown>;
+  passOn(passed: PassOn): Promise<void>;
   // Recorded for the session's main, which reads it with its next turn.
   enqueueMain(session: string, input: EnqueueMainContextInput): void;
   // Why the session's main cannot be forked now; null when it can.
   forkUnavailable?(session: string): string | null;
   // The efforts a model takes, when the harness lists them.
   efforts?(model: string): readonly Effort[];
+  // Whether a turn of the agent runs, or a message is on its way to one.
+  atWork?(agent: number): boolean;
+  // Whether a turn of the agent runs that an interrupt would stop.
+  inTurn?(agent: number): boolean;
+  // Whether a message it has not read opens another turn after this one.
+  goesOn?(agent: number): boolean;
   // What its live runner used: undefined when nothing runs it.
   resources?(agent: number): AgentLiveResources | undefined;
   // Reads its live runner now, so resources reflect the turn in progress.
@@ -64,6 +88,7 @@ export async function applyEffects(
   runtime: AgentRuntime,
   effects: readonly AgentEffect[],
 ): Promise<void> {
+  const failures: unknown[] = [];
   for (const effect of effects) {
     switch (effect.type) {
       case 'launch':
@@ -78,8 +103,19 @@ export async function applyEffects(
       case 'close':
         await runtime.close(effect.agent);
         break;
+      case 'interrupt':
+        // One agent that fails to stop must not leave the next ones running.
+        await runtime.interrupt(effect.agent).catch((error: unknown) => failures.push(error));
+        break;
+      case 'compact':
+        await runtime.compact(effect.agent, effect.focus);
+        break;
+      case 'pass-on':
+        await runtime.passOn(effect);
+        break;
     }
   }
+  if (failures.length > 0) throw failures[0];
 }
 
 /** A session whose agents the server runs: gestures there carry their effects out themselves. */

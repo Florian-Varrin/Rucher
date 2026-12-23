@@ -95,6 +95,38 @@ export function loopBackMessage(input: LoopBackInput): string {
   ].join('\n');
 }
 
+function planChanges(authors: readonly string[], diff: string): string[] {
+  const who = ['supervisor', 'session']
+    .filter((author) => authors.includes(author))
+    .map((author) => `the ${author}`)
+    .join(' and ');
+  return [
+    `Your plan was edited by ${who}. What changed since the version you know:`,
+    '',
+    '````diff',
+    diff,
+    '````',
+    '',
+  ];
+}
+
+export function planEditedMessage(authors: readonly string[], diff: string): string {
+  return [
+    ...planChanges(authors, diff),
+    'Work from the edited plan. If you hand in a plan again, write these changes into your report.',
+  ].join('\n');
+}
+
+/** What `agent_done` answers when the plan it hands in would cover an edit. */
+export function planUnreadMessage(authors: readonly string[], diff: string): string {
+  return [
+    'Not handed in yet.',
+    ...planChanges(authors, diff),
+    'Write these changes into your report, then call `agent_done` again.',
+    'The same plan is refused again: if it already takes these changes in, or you leave one out, say so in the plan in one line.',
+  ].join('\n');
+}
+
 export function promotedMessage(kind: string): string {
   return `You are now ${article(kind)} agent: read your contract with \`agent_brief\`.`;
 }
@@ -104,6 +136,7 @@ export function findingsSentMessage(review: string, findings: readonly Finding[]
     const location = finding.location ? ` ${finding.location}` : '';
     const entry = [`${finding.n}. [${finding.severity}]${location}: ${finding.text}`];
     if (finding.fix) entry.push(`   Proposed fix: ${finding.fix}`);
+    if (finding.reason) entry.push(`   The supervisor adds: ${finding.reason}`);
     return entry;
   });
   return [
@@ -114,7 +147,51 @@ export function findingsSentMessage(review: string, findings: readonly Finding[]
   ].join('\n');
 }
 
+/** A gesture on a runner that did not happen: nothing was saved, and no retry is due. */
+export function gestureFailure(message: string): string {
+  return `Not done: ${message}. Say so.`;
+}
+
 /** A tool's write went through, but the server could not move the agent. */
 export function runtimeFailure(message: string): string {
   return `Saved, but the server could not run the agent: ${message}. Tell the human; Modify retries.`;
+}
+
+const PASS_ON = /^<rucher-wake from="([^"]*)">\n([\s\S]*)\n<\/rucher-wake>$/;
+// Neither text may close its block, or pass for the other.
+const inert = (text: string) =>
+  text.trim().replace(/<(?=\/?(?:rucher-wake|supervisor-reply))/gi, '‹');
+
+/**
+ * The message that wakes a session with what agents handed to it, added to one still waiting.
+ * `replies` hold what the supervisor sent the agent; the rest is the agent's wording.
+ */
+export function passOnText(
+  agent: string,
+  text: string,
+  replies: readonly { sent: string; question?: string | undefined }[],
+  waiting?: string,
+): string {
+  const [, from, body] = (waiting && PASS_ON.exec(waiting)) || [];
+  const names = new Set([...(from?.split(',') ?? []), agent]);
+  const passed = [
+    `${agent} relays, in its own words:`,
+    inert(text),
+    ...replies.flatMap(({ sent, question }) => [
+      ...(question ? [`${agent} had asked: ${inert(question)}`] : []),
+      `<supervisor-reply to="${agent}">`,
+      inert(sent),
+      '</supervisor-reply>',
+    ]),
+  ].join('\n');
+  return `<rucher-wake from="${[...names].join(',')}">\n${body ? `${body}\n\n` : ''}${passed}\n</rucher-wake>`;
+}
+
+/** The line a client shows for such a message; undefined for any other text. */
+export function passOnLabel(text: string): string | undefined {
+  const names = PASS_ON.exec(text)?.[1]?.split(',');
+  if (!names) return undefined;
+  const listed =
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Session woken up · ${listed} passed your message on`;
 }

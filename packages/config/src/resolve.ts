@@ -181,7 +181,7 @@ export interface ResolvedRun {
 }
 
 const FIXED_BY: Record<'fork' | 'promote', string> = {
-  fork: "A fork keeps the main's harness and model",
+  fork: "A fork keeps the session's harness and model",
   promote: "A promotion keeps the agent's harness and model",
 };
 

@@ -204,7 +204,7 @@ test('onOpen gets the event and the argv kept at launch', async () => {
   ]);
 });
 
-test('pickFiles, readImage and setWaiting go to the shell', async () => {
+test('pickFiles and readImage go to the shell', async () => {
   invoke.mockImplementation((command: string) =>
     Promise.resolve(command === 'pick_files' ? ['/a.png'] : undefined),
   );
@@ -213,8 +213,12 @@ test('pickFiles, readImage and setWaiting go to the shell', async () => {
   expect(invoke).toHaveBeenCalledWith('pick_files', { images: true });
   await platform.readImage!('/a.png');
   expect(invoke).toHaveBeenCalledWith('read_image', { path: '/a.png' });
-  platform.setWaiting!(3);
-  expect(invoke).toHaveBeenCalledWith('set_tray_waiting', { count: 3 });
+});
+
+test('clipboardImage asks the shell', async () => {
+  invoke.mockResolvedValueOnce(null);
+  expect(await tauriPlatform().clipboardImage!()).toBeNull();
+  expect(invoke).toHaveBeenCalledWith('clipboard_image');
 });
 
 test('editText passes the text', async () => {

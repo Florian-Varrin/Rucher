@@ -113,7 +113,7 @@ test('launch.suggest fills the proposal without the main, and says why a fork is
   const { client: other } = await boot(fakeHarness());
   expect(await other.request('launch.suggest', { session: SESSION, kind: 'plan' })).toMatchObject({
     mode: 'cold',
-    forkUnavailable: 'the main has no conversation yet',
+    forkUnavailable: 'the session has no conversation yet',
     mission: '',
   });
 });
@@ -129,7 +129,7 @@ test('a fresh session stores a launch as cold, and a fork after the main has spo
     await client.request('launch.suggest', { session: session.id, kind: 'plan' }),
   ).toMatchObject({
     mode: 'cold',
-    forkUnavailable: 'the main has no conversation yet',
+    forkUnavailable: 'the session has no conversation yet',
   });
   await expect(
     client.request('agent.create', {
@@ -281,6 +281,25 @@ test('agent.create with a proposal takes the stored cold mode when the client om
   expect(created).toMatchObject({ mode: 'cold', agent: { name: 'expiry', kind: 'research' } });
 });
 
+test("the main's own proposal shows in the snapshot and launches when the human confirms", async () => {
+  const harness = fakeHarness();
+  const { client } = await boot(harness);
+  const SESSION = await serverSession(client);
+  await client.request('chat.send', {
+    session: SESSION,
+    target: { to: 'main' },
+    text: `call launch_propose ${JSON.stringify({ name: 'expiry', task: 'Find where carts expire', kind: 'research', mode: 'cold', mission: 'Find where carts expire.' })}`,
+  });
+  await vi.waitFor(async () => {
+    expect((await proposalsOf(client, SESSION))?.proposals).toMatchObject([
+      { id: 1, status: 'ready', label: 'Find where carts expire.' },
+    ]);
+  });
+  expect((await proposalsOf(client, SESSION))?.agents).toEqual([]);
+  const created = await client.request('agent.create', { session: SESSION, proposal: 1 });
+  expect(created.agent.name).toBe('expiry');
+});
+
 test('a launch request queues behind a main at work, and a dismissed proposal goes', async () => {
   const harness = fakeHarness();
   const { client } = await boot(harness);
@@ -294,10 +313,9 @@ test('a launch request queues behind a main at work, and a dismissed proposal go
     session: SESSION,
     instruction: 'Plan the cache',
   });
-  expect(harness.runners[0]!.sent.map((input) => input.text.slice(0, 15))).toEqual([
-    'ask something',
-    'Launch request ',
-  ]);
+  expect(harness.runners[0]!.sent.map((input) => input.text)).toEqual(['ask something']);
+  const { queued } = await client.request('chat.history', { session: SESSION });
+  expect(queued).toMatchObject([{ state: 'queued', label: 'Launch request 1: Plan the cache' }]);
   const prepared = await client.request('launch.prepare', {
     session: SESSION,
     proposal,

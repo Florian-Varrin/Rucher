@@ -1,11 +1,12 @@
 import type {
   Mode,
+  PendingItem,
   SessionActivity,
   SessionAge,
   SessionCan,
-  SessionSummary,
+  SessionHolder,
 } from '@rucher/protocol';
-import { type AgentView, type SessionView, stepLabel } from '../desk/status.ts';
+import type { SessionView } from '../desk/status.ts';
 import type { DeskState } from '../desk/store.ts';
 
 export interface TreeSession {
@@ -15,11 +16,17 @@ export interface TreeSession {
   mode: Mode;
   served: boolean;
   can: SessionCan;
+  // Null when the server does not say.
+  holder: SessionHolder | null;
   activity: SessionActivity;
   age: SessionAge;
   archivedAt: string | null;
   temp: boolean;
   lastActiveAt: string | null;
+  // How many items wait on the supervisor, as the server counts them.
+  waiting: number;
+  // What waits, in the server's order.
+  pending: PendingItem[];
   view: SessionView | null;
 }
 
@@ -30,7 +37,9 @@ export interface TreeWorkspace {
 
 // The session list gives every open session, the status view their agents: the view leaves out a
 // session with no agent and no Main line.
-export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWorkspace[] {
+export function treeOf(
+  state: Pick<DeskState, 'snapshot' | 'sessions'> & Partial<Pick<DeskState, 'unviewed'>>,
+): TreeWorkspace[] {
   const views = new Map<string, { workspace: string; view: SessionView }>();
   const order: string[] = [];
   for (const status of state.snapshot?.workspaces ?? []) {
@@ -55,11 +64,14 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       mode: summary.mode,
       served: summary.mode === 'server',
       can: summary.can,
+      holder: summary.holder ?? null,
       activity: summary.activity,
       age: summary.age,
       archivedAt: summary.archivedAt,
       temp: summary.kind === 'temp',
       lastActiveAt: summary.lastActiveAt ?? null,
+      waiting: views.get(summary.id)?.view.waitingCount ?? summary.waitingCount,
+      pending: views.get(summary.id)?.view.pending ?? state.unviewed?.[summary.id] ?? [],
       view: views.get(summary.id)?.view ?? null,
     });
   }
@@ -72,35 +84,69 @@ export function treeOf(state: Pick<DeskState, 'snapshot' | 'sessions'>): TreeWor
       mode: view.mode,
       served: view.mode === 'server',
       can: view.can,
+      holder: view.holder ?? null,
       activity: view.activity,
       age: view.age,
       archivedAt: view.archivedAt,
       temp: view.kind === 'temp',
       lastActiveAt: null,
+      waiting: view.waitingCount,
+      pending: view.pending,
       view,
     });
   }
   return order.map((name) => ({ name, sessions: byWorkspace.get(name) ?? [] }));
 }
 
-// The run tag of the session's main: the status view first, else the session list.
-export function mainRunTag(
-  view: Pick<SessionView, 'runTag'> | null,
-  summary: Pick<SessionSummary, 'runTag'> | undefined,
-): string | null {
-  return view?.runTag ?? summary?.runTag ?? null;
+const HOLDER_MARKS: Record<SessionHolder, { text: string; title: string }> = {
+  server: { text: 'gui', title: 'Attached to the server: write to it here' },
+  terminal: { text: 'terminal', title: 'Open in a terminal: read-only here' },
+  none: { text: 'detached', title: 'Attached to nothing: a message here attaches it' },
+};
+
+// Where the session runs; none for one held by nothing that can no longer be attached.
+export function holderMark(
+  session: Pick<TreeSession, 'holder' | 'can'>,
+): { text: string; title: string } | null {
+  if (!session.holder) return null;
+  if (session.holder === 'none' && !session.can.message && !session.can.takeOver) return null;
+  return HOLDER_MARKS[session.holder];
 }
 
-// The agent row's second line: its run tag, its workflow step and, running, where it comes from.
-export function agentMeta(agent: AgentView): string {
-  return [
-    agent.runTag,
-    stepLabel(agent),
-    agent.status === 'running' && !agent.blocked ? agent.actionText : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+// The session's row stands for its main and for its agents.
+export function sessionUnread(
+  session: Pick<TreeSession, 'view'>,
+  unread: (agent: string | null) => boolean,
+): boolean {
+  return unread(null) || (session.view?.agents.some((agent) => unread(agent.name)) ?? false);
 }
+
+export interface RowState {
+  text: string;
+  tone: 'waiting' | 'running' | 'idle';
+}
+
+// The second line of a session row.
+export function rowState(
+  session: Pick<TreeSession, 'waiting' | 'activity'> & {
+    view: Pick<SessionView, 'turn'> | null;
+  },
+): RowState {
+  const failed = session.view?.turn === 'failed' ? 'turn failed' : null;
+  const waits = session.waiting > 0 ? `${session.waiting} waiting` : null;
+  const told = [waits, failed].filter(Boolean).join(' · ');
+  if (told) return { text: told, tone: 'waiting' };
+  if (session.activity === 'waiting') return { text: 'waiting', tone: 'waiting' };
+  return { text: session.activity, tone: session.activity === 'running' ? 'running' : 'idle' };
+}
+
+export type SessionFilter = 'all' | 'waiting' | 'running';
+
+export const SESSION_FILTERS: readonly { id: SessionFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'waiting', label: 'Waiting' },
+  { id: 'running', label: 'Running' },
+];
 
 export interface SessionGroups {
   recent: TreeSession[];
@@ -114,9 +160,14 @@ export function groupSessions(
   sessions: TreeSession[],
   filter: string,
   pinned: string | null = null,
+  show: SessionFilter = 'all',
 ): SessionGroups {
   const needle = filter.trim().toLowerCase();
-  const matches = (session: TreeSession) => !needle || session.name.toLowerCase().includes(needle);
+  const matches = (session: TreeSession) =>
+    (!needle || session.name.toLowerCase().includes(needle)) &&
+    (show === 'all' ||
+      rowState(session).tone === show ||
+      (show === 'running' && (session.view?.running.length ?? 0) > 0));
   const out = (session: TreeSession) => session.age === 'dormant' || session.age === 'archived';
   return {
     recent: sessions.filter(
@@ -124,20 +175,29 @@ export function groupSessions(
         matches(session) && (session.age === 'recent' || (out(session) && session.id === pinned)),
     ),
     past: sessions.filter((session) => matches(session) && session.age === 'past'),
-    dormant: sessions.filter((session) => session.age === 'dormant' && session.id !== pinned),
+    dormant:
+      show === 'all'
+        ? sessions.filter((session) => session.age === 'dormant' && session.id !== pinned)
+        : [],
   };
 }
 
-const pad = (value: number) => String(value).padStart(2, '0');
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-// HH:MM for today, else DD.MM.
 export function timeLabel(iso: string | null, now: Date = new Date()): string {
   const at = iso ? new Date(iso) : null;
   if (!at || Number.isNaN(at.getTime())) return '';
-  const today = at.toDateString() === now.toDateString();
-  return today
-    ? `${pad(at.getHours())}:${pad(at.getMinutes())}`
-    : `${pad(at.getDate())}.${pad(at.getMonth() + 1)}`;
+  const age = now.getTime() - at.getTime();
+  if (age < MINUTE) return 'now';
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  // A week back would read as today's weekday.
+  const midnight = (date: Date) => new Date(date.toDateString()).getTime();
+  return Math.round((midnight(now) - midnight(at)) / DAY) < 7
+    ? at.toLocaleDateString('en-US', { weekday: 'short' })
+    : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 export function workspaceChoice(wanted: string | undefined, tree: TreeWorkspace[]): string {

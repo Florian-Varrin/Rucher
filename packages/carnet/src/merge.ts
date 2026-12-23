@@ -53,7 +53,24 @@ export function mergeSessions(ctx: Ctx, fromId: string, intoId: string): MergeRe
       .prepare('UPDATE agents SET session = ?, updated_at = ? WHERE session = ?')
       .run(intoId, at, fromId);
     ctx.db.prepare('UPDATE workflow_runs SET session = ? WHERE session = ?').run(intoId, fromId);
-    for (const table of ['decisions', 'main_context', 'agent_lines']) {
+    // The merged queue goes out after the one already there.
+    const { shift } = ctx.db
+      .prepare(
+        `SELECT (SELECT COALESCE(MAX(position), 0) FROM message_queue WHERE session = ?)
+           - (SELECT COALESCE(MIN(position), 1) - 1 FROM message_queue WHERE session = ?) AS shift`,
+      )
+      .get(intoId, fromId) as { shift: number };
+    ctx.db
+      .prepare('UPDATE message_queue SET position = position + ? WHERE session = ?')
+      .run(shift, fromId);
+    for (const table of [
+      'decisions',
+      'main_context',
+      'agent_lines',
+      'jobs',
+      'message_queue',
+      'reply_lines',
+    ]) {
       ctx.db.prepare(`UPDATE ${table} SET session = ? WHERE session = ?`).run(intoId, fromId);
     }
     const held = new Set(

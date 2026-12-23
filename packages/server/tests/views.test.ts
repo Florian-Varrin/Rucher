@@ -163,7 +163,7 @@ test('the snapshot carries the session rules and the agent lines a client shows 
   await client.request('session.close', { session: session.id });
   const closed = await snapshotOf(client, session.id);
   expect(closed.attachedTo).toBeNull();
-  expect(closed.can).toMatchObject({ resume: true, close: false, message: false, takeOver: false });
+  expect(closed.can).toMatchObject({ resume: true, close: false, message: true, takeOver: false });
 });
 
 test('a question lists its options with the recommended one first and Later last', async () => {

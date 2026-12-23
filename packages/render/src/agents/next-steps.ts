@@ -3,6 +3,7 @@ import {
   type Agent,
   type Discussion,
   gesturesOf,
+  onlyCloses,
   recommendedStep,
   type WorkflowRun,
 } from '@rucher/carnet';
@@ -103,7 +104,7 @@ function loopBackLine(
 
 /** The then step an agent's options lead with: its run's step, else its recommendation. */
 export function leadingThen(
-  agent: Pick<Agent, 'recommendedThen'>,
+  agent: Agent,
   applicable: readonly string[],
   step: RunStep | undefined,
 ): { workflowStep?: string | undefined; recommended?: string | undefined } {
@@ -114,8 +115,9 @@ export function leadingThen(
   // A looping run refuses a spawn into it until Back is taken.
   const workflowStep =
     back && runStep && parseThen(runStep)?.primitive === 'spawn' ? undefined : runStep;
+  const closes = onlyCloses(agent) ? 'none' : undefined;
   const recommended =
-    back !== undefined ? undefined : (workflowStep ?? recommendedStep(agent, applicable));
+    back !== undefined ? undefined : (closes ?? workflowStep ?? recommendedStep(agent, applicable));
   return { workflowStep, recommended };
 }
 
@@ -174,9 +176,10 @@ function optionsBlock(
   // Back leads a resumed loop step, the run's own step right after it.
   const runHead = back && workflowStep ? rest.shift() : undefined;
   const first = [
+    closeRecommended && close ? recommend(close) : '',
     head ?? '',
     runHead ?? '',
-    ...(close ? [closeRecommended ? recommend(close) : close] : []),
+    closeRecommended ? '' : (close ?? ''),
     part('later', 'option', server) ?? '',
   ].filter(Boolean);
   if (rest.length && first.length >= QUESTION_OPTIONS) {
@@ -383,6 +386,7 @@ export function nextStepsText(input: NextStepsInput): string | undefined {
           steps: deliveryPart('steps', agent, delivery),
         }
       : undefined;
+  if (agent.nothingToApply) parts.push(part('apply', 'nothing', server) ?? '');
   let asked = false;
   for (const gesture of gestures.length ? gestures : (['read'] as const)) {
     if (gesture === 'triage') {

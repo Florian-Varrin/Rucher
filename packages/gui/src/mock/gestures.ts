@@ -5,6 +5,7 @@ import {
   type NextOptionData,
   type QuestionData,
   type ReportSummaryData,
+  RucherError,
   type Thread,
 } from '@rucher/protocol';
 import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { type: 'json' };
@@ -54,13 +55,15 @@ function agentView(name: string, kind: string, status: string, action: string): 
     step: null,
     actionText: null,
     runTag: null,
+    job: null,
+    contextTokens: null,
   };
 }
 
 // The fixtures' plan with questions, review with findings and an implement agent waiting on a
-// permission, in the fixture session, plus the main's AskUserQuestion: the gestures' cards and
-// in-place permissions can be clicked without a server. A research agent to inject and one blocked
-// by its environment take the report card's gestures. A launch is the mock server's.
+// permission, in the fixture session, plus the main's AskUserQuestion: every gesture can be played
+// without a server. A research agent to inject and one blocked by its environment take the gestures
+// on a report. A launch is the mock server's.
 export function mockGestures(state: Snapshot, changed: (session: string) => void) {
   const session = state.workspaces[0]!.sessions[0]!;
   const questions = structuredClone(questionsList.response.result.questions) as QuestionData[];
@@ -82,6 +85,7 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
         routeOptions: recommended
           ? [...new Set([recommended, ...routes]), 'ignore'].map((route) => ({
               route,
+              ...(route === 'in main' ? { label: 'in this session' } : {}),
               decision: route === 'send back' ? 'sent' : route === 'ignore' ? 'ignored' : 'fixed',
             }))
           : [],
@@ -388,8 +392,37 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     return agent;
   }
 
+  const plans = new Map<string, { version: number; content: string }>();
+  const planOf = (agent: string) =>
+    plans.get(agent) ?? { version: 1, content: '## Plan\n\n1. Cache the products.' };
+
   return (method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
+      case 'plan.show': {
+        const plan = planOf(String(params.agent));
+        return {
+          version: plan.version,
+          author: 'agent',
+          content: plan.content,
+          frozen: false,
+          versions: [{ n: plan.version, author: 'agent', at: '2026-01-01T09:00:00.000Z' }],
+        };
+      }
+      case 'plan.save': {
+        const agent = String(params.agent);
+        const plan = planOf(agent);
+        if (params.base !== plan.version) {
+          throw new RucherError(
+            'PLAN_CHANGED',
+            `The plan changed: it is now at version ${plan.version}`,
+            undefined,
+            { version: plan.version, content: plan.content },
+          );
+        }
+        const next = { version: plan.version + 1, content: String(params.content) };
+        plans.set(agent, next);
+        return { version: next.version };
+      }
       case 'agent.context': {
         const agent = agentNamed(params.agent);
         return {

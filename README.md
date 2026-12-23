@@ -11,7 +11,7 @@ Components and workflows for multi-agent development with coding agents. Claude 
 - **Sessions:** named, resumable Claude Code conversations, tracked in one SQLite database (Carnet).
 - **Agents:** research, plan, implement and review agents, launched and handled one at a time.
 - **A status pane** (`rucher status --watch`) and a line in Claude Code: what the main agent does, what waits on you, what runs.
-- **A GUI** over the Rucher server: the same tree, chat and Desk, for a server session.
+- **A GUI** over the Rucher server: sessions, chat, and the panel of jobs and waiting items, for a server session.
 - **Memory:** what a workspace learned, decided or ruled out, brought into its sessions.
 
 ## Status

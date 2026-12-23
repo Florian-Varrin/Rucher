@@ -1,5 +1,6 @@
-import type { AgentFeed, Change, CarnetStore, Turn } from '@rucher/core';
+import type { AgentFeed, Change, CarnetStore, FeedOutput, Turn } from '@rucher/core';
 import type { EventName, EventPayload } from '@rucher/protocol';
+import { jobLines } from './job-lines.ts';
 
 export type Notify = <E extends EventName>(event: E, payload: EventPayload<E>) => void;
 
@@ -55,16 +56,22 @@ export class Relay {
 
   // The agents' log and what the supervisor must be called to, as this batch moved them.
   private tell(page: readonly Change[], notify: Notify): void {
-    const { lines, attention } = this.feed.observe(page);
-    for (const line of lines) {
-      notify('chat.message', {
-        session: line.session,
-        messageId: line.id,
-        kind: 'agent',
-        about: line.agent,
-        text: line.text,
-        at: line.at,
-      });
+    this.publish(this.feed.observe(page), notify);
+  }
+
+  // The agents' log of a session as it stands now, without waiting for it to be quiet.
+  settle(session: string, notify: Notify): void {
+    this.poll(notify);
+    this.publish(this.feed.flush(session), notify);
+  }
+
+  private publish({ lines, attention }: FeedOutput, notify: Notify): void {
+    for (const session of new Set(lines.map((line) => line.session))) {
+      const moved = new Set(lines.map((line) => line.id));
+      for (const line of jobLines(this.store.forSession(session), session)) {
+        if (!line.events.some((event) => moved.has(event.id))) continue;
+        notify('job.changed', { session, line });
+      }
     }
     for (const item of attention) notify('attention', item);
   }
@@ -78,6 +85,11 @@ export class Relay {
         this.turns.set(change.session, turn);
         notify('turn.changed', { session: change.session, turn });
       }
+    } else if (change.entity === 'job' && change.op === 'update') {
+      // A renamed job's line in the thread has no new agent line to bring it.
+      const lines = jobLines(this.store.forSession(change.session), change.session);
+      const line = lines.find((entry) => entry.job === Number(change.id));
+      if (line) notify('job.changed', { session: change.session, line });
     } else if (change.entity === 'event' && change.op === 'insert') {
       notify('journal.appended', { session: change.session, change });
     }

@@ -1,10 +1,6 @@
 import { expect, test } from 'vite-plus/test';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { closesPanel } from '../src/center/center.ts';
-import Definition from '../src/editors/Definition.vue';
-import { newDraft } from '../src/editors/draft.ts';
-import { createEditors } from '../src/editors/store.ts';
 import TextEditor from '../src/ui/TextEditor.vue';
 import { escGuard } from '../src/ui/codemirror.ts';
 import { createVim, VIM_KEY } from '../src/ui/vim.ts';
@@ -29,31 +25,11 @@ test('the vim store reads and persists the one global toggle', () => {
   expect(createVim(undefined).on).toBe(false);
 });
 
-test('a prevented Esc does not close a panel', () => {
-  expect(
-    closesPanel({ key: 'Escape', target: null, defaultPrevented: true } as KeyboardEvent),
-  ).toBe(false);
-});
-
 test('the text editor renders a host for the shared field', async () => {
   const html = await renderToString(
     createSSRApp(TextEditor, { modelValue: '', label: 'Mission', testid: 'x' }),
   );
   expect(html).toContain('text-editor');
-});
-
-test('the definition editor shows the raw file and the draft body in the shared field', async () => {
-  const editors = createEditors();
-  editors.state.raw = 'broken';
-  const raw = await renderToString(createSSRApp(Definition, { editors }));
-  expect(raw).toContain('text-editor');
-  expect(raw).not.toContain('<textarea');
-
-  editors.state.raw = null;
-  editors.state.draft = newDraft('kinds', 'user');
-  const draft = await renderToString(createSSRApp(Definition, { editors }));
-  expect(draft).toContain('text-editor');
-  expect(draft).not.toContain('<textarea');
 });
 
 test('the Esc guard prevents only the Esc it kept, never a later key', () => {
@@ -83,4 +59,17 @@ test('the Esc guard prevents only the Esc it kept, never a later key', () => {
   guard.arm(closing, false);
   guard.settle(closing);
   expect(closing.prevented).toBe(false);
+});
+
+test('the vim mode is the one of the field that has the focus', () => {
+  const vim = createVim(undefined);
+  const composer = {};
+  const answer = {};
+  expect(vim.mode).toBeNull();
+  vim.report(composer, 'insert');
+  vim.report(answer, 'normal');
+  vim.report(composer, null);
+  expect(vim.mode).toBe('normal');
+  vim.report(answer, null);
+  expect(vim.mode).toBeNull();
 });

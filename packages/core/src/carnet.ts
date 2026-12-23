@@ -44,6 +44,7 @@ import {
 } from '@rucher/carnet';
 import type { KindDefinition } from '@rucher/protocol';
 import { type KindRegistry, loadKinds, requireKind } from '@rucher/config';
+import { proposalsNaming } from './jobs.ts';
 import { resolvedConfig } from './config.ts';
 import { loadWorkflows, type WorkflowRegistry } from '@rucher/config';
 import { createRun, getRun, listRuns, moveRun, type RunStatus, setRunStatus } from '@rucher/carnet';
@@ -60,6 +61,8 @@ import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   hasAgentEvent,
+  refusedPlan,
+  sentPlanVersion,
   logEvent,
   type LogEventInput,
   readEvents,
@@ -110,6 +113,37 @@ import {
 import { mergeSessions } from '@rucher/carnet';
 import { type MoveOptions, moveSession } from './move.ts';
 import {
+  addReplyLine,
+  type AddReplyLineInput,
+  editMessage,
+  enqueueMessage,
+  type EnqueueMessageInput,
+  freezePlan,
+  getQueuedMessage,
+  getReplyLine,
+  type JobState,
+  latestPlan,
+  dropMainContext,
+  linkContext,
+  listJobs,
+  listPlanVersions,
+  listReplyLines,
+  moveMessage,
+  openJob,
+  renameJob,
+  type PlanAuthor,
+  purgeReplyLines,
+  putOffLaunchProposal,
+  type QueuedImages,
+  type QueuedMessageState,
+  queuedMessages,
+  requeueFirst,
+  requireJob,
+  reopenJob,
+  savePlanVersion,
+  setMainContextText,
+  type UpdateReplyLineInput,
+  updateReplyLine,
   addLaunchRequest,
   archiveWorkspaceSessions,
   dismissLaunchProposal,
@@ -122,6 +156,18 @@ import {
   requireLaunchProposal,
   requireReadyLaunchProposal,
 } from '@rucher/carnet';
+import {
+  answeredPermission,
+  type DirectLine,
+  directLine,
+  passedOn,
+  reply,
+  type ReplyHost,
+  type ReplyInput,
+  settleReplies,
+} from './actions/reply.ts';
+import type { AskedPermission } from './pending.ts';
+import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
 import { createSandbox, removeSandbox, resolveSandbox } from './sandbox.ts';
@@ -136,6 +182,7 @@ import {
 } from '@rucher/carnet';
 import {
   deliverMainContext,
+  restoreMainContext,
   type EnqueueMainContextInput,
   enqueueMainContext,
   listDecisions,
@@ -161,6 +208,7 @@ import {
   discardSession,
   dropSession,
   endSession,
+  releaseSession,
   ensureSession,
   getSession,
   type HookEnv,
@@ -284,7 +332,11 @@ import {
   suggestLaunch,
 } from './launch-suggest.ts';
 import { parseAction } from './actions/schemas.ts';
-import { prepareProposal, requestLaunchProposal } from './actions/launch-proposals.ts';
+import {
+  prepareProposal,
+  proposeLaunch,
+  requestLaunchProposal,
+} from './actions/launch-proposals.ts';
 
 export interface CarnetOptions {
   now?: (() => Date) | undefined;
@@ -374,6 +426,88 @@ export class Carnet {
     return requireWorkspace(this.workspace);
   }
 
+  readonly jobs = {
+    open: (session: string, title: string) => this.write(() => openJob(this.ctx, session, title)),
+    require: (session: string, id: number) => requireJob(this.ctx, session, id),
+    // Open proposals that named it by its old title follow, or their launch would open a second job.
+    rename: (session: string, id: number, title: string) =>
+      this.write(() => {
+        const following = proposalsNaming(this, session, id);
+        const job = renameJob(this.ctx, session, id, title);
+        for (const { id: proposal, fields, problem } of following) {
+          const named = { ...fields!, job: job.id };
+          readyLaunchProposal(this.ctx, session, proposal, named, problem ?? undefined);
+        }
+        return job;
+      }),
+    reopen: (session: string, id: number) => this.write(() => reopenJob(this.ctx, session, id)),
+    list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
+  };
+
+  // What waits to be read by a session.
+  readonly queue = {
+    get: (id: string) => getQueuedMessage(this.ctx, id),
+    list: (session: string) => queuedMessages(this.ctx, session),
+    enqueue: (session: string, input: EnqueueMessageInput) =>
+      this.write(() => enqueueMessage(this.ctx, session, input)),
+    edit: (id: string, text: string, images?: QueuedImages) =>
+      this.write(() => editMessage(this.ctx, id, text, images)),
+    move: (id: string, state: QueuedMessageState) =>
+      this.write(() => moveMessage(this.ctx, id, state)),
+    requeueFirst: (id: string) => this.write(() => requeueFirst(this.ctx, id)),
+  };
+
+  // The supervisor's replies.
+  readonly replies = {
+    get: (id: string) => getReplyLine(this.ctx, id),
+    list: (session: string, limit?: number) => listReplyLines(this.ctx, session, limit),
+    add: (session: string, input: AddReplyLineInput) =>
+      this.write(() => addReplyLine(this.ctx, session, input)),
+    update: (id: string, input: UpdateReplyLineInput) =>
+      this.write(() => updateReplyLine(this.ctx, id, input)),
+    purge: (olderThanDays?: number) => this.write(() => purgeReplyLines(this.ctx, olderThanDays)),
+  };
+
+  // The supervisor's answer to a waiting item, through the gesture that item calls for.
+  readonly supervisor = {
+    reply: (session: string, input: ReplyInput, host: ReplyHost) =>
+      this.write(() => reply(this, session, input, host)),
+    direct: (session: string, agent: string, text: string, line?: DirectLine) =>
+      this.write(() => directLine(this, session, agent, text, line)),
+    answeredPermission: (
+      session: string,
+      asked: AskedPermission,
+      choice: string,
+      allow: boolean,
+      reason?: string,
+    ) => this.write(() => answeredPermission(this, session, asked, choice, allow, reason)),
+    settle: (session: string) => this.write(() => settleReplies(this, session)),
+    passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
+  };
+
+  readonly plans = {
+    latest: (agentId: number) => latestPlan(this.ctx, agentId),
+    versions: (agentId: number) => listPlanVersions(this.ctx, agentId),
+    save: (agentId: number, author: PlanAuthor, content: string, base: number) =>
+      this.write(() => savePlanVersion(this.ctx, agentId, author, content, base)),
+    freeze: (agentId: number) => this.write(() => freezePlan(this.ctx, agentId)),
+    show: (session: string, agent: string, version?: number) =>
+      showPlan(this, session, agent, version),
+    edit: (session: string, agent: string, edit: PlanEdit) =>
+      this.write(() => editPlan(this, session, agent, edit)),
+    update: (agent: Agent) => planUpdate(this, agent),
+    sent: (agent: Agent, version: number) =>
+      this.write(() =>
+        logEvent(this.ctx, agent.session, {
+          type: 'plan_sent',
+          agent: agent.name,
+          agentId: agent.id,
+          note: `version ${version}`,
+          payload: { version },
+        }),
+      ),
+  };
+
   readonly sessions = {
     get: (id: string) => getSession(this.ctx, id),
     find: (reference: string) => findSession(this.ctx, reference),
@@ -459,7 +593,7 @@ export class Carnet {
       this.write(() => {
         const session = detachSession(this.ctx, id, (holder) => holder.kind === 'server');
         endTurn(this.ctx, id);
-        return session.status === 'running' ? endSession(this.ctx, id) : session;
+        return session.status === 'running' ? releaseSession(this.ctx, id) : session;
       }),
     detach: (id: string, pid: number) =>
       this.write(() =>
@@ -577,7 +711,8 @@ export class Carnet {
       this.write(() => {
         const run =
           runStart &&
-          (runStart.run ?? createRun(this.ctx, session, runStart.workflow, runStart.index));
+          (runStart.run ??
+            createRun(this.ctx, session, runStart.workflow, runStart.index, input.job));
         let agent = this.agents.start(session, {
           ...input,
           attachments: attachments && this.agents.resolveAttachments(session, attachments),
@@ -842,6 +977,8 @@ export class Carnet {
     read: (session: string, limit?: number, agentOnly?: boolean, kind?: string) =>
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
+    planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
+    planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
   };
 
   readonly launchProposals = {
@@ -858,6 +995,9 @@ export class Carnet {
     // The main's gesture: checks the fields, then keeps the proposal ready for the human.
     prepare: (session: string, id: number, fields: LaunchProposalFields, host?: LaunchHost) =>
       this.write(() => prepareProposal(this, session, id, fields, host)),
+    // The main's own idea of a launch: checked the same way, ready with no request from the human.
+    propose: (session: string, fields: LaunchProposalFields, host?: LaunchHost) =>
+      this.write(() => proposeLaunch(this, session, fields, host)),
     ready: (session: string, id: number, fields: LaunchProposalFields, problem?: string) =>
       this.write(() => readyLaunchProposal(this.ctx, session, id, fields, problem)),
     consume: (session: string, id: number, agentId: number) =>
@@ -866,6 +1006,8 @@ export class Carnet {
       this.write(() => launchedLaunchProposal(this.ctx, session, id, agentId)),
     dismiss: (session: string, id: number) =>
       this.write(() => dismissLaunchProposal(this.ctx, session, id)),
+    putOff: (session: string, id: number) =>
+      this.write(() => putOffLaunchProposal(this.ctx, session, id)),
     dismissOpen: (session: string) =>
       this.write(() => dismissOpenLaunchProposals(this.ctx, session)),
   };
@@ -945,8 +1087,15 @@ export class Carnet {
     pending: (session: string) => pendingMainContext(this.ctx, session),
     deliver: (session: string, via: MainContextVia, ids?: readonly number[]) =>
       this.write(() => deliverMainContext(this.ctx, session, via, ids)),
+    restore: (session: string, ids: readonly number[]) =>
+      this.write(() => restoreMainContext(this.ctx, session, ids)),
     list: (session: string, options?: ListMainContextOptions) =>
       listMainContext(this.ctx, session, options),
+    link: (session: string, lines: readonly string[], since: string) =>
+      this.write(() => linkContext(this.ctx, session, lines, since)),
+    drop: (session: string, id: number) => this.write(() => dropMainContext(this.ctx, session, id)),
+    setText: (session: string, id: number, text: string) =>
+      this.write(() => setMainContextText(this.ctx, session, id, text)),
   };
 
   readonly changes = {
@@ -957,8 +1106,11 @@ export class Carnet {
 
   // The agents' log in the main's chat.
   readonly agentLines = {
-    add: (session: string, at: string, lines: readonly { agent: string; text: string }[]) =>
-      this.write(() => addAgentLines(this.ctx, session, at, lines)),
+    add: (
+      session: string,
+      at: string,
+      lines: readonly { agent: string; text: string; job?: number | null | undefined }[],
+    ) => this.write(() => addAgentLines(this.ctx, session, at, lines)),
     list: (session: string, limit?: number) => listAgentLines(this.ctx, session, limit),
     purge: (olderThanDays?: number) => this.write(() => purgeAgentLines(this.ctx, olderThanDays)),
   };

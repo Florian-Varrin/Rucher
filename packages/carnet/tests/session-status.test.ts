@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vite-plus/test';
 import {
+  activeDays,
   agedSessions,
   listSessions,
   type Ctx,
@@ -13,6 +14,7 @@ import {
   migrate,
   promoteSession,
   readEvents,
+  releaseSession,
   V20_KIND_DEFS,
   sessionState,
   sessionStates,
@@ -114,6 +116,18 @@ test('age counts active days of the workspace after the idle day, per kind thres
   for (const day of [5, 6, 7, 8, 9, 10, 11]) activeOn(ctx, at, 'o', day);
   expect(states().get('t')?.age).toBe('archived');
   expect(states().get('n')?.age).toBe('dormant');
+});
+
+test('a session the server releases keeps the age it had', () => {
+  const { ctx, at } = setup();
+  createSession(ctx, { id: 'a', kind: 'active', name: 'a', cwd: '/x' });
+  newSession(ctx, 'b');
+  for (const day of [2, 3, 4]) activeOn(ctx, at, 'b', day);
+  at('2026-01-05T12:00:00.000Z');
+  const released = releaseSession(ctx, 'a');
+  expect(released.lastActiveAt).toBe('2026-01-01T12:00:00.000Z');
+  expect(sessionState(ctx, released).age).toBe('past');
+  expect(activeDays(ctx)).not.toContain('2026-01-05');
 });
 
 test('promote and demote only change which thresholds apply', () => {

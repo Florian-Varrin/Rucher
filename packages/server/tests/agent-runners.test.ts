@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import { agentFence, createWorkspace, openCarnetStore, prepareServerNew } from '@rucher/core';
+import { claudeProjectFolder } from '@rucher/harness-claude-code';
 import type { Client, EventName, EventPayload } from '@rucher/protocol';
 import { connectOrSpawn } from '@rucher/protocol/node';
 import { rucherPaths } from '@rucher/system';
@@ -302,7 +303,11 @@ test('Modify resumes a waiting agent; @agent and @all reach agents; close stops 
   expect(resumed.resumed).toBe(first.id);
   expect(resumed.sent.map((input) => input.text)).toEqual(['Look at the cron too']);
 
-  const echoed = next(client, 'chat.message', (payload) => payload.agent === 'look');
+  const echoed = next(
+    client,
+    'chat.message',
+    (payload) => payload.agent === 'look' && payload.text.startsWith('echo'),
+  );
   await client.request('chat.send', {
     session: session.id,
     target: { to: 'all' },
@@ -368,7 +373,7 @@ test('an answer, a triage and a close from a client settle what the main last re
   expect(settled).toBe(
     [
       '<rucher-context>',
-      'agent look 1 question answered by the human (test) · next: review',
+      'agent look 1 question answered by the human (test) · 1. Yes · next: review',
       'agent check triaged by the human (test) · 0 sent, 0 fixed, 1 ignored, closed',
       '</rucher-context>',
       '',
@@ -671,7 +676,11 @@ test('chat.send carries images to the main and to an agent; a harness without im
     text: 'this one',
     images,
   });
-  expect(runner.sent.at(-1)).toEqual({ text: 'this one', images });
+  expect(runner.sent.at(-1)).toEqual({
+    id: expect.any(String),
+    text: 'this one',
+    images: [{ ...images[0], number: 1 }],
+  });
   await client.request('chat.send', { ...target, target: { to: 'main' }, text: 'plain' });
   expect(main.sent.at(-1)).not.toHaveProperty('images');
 });
@@ -708,7 +717,11 @@ test("a message with images to a fork deferred behind the main's turn reaches it
   await until(() => runnerOf(harness, agent.id) !== undefined, 'the fork');
   const fork = runnerOf(harness, agent.id)!;
   await until(() => fork.sent.length === 2, 'the fork messages');
-  expect(fork.sent[1]).toEqual({ text: 'with this', images });
+  expect(fork.sent[1]).toEqual({
+    id: expect.any(String),
+    text: 'with this',
+    images: [{ ...images[0], number: 1 }],
+  });
 });
 
 const LOOK = {
@@ -871,4 +884,254 @@ test('a thread opened after agent_done leaves the agent discussing, announced on
   const { agents } = await client.request('agent.list', { session: session.id });
   expect(agents.find((item) => item.name === 'ttl')?.status).toBe('discussing');
   expect(done).toMatchObject([{ agent: 'ttl', status: 'discussing' }]);
+});
+
+test('Later through questions.answer leaves a running agent at work', async () => {
+  const { client, session, report } = await boot();
+  await client.request('agent.create', { session: session.id, ...LOOK, name: 'ttl', kind: 'plan' });
+  const asked = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'ttl' },
+    text: call('agent_done', {
+      name: 'ttl',
+      report_path: report('ttl', '## Plan\n\n1. x\n'),
+      questions: [
+        { text: 'Where?', recommendation: 'Redis' },
+        { text: 'How long?', recommendation: '1 h' },
+      ],
+    }),
+  });
+  await asked;
+  await client.request('questions.answer', {
+    session: session.id,
+    agent: 'ttl',
+    answers: [
+      { n: 1, answer: 'discuss' },
+      { n: 2, answer: 'discuss' },
+    ],
+  });
+  await client.request('agent.modify', { session: session.id, agent: 'ttl', text: 'Rework' });
+  const answered = await client.request('questions.answer', {
+    session: session.id,
+    agent: 'ttl',
+    answers: [
+      { n: 1, answer: 'Redis' },
+      { n: 2, answer: 'later' },
+    ],
+  });
+  expect(answered.agent.status).toBe('running');
+  const questions = await client.request('questions.list', {
+    session: session.id,
+    agent: 'ttl',
+    all: true,
+  });
+  expect(questions.questions.find((question) => question.n === 1)?.answer).toBe('Redis');
+});
+
+test("a message queued for an agent keeps its runner at its turn's end, and is told when read", async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  const runner = runnerOf(harness, agent.id)!;
+  await until(() => runner.sent.length === 1, 'the brief');
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`${event.agent} queued ${event.text}`));
+  client.on('chat.message', (event) => {
+    if (event.role === 'user') events.push(`${event.agent} ${event.text}`);
+  });
+  const send = (text: string) =>
+    client.request('chat.send', {
+      session: session.id,
+      target: { to: 'agent', name: 'look' },
+      text,
+    });
+  await send('ask first');
+  runner.holding = true;
+  await send('second');
+  runner.report({ type: 'turn-end', reason: 'done' });
+  expect(
+    (await client.request('chat.history', { session: session.id, agent: 'look' })).queued,
+  ).toMatchObject([{ text: 'second' }]);
+  expect(runner.closed).toBe(false);
+  await runner.read('prompt');
+  await until(() => events.length === 3, 'the delivery');
+  expect(events).toEqual(['look ask first', 'look queued second', 'look second']);
+});
+
+test('the context an agent held is still told after a restart, read once from its transcript', async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  carnet.sessions.attach(session.id, { kind: 'server' });
+  const { agent } = carnet.agents.create(session.id, {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  carnet.agents.setHarnessRef(agent.id, 'ref-look');
+  const folder = claudeProjectFolder(agentFence(carnet, agent).cwd, env);
+  store.close();
+  mkdirSync(folder, { recursive: true });
+  const transcript = join(folder, 'ref-look.jsonl');
+  const usage = { input_tokens: 1_000, cache_read_input_tokens: 41_000, output_tokens: 9 };
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({ type: 'assistant', message: { id: 'a', usage } })}\n`,
+  );
+  const { server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const told = async () => {
+    const { agents } = await client.request('agent.list', { session: session.id });
+    return agents[0];
+  };
+  expect(await told()).toMatchObject({ contextTokens: 42_000, doing: 'researching' });
+  rmSync(transcript);
+  expect(await told()).toMatchObject({ contextTokens: 42_000 });
+});
+
+test('the context and the effort a runner reported outlive it', async () => {
+  const { client, session, harness } = await boot();
+  const { agent } = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'Look.',
+  });
+  await until(() => runnerOf(harness, agent.id) !== undefined, 'the agent');
+  const runner = runnerOf(harness, agent.id)!;
+  runner.gauge = { tokens: 48_000, autoCompact: true };
+  runner.report({ type: 'run', effort: 'medium' });
+  const context = next(client, 'context', (payload) => payload.agent === 'look');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'go on',
+  });
+  await context;
+  await client.request('session.close', { session: session.id });
+  const { agents } = await client.request('agent.list', { session: session.id });
+  expect(agents[0]).toMatchObject({ contextTokens: 48_000, effort: 'medium' });
+  expect(agents[0]?.runLabel).toMatch(/^claude·cold.*·medium$/);
+});
+
+test('an effort seen running shows, and no launch passes it on', async () => {
+  const { client, session, harness, main } = await boot();
+  main.report({ type: 'run', effort: 'high' });
+  const replied = next(client, 'chat.message', (payload) => payload.agent === undefined);
+  await client.request('chat.send', { session: session.id, target: { to: 'main' }, text: 'hi' });
+  await replied;
+  const seen = async () => {
+    const { workspaces } = await client.request('state.snapshot', {});
+    return workspaces[0]!.sessions[0]!;
+  };
+  expect((await client.request('session.list', {})).sessions[0]).toMatchObject({
+    effort: 'high',
+    runTag: 'cc·high',
+  });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'ttl',
+    task: 'Plan the ttl',
+    kind: 'plan',
+    mode: 'fork',
+  });
+  expect(created).toMatchObject({ mode: 'fork', effort: null, agent: { effort: null } });
+  await until(() => runnerOf(harness, created.agent.id) !== undefined, 'the fork');
+  expect(runnerOf(harness, created.agent.id)?.opts).not.toHaveProperty('effort');
+  expect(await seen()).toMatchObject({ effort: 'high', runLabel: 'claude·high' });
+  await client.request('session.close', { session: session.id });
+  await client.request('session.resume', { session: session.id });
+  expect(harness.runners.at(-1)?.opts).toMatchObject({ access: 'main' });
+  expect(harness.runners.at(-1)?.opts).not.toHaveProperty('effort');
+  expect(await seen()).toMatchObject({ effort: null, runLabel: 'claude' });
+});
+
+test('an agent that waits for a permission says so', async () => {
+  const { client, session } = await boot();
+  await client.request('agent.create', { session: session.id, ...LOOK });
+  const asked = next(client, 'permission.requested');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'look' },
+    text: 'ask to run the tests',
+  });
+  await asked;
+  const { agents } = await client.request('agent.list', { session: session.id });
+  expect(agents[0]).toMatchObject({ status: 'running', doing: 'permission' });
+  const { workspaces } = await client.request('state.snapshot', {});
+  expect(workspaces[0]!.sessions[0]!.agents[0]).toMatchObject({ doing: 'permission' });
+});
+
+test("a session's context is told without a runner, its transcript read once", async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  // The snapshot shows no session without an agent.
+  carnet.agents.create(session.id, {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  store.close();
+  const folder = claudeProjectFolder(session.cwd!, env);
+  mkdirSync(folder, { recursive: true });
+  const transcript = join(folder, `${session.id}.jsonl`);
+  const usage = { input_tokens: 1_000, cache_read_input_tokens: 41_000, output_tokens: 9 };
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({ type: 'assistant', message: { id: 'a', usage } })}\n`,
+  );
+  const { server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const told = async () => {
+    const { workspaces } = await client.request('state.snapshot', {});
+    const { sessions } = await client.request('session.list', {});
+    return [workspaces[0]?.sessions[0]?.contextTokens, sessions[0]?.contextTokens];
+  };
+  expect(await told()).toEqual([42_000, 42_000]);
+  rmSync(transcript);
+  expect(await told()).toEqual([42_000, 42_000]);
+});
+
+test("a session keeps the context its runner last told once it's closed", async () => {
+  const { client, session, main } = await boot();
+  const context = next(client, 'context');
+  main.report({ type: 'context', tokens: 61_000, autoCompact: true });
+  await context;
+  await client.request('session.close', { session: session.id });
+  const { sessions } = await client.request('session.list', {});
+  expect(sessions[0]).toMatchObject({ contextTokens: 61_000 });
 });

@@ -1,10 +1,14 @@
 # apply
 
-The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step.
+The agent handed in a worktree to apply, then to commit once tested. `apply` is also a `then` step. When its worktree holds no uncommitted change, no untracked file and no commit since its base, Apply is not offered: the `nothing` part says why, and Close is recommended.
 
 <!-- next:ask -->
 
 The summary showed what was done. Ask with `AskUserQuestion`, unless the human's words already chose:
+
+<!-- next:nothing -->
+
+**Nothing to apply:** the agent ended with no change and no commit in its worktree. Say so in the question.
 
 <!-- next:option -->
 

@@ -8,6 +8,8 @@ export const MAX_DRAFT_BYTES = 30 * 1024 * 1024;
 export interface DraftContent {
   text: string;
   images: PendingImage[];
+  // The number of its first mark, 1 when absent.
+  first?: number;
 }
 
 export interface Draft extends DraftContent {
@@ -26,6 +28,7 @@ export interface StoredDraft {
   target: string;
   text: string;
   images: StoredImage[];
+  first?: number;
   bytes: number;
 }
 
@@ -154,6 +157,7 @@ async function decode(stored: StoredDraft): Promise<Draft> {
   return {
     id: stored.id,
     text: stored.text,
+    ...(stored.first === undefined ? {} : { first: stored.first }),
     images: await Promise.all(
       stored.images.map(async (image): Promise<PendingImage> => ({
         id: image.id,
@@ -176,6 +180,11 @@ export function stillWritten(
     now.images.length === saved.images.length &&
     now.images.every((id, index) => id === saved.images[index])
   );
+}
+
+// Whether the field may take back a message that did not go: its conversation, nothing written since.
+export function takesBack(key: string, now: { key: string | null; text: string }): boolean {
+  return now.key === key && now.text === '';
 }
 
 export type PushResult = 'saved' | 'empty' | 'count' | 'size' | 'failed';
@@ -208,6 +217,8 @@ export interface Drafts {
   push(target: string, content: DraftContent): Promise<PushResult>;
   // The newest draft, or the one given; undefined when there is none.
   take(target: string, id?: number): Promise<{ draft: Draft } | { problem: string } | undefined>;
+  // The only draft, taken; 'several' leaves them all for the human to choose from.
+  reopen(target: string): Promise<{ draft: Draft } | { problem: string } | 'several' | undefined>;
   // Sets `current` aside first when it holds something, then takes `id`. A draft comes back with
   // a problem only when `current` could not be kept: the draft is then the only copy left.
   swap(
@@ -278,6 +289,7 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     const id = await store.add({
       target,
       text: content.text,
+      ...(content.first === undefined ? {} : { first: content.first }),
       images: content.images.map((image) => ({
         id: image.id,
         mediaType: image.mediaType,
@@ -286,7 +298,8 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
       })),
       bytes: sizeOf(content),
     });
-    stack(target).push({ id, text: content.text, images: content.images });
+    const first = content.first === undefined ? {} : { first: content.first };
+    stack(target).push({ id, text: content.text, images: content.images, ...first });
     return 'saved';
   }
 
@@ -308,15 +321,24 @@ export function createDrafts(store: DraftStore = defaultStore()): Drafts {
     return draft;
   }
 
+  async function takeOne(
+    target: string,
+    id?: number,
+  ): Promise<{ draft: Draft } | { problem: string } | undefined> {
+    const draft = await drop(target, id);
+    if (draft === 'failed') return { problem: REMOVE_NOTICE };
+    return draft && { draft };
+  }
+
   return {
     stacks,
     open,
     push: (target, content) => serial(() => attempt(target, content)),
-    take: (target, id) =>
+    take: (target, id) => serial(() => takeOne(target, id)),
+    reopen: (target) =>
       serial(async () => {
-        const draft = await drop(target, id);
-        if (draft === 'failed') return { problem: REMOVE_NOTICE };
-        return draft && { draft };
+        await open(target);
+        return stack(target).length > 1 ? 'several' : takeOne(target);
       }),
     swap: (target, id, current) =>
       serial(async () => {

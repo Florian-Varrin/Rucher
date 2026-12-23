@@ -34,6 +34,7 @@ export interface Platform {
   version?(): Promise<string | null>;
   cliVersion?(): Promise<CliVersion>;
   notify(notification: Notification): void;
+  setTitle?(title: string): void;
   // The app is opened on a session or an agent: a notification click, or a second launch.
   onOpen?(listener: (target: OpenTarget) => void): () => void;
   // Paths dropped on the window; the web host has none, its drops are handled in the views.
@@ -41,7 +42,7 @@ export interface Platform {
   pickFiles?(options: { images?: boolean }): Promise<string[]>;
   // Only a path that was dropped or picked can be read; the web host reads files in the page.
   readImage?(path: string): Promise<NativeImage>;
-  // How many items wait on the supervisor, for the tray.
-  setWaiting?(count: number): void;
+  // The system clipboard's image, for a webview whose paste event leaves it out.
+  clipboardImage?(): Promise<NativeImage | null>;
   editText(text: string): Promise<string | null>;
 }

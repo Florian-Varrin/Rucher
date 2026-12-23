@@ -9,6 +9,7 @@ import {
   applicableThen,
   checkProduced,
   deliverOf,
+  gesturesOf,
   routesOf,
   skipsApply,
   statusAfterAnswers,
@@ -28,6 +29,7 @@ import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
+import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -58,6 +60,8 @@ export interface FinishResult {
   agent: Agent;
   // Why the recommended next step was not kept, when it was not.
   ignored?: string | undefined;
+  // Nothing was handed in: the changes to its plan the agent has not read.
+  unread?: PlanUpdate | undefined;
 }
 
 // The fork writes in its scratchpad; the run directory keeps the copy.
@@ -117,6 +121,14 @@ function finishBlocked(
   return { agent: finished };
 }
 
+function hasNothingToApply(agent: Agent): boolean {
+  return (
+    gesturesOf({ ...agent, nothingToApply: false }).includes('apply') &&
+    deliverOf(agent)?.level !== 'worktree' &&
+    WORKSPACE_PROVIDER.unchanged(agent)
+  );
+}
+
 // Structured questions and findings are the only copy the fork writes; the report gets them from here.
 export function finishWith(
   carnet: Carnet,
@@ -127,14 +139,31 @@ export function finishWith(
   const agent = requireOpenAgent(carnet, session, name);
   if (input.blocked)
     return finishBlocked(carnet, session, agent, { ...input, blocked: input.blocked });
-  const kept = keepReport(carnet, agent, input.reportPath);
-  // A new hand-in replaces the items under discussion.
-  carnet.discussions.settle(agent.id, null, null);
   const produced = checkProduced(agent, input.produced, {
     questions: (input.questions?.length ?? 0) > 0,
     findings: (input.findings?.length ?? 0) > 0,
   });
-  const handedIn = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
+  if (runsAgents(carnet, session)) {
+    const unread = coveredEdit(carnet, {
+      ...agent,
+      produced: produced ?? agent.produced,
+      reportPath: input.reportPath,
+    });
+    if (unread) {
+      refuseEdit(
+        carnet,
+        { ...agent, produced: produced ?? agent.produced, reportPath: input.reportPath },
+        unread,
+      );
+      return { agent, unread };
+    }
+  }
+  const kept = keepReport(carnet, agent, input.reportPath);
+  // A new hand-in replaces the items under discussion.
+  carnet.discussions.settle(agent.id, null, null);
+  const ended = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
+  const nothingToApply = hasNothingToApply(ended);
+  const handedIn = { ...ended, nothingToApply };
   const report = readReport(kept);
   const appendable = (section: string) => report !== undefined && !hasSection(report, [section]);
   const sections: string[] = [];
@@ -152,7 +181,10 @@ export function finishWith(
   let ignored: string | undefined;
   let recommendedThen = input.recommendedThen;
   if (recommendedThen) {
-    const applicable = applicableThen(handedIn, thenContext(carnet, session, handedIn));
+    const applicable = applicableThen(
+      handedIn,
+      thenContext(carnet, session, handedIn, undefined, report),
+    );
     if (!applicable.includes(recommendedThen.then)) {
       ignored = `recommended ${recommendedThen.then} ignored: not a next step of ${name} (${applicable.join(', ') || 'none'})`;
       recommendedThen = undefined;
@@ -164,8 +196,10 @@ export function finishWith(
     hasQuestions: openQuestions > 0 || input.hasQuestions === true,
     produced,
     recommendedThen,
+    nothingToApply,
   });
   for (const section of sections) appendToReport(kept, section);
+  handInPlan(carnet, finished);
   return { agent: finished, ignored };
 }
 

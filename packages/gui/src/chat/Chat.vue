@@ -1,59 +1,41 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import type { MethodResult } from '@rucher/protocol';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import type { PendingItem } from '@rucher/protocol';
 import type { Launcher } from '../launch/store.ts';
 import type { Desk, Target } from '../desk/store.ts';
-import { carriesFiles, droppedPaths } from '../references/paths.ts';
+import ItemDock from '../item/ItemDock.vue';
+import type { Series } from '../item/store.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { contextGauge, statusLine } from '../desk/context.ts';
-import { sessionState } from '../desk/status.ts';
-import {
-  activityLine,
-  contextOf,
-  capabilitiesOf,
-  runnerOf,
-  targetRuns,
-  workingRow,
-} from './activity.ts';
-import { type Draft, draftLabel, landsHere, PUSH_NOTICE, stillWritten } from './drafts.ts';
-import { createFollow } from './follow.ts';
-import {
-  clipboardImages,
-  imageProblem,
-  imageUrl,
-  mergeImages,
-  type PendingImage,
-  readImage,
-  toChatImages,
-} from './images.ts';
-import { readNativeImages, routeDrop } from '../platform/native-files.ts';
-import { gutterLabel } from './gutter.ts';
+import { isCompacting, runnerOf, targetRuns } from './activity.ts';
+import { attachForMain } from './attach.ts';
+import { focusComposer } from './focus.ts';
 import { type Chat, threadKey } from './store.ts';
-import {
-  type Anchor,
-  chunkSize,
-  DEFAULT_ROW_PX,
-  holdAnchor,
-  rowPx,
-  spacerPx,
-  takeAnchor,
-} from './paging.ts';
-import { type StreamMode, type ViewItem, visibleItems, workItems } from './thread.ts';
-import Composer from './Composer.vue';
-import { vimStore } from '../ui/vim.ts';
-import type { VimMode } from './composer.ts';
-import ReferencesPanel from '../references/References.vue';
-import ThreadItem from './ThreadItem.vue';
-import type { ToolCall } from './tools.ts';
+import type { Registry } from '../shell/actions.ts';
+import type { CommandHost } from '../shell/commands.ts';
+import ReferencesWindow from '../references/References.vue';
+import ComposerPane from './ComposerPane.vue';
+import ThreadPane from './ThreadPane.vue';
 
 const props = defineProps<{
   desk: Desk;
   chat: Chat;
   launcher: Launcher;
   references: References;
+  // What `/` offers on top of the harness's own commands.
+  actions?: Registry<CommandHost> | undefined;
+  series?: Series | undefined;
+  // A plan edit not saved yet, whose modal is closed.
+  unsaved?: string | undefined;
+  // The open item's plan has an unsaved edit.
+  unsavedItem?: 'here' | 'elsewhere' | undefined;
 }>();
-const emit = defineEmits<{ palette: []; agent: [name: string] }>();
+const emit = defineEmits<{
+  edit: [item: PendingItem];
+  detail: [item: PendingItem];
+  pending: [];
+  plan: [];
+}>();
 const state = props.desk.state;
 
 const session = computed(() => {
@@ -65,38 +47,24 @@ const session = computed(() => {
   }
   return null;
 });
-const agent = computed(() => {
-  const name = state.selected?.agent;
-  return name ? (session.value?.view?.agents.find((item) => item.name === name) ?? null) : null;
-});
 const target = computed<Target | null>(() =>
-  session.value ? { session: session.value.id, agent: agent.value?.name ?? null } : null,
+  session.value ? { session: session.value.id, agent: null } : null,
 );
-const targetName = computed(() => agent.value?.name ?? 'main');
+const sessionName = computed(() => session.value?.name ?? '');
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
-const summary = computed(() =>
-  props.desk.state.sessions.find((item) => item.id === session.value?.id),
-);
-const run = computed(() => {
-  if (agent.value) return agent.value.runTag;
-  return session.value?.view?.runTag ?? summary.value?.runTag ?? null;
-});
 const archived = computed(() => session.value?.age === 'archived');
+const item = computed(() => {
+  const current = props.series?.state;
+  return current && current.session === session.value?.id ? current.item : null;
+});
+const waiting = computed(() => session.value?.pending.length ?? 0);
+const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
-const locked = computed(() => archived.value || detached.value);
 const thread = computed(() =>
   target.value ? props.chat.threads[threadKey(target.value)] : undefined,
 );
-const mode = computed(() => thread.value?.mode ?? 'messages');
-// A read-only transcript has no stream toggle: it shows every line it holds.
-const items = computed<ViewItem[]>(() => {
-  if (!thread.value) return [];
-  return interactive.value || thread.value.mode === 'full'
-    ? workItems(thread.value.items)
-    : visibleItems(thread.value);
-});
 const runner = computed(() =>
   target.value ? runnerOf(state, target.value.session, target.value.agent) : undefined,
 );
@@ -105,31 +73,12 @@ const permissions = computed(() => runner.value?.permissions ?? []);
 const running = computed(() =>
   target.value ? targetRuns(state, target.value.session, target.value.agent) : false,
 );
-const failed = computed(
-  () => !agent.value && session.value?.view?.turn === 'failed' && !running.value,
-);
-const agentNames = computed(() => session.value?.view?.agents.map((item) => item.name) ?? []);
-const working = computed(() =>
-  (state.snapshot?.runners ?? []).flatMap((item) =>
-    item.session === session.value?.id && item.agent != null ? [item.agent] : [],
-  ),
-);
-
-const composer = ref<InstanceType<typeof Composer> | null>(null);
-const vimMode = ref<VimMode>('insert');
-function toggleVim(): void {
-  vimStore.toggle();
-  composer.value?.focus();
-}
-
 watch(
   () => (session.value && target.value ? threadKey(target.value) : undefined),
   (key) => {
     if (key && target.value) {
-      composer.value?.insertMode();
       props.chat.thread(target.value);
       void props.chat.open(target.value);
-      void props.chat.drafts.open(key);
     }
   },
   { immediate: true },
@@ -141,464 +90,30 @@ watch(
 );
 onUnmounted(() => props.chat.follow(null));
 
-function waitingOn(tool: ToolCall): boolean {
-  return permissions.value.some((permission) => permission.toolCallId === tool.id);
-}
-
-const activity = computed(() => activityLine(thread.value, running.value, permissions.value[0]));
-const workRow = computed(() => workingRow(thread.value, running.value, permissions.value[0]));
-const gauge = computed(
-  () => (target.value && contextOf(state, target.value.session, target.value.agent)) || undefined,
-);
-const compactWarning = computed(() =>
-  gauge.value ? contextGauge(gauge.value, !running.value).warning : null,
-);
-const status = computed(() => {
-  const view = session.value?.view;
-  return statusLine({
-    model: agent.value ? agent.value.model : (view?.model ?? summary.value?.model),
-    effort: agent.value ? agent.value.effort : (view?.effort ?? summary.value?.effort),
-    gauge: gauge.value,
-  });
-});
-
-const draft = ref('');
-const images = ref<PendingImage[]>([]);
-const imageNotice = ref<string | null>(null);
-// Bumped when the pending images are emptied: a read begun before it is dropped.
-let epoch = 0;
-const reading: { bytes: number }[] = [];
-const compactFocus = ref('');
-const editorNotice = ref<string | null>(null);
-const routeNotice = ref<string | null>(null);
-const scroller = ref<HTMLElement | null>(null);
-const spacer = ref<HTMLElement | null>(null);
-const follow = createFollow();
-// What an entry weighs in pixels, from the rows shown: the spacer of the entries not loaded.
-const row = ref(DEFAULT_ROW_PX);
-const spacerHeight = computed(() => spacerPx(thread.value?.start ?? null, row.value));
-const spacerLabel = computed(() => {
-  const current = thread.value;
-  if (!current?.start) return '';
-  return current.total === null
-    ? `${current.start} earlier entries`
-    : `${current.total - current.start} of ${current.total} entries shown`;
-});
-const SPACER_MARGIN = 800;
-let paging: IntersectionObserver | undefined;
-let observer: ResizeObserver | undefined;
-let mutations: MutationObserver | undefined;
-let editorChord = false;
-const canCompact = computed(() => served.value && runner.value?.compact === true);
-
-function onScroll(): void {
-  if (scroller.value) follow.scrolled(scroller.value);
-}
-
-function toBottom(): void {
-  scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
-}
-
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  async () => {
-    follow.reset();
-    measuredFor = null;
-    row.value = DEFAULT_ROW_PX;
-    await nextTick();
-    measure();
-    await nextTick();
-    toBottom();
-  },
-);
-function rows(): HTMLElement[] {
-  return scroller.value
-    ? Array.from(scroller.value.querySelectorAll<HTMLElement>(':scope > .row'))
-    : [];
-}
-
-function measure(): void {
-  const shown = rows();
-  if (shown.length === 0) return;
-  const height =
-    shown.at(-1)!.getBoundingClientRect().bottom - shown[0]!.getBoundingClientRect().top;
-  row.value = rowPx(height, thread.value?.loaded ?? 0);
-}
-
-// The first layout of a loaded thread sets the average; later ones wait for a chunk, so the
-// spacer does not move under a reader while rows stream in.
-let measuredFor: string | null = null;
-function measureOnce(): void {
-  const key = target.value ? threadKey(target.value) : null;
-  if (!key || measuredFor === key || thread.value?.history !== 'loaded') return;
-  if (rows().length === 0) return;
-  measuredFor = key;
-  measure();
-}
-
-function spacerNear(): boolean {
-  if (!scroller.value || !spacer.value) return false;
-  const view = scroller.value.getBoundingClientRect();
-  const box = spacer.value.getBoundingClientRect();
-  return box.bottom > view.top - SPACER_MARGIN && box.top < view.bottom + SPACER_MARGIN;
-}
-
-// The previous chunk, sized to how far the reader dragged into the spacer; while the spacer is
-// still near, the next one.
-async function older(): Promise<void> {
-  const element = scroller.value;
-  const current = target.value;
-  const key = current && threadKey(current);
-  const before = thread.value?.start;
-  if (!element || !current || !before || thread.value?.older === 'loading') return;
-  const depth = (spacer.value?.offsetHeight ?? 0) - element.scrollTop;
-  let anchor: Anchor | null = null;
-  await props.chat.loadOlder(current, chunkSize(depth, row.value), () => {
-    anchor = takeAnchor(element, rows());
-  });
-  await nextTick();
-  measure();
-  await nextTick();
-  if (!target.value || threadKey(target.value) !== key || scroller.value !== element) return;
-  if (!follow.follows()) holdAnchor(element, anchor);
-  const start = thread.value?.start ?? 0;
-  if (start > 0 && start < before && spacerNear()) void older();
-}
-
-watch(
-  () => thread.value?.history,
-  async (history, before) => {
-    if (before !== 'loading' || history === 'loading') return;
-    await nextTick();
-    measure();
-    await nextTick();
-    requestAnimationFrame(() => {
-      if (follow.follows()) toBottom();
-      if (spacerNear()) void older();
-    });
-  },
-);
-watch(mode, async () => {
-  await nextTick();
-  measure();
-});
-watch(
-  spacer,
-  (element) => {
-    paging?.disconnect();
-    paging = undefined;
-    if (!element || !scroller.value || typeof IntersectionObserver === 'undefined') return;
-    paging = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void older();
-      },
-      { root: scroller.value, rootMargin: `${SPACER_MARGIN}px 0px` },
-    );
-    paging.observe(element);
-  },
-  { flush: 'post' },
-);
-watch(
-  scroller,
-  (element) => {
-    observer?.disconnect();
-    mutations?.disconnect();
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const sized = new ResizeObserver(() => {
-      measureOnce();
-      if (follow.follows()) toBottom();
-    });
-    const watchChildren = (): void => {
-      sized.disconnect();
-      sized.observe(element);
-      for (const child of Array.from(element.children)) sized.observe(child);
-    };
-    watchChildren();
-    mutations = new MutationObserver(watchChildren);
-    mutations.observe(element, { childList: true });
-    observer = sized;
-    measure();
-    toBottom();
-  },
-  { flush: 'post' },
-);
-onUnmounted(() => {
-  observer?.disconnect();
-  mutations?.disconnect();
-  paging?.disconnect();
-});
-
-watch(
-  () => [
-    items.value.length,
-    items.value.at(-1),
-    activity.value,
-    JSON.stringify(items.value.at(-1)),
-  ],
-  async () => {
-    if (!follow.follows()) return;
-    await nextTick();
-    toBottom();
-  },
-);
-
-const imagesAccepted = computed(
+const compacting = computed(
   () =>
-    (target.value && capabilitiesOf(state, target.value.session, target.value.agent)?.images) ===
-    true,
+    thread.value?.compactAsked === true ||
+    (target.value !== null && isCompacting(state, target.value.session, target.value.agent)),
 );
+const threadPane = ref<InstanceType<typeof ThreadPane> | null>(null);
+const composerPane = ref<InstanceType<typeof ComposerPane> | null>(null);
+const references = ref<InstanceType<typeof ReferencesWindow> | null>(null);
 
-async function paste(event: ClipboardEvent): Promise<void> {
-  const files = clipboardImages(event.clipboardData);
-  if (files.length === 0) return;
-  if (!event.clipboardData?.getData('text/plain')) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
-  if (!imagesAccepted.value) {
-    if (!event.clipboardData?.getData('text/plain')) {
-      imageNotice.value = `${targetName.value} cannot take images.`;
-    }
-    return;
-  }
-  imageNotice.value = null;
-  const era = epoch;
-  for (const file of files) {
-    const problem = imageProblem([...images.value, ...reading], file);
-    if (problem) {
-      imageNotice.value = problem;
-      return;
-    }
-    const slot = { bytes: file.size };
-    reading.push(slot);
-    try {
-      const data = await readImage(file);
-      if (era !== epoch) return;
-      const late = imageProblem(images.value, file);
-      if (late) {
-        imageNotice.value = late;
-        return;
-      }
-      images.value.push({
-        id: crypto.randomUUID(),
-        mediaType: file.type as PendingImage['mediaType'],
-        data,
-        bytes: file.size,
-      });
-    } catch (error) {
-      if (era === epoch) imageNotice.value = (error as Error).message;
-      return;
-    } finally {
-      reading.splice(reading.indexOf(slot), 1);
-    }
-  }
+// What was pressed is about to go, and the focus with it.
+function refocus(): void {
+  if (item.value) itemDock.value?.focus();
+  else void focusComposer();
 }
 
-async function addNativeImages(paths: string[]): Promise<void> {
-  if (!target.value || paths.length === 0) return;
-  if (!imagesAccepted.value) {
-    imageNotice.value = `${targetName.value} cannot take images.`;
-    return;
-  }
-  const era = epoch;
-  const { images: read, notice } = await readNativeImages(props.desk.platform, paths, images.value);
-  if (era !== epoch) return;
-  for (const image of read) images.value.push({ id: crypto.randomUUID(), ...image });
-  imageNotice.value = notice;
-}
-
-async function pickImages(): Promise<void> {
-  try {
-    await addNativeImages((await props.desk.platform.pickFiles?.({ images: true })) ?? []);
-  } catch (error) {
-    imageNotice.value = String((error as Error)?.message ?? error);
-  }
-}
-
-onUnmounted(
-  props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
-    (() => {}),
-);
-
-function removeImage(id: string): void {
-  images.value = images.value.filter((image) => image.id !== id);
-  imageNotice.value = null;
-}
-
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  () => {
-    epoch++;
-    images.value = [];
-    imageNotice.value = null;
-  },
-);
-
-const draftList = computed(() =>
-  target.value ? (props.chat.drafts.stacks[threadKey(target.value)] ?? []) : [],
-);
-const draftsOpen = ref(false);
-
-// False when another conversation opened since the draft was taken: it is not shown there.
-async function restoreDraft(key: string, restored: Draft): Promise<boolean> {
-  const shown = target.value ? threadKey(target.value) : null;
-  const { here, problem } = await landsHere(props.chat.drafts, key, shown, restored);
-  if (!here) {
-    if (problem) imageNotice.value = problem;
-    return false;
-  }
-  draft.value = restored.text;
-  images.value = restored.images;
-  imageNotice.value = null;
-  return true;
-}
-
-// Sets what is being written aside, or brings the last draft back when nothing is written.
-async function keepDraft(): Promise<void> {
+function stop(): void {
   if (!target.value) return;
-  const key = threadKey(target.value);
-  const written = { text: draft.value, images: images.value };
-  if (written.text.trim() !== '' || written.images.length > 0) {
-    const ids = written.images.map((image) => image.id);
-    const result = await props.chat.drafts.push(key, written);
-    const unchanged = stillWritten(
-      { key, text: written.text, images: ids },
-      {
-        key: target.value ? threadKey(target.value) : null,
-        text: draft.value,
-        images: images.value.map((image) => image.id),
-      },
-    );
-    if (result === 'saved') {
-      if (unchanged) {
-        draft.value = '';
-        images.value = [];
-        imageNotice.value = null;
-      }
-    } else if (result !== 'empty') imageNotice.value = PUSH_NOTICE[result];
-    return;
-  }
-  const last = await props.chat.drafts.take(key);
-  if (!last) return;
-  if ('problem' in last) imageNotice.value = last.problem;
-  else await restoreDraft(key, last.draft);
-}
-
-async function pickDraft(picked: Draft): Promise<boolean> {
-  if (!target.value) return false;
-  const key = threadKey(target.value);
-  const result = await props.chat.drafts.swap(key, picked.id, {
-    text: draft.value,
-    images: images.value,
-  });
-  if ('draft' in result) {
-    if (!(await restoreDraft(key, result.draft))) return false;
-    draftsOpen.value = false;
-    if (result.problem) imageNotice.value = result.problem;
-    return !result.problem;
-  }
-  imageNotice.value = result.problem;
-  return false;
-}
-
-async function removeDraft(picked: Draft): Promise<void> {
-  if (!target.value) return;
-  const problem = await props.chat.drafts.remove(threadKey(target.value), picked.id);
-  if (problem) imageNotice.value = problem;
-}
-
-async function sendDraft(picked: Draft): Promise<void> {
-  if (await pickDraft(picked)) await send();
-}
-
-function restoreImages(pending: PendingImage[]): void {
-  const { kept, dropped } = mergeImages(pending, images.value);
-  images.value = kept;
-  if (dropped > 0)
-    imageNotice.value = `${dropped} image(s) pasted meanwhile were left out: limits.`;
-}
-
-async function send(): Promise<void> {
-  if (!target.value || !served.value) return;
-  if (!draft.value.trim() && images.value.length > 0) {
-    follow.reset();
-    const pending = images.value;
-    const attached = toChatImages(pending);
-    draft.value = '';
-    images.value = [];
-    imageNotice.value = null;
-    const to =
-      target.value.agent === null
-        ? { to: 'main' as const }
-        : { to: 'agent' as const, name: target.value.agent };
-    const sent = target.value;
-    const failed = await props.chat.send(sent, to, '', { working: working.value }, attached);
-    if (failed && target.value && threadKey(target.value) === threadKey(sent)) {
-      restoreImages(pending);
-    }
-    return;
-  }
-  const text = draft.value;
-  const pending = images.value;
-  const sent = target.value;
-  const result = await props.chat.submit(sent, text, {
-    agents: agentNames.value,
-    workspace: summary.value?.workspace ?? null,
-    working: working.value,
-    images: toChatImages(pending),
-    launcher: props.launcher,
-    beforeSend() {
-      draft.value = '';
-      follow.reset();
-      images.value = [];
-      imageNotice.value = null;
-    },
-  });
-  if (result === 'launched') {
-    routeNotice.value = null;
-    draft.value = '';
-  } else if (result === 'failed' && target.value && threadKey(target.value) === threadKey(sent)) {
-    if (!draft.value) draft.value = text;
-    restoreImages(pending);
-  }
-}
-
-function key(event: KeyboardEvent): void {
-  if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    void keepDraft();
-  } else if (event.key === 'x' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = true;
-  } else if (editorChord && event.key === 'e' && event.ctrlKey) {
-    event.preventDefault();
-    editorChord = false;
-    if (props.desk.platform.id === 'web') {
-      editorNotice.value = 'The editor opens in the desktop app.';
-    } else {
-      void props.desk.platform
-        .editText(draft.value)
-        .then((edited) => {
-          if (edited !== null) draft.value = edited;
-        })
-        .catch((error: unknown) => {
-          editorNotice.value = String((error as Error)?.message ?? error);
-        });
-    }
-  } else {
-    editorChord = false;
-  }
-}
-
-async function compact(): Promise<void> {
-  if (!target.value) return;
-  const focus = compactFocus.value.trim();
-  compactFocus.value = '';
-  await props.chat.compact(target.value, focus || undefined);
+  void props.chat.interrupt(target.value);
+  refocus();
 }
 
 async function resume(): Promise<void> {
   if (!session.value) return;
+  refocus();
   await props.desk.resumeSession(session.value.id);
 }
 
@@ -619,476 +134,149 @@ async function takeOver(): Promise<void> {
     return;
   }
   confirmTakeOver.value = false;
+  refocus();
+  await attachToServer({ session: session.value.id, agent: null }).catch(() => {});
+}
+
+async function attachToServer(written: Target): Promise<void> {
   try {
-    await props.desk.resumeSession(session.value.id, { takeOver: true });
+    await attachForMain(props.desk, written);
     takeOverError.value = null;
   } catch (error) {
-    takeOverError.value = (error as Error).message;
+    if (session.value?.id === written.session) takeOverError.value = (error as Error).message;
+    throw error;
   }
 }
 
-function drop(event: DragEvent): void {
-  if (!event.dataTransfer) return;
-  event.preventDefault();
-  const { paths, unnamed } = droppedPaths(event.dataTransfer);
-  if (paths.length > 0) void props.references.add(paths);
-  else if (unnamed > 0) {
-    props.references.fail(
-      'The browser gives no path for a dropped file: type its absolute path below.',
-    );
-  }
-}
-
-function over(event: DragEvent): void {
-  if (carriesFiles(event.dataTransfer)) event.preventDefault();
-}
-
-type Popover = 'brief' | 'references' | 'menu';
-const popover = ref<Popover | null>(null);
-const brief = ref<MethodResult<'agent.context'> | null>(null);
-
-watch(
-  () => (state.selected?.agent ? [state.selected.session, state.selected.agent] : null),
-  async (selected) => {
-    brief.value = null;
-    if (!selected) return;
-    try {
-      const loaded = await props.desk.agentContext(selected[0]!, selected[1]!);
-      const current = state.selected;
-      if (current?.session === selected[0] && current?.agent === selected[1]) brief.value = loaded;
-    } catch {
-      brief.value = null;
-    }
-  },
-  { immediate: true },
-);
-
-function toggle(which: Popover): void {
-  confirmDrop.value = false;
-  popover.value = popover.value === which ? null : which;
-}
-
-function back(): void {
-  if (session.value) props.desk.select({ session: session.value.id, agent: null });
-}
-
-const briefId = computed(
-  () =>
-    thread.value?.items.find((item) => item.kind === 'message' && item.role === 'user')?.id ?? null,
-);
-
-function label(index: number): string {
-  const item = items.value[index]!;
-  return gutterLabel(item, targetName.value, agent.value !== null, item.id === briefId.value);
-}
-
-// A sent line waits when the last thing in the thread is still the human's.
-const queueNote = computed(() => {
-  if (!running.value) return null;
-  const last = items.value.at(-1);
-  const waiting = last?.kind === 'message' && last.role === 'user';
-  return waiting ? `queued (${targetName.value} working)` : `(${targetName.value} working)`;
+defineExpose({
+  focusItem: () => itemDock.value?.focus(),
+  openReferences: () => references.value?.open(),
+  referencesOpen: computed(() => references.value?.shown === true),
+  canPickImages: computed(() => !item.value && composerPane.value?.canPickImages === true),
+  pickImages: () => composerPane.value?.pickImages(),
+  attach: () => (target.value ? attachToServer(target.value).catch(() => {}) : undefined),
 });
-
-function closePopover(event: KeyboardEvent): void {
-  if (popover.value === null) return;
-  event.preventDefault();
-  popover.value = null;
-}
-
-function openPalette(): void {
-  popover.value = null;
-  emit('palette');
-}
-
-const confirmDrop = ref(false);
-
-async function dropAgent(): Promise<void> {
-  const current = target.value;
-  if (!current?.agent || !served.value) return;
-  if (!confirmDrop.value) {
-    confirmDrop.value = true;
-    return;
-  }
-  confirmDrop.value = false;
-  popover.value = null;
-  try {
-    await props.desk.closeAgent(current.session, current.agent);
-    back();
-  } catch (error) {
-    routeNotice.value = String((error as Error)?.message ?? error);
-  }
-}
-
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  () => {
-    popover.value = null;
-    confirmDrop.value = false;
-  },
-);
-
-function stop(): void {
-  if (target.value) void props.chat.interrupt(target.value);
-}
-
-function setMode(mode: StreamMode): void {
-  if (target.value) props.chat.setMode(target.value, mode);
-}
 </script>
 
 <template>
-  <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
+  <section class="chat" aria-labelledby="chat-title" data-testid="chat">
     <header>
-      <button v-if="agent" type="button" class="back" data-testid="chat-back" @click="back">
-        ← main
-      </button>
-      <h2 id="chat-title">
-        <template v-if="session">
-          <span class="target">{{ targetName }}</span>
-          <span v-if="agent" class="kind">{{ agent.kind }}</span>
-          <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
-          <span class="state" :class="session.activity" data-testid="chat-activity-state">{{
-            sessionState(session)
-          }}</span>
-        </template>
-        <template v-else>No session</template>
-      </h2>
-      <div v-if="session" class="head-tools">
-        <div v-if="served && thread" class="modes" role="group" aria-label="Stream">
-          <span class="label" aria-hidden="true">stream:</span>
-          <button
-            v-for="mode in ['messages', 'full'] as const"
-            :key="mode"
-            type="button"
-            :aria-pressed="thread.mode === mode"
-            :data-testid="`stream-${mode}`"
-            @click="setMode(mode)"
-          >
-            {{ mode }}
-          </button>
-        </div>
-        <div v-if="agent" class="pop">
-          <button
-            type="button"
-            class="chip"
-            :aria-expanded="popover === 'brief'"
-            data-testid="agent-brief"
-            @click="toggle('brief')"
-          >
-            brief
-          </button>
-          <div
-            v-if="popover === 'brief'"
-            class="popover wide brief"
-            role="dialog"
-            aria-label="Agent brief"
-          >
-            <p v-if="brief?.mission" data-testid="agent-mission">{{ brief.mission }}</p>
-            <p v-else-if="brief?.task" data-testid="agent-mission">{{ brief.task }}</p>
-            <p v-else class="muted">No brief.</p>
-            <ul v-if="brief?.attachments.length" data-testid="agent-attachments">
-              <li v-for="(part, index) in brief.attachments" :key="index">
-                {{ part.title }}{{ part.bytes != null ? ` · ${part.bytes} B` : ''
-                }}{{ part.missing ? ' · missing' : '' }}
-              </li>
-            </ul>
-          </div>
-        </div>
-        <div class="pop">
-          <button
-            type="button"
-            class="chip"
-            :aria-expanded="popover === 'references'"
-            data-testid="references-open"
-            @click="toggle('references')"
-          >
-            ref · {{ references.state.references.length }}
-          </button>
-          <div v-show="popover === 'references'" class="popover wide">
-            <ReferencesPanel :desk="desk" :references="references" :launcher="launcher" />
-          </div>
-        </div>
-        <div class="pop">
-          <button
-            type="button"
-            class="chip"
-            aria-label="More"
-            :aria-expanded="popover === 'menu'"
-            data-testid="chat-menu"
-            @click="toggle('menu')"
-          >
-            ⋯
-          </button>
-          <div v-show="popover === 'menu'" class="popover menu" role="menu">
-            <button type="button" role="menuitem" @click="openPalette">
-              Command palette <kbd>ctrl+k</kbd>
-            </button>
-            <button
-              v-if="canCompact"
-              type="button"
-              role="menuitem"
-              data-testid="compact"
-              :aria-label="`Compact ${targetName}`"
-              :disabled="state.connection !== 'open' || locked"
-              @click="compact"
-            >
-              Compact
-            </button>
-            <input
-              v-if="canCompact"
-              v-model="compactFocus"
-              class="focus"
-              data-testid="compact-focus"
-              placeholder="Compact focus"
-              aria-label="Optional compact focus"
-            />
-            <button
-              v-if="agent && served"
-              type="button"
-              role="menuitem"
-              class="danger"
-              data-testid="drop-agent"
-              @click="dropAgent"
-            >
-              {{ confirmDrop ? 'Confirm: drop this agent' : 'Drop this agent' }}
-            </button>
-          </div>
-        </div>
-      </div>
+      <slot name="lead" />
+      <h2 id="chat-title" class="sr">{{ session ? sessionName : 'No session' }}</h2>
+      <slot name="trail" />
     </header>
 
+    <ReferencesWindow
+      ref="references"
+      :desk="desk"
+      :references="props.references"
+      :launcher="launcher"
+    />
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
     <p v-else-if="archived" class="empty" data-testid="chat-archived">
       Archived: cleaned, cannot be resumed.
     </p>
-    <template v-else-if="interactive">
-      <p class="empty" data-testid="chat-interactive">
-        This session runs in its own terminal: the transcript is read-only here.
-        <template v-if="!session.can.takeOver"> It is attached to that terminal.</template>
-        <template v-else-if="state.connection === 'open'">
-          It is detached: the server can take it over, for good.
-          <button
-            type="button"
-            data-testid="take-over-session"
-            @click="takeOver"
-            @blur="confirmTakeOver = false"
-          >
-            {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach to the server' }}
-          </button>
-        </template>
-      </p>
-      <p v-if="takeOverError" class="hint" role="alert" data-testid="take-over-error">
+    <template v-else>
+      <ThreadPane
+        ref="threadPane"
+        :desk="desk"
+        :chat="chat"
+        :target="target"
+        :thread="thread"
+        :target-name="sessionName"
+        :agent="false"
+        :interactive="interactive"
+        :served="served"
+        :running="running"
+        :permissions="permissions"
+        :compacting="compacting"
+        @stop="stop"
+      />
+      <p
+        v-if="interactive && takeOverError"
+        class="hint"
+        role="alert"
+        data-testid="take-over-error"
+      >
         {{ takeOverError }}
       </p>
-      <ol ref="scroller" class="thread" role="log" data-testid="thread" @scroll="onScroll">
-        <li
-          v-if="(thread?.start ?? 0) > 0"
-          ref="spacer"
-          class="spacer"
-          :style="{ height: `${spacerHeight}px` }"
-          data-testid="thread-spacer"
-        >
-          <span class="sr">{{ spacerLabel }}</span>
-          <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
-            >Loading earlier messages…</span
-          >
-        </li>
-        <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-        <ThreadItem
-          v-for="(item, index) in items"
-          :key="item.id"
-          :item="item"
-          :label="label(index)"
-          :waiting="waitingOn"
-        />
-      </ol>
-    </template>
-    <template v-else>
-      <p v-if="detached" class="empty" data-testid="chat-detached">
-        <template v-if="dormant">Dormant: resuming brings it back. </template>
-        This server session is detached.
+      <p v-if="interactive" class="detached" data-testid="chat-interactive">
+        <template v-if="!session.can.takeOver">In a terminal · read-only</template>
+        <template v-else>
+          Detached from its terminal · a message moves it here for good
+          <template v-if="state.connection === 'open'">
+            ·
+            <button
+              type="button"
+              data-testid="take-over-session"
+              @click="takeOver"
+              @blur="confirmTakeOver = false"
+            >
+              {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach' }}
+            </button>
+          </template>
+        </template>
+      </p>
+      <p v-if="detached" class="detached" data-testid="chat-detached">
+        {{ dormant ? 'Dormant' : 'Detached' }} ·
         <button type="button" data-testid="resume-session" @click="resume">Resume</button>
       </p>
-      <ol
-        ref="scroller"
-        class="thread"
-        role="log"
-        aria-live="polite"
-        :aria-label="`Thread of ${targetName}`"
-        data-testid="thread"
-        @scroll="onScroll"
+      <p v-if="item && series && chat.field.text" class="kept" data-testid="item-kept">
+        Your text is kept: “{{ chat.field.text }}”
+      </p>
+      <ItemDock
+        :unsaved="unsavedItem"
+        v-if="item && series"
+        :key="series.state.revision"
+        ref="itemDock"
+        class="item-column"
+        :desk="desk"
+        :chat="chat"
+        :series="series"
+        :session="session.id"
+        :item="item"
+        @edit="(one) => emit('edit', one)"
+        @detail="(one) => emit('detail', one)"
+      />
+      <button
+        v-else-if="waiting > 0"
+        type="button"
+        class="count"
+        data-testid="waiting-counter"
+        @click="emit('pending')"
       >
-        <li
-          v-if="(thread?.start ?? 0) > 0"
-          ref="spacer"
-          class="spacer"
-          :style="{ height: `${spacerHeight}px` }"
-          data-testid="thread-spacer"
-        >
-          <span class="sr">{{ spacerLabel }}</span>
-          <span v-if="thread?.older === 'loading'" class="older" data-testid="thread-older"
-            >Loading earlier messages…</span
-          >
-        </li>
-        <li v-if="thread?.history === 'loading'" class="loading">Loading the history…</li>
-        <ThreadItem
-          v-for="(item, index) in items"
-          :key="item.id"
-          :item="item"
-          :label="label(index)"
-          :waiting="waitingOn"
-          @agent="(name) => emit('agent', name)"
-        />
-        <li
-          v-if="workRow"
-          class="working"
-          :class="{ waiting: workRow.waiting }"
-          data-testid="thread-working"
-        >
-          <span class="gutter">{{ targetName }}</span>
-          <span class="work">{{ workRow.text }}</span>
-        </li>
-      </ol>
-      <slot name="dock" />
-      <p v-if="editorNotice" class="hint" role="status" data-testid="editor-notice">
-        {{ editorNotice }}
-      </p>
-      <p v-if="routeNotice" class="hint" role="status" data-testid="route-notice">
-        {{ routeNotice }}
-      </p>
-      <p class="queue" data-testid="queue">
-        <span class="arrow">→ {{ targetName }}</span>
-        <span v-if="status" data-testid="status-line"> · {{ status }}</span>
-        <span v-if="compactWarning" class="warn" data-testid="compact-warning">
-          · {{ compactWarning }}</span
-        >
-        <span v-if="queueNote"> · {{ queueNote }}</span>
-        <span v-if="activity" class="act" role="status" data-testid="activity">
-          · {{ activity }}</span
-        >
-        <span v-else-if="failed" class="act failed" role="status" data-testid="activity">
-          · ⚠ turn failed
-        </span>
-      </p>
-      <p v-if="imageNotice" class="hint" role="status" data-testid="image-notice">
-        {{ imageNotice }}
-      </p>
-      <form
-        class="composer"
-        @submit.prevent="send"
-        @dragover="over"
-        @drop="drop"
-        @paste.capture="paste"
+        {{ waiting }} waiting on you <span>Alt+N to open</span>
+      </button>
+      <button
+        v-if="!item && unsaved"
+        type="button"
+        class="count"
+        data-testid="unsaved-plan"
+        @click="emit('plan')"
       >
-        <ul v-if="images.length > 0" class="chips" data-testid="image-chips">
-          <li v-for="image in images" :key="image.id" class="chip">
-            <img :src="imageUrl(image)" alt="pasted image" />
-            <button
-              type="button"
-              aria-label="Remove image"
-              data-testid="image-remove"
-              @click="removeImage(image.id)"
-            >
-              ×
-            </button>
-          </li>
-        </ul>
-        <Composer
-          ref="composer"
-          v-model="draft"
-          :vim="vimStore.on"
-          :label="`Message to ${targetName}`"
-          :placeholder="`write to ${targetName} · @agent for a direct message · /agent to launch`"
-          :disabled="state.connection !== 'open' || locked"
-          @send="send"
-          @mode="vimMode = $event"
-          @keydown="key"
+        Unsaved plan edit of {{ unsaved }} <span>Ctrl+O to reopen</span>
+      </button>
+      <!-- Hidden, not removed: what is being written comes back, images included. -->
+      <div v-show="!item" class="composer-pane">
+        <ComposerPane
+          ref="composerPane"
+          :desk="desk"
+          :chat="chat"
+          :launcher="launcher"
+          :references="props.references"
+          :actions="actions"
+          :session="session"
+          :target="target"
+          :thread="thread"
+          :target-name="sessionName"
+          :recipient="sessionName"
+          :interactive="interactive"
+          :served="served"
+          :running="running"
+          :attach="attachToServer"
+          @sent="threadPane?.followBottom()"
         />
-        <ul v-if="draftsOpen && draftList.length > 0" class="drafts" data-testid="drafts">
-          <li v-for="item in draftList" :key="item.id" data-testid="draft">
-            <span class="label">{{ draftLabel(item) }}</span>
-            <button type="button" data-testid="draft-edit" @click="pickDraft(item)">Edit</button>
-            <button
-              type="button"
-              data-testid="draft-send"
-              :disabled="state.connection !== 'open' || locked"
-              @click="sendDraft(item)"
-            >
-              Send
-            </button>
-            <button
-              type="button"
-              data-testid="draft-delete"
-              :aria-label="`Delete draft: ${draftLabel(item)}`"
-              @click="removeDraft(item)"
-            >
-              ×
-            </button>
-          </li>
-        </ul>
-        <div class="foot">
-          <span class="modes">
-            <button
-              type="button"
-              class="vim-toggle"
-              data-testid="vim-toggle"
-              :aria-pressed="vimStore.on"
-              title="Vim mode: Esc for normal mode, Esc again to leave the composer"
-              @click="toggleVim"
-            >
-              vim
-            </button>
-            <span v-if="vimStore.on" class="vim" data-testid="vim-mode">{{
-              vimMode.toUpperCase()
-            }}</span>
-            <button
-              v-if="draftList.length > 0"
-              type="button"
-              class="vim-toggle"
-              data-testid="drafts-toggle"
-              :aria-expanded="draftsOpen"
-              title="Drafts set aside with Ctrl+S"
-              @click="draftsOpen = !draftsOpen"
-            >
-              drafts {{ draftList.length }}
-            </button>
-            <button
-              v-if="desk.platform.id === 'tauri' && imagesAccepted"
-              type="button"
-              class="vim-toggle"
-              data-testid="pick-image"
-              title="Attach images from disk"
-              @click="pickImages"
-            >
-              image
-            </button>
-          </span>
-          <span class="actions">
-            <button
-              v-if="running"
-              type="button"
-              class="stop"
-              data-testid="interrupt"
-              :aria-label="`Stop ${targetName}`"
-              aria-keyshortcuts="Alt+X"
-              @click="stop"
-            >
-              Stop <kbd>Alt+X</kbd>
-            </button>
-            <button
-              type="submit"
-              data-testid="send"
-              :aria-label="`Send to ${targetName}`"
-              :disabled="
-                (!draft.trim() && images.length === 0) || state.connection !== 'open' || locked
-              "
-            >
-              Send ↵
-            </button>
-          </span>
-        </div>
-      </form>
+      </div>
     </template>
   </section>
 </template>
@@ -1099,389 +287,98 @@ function setMode(mode: StreamMode): void {
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  font-size: var(--fs, 12px);
-  color: var(--fg, #e6e6e3);
+  font-size: var(--fs);
+  color: var(--fg);
 }
 header {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border, #2c2e34);
-  background: var(--panel, #17181b);
-}
-h2 {
-  margin: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: var(--fs-l, 13px);
-  font-weight: 600;
-  min-width: 0;
-}
-.target {
-  font-family: var(--mono);
-}
-.kind,
-.state {
-  font-size: var(--fs-s, 11px);
-  font-weight: normal;
-  color: var(--muted, #9c9c96);
-}
-.state.waiting {
-  color: var(--warning, #f59e0b);
-}
-.run {
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  font-weight: normal;
-  color: var(--muted, #9c9c96);
-}
-.back {
-  all: unset;
-  cursor: pointer;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--accent, #f59e0b);
-}
-.head-tools {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.modes {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  font-size: var(--fs-s, 11px);
-}
-.modes .label {
-  color: var(--muted, #9c9c96);
-  margin-right: 4px;
-}
-.modes button,
-.chip {
-  border: 1px solid var(--border, #2c2e34);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 1px 7px;
-  font: inherit;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
-}
-.modes button[aria-pressed='true'],
-.chip[aria-expanded='true'] {
-  background: var(--panel-2, #1c1d21);
-  border-color: var(--accent, #f59e0b);
-  color: var(--fg, #e6e6e3);
-}
-.warn {
-  color: var(--accent, #f59e0b);
-}
-.pop {
-  position: relative;
-}
-.popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 5;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--panel-2, #1c1d21);
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  padding: 6px;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
-}
-.popover.wide {
-  width: 360px;
-  font-family: var(--sans);
-  padding: 0;
-}
-.brief {
-  gap: 6px;
-  padding: 8px;
-  font-family: var(--sans);
-  font-size: var(--fs, 12px);
-  max-height: 50vh;
-  overflow-y: auto;
-}
-.brief p {
-  margin: 0;
-  white-space: pre-wrap;
-}
-.brief ul {
-  margin: 0;
-  padding-left: 16px;
-}
-.brief .muted {
-  color: var(--muted, #9c9c96);
-}
-.menu button {
-  all: unset;
-  cursor: pointer;
-  display: flex;
   justify-content: space-between;
-  gap: 16px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-family: var(--sans);
-  font-size: var(--fs, 12px);
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: var(--panel, #17181b);
-}
-.menu button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.menu .danger {
-  color: var(--danger, #f87171);
-}
-kbd {
-  font-family: var(--mono);
-  color: var(--muted, #9c9c96);
-}
-.empty {
-  padding: 2rem 1rem;
-  color: var(--muted, #9c9c96);
-}
-.thread {
-  flex: 1;
-  overflow-y: auto;
-  list-style: none;
-  margin: 0;
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: var(--fs-l, 13px);
-  background: var(--bg, #131417);
-}
-.loading {
-  color: var(--muted, #9c9c96);
-}
-.spacer {
-  flex: none;
-  position: relative;
-}
-.older {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
+  padding: 10px 10px 0;
 }
 .sr {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.working {
-  display: grid;
-  grid-template-columns: 90px minmax(0, 1fr);
-  column-gap: 14px;
-  align-items: baseline;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
+.chat > .item-column,
+.count,
+.detached,
+.hint,
+.kept,
+.composer-pane {
+  width: min(var(--column) - 2 * var(--column-pad), 100% - 2 * var(--column-pad));
+  margin-inline: auto;
 }
-.working .gutter {
-  text-align: right;
+.chat > .item-column {
+  box-sizing: border-box;
+}
+.composer-pane {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 10px;
+}
+.count {
+  box-sizing: border-box;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: var(--fs-xl);
+}
+.count span {
+  margin-left: 6px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--fs);
+}
+.count:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.kept {
+  flex: none;
+  margin-block: 8px 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--muted);
 }
-.working .work {
-  overflow-wrap: anywhere;
+.empty {
+  flex: 1;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
 }
-.working:not(.waiting) .work {
-  animation: pulse 1.4s ease-in-out infinite;
+.detached {
+  flex: none;
+  height: 32px;
+  margin-block: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 32px;
+  color: var(--muted);
 }
-.working.waiting .work {
-  color: var(--accent, #f59e0b);
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .working .work {
-    animation: none;
-  }
-}
-.focus {
-  font: inherit;
-  color: inherit;
-  background: var(--bg, #131417);
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 4px;
-  padding: 2px 6px;
+.detached button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
 }
 .hint {
-  margin: 0;
-  padding: 0 14px;
-  color: var(--danger, #f87171);
-  font-size: var(--fs-s, 11px);
-}
-.queue {
-  margin: 0;
-  padding: 4px 14px;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  color: var(--muted, #9c9c96);
-  border-top: 1px solid var(--border, #2c2e34);
-}
-.queue .arrow {
-  color: var(--fg-2, #c9c9c4);
-}
-.queue .act.failed {
-  color: var(--danger, #f87171);
-}
-.composer {
-  margin: 0 14px 12px;
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  background: var(--panel, #17181b);
-}
-.composer:focus-within {
-  border-color: var(--accent, #f59e0b);
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 6px 8px 0;
-  list-style: none;
-}
-.chip {
-  position: relative;
-}
-.chip img {
-  display: block;
-  height: 48px;
-  max-width: 96px;
-  object-fit: cover;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong, #3a3c43);
-}
-.chip button {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  line-height: 14px;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: var(--panel, #17181b);
-  color: inherit;
-  cursor: pointer;
-}
-.drafts {
-  margin: 0;
-  padding: 4px 8px 0;
-  list-style: none;
-  max-height: 10rem;
-  overflow-y: auto;
-}
-.drafts li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.drafts .label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted, #9c9c96);
-}
-.drafts button {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 0 8px;
-  font: inherit;
-  cursor: pointer;
-}
-.drafts button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-}
-.vim {
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  letter-spacing: 0.06em;
-  color: var(--muted, #9c9c96);
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 3px;
-  padding: 0 5px;
-}
-.modes {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.actions {
-  display: flex;
-  gap: 6px;
-}
-.foot .vim-toggle {
-  padding: 0 6px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs, 10px);
-  color: var(--muted, #9c9c96);
-  border-color: var(--border, #2c2e34);
-}
-.foot .vim-toggle[aria-pressed='true'] {
-  color: var(--fg, #e6e6e3);
-  border-color: var(--accent, #f59e0b);
-}
-.foot button {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 2px 10px;
-  font: inherit;
-  cursor: pointer;
-}
-.foot button[type='submit']:not(:disabled) {
-  background: var(--accent, #f59e0b);
-  border-color: var(--accent, #f59e0b);
-  color: #1a1204;
-}
-.foot button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  margin-block: 0;
+  color: var(--danger);
+  font-size: var(--fs-s);
 }
 button:focus-visible {
-  outline: 2px solid var(--accent, #f59e0b);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 </style>

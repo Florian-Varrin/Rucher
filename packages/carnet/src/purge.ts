@@ -40,6 +40,8 @@ export function purgeSessions(ctx: Ctx, keepId: string, days: number): string[] 
       const statement = ctx.db.prepare(`DELETE FROM ${table} WHERE session = ?`);
       for (const id of ids) statement.run(id);
     }
+    const orphan = ctx.db.prepare('UPDATE sessions SET parent_id = NULL WHERE parent_id = ?');
+    for (const id of ids) orphan.run(id);
     const deleteSession = ctx.db.prepare('DELETE FROM sessions WHERE id = ?');
     for (const id of ids) deleteSession.run(id);
     return ids;

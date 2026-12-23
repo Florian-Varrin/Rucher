@@ -205,7 +205,7 @@ export function suggestLaunch(
   const runSource = !run
     ? 'unresolved'
     : run.source === 'parent'
-      ? "the main's"
+      ? "the session's"
       : `${run.key} (${sourceLabel(run.source)})`;
   if (input.effort && model && host.efforts && !host.efforts(model).includes(input.effort)) {
     problems.push(`${model} does not take effort ${input.effort}`);

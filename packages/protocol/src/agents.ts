@@ -112,6 +112,8 @@ export type QuestionData = z.infer<typeof QuestionSchema>;
 // carries its kind.
 export const FindingRouteOptionSchema = z.object({
   route: z.string(),
+  // What a client shows for the route, when the route's own word is not for the human.
+  label: z.string().optional(),
   decision: z.enum(FINDING_DECISIONS),
   kind: z.string().optional(),
 });
@@ -228,7 +230,14 @@ export const ReportSummarySchema = z.object({
     })
     .optional(),
   worktree: z
-    .object({ done: lines, deviations: lines, risks: lines, commitMessage: lines })
+    .object({
+      done: lines,
+      deviations: lines,
+      risks: lines,
+      commitMessage: lines,
+      // Why Apply is not offered: the agent changed nothing.
+      nothingToApply: z.string().optional(),
+    })
     .optional(),
   recommendedThen: RecommendedThenSchema.optional(),
   // The then steps its next action offers, the one it leads with first.
@@ -237,6 +246,8 @@ export const ReportSummarySchema = z.object({
   options: z.array(NextOptionSchema),
   // The report's opening, when it holds none of the contract sections.
   excerpt: lines.optional(),
+  // For a client only: what the agent handed in, whole, in markdown (a plan as answered).
+  document: z.string().optional(),
   // Why its environment stopped it, and what it tried.
   blocked: lines.optional(),
   next: z.string().optional(),
@@ -271,6 +282,8 @@ export const AgentCreateParamsSchema = z.object({
   workflowRun: z.number().int().positive().optional(),
   // The steps that follow `kind`, fixed now: an inline workflow. Not with a workflow or a run.
   then: z.array(ChainStepSchema).optional(),
+  // An open job's number or name, or the name of a new one.
+  job: z.union([z.number().int().positive(), z.string().min(1)]).optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),
   ...launchFields,
@@ -549,6 +562,8 @@ export const MainContextEventSchema = z.object({
   lines: z.array(z.string()),
   via: z.enum(['prompt', 'tool-result', 'compaction']),
   at: z.string(),
+  // The message they went with, when they went with one.
+  messageId: z.string().optional(),
 });
 
 // The launch proposal's defaults, resolved as agent.create would, without starting anything.

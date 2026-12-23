@@ -20,6 +20,7 @@ export type {
   Capabilities,
   ContextGauge,
   ToolCategory,
+  HarnessCommand,
   LiveUsage,
   Effort,
   ModelInfo,
@@ -28,7 +29,13 @@ export type {
   RunnerInput,
   StartOpts,
 } from './harness.ts';
-export { type ChatContext, type ChatInput, type ChatTarget, parseChatInput } from './chat.ts';
+export {
+  type ChatContext,
+  type ChatInput,
+  type ChatTarget,
+  parseChatInput,
+  slashName,
+} from './chat.ts';
 export {
   type Client,
   type ClientOptions,
@@ -114,6 +121,15 @@ export {
   WorkflowStepSchema,
 } from './kinds.ts';
 export { type EventName, type EventPayload, EVENTS, type Events, isEventName } from './events.ts';
+export {
+  imageMark,
+  imageMarks,
+  type ImageNumbers,
+  imageRange,
+  renumberImages,
+  replaceImageMarks,
+  shownMessage,
+} from './image-marks.ts';
 export { createLineDecoder, encodeLine, type LineDecoder, MAX_LINE_LENGTH } from './framing.ts';
 export {
   classify,
@@ -182,5 +198,6 @@ export { PROTOCOL_VERSION } from './version.ts';
 export * from './agents.ts';
 export * from './attachments.ts';
 export * from './catalog.ts';
+export * from './pending.ts';
 export * from './server.ts';
 export * from './state.ts';

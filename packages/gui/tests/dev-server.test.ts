@@ -8,12 +8,9 @@ import { scriptedHarness, scriptedHistory, type Transcripts } from '../dev/harne
 import { REPOS, seed, seedServerSession, specPath, WORKSPACE } from '../dev/seed.ts';
 import { createLauncher } from '../src/launch/store.ts';
 import type { Client } from '@rucher/protocol';
-import { DISCUSS } from '@rucher/protocol';
 import { permissionAnswers } from '../src/desk/permission.ts';
-import { LATER, nextQuestion } from '../src/questions/questions.ts';
+import { createSeries } from '../src/item/store.ts';
 import { createReport } from '../src/report/store.ts';
-import { createTriage } from '../src/triage/store.ts';
-import { queued, routeDecision, toRoute } from '../src/triage/triage.ts';
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 
@@ -106,84 +103,50 @@ test('the seeded dev server serves its agents and the pending permissions', asyn
   ]);
 });
 
-test("the questions card's answers go one by one: later, discuss, then answered", async () => {
+test('a series answers one item after the other through the server', async () => {
   const { client, sessions } = await seeded();
   const session = sessions.get('deps')!;
-  const target = { session, agent: 'cache-keys' };
-  const list = () => client.request('questions.list', { ...target, all: true });
-  let { questions, discussing } = await list();
-  const putOff = new Set<number>();
-  let current = nextQuestion(questions, discussing, putOff)!;
-  expect(current.options.map((option) => option.label)).toEqual(['ioredis', 'node-redis', 'Later']);
-  await client.request('questions.answer', { ...target, answers: [{ n: 1, answer: LATER }] });
-  putOff.add(1);
-  ({ questions, discussing } = await list());
-  current = nextQuestion(questions, discussing, putOff)!;
-  expect(current.n).toBe(2);
-  expect(current.options.map((option) => option.answer)).toEqual([
-    'The route and its query',
-    null,
-    LATER,
-  ]);
-  const discussed = await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 2, answer: DISCUSS }],
+  await client.request('state.subscribe', {});
+  let items = (await client.request('pending.list', { session })).items;
+  const refresh = async () => {
+    items = (await client.request('pending.list', { session })).items;
+  };
+  const kept: string[] = [];
+  const series = createSeries({
+    desk: {
+      request: client.request.bind(client) as never,
+      refresh,
+    },
+    chat: { keepUnsent: async (_, content) => void kept.push(content.text) },
+    items: () => items,
+    now: () => 0,
   });
-  expect(discussed.discussing).toEqual([2]);
-  ({ questions, discussing } = await list());
-  expect(nextQuestion(questions, discussing, new Set())!.n).toBe(2);
-  await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 2, answer: 'The route only' }],
-  });
-  const done = await client.request('questions.answer', {
-    ...target,
-    answers: [{ n: 1, answer: questions[0]!.options[0]!.answer! }],
-  });
-  expect([done.open, done.status]).toEqual([0, 'review']);
-  await closed(client);
-});
+  series.open(session);
+  const types: string[] = [];
+  while ((series.state.item?.id ?? null) && types.length < 4) {
+    const item = items.find((one) => one.id === (series.state.item?.id ?? null))!;
+    types.push(item.type);
+    const option = item.options.find((one) => one.ask.length === 0 && one.role !== 'discuss')!;
+    await series.reply({ option: option.id });
+    expect(series.state.error).toBeNull();
+    series.state.armedAt = 0;
+  }
+  expect(types.slice(0, 2)).toEqual(['permission', 'permission']);
+  expect(types).toHaveLength(4);
+  expect(kept).toEqual([]);
 
-test('the triage card decides, routes, and the server launches the planned agent', async () => {
-  const { client, sessions } = await seeded();
-  const session = sessions.get('deps')!;
-  const target = { session, agent: 'cache-check' };
-  const triage = createTriage({ request: client.request.bind(client) as never });
-  let listed = await triage.list(session, 'cache-check');
-  expect(listed.routes).toEqual([
-    'send back',
-    'in main',
-    'implement',
-    'promote implement',
-    'plan',
-    'research',
-  ]);
-  expect(queued(listed.findings).map((finding) => finding.n)).toEqual([1, 2, 3]);
-  await triage.decide(
+  const next = (series.state.item?.id ?? null)!;
+  series.write(next, 'typed, then answered elsewhere');
+  await client.request('pending.reply', {
     session,
-    'cache-check',
-    [1, 2].map((n) => ({ n, decision: 'fix' as const })),
-  );
-  await triage.decide(session, 'cache-check', [
-    { n: 3, decision: 'ignored', reason: 'named once' },
-  ]);
-  listed = await triage.list(session, 'cache-check');
-  const routing = toRoute(listed.findings);
-  const spawned = routing[1]!;
-  const name = await triage.agentName(session, 'implement', spawned.text);
-  expect(name).toEqual(expect.any(String));
-  const decisions = routing.map((finding) => {
-    return routeDecision(finding, { route: finding.recommendedRoute!, name: name ?? '' });
+    item: next,
+    option: items.find((one) => one.id === next)!.options[0]!.id,
   });
-  expect(decisions).toEqual([
-    { n: 1, decision: 'sent' },
-    { n: 2, decision: 'spawned', agent: name, kind: 'implement' },
-  ]);
-  const result = await triage.decide(session, 'cache-check', decisions);
-  expect([result.outcome, result.sent]).toEqual(['closed', [1]]);
-  expect(result.launched.length + result.proposals.length).toBe(1);
-  const findings = await client.request('findings.list', { ...target, all: true });
-  expect(findings.findings.find((finding) => finding.n === 2)?.spawnName).toBe(name);
+  await series.reply({ text: 'typed, then answered elsewhere' });
+  expect([series.state.item?.id, series.state.frozen]).toEqual([next, 'gone']);
+  series.skip();
+  expect(kept).toEqual(['typed, then answered elsewhere']);
+  expect(series.state.item?.id ?? null).not.toBe(next);
   await closed(client);
 });
 
@@ -247,6 +210,7 @@ test('the scripted main streams reasoning, tools and its reply, and keeps a tran
   });
   await done;
   expect(events.filter((event) => event !== 'chat.delta')).toEqual([
+    'chat.message',
     'chat.reasoning',
     'chat.tool Read:started',
     'chat.tool Read:done',
@@ -296,7 +260,7 @@ test('an agent launched from a client runs its own thread, and its launch reache
   const replies: string[] = [];
   const waiters: (() => void)[] = [];
   client.on('chat.message', (event) => {
-    if (event.agent !== 'cache-lib') return;
+    if (event.agent !== 'cache-lib' || event.role === 'user') return;
     replies.push(event.text);
     waiters.shift()?.();
   });
@@ -311,7 +275,9 @@ test('an agent launched from a client runs its own thread, and its launch reache
   expect(launch).toHaveLength(1);
   expect(launch![0]).toContain('cache-lib');
   const main = (await client.request('chat.history', { session })).messages;
-  expect(main[0]!.text).toMatch(/^<rucher-context>\n.*cache-lib[\s\S]*<\/rucher-context>\n\nask /);
+  // Job lines stand among the messages of a history.
+  const asked = main.find((message) => message.text.startsWith('ask '));
+  expect(asked?.context?.join('\n')).toContain('cache-lib');
 
   const answered = replied();
   await client.request('chat.send', {

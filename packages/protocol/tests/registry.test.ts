@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vite-plus/test';
 import {
   ChatMessageSchema,
+  JobLineSchema,
   EVENTS,
   isEventName,
   isMethodName,
@@ -37,6 +38,9 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'session.resume',
     'session.close',
     'session.archive',
+    'session.rename',
+    'job.rename',
+    'job.stop',
     'launch.suggest',
     'launch.request',
     'launch.prepare',
@@ -53,9 +57,13 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'agent.next',
     'queue.reorder',
     'chat.send',
+    'chat.edit',
+    'chat.force',
+    'chat.withdraw',
     'chat.interrupt',
     'chat.compact',
     'chat.history',
+    'chat.commands',
     'questions.list',
     'questions.answer',
     'findings.list',
@@ -64,6 +72,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'discussion.list',
     'discussion.settle',
     'permission.resolve',
+    'pending.list',
+    'pending.reply',
     'kinds.list',
     'kinds.show',
     'kinds.check',
@@ -81,6 +91,8 @@ test('final entries carry schemas, drafts name who fills them', () => {
     'ref.list',
     'ref.remove',
     'find',
+    'plan.show',
+    'plan.save',
   ]);
 });
 
@@ -185,15 +197,36 @@ test('no source still names the server by its old name', () => {
   }
 });
 
-test("a history entry may be a line of the agents' log, about an agent", () => {
-  const entry = {
-    id: 'line-1',
-    role: 'assistant',
-    text: 'finished · apply',
-    at: '2026-12-06T10:00:01.000Z',
-    kind: 'agent',
-    about: 'cache-tests',
-    context: [],
+test('a history entry may stand for a job line, told whole beside the page', () => {
+  const at = '2026-12-06T10:00:01.000Z';
+  const entry = { id: 'job-3', role: 'assistant', text: 'redis-plan is planning', at, context: [] };
+  expect(ChatMessageSchema.safeParse({ ...entry, kind: 'job' }).success).toBe(true);
+  const line = {
+    id: 'job-3',
+    job: 3,
+    title: 'Redis',
+    text: entry.text,
+    at,
+    events: [{ id: 'e1', agent: 'redis-plan', text: 'is planning', at, pending: true }],
   };
-  expect(ChatMessageSchema.safeParse(entry).success).toBe(true);
+  expect(JobLineSchema.parse(line)).toEqual(line);
+});
+
+test('a history entry may be a reply line, which says what the session read', () => {
+  const entry = { id: 'reply-1', role: 'assistant', text: '', at: null, context: [] };
+  const reply = {
+    id: 'reply-1',
+    item: 'question:3:1',
+    job: 3,
+    at: '2026-12-06T10:00:06.000Z',
+    to: { type: 'agent', name: 'redis-plan' },
+    text: 'ioredis → redis-plan',
+    sent: 'Use ioredis',
+    state: 'sent',
+  };
+  expect(ChatMessageSchema.parse({ ...entry, kind: 'reply', reply }).reply).toEqual(reply);
+  for (const received of [null, { at: reply.at, text: 'redis-plan finished' }]) {
+    const line = { ...entry, kind: 'reply', reply, received };
+    expect(ChatMessageSchema.parse(line)).toEqual(line);
+  }
 });

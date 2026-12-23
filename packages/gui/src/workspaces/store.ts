@@ -4,10 +4,13 @@ import { treeOf } from '../tree/tree.ts';
 
 const KEY = 'rucher.gui.workspaces';
 
+// The session only: coming back to a workspace shows its main, never an agent.
+type Remembered = Pick<Target, 'session'>;
+
 interface Saved {
   open: string[];
   active: string | null;
-  selected: Record<string, Target>;
+  selected: Record<string, Remembered>;
 }
 
 function readSaved(storage: Pick<Storage, 'getItem'> | undefined): Saved | null {
@@ -16,13 +19,10 @@ function readSaved(storage: Pick<Storage, 'getItem'> | undefined): Saved | null 
     if (!raw || !Array.isArray(raw.open)) return null;
     const open = [...new Set(raw.open.filter((name) => typeof name === 'string'))];
     const active = typeof raw.active === 'string' && open.includes(raw.active) ? raw.active : null;
-    const selected: Record<string, Target> = {};
+    const selected: Record<string, Remembered> = {};
     for (const [name, target] of Object.entries(raw.selected ?? {})) {
       if (target && typeof target.session === 'string') {
-        selected[name] = {
-          session: target.session,
-          agent: typeof target.agent === 'string' ? target.agent : null,
-        };
+        selected[name] = { session: target.session };
       }
     }
     return { open, active: active ?? open[0] ?? null, selected };
@@ -86,11 +86,11 @@ export function createWorkspaces(
       ?.name;
   }
 
-  function remember(name: string, target: Target): void {
-    state.selected[name] = { session: target.session, agent: target.agent };
+  function remember(name: string, target: Remembered): void {
+    state.selected[name] = { session: target.session };
   }
 
-  function reveal(target: Target): void {
+  function reveal(target: Target & { agent: null }): void {
     const name = workspaceOf(target.session);
     if (name) {
       open(name);
@@ -101,15 +101,8 @@ export function createWorkspaces(
   }
 
   function badge(name: string): number {
-    const view = desk.state.snapshot?.workspaces.find((item) => item.workspace === name);
-    if (!view) return 0;
-    const ids = new Set(view.sessions.map((session) => session.id));
-    const permissions = (desk.state.snapshot?.runners ?? [])
-      .filter((runner) => ids.has(runner.session))
-      .reduce((total, runner) => total + runner.permissions.length, 0);
-    return (
-      view.sessions.reduce((total, session) => total + session.waiting.length, 0) + permissions
-    );
+    const sessions = treeOf(desk.state).find((item) => item.name === name)?.sessions ?? [];
+    return sessions.reduce((total, session) => total + session.waiting, 0);
   }
 
   // A dormant or archived session is outside the tree unless selected: it belongs to the active tab
@@ -131,9 +124,11 @@ export function createWorkspaces(
     if (selected && inView(name, selected.session)) return;
     const remembered = state.selected[name];
     if (remembered && sessions.some((session) => session.id === remembered.session)) {
-      desk.select({ session: remembered.session, agent: remembered.agent });
+      desk.select({ session: remembered.session, agent: null });
       return;
     }
+    // Until the sessions are listed, the tree may still lack the one remembered.
+    if (remembered && desk.state.sessions.length === 0) return;
     const shown = sessions.filter((session) => session.age === 'recent' || session.age === 'past');
     const first = shown.find((session) => session.activity !== 'idle') ?? shown[0];
     if (first) desk.select({ session: first.id, agent: null });
@@ -222,7 +217,7 @@ export function createWorkspaces(
     known,
     opened: computed(() => state.open),
     active: computed(() => state.active),
-    selection: (name: string): Target | null => state.selected[name] ?? null,
+    selection: (name: string): Remembered | null => state.selected[name] ?? null,
     open,
     close,
     activate,

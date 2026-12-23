@@ -4,6 +4,7 @@ import { type Agent, deliverOf } from '@rucher/carnet';
 import { git, realPath, strictlyInside, SystemError, worktreesDirectory } from '@rucher/system';
 import type { Carnet } from '../carnet.ts';
 import type { WorkspaceProvider } from '../workspace-provider.ts';
+import { mainBranch } from './git-branches.ts';
 import { listWorktrees, type Worktree } from './git-clean.ts';
 import {
   branchPrefix,
@@ -88,6 +89,21 @@ export function removeAgentWorktree(worktree: AgentWorktree): void {
   }
 }
 
+// No uncommitted change, no untracked file, no commit past its base.
+export function worktreeUnchanged(agent: Agent): boolean {
+  if (!agent.worktree) return false;
+  try {
+    if (git(agent.worktree, ['status', '--porcelain', '--untracked-files=normal']).trim()) {
+      return false;
+    }
+    const base = agent.baseCommit ?? mainBranch(agent.worktree);
+    if (!base) return false;
+    return git(agent.worktree, ['rev-list', '--count', `${base}..HEAD`]).trim() === '0';
+  } catch {
+    return false;
+  }
+}
+
 // Once its work is committed on the main checkout, its worktree holds nothing more: only a worktree
 // under the run directory, and a branch git sees as merged, go.
 export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | undefined {
@@ -128,6 +144,7 @@ export function releaseAgentWorktree(carnet: Carnet, agent: Agent): string | und
 
 export const WORKTREE_PROVIDER: WorkspaceProvider = {
   release: releaseAgentWorktree,
+  unchanged: worktreeUnchanged,
   needed: (definition) => definition.access[0] === 'worktree',
   check: (carnet, session, input) => {
     worktreeRepo(carnet, session, input.name, input.kind, input.repo);

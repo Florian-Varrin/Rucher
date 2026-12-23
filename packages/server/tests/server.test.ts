@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { connect as connectSocket } from 'node:net';
@@ -6,6 +7,9 @@ import { Client as McpClient, StreamableHTTPClientTransport } from '@modelcontex
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { createWorkspace, interactiveHolder, openCarnetStore } from '@rucher/core';
 import {
+  PROTOCOL_VERSION,
+  type ChatTarget,
+  ERROR_CODES,
   type Client,
   type EventName,
   type EventPayload,
@@ -172,10 +176,10 @@ test('a created session runs its main: chat, turn, history, close', async () => 
   expect(runner.opts.systemAppend).toContain('cache');
 
   const reasoning = next(client, 'chat.reasoning');
-  const reply = next(client, 'chat.message');
+  const reply = next(client, 'chat.message', (payload) => payload.role === 'assistant');
   expect(
     await client.request('chat.send', { session: 'cache', target: { to: 'main' }, text: 'hi' }),
-  ).toEqual({ accepted: true });
+  ).toEqual({ accepted: true, messageId: expect.any(String), state: 'sent' });
   expect(await reply).toMatchObject({ session: session.id, role: 'assistant', text: 'echo: hi' });
   expect((await reasoning).text).toBe('thinking');
 
@@ -430,6 +434,8 @@ test('agents, reports, questions and findings read through the socket, and answe
     messages: [],
     start: 0,
     total: 0,
+    queued: [],
+    nextImage: 1,
   });
 });
 
@@ -698,7 +704,7 @@ test('a catch-up subscribe answers first, then sends the changes it missed', asy
   stops.unshift(() => Promise.resolve(void socket.destroy()));
   const send = (id: number, method: string, params: unknown) =>
     socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  send(1, 'initialize', { protocolVersion: 3, client: { name: 'raw' } });
+  send(1, 'initialize', { protocolVersion: PROTOCOL_VERSION, client: { name: 'raw' } });
   send(2, 'state.subscribe', { since: seq });
   await vi.waitFor(() => expect(lines.some((line) => line.method === 'changes')).toBe(true));
   const result = lines.findIndex((line) => line.id === 2);
@@ -812,6 +818,26 @@ test('a failed reopen keeps an existing session that has no conversation yet', a
   store.close();
 });
 
+test('a message to a detached server session reopens it', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name: 'detached',
+    kind: 'active',
+  });
+  const closed = await client.request('session.close', { session: 'detached' });
+  expect(closed.session).toMatchObject({ holder: 'none', can: { message: true } });
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'main' },
+    text: 'go on',
+  });
+  const listed = (await client.request('session.list', { workspace: 'shop' })).sessions;
+  expect(listed.find((item) => item.id === session.id)).toMatchObject({ holder: 'server' });
+  expect(harness.runners.at(-1)!.sent.at(-1)!.text).toContain('go on');
+});
+
 test('an agent on a closed session reopens its main, and starts even when the main cannot', async () => {
   const { server, harness, env } = await boot();
   const client = await connect(server);
@@ -872,7 +898,7 @@ test('a runner that never stops is released once the close times out', async () 
     attachedTo: null,
   });
   expect((await client.request('server.status', {})).runners).toBe(0);
-  const reply = next(client, 'chat.message');
+  const reply = next(client, 'chat.message', (payload) => payload.role === 'assistant');
   await client.request('chat.send', { session: 'stuck', target: { to: 'main' }, text: 'back' });
   expect((await reply).text).toBe('echo: back');
 });
@@ -1111,7 +1137,7 @@ test('a client on another protocol is refused with the server version and its lo
   const idle = await rawInitialize(server, 1);
   expect(idle.error).toMatchObject({
     code: -32001,
-    data: { server: 3, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
+    data: { server: PROTOCOL_VERSION, client: 1, version: '0.0.0-test', runners: 0, busy: 0 },
   });
 
   await client.request('session.create', { workspace: 'shop', name: 'gate', kind: 'active' });
@@ -1139,3 +1165,209 @@ async function rawInitialize(
     );
   });
 }
+
+test('a draft method answers NOT_SUPPORTED', async () => {
+  const { server } = await boot();
+  const client = await connect(server);
+  await expect(client.request('waves.launch', {})).rejects.toMatchObject({
+    code: ERROR_CODES.NOT_SUPPORTED,
+  });
+});
+
+test("a message sent during the main's turn is queued, and told where the main reads it", async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'queue', kind: 'active' });
+  const runner = harness.runners.at(-1)!;
+  const events: string[] = [];
+  client.on('chat.queued', (event) => events.push(`queued ${event.text}`));
+  client.on('chat.withdrawn', (event) => events.push(`${event.reason} ${event.text}`));
+  client.on('chat.message', (event) => {
+    events.push(`${event.role} ${event.text}`);
+  });
+  const ids = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
+  const send = (text: string, messageId: string) =>
+    client.request('chat.send', {
+      session: 'queue',
+      target: { to: 'main' },
+      text,
+      messageId,
+      mode: 'steer',
+    });
+  const waiting = async () =>
+    (await client.request('chat.history', { session: 'queue' })).queued?.map((item) => item.text);
+  const turn = async () =>
+    (await client.request('state.snapshot', {})).runners.find((item) => item.agent === null)
+      ?.activity;
+
+  expect(await send('ask first', ids[0])).toMatchObject({ messageId: ids[0], state: 'sent' });
+  runner.holding = true;
+  expect(await send('second', ids[1])).toMatchObject({ messageId: ids[1], state: 'forced' });
+  await send('third', ids[2]);
+  await send('fourth', ids[3]);
+  expect(events).toEqual(['user ask first', 'queued second', 'queued third', 'queued fourth']);
+  expect(await waiting()).toEqual(['second', 'third', 'fourth']);
+
+  await runner.read('mid-turn');
+  const withdraw = (messageId: string) =>
+    client.request('chat.withdraw', { session: 'queue', messageId });
+  expect(await withdraw(ids[2])).toEqual({ withdrawn: true });
+  expect(await withdraw(ids[1])).toEqual({ withdrawn: false });
+  expect(events.slice(4)).toEqual(['user second', 'withdrawn third']);
+
+  runner.report({ type: 'turn-end', reason: 'done' });
+  expect(await turn()).toBe('working');
+  await runner.read('prompt');
+  await vi.waitFor(() => expect(events).toContain('assistant echo: fourth'));
+  expect(events.slice(6)).toEqual(['user fourth', 'assistant echo: fourth']);
+  await vi.waitFor(async () => expect(await turn()).toBe('idle'));
+  expect(await waiting()).toEqual([]);
+
+  await send('ask again', randomUUID());
+  await send('unread', randomUUID());
+  await client.request('session.close', { session: 'queue' });
+  expect(await waiting()).toEqual(['unread']);
+});
+
+test('a turn that waits on a message taken back ends with it', async () => {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  await client.request('session.create', { workspace: 'shop', name: 'back', kind: 'active' });
+  const runner = harness.runners.at(-1)!;
+  const messageId = randomUUID();
+  await client.request('chat.send', { session: 'back', target: { to: 'main' }, text: 'ask go' });
+  runner.holding = true;
+  await client.request('chat.send', {
+    session: 'back',
+    target: { to: 'main' },
+    text: 'more',
+    messageId,
+    mode: 'steer',
+  });
+  runner.report({ type: 'turn-end', reason: 'done' });
+  await client.request('chat.withdraw', { session: 'back', messageId });
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners.map((item) => item.activity)).toEqual(['idle']);
+});
+
+// A server session with an agent at work, and what clients hear of its compactions.
+async function compactions(name: string) {
+  const { server, harness } = await boot();
+  const client = await connect(server);
+  const { session } = await client.request('session.create', {
+    workspace: 'shop',
+    name,
+    kind: 'active',
+  });
+  const created = await client.request('agent.create', {
+    session: session.id,
+    name: 'look',
+    task: 'Look',
+    kind: 'research',
+    mode: 'cold',
+    mission: 'ask look',
+  });
+  const main = harness.runners.find((runner) => runner.opts.agent === undefined)!;
+  const agent = harness.runners.find((runner) => runner.opts.agent?.id === created.agent.id)!;
+  const events: unknown[] = [];
+  client.on('chat.compacting', (event) => events.push([event.agent ?? 'main', event.active]));
+  client.on('chat.message', (event) => {
+    if (event.kind === 'event') events.push([event.agent ?? 'main', event.messageId, event.text]);
+  });
+  const compacting = async () =>
+    (await client.request('state.snapshot', {})).runners
+      .filter((runner) => runner.compacting)
+      .map((runner) => runner.agent);
+  return { client, session, main, agent, events, compacting };
+}
+
+test('a compaction is told while it runs, then leaves its line, in the main and in an agent', async () => {
+  const { main, agent, events, compacting } = await compactions('packed');
+  main.report({ type: 'compacting', active: true });
+  agent.report({ type: 'compacting', active: true });
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null, 'look']));
+  main.report({ type: 'compacting', active: false });
+  main.report({
+    type: 'compacted',
+    id: 'b1',
+    trigger: 'manual',
+    preTokens: 180_000,
+    postTokens: 25_000,
+  });
+  agent.report({ type: 'compacted', id: 'b2', trigger: 'auto', preTokens: 180_000 });
+  await vi.waitFor(() => expect(events).toHaveLength(6));
+  const of = (who: string) => events.filter((event) => (event as unknown[])[0] === who);
+  expect(of('main')).toEqual([
+    ['main', true],
+    ['main', false],
+    ['main', 'b1', 'Compacted (manual): 180k → 25k tokens'],
+  ]);
+  expect(of('look')).toEqual([
+    ['look', true],
+    ['look', false],
+    ['look', 'b2', 'Compacted (auto): 180k tokens'],
+  ]);
+  expect(await compacting()).toEqual([]);
+});
+
+test('a failed compaction says why; a turn end or a stopped runner ends one left open', async () => {
+  const { client, session, main, events, compacting } = await compactions('unpacked');
+  main.report({ type: 'compacting', active: true });
+  main.report({ type: 'compacting', active: false, error: 'too short' });
+  await vi.waitFor(() => expect(events).toHaveLength(3));
+  expect(events[2]).toEqual(['main', expect.any(String), 'Compaction failed: too short']);
+
+  main.report({ type: 'compacting', active: true });
+  main.report({ type: 'turn-end', reason: 'done' });
+  await vi.waitFor(() =>
+    expect(events.slice(3)).toEqual([
+      ['main', true],
+      ['main', false],
+    ]),
+  );
+
+  main.report({ type: 'compacting', active: true });
+  await vi.waitFor(async () => expect(await compacting()).toEqual([null]));
+  await client.request('session.close', { session: session.id });
+  await vi.waitFor(() => expect(events.at(-1)).toEqual(['main', false]));
+});
+
+test('chat.commands lists what the harness runs, and the last list once its runner stopped', async () => {
+  const { client, session, main, agent } = await compactions('listing');
+  const list = async (target: { to: 'main' } | { to: 'agent'; name: string }) =>
+    (await client.request('chat.commands', { session: session.id, target })).commands.map(
+      (command) => command.name,
+    );
+  expect(await list({ to: 'main' })).toEqual([]);
+  main.listed = [{ name: 'usage', description: 'Show usage' }];
+  agent.listed = [{ name: 'shop:release', description: 'Release', args: '<version>' }];
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  expect(await list({ to: 'agent', name: 'look' })).toEqual(['shop:release']);
+  main.listed = undefined;
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  await client.request('session.close', { session: session.id });
+  expect(await list({ to: 'main' })).toEqual(['usage']);
+  const { runners } = await client.request('state.snapshot', {});
+  expect(runners).toEqual([]);
+});
+
+test('/clear is refused for every target, unless it names a command of the user', async () => {
+  const { client, session, main, agent } = await compactions('clearing');
+  const send = (text: string, target: ChatTarget = { to: 'main' }) =>
+    client.request('chat.send', { session: session.id, target, text });
+  const before = agent.sent.length;
+  for (const target of [
+    { to: 'main' },
+    { to: 'all' },
+    { to: 'agent', name: 'look' },
+  ] satisfies ChatTarget[]) {
+    await expect(send('/clear', target)).rejects.toThrow(/\/clear is not available.*\/compact/);
+  }
+  await expect(send('/new start over')).rejects.toBeInstanceOf(ProtocolError);
+  expect(main.sent).toEqual([]);
+  expect(agent.sent).toHaveLength(before);
+  main.listed = [{ name: 'new', description: 'A command of the shop' }];
+  await send('/new cart');
+  await send('/clearance');
+  expect(main.sent.map((input) => input.text)).toEqual(['/new cart', '/clearance']);
+});

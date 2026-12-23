@@ -56,7 +56,7 @@ test('a session that existed before the feed is its baseline: nothing in it is t
   feed.observe([change('agent')], 1_000);
   const { lines, attention } = feed.observe([], 1_150);
   expect(lines.map((line) => [line.agent, line.text])).toEqual([
-    ['auth', expect.stringMatching(/^finished · .*report /)],
+    ['auth', expect.stringMatching(/^(?!report).+ · report /)],
   ]);
   expect(attention).toMatchObject([{ agent: 'auth', reason: 'waiting', body: 'auth' }]);
   expect(carnet.agentLines.list(SESSION)).toEqual(lines);
@@ -70,7 +70,7 @@ test('a session created after the feed started tells its first agents, once quie
   carnet.agents.start(SESSION, { name: 'auth', task: 't', kind: 'implement' });
   expect(feed.observe([change('agent')], 0)).toEqual({ lines: [], attention: [] });
   const { lines } = feed.observe([], 150);
-  expect(lines.map((line) => line.text)).toEqual(['launched · implement']);
+  expect(lines.map((line) => line.text)).toEqual(['is working']);
 });
 
 test('a session of a terminal interface is not told', () => {
@@ -89,7 +89,7 @@ test('nothing is read inside a transaction: the session waits for the next poll'
   carnet.db.exec('BEGIN');
   expect(feed.observe([], 500)).toEqual({ lines: [], attention: [] });
   carnet.db.exec('ROLLBACK');
-  expect(feed.observe([], 600).lines.map((line) => line.text)).toEqual(['launched · implement']);
+  expect(feed.observe([], 600).lines.map((line) => line.text)).toEqual(['is working']);
 });
 
 test('an agent put off until another hands in is told as recalled, not as waiting again', () => {

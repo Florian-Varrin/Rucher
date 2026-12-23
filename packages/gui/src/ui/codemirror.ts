@@ -24,9 +24,38 @@ export const editorTheme = EditorView.theme({
   },
   '&:not(.cm-focused) .cm-fat-cursor': {
     background: 'none !important',
-    outline: '1px solid var(--accent, #f59e0b)',
+    outline: '1px solid var(--focus)',
   },
   '.cm-vim-panel': { padding: '0 10px', fontFamily: 'var(--mono)', fontSize: 'var(--fs-s, 11px)' },
+  '.cm-tooltip.cm-tooltip-autocomplete': {
+    background: 'var(--panel-2, #17181b)',
+    border: '1px solid var(--border-strong, #3a3c43)',
+    borderRadius: '6px',
+    boxShadow: '0 8px 24px rgb(0 0 0 / 0.5)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+    fontFamily: 'var(--mono)',
+    fontSize: 'var(--fs-s, 11px)',
+    maxWidth: 'min(60rem, 90vw)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '3px 8px' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > completion-section': {
+    padding: '4px 8px 2px',
+    borderBottom: 'none',
+    fontSize: 'var(--fs-xs)',
+    color: 'var(--muted)',
+    opacity: '1',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    background: 'var(--selected, #23242a)',
+    color: 'var(--accent, #f59e0b)',
+  },
+  '.cm-completionDetail': {
+    fontStyle: 'normal',
+    fontFamily: 'var(--sans)',
+    marginLeft: '1.5em',
+    color: 'var(--muted, #9c9c96)',
+  },
   '.cm-vim-panel input': { background: 'none', border: 'none', outline: 'none' },
 });
 

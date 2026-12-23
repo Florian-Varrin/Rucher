@@ -20,11 +20,14 @@
     "browser:install": "playwright-mcp install-browser chromium"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "catalog:",
     "@codemirror/commands": "catalog:",
     "@codemirror/language": "catalog:",
     "@codemirror/search": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@fontsource-variable/inter": "catalog:",
+    "@fontsource-variable/jetbrains-mono": "catalog:",
     "@replit/codemirror-vim": "catalog:",
     "@rucher/protocol": "workspace:*",
     "@tauri-apps/api": "catalog:",

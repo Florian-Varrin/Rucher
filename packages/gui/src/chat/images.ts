@@ -47,8 +47,13 @@ export function mergeImages(
   return { kept, dropped };
 }
 
-export function toChatImages(pending: readonly PendingImage[]): ChatImage[] {
-  return pending.map(({ mediaType, data }) => ({ mediaType, data }));
+// `first`: the number of the first mark in the text they go with.
+export function toChatImages(pending: readonly PendingImage[], first = 1): ChatImage[] {
+  return pending.map(({ mediaType, data }, at) => ({
+    mediaType,
+    data,
+    ...(first === 1 ? {} : { number: first + at }),
+  }));
 }
 
 export function imageUrl(image: ChatImage): string {
@@ -69,4 +74,9 @@ export function readImage(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error('Cannot read the image.'));
     reader.readAsDataURL(file);
   });
+}
+
+// The bytes a base64 text stands for.
+export function byteSize(data: string): number {
+  return Math.floor((data.length * 3) / 4);
 }
