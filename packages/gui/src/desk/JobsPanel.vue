@@ -91,7 +91,7 @@ function move(event: KeyboardEvent): void {
     ref="root"
     class="jobs"
     data-testid="jobs"
-    aria-label="Waiting on supervisor and jobs"
+    aria-label="Waiting on you and jobs"
     tabindex="-1"
     @keydown="move"
   >
@@ -102,7 +102,7 @@ function move(event: KeyboardEvent): void {
       <section aria-labelledby="waiting-title">
         <h2 id="waiting-title" :class="{ waits: pending.length > 0 }">
           <span data-testid="waiting-title">{{
-            pending.length > 0 ? 'Waiting on supervisor' : 'Nothing waiting'
+            pending.length > 0 ? 'Waiting on you' : 'Nothing waiting'
           }}</span>
           <span v-if="pending.length > 0" data-testid="waiting-count">{{ pending.length }}</span>
         </h2>

@@ -60,6 +60,7 @@ export function launchText(agent: Agent): string {
 
 export interface CreateTextInput {
   agent: Agent;
+  job?: { id: number; title: string } | undefined;
   cold: boolean;
   run: Pick<ResolvedRun, 'model' | 'source'>;
   step?: RunStep | undefined;
@@ -105,11 +106,12 @@ export function createText(input: CreateTextInput): string {
       : '';
   const start = input.server ? serverStartText(agent) : launchText(agent);
   const worksIn = input.worksIn ? `\nWorks in: ${input.worksIn}` : '';
+  const jobLine = input.job ? `\nJob ${input.job.id}: ${input.job.title}` : '';
   const extra = `${workflowLine}${deliverLine(agent)}${worksIn}${agent.sandbox ? `\nSandbox: ${agent.sandbox}` : ''}${briefLine}${model}\n${start}${cold ? '' : mainContextLine(input.mainContext)}`;
   if (!input.workspace || !input.reportPath) {
-    return `${EMOJI.running} ${agent.name} started outside any workspace\nagent_done keeps the report where the agent writes it${extra}`;
+    return `${EMOJI.running} ${agent.name} started outside any workspace${jobLine}\nagent_done keeps the report where the agent writes it${extra}`;
   }
-  return `${EMOJI.running} ${agent.name} started in workspace ${input.workspace}\nagent_done copies the report to ${input.reportPath}${extra}`;
+  return `${EMOJI.running} ${agent.name} started in workspace ${input.workspace}${jobLine}\nagent_done copies the report to ${input.reportPath}${extra}`;
 }
 
 // Given instead of a contract when the pairing is only a guess between sibling launches.

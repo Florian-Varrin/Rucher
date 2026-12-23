@@ -11,6 +11,7 @@ import {
   renderSections,
   RUN_TAG_PATTERN,
   sessionTitle,
+  WAITING_HEADER,
   formatClock,
   type Session,
   type SessionView,
@@ -29,7 +30,7 @@ export interface StatusOptions {
   rows?: number | undefined;
 }
 
-const SECTION_HEADERS = new Set([MAIN_HEADER, 'Waiting on supervisor']);
+const SECTION_HEADERS = new Set([MAIN_HEADER, WAITING_HEADER]);
 
 const AGENT_LINE = new RegExp(`^ {2}(?:\\d+\\. )?\\S+ ${KIND_TAG_PATTERN.source} `);
 const AGENT_RUN_TAG = new RegExp(
@@ -88,7 +89,7 @@ function sessionBlock(view: SessionView, io: Io): string {
   return [sessionHeader(view, io), ...sessionLines(view, io)].join('\n');
 }
 
-const CUT_ORDER = [JOB_HEADER_PATTERN, 'Waiting on supervisor'];
+const CUT_ORDER = [JOB_HEADER_PATTERN, WAITING_HEADER];
 
 function legendLines(io: Io, fit: boolean, kinds: readonly KindInUse[]): string[] {
   const colors = paint(io);

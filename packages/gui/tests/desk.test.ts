@@ -269,12 +269,12 @@ test('an attention event notifies with its target', async () => {
   const session = desk.state.snapshot!.workspaces[0]!.sessions[0]!.id;
   const send = (params: Record<string, unknown>) =>
     server.send(encodeLine(notification('attention', params)));
-  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on supervisor', body: 'plan' });
+  send({ session, agent: 'plan', reason: 'waiting', title: 'Waiting on you', body: 'plan' });
   send({ session, reason: 'permission', title: 'Permission', body: 'cache' });
   await vi.waitFor(() => expect(notified).toHaveLength(2));
   desk.stop();
   expect(notified).toEqual([
-    { title: 'Waiting on supervisor', body: 'plan', target: { session, agent: 'plan' } },
+    { title: 'Waiting on you', body: 'plan', target: { session, agent: 'plan' } },
     { title: 'Permission', body: 'cache', target: { session, agent: null } },
   ]);
 });
@@ -293,7 +293,7 @@ test('the jobs panel lists what the server says waits, then each open job', asyn
   const html = await renderPanel(desk);
   desk.stop();
   expect(view.pending.length).toBeGreaterThan(0);
-  expect(html).toContain('Waiting on supervisor');
+  expect(html).toContain('Waiting on you');
   expect(html).toMatch(new RegExp(`data-testid="waiting-count"[^>]*>${view.pending.length}<`));
   for (const item of view.pending) expect(html).toContain(`data-testid="item-${item.id}"`);
   for (const job of view.jobs) expect(html).toContain(`data-testid="job-${job.id}"`);

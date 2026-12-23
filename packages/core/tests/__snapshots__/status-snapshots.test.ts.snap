@@ -46,7 +46,7 @@ exports[`status line snapshot > empty 1`] = `""`;
 
 exports[`status line snapshot > other 1`] = `"⏳1"`;
 
-exports[`status line snapshot > waiting 1`] = `"⏸ waiting on supervisor · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
+exports[`status line snapshot > waiting 1`] = `"⏸ waiting on you · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
 
 exports[`status line snapshot > working 1`] = `"⚙️ working · next: 👀 [rs] auth inject · 👀4 🧪1 ❓2 📥1 💬1 · ⏳4 · ⛓1"`;
 
@@ -123,7 +123,7 @@ exports[`status sections snapshot, per kind > all kinds 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
-Waiting on supervisor
+Waiting on you
   1.📌 👀 [rs] auth        inject
   2. 🧪 [im] tested      test — run the e2e suite
   3. ❓ [pl] cache       validate · 2 questions
@@ -159,7 +159,7 @@ exports[`status sections snapshot, per kind > implement 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
-Waiting on supervisor
+Waiting on you
   1. 🧪 [im] tested   test — run the e2e suite
   2. 📥 [im] webhook  apply
 
@@ -178,7 +178,7 @@ exports[`status sections snapshot, per kind > plan 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
-Waiting on supervisor
+Waiting on you
   1. ❓ [pl] cache   validate · 2 questions
   2. ❓ [pl] prose   validate · questions
   3. 👀 [pl] design  validate · plan
@@ -199,7 +199,7 @@ exports[`status sections snapshot, per kind > review 1`] = `
 "Main
   ⚙️ login plan under review (main working)
 
-Waiting on supervisor
+Waiting on you
   1. 👀 [rv] webhook-qa  triage · 2 findings (1 blocking) → main
   2. 👀 [rv] old-check   triage · 2 deferred (1 blocking) → tested
 

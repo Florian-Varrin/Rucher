@@ -6,7 +6,7 @@ export const STATUS_LINE_LABEL = 'rucher';
 
 const TURN_LABELS = {
   working: '⚙️ working',
-  waiting: '⏸ waiting on supervisor',
+  waiting: '⏸ waiting on you',
   failed: '⚠ turn failed',
 } as const;
 

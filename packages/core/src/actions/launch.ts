@@ -46,7 +46,7 @@ export interface CreateAgentInput {
   workflowRun?: number | undefined;
   // The steps after `kind`, an inline workflow.
   then?: readonly ChainStep[] | undefined;
-  // An open job's number, or the objective of a new one.
+  // An open job's number or name, or the name of a new one.
   job?: number | string | undefined;
   target?: string | undefined;
   baseCommit?: string | undefined;
@@ -222,6 +222,7 @@ function createAgent(
   }
   const job = jobOf(carnet, session, {
     job: input.job,
+    name: input.name,
     task: input.task,
     run: runStart?.run,
     previous: runStart?.previous,

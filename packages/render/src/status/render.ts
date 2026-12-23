@@ -24,29 +24,38 @@ export const MAIN_HEADER = 'Main';
 export const MAIN_WORKING_SUFFIX = '(main working)';
 export const NO_JOB_HEADER = 'No job';
 export const JOB_HEADER_PATTERN = new RegExp(`^(?:Job \\d+ · |${NO_JOB_HEADER}$)`);
-export const MAIN_WAITING_SUFFIX = '(waiting on supervisor)';
+export const WAITING_HEADER = 'Waiting on you';
+export const MAIN_WAITING_SUFFIX = '(waiting on you)';
 export const MAIN_FAILED_SUFFIX = '(turn failed)';
 
 export function renderTableLine(item: TableItem): string {
   return `${EMOJI[item.status ?? 'discussing']} ${item.text}`;
 }
 
+// A model reads "you" as itself, so what one reads names the supervisor.
+export type Reader = 'human' | 'model';
+
 const TURN_MARKS = {
   working: { emoji: MAIN_WORKING_EMOJI, suffix: MAIN_WORKING_SUFFIX, alone: 'main working' },
-  waiting: {
-    emoji: MAIN_WAITING_EMOJI,
-    suffix: MAIN_WAITING_SUFFIX,
-    alone: 'waiting on supervisor',
-  },
+  waiting: { emoji: MAIN_WAITING_EMOJI, suffix: MAIN_WAITING_SUFFIX, alone: 'waiting on you' },
   failed: { emoji: MAIN_FAILED_EMOJI, suffix: MAIN_FAILED_SUFFIX, alone: 'turn failed' },
 } as const;
 
+const forModel = (text: string) => text.replace('waiting on you', 'waiting on supervisor');
+
 export const MAIN_IDLE = 'idle';
 
-export function renderMainLine(item: TableItem | null, turn: Turn | null): string {
+export function renderMainLine(
+  item: TableItem | null,
+  turn: Turn | null,
+  reader: Reader = 'human',
+): string {
   if (!turn) return item ? renderTableLine(item) : MAIN_IDLE;
   const mark = TURN_MARKS[turn];
-  return item ? `${mark.emoji} ${item.text} ${mark.suffix}` : `${mark.emoji} ${mark.alone}`;
+  const worded = (text: string) => (reader === 'model' ? forModel(text) : text);
+  return item
+    ? `${mark.emoji} ${item.text} ${worded(mark.suffix)}`
+    : `${mark.emoji} ${worded(mark.alone)}`;
 }
 
 export function formatClock(date: Date): string {
@@ -117,6 +126,7 @@ export function renderAgentLine(
 export interface SectionOptions {
   // Each agent's and the main's harness, model and effort: for the human's pane only.
   runTags?: boolean | undefined;
+  reader?: Reader | undefined;
 }
 
 export function renderSections(view: SessionView, options: SectionOptions = {}): string {
@@ -131,10 +141,10 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   // Always shown, so the sections below never jump when a turn starts or ends.
   out.push(
     mainTag ? `${MAIN_HEADER} ${mainTag}` : MAIN_HEADER,
-    `  ${renderMainLine(view.main, view.turn)}`,
+    `  ${renderMainLine(view.main, view.turn, options.reader)}`,
     '',
   );
-  out.push('Waiting on supervisor');
+  out.push(options.reader === 'model' ? 'Waiting on supervisor' : WAITING_HEADER);
   if (view.waiting.length === 0) out.push('  nothing');
   const waitingWidth = widthOf(view.waiting);
   view.waiting.forEach((agent, index) => {
@@ -160,16 +170,17 @@ export function renderSections(view: SessionView, options: SectionOptions = {}):
   return out.join('\n');
 }
 
+// The text a resumed conversation reads.
 export function renderStatus(view: StatusView): string {
   const kinds = kindLegend(view.kinds);
-  const sections = view.sessions.map((session) => renderSections(session));
+  const sections = view.sessions.map((session) => renderSections(session, { reader: 'model' }));
   return [
     formatClock(new Date(view.at)),
     '',
     sections.join('\n\n'),
     '',
     ...(kinds ? [kinds] : []),
-    LEGEND,
+    forModel(LEGEND),
   ].join('\n');
 }
 

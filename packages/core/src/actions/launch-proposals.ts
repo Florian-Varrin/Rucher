@@ -3,6 +3,7 @@ import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
 import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
+import { jobNumber } from '../jobs.ts';
 
 function requireLive(carnet: Carnet, session: string) {
   const row = carnet.sessions.require(session);
@@ -79,11 +80,9 @@ function checkProposal(
     host,
   );
   const found = [...problems, ...suggestion.problems];
-  if (
-    typeof fields.job === 'number' &&
-    !carnet.jobs.list(session).some((job) => job.id === fields.job)
-  ) {
-    found.push(`No job ${fields.job} in this session`);
+  const number = jobNumber(fields.job);
+  if (number !== undefined && !carnet.jobs.list(session).some((job) => job.id === number)) {
+    found.push(`No job ${number} in this session`);
   }
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
     found.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);

@@ -265,6 +265,8 @@ export class Runners {
     forkUnavailable: (session) => this.forkUnavailable(this.resolve(session).session),
     efforts: (model) => this.options.harness.capabilities.effort(model),
     atWork: (agent) => this.agents.atWork(agent),
+    inTurn: (agent) => this.agents.inTurn(agent),
+    goesOn: (agent) => this.agents.goesOn(agent),
     resources: (agent) => this.agents.resources(agent),
     refreshResources: (agent) => this.agents.refresh(agent),
   };

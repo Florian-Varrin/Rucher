@@ -132,7 +132,7 @@ test("the agents' log reaches the main's chat as lines, then the history, and a 
     session: session.id,
     agent: 'ttl',
     reason: 'waiting',
-    title: 'Waiting on supervisor',
+    title: 'Waiting on you',
     body: 'ttl',
   });
 

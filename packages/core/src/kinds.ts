@@ -80,6 +80,7 @@ export function createAgentText(carnet: Carnet, session: string, result: CreateR
   const server = runsAgents(carnet, session);
   return createText({
     ...result,
+    job: result.agent.job === null ? undefined : carnet.jobs.require(session, result.agent.job),
     workspace: carnet.workspace?.name,
     mainContext: result.cold ? undefined : mainContext(carnet, session),
     server,

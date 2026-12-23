@@ -330,6 +330,19 @@ test('the runtime carries effects out in order', async () => {
   expect(calls).toEqual(['close 1', 'launch 1', 'wake 2 go', 'restart 3 moved']);
 });
 
+test('a failed interrupt does not leave the next agents running', async () => {
+  const stopped: number[] = [];
+  const runtime = {
+    interrupt: (agent: number) => {
+      stopped.push(agent);
+      return agent === 1 ? Promise.reject(new Error('gone')) : Promise.resolve();
+    },
+  } as unknown as AgentRuntime;
+  const effects = [1, 2, 3].map((agent) => ({ type: 'interrupt' as const, agent }));
+  await expect(applyEffects(runtime, effects)).rejects.toThrow('gone');
+  expect(stopped).toEqual([1, 2, 3]);
+});
+
 test("a reviewer that takes over its target's worktree is asked no repo", () => {
   const { carnet, session } = serverSession(2);
   const { agent: target } = carnet.agents.create(session, {

@@ -68,6 +68,10 @@ export interface AgentRuntime {
   efforts?(model: string): readonly Effort[];
   // Whether a turn of the agent runs, or a message is on its way to one.
   atWork?(agent: number): boolean;
+  // Whether a turn of the agent runs that an interrupt would stop.
+  inTurn?(agent: number): boolean;
+  // Whether a message it has not read opens another turn after this one.
+  goesOn?(agent: number): boolean;
   // What its live runner used: undefined when nothing runs it.
   resources?(agent: number): AgentLiveResources | undefined;
   // Reads its live runner now, so resources reflect the turn in progress.
@@ -84,6 +88,7 @@ export async function applyEffects(
   runtime: AgentRuntime,
   effects: readonly AgentEffect[],
 ): Promise<void> {
+  const failures: unknown[] = [];
   for (const effect of effects) {
     switch (effect.type) {
       case 'launch':
@@ -99,7 +104,8 @@ export async function applyEffects(
         await runtime.close(effect.agent);
         break;
       case 'interrupt':
-        await runtime.interrupt(effect.agent);
+        // One agent that fails to stop must not leave the next ones running.
+        await runtime.interrupt(effect.agent).catch((error: unknown) => failures.push(error));
         break;
       case 'compact':
         await runtime.compact(effect.agent, effect.focus);
@@ -109,6 +115,7 @@ export async function applyEffects(
         break;
     }
   }
+  if (failures.length > 0) throw failures[0];
 }
 
 /** A session whose agents the server runs: gestures there carry their effects out themselves. */

@@ -52,11 +52,11 @@ describe.each([
     return { carnet, session, launch, done, titles };
   }
 
-  test('an agent with nothing to follow opens a job titled with its task', () => {
+  test('an agent with nothing to follow opens a job titled with its name, made readable', () => {
     const { launch, titles } = setup();
     expect(launch('auth').job).not.toBeNull();
-    launch('cache');
-    expect(titles()).toEqual(['auth task', 'cache task']);
+    launch('video-player');
+    expect(titles()).toEqual(['Auth', 'Video player']);
   });
 
   test('a number takes that job of the session, else JOB_NOT_FOUND', () => {
@@ -66,13 +66,74 @@ describe.each([
     expect(() => launch('lost', { job: 99 })).toThrow(
       expect.objectContaining({ code: 'JOB_NOT_FOUND' }),
     );
-    expect(titles()).toEqual(['auth task']);
+    expect(titles()).toEqual(['Auth']);
   });
 
-  test('a text opens a job with that title', () => {
+  test('a text of 40 characters at most titles the job, a longer one gives way to the name', () => {
     const { launch, titles } = setup();
-    launch('auth', { job: 'Sign-in' });
-    expect(titles()).toEqual(['Sign-in']);
+    const short = 'x'.repeat(40);
+    launch('auth', { job: short });
+    launch('cart-cache', { job: 'Make the cart survive a restart of the server' });
+    expect(titles()).toEqual([short, 'Cart cache']);
+  });
+
+  test('the name of an open job joins it, trimmed and case aside', () => {
+    const { launch, titles } = setup();
+    const { job } = launch('auth', { job: 'Check the toy README' });
+    expect(launch('lines', { job: '  check the  toy readme ' }).job).toBe(job);
+    expect(titles()).toEqual(['Check the toy README']);
+  });
+
+  test('a name made from an agent name is one to join too', () => {
+    const { launch, titles } = setup();
+    const { job } = launch('video-player');
+    expect(launch('subtitles', { job: 'video player' }).job).toBe(job);
+    expect(titles()).toEqual(['Video player']);
+  });
+
+  test('the name of an open job wins over the job of the agent it follows', () => {
+    const { launch, done, titles } = setup();
+    const other = launch('search', { job: 'Search' }).job;
+    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    done('cart');
+    const review = { kind: 'review', target: 'cart', mission: 'go' };
+    expect(launch('check', { ...review, job: 'search' }).job).toBe(other);
+    expect(launch('again', { ...review, job: 'Unknown' }).job).toBe(job);
+    expect(titles()).toEqual(['Search', 'Cart']);
+  });
+
+  test('the job it follows is kept when another bears the same name', () => {
+    const { carnet, session, launch, done } = setup();
+    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    carnet.jobs.open(session, 'Cart');
+    done('cart');
+    const review = { kind: 'review', target: 'cart', mission: 'go', job: 'cart' };
+    expect(launch('check', review).job).toBe(job);
+  });
+
+  test('a text of digits is a job number', () => {
+    const { launch, titles } = setup();
+    const { job } = launch('auth');
+    expect(launch('cache', { job: ` ${job} ` }).job).toBe(job);
+    expect(() => launch('lost', { job: '99' })).toThrow(
+      expect.objectContaining({ code: 'JOB_NOT_FOUND' }),
+    );
+    expect(titles()).toEqual(['Auth']);
+  });
+
+  test('a closed job is not joined by its name', () => {
+    const { carnet, session, launch, titles } = setup();
+    const { job } = launch('auth', { job: 'Sign-in' });
+    carnet.agents.drop(session, 'auth', 'obsolete');
+    expect(launch('again', { job: 'Sign-in' }).job).not.toBe(job);
+    expect(titles()).toEqual(['Sign-in', 'Sign-in']);
+  });
+
+  test('two long texts stay apart, under the names of their agents', () => {
+    const { launch, titles } = setup();
+    launch('auth', { job: 'Make the sign-in survive a restart of the server' });
+    launch('cache', { job: 'Make the cart survive a restart of the server' });
+    expect(titles()).toEqual(['Auth', 'Cache']);
   });
 
   test('a workflow run keeps the job of its first agent', () => {
@@ -150,20 +211,24 @@ describe.each([
 test('a launch proposal carries its job to the launch, and refuses an unknown one', () => {
   const { carnet, session } = serverSession();
   const fields = { name: 'auth', task: 't', kind: 'research', job: 'Sign-in' };
-  expect(() => carnet.launchProposals.propose(session, { ...fields, job: 7 })).toThrow(/No job 7/);
+  for (const job of [7, '7']) {
+    expect(() => carnet.launchProposals.propose(session, { ...fields, job })).toThrow(/No job 7/);
+  }
   const proposal = carnet.launchProposals.propose(session, fields);
   const { agent } = carnet.agents.create(session, { proposal: proposal.id });
   expect(carnet.jobs.require(session, agent.job!).title).toBe('Sign-in');
 });
 
-test('agent_start takes a job number or an objective', () => {
+test('agent_start takes a job number or a name, and answers with both', () => {
   const { carnet } = withSession();
   const start = TOOLS.find((tool) => tool.name === 'agent_start')!;
   for (const [name, job] of [
     ['auth', 'Sign-in'],
     ['cache', 1],
+    ['login', 'sign-in'],
   ] as const) {
-    start.run(carnet, SESSION, start.schema.parse({ name, task: 't', kind: 'research', job }));
+    const args = start.schema.parse({ name, task: 't', kind: 'research', job });
+    expect(start.run(carnet, SESSION, args).text).toContain('\nJob 1: Sign-in\n');
   }
   expect(carnet.jobs.list(SESSION).map((job) => job.title)).toEqual(['Sign-in']);
   expect(carnet.agents.get(SESSION, 'cache')?.job).toBe(1);

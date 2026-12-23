@@ -86,7 +86,7 @@ function onKey(event: KeyboardEvent, name: string): void {
           <span
             v-if="workspaces.badge(name) > 0"
             class="badge"
-            title="waiting on supervisor"
+            title="waiting on you"
             data-testid="workspace-badge"
           >
             {{ workspaces.badge(name) }}

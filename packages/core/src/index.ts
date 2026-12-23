@@ -293,6 +293,7 @@ export {
   MAIN_HEADER,
   MAIN_IDLE,
   MAIN_WAITING_SUFFIX,
+  WAITING_HEADER,
   MAIN_WORKING_SUFFIX,
   renderAgentLine,
   renderAgentListLine,

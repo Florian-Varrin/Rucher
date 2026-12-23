@@ -262,6 +262,58 @@ test("the session's own tools interrupt, compact, dismiss, keep documents and se
   expect(await tool('session_find', { question: 'look' })).not.toContain('failed');
 });
 
+test('agent_interrupt without a name stops the running turns only, and names them', async () => {
+  const { say, launch, tool, host } = await boot();
+  await say('hello carts');
+  await launch('look');
+  await launch('map');
+  await launch('rest');
+  expect(await tool('agent_interrupt', {})).toContain('No agent is running a turn');
+  const runnerOf = (name: string) =>
+    host.harness.runners.find((runner) =>
+      runner.sent[0]?.text.startsWith(`You are agent \`${name}\``),
+    )!;
+  await say('ask ls', 'look');
+  await say('ask ls', 'map');
+  const stopped = ['look', 'map', 'rest'].map((name) => vi.spyOn(runnerOf(name), 'interrupt'));
+  // Held by the harness until the turn ends, as a message queued behind it.
+  runnerOf('look').holding = true;
+  await say('then the tests', 'look');
+
+  const answer = await tool('agent_interrupt', {});
+  expect(answer).toContain('Interrupted: look, map\nlook goes on with a queued message');
+  expect(answer).not.toContain('map goes on');
+  await expect.poll(() => stopped.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 0]);
+  expect(runnerOf('look').unread.map((input) => input.text)).toEqual(['then the tests']);
+  // The queued message still goes, as after a Stop: its agent is at work again.
+  expect(await tool('agent_interrupt', {})).toMatch(
+    /Interrupted: look\nlook goes on with a queued message$/,
+  );
+});
+
+test('agent_interrupt names the forks that only start when the turn ends', async () => {
+  const { say, call, messages, host } = await boot();
+  await say('hello carts');
+  const fork = { name: 'ttl', task: 't', kind: 'plan', fork: true };
+  await say(
+    [
+      call('agent_create', fork),
+      call('agent_interrupt', {}),
+      call('agent_interrupt', { name: 'ttl' }),
+    ].join('\n'),
+  );
+  const notStarted = 'Not started yet, starts when your turn ends: ttl; agent_drop cancels it';
+  const texts = () => messages.map((message) => ('text' in message ? message.text : ''));
+  await expect
+    .poll(texts)
+    .toContainEqual(
+      expect.stringContaining(
+        `No agent is running a turn\n${notStarted}\nttl: its running turn is interrupted, if it has one\n${notStarted}`,
+      ),
+    );
+  expect(host.harness.runners.length).toBeGreaterThan(1);
+});
+
 test('an agent the server runs says how much context it holds', async () => {
   const { client, id, launch, say, host } = await boot();
   await launch('look');

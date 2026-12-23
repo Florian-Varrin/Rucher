@@ -7,7 +7,7 @@ docs
 Main cc
   idle
 
-Waiting on supervisor
+Waiting on you
   nothing
 
 No job
@@ -15,9 +15,9 @@ No job
 
 shop
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
   2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
   3. 👀 [rs] auth cc             inject
@@ -33,7 +33,7 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --all snapshot > all kind 1`] = `
@@ -43,7 +43,7 @@ docs
 Main cc
   idle
 
-Waiting on supervisor
+Waiting on you
   nothing
 
 No job
@@ -51,16 +51,16 @@ No job
 
 shop
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1. 👀 [rs] auth cc  inject
 
 No job
   👀 [rs] auth cc  inject
 
 [rs] research
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status --watch first frame snapshot 1`] = `
@@ -69,9 +69,9 @@ exports[`rucher status --watch first frame snapshot 1`] = `
   "[H[2JHH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
   2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
   3. 👀 [rs] auth cc             inject
@@ -104,8 +104,8 @@ No job
 
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing
-❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer
+👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running",
   "[?25h",
 ]
 `;
@@ -114,9 +114,9 @@ exports[`rucher status snapshot, once > color 1`] = `
 "[2mHH:MM[22m - [36mshop · test-workspace[39m
 
 [1mMain[22m [2mcc[22m
-[33m  ⏸ Step 1 — applying (waiting on supervisor)[39m
+[33m  ⏸ Step 1 — applying (waiting on you)[39m
 
-[1mWaiting on supervisor[22m
+[1mWaiting on you[22m
   1.📌 ❓ [pl] cache cc            validate · 1 question
   2. 👀 [2m[rv][22m webhook-qa [2mcc·cold[22m  triage · 1 finding (1 blocking) → webhook
   3. 👀 [2m[rs][22m auth [2mcc[22m             inject
@@ -132,16 +132,16 @@ exports[`rucher status snapshot, once > color 1`] = `
   ❓ [2m[pl][22m cache [2mcc[22m  validate · 1 question
 
 [2m[im] implement · [pl] plan · [rs] research · [rv] review[22m
-[2m⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
+[2m⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running[22m"
 `;
 
 exports[`rucher status snapshot, once > default 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
   2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
   3. 👀 [rs] auth cc             inject
@@ -157,16 +157,16 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > kind 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc  validate · 1 question
 
 Job 1 · Checkout flow
@@ -176,7 +176,7 @@ No job
   ❓ [pl] cache cc  validate · 1 question
 
 [pl] plan
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > narrow 1`] = `
@@ -185,7 +185,7 @@ exports[`rucher status snapshot, once > narrow 1`] = `
 Main cc
   ⏸ Step 1 — applying (waitin…
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc        …
   2. 👀 [rv] webhook-qa cc·col…
   3. 👀 [rs] auth cc          …
@@ -201,7 +201,7 @@ No job
   ❓ [pl] cache cc  validate ·…
 
 [im] implement · [pl] plan · …
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > other 1`] = `
@@ -210,23 +210,23 @@ exports[`rucher status snapshot, once > other 1`] = `
 Main cc
   idle
 
-Waiting on supervisor
+Waiting on you
   nothing
 
 No job
   ⏳ [rs] docs cc
 
 [rs] research
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;
 
 exports[`rucher status snapshot, once > rows 1`] = `
 "HH:MM - shop · test-workspace
 
 Main cc
-  ⏸ Step 1 — applying (waiting on supervisor)
+  ⏸ Step 1 — applying (waiting on you)
 
-Waiting on supervisor
+Waiting on you
   1.📌 ❓ [pl] cache cc            validate · 1 question
   2. 👀 [rv] webhook-qa cc·cold  triage · 1 finding (1 blocking) → webhook
   3. 👀 [rs] auth cc             inject
@@ -234,5 +234,5 @@ Waiting on supervisor
   … 6 more
 
 [im] implement · [pl] plan · [rs] research · [rv] review
-⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
+⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running"
 `;

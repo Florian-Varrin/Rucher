@@ -133,7 +133,7 @@ const launchFields = {
     .union([z.number().int(), z.string().min(1)])
     .optional()
     .describe(
-      "An open job's number, or the objective of a new one; omitted: the job of the agent it follows, else its own",
+      "An open job's number or name joins it, else a new 2-4 word name; omitted: the followed agent's job, else its own",
     ),
   base_commit: z.string().optional().describe('Commit the fork starts from'),
   cold: z.boolean().optional().describe('--cold; the default comes from the kind'),
@@ -1026,13 +1026,36 @@ const agentInterrupt = defineTool({
   access: 'write',
   caller: 'main',
   modes: SERVER_ONLY,
-  description: "Main only, when the supervisor asks. Stop an agent's running turn; it stays open.",
-  schema: z.object({ name: agentName }),
-  run: (carnet, sessionId, args) => {
-    const agent = carnet.agents.require(sessionId, args.name);
+  description:
+    "Main only, when the supervisor asks to stop or pause. Interrupts an agent's turn, or every running agent's; they stay open, agent_modify sends them on.",
+  schema: z.object({ name: agentName.optional() }),
+  run: (carnet, sessionId, args, _currentId, runtime) => {
+    const named = args.name === undefined ? undefined : carnet.agents.require(sessionId, args.name);
+    const asked = named ? [named] : carnet.agents.list(sessionId);
+    const running = asked.filter((agent) => runtime?.inTurn?.(agent.id) ?? false);
+    const waiting = asked.filter((agent) => agent.status === 'running' && agent.deferred);
+    const names = (agents: typeof asked) => agents.map((agent) => agent.name).join(', ');
+    const lines = [
+      named
+        ? `${named.name}: its running turn is interrupted, if it has one`
+        : running.length
+          ? `Interrupted: ${names(running)}`
+          : 'No agent is running a turn',
+      ...running
+        .filter((agent) => runtime?.goesOn?.(agent.id))
+        .map((agent) => `${agent.name} goes on with a queued message`),
+    ];
+    if (waiting.length) {
+      lines.push(
+        `Not started yet, starts when your turn ends: ${names(waiting)}; agent_drop cancels it`,
+      );
+    }
     return {
-      text: `${agent.name}: its running turn is interrupted, if it has one`,
-      effects: [{ type: 'interrupt', agent: agent.id }],
+      text: lines.join('\n'),
+      effects: (named ? [named] : running).map((agent) => ({
+        type: 'interrupt',
+        agent: agent.id,
+      })),
     };
   },
 });

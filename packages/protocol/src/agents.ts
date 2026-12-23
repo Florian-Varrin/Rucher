@@ -282,7 +282,7 @@ export const AgentCreateParamsSchema = z.object({
   workflowRun: z.number().int().positive().optional(),
   // The steps that follow `kind`, fixed now: an inline workflow. Not with a workflow or a run.
   then: z.array(ChainStepSchema).optional(),
-  // An open job's number, or the objective of a new one.
+  // An open job's number or name, or the name of a new one.
   job: z.union([z.number().int(), z.string().min(1)]).optional(),
   // The ready launch proposal this launch carries out; it is marked launched.
   proposal: z.number().int().positive().optional(),

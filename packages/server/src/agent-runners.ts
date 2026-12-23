@@ -722,10 +722,20 @@ export class AgentRunners {
     await this.stop(id);
   }
 
-  async interrupt(id: number): Promise<boolean> {
+  inTurn(id: number): boolean {
     const live = this.live.get(id);
-    if (!live || live.closing || live.activity === 'idle') return false;
-    await live.runner.interrupt();
+    return live !== undefined && !live.closing && live.activity !== 'idle';
+  }
+
+  goesOn(id: number): boolean {
+    if (this.held.has(id)) return true;
+    const { agent } = this.locate(id);
+    return this.options.outbox.waits({ session: agent.session, agent: agent.name });
+  }
+
+  async interrupt(id: number): Promise<boolean> {
+    if (!this.inTurn(id)) return false;
+    await this.live.get(id)!.runner.interrupt();
     return true;
   }
 

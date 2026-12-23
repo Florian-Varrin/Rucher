@@ -71,7 +71,7 @@ test('blocked, waiting on another agent, findings posted and a promotion read as
 
 test('a notification names what the supervisor is called to', () => {
   expect(attentionNotice('waiting', 'ttl')).toEqual({
-    title: 'Waiting on supervisor',
+    title: 'Waiting on you',
     body: 'ttl',
   });
   expect(attentionNotice('permission', 'ttl · Bash').title).toBe('Permission requested');

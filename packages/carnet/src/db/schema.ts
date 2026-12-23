@@ -1125,8 +1125,10 @@ FROM job_member m JOIN agents a ON a.id = m.id
 GROUP BY m.family HAVING SUM(a.status != 'closed') > 0
 ORDER BY MIN(m.id);
 INSERT INTO jobs (id, session, title, created_at, updated_at)
-SELECT f.job, a.session, COALESCE(NULLIF(trim(a.task), ''), a.name), a.started_at, a.started_at
-FROM job_family f JOIN agents a ON a.id = f.lead;
+SELECT f.job, a.session, upper(substr(a.words, 1, 1)) || substr(a.words, 2), a.started_at, a.started_at
+FROM job_family f JOIN (
+  SELECT id, session, started_at, trim(replace(replace(name, '-', ' '), '_', ' ')) AS words FROM agents
+) a ON a.id = f.lead;
 UPDATE agents SET job =
   (SELECT f.job FROM job_member m JOIN job_family f ON f.family = m.family WHERE m.id = agents.id)
 WHERE id IN (SELECT m.id FROM job_member m JOIN job_family f ON f.family = m.family);

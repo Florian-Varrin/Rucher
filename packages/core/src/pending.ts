@@ -39,6 +39,7 @@ import { nextOptions } from './next-options.ts';
 import { questionOptions } from './question-options.ts';
 import { reportWithPlan } from './plans.ts';
 import { extractSection, firstLines } from './report.ts';
+import { jobNumber } from './jobs.ts';
 
 const EXCERPT_LINES = 8;
 
@@ -69,7 +70,8 @@ const LATER_OPTION = option('later', PENDING_LABELS.later, { role: 'later' });
 const DISCUSS_OPTION = option(DISCUSS, PENDING_LABELS.discuss, { role: 'discuss' });
 
 function jobOf(scope: Scope, job: number | string | null | undefined) {
-  return typeof job === 'number' ? (scope.jobs.get(job) ?? null) : null;
+  const number = jobNumber(job);
+  return number === undefined ? null : (scope.jobs.get(number) ?? null);
 }
 
 // What an Allow is decided on, so that every client says it.

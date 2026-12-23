@@ -27,7 +27,7 @@ test('renders the default session as plain text without color', () => {
     'Main cc',
     '  ⚙️ Step 1 — applying (main working)',
     '',
-    'Waiting on supervisor',
+    'Waiting on you',
     '  1. ❓ [pl] dto cc  validate · questions',
     '',
     'No job',
@@ -35,14 +35,14 @@ test('renders the default session as plain text without color', () => {
     '  ❓ [pl] dto cc     validate · questions',
     '',
     '[pl] plan',
-    '⚙️ main working · ⏸ waiting on supervisor · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
+    '⚙️ main working · ⏸ waiting on you · ⚠ turn failed · 💬 discussing · ❓ answer · 👀 review · 📥 apply · 🧪 test · 🚧 blocked · ⏳ running',
   ]);
 });
 
 test('colors headers and the main working line when color is on', () => {
   const { carnet } = seeded();
   const text = renderStatusView(carnet, makeIo({ color: true }), {});
-  expect(text).toContain('\x1b[1mWaiting on supervisor\x1b[22m');
+  expect(text).toContain('\x1b[1mWaiting on you\x1b[22m');
   expect(text).toContain('\x1b[33m  ⚙️ Step 1 — applying (main working)\x1b[39m');
 });
 
@@ -138,11 +138,11 @@ test('--all shows the clock and the legend once, and a header on every block', (
   expect(lines.filter((line) => /^\d\d:\d\d/.test(line))).toHaveLength(1);
   expect(lines.filter((line) => line === LEGEND)).toHaveLength(1);
   expect(lines.at(-1)).toBe(LEGEND);
-  expect(lines.filter((line) => line === 'Waiting on supervisor')).toHaveLength(2);
+  expect(lines.filter((line) => line === 'Waiting on you')).toHaveLength(2);
   const headers = lines.filter(
     (line, index) =>
       line !== '' &&
-      (lines[index + 1] === 'Waiting on supervisor' || lines[index + 1]?.startsWith('Main')),
+      (lines[index + 1] === 'Waiting on you' || lines[index + 1]?.startsWith('Main')),
   );
   expect(headers).toEqual(['other-work', '0360889d']);
 });
@@ -359,7 +359,7 @@ test('small job blocks give way entirely before the waiting list', () => {
     carnet.agents.finish(SESSION, name, { reportPath: `${name}.md`, hasQuestions: false });
   }
   const text = renderStatusView(carnet, makeIo({ columns: 200 }), { session: SESSION, rows: 20 });
-  const waiting = text.slice(text.indexOf('Waiting on supervisor'), text.indexOf('Job 1'));
+  const waiting = text.slice(text.indexOf('Waiting on you'), text.indexOf('Job 1'));
   for (const name of names) expect(waiting).toContain(name);
   expect(text).toContain('Job 1 · auth flow');
   expect(text).not.toContain('Job 2');

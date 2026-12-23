@@ -20,7 +20,7 @@ test('an agent waiting on another open agent leaves Waiting on supervisor for it
       'Main',
       '  idle',
       '',
-      'Waiting on supervisor',
+      'Waiting on you',
       '  nothing',
       '',
       'No job',

@@ -19,11 +19,11 @@ A session has a **kind**, which says whether it is worth keeping, and two comput
 | `temp`   | the default for a new session; it may have a name; tidied sooner than a named one                         |
 | `active` | a session to keep and come back to; always named (by `session_new`, or the first title of an unnamed one) |
 
-| Activity  | Meaning                                                                                                                                        |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                           |
-| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on supervisor list (question, review, apply, test, blocked) |
-| `idle`    | nothing works and nothing waits                                                                                                                |
+| Activity  | Meaning                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `running` | a Claude process or the server holds the session and its main works or an agent runs                                                    |
+| `waiting` | something waits on you: a permission, the main's turn, or any agent on the Waiting on you list (question, review, apply, test, blocked) |
+| `idle`    | nothing works and nothing waits                                                                                                         |
 
 The age counts only while the session is idle, in active days of the workspace (days on which any of its sessions had work). A session that works or waits is `recent`.
 
@@ -88,16 +88,16 @@ The next `rucher resume` gives Claude Code the new name as its title.
 
 ## See what is going on
 
-| Command                                  | Shows                                                                                                                                                                                  |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on supervisor, one block per open job, legend |
-| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                             |
-| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                               |
-| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                        |
-| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                                  |
-| `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones       |
-| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                                |
-| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                                 |
+| Command                                  | Shows                                                                                                                                                                            |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rucher status`                          | the default session (the most recently active one), its name and workspace next to the clock (`16:41 - shop-auth · shop`): Main, Waiting on you, one block per open job, legend  |
+| `rucher status --session shop-auth`      | a given session, by name, id or id prefix (`-s` for short)                                                                                                                       |
+| `rucher status --all`                    | every session with open agents or a Main line: the clock and the workspace, one block per session (its name), one legend                                                         |
+| `rucher status --kind plan`              | only the agents of one kind, any name `rucher kinds list` shows                                                                                                                  |
+| `rucher status --watch [--interval 2]`   | repaints when the output changes; combine with `--all` or `--session`                                                                                                            |
+| `rucher sessions [--all]`                | recent and past sessions, temp included: name (or short id), kind, activity, age, repo-relative cwd, last activity, open agents, purpose; `--all` adds dormant and archived ones |
+| `rucher log [-s shop-auth] [-n 20]`      | the last journal events                                                                                                                                                          |
+| `rucher log --md > shop-auth-journal.md` | the journal as Markdown, grouped by day, for archiving                                                                                                                           |
 
 What each section means: [the status pane](status-pane.md). From inside Claude, the main agent has the same view through `session_list`, `session_resume_info` and `log_read`.
 

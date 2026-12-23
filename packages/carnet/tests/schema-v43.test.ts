@@ -26,6 +26,7 @@ test('v43 gives the open families a job: a run, a target chain, not a closed one
   addAgent(db, 's1', 'login-check', { target: 'login' });
   addAgent(db, 's1', 'login-again', { target: 'login-check', status: 'closed' });
   addAgent(db, 's1', 'search', { task: '' });
+  addAgent(db, 's1', 'video_search-bar', { task: 'A much too long task to read as a title' });
   addAgent(db, 's1', 'range', { target: 'main:HEAD~1' });
   addAgent(db, 's1', 'ping', { target: 'pong' });
   addAgent(db, 's1', 'pong', { target: 'ping' });
@@ -46,21 +47,22 @@ test('v43 gives the open families a job: a run, a target chain, not a closed one
       .all()
       .map((row) => Object.values(row)),
   ).toEqual([
-    ['plan', 'Cache the cart', 'open', 's1'],
-    ['cart', 'Cache the cart', 'open', 's1'],
-    ['cart-check', 'Cache the cart', 'open', 's1'],
-    ['login', 'Fix the login', 'open', 's1'],
-    ['login-check', 'Fix the login', 'open', 's1'],
-    ['login-again', 'Fix the login', 'open', 's1'],
-    ['search', 'search', 'open', 's1'],
-    ['range', 'range task', 'open', 's1'],
-    ['ping', 'ping task', 'open', 's1'],
-    ['pong', 'pong task', 'open', 's1'],
+    ['plan', 'Plan', 'open', 's1'],
+    ['cart', 'Plan', 'open', 's1'],
+    ['cart-check', 'Plan', 'open', 's1'],
+    ['login', 'Login', 'open', 's1'],
+    ['login-check', 'Login', 'open', 's1'],
+    ['login-again', 'Login', 'open', 's1'],
+    ['search', 'Search', 'open', 's1'],
+    ['video_search-bar', 'Video search bar', 'open', 's1'],
+    ['range', 'Range', 'open', 's1'],
+    ['ping', 'Ping', 'open', 's1'],
+    ['pong', 'Pong', 'open', 's1'],
     ['old', null, null, null],
     ['old-check', null, null, null],
     ['done', null, null, null],
   ]);
-  expect(db.prepare('SELECT COUNT(*) AS total FROM jobs').get()).toEqual({ total: 6 });
+  expect(db.prepare('SELECT COUNT(*) AS total FROM jobs').get()).toEqual({ total: 7 });
   expect(
     db.prepare('SELECT id, job IS NOT NULL AS job FROM workflow_runs ORDER BY id').all(),
   ).toEqual([

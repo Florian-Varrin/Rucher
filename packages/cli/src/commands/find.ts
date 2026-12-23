@@ -3,6 +3,7 @@ import {
   formatClock,
   renderAgentLine,
   renderMainLine,
+  WAITING_HEADER,
   type SearchHit,
   type SearchResults,
   type Session,
@@ -109,7 +110,7 @@ function renderMatch(carnet: Carnet, match: SessionMatch, io: Io, all: boolean):
   if (summary.waitingCount > 0) {
     const more = summary.waitingCount - summary.waiting.length;
     lines.push(
-      `  Waiting on supervisor: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`,
+      `  ${WAITING_HEADER}: ${summary.waiting.join(' · ')}${more > 0 ? ` (+${more})` : ''}`,
     );
   }
   if (summary.events.length > 0) lines.push(`  Last: ${summary.events.join(' · ')}`);
