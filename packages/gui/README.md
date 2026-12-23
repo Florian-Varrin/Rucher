@@ -65,7 +65,10 @@ It prints the URLs, then runs until stopped:
 seeded: http://127.0.0.1:<port>/
 mocked: http://127.0.0.1:<port>/?mock
 server: ws://127.0.0.1:<port>
+home: <temporary directory>
 ```
+
+`dev/agent.ts --mockup` seeds instead the state of the GUI's mockup (`seedMockup` in `dev/seed.ts`), its main and agents scripted by `dev/mockup.ts`, which waits on files under `home` before each next step. From `packages/gui`, `node dev/shots.ts --out <directory> [--no-vim]` starts that stack, plays the mockup's scenario with the keyboard and takes a screenshot of each state at 1600x950 and 1280x700. `SIGUSR2` sent to `dev/agent.ts` restarts the server.
 
 `?mock` serves `@rucher/protocol`'s fixtures from inside the page (`src/mock/server.ts`): no server. It adds the fixtures' running agent to the served session, and plays `pending.list` and `pending.reply` (the item leaves the list), resolving a permission and a scripted turn on `chat.send` (thinking, a read and a search, a note, a failing command, the fix and the passing run, the reply in deltas) of the main, an agent or both, the queue of a message sent during a turn (read at the turn's end; after its next tool result when steered, or sent to an agent), with edit, force and a Stop that holds it, a long conversation for the served session's main (about 1100 entries) and a shorter one for its agents, paged by `before`, `after`, `start` and `total` as the server does so the scrolling can be tried (`src/mock/history.ts`), `launch.suggest`, `launch.request`, `launch.prepare`, `launch.dismiss` and `agent.create` from the fixtures' kinds and workflows, `session.create` on an in-page session list, and `ref.*` on an in-page list; the main's first message carries a `main.context` line; and the gestures (`src/mock/gestures.ts`): the fixtures' questions and findings on two agents, an agent waiting on a permission and the main's `AskUserQuestion`, `plan.show` and `plan.save`, and the `agent.*` and `agent.next` calls on those (the options it lists, the main's question as plain data, `discussion.open|list|settle`), a research agent to inject and one blocked by its environment.
 

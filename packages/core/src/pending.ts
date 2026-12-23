@@ -15,6 +15,8 @@ import {
   COMMIT_TEXT,
   findingNote,
   findingTitle,
+  permissionTitle,
+  PLAN_QUESTION,
   FREE_TEXT,
   grantsLine,
   handedTitle,
@@ -118,7 +120,7 @@ function permissionItem(scope: Scope, asked: AskedPermission): PendingItem {
     ...base,
     type: 'permission',
     what: PENDING_WHAT.permission,
-    title: askTitle(who),
+    title: permissionTitle(who),
     text: asked.line,
     note: permissionNote(asked),
     options: [
@@ -299,7 +301,21 @@ function excerpt(carnet: Carnet, agent: Agent, type: HandedType): string {
         ? ['done']
         : FOR_MAIN_SECTIONS;
   const section = report === undefined ? undefined : extractSection(report, names);
-  return firstLines(section, EXCERPT_LINES).join('\n') || (agent.task ?? '');
+  return unheaded(firstLines(section, EXCERPT_LINES)).join('\n') || (agent.task ?? '');
+}
+
+// Drops the heading marks, which a fenced line keeps: there a '#' is code.
+function unheaded(lines: readonly string[]): string[] {
+  let fence: string | undefined;
+  return lines.map((line) => {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark?.startsWith(fence)) fence = undefined;
+      return line;
+    }
+    fence = mark;
+    return line.replace(/^#{1,6}\s+/, '');
+  });
 }
 
 function handedType(agent: Agent, options: readonly NextOptionData[]): HandedType {
@@ -313,6 +329,8 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
   const type = handedType(agent, options);
   const promotions = options.filter((item) => item.type === 'promote');
   const approve = type === 'plan' ? { several: promotions.length > 1 } : undefined;
+  const text = excerpt(scope.carnet, agent, type);
+  const reason = agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null);
   return {
     id: `agent:${agent.id}`,
     type,
@@ -321,8 +339,8 @@ function handedItem(scope: Scope, agent: Agent, options: readonly NextOptionData
     agent: agent.name,
     job: jobOf(scope, agent.job),
     title: handedTitle(agent.name, type),
-    text: excerpt(scope.carnet, agent, type),
-    note: agent.nothingToApply ? NOTHING_TO_APPLY : (agent.recommendedThen?.reason ?? null),
+    text: type === 'plan' ? PLAN_QUESTION : text,
+    note: type === 'plan' ? [text, reason].filter(Boolean).join('\n\n') || null : reason,
     options: options.map((next) => nextPendingOption(scope, agent, next, approve)),
     freeText: type === 'blocked' ? FREE_TEXT.resume(agent.name) : FREE_TEXT.changes(agent.name),
     detail: agent.reportPath

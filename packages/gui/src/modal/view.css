@@ -45,6 +45,9 @@ pre {
 .reading :deep(.markdown h2) {
   font-size: var(--fs-title);
 }
+.reading :deep(.markdown h3) {
+  font-size: var(--fs-xl);
+}
 .error {
   color: var(--danger);
 }

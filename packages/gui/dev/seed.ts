@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Carnet, createWorkspace, openCarnetStore } from '@rucher/core';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { TEXTS } from './mockup.ts';
 
 export const WORKSPACE = 'shop';
 export const REPOS = ['shop-api', 'shop-web'];
@@ -141,6 +142,163 @@ export async function seedServerSession(
       text: 'question Which cache store for the sessions?',
     });
   } finally {
+    await new Promise<void>((resolve) => {
+      client.onClose(() => resolve());
+      client.close();
+    });
+  }
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+// Each session of the mockup, with how long ago it was last active: a past one needs three days
+// with work since, which the unlisted one adds to.
+const SESSIONS = {
+  'video-encoding': 0,
+  'website-mappers': 2 * 60_000,
+  'checkout-flow': 14 * 60_000,
+  'staging-fail': 3 * 60 * 60_000,
+  'code-reviews': 2 * DAY,
+  'nuxt-upgrade': 12 * DAY,
+  'map-tiles': 14 * DAY,
+  'auth-cleanup': 19 * DAY,
+  notes: 5 * DAY,
+};
+
+type Client = Awaited<ReturnType<typeof connectOrSpawn>>;
+
+async function until(done: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (await done()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('the seeded state did not settle');
+}
+
+const idle = (client: Client, id: string) => async () =>
+  (await client.request('session.list', {})).sessions.some(
+    (session) => session.id === id && session.activity !== 'running',
+  );
+
+const agentAt = (client: Client, name: string, status: string) => async () =>
+  (await client.request('state.snapshot', {})).workspaces.some((view) =>
+    view.sessions.some((session) =>
+      session.agents.some((agent) => agent.name === name && agent.status === status),
+    ),
+  );
+
+// The state the mockup starts from, for a dev server with the scripted harness of `mockupScript`:
+// its sessions, the two jobs running in video-encoding and what waits elsewhere. The rest of the
+// mockup comes from typing its texts and writing its cues.
+export async function seedMockup(
+  env: NodeJS.ProcessEnv,
+  socketPath: string,
+  root: string,
+): Promise<void> {
+  const repo = (name: string) => {
+    const path = join(root, 'repos', name);
+    gitRepo(path);
+    return path;
+  };
+  const workspace = createWorkspace('mycity', { repos: [repo('mycity-web')], env });
+  createWorkspace('api-craft', { repos: [repo('api-craft')], env });
+  const client = await connectOrSpawn({ socketPath, clientInfo: { name: 'gui-dev-seed' } });
+  const store = openCarnetStore({ env });
+  try {
+    const carnet = store.workspace(workspace.name);
+    const ids = new Map<string, string>();
+    const session = async (of: string, name: string) => {
+      const created = await client.request('session.create', {
+        workspace: of,
+        name,
+        kind: 'active',
+      });
+      ids.set(name, created.session.id);
+      return created.session.id;
+    };
+    for (const name of Object.keys(SESSIONS)) await session(workspace.name, name);
+    const id = (name: string) => ids.get(name)!;
+    const main = id('video-encoding');
+    const say = async (to: string, text: string) => {
+      await client.request('chat.send', { session: to, target: { to: 'main' }, text });
+    };
+
+    await say(main, TEXTS.fix);
+    await until(idle(client, main));
+    await client.request('agent.create', {
+      session: main,
+      name: 'encoder',
+      kind: 'implement',
+      task: 'Fix the video encoding',
+      job: 'Video encoding',
+      mode: 'cold',
+      model: 'claude-sonnet-4-6',
+      effort: 'medium',
+      mission: 'Fix the video encoding.',
+    });
+    await client.request('agent.create', {
+      session: main,
+      name: 'api-schema',
+      kind: 'implement',
+      task: 'Write the new API schema',
+      job: 'API schema',
+      mode: 'cold',
+      model: 'claude-sonnet-4-6',
+      effort: 'medium',
+      mission: 'Write the new API schema.',
+    });
+    await until(agentAt(client, 'api-schema', 'apply'));
+    await client.request('agent.create', {
+      session: main,
+      name: 'api-audit',
+      kind: 'review',
+      target: 'api-schema',
+      task: 'Review the new API schema',
+      mission: 'Review the new API schema.',
+    });
+    await until(async () =>
+      carnet.agentLines.list(main, 100).some((line) => line.agent === 'api-audit'),
+    );
+    // The mockup's thread starts with no line for the encoding job.
+    store.db.prepare("DELETE FROM agent_lines WHERE session = ? AND agent = 'encoder'").run(main);
+
+    await say(id('website-mappers'), TEXTS.map);
+
+    const waiting = (of: Carnet, to: string, name: string, job: string, texts: string[]) => {
+      of.agents.start(to, { name, task: job, kind: 'plan', job: of.jobs.open(to, job).id });
+      of.questions.add(
+        to,
+        name,
+        texts.map((text) => ({ text, recommendation: 'Yes' })),
+      );
+      of.agents.update(to, name, {
+        status: 'answer',
+        reportPath: writeReport(root, name, '## Plan\n\nTo be decided.\n'),
+      });
+    };
+    waiting(carnet, id('checkout-flow'), 'totals', 'Cart totals', ['Round the totals?']);
+    const craft = store.workspace('api-craft');
+    waiting(craft, await session('api-craft', 'public-api'), 'versioning', 'API versions', [
+      'Keep v1?',
+      'A version header?',
+    ]);
+
+    const now = Date.now();
+    const age = store.db.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?');
+    // The journal, not the session's row, says which days had work and since when it idles.
+    const journal = store.db.prepare('UPDATE events SET at = ? WHERE session = ?');
+    for (const [name, ago] of Object.entries(SESSIONS)) {
+      const at = new Date(now - ago).toISOString();
+      age.run(at, id(name));
+      if (ago < DAY) continue;
+      carnet.events.log(id(name), { type: 'session.active' });
+      journal.run(at, id(name));
+    }
+    store.db
+      .prepare('UPDATE sessions SET archived_at = last_active_at WHERE id = ?')
+      .run(id('notes'));
+  } finally {
+    store.close();
     await new Promise<void>((resolve) => {
       client.onClose(() => resolve());
       client.close();

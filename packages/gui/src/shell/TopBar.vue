@@ -20,7 +20,7 @@ defineProps<{ connection: DeskState['connection'] }>();
   display: flex;
   align-items: stretch;
   gap: 12px;
-  height: 46px;
+  height: 47px;
   box-sizing: border-box;
   padding: 0 12px;
   background: var(--bar);

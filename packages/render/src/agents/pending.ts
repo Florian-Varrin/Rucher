@@ -50,6 +50,10 @@ export function askTitle(who: string): string {
   return `${who} asks`;
 }
 
+export function permissionTitle(who: string): string {
+  return `${who} asks for permission`;
+}
+
 export function findingTitle(who: string, n: number, total: number): string {
   return `${who} · finding ${n} of ${total}`;
 }
@@ -61,7 +65,7 @@ export function findingNote(location: string | null, fix: string | null): string
 export function handedTitle(who: string, type: HandedType): string {
   switch (type) {
     case 'plan':
-      return `${who} handed in its plan`;
+      return `${who} finished its plan`;
     case 'report':
       return `${who} handed in its report`;
     case 'apply':
@@ -72,6 +76,8 @@ export function handedTitle(who: string, type: HandedType): string {
       return `${who} is blocked`;
   }
 }
+
+export const PLAN_QUESTION = 'Approve the plan?';
 
 export const COMMIT_TEXT = 'Applied: test it, then commit.';
 

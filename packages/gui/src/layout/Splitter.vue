@@ -50,6 +50,7 @@ function key(event: KeyboardEvent): void {
 <template>
   <div
     class="splitter"
+    :class="side"
     role="separator"
     tabindex="0"
     aria-orientation="vertical"
@@ -78,6 +79,15 @@ function key(event: KeyboardEvent): void {
   background-clip: content-box;
   padding: 0 2px;
   touch-action: none;
+  position: relative;
+  z-index: 1;
+}
+/* Takes no room: the line lies on the panel's edge and the grab area overlaps both sides. */
+.splitter.left {
+  margin: 0 -2px 0 -3px;
+}
+.splitter.right {
+  margin: 0 -3px 0 -2px;
 }
 .splitter:hover,
 .splitter:focus-visible {

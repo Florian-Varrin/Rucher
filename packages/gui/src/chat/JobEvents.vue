@@ -12,6 +12,9 @@ const { open, line } = useFold('job', () => [props.item.id]);
 const events = computed(() =>
   props.item.line.events.map((event) => ({ ...event, got: props.receivedOf(event) })),
 );
+// A report reads by its file name; the text the session received keeps the path.
+const named = (text: string) => text.replace(/(^| · )report .*[\\/]/, '$1report ');
+
 // Most events are never sent: the mark follows the last one that is.
 const marked = computed(() => events.value.findLast((event) => event.got || event.pending)?.got);
 </script>
@@ -27,7 +30,7 @@ const marked = computed(() => events.value.findLast((event) => event.got || even
     </FoldLine>
     <div v-if="open" class="detail" data-testid="line-detail">
       <div v-for="event in events" :key="event.id" class="event">
-        <span>{{ event.agent }} · {{ event.text }}</span>
+        <span>{{ event.agent }} · {{ named(event.text) }}</span>
         <template v-if="event.got">
           <span class="label">Exact text received by the session</span>
           <pre data-testid="received-text">{{ event.got.text }}</pre>

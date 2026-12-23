@@ -277,6 +277,14 @@ export function endSession(ctx: Ctx, id: string): Session {
   return ended;
 }
 
+// A server letting go of a session is no work of it: it keeps the age it had.
+export function releaseSession(ctx: Ctx, id: string): Session {
+  const { lastActiveAt } = requireSession(ctx, id);
+  endSession(ctx, id);
+  ctx.db.prepare('UPDATE sessions SET last_active_at = ? WHERE id = ?').run(lastActiveAt, id);
+  return requireSession(ctx, id);
+}
+
 function titleAvailable(ctx: Ctx, id: string, title: string): boolean {
   const owner = sessionByName(ctx, title);
   return !owner || owner.id === id;

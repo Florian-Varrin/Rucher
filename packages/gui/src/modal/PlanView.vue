@@ -233,6 +233,9 @@ defineExpose({ keydown, escape: () => view.escape(), focus, head });
 }
 .mine :deep(.cm-scroller) {
   max-height: none;
+  font-family: var(--mono);
+  font-size: var(--fs-l);
+  color: var(--fg-2);
 }
 .theirs {
   overflow: auto;

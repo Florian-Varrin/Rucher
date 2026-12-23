@@ -168,6 +168,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   const pending = new Set<string>();
   // Ids this client sent: the only refused messages it keeps.
   const sentIds = new Set<string>();
+  const traces: { session: string; agent: string; text: string; id: string }[] = [];
   const checks = reactive<Record<string, Check>>({});
   // Ids of the pending messages the server told of on this connection.
   const arrived = new Set<string>();
@@ -446,7 +447,14 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
   }
 
   // What streamed while disconnected is lost: threads read their history again, the shown one now.
+  function dropTrace(from: Thread, id: string): void {
+    const at = traces.findIndex((each) => each.id === id);
+    if (at >= 0) traces.splice(at, 1);
+    removeItem(from, id);
+  }
+
   function resetThreads(): void {
+    traces.length = 0;
     for (const each of Object.values(threads)) {
       endTurn(each);
       forgetLive(each);
@@ -530,7 +538,15 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         thread({ session: event.session, agent: event.agent ?? null }).compactAsked = false;
       });
       client.on('reply.changed', ({ session, line }) => {
-        applyReply(thread({ session, agent: null }), line);
+        // The reply line of a message to an agent stands for the trace left of it.
+        const main = thread({ session, agent: null });
+        const shown = main.items.some((item) => item.kind === 'reply' && item.id === line.id);
+        const left = traces.find(
+          (each) =>
+            each.session === session && each.agent === line.to.name && each.text === line.sent,
+        );
+        if (left && !shown) dropTrace(main, left.id);
+        applyReply(main, line);
       });
       client.on('job.changed', ({ session, line }) => {
         applyJob(thread({ session, agent: null }), line);
@@ -606,6 +622,10 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
         const shown = `@${target.to === 'agent' ? target.name : target.to} ${text}`.trimEnd();
         trace = `sent-${++counter}`;
         addUserMessage(thread(from), trace, shown, images);
+        if (target.to === 'agent' && !from.agent) {
+          const sent = text || '[image]';
+          traces.push({ session: from.session, agent: target.name, text: sent, id: trace });
+        }
       }
       pending.add(messageId);
       sentIds.add(messageId);
@@ -631,7 +651,7 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
           checks[messageId]!.state = state;
         }
         pictured.delete(messageId);
-        if (trace) removeItem(thread(from), trace);
+        if (trace) dropTrace(thread(from), trace);
         if (!cut) failed(from, error);
         return true;
       } finally {

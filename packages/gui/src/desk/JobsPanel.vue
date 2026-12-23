@@ -180,15 +180,22 @@ h2 {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  margin: 0;
+  margin: 0 0 4px;
   padding: 0 10px 8px;
   font-size: var(--fs-xl);
   font-weight: 600;
   white-space: nowrap;
   color: var(--muted);
 }
+#waiting-title:not(.waits) {
+  margin-bottom: 0;
+}
 h2.waits {
   color: var(--accent);
+}
+section + section,
+.job + .job {
+  margin-top: 4px;
 }
 #jobs-title {
   padding-top: 20px;

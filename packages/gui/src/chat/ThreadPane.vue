@@ -123,12 +123,16 @@ const { marker, fading, above } = unread;
 
 function onScroll(event?: Event): void {
   const element = scroller.value;
+  // An emptied thread reads as at its end: its scroll events say nothing of the reader.
+  if (kept) return;
   // Only a line toggled in place sends a scroll of its own.
   if (element && event?.isTrusted === false) follow.toggled(element);
   else if (element) follow.scrolled(element);
   unread.look();
 }
 
+// A history read again empties the thread: a reader scrolled up keeps the distance to its end.
+let kept: { key: string; fromEnd: number } | null = null;
 // Set while older chunks load to find where the separator goes.
 let seeking = false;
 
@@ -155,6 +159,7 @@ watch(
   () => (target.value ? threadKey(target.value) : null),
   async () => {
     follow.reset();
+    kept = null;
     seeking = false;
     measuredFor = null;
     row.value = DEFAULT_ROW_PX;
@@ -224,12 +229,20 @@ async function older(): Promise<void> {
 watch(
   () => thread.value?.history,
   async (history, before) => {
+    const element = scroller.value;
+    const key = target.value ? threadKey(target.value) : null;
+    if (before === 'loaded' && element && key && !follow.follows()) {
+      kept = { key, fromEnd: element.scrollHeight - element.scrollTop };
+    }
     if (before !== 'loading' || history === 'loading') return;
     await nextTick();
     measure();
     await nextTick();
     requestAnimationFrame(() => {
       if (follow.follows()) toBottom();
+      else if (element && kept?.key === key)
+        element.scrollTop = element.scrollHeight - kept.fromEnd;
+      kept = null;
       if (spacerNear()) void older();
     });
   },

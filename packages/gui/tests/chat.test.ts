@@ -919,6 +919,48 @@ test('a detached terminal session is attached before its message, whole and to t
   desk.stop();
 });
 
+test('the reply line of a message to an agent takes the place of its trace', async () => {
+  const chat = createChat();
+  let fails = true;
+  let reply: ((event: { session: string; line: unknown }) => void) | undefined;
+  const desk = createDesk(mockPlatform(), {
+    attach: (client) => {
+      const request = client.request.bind(client);
+      client.request = ((method: string, params: never) => {
+        if (method !== 'chat.send') return request(method as never, params);
+        return fails ? Promise.reject(new Error('busy')) : Promise.resolve({});
+      }) as typeof client.request;
+      const on = client.on.bind(client);
+      client.on = ((event: string, listener: never) => {
+        if (event === 'reply.changed') reply = listener;
+        return on(event as never, listener);
+      }) as typeof client.on;
+      chat.attach(client);
+    },
+  });
+  await desk.start();
+  const main = { session: desk.state.sessions[0]!.id, agent: null };
+  const send = () => chat.send(main, { to: 'agent', name: 'plan' }, 'go on', { working: [] });
+  const traces = () =>
+    chat.thread(main).items.filter((item) => item.kind === 'message' && item.text.includes('go on'))
+      .length;
+  const line = { to: { type: 'agent', name: 'plan' }, text: 'go on', sent: 'go on', state: 'sent' };
+  const at = new Date().toISOString();
+
+  expect(await send()).toBe(true);
+  expect(traces()).toBe(0);
+  fails = false;
+  await send();
+  expect(traces()).toBe(1);
+  reply!({ session: main.session, line: { ...line, id: 'one', at } });
+  expect(traces()).toBe(0);
+
+  await send();
+  reply!({ session: main.session, line: { ...line, id: 'one', at, state: 'done' } });
+  expect(traces()).toBe(1);
+  desk.stop();
+});
+
 test('the composer shows on every session a message can reach', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), { attach: chat.attach });

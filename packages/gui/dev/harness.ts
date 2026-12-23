@@ -16,6 +16,8 @@ import { mockCall } from '../src/mock/history.ts';
 
 export interface TranscriptEntry {
   id: string;
+  // Places the server's lines among the messages of a reloaded thread.
+  at: string;
   role: 'user' | 'assistant';
   text: string;
   kind?: 'event';
@@ -42,9 +44,50 @@ export interface ScriptOptions {
   transcripts?: Transcripts;
   // The pause between two events of a turn, so a client sees it stream.
   stepMs?: number;
+  // The turn to play for a text, instead of the default ones.
+  script?: (said: string, stage: Stage) => Step[] | undefined;
 }
 
-type Step = { wait: number; event: RunnerEvent } | { wait: number; run: () => void };
+export type Step =
+  | { wait: number; event: RunnerEvent }
+  | { wait: number; run: () => void | Promise<void> };
+
+// What a script builds its turn from.
+export interface Stage {
+  opts: StartOpts;
+  // The agent's name, from its brief; undefined for a session's main.
+  agent: string | undefined;
+  stepMs: number;
+  transcript: TranscriptEntry[];
+  think(messageId: string, text: string, durationMs: number): Step[];
+  reply(messageId: string, text: string, tokens: number, window: number): Step[];
+  // What was sent during the turn is read now.
+  drain(): Step;
+  // The turn waits here until that file exists, or the turn is interrupted.
+  until(path: string): Step;
+  // Asks for the command, then plays what `after` gives for the answer.
+  ask(command: string, after: (allow: boolean) => Step[]): Step;
+  // agent_done, with a report of that text.
+  handIn(report: string, extras?: object): Step;
+}
+
+export async function callTool(opts: StartOpts, name: string, args: object): Promise<string> {
+  const response = await fetch(opts.mcp.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${opts.mcp.token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  });
+  return response.text();
+}
 
 const HANDED = `## Understanding
 
@@ -119,8 +162,16 @@ class ScriptedRunner implements Runner {
   private readonly waiting: RunnerInput[] = [];
 
   private readonly opts: StartOpts;
+  private readonly script: ScriptOptions['script'];
 
-  constructor(id: string, stepMs: number, transcripts: Transcripts, opts: StartOpts) {
+  constructor(
+    id: string,
+    stepMs: number,
+    transcripts: Transcripts,
+    opts: StartOpts,
+    script?: ScriptOptions['script'],
+  ) {
+    this.script = script;
     const agent = opts.agent !== undefined;
     this.id = id;
     this.opts = opts;
@@ -152,7 +203,12 @@ class ScriptedRunner implements Runner {
   }
 
   private read(input: RunnerInput): void {
-    this.transcript.push({ id: input.id ?? randomUUID(), role: 'user', text: input.text });
+    this.transcript.push({
+      at: new Date().toISOString(),
+      id: input.id ?? randomUUID(),
+      role: 'user',
+      text: input.text,
+    });
     if (input.id) this.output.push({ type: 'delivered', id: input.id });
   }
 
@@ -169,6 +225,11 @@ class ScriptedRunner implements Runner {
     this.read(input);
     const messageId = randomUUID();
     const said = input.text.replace(CONTEXT, '');
+    const scripted = this.script?.(said, this.stage());
+    if (scripted) {
+      this.play(scripted);
+      return Promise.resolve();
+    }
     const question = /^question (.+)$/s.exec(said)?.[1];
     if (question) return this.ask(messageId, question);
     const handed = this.opts.agent && /^hand in(?: (questions|findings))?$/.exec(said);
@@ -180,39 +241,9 @@ class ScriptedRunner implements Runner {
     const command = this.briefed ? /^ask (.+)$/s.exec(said)?.[1] : /^ask (.+)$/m.exec(said)?.[1];
     if (command) this.briefed = true;
     if (command) {
-      const id = randomUUID();
-      const tool = {
-        id: `tool-${id}`,
-        ...mockCall('Bash', { command }),
-        line: `runs \`${command}\``,
-        category: 'run' as const,
-        raw: { command },
-      };
-      this.output.push({ type: 'tool', ...tool, status: 'started' });
-      this.pending.set(id, (allow) => {
-        this.output.push({
-          type: 'tool',
-          ...tool,
-          raw: null,
-          status: allow ? 'done' : 'failed',
-          output: allow ? 'added 1 package' : 'denied by the user',
-        });
-        this.play(this.reply(messageId, allow ? `Ran ${command}.` : 'Denied: nothing ran.'));
-      });
-      this.output.push({ type: 'activity', activity: 'waiting' });
-      this.output.push({
-        type: 'permission',
-        id,
-        tool: tool.name,
-        line: tool.line,
-        category: tool.category,
-        act: tool.act,
-        args: command,
-        raw: tool.raw,
-        toolCallId: tool.id,
-        cause: 'mode',
-        sessionGrants: [`Bash(${command})`],
-      });
+      this.permission(command, (allow) =>
+        this.reply(messageId, allow ? `Ran ${command}.` : 'Denied: nothing ran.'),
+      );
       return Promise.resolve();
     }
     const working = /^work\b/.test(said) || !this.briefed;
@@ -254,7 +285,8 @@ class ScriptedRunner implements Runner {
           {
             wait: 0,
             run: () =>
-              this.transcript.push({
+              void this.transcript.push({
+                at: new Date().toISOString(),
                 id: randomUUID(),
                 role: 'assistant',
                 text: '',
@@ -269,7 +301,7 @@ class ScriptedRunner implements Runner {
                 ],
               }),
           },
-          { wait: 0, run: () => this.waiting.splice(0).forEach((input) => this.read(input)) },
+          this.drain(),
         );
       }
     }
@@ -280,15 +312,92 @@ class ScriptedRunner implements Runner {
     return Promise.resolve();
   }
 
+  private stage(): Stage {
+    return {
+      opts: this.opts,
+      agent: this.opts.agent && this.name(),
+      stepMs: this.stepMs,
+      transcript: this.transcript,
+      think: (messageId, text, durationMs) => this.think(messageId, text, durationMs),
+      reply: (messageId, text, tokens, window) => this.reply(messageId, text, tokens, window),
+      drain: () => this.drain(),
+      until: (path) => ({ wait: 0, run: () => this.until(path) }),
+      ask: (command, after) => ({ wait: 0, run: () => this.permission(command, after) }),
+      handIn: (report, extras) => ({
+        wait: 0,
+        run: async () => void (await this.done(report, extras)),
+      }),
+    };
+  }
+
+  private until(path: string): Promise<void> {
+    return new Promise((resolve) => {
+      const look = () => {
+        if (existsSync(path)) return resolve();
+        const timer = setTimeout(() => {
+          this.timers.delete(timer);
+          look();
+        }, 100);
+        this.timers.add(timer);
+      };
+      look();
+    });
+  }
+
+  // Its brief names it.
+  private name(): string | undefined {
+    return /You are agent `([^`]+)`/.exec(this.transcript[0]?.text ?? '')?.[1];
+  }
+
+  private drain(): Step {
+    return { wait: 0, run: () => this.waiting.splice(0).forEach((input) => this.read(input)) };
+  }
+
+  private permission(command: string, after: (allow: boolean) => Step[]): void {
+    const id = randomUUID();
+    const tool = {
+      id: `tool-${id}`,
+      ...mockCall('Bash', { command }),
+      line: `runs \`${command}\``,
+      category: 'run' as const,
+      raw: { command },
+    };
+    this.output.push({ type: 'tool', ...tool, status: 'started' });
+    this.pending.set(id, (allow) => {
+      this.output.push({
+        type: 'tool',
+        ...tool,
+        raw: null,
+        status: allow ? 'done' : 'failed',
+        output: allow ? 'added 1 package' : 'denied by the user',
+      });
+      this.play(after(allow));
+    });
+    this.output.push({ type: 'activity', activity: 'waiting' });
+    this.output.push({
+      type: 'permission',
+      id,
+      tool: tool.name,
+      line: tool.line,
+      category: tool.category,
+      act: tool.act,
+      args: command,
+      raw: tool.raw,
+      toolCallId: tool.id,
+      cause: 'mode',
+      sessionGrants: [`Bash(${command})`],
+    });
+  }
+
   // The thinking arrives as an event and lands in the transcript as an entry of its own.
-  private think(messageId: string, text: string): Step[] {
-    const durationMs = this.stepMs * 2;
+  private think(messageId: string, text: string, durationMs = this.stepMs * 2): Step[] {
     return [
       { wait: durationMs, event: { type: 'reasoning', messageId, text, durationMs } },
       {
         wait: 0,
         run: () =>
-          this.transcript.push({
+          void this.transcript.push({
+            at: new Date().toISOString(),
             id: randomUUID(),
             role: 'assistant',
             text: '',
@@ -301,35 +410,18 @@ class ScriptedRunner implements Runner {
   }
 
   private async handIn(messageId: string, extra: string | undefined): Promise<void> {
+    const response = await this.done(HANDED, extra ? EXTRAS[extra] : {});
+    this.play(this.reply(messageId, response));
+  }
+
+  private done(text: string, extras: object = {}): Promise<string> {
     const report = join(mkdtempSync(join(tmpdir(), 'rucher-hand-in-')), 'report.md');
-    writeFileSync(report, HANDED);
+    writeFileSync(report, text);
     // Something to apply, when the agent has a worktree of its own.
     if (existsSync(join(this.opts.cwd, '.git'))) {
-      writeFileSync(join(this.opts.cwd, `cart-${messageId.slice(0, 8)}.ts`), 'export {};\n');
+      writeFileSync(join(this.opts.cwd, `cart-${randomUUID().slice(0, 8)}.ts`), 'export {};\n');
     }
-    const response = await fetch(this.opts.mcp.url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.opts.mcp.token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: {
-          name: 'agent_done',
-          arguments: {
-            // Its brief names it.
-            name: /You are agent `([^`]+)`/.exec(this.transcript[0]?.text ?? '')?.[1],
-            report_path: report,
-            ...(extra ? EXTRAS[extra] : {}),
-          },
-        },
-      }),
-    });
-    this.play(this.reply(messageId, await response.text()));
+    return callTool(this.opts, 'agent_done', { name: this.name(), report_path: report, ...extras });
   }
 
   private ask(messageId: string, question: string): Promise<void> {
@@ -387,7 +479,12 @@ class ScriptedRunner implements Runner {
     return Promise.resolve();
   }
 
-  private reply(messageId: string, text: string): Step[] {
+  private reply(
+    messageId: string,
+    text: string,
+    tokens = Math.min(30_000 * (this.transcript.length + 1), 390_000),
+    window = 400_000,
+  ): Step[] {
     const words = text.split(/(?<= )/);
     return [
       ...words.map((word) => ({
@@ -395,14 +492,23 @@ class ScriptedRunner implements Runner {
         event: { type: 'delta', messageId, text: word } as RunnerEvent,
       })),
       { wait: 0, event: { type: 'message', messageId, role: 'assistant', text } },
-      { wait: 0, run: () => this.transcript.push({ id: messageId, role: 'assistant', text }) },
+      {
+        wait: 0,
+        run: () =>
+          void this.transcript.push({
+            at: new Date().toISOString(),
+            id: messageId,
+            role: 'assistant',
+            text,
+          }),
+      },
       {
         wait: 0,
         event: {
           type: 'context',
-          tokens: Math.min(30_000 * (this.transcript.length + 1), 390_000),
-          compactAt: 367_000,
-          window: 400_000,
+          tokens,
+          compactAt: window - 33_000,
+          window,
           autoCompact: true,
         },
       },
@@ -418,7 +524,8 @@ class ScriptedRunner implements Runner {
       {
         wait: 0,
         run: () =>
-          this.transcript.push({
+          void this.transcript.push({
+            at: new Date().toISOString(),
             id,
             role: 'user',
             kind: 'event',
@@ -447,9 +554,9 @@ class ScriptedRunner implements Runner {
     const [step, ...rest] = steps;
     if (!step) return;
     const next = () => {
-      if ('event' in step) this.output.push(step.event);
-      else step.run();
-      this.play(rest);
+      const running = 'event' in step ? this.output.push(step.event) : step.run();
+      if (running instanceof Promise) void running.then(() => this.play(rest));
+      else this.play(rest);
     };
     if (step.wait === 0) return next();
     const timer = setTimeout(() => {
@@ -512,11 +619,17 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
   const transcripts = options.transcripts ?? new Map();
   const stepMs = options.stepMs ?? 0;
   const make = (opts: StartOpts, resumed?: string) =>
-    new ScriptedRunner(resumed ?? opts.sessionId ?? randomUUID(), stepMs, transcripts, opts);
+    new ScriptedRunner(
+      resumed ?? opts.sessionId ?? randomUUID(),
+      stepMs,
+      transcripts,
+      opts,
+      options.script,
+    );
   return {
     id: 'claude-code',
     capabilities: {
-      fork: false,
+      fork: options.script !== undefined,
       resume: true,
       steer: 'full',
       permission: 'callback',
@@ -538,6 +651,7 @@ export function scriptedHarness(options: ScriptOptions = {}): Harness {
     models: () => Promise.resolve([{ id: 'scripted', default: true }]),
     start: (opts) => make(opts),
     resume: (id, opts) => make(opts, id),
+    ...(options.script ? { fork: (_parent: string, opts: StartOpts) => make(opts) } : {}),
   };
 }
 

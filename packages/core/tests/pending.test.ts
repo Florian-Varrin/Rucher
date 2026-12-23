@@ -66,3 +66,17 @@ test('a session the server does not run offers only what Carnet completes alone'
   carnet.supervisor.reply(SESSION, { item: of('digest').id, option: 'next:close' }, host);
   expect(carnet.agents.require(SESSION, 'digest').status).toBe('closed');
 });
+
+test('a waiting plan asks one line and notes its excerpt, code kept as written', () => {
+  const { carnet, root } = withSession();
+  carnet.agents.create(SESSION, { name: 'ttl', task: 't', kind: 'plan' });
+  const reportPath = join(root, 'ttl.md');
+  writeFileSync(reportPath, '## Plan\n\n### Cache\n\n```sh\n# install\n```\n');
+  carnet.agents.finishWith(SESSION, 'ttl', {
+    reportPath,
+    recommendedThen: { then: 'promote implement', reason: 'one step' },
+  });
+  const [item] = pendingItems(carnet, SESSION, []);
+  expect(item!.text).toBe('Approve the plan?');
+  expect(item!.note).toBe('Cache\n```sh\n# install\n```\n\none step');
+});

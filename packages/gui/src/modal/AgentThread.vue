@@ -276,5 +276,6 @@ defineExpose({
 .view :deep(.thread) {
   background: transparent;
   padding: 0;
+  outline: none;
 }
 </style>

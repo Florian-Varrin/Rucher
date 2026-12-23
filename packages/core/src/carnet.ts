@@ -208,6 +208,7 @@ import {
   discardSession,
   dropSession,
   endSession,
+  releaseSession,
   ensureSession,
   getSession,
   type HookEnv,
@@ -592,7 +593,7 @@ export class Carnet {
       this.write(() => {
         const session = detachSession(this.ctx, id, (holder) => holder.kind === 'server');
         endTurn(this.ctx, id);
-        return session.status === 'running' ? endSession(this.ctx, id) : session;
+        return session.status === 'running' ? releaseSession(this.ctx, id) : session;
       }),
     detach: (id: string, pid: number) =>
       this.write(() =>

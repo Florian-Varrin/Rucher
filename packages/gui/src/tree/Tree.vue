@@ -494,6 +494,7 @@ h2 {
 .filters {
   gap: 2px;
   padding: 6px 0 8px;
+  margin-bottom: 4px;
 }
 button {
   border: 0;

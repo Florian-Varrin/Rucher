@@ -198,7 +198,7 @@ test('a bare client drives a session end to end', async () => {
     target: { to: 'agent', name: implement },
     text: 'ask pnpm add ioredis',
   });
-  const permission = await waiting(`${implement} asks`, 'permission');
+  const permission = await waiting(`${implement} asks for permission`, 'permission');
   expect(permission.text).toBe('runs `ask pnpm add ioredis`');
   expect((await choose(permission, 'Allow')).line).toMatchObject({ state: 'done' });
   await replied;
@@ -248,7 +248,7 @@ test('a bare client drives a session end to end', async () => {
   await choose(ttl, '300 seconds');
 
   // Later, after an agent still at work: the item waits for it, then comes back first.
-  await choose(await waiting('look handed in its plan'), `Later, after ${implement}`);
+  await choose(await waiting('look finished its plan'), `Later, after ${implement}`);
   expect((await list()).some((item) => item.agent === 'look')).toBe(false);
   await handIn(implement, IMPLEMENTED);
   await expect.poll(async () => (await list())[0]!.agent).toBe('look');

@@ -393,7 +393,7 @@ test('the edited plan is what inject, the report and the waiting item read', asy
   expect(summary!.plan).toMatchObject({ steps: ['1. add a ttl of one day'] });
   expect(summary!.plan!.document).toContain('Carts live forever.');
   const { items } = await client.request('pending.list', { session: id });
-  expect(items[0]!.text).toContain('Carts live forever.');
+  expect(items[0]!.note).toContain('Carts live forever.');
 });
 
 test('reading a plan approves nothing', async () => {

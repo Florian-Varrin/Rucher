@@ -140,6 +140,12 @@ function contextLabel(lines: string[]): string {
 .markdown :deep(p) {
   margin: 0.2rem 0;
 }
+.markdown :deep(> :first-child) {
+  margin-top: 0;
+}
+.markdown :deep(> :last-child) {
+  margin-bottom: 0;
+}
 .markdown :deep(ul),
 .markdown :deep(ol) {
   margin: 0.2rem 0;

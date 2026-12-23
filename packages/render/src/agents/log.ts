@@ -35,7 +35,10 @@ const FINISHED: Record<string, string> = {
 function stateText(agent: AgentView, finished = false): string {
   if (agent.status === 'blocked') return `is blocked: ${agent.blockedCause ?? '?'}`;
   if (agent.blocked) return agent.blockedOn ? `is waiting for ${agent.blockedOn}` : 'is blocked';
-  if (agent.status === 'running') return `is ${agentDoing(agent)}`;
+  if (agent.status === 'running') {
+    const reviewed = agent.kind === 'review' && !/^main($|:)/.test(agent.target ?? 'main');
+    return `is ${agentDoing(agent)}${reviewed ? ` ${agent.target}` : ''}`;
+  }
   const questions = agent.detail.questions ?? 0;
   if (questions > 0) return `has ${plural(questions, 'question')}`;
   const { pending = 0, blocking = 0, deferred = 0 } = agent.detail.findings ?? {};

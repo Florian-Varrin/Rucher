@@ -498,6 +498,7 @@ defineExpose({ focus });
       <template v-else-if="hasFree">Enter to select · i to write ·</template>
       <template v-else>Enter to select ·</template>
       <template v-if="item.detail && item.detail.type !== 'raw'">
+        {{ ' ' }}
         <button type="button" data-testid="item-detail" @click="emit('detail', item)">
           Ctrl+O to read
         </button>
@@ -540,7 +541,7 @@ defineExpose({ focus });
 }
 .about {
   flex: 0 100 auto;
-  min-height: 3.5rem;
+  min-height: 1.7rem;
 }
 .choices {
   flex: 0 1 auto;

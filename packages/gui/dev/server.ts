@@ -8,12 +8,16 @@ import { claudeCode } from '@rucher/harness-claude-code';
 import { type RunningServer, startServer } from '@rucher/server';
 import { scriptedHarness, scriptedHistory, type Transcripts } from './harness.ts';
 import { startRelay } from './relay.ts';
-import { seed, seedServerSession } from './seed.ts';
+import { mockupScript } from './mockup.ts';
+import { seed, seedMockup, seedServerSession } from './seed.ts';
 
 // The Rucher server on a throwaway home, seeded, behind the WebSocket relay. SIGUSR2 restarts the
-// server on the same home; SIGUSR1 cuts every client's connection.
+// server on the same home; SIGUSR1 cuts every client's connection. --mockup seeds the state of the
+// GUI's mockup instead.
 
-const { values } = parseArgs({ options: { port: { type: 'string', default: '0' } } });
+const { values } = parseArgs({
+  options: { port: { type: 'string', default: '0' }, mockup: { type: 'boolean', default: false } },
+});
 
 const root = mkdtempSync(join(tmpdir(), 'rucher-gui-'));
 let server: RunningServer | undefined;
@@ -41,13 +45,18 @@ try {
     HOME: root,
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
   };
-  seed(env, root);
+  if (!values.mockup) seed(env, root);
   const transcripts: Transcripts = new Map();
   const start = () =>
     startServer({
       env,
       version: '0.0.0-dev',
-      harness: () => scriptedHarness({ transcripts, stepMs: 250 }),
+      harness: () =>
+        scriptedHarness({
+          transcripts,
+          stepMs: 250,
+          ...(values.mockup ? { script: mockupScript(root) } : {}),
+        }),
       history: scriptedHistory(transcripts),
       idleMinutes: 0,
     });
@@ -65,7 +74,7 @@ try {
       void shutdown(1);
     });
   });
-  await seedServerSession(env, running.socketPath, root);
+  await (values.mockup ? seedMockup : seedServerSession)(env, running.socketPath, root);
 
   const relay = await startRelay(running.socketPath, Number(values.port));
   wss = relay.wss;
