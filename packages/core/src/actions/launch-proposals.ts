@@ -3,7 +3,7 @@ import { checkAgentName, type LaunchProposal } from '@rucher/carnet';
 import { launchRequestText } from '@rucher/render';
 import type { Carnet } from '../carnet.ts';
 import { type LaunchHost, missionAttachments } from '../launch-suggest.ts';
-import { currentJob, jobNumber } from '../jobs.ts';
+import { jobNumber, proposedJob } from '../jobs.ts';
 
 function requireLive(carnet: Carnet, session: string) {
   const row = carnet.sessions.require(session);
@@ -81,8 +81,8 @@ function checkProposal(
   );
   const found = [...problems, ...suggestion.problems];
   const number = jobNumber(fields.job);
-  if (number !== undefined && !carnet.jobs.list(session).some((job) => job.id === number)) {
-    found.push(`No job ${number} in this session`);
+  if (number !== undefined && !carnet.jobs.list(session, 'open').some((job) => job.id === number)) {
+    found.push(`No open job ${number} in this session`);
   }
   if (suggestion.mode === 'cold' && !fields.mission?.trim()) {
     found.push(`${fields.name} runs cold and does not see the conversation: pass a mission`);
@@ -103,14 +103,14 @@ function checkProposal(
   if (found.length > 0) throw problemsError([...found, `Fix them and call ${tool} again.`]);
 }
 
-// A stored name outlives the line that says it changed, so the job's number is kept instead.
+// The job may be renamed or closed before the launch: its number still finds it.
 function keepReady(
   carnet: Carnet,
   session: string,
   id: number,
   fields: LaunchProposalFields,
 ): LaunchProposal {
-  const job = currentJob(carnet, session, fields.job);
+  const job = proposedJob(carnet, session, fields);
   return carnet.launchProposals.ready(session, id, { ...fields, job });
 }
 

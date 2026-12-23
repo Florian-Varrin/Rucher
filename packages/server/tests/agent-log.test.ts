@@ -147,6 +147,7 @@ test("the agents' log reaches the main's chat as lines, then the history, and a 
   expect(main.messages.map((entry) => [entry.kind, entry.id])).toEqual([
     ['job', first.id],
     ['reply', expect.any(String)],
+    ['reply', expect.any(String)],
   ]);
   expect(main.messages[0]?.at).toBe(first.at);
   expect(main.jobs).toMatchObject([
@@ -310,5 +311,5 @@ test("a job's line stays where its job was opened once its first events are purg
   const closed = lineOf(client, /^closed/);
   await client.request('agent.close', { session: session.id, agent: 'ttl' });
   expect(await closed).toMatchObject({ id: first.id, at: first.at, events: [{ text: 'closed' }] });
-  expect(await order()).toEqual(['launch-call', first.id, 'answer']);
+  expect(await order()).toEqual(['launch-call', first.id, 'answer', expect.any(String)]);
 });

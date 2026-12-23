@@ -61,6 +61,7 @@ import { databasePath, processAlive, rucherPaths } from '@rucher/system';
 import {
   type EventType,
   hasAgentEvent,
+  refusedPlan,
   sentPlanVersion,
   logEvent,
   type LogEventInput,
@@ -138,6 +139,7 @@ import {
   queuedMessages,
   requeueFirst,
   requireJob,
+  reopenJob,
   savePlanVersion,
   setMainContextText,
   type UpdateReplyLineInput,
@@ -155,6 +157,7 @@ import {
   requireReadyLaunchProposal,
 } from '@rucher/carnet';
 import {
+  answeredPermission,
   type DirectLine,
   directLine,
   passedOn,
@@ -163,6 +166,7 @@ import {
   type ReplyInput,
   settleReplies,
 } from './actions/reply.ts';
+import type { AskedPermission } from './pending.ts';
 import { editPlan, type PlanEdit, planUpdate, showPlan } from './plans.ts';
 import { renameWorkspace, type RenameWorkspaceOptions } from './workspace/rename.ts';
 import { mergeWorkspaces, type MergeWorkspacesOptions } from './workspace/merge.ts';
@@ -435,6 +439,7 @@ export class Carnet {
         }
         return job;
       }),
+    reopen: (session: string, id: number) => this.write(() => reopenJob(this.ctx, session, id)),
     list: (session: string, state?: JobState) => listJobs(this.ctx, session, state),
   };
 
@@ -468,6 +473,13 @@ export class Carnet {
       this.write(() => reply(this, session, input, host)),
     direct: (session: string, agent: string, text: string, line?: DirectLine) =>
       this.write(() => directLine(this, session, agent, text, line)),
+    answeredPermission: (
+      session: string,
+      asked: AskedPermission,
+      choice: string,
+      allow: boolean,
+      reason?: string,
+    ) => this.write(() => answeredPermission(this, session, asked, choice, allow, reason)),
     settle: (session: string) => this.write(() => settleReplies(this, session)),
     passedOn: (session: string, agent: string) => this.write(() => passedOn(this, session, agent)),
   };
@@ -965,6 +977,7 @@ export class Carnet {
       readEvents(this.ctx, { session, limit, agentOnly, kind }),
     hasAgentEvent: (agentId: number, type: EventType) => hasAgentEvent(this.ctx, agentId, type),
     planSent: (agentId: number) => sentPlanVersion(this.ctx, agentId),
+    planRefused: (agentId: number) => refusedPlan(this.ctx, agentId),
   };
 
   readonly launchProposals = {

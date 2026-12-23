@@ -3,7 +3,6 @@ import { checkAgentInSession } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
 
 export const REPLY_LINES_KEEP_DAYS = 7;
-export const REPLY_LINES_PAGE = 200;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
 export type ReplyLineState = 'sent' | 'done' | 'failed' | 'passed-on';
@@ -127,12 +126,14 @@ export function updateReplyLine(
   return getReplyLine(ctx, id);
 }
 
-// The newest `limit` lines, oldest first.
-export function listReplyLines(
-  ctx: Ctx,
-  session: string,
-  limit = REPLY_LINES_PAGE,
-): StoredReplyLine[] {
+// Oldest first. Without `limit`, every line still kept.
+export function listReplyLines(ctx: Ctx, session: string, limit?: number): StoredReplyLine[] {
+  if (limit === undefined) {
+    const rows = ctx.db
+      .prepare('SELECT * FROM reply_lines WHERE session = ? ORDER BY at, rowid')
+      .all(session) as unknown as ReplyLineRow[];
+    return rows.map(toLine);
+  }
   const rows = ctx.db
     .prepare('SELECT * FROM reply_lines WHERE session = ? ORDER BY at DESC, rowid DESC LIMIT ?')
     .all(session, limit) as unknown as ReplyLineRow[];

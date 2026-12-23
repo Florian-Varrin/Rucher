@@ -306,7 +306,7 @@ test('another window that read further is followed, one behind is not', () => {
   expect(seen.unread('s1')).toBe(false);
 });
 
-test('a live reply makes a thread already opened unread, and nothing else does', () => {
+test('a live reply, event or agent line makes a thread already opened unread', () => {
   vi.setSystemTime(at(10));
   const listeners = new Map<string, (payload: unknown) => void>();
   const client = {
@@ -331,10 +331,11 @@ test('a live reply makes a thread already opened unread, and nothing else does',
     text: 'finished',
     at: at(10),
   });
-  expect(chat.seen.unread('s1')).toBe(false);
+  expect(chat.seen.unread('s1')).toBe(true);
   emit('chat.message', { ...text, agent: 'plan' });
   expect(chat.seen.unread('s1/plan')).toBe(true);
-  expect(chat.seen.unread('s1')).toBe(false);
+  expect(chat.seen.unread('s1')).toBe(true);
+  chat.seen.mark('s1', { id: 'l1', at: at(10) });
   emit('chat.message', { ...text, thread: 7 });
   expect(chat.seen.unread('s1')).toBe(false);
   chat.seen.mark('s1/plan', { id: 'm1', at: at(10) });

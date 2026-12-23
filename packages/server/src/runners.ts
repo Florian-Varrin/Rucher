@@ -106,6 +106,8 @@ interface Live extends CompactionState {
   queue: QueueState;
   // The server's texts the running turn has read.
   acting: Set<string>;
+  // A queued message whose send has not settled: it stays queued until then.
+  sending?: string;
   // What to tell once the model reads the message of that id.
   receipts: Map<string, () => void>;
   // Returned by a hook: read once the model writes something after it.
@@ -401,6 +403,14 @@ export class Runners {
 
   asked(session: string): AskedPermission[] {
     return this.permissions.asked(session);
+  }
+
+  askedById(id: string): (AskedPermission & { session: string }) | undefined {
+    for (const session of this.permissions.sessions()) {
+      const found = this.asked(session).find((permission) => permission.id === id);
+      if (found) return { ...found, session };
+    }
+    return undefined;
   }
 
   /** What waits on the supervisor in a session, as one ordered list. */
@@ -735,6 +745,7 @@ export class Runners {
           case 'delivered':
             live.goesOn = false;
             this.received(live, event.id);
+            if (live.sending === event.id) delete live.sending;
             if (this.queue.waiting(carnet, session, event.id)) this.readRow(carnet, live, event.id);
             else this.outbox.read({ session }, event.id);
             break;
@@ -810,25 +821,28 @@ export class Runners {
 
   // Sends the first queued message as the next turn; false when none waits.
   private dispatch(carnet: Carnet, live: Live): boolean {
+    if (live.sending) return true;
     const row = this.queue.head(carnet, live.session);
     if (!row) return false;
     live.goesOn = false;
+    live.sending = row.id;
     this.working(carnet, live);
     const context = this.contextFor(live.session, row.text);
     if (context) this.tellContext(live.session, context, row.id);
     this.expect(live, row.id, row.text, context);
-    this.readRow(carnet, live, row.id);
     const input = rowInput(row);
     live.runner
       .send({ ...input, text: context ? `${context.text}\n\n${input.text}` : input.text })
       .then(() => {
+        if (live.sending === row.id) delete live.sending;
+        if (this.queue.waiting(carnet, live.session, row.id)) this.readRow(carnet, live, row.id);
         if (!this.options.harness.capabilities.delivery) this.received(live, row.id);
       })
       .catch((error: unknown) => {
+        if (live.sending === row.id) delete live.sending;
         live.receipts.delete(row.id);
         this.options.log(`session ${live.session} message not sent: ${(error as Error).message}`);
         if (context) carnet.mainContext.restore(live.session, context.ids);
-        this.queue.withdrawn(live.session, row, 'failed');
         if (this.live.get(live.session) !== live) return;
         live.queue.held = true;
         this.endTurn(carnet, live, true);
@@ -993,10 +1007,6 @@ export class Runners {
    */
   private async passOn({ session: id, from, text, replies, line }: PassOn): Promise<void> {
     const { carnet, session } = this.resolve(id);
-    const marked = carnet.replies.get(line);
-    if (marked) {
-      this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
-    }
     let row = carnet.queue
       .list(session.id)
       .find((waiting) => waiting.kind === 'wake' && waiting.state === 'queued');
@@ -1004,6 +1014,10 @@ export class Runners {
     else {
       const wake = { id: randomUUID(), text: passOnText(from, text, replies) };
       row = this.queue.add(carnet, session.id, wake, 'wake');
+    }
+    const marked = carnet.replies.update(line, { state: 'passed-on' });
+    if (marked) {
+      this.options.emit('reply.changed', { session: session.id, line: replyLineView(marked) });
     }
     try {
       if (!this.live.has(session.id) && !this.closings.has(session.id)) this.resume(session.id);

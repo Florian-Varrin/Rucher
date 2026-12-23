@@ -393,6 +393,16 @@ test('a send the runner refuses leaves the session idle, its queue held', async 
   await idle();
 });
 
+test('a queued message stays queued when the harness send fails', async () => {
+  const { send, waiting, idle, runner, done } = await working(await serve());
+  await send('later');
+  expect(await waiting()).toEqual(['queued later']);
+  runner.send = () => Promise.reject(new Error('gone'));
+  done();
+  await idle();
+  expect(await waiting()).toEqual(['queued later']);
+});
+
 test.each([false, true])(
   'a forced message of a closed session is settled when withdrawn (read: %s)',
   async (read) => {

@@ -228,6 +228,28 @@ describe.each([
     expect(promoted.agent.job).toBe(job);
   });
 
+  test('a follow-up keeps the job of a closed agent', () => {
+    const { carnet, session, launch } = setup();
+    const { job } = launch('cart', { kind: 'implement', worktree: false, job: 'Cart' });
+    carnet.agents.drop(session, 'cart', 'obsolete');
+    expect(carnet.jobs.require(session, job!).state).toBe('closed');
+    expect(
+      launch('next', {
+        attachments: [{ type: 'deliverable', agent: 'cart', section: 'report' }],
+      }).job,
+    ).toBe(job);
+    expect(carnet.jobs.require(session, job!).state).toBe('open');
+  });
+
+  test('a closed job number is refused', () => {
+    const { carnet, session, launch } = setup();
+    const { job } = launch('auth');
+    carnet.agents.drop(session, 'auth', 'obsolete');
+    expect(() => launch('again', { job })).toThrow(
+      expect.objectContaining({ code: 'JOB_NOT_FOUND' }),
+    );
+  });
+
   test('a job closes with its last agent', () => {
     const { carnet, session, launch } = setup();
     launch('auth');
@@ -259,11 +281,30 @@ test('a launch proposal carries its job to the launch, and refuses an unknown on
   const { carnet, session } = serverSession();
   const fields = { name: 'auth', task: 't', kind: 'research', job: 'Sign-in' };
   for (const job of [7, '7']) {
-    expect(() => carnet.launchProposals.propose(session, { ...fields, job })).toThrow(/No job 7/);
+    expect(() => carnet.launchProposals.propose(session, { ...fields, job })).toThrow(
+      /No open job 7/,
+    );
   }
   const proposal = carnet.launchProposals.propose(session, fields);
   const { agent } = carnet.agents.create(session, { proposal: proposal.id });
   expect(carnet.jobs.require(session, agent.job!).title).toBe('Sign-in');
+});
+
+test('a launch proposal that names an open job keeps it once it is closed', () => {
+  const { carnet, session } = serverSession();
+  const { agent } = carnet.agents.create(session, { name: 'auth', task: 't', kind: 'research' });
+  const proposal = carnet.launchProposals.propose(session, {
+    name: 'login',
+    task: 't',
+    kind: 'research',
+    mission: 'm',
+    job: 'auth',
+  });
+  carnet.agents.drop(session, 'auth', 'read');
+  expect(carnet.jobs.require(session, agent.job!).state).toBe('closed');
+  const launched = carnet.agents.create(session, { proposal: proposal.id }).agent;
+  expect(launched.job).toBe(agent.job);
+  expect(carnet.jobs.list(session).map((job) => job.state)).toEqual(['open']);
 });
 
 test('agent_start takes a job number or a name, and answers with both', () => {

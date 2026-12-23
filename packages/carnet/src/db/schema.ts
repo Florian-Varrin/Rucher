@@ -66,6 +66,35 @@ function jobStateTrigger(name: string, event: string, jobs: string): string {
 END;`;
 }
 
+// A running run is not alive just because it still says so: archive, a workspace removal or a
+// merge collision closed its agents and left the run. A spawn can still start the next step.
+const LEAVE_DEAD_RUNS = `
+UPDATE workflow_runs SET status = 'left'
+WHERE status IN ('running', 'looping')
+AND (
+  session IN (SELECT id FROM sessions WHERE archived_at IS NOT NULL)
+  OR (
+    agent_id IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM agents WHERE agents.id = workflow_runs.agent_id AND agents.status = 'closed'
+    )
+    AND NOT COALESCE((
+      step_index < json_array_length(json_extract(snapshot, '$.steps')) - 1
+      AND (
+        json_extract(snapshot, '$.steps[' || step_index || '].then') LIKE 'spawn %'
+        OR (
+          json_extract(snapshot, '$.steps[' || step_index || '].then') IS NULL
+          AND COALESCE(
+            json_extract(snapshot, '$.steps[' || (step_index + 1) || '].via'),
+            'spawn'
+          ) = 'spawn'
+        )
+      )
+    ), 0)
+  )
+);
+`;
+
 export const migrations: readonly string[] = [
   `
 CREATE TABLE sessions (
@@ -1075,7 +1104,7 @@ END;
   `ALTER TABLE agents ADD COLUMN nothing_to_apply INTEGER NOT NULL DEFAULT 0;`,
   // Every agent works for a job. The open families already stored get theirs: a workflow run is
   // one, any other agent follows its targets up to their root.
-  `
+  `${LEAVE_DEAD_RUNS}
 CREATE TABLE jobs (
   id INTEGER PRIMARY KEY,
   session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -1101,7 +1130,11 @@ SELECT a.id AS id,
      WHERE p.session = a.session AND p.name = a.target AND p.id != a.id)
   ) END AS parent
 FROM agents a
-WHERE a.session IN (SELECT session FROM agents WHERE status != 'closed');
+WHERE a.session IN (
+  SELECT session FROM agents WHERE status != 'closed'
+  UNION
+  SELECT session FROM workflow_runs WHERE status IN ('running', 'looping')
+);
 CREATE TEMP TABLE job_root AS
 WITH RECURSIVE chain(id, root) AS (
   SELECT id, id FROM job_parent WHERE parent IS NULL
@@ -1122,7 +1155,12 @@ SELECT m.family,
   CASE WHEN m.family < 0 THEN (SELECT MIN(id) FROM agents WHERE workflow_run = -m.family)
   ELSE m.family END
 FROM job_member m JOIN agents a ON a.id = m.id
-GROUP BY m.family HAVING SUM(a.status != 'closed') > 0
+GROUP BY m.family
+HAVING SUM(a.status != 'closed') > 0
+  OR (m.family < 0 AND EXISTS (
+    SELECT 1 FROM workflow_runs r
+    WHERE r.id = -m.family AND r.status IN ('running', 'looping')
+  ))
 ORDER BY MIN(m.id);
 INSERT INTO jobs (id, session, title, created_at, updated_at)
 SELECT f.job, a.session, upper(substr(a.words, 1, 1)) || substr(a.words, 2), a.started_at, a.started_at
@@ -1195,6 +1233,48 @@ CREATE TABLE plan_versions (
   created_at TEXT NOT NULL,
   UNIQUE (agent_id, n)
 );
+`,
+  // v43 left a running or looping run with no job when every agent of it was already closed.
+  `${LEAVE_DEAD_RUNS}
+CREATE TEMP TABLE job_repair AS
+SELECT r.id AS run, r.session, r.started_at, r.name,
+  (SELECT a.job FROM agents a
+   WHERE a.workflow_run = r.id AND a.job IS NOT NULL ORDER BY a.id LIMIT 1) AS existing,
+  trim(replace(replace(COALESCE(
+    (SELECT a.name FROM agents a WHERE a.workflow_run = r.id ORDER BY a.id LIMIT 1),
+    r.name
+  ), '-', ' '), '_', ' ')) AS words
+FROM workflow_runs r
+WHERE r.job IS NULL AND r.status IN ('running', 'looping');
+
+UPDATE workflow_runs SET job = (SELECT existing FROM job_repair WHERE run = workflow_runs.id)
+WHERE id IN (SELECT run FROM job_repair WHERE existing IS NOT NULL);
+
+DELETE FROM job_repair WHERE existing IS NOT NULL;
+
+CREATE TEMP TABLE job_repair_max AS SELECT COALESCE(MAX(id), 0) AS id FROM jobs;
+INSERT INTO jobs (session, title, created_at, updated_at)
+SELECT session, upper(substr(words, 1, 1)) || substr(words, 2), started_at, started_at
+FROM job_repair ORDER BY run;
+
+CREATE TEMP TABLE job_repair_new AS
+SELECT r.run AS run, j.id AS job
+FROM (SELECT run, ROW_NUMBER() OVER (ORDER BY run) AS n FROM job_repair) r
+JOIN (
+  SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS n FROM jobs
+  WHERE id > (SELECT id FROM job_repair_max)
+) j ON r.n = j.n;
+
+UPDATE workflow_runs SET job = (SELECT job FROM job_repair_new WHERE run = workflow_runs.id)
+WHERE id IN (SELECT run FROM job_repair_new);
+UPDATE agents SET job = (SELECT job FROM workflow_runs WHERE id = agents.workflow_run)
+WHERE job IS NULL AND workflow_run IN (
+  SELECT id FROM workflow_runs WHERE job IS NOT NULL AND status IN ('running', 'looping')
+);
+
+DROP TABLE job_repair;
+DROP TABLE job_repair_max;
+DROP TABLE job_repair_new;
 `,
 ];
 

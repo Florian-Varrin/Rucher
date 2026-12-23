@@ -74,10 +74,7 @@ test('agent.create takes the suggested mode, and the mission only when cold', ()
 });
 
 test('the targets and the chains come from the suggestion', () => {
-  expect(['main', 'redis-plan'].map(targetLabel)).toEqual([
-    'uncommitted changes (main)',
-    'redis-plan',
-  ]);
+  expect(['main', 'redis-plan'].map(targetLabel)).toEqual(['uncommitted changes', 'redis-plan']);
   expect(targetOptions(suggestion, null)).toEqual(['main', 'redis-plan']);
   expect(targetOptions(suggestion, 'busy')).toEqual(['main', 'redis-plan', 'busy']);
   expect(targetOptions(null, null)).toEqual([]);

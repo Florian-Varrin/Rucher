@@ -38,9 +38,31 @@ export function handInPlan(carnet: Carnet, agent: Agent): void {
 
 /** The edit a hand-in would cover without its agent having read it. */
 export function coveredEdit(carnet: Carnet, agent: Agent): PlanUpdate | undefined {
+  const versions = carnet.plans.versions(agent.id);
   const content = reportPlan(agent);
-  if (content === undefined || !changed(content, carnet.plans.versions(agent.id))) return undefined;
-  return planUpdate(carnet, agent);
+  if (content === undefined || !changed(content, versions)) return undefined;
+  const unread = planUpdate(carnet, agent);
+  if (!unread) return undefined;
+  const refused = carnet.events.planRefused(agent.id);
+  if (refused?.version === unread.version && content.trimEnd() !== refused.content.trimEnd()) {
+    return undefined;
+  }
+  return unread;
+}
+
+/** Keeps the plan a hand-in refused, so the same report is refused again. */
+export function refuseEdit(carnet: Carnet, agent: Agent, unread: PlanUpdate): void {
+  const content = reportPlan(agent);
+  if (content === undefined) return;
+  const refused = carnet.events.planRefused(agent.id);
+  if (refused?.version === unread.version && refused.content.trimEnd() === content.trimEnd())
+    return;
+  carnet.events.log(agent.session, {
+    type: 'plan_refused',
+    agent: agent.name,
+    agentId: agent.id,
+    payload: { version: unread.version, content },
+  });
 }
 
 // A plan handed in before versions were kept gets its first one from its report.

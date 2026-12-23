@@ -7,7 +7,7 @@ import {
 } from '@rucher/protocol';
 import type { Agent } from './agents.ts';
 import { type Ctx, nowIso } from './context.ts';
-import { requireJob } from './jobs.ts';
+import { requireOpenJob } from './jobs.ts';
 
 // running: its current agent works or waits for its gesture; looping: a loop step sent work back
 // and waits for the source to finish; done: its last step closed; left: it stopped before.
@@ -94,7 +94,7 @@ export function createRun(
   stepIndex: number,
   job?: number,
 ): WorkflowRun {
-  if (job !== undefined) requireJob(ctx, session, job);
+  if (job !== undefined) requireOpenJob(ctx, session, job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(

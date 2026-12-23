@@ -25,7 +25,7 @@ import {
 } from '@rucher/protocol';
 import { type Ctx, nowIso } from './context.ts';
 import { statusWhenDone, thenOf } from './end-steps.ts';
-import { requireJob } from './jobs.ts';
+import { requireOpenJob } from './jobs.ts';
 import { addReference, getReference } from './references.ts';
 import { logEvent, type LogEventInput, markActive } from './events.ts';
 import { endRunsOf, getRun, leaveRunsOf } from './workflow-runs.ts';
@@ -508,7 +508,7 @@ export function startAgent(ctx: Ctx, session: string, input: StartAgentInput): A
   if (existing && existing.status !== 'closed') {
     throw new RucherError('AGENT_EXISTS', `Agent "${name}" is already open in this session`);
   }
-  if (input.job !== undefined) requireJob(ctx, session, input.job);
+  if (input.job !== undefined) requireOpenJob(ctx, session, input.job);
   const at = nowIso(ctx);
   const result = ctx.db
     .prepare(

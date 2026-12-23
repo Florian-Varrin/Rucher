@@ -165,6 +165,33 @@ test('four kinds of items are answered in a row by following next, with no turn 
   });
 });
 
+test('Later on a question puts the whole agent off', async () => {
+  const { of, reply, launch, handIn, list, client, id } = await boot();
+  await launch('ttl', 'plan');
+  await handIn('ttl', '## Understanding\n\nCarts never expire.\n', {
+    questions: [{ text: 'Which client?', recommendation: 'ioredis' }],
+  });
+  const item = await of('ttl', 'question');
+  await reply(item.id, { option: byLabel(item, 'Later') });
+  expect((await list()).some((entry) => entry.id === item.id)).toBe(true);
+  const later = await client.request('agent.list', { session: id });
+  expect(later.agents.find((agent) => agent.name === 'ttl')).toMatchObject({ later: 'plain' });
+
+  await launch('ask', 'plan');
+  await handIn('ask', '## Understanding\n\nCarts never expire.\n', {
+    questions: [{ text: 'Which client?', recommendation: 'ioredis' }],
+  });
+  const asked = await of('ask', 'question');
+  await client.request('questions.answer', {
+    session: id,
+    agent: 'ask',
+    answers: [{ n: 1, answer: 'later' }],
+  });
+  expect((await list()).some((entry) => entry.id === asked.id)).toBe(true);
+  const answered = await client.request('agent.list', { session: id });
+  expect(answered.agents.find((agent) => agent.name === 'ask')).toMatchObject({ later: 'plain' });
+});
+
 test('a finding is dismissed, discussed or put off, and an option not offered is refused', async () => {
   const { of, find, reply, launch, handIn, list, runnerOf, lineState } = await boot();
   await launch('cart', 'implement');
@@ -570,4 +597,94 @@ test('a held line leaves with its round, however the round ends', async () => {
       .find((entry) => entry.id === held.line!.id)!;
   await expect.poll(async () => (await line()).sent).toContain('expiry never set');
   expect((await line()).text).toBe('Send back → cart');
+});
+
+const replies = async ({ client, id }: Booted) =>
+  (await client.request('chat.history', { session: id })).messages.flatMap((message) =>
+    message.reply ? [message.reply] : [],
+  );
+
+test('the text of agent.next is sent words only for the reviewed agent that got it', async () => {
+  const booted = await boot();
+  const { client, id, say, main, launch, handIn } = booted;
+  await implemented(booted);
+  await launch('cart-check', 'review', { target: 'cart' });
+  await handIn('cart-check', '## Verdict\n\nFine.\n', { findings: [] });
+  const next = (agent: string, type: 'send-back' | 'later', text: string) =>
+    client.request('agent.next', {
+      session: id,
+      agent,
+      option: { type, label: type, recommended: false },
+      text,
+    });
+  const before = (await replies(booted)).length;
+  await next('cart-check', 'send-back', 'Drop the cache');
+  expect((await replies(booted)).slice(before)).toMatchObject([
+    { to: { type: 'agent', name: 'cart' }, sent: 'Drop the cache' },
+  ]);
+
+  await say('call pass_to_session {"name":"cart-check","text":"Push now."}', 'cart-check');
+  await expect.poll(() => main().sent.at(-1)?.text ?? '').toContain('<rucher-wake');
+  expect(main().sent.at(-1)!.text.split('<rucher-wake')[1]).not.toContain('Drop the cache');
+
+  await launch('digest', 'research');
+  await handIn('digest', '## For the main\n\nNever.\n');
+  const count = (await replies(booted)).length;
+  await next('digest', 'later', 'Not words for it');
+  expect((await replies(booted)).slice(count)).toMatchObject([{ sent: null, state: 'done' }]);
+});
+
+test('a denial with a reason is delivered, whatever its agent does next', async () => {
+  const booted = await boot();
+  const { client, say, launch, handIn, of } = booted;
+  await launch('api', 'research');
+  await say('ask pnpm test', 'api');
+  const permission = await of('api', 'permission');
+  await client.request('permission.resolve', {
+    id: permission.id.slice('permission:'.length),
+    decision: 'deny',
+    reason: 'use vp',
+  });
+  await handIn('api', '', {
+    blocked: { on: 'environment', cause: 'redis is down', tried: 'ping' },
+  });
+  expect((await replies(booted)).find((line) => line.sent === 'use vp')).toMatchObject({
+    text: expect.stringMatching(/^Deny: use vp → api.*pnpm test/),
+    state: 'done',
+  });
+});
+
+test('a proposal keeps a job that closed since, and no new one may name it', async () => {
+  const booted = await boot();
+  const { client, id, launch, handIn, reply, find } = booted;
+  await launch('first', 'research');
+  const job = (await client.request('agent.list', { session: id })).agents[0]!.job!;
+  const propose = async (name: string) => {
+    const { proposal } = await client.request('launch.request', { session: id, instruction: name });
+    await client.request('launch.prepare', {
+      session: id,
+      proposal,
+      name,
+      task: 'Expire carts',
+      kind: 'research',
+      mode: 'cold',
+      mission: 'Expire carts',
+      job,
+    });
+    return proposal;
+  };
+  const second = await propose('second');
+  const third = await propose('third');
+  await handIn('first', '## For the main\n\nDone.\n');
+  await client.request('agent.close', { session: id, agent: 'first' });
+
+  await expect(propose('late')).rejects.toThrow(/No open job/);
+  await expect(
+    client.request('agent.create', { session: id, proposal: second, job }),
+  ).rejects.toMatchObject({ data: { code: 'JOB_NOT_FOUND' } });
+  const item = await find((entry) => entry.id === `proposal:${second}`);
+  await reply(item.id, { option: 'launch' });
+  await client.request('agent.close', { session: id, agent: 'second' });
+  const { agent } = await client.request('agent.create', { session: id, proposal: third });
+  expect(agent.job).toBe(job);
 });

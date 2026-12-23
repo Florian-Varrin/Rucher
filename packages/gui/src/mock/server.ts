@@ -9,6 +9,7 @@ import {
   parseLine,
   shownMessage,
   PROTOCOL_VERSION,
+  RucherError,
   success,
   type Transport,
 } from '@rucher/protocol';
@@ -531,18 +532,28 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         };
       case 'state.subscribe':
         return { seq: state.seq, resync: false };
+      case 'pending.list': {
+        const view = sessionView(params.session);
+        const listed = withPending(view, state.runners).pending.filter(
+          (item) => !replied.has(item.id),
+        );
+        return { items: listed };
+      }
       case 'pending.reply': {
         const view = sessionView(params.session);
         const listed = withPending(view, state.runners).pending.filter(
           (item) => !replied.has(item.id),
         );
         const at = listed.findIndex((item) => item.id === params.item);
-        if (at < 0) throw new Error(`${String(params.item)} no longer waits`);
+        if (at < 0) {
+          throw new RucherError('PENDING_GONE', `${String(params.item)} no longer waits`);
+        }
         const id = String(params.item);
         if (id.startsWith('permission:')) {
           handle('permission.resolve', {
             id: id.slice('permission:'.length),
             decision: params.option === 'deny' || params.option === 'skip' ? 'deny' : 'allow',
+            ...(params.answers ? { answers: params.answers } : {}),
           });
         } else replied.add(id);
         queueMicrotask(() => changed(view.id));
@@ -636,14 +647,29 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         }));
         return { ...page, queued };
       }
-      case 'session.list':
+      case 'session.list': {
+        const views = new Map(
+          state.workspaces
+            .flatMap((workspace) => workspace.sessions)
+            .map((view) => [view.id, view]),
+        );
         return {
-          sessions: sessions.filter(
-            (session) =>
-              (params.all === true || session.age !== 'archived') &&
-              (typeof params.workspace !== 'string' || session.workspace === params.workspace),
-          ),
+          sessions: sessions
+            .filter(
+              (session) =>
+                (params.all === true || session.age !== 'archived') &&
+                (typeof params.workspace !== 'string' || session.workspace === params.workspace),
+            )
+            .map((session) => {
+              const view = views.get(session.id);
+              if (!view) return session;
+              if (given) return { ...session, waitingCount: view.waitingCount, mode: view.mode };
+              const listed = withPending(view, state.runners);
+              const pending = listed.pending.filter((item) => !replied.has(item.id));
+              return { ...session, waitingCount: pending.length, mode: view.mode };
+            }),
         };
+      }
       case 'find': {
         const needle = String(params.question).toLowerCase();
         return {
@@ -921,11 +947,15 @@ export function serveMock(transport: Transport, given?: Snapshot, stepMs = 150):
         encodeLine(success(id, handle(method, (params ?? {}) as Record<string, unknown>))),
       );
     } catch (error) {
-      transport.send(
-        encodeLine(
-          failure(id, { code: ERROR_CODES.NOT_SUPPORTED, message: (error as Error).message }),
-        ),
-      );
+      const failureBody =
+        error instanceof RucherError
+          ? {
+              code: ERROR_CODES.CARNET_ERROR,
+              message: error.message,
+              data: { ...error.data, code: error.code },
+            }
+          : { code: ERROR_CODES.NOT_SUPPORTED, message: (error as Error).message };
+      transport.send(encodeLine(failure(id, failureBody)));
     }
   });
 }

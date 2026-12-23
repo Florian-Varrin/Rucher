@@ -215,7 +215,12 @@ export function createChat(seen: Seen = createSeen(localSeenStore(globalThis.loc
     }
     if (event.type !== 'message' && event.type !== 'queued') return;
     if (pending.has(event.messageId)) arrived.add(event.messageId);
-    if (event.type === 'message' && event.kind === undefined && event.role === 'assistant') {
+    if (
+      event.type === 'message' &&
+      ((event.kind === undefined && event.role === 'assistant') ||
+        event.kind === 'event' ||
+        event.kind === 'agent')
+    ) {
       seen.arrived(threadKey(target), at);
     }
     let sent = pictured.get(event.messageId);

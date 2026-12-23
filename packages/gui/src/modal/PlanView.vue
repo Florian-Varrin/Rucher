@@ -69,7 +69,7 @@ onBeforeUnmount(stop);
 
 function keydown(event: KeyboardEvent): void {
   if (event.ctrlKey || event.metaKey) {
-    if (event.key.toLowerCase() === 's' && !event.repeat) void view.save();
+    if (event.key.toLowerCase() === 's' && !event.repeat && editable.value) void view.save();
     return;
   }
   if (event.altKey || edit.value || event.repeat) return;

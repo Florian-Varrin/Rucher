@@ -5,6 +5,7 @@ import {
   type NextOptionData,
   type QuestionData,
   type ReportSummaryData,
+  RucherError,
   type Thread,
 } from '@rucher/protocol';
 import agentReport from '@rucher/protocol/fixtures/agent.report.json' with { type: 'json' };
@@ -391,17 +392,37 @@ export function mockGestures(state: Snapshot, changed: (session: string) => void
     return agent;
   }
 
-  const plans = new Map<string, string>();
+  const plans = new Map<string, { version: number; content: string }>();
+  const planOf = (agent: string) =>
+    plans.get(agent) ?? { version: 1, content: '## Plan\n\n1. Cache the products.' };
 
   return (method: string, params: Record<string, unknown>): unknown => {
     switch (method) {
       case 'plan.show': {
-        const content = plans.get(String(params.agent)) ?? '## Plan\n\n1. Cache the products.';
-        return { version: 1, author: 'agent', content, frozen: false, versions: [] };
+        const plan = planOf(String(params.agent));
+        return {
+          version: plan.version,
+          author: 'agent',
+          content: plan.content,
+          frozen: false,
+          versions: [{ n: plan.version, author: 'agent', at: '2026-01-01T09:00:00.000Z' }],
+        };
       }
-      case 'plan.save':
-        plans.set(String(params.agent), String(params.content));
-        return { version: 1 };
+      case 'plan.save': {
+        const agent = String(params.agent);
+        const plan = planOf(agent);
+        if (params.base !== plan.version) {
+          throw new RucherError(
+            'PLAN_CHANGED',
+            `The plan changed: it is now at version ${plan.version}`,
+            undefined,
+            { version: plan.version, content: plan.content },
+          );
+        }
+        const next = { version: plan.version + 1, content: String(params.content) };
+        plans.set(agent, next);
+        return { version: next.version };
+      }
       case 'agent.context': {
         const agent = agentNamed(params.agent);
         return {

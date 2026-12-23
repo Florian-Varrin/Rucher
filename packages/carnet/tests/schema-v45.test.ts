@@ -43,6 +43,17 @@ test('v45 keeps the lines, context rows and proposals already stored', () => {
   expect(listReplyLines(ctx, 's1')).toEqual([]);
 });
 
+test('every kept reply line is listed when no limit is given', () => {
+  const db = databaseAt();
+  addSession(db, 's1');
+  const ctx = testContext(db);
+  for (let n = 0; n < 201; n++) {
+    addReplyLine(ctx, 's1', { to: { type: 'session', name: null }, text: `r${n}` });
+  }
+  expect(listReplyLines(ctx, 's1')).toHaveLength(201);
+  expect(listReplyLines(ctx, 's1', 200)).toHaveLength(200);
+});
+
 test('a reply line is updated in place and kept seven days', () => {
   const db = databaseAt();
   addSession(db, 's1');

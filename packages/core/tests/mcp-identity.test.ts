@@ -15,8 +15,9 @@ async function connect(
   env: NodeJS.ProcessEnv,
   cwd: string,
   identity?: CallerIdentity,
+  mode?: 'server',
 ) {
-  const server = createCarnetServer({ carnet, env, cwd, ppid: 1, identity });
+  const server = createCarnetServer({ carnet, env, cwd, ppid: 1, identity, mode });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'test', version: '0.0.0' });
@@ -61,6 +62,17 @@ test('a bound agent cannot act for another agent nor call main tools', async () 
   expect(start.text).toMatch(/^AGENT_BOUND:/);
   expect(carnet.agents.get(SESSION, 'more')).toBeUndefined();
   expect((await call('table_set', { text: 'x' })).text).toMatch(/^AGENT_BOUND:/);
+});
+
+test('a main token cannot call an agent tool', async () => {
+  const { carnet, root } = makeCarnet();
+  carnet.sessions.ensure(SESSION, root);
+  carnet.agents.start(SESSION, { name: 'banner', task: 't', kind: 'research' });
+  const call = await connect(carnet, {}, root, { session: SESSION, agent: null }, 'server');
+  expect((await call('pass_to_session', { name: 'banner', text: 'hello' })).text).toMatch(
+    /^AGENT_BOUND:/,
+  );
+  expect((await call('agent_brief', { name: 'banner' })).text).toMatch(/^AGENT_BOUND:/);
 });
 
 test('an agent id that is not an open agent of the session is refused', async () => {

@@ -1,5 +1,7 @@
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { connectOrSpawn } from '@rucher/protocol/node';
+import { databasePath } from '@rucher/system';
 import { bootHost } from './bare-host.ts';
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -234,6 +236,19 @@ test('the session saves its own edit with plan_save, never as the supervisor', a
   expect(await modify('go on')).toContain('Your plan was edited by the session.');
 });
 
+test('a no-op save of a plan with no stored version tells the session nothing', async () => {
+  const { planned, show, save, say, host } = await boot();
+  await planned();
+  const db = new DatabaseSync(databasePath(host.env));
+  db.exec('DELETE FROM plan_versions');
+  db.close();
+  expect((await show()).version).toBe(0);
+  expect(await save(FIRST, 0)).toEqual({ version: 1 });
+  await say('what now');
+  const main = host.harness.runners.findLast((runner) => !runner.opts.agent)!;
+  expect(main.sent.at(-1)?.text ?? '').not.toContain('plan edited');
+});
+
 test('the session is told of an edit with its next turn', async () => {
   const { planned, save, say, host } = await boot();
   await planned();
@@ -300,9 +315,36 @@ test.each(['command', 'thread'])(
     await expect.poll(() => answers.join('')).toContain('Not handed in yet.');
     expect(answers.join('')).toContain('+1. add a ttl of one day');
     expect((await show()).version).toBe(2);
+    answers.length = 0;
+    await send();
+    await expect.poll(() => answers.join('')).toContain('Not handed in yet.');
+    expect(answers.join('')).toContain('The same plan is refused again');
+    expect((await show()).version).toBe(2);
+    const db = new DatabaseSync(databasePath(host.env));
+    expect(db.prepare("SELECT 1 FROM events WHERE type = 'plan_refused'").all()).toHaveLength(1);
+    db.close();
+    const taken = host.write(
+      'ttl',
+      plan('1. read the cart', '2. add a ttl of one day', '3. test it'),
+    );
     await expect
       .poll(async () => {
-        await send().catch(() => undefined);
+        if (way === 'command') await say(`/go\n${doneCall(taken)}`, 'ttl').catch(() => undefined);
+        else {
+          const { thread } = await client.request('discussion.open', {
+            session: id,
+            agent: 'ttl',
+            item: 'question',
+            n: 1,
+          });
+          await client
+            .request('chat.send', {
+              session: id,
+              target: { to: 'thread', id: thread.id },
+              text: doneCall(taken),
+            })
+            .catch(() => undefined);
+        }
         return (await show()).version;
       })
       .toBe(3);

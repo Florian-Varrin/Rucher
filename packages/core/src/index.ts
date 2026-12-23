@@ -347,6 +347,7 @@ export type {
 export type { InjectInput, InjectResult } from './actions/report.ts';
 export {
   type DirectLine,
+  putOffAgent,
   replyLineView,
   type ReplyHost,
   type ReplyInput,

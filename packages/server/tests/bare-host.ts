@@ -53,6 +53,8 @@ export async function bootHost() {
   return {
     harness,
     channel: channel!,
+    env,
+    root,
     socketPath: server.socketPath,
     // A file an agent hands in.
     write(name: string, text: string): string {

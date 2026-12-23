@@ -878,6 +878,49 @@ test('a thread opened after agent_done leaves the agent discussing, announced on
   expect(done).toMatchObject([{ agent: 'ttl', status: 'discussing' }]);
 });
 
+test('Later through questions.answer leaves a running agent at work', async () => {
+  const { client, session, report } = await boot();
+  await client.request('agent.create', { session: session.id, ...LOOK, name: 'ttl', kind: 'plan' });
+  const asked = next(client, 'agent.done');
+  await client.request('chat.send', {
+    session: session.id,
+    target: { to: 'agent', name: 'ttl' },
+    text: call('agent_done', {
+      name: 'ttl',
+      report_path: report('ttl', '## Plan\n\n1. x\n'),
+      questions: [
+        { text: 'Where?', recommendation: 'Redis' },
+        { text: 'How long?', recommendation: '1 h' },
+      ],
+    }),
+  });
+  await asked;
+  await client.request('questions.answer', {
+    session: session.id,
+    agent: 'ttl',
+    answers: [
+      { n: 1, answer: 'discuss' },
+      { n: 2, answer: 'discuss' },
+    ],
+  });
+  await client.request('agent.modify', { session: session.id, agent: 'ttl', text: 'Rework' });
+  const answered = await client.request('questions.answer', {
+    session: session.id,
+    agent: 'ttl',
+    answers: [
+      { n: 1, answer: 'Redis' },
+      { n: 2, answer: 'later' },
+    ],
+  });
+  expect(answered.agent.status).toBe('running');
+  const questions = await client.request('questions.list', {
+    session: session.id,
+    agent: 'ttl',
+    all: true,
+  });
+  expect(questions.questions.find((question) => question.n === 1)?.answer).toBe('Redis');
+});
+
 test("a message queued for an agent keeps its runner at its turn's end, and is told when read", async () => {
   const { client, session, harness } = await boot();
   const { agent } = await client.request('agent.create', {

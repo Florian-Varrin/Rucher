@@ -50,6 +50,12 @@ test("instructions fit Claude Code's limit and tools are listed", async () => {
   expect(start?.inputSchema).toMatchObject({ type: 'object', required: ['name', 'task'] });
 });
 
+test('log_event takes no type the server alone writes', async () => {
+  for (const type of ['plan_sent', 'plan_refused']) {
+    expect((await call('log_event', { type })).isError).toBe(true);
+  }
+});
+
 test('main and fork lifecycle through the protocol', async () => {
   const started = await call('agent_start', {
     name: 'banner',

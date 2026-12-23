@@ -123,6 +123,7 @@ export function planUnreadMessage(authors: readonly string[], diff: string): str
     'Not handed in yet.',
     ...planChanges(authors, diff),
     'Write these changes into your report, then call `agent_done` again.',
+    'The same plan is refused again: if it already takes these changes in, or you leave one out, say so in the plan in one line.',
   ].join('\n');
 }
 

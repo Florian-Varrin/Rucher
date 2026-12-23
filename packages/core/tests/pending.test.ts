@@ -7,7 +7,6 @@ import { SESSION, withSession } from './helpers.ts';
 const host = {
   forkUnavailable: null,
   permissions: [],
-  resolvePermission: () => false,
 };
 
 test('a session the server does not run offers only what Carnet completes alone', () => {

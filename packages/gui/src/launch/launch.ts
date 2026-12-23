@@ -227,7 +227,7 @@ export function requestParams(
 }
 
 export function targetLabel(target: string): string {
-  return target === 'main' ? 'uncommitted changes (main)' : target;
+  return target === 'main' ? 'uncommitted changes' : target;
 }
 
 // The proposal as the main prepared it: the form the confirmation step shows and edits.

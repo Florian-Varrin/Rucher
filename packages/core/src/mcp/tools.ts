@@ -13,7 +13,7 @@ import type { Carnet } from '../carnet.ts';
 import { archiveSession } from '../actions/sessions.ts';
 import { PROMOTE_KIND_REQUIRED } from '@rucher/carnet';
 import { HARNESSES } from '@rucher/config';
-import { EVENT_TYPES } from '@rucher/carnet';
+import { LOGGABLE_EVENT_TYPES } from '@rucher/carnet';
 import { attachmentInput, deliverable, recommendedThen } from '@rucher/carnet';
 import { DISCUSS, DISCUSSION_ITEMS } from '@rucher/carnet';
 import { FINDING_DECISIONS, FINDING_SEVERITIES } from '@rucher/carnet';
@@ -914,7 +914,7 @@ const logEvent = defineTool({
   caller: 'any',
   description: 'Journal event outside the agent tools, which log their own.',
   schema: z.object({
-    type: z.enum(EVENT_TYPES),
+    type: z.enum(LOGGABLE_EVENT_TYPES),
     agent: z.string().optional().describe('Agent concerned'),
     commit: z.string().optional().describe('Commit sha'),
     link: z.string().optional().describe('Report path or URL'),

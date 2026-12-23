@@ -40,6 +40,7 @@ import { typedOption } from './report/typed.ts';
 import Modal from './modal/Modal.vue';
 import { createModal } from './modal/store.ts';
 import { createNotice } from './shell/notice.ts';
+import { followOpening } from './shell/opening.ts';
 import Tree from './tree/Tree.vue';
 import { treeOf } from './tree/tree.ts';
 import { vimStore } from './ui/vim.ts';
@@ -506,22 +507,12 @@ for (const side of ['left', 'right'] as const) {
   );
 }
 
-// What a notification or the launch asked for: its session, then what waits there.
-watch(
-  () => [state.opening, state.snapshot, state.connection] as const,
-  ([wanted]) => {
-    if (!wanted || state.connection !== 'open') return;
-    const session = treeOf(state)
-      .flatMap((item) => item.sessions)
-      .find((item) => item.id === wanted.session);
-    if (!session) return;
-    state.opening = null;
-    modal.close();
-    workspaces.reveal({ session: session.id, agent: null });
-    const item = session.pending.find((one) => one.agent === wanted.agent);
-    if (item) void nextTick(() => open(item.id));
-  },
-);
+followOpening(state, {
+  shown: [() => modal.state.view, () => series.state.item?.id],
+  close: () => modal.close(),
+  reveal: (session) => workspaces.reveal({ session, agent: null }),
+  open: (item) => void nextTick(() => open(item)),
+});
 
 onMounted(() => {
   window.addEventListener('keydown', onKey, true);

@@ -117,6 +117,7 @@ function fromProposal(carnet: Carnet, session: string, input: CreateAgentInput):
 }
 
 export function create(carnet: Carnet, session: string, input: CreateAgentInput): CreateResult {
+  const reopenJob = input.proposal !== undefined && input.job === undefined;
   input = fromProposal(carnet, session, input);
   const task = input.task || (input.mission?.trim() ? taskLabel(input.mission) : undefined);
   if (!input.name || !task) {
@@ -149,6 +150,7 @@ export function create(carnet: Carnet, session: string, input: CreateAgentInput)
       worktree: made?.path ?? (named.worktree || undefined),
       baseCommit: named.baseCommit ?? made?.base,
       server,
+      reopenJob,
     });
     // Its own findings attachment may have marked it already.
     if (
@@ -171,6 +173,7 @@ function createAgent(
     worktree: string | undefined;
     baseCommit: string | undefined;
     server: boolean;
+    reopenJob?: boolean;
   },
 ): CreateResult {
   const workspace = carnet.workspace;
@@ -223,6 +226,7 @@ function createAgent(
   const job = jobOf(carnet, session, {
     job: input.job,
     name: input.name,
+    reopen: resolved.reopenJob,
     task: input.task,
     run: runStart?.run,
     previous: runStart?.previous,

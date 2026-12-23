@@ -61,13 +61,6 @@ export interface ReplyHost extends LaunchHost {
   permissions: readonly AskedPermission[];
   // The texts the session is acting on, or about to.
   acting?: readonly string[] | undefined;
-  resolvePermission(
-    id: string,
-    allow: boolean,
-    reason?: string,
-    answers?: Record<string, string | string[]>,
-    scope?: PermissionScope,
-  ): boolean;
 }
 
 export interface SessionText {
@@ -86,6 +79,15 @@ export interface ReplyOutcome {
   contexts: EnqueueMainContextInput[];
   toSession: SessionText[];
   toThread?: { id: number; text: string } | undefined;
+  permission?:
+    | {
+        id: string;
+        allow: boolean;
+        reason?: string | undefined;
+        answers?: Record<string, string | string[]> | undefined;
+        scope?: PermissionScope | undefined;
+      }
+    | undefined;
 }
 
 interface LineSpec {
@@ -105,6 +107,7 @@ interface Done {
   contexts?: EnqueueMainContextInput[];
   toSession?: SessionText[];
   toThread?: ReplyOutcome['toThread'];
+  permission?: ReplyOutcome['permission'];
 }
 
 interface Call {
@@ -185,20 +188,46 @@ function permissionReply(call: Call): Done {
     reason = allow ? undefined : text;
     choice = chosen?.label ?? `${PENDING_LABELS.deny}: ${text}`;
   }
-  if (!host.resolvePermission(id, allow, reason, answers, scope)) throw gone(item.id);
   const agent = asked.agent ? call.carnet.agents.get(call.session, asked.agent) : undefined;
   return {
-    line: {
-      to: asked.agent ? toAgent(asked.agent) : toSession,
-      agent,
-      text: replyText(
-        choice,
-        asked.agent ?? SESSION_TARGET,
-        asked.question ? undefined : asked.line,
-      ),
-      sent: reason ?? (asked.question && allow ? choice : null),
-    },
+    permission: { id, allow, reason, answers, scope },
+    line: { ...permissionLine(asked, choice, allow, reason), agent },
   };
+}
+
+function permissionLine(
+  asked: AskedPermission,
+  choice: string,
+  allow: boolean,
+  reason: string | undefined,
+): LineSpec {
+  return {
+    to: asked.agent ? toAgent(asked.agent) : toSession,
+    text: replyText(choice, asked.agent ?? SESSION_TARGET, asked.question ? undefined : asked.line),
+    sent: reason ?? (asked.question && allow ? choice : null),
+  };
+}
+
+/** The line of a permission or question answered outside the waiting list: already delivered. */
+export function answeredPermission(
+  carnet: Carnet,
+  session: string,
+  asked: AskedPermission,
+  choice: string,
+  allow: boolean,
+  reason: string | undefined,
+): StoredReplyLine {
+  const agent = asked.agent ? carnet.agents.get(session, asked.agent) : undefined;
+  if (agent) supersedeFailure(carnet, agent.id);
+  const line = permissionLine(asked, choice, allow, reason);
+  return carnet.replies.add(session, {
+    job: agent?.job ?? null,
+    agentId: agent?.id ?? null,
+    to: line.to,
+    text: line.text,
+    sent: line.sent ?? null,
+    state: 'done',
+  });
 }
 
 // The text goes to the thread while the item is discussed there.
@@ -232,9 +261,10 @@ function discuss(call: Call, agent: Agent, kind: 'question' | 'finding', n: numb
   };
 }
 
-function putOff(call: Call, name: string): void {
-  const agent = call.carnet.agents.get(call.session, name);
-  if (agent && isUserActionStatus(agent.status)) call.carnet.agents.later(call.session, name);
+/** Puts a waiting agent off; a running one keeps its questions. */
+export function putOffAgent(carnet: Carnet, session: string, name: string): void {
+  const agent = carnet.agents.get(session, name);
+  if (agent && isUserActionStatus(agent.status)) carnet.agents.later(session, name);
 }
 
 function answerReply(call: Call): Done {
@@ -256,7 +286,7 @@ function answerReply(call: Call): Done {
   if (!answer?.trim()) throw notOffered(item, 'empty answer');
   const result = carnet.agents.answer(session, agent.name, [{ n, answer }]);
   const later = chosen?.role === 'later';
-  if (later) putOff(call, agent.name);
+  if (later) putOffAgent(call.carnet, call.session, agent.name);
   return {
     line: {
       to: later ? toServer : toAgent(agent.name),
@@ -575,6 +605,7 @@ export function reply(
     contexts: done.contexts ?? [],
     toSession: done.toSession ?? [],
     toThread: done.toThread,
+    permission: done.permission,
   };
 }
 
@@ -606,6 +637,8 @@ export interface DirectLine {
   thread?: boolean | undefined;
   // It answered that question, leaving this many open.
   left?: number | undefined;
+  // A gesture: the line records it, and nothing is sent to the agent.
+  gesture?: boolean | undefined;
 }
 
 /** The line of words the supervisor sends an agent outside the waiting list. */
@@ -614,10 +647,10 @@ export function directLine(
   session: string,
   name: string,
   text: string,
-  { question, thread, left }: DirectLine = {},
+  { question, thread, left, gesture }: DirectLine = {},
 ): StoredReplyLine {
   const agent = carnet.agents.require(session, name);
-  supersedeFailure(carnet, agent.id);
+  if (!gesture) supersedeFailure(carnet, agent.id);
   return carnet.replies.add(session, {
     item: question === undefined ? undefined : `question:${agent.id}:${question}`,
     job: agent.job,
@@ -628,8 +661,8 @@ export function directLine(
       name,
       thread ? IN_THREAD : left === undefined ? undefined : answerEffect(left),
     ),
-    sent: text,
-    state: left === undefined ? 'sent' : 'done',
+    sent: gesture ? null : text,
+    state: gesture || left !== undefined ? 'done' : 'sent',
   });
 }
 
@@ -666,7 +699,6 @@ export function passedOn(
       `The supervisor sent ${name} no reply to pass on: put it in your report instead`,
     );
   }
-  carnet.replies.update(newest.id, { state: 'passed-on' });
   const questions = carnet.questions.list(session, agent.name);
   const replies = lines.map(({ item, sent }) => {
     const n = Number(/^question:\d+:(\d+)$/.exec(item ?? '')?.[1]);

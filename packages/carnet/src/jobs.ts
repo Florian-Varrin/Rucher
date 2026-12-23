@@ -76,6 +76,23 @@ export function renameJob(ctx: Ctx, session: string, id: number, title: string):
   return requireJob(ctx, session, id);
 }
 
+export function requireOpenJob(ctx: Ctx, session: string, id: number): Job {
+  const job = requireJob(ctx, session, id);
+  if (job.state !== 'open') {
+    throw new RucherError('JOB_NOT_FOUND', `No open job ${id} in this session`);
+  }
+  return job;
+}
+
+// A follow-up launch keeps a closed job: the insert trigger opens it again.
+export function reopenJob(ctx: Ctx, session: string, id: number): Job {
+  requireJob(ctx, session, id);
+  ctx.db
+    .prepare("UPDATE jobs SET state = 'open', updated_at = ? WHERE id = ? AND session = ?")
+    .run(nowIso(ctx), id, session);
+  return requireJob(ctx, session, id);
+}
+
 // Oldest first.
 export function listJobs(ctx: Ctx, session: string, state?: JobState): Job[] {
   const rows = ctx.db

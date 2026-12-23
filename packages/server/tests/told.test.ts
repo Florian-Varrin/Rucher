@@ -516,7 +516,15 @@ test('a message to all and one in a thread leave a line, a pending.reply only it
     target: { to: 'thread', id: thread.id },
     text: 'why that one?',
   });
-  expect((await replies()).slice(before)).toEqual(['why that one?']);
+  expect(
+    (await history())
+      .flatMap((message) => (message.reply ? [message.reply] : []))
+      .slice(before)
+      .map((line) => [line.text, line.sent]),
+  ).toEqual([
+    ['Discuss → api · in its thread', null],
+    ['why that one? → api · in its thread', 'why that one?'],
+  ]);
 
   await launch('stuck');
   await handIn('stuck', { blocked: { on: 'environment', cause: 'redis is down', tried: 'ping' } });
@@ -610,4 +618,41 @@ test('job.stop names the forks still to start and the agents a queued message se
     waiting: ['ttl'],
     goesOn: ['look'],
   });
+});
+
+test('Allow or Later alone is not a reply to pass on', async () => {
+  const { client, id, say, call, main, launch, handIn } = await boot();
+  await launch('api');
+  const asked = new Promise<{ id: string }>((resolve) => {
+    const off = client.on('permission.requested', (payload) => {
+      off();
+      resolve(payload);
+    });
+  });
+  await say('ask pnpm test', 'api');
+  await client.request('permission.resolve', { id: (await asked).id, decision: 'allow' });
+  const allowed = (await client.request('chat.history', { session: id })).messages.find(
+    (message) => message.kind === 'reply' && message.reply?.text.startsWith('Allow'),
+  );
+  expect(allowed?.kind === 'reply' ? allowed.reply : undefined).toMatchObject({
+    sent: null,
+    state: 'done',
+  });
+  await say(call('pass_to_session', { name: 'api', text: 'Push now.' }), 'api');
+  await expect.poll(() => main().sent.at(-1)?.text ?? '').toContain('<rucher-wake');
+  expect(main().sent.at(-1)!.text).not.toContain('<supervisor-reply to="api">\nAllow');
+
+  await launch('look', 'plan');
+  await handIn('look', { questions: [{ text: 'Keep the cron?', recommendation: 'Yes' }] });
+  await client.request('agent.later', { session: id, agent: 'look' });
+  const later = (await client.request('chat.history', { session: id })).messages.find(
+    (message) => message.kind === 'reply' && message.reply?.text.startsWith('Later'),
+  );
+  expect(later?.kind === 'reply' ? later.reply : undefined).toMatchObject({
+    sent: null,
+    state: 'done',
+  });
+  await say(call('pass_to_session', { name: 'look', text: 'Push now.' }), 'look');
+  await expect.poll(() => main().sent.at(-1)?.text ?? '').toContain('<rucher-wake from="look">');
+  expect(main().sent.at(-1)!.text).not.toContain('<supervisor-reply to="look">\nLater');
 });

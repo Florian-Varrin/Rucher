@@ -33,7 +33,7 @@ function item(id: string, type: Item['type'], agent: string | null, title: strin
         ? [option('allow', 'Allow once'), option('deny', 'Deny')]
         : type === 'session-question'
           ? []
-          : [option('later', 'Later', 'later')],
+          : [option('close', 'Close'), option('later', 'Later', 'later')],
     freeText: type === 'permission' ? 'Deny, and say why' : null,
     detail: null,
     at: '2026-01-01T09:00:00.000Z',

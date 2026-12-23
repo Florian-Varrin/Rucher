@@ -29,7 +29,7 @@ import { syncDiscussionStatus } from './discussions.ts';
 import { type AgentEffect, runsAgents } from '../agent-runtime.ts';
 import { ENVIRONMENT_FIXED_MESSAGE, GO_ON_MESSAGE } from '@rucher/render';
 import { loopAgain, sendBackRound } from '../loop.ts';
-import { coveredEdit, handInPlan, type PlanUpdate } from '../plans.ts';
+import { coveredEdit, handInPlan, refuseEdit, type PlanUpdate } from '../plans.ts';
 
 export type OpenAgentStatus = (typeof OPEN_AGENT_STATUSES)[number];
 
@@ -150,8 +150,11 @@ export function finishWith(
       reportPath: input.reportPath,
     });
     if (unread) {
-      // This answer is how it reads them, so the next hand-in goes through.
-      carnet.plans.sent(agent, unread.version);
+      refuseEdit(
+        carnet,
+        { ...agent, produced: produced ?? agent.produced, reportPath: input.reportPath },
+        unread,
+      );
       return { agent, unread };
     }
   }

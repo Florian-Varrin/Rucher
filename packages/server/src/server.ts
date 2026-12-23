@@ -41,6 +41,7 @@ import {
   enrichAgent,
   enrichProposal,
   enrichStatusView,
+  putOffAgent,
   withAsk,
   queueForMain,
   receivedLines,
@@ -283,8 +284,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...runners.launchHost(session),
       permissions: runners.asked(session.id),
       acting: runners.acting(carnet, session.id),
-      resolvePermission: (...answer) => runners.resolvePermission(...answer),
     });
+    if (outcome.permission) {
+      const { id, allow, reason, answers, scope } = outcome.permission;
+      if (!runners.resolvePermission(id, allow, reason, answers, scope)) {
+        failReply(carnet, outcome.line);
+        throw new RucherError('PENDING_GONE', `${params.item} no longer waits`);
+      }
+    }
     const told = outcome.line?.id;
     tellMain(
       connection,
@@ -369,6 +376,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return line;
   }
 
+  function gestureLine(
+    carnet: Carnet,
+    session: string,
+    name: string,
+    text: string,
+    options?: DirectLine,
+  ): StoredReplyLine {
+    return supervisorLine(carnet, session, name, text, { ...options, gesture: true });
+  }
+
   // One line for each agent the message reaches.
   function writeLines(
     carnet: Carnet,
@@ -409,6 +426,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { carnet, session } = runners.resolve(params.session);
     const result = carnet.agents.answer(session.id, params.agent, params.answers);
     const { agent } = result;
+    if (runsAgents(carnet, session.id) && result.later) {
+      putOffAgent(carnet, session.id, agent.name);
+    }
     const lines = runsAgents(carnet, session.id)
       ? params.answers
           .filter(({ answer }) => ![LATER, DISCUSS].includes(answer.trim().toLowerCase()))
@@ -440,6 +460,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       forkUnavailable: runners.forkUnavailable(session),
       efforts: (model) => harness.capabilities.effort(model),
     });
+    if (runsAgents(carnet, session.id)) {
+      gestureLine(
+        carnet,
+        session.id,
+        params.agent,
+        params.decisions.map((decision) => `${decision.n}. ${decision.decision}`).join('\n'),
+      );
+    }
     tellMain(connection, carnet, session.id, [
       ...triagedContexts(result),
       ...discussionContexts(result.discussing),
@@ -878,6 +906,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     ) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.drop(session.id, params.agent, params.reason);
+      if (runsAgents(carnet, session.id)) {
+        gestureLine(carnet, session.id, agent.name, params.reason?.trim() || 'Close');
+      }
       tellMain(connection, carnet, session.id, [closedContext(agent, params.reason)]);
       await carryOut(runsAgents(carnet, session.id) ? [{ type: 'close', agent: agent.id }] : []);
       return { agent: carnet.status.agent(agent), sandboxRemoved: agent.sandboxRemoved };
@@ -885,6 +916,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     'agent.later': (params: { session: string; agent: string; after?: string }, connection) => {
       const { carnet, session } = runners.resolve(params.session);
       const agent = carnet.agents.later(session.id, params.agent, params.after);
+      if (runsAgents(carnet, session.id)) {
+        gestureLine(
+          carnet,
+          session.id,
+          agent.name,
+          params.after ? `Later, after ${params.after}` : 'Later',
+        );
+      }
       tellMain(connection, carnet, session.id, [laterContext(agent)]);
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { agent: carnet.status.agent(agent) };
@@ -897,6 +936,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         forkUnavailable: runners.forkUnavailable(session),
         efforts: (model) => harness.capabilities.effort(model),
       });
+      if (runsAgents(carnet, session.id) && !result.open) {
+        // Only a send-back delivers the text, and to the reviewed agent.
+        const words = params.option.type === 'send-back' ? params.text?.trim() : undefined;
+        const target = words
+          ? (params.option.target ?? carnet.agents.get(session.id, params.agent)?.target)
+          : undefined;
+        if (words && target) supervisorLine(carnet, session.id, target, words);
+        else gestureLine(carnet, session.id, params.agent, result.done);
+      }
       tellMain(connection, carnet, session.id, result.contexts);
       await carryOut(result.effects);
       if (result.toMain) {
@@ -945,7 +993,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         params.item,
         params.n,
       );
-      if (opened) tellMain(connection, carnet, session.id, discussionContexts([discussion]));
+      if (opened) {
+        if (runsAgents(carnet, session.id)) {
+          gestureLine(carnet, session.id, params.agent, 'Discuss', {
+            question: params.item === 'question' ? params.n : undefined,
+            thread: true,
+          });
+        }
+        tellMain(connection, carnet, session.id, discussionContexts([discussion]));
+      }
       relay.poll((event, payload) => broadcast(event, payload, false));
       return { thread: threadView(discussion) };
     },
@@ -1036,7 +1092,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         author: 'supervisor',
         atWork: (agent) => runners.runtime.atWork!(agent),
       });
-      if (version !== before) {
+      // A plan with no stored version is shown as 0: the first save materializes 1.
+      if (version !== (before ?? 0) && !(before === undefined && version === 1)) {
         const agent = carnet.agents.require(session.id, params.agent);
         tellMain(connection, carnet, session.id, [planEditedContext(agent, version)]);
       }
@@ -1055,15 +1112,42 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       reason?: string;
       answers?: Record<string, string | string[]>;
       scope?: PermissionScope;
-    }) => ({
-      resolved: runners.resolvePermission(
+    }) => {
+      const asked = runners.askedById(params.id);
+      const resolved = runners.resolvePermission(
         params.id,
         params.decision === 'allow',
         params.reason,
         params.answers,
         params.scope,
-      ),
-    }),
+      );
+      if (resolved && asked) {
+        const { carnet } = runners.resolve(asked.session);
+        if (runsAgents(carnet, asked.session)) {
+          const allow = params.decision === 'allow';
+          const choice = params.answers
+            ? Object.values(params.answers).flat().join(', ')
+            : allow
+              ? params.scope === 'session'
+                ? 'Allow for the session'
+                : 'Allow'
+              : params.reason
+                ? `Deny: ${params.reason}`
+                : 'Deny';
+          tellReply(
+            asked.session,
+            carnet.supervisor.answeredPermission(
+              asked.session,
+              asked,
+              choice,
+              allow,
+              params.reason,
+            ),
+          );
+        }
+      }
+      return { resolved };
+    },
     'config.show': (params: { workspace?: string }) => {
       const workspace = params.workspace ? loadWorkspace(params.workspace, env) : null;
       const resolved = resolvedConfig(env, workspace, { strict: false });
