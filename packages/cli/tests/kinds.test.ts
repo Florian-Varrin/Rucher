@@ -72,7 +72,17 @@ test('Config holds every next step and contract, generated from docs/actions and
     actions.map((action) => [action.name, Object.keys(action.parts)]),
   );
   expect(parts).toEqual({
-    apply: ['ask', 'nothing', 'option', 'steps', 'steps_server', 'now', 'commit'],
+    apply: [
+      'ask',
+      'nothing',
+      'resume',
+      'resume_server',
+      'option',
+      'steps',
+      'steps_server',
+      'now',
+      'commit',
+    ],
     blocked: ['blocked', 'blocked_server'],
     close: ['option'],
     deliver: ['keep', 'option', 'commit', 'steps', 'push', 'pr'],

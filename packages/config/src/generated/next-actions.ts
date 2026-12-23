@@ -3,6 +3,8 @@ export const NEXT_ACTIONS: Record<string, Record<string, string>> = {
   apply: {
     ask: `The summary showed what was done. Ask with \`AskUserQuestion\`, unless the human's words already chose:`,
     nothing: `**Nothing to apply:** the agent ended with no change and no commit in its worktree. Say so in the question.`,
+    resume: `- **Resume:** \`agent_step answered\` with \`next: running\`, then \`SendMessage\` the answers to the agent (\`agent_questions\` lists them): it goes on with its task.`,
+    resume_server: `- **Resume:** \`agent_modify\` with the answers (\`agent_questions\` lists them): the server sends them to the agent, which goes on with its task.`,
     option: `- **Apply:** the steps under "Apply" below.`,
     steps: `**Apply:** the work lands uncommitted in the main repo, where the human tests it.
 

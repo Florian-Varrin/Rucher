@@ -163,7 +163,7 @@ export function finishWith(
   carnet.discussions.settle(agent.id, null, null);
   const ended = { ...agent, produced: produced ?? agent.produced, reportPath: kept };
   const nothingToApply = hasNothingToApply(ended);
-  const handedIn = { ...ended, nothingToApply };
+  const handedIn = { ...ended, nothingToApply, answered: false };
   const report = readReport(kept);
   const appendable = (section: string) => report !== undefined && !hasSection(report, [section]);
   const sections: string[] = [];

@@ -126,11 +126,34 @@ test('questions come first, then Resume with the answers, Close staying offered'
   expect(options()[0]).toMatchObject({ type: 'resume', recommended: true });
   expect(types()).toContain('close');
   expect(types()).not.toContain('apply');
+  expect(carnet.status.agent(agent())).toMatchObject({ action: 'resume', gesture: 'resume' });
+  const text = renderReportSummary(summary());
+  expect(text).toContain('- **Resume (Recommended):**');
+  expect(text).toContain('- **Close:**');
 
   carnet.agents.next(SESSION, 'cart', { type: 'resume' }, undefined, { forkUnavailable: null });
   expect(agent().status).toBe('running');
   done();
   expectCloses();
+});
+
+test('a recommended step does not take the lead from Resume', () => {
+  start();
+  done({
+    questions: [{ text: 'Which store?', recommendation: 'Redis', alternatives: [] }],
+    recommendedThen: { then: 'spawn review', reason: 'risky' },
+  });
+  carnet.agents.answer(SESSION, 'cart', [{ n: 1, answer: 'Redis' }]);
+  expect(options()[0]).toMatchObject({ type: 'resume', recommended: true });
+  expect(renderReportSummary(summary()).match(/\(Recommended\)/g)).toHaveLength(1);
+});
+
+test('answered questions with a change in the worktree still lead to Apply', () => {
+  start();
+  writeFileSync(join(worktree, 'a.txt'), 'b\n');
+  done({ questions: [{ text: 'Which store?', recommendation: 'Redis', alternatives: [] }] });
+  carnet.agents.answer(SESSION, 'cart', [{ n: 1, answer: 'Redis' }]);
+  expectApplies();
 });
 
 test('Close wins over a recommended step, and a recommended apply is ignored', () => {

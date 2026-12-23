@@ -29,7 +29,7 @@ export const GESTURE_WORDS: Readonly<Record<SupervisorGesture, string>> = {
 };
 
 type EndAgent = Pick<Agent, 'name' | 'kindDef' | 'produced'> &
-  Partial<Pick<Agent, 'nothingToApply'>>;
+  Partial<Pick<Agent, 'nothingToApply' | 'answered'>>;
 type DeliverAgent = Pick<Agent, 'name' | 'kindDef' | 'worktree'>;
 
 /** How far the agent's worktree goes; snapshots older than deliver read as apply on main. */
@@ -80,6 +80,11 @@ export function onlyCloses(agent: EndAgent): boolean {
   return agent.nothingToApply === true && mainGesture(agent) === undefined;
 }
 
+/** It asked before changing anything: its answers go to it before anything else. */
+export function resumesWithAnswers(agent: EndAgent): boolean {
+  return agent.nothingToApply === true && agent.answered === true;
+}
+
 /** A worktree kept as is is read, not applied: the agent waits under review. */
 export function statusAfterAnswers(agent: EndAgent & Pick<Agent, 'worktree'>): 'apply' | 'review' {
   if (mainGesture(agent) !== 'apply') return 'review';
@@ -106,6 +111,7 @@ export function actionWord(
     const word = deliverWord(agent, committed);
     if (word) return word;
   }
+  if (status === 'review' && resumesWithAnswers(agent)) return 'resume';
   if (status === 'review' && onlyCloses(agent)) return 'close';
   if (status === 'review' && gesture && gesture !== 'apply') return GESTURE_WORDS[gesture];
   return status === 'discussing' ? 'discuss' : status;
@@ -113,6 +119,7 @@ export function actionWord(
 
 /** The word of the gesture the agent ends on, whatever its status. */
 export function gestureWord(agent: EndAgent & Pick<Agent, 'worktree'>): string {
+  if (resumesWithAnswers(agent)) return 'resume';
   if (onlyCloses(agent)) return 'close';
   const gesture = mainGesture(agent) ?? gesturesOf(agent)[0];
   if (gesture === 'apply') return deliverWord(agent, false) ?? GESTURE_WORDS.apply;
