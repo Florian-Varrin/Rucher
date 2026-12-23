@@ -44,6 +44,7 @@ const props = defineProps<{
   permissions: readonly PendingPermission[];
   compacting: boolean;
 }>();
+const emit = defineEmits<{ stop: [] }>();
 
 const target = computed(() => props.target);
 const thread = computed(() => props.thread);
@@ -303,6 +304,7 @@ defineExpose({ followBottom: () => follow.reset() });
   <ol
     ref="scroller"
     class="thread"
+    :class="{ column: !agent }"
     tabindex="-1"
     role="log"
     aria-live="polite"
@@ -334,7 +336,20 @@ defineExpose({ followBottom: () => follow.reset() });
       data-testid="thread-working"
     >
       <span class="gutter" :title="targetName">{{ targetName }}</span>
-      <span class="work">{{ workRow.text }}</span>
+      <span>
+        <span class="work">{{ workRow.text }}</span>
+        <button
+          v-if="running && !agent"
+          type="button"
+          class="stop"
+          data-testid="interrupt"
+          :aria-label="`Stop ${targetName}`"
+          aria-keyshortcuts="Alt+X"
+          @click="emit('stop')"
+        >
+          Stop <kbd>Alt+X</kbd>
+        </button>
+      </span>
     </li>
   </ol>
 </template>
@@ -351,6 +366,9 @@ defineExpose({ followBottom: () => follow.reset() });
   gap: 12px;
   font-size: var(--fs-xl);
   background: var(--bg, #131417);
+}
+.thread.column {
+  padding: 8px max(var(--column-pad), (100% - var(--column) + 2 * var(--column-pad)) / 2) 16px;
 }
 .new-marker {
   margin: -6px 0;
@@ -416,6 +434,19 @@ defineExpose({ followBottom: () => follow.reset() });
 }
 .working:not(.waiting) .work {
   animation: pulse 1.4s ease-in-out infinite;
+}
+.stop {
+  margin-left: 10px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+}
+kbd {
+  font-family: var(--mono);
+  color: var(--muted);
 }
 .working.waiting .work {
   color: var(--accent, #f59e0b);

@@ -1031,3 +1031,56 @@ test('an agent that waits for a permission says so', async () => {
   const { workspaces } = await client.request('state.snapshot', {});
   expect(workspaces[0]!.sessions[0]!.agents[0]).toMatchObject({ doing: 'permission' });
 });
+
+test("a session's context is told without a runner, its transcript read once", async () => {
+  const { root, env } = home();
+  const store = openCarnetStore({ env });
+  const carnet = store.workspace('shop');
+  const { session } = prepareServerNew(carnet, {
+    kind: 'active',
+    name: 'cart',
+    harness: 'claude-code',
+    env,
+  });
+  // The snapshot shows no session without an agent.
+  carnet.agents.create(session.id, {
+    name: 'look',
+    task: 't',
+    kind: 'research',
+    cold: true,
+    mission: 'Look.',
+  });
+  store.close();
+  const folder = claudeProjectFolder(session.cwd!, env);
+  mkdirSync(folder, { recursive: true });
+  const transcript = join(folder, `${session.id}.jsonl`);
+  const usage = { input_tokens: 1_000, cache_read_input_tokens: 41_000, output_tokens: 9 };
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({ type: 'assistant', message: { id: 'a', usage } })}\n`,
+  );
+  const { server } = await serve(root, env);
+  const client = await connectOrSpawn({
+    socketPath: server.socketPath,
+    clientInfo: { name: 'test' },
+  });
+  cleanups.unshift(() => client.close());
+  const told = async () => {
+    const { workspaces } = await client.request('state.snapshot', {});
+    const { sessions } = await client.request('session.list', {});
+    return [workspaces[0]?.sessions[0]?.contextTokens, sessions[0]?.contextTokens];
+  };
+  expect(await told()).toEqual([42_000, 42_000]);
+  rmSync(transcript);
+  expect(await told()).toEqual([42_000, 42_000]);
+});
+
+test("a session keeps the context its runner last told once it's closed", async () => {
+  const { client, session, main } = await boot();
+  const context = next(client, 'context');
+  main.report({ type: 'context', tokens: 61_000, autoCompact: true });
+  await context;
+  await client.request('session.close', { session: session.id });
+  const { sessions } = await client.request('session.list', {});
+  expect(sessions[0]).toMatchObject({ contextTokens: 61_000 });
+});

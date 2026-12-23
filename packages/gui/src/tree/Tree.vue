@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { focusComposer } from '../chat/focus.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
@@ -21,7 +21,7 @@ import {
 } from './tree.ts';
 
 const props = defineProps<{ desk: Desk; chat: Chat; workspace?: string }>();
-const emit = defineEmits<{ palette: [dormant?: boolean] }>();
+const emit = defineEmits<{ palette: [dormant?: boolean, query?: string] }>();
 const state = props.desk.state;
 
 const workspaceName = computed(() => workspaceChoice(props.workspace, treeOf(state)));
@@ -36,6 +36,11 @@ const grouped = computed(() =>
 const root = ref<HTMLElement | null>(null);
 
 const groups = reactive(readGroups(globalThis.localStorage));
+
+const now = ref(new Date());
+let clock: ReturnType<typeof setInterval> | undefined;
+onMounted(() => (clock = setInterval(() => (now.value = new Date()), 30_000)));
+onUnmounted(() => clearInterval(clock));
 
 type Entry =
   | { type: 'session'; session: TreeSession; level: 1 | 2 }
@@ -147,6 +152,11 @@ function isSelected(session: string): boolean {
   return state.selected?.session === session;
 }
 
+// A past session with nothing going on takes one line.
+function isShort(session: TreeSession, level: 1 | 2): boolean {
+  return level === 2 && rowState(session).tone === 'idle';
+}
+
 function selectSession(session: TreeSession): void {
   props.desk.select({ session: session.id, agent: null });
 }
@@ -239,27 +249,32 @@ function key(
           :disabled="desk.state.connection !== 'open' || !workspaceName"
           @click="openNew"
         >
-          + session
+          +
         </button>
       </div>
       <div class="search">
-        <input
-          v-model="filter"
-          type="search"
-          placeholder="Search sessions"
-          aria-label="Filter sessions by name"
-          data-testid="tree-filter"
-        />
         <button
           type="button"
           class="find"
           data-testid="tree-find"
           aria-label="Find a session"
           title="Find a session (Ctrl+K)"
-          @click="emit('palette')"
+          @click="emit('palette', false, filter)"
         >
-          <kbd>ctrl+k</kbd>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" />
+          </svg>
         </button>
+        <input
+          v-model="filter"
+          type="search"
+          placeholder="Search sessions"
+          aria-label="Filter sessions by name"
+          aria-keyshortcuts="Enter"
+          data-testid="tree-filter"
+          @keydown.enter.exact.prevent="emit('palette', false, filter)"
+        />
       </div>
       <div class="filters" role="group" aria-label="Sessions shown">
         <button
@@ -318,7 +333,7 @@ function key(
           aria-keyshortcuts="n"
           @keydown.self="key($event, togglePast)"
         >
-          <div class="row group" @click="togglePast()">
+          <div class="row group past" @click="togglePast()">
             <span aria-hidden="true">{{ pastOpen ? '▾' : '▸' }}</span>
             <span class="name">Past</span>
             <span>{{ grouped.past.length }}</span>
@@ -345,7 +360,7 @@ function key(
             :aria-level="entry.level"
             :class="{ indented: entry.level === 2 }"
             :aria-selected="isSelected(session.id)"
-            :aria-label="`Session ${session.title}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
+            :aria-label="`Session ${session.name}, ${rowState(session).text}${rowUnread(session) ? ', unread' : ''}`"
             :tabindex="tabIndex(session.id, entry === entries[0])"
             :data-testid="`tree-session-${session.name}`"
             aria-keyshortcuts="r c a"
@@ -354,11 +369,14 @@ function key(
           >
             <div
               class="row session"
-              :class="{ selected: isSelected(session.id) }"
+              :class="[
+                rowState(session).tone,
+                { selected: isSelected(session.id), short: isShort(session, entry.level) },
+              ]"
               @click="selectSession(session)"
             >
               <div class="line">
-                <span class="name" :title="session.title">{{ session.title }}</span>
+                <span class="name" :title="session.title">{{ session.name }}</span>
                 <span
                   v-if="rowUnread(session)"
                   class="unread"
@@ -378,8 +396,15 @@ function key(
                     >{{ mark.text }}</span
                   >
                 </template>
+                <span v-if="isShort(session, entry.level)" class="time" data-testid="tree-time">{{
+                  timeLabel(session.lastActiveAt, now)
+                }}</span>
               </div>
-              <div class="line state" :class="rowState(session).tone">
+              <div
+                v-if="!isShort(session, entry.level)"
+                class="line state"
+                :class="rowState(session).tone"
+              >
                 <span
                   class="dot"
                   :class="rowState(session).tone"
@@ -393,7 +418,7 @@ function key(
                   >{{ rowState(session).text }}</span
                 >
                 <span class="time" data-testid="tree-time">{{
-                  timeLabel(session.lastActiveAt)
+                  timeLabel(session.lastActiveAt, now)
                 }}</span>
               </div>
               <div
@@ -417,63 +442,105 @@ function key(
   height: 100%;
   overflow: auto;
   background: var(--panel);
-  font-size: var(--fs-l);
 }
 .top {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 12px 8px;
+  gap: 4px;
+  padding: 16px 12px 0;
 }
 .title,
 .search,
 .filters {
   display: flex;
   align-items: center;
-  gap: 6px;
+}
+.title {
+  padding: 8px 10px 14px;
 }
 h2 {
   flex: 1;
   margin: 0;
-  font-size: var(--fs-xl);
+  font-size: var(--fs-title);
   font-weight: 600;
+}
+.search {
+  gap: 8px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: var(--fs-l);
+}
+.search:focus-within {
+  border-color: var(--focus);
 }
 .search input {
   flex: 1;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+}
+.search input::placeholder {
+  color: var(--muted);
+}
+.filters {
+  gap: 2px;
+  padding: 6px 0 8px;
 }
 button {
-  padding: 3px 8px;
-}
-.new,
-.find,
-.filters button {
   border: 0;
   background: none;
   color: var(--muted);
 }
-.new:hover:not(:disabled),
-.find:hover,
-.filters button:hover {
-  color: var(--fg);
+button:hover:not(:disabled) {
+  color: var(--fg-strong);
+}
+.new {
+  padding: 0 6px;
+  font-size: var(--fs-title);
+  line-height: 1;
+}
+.find {
+  flex: none;
+  display: flex;
+  padding: 0;
+}
+.find svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.filters button {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: var(--fs);
 }
 .filters button[aria-pressed='true'] {
   background: var(--selected);
-  color: var(--fg);
-}
-kbd {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  color: var(--fg-strong);
 }
 .new-session {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  font-size: var(--fs);
 }
 .new-session input {
   flex: 1;
   min-width: 6rem;
+}
+.new-session button {
+  padding: 3px 8px;
 }
 .new-session .error {
   flex-basis: 100%;
@@ -481,9 +548,12 @@ kbd {
   color: var(--danger);
 }
 ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   list-style: none;
   margin: 0;
-  padding: 0 6px 8px;
+  padding: 0 12px 8px;
 }
 [role='treeitem']:focus-visible {
   outline: none;
@@ -497,7 +567,9 @@ ul {
   border-radius: 8px;
   cursor: pointer;
 }
-.row:hover,
+.row:hover {
+  background: var(--hover);
+}
 .row.selected {
   background: var(--selected);
 }
@@ -515,14 +587,17 @@ ul {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.session .line:first-child .name {
+.session.idle .line:first-child {
+  color: var(--muted);
+}
+.session.selected .line:first-child .name {
   font-weight: 500;
 }
-.state {
+.line.state {
   font-size: var(--fs);
   color: var(--muted);
 }
-.state.waiting {
+.line.state.waiting {
   color: var(--accent);
 }
 .dot {
@@ -542,6 +617,8 @@ ul {
   background: var(--fg-2);
 }
 .time {
+  flex: none;
+  font-size: var(--fs);
   color: var(--muted);
 }
 .unread {
@@ -564,8 +641,19 @@ ul {
 }
 .group {
   color: var(--muted);
+  font-size: var(--fs-l);
+}
+.past {
+  margin-top: 8px;
+  padding: 10px;
 }
 .indented .row {
-  padding-left: 26px;
+  padding-left: 30px;
+  font-size: var(--fs-l);
+}
+.indented .row.short {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  color: var(--muted);
 }
 </style>

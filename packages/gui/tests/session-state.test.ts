@@ -9,7 +9,10 @@ import { serveMock } from '../src/mock/server.ts';
 import Palette from '../src/palette/Palette.vue';
 import { foundSession, foundSessions } from '../src/palette/search.ts';
 import type { Platform } from '../src/platform/index.ts';
+import { runnerOf } from '../src/chat/activity.ts';
 import { sessionState } from '../src/desk/status.ts';
+import StatusLine from '../src/shell/StatusLine.vue';
+import { treeOf } from '../src/tree/tree.ts';
 import { createChat } from '../src/chat/store.ts';
 import { createDesk, firstSession } from '../src/desk/store.ts';
 import { createWorkspaces } from '../src/workspaces/store.ts';
@@ -85,7 +88,7 @@ test('revealing a dormant session shows it without resuming it', async () => {
   expect(desk.state.selected?.session).toBe(dormant.id);
   expect(named(desk, 'legacy-import').attachedTo).toBeNull();
   const html = await renderChat(desk);
-  expect(html).toContain('Dormant: resuming brings it back');
+  expect(html).toMatch(/data-testid="chat-detached"[^>]*>Dormant · <button/);
   desk.stop();
 });
 
@@ -103,11 +106,34 @@ test('an archived session selected shows its banner and no way back', async () =
   desk.stop();
 });
 
-test('the chat header shows the session activity', async () => {
+test('the status line reads the run label, the counts, the stream and the palette key', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
-  const html = await renderChat(desk);
-  expect(html).toMatch(/data-testid="chat-activity-state"[^>]*>waiting</);
+  const session = treeOf(desk.state)
+    .flatMap((item) => item.sessions)
+    .find((item) => item.name === 'cache')!;
+  session.view!.runLabel = 'claude·opus·medium';
+  const render = (messagesOnly: boolean) =>
+    renderToString(createSSRApp(StatusLine, { desk, session, messagesOnly }));
+  const html = await render(false);
+  expect(html).toMatch(/data-testid="status-run"[^>]*>claude·opus·medium</);
+  expect(html).toMatch(/data-testid="status-palette"[^>]*> Ctrl\+K </);
+  expect(html).not.toContain('messages only');
+  expect(await render(true)).toContain('messages only');
+  session.view!.contextTokens = 52_000;
+  delete runnerOf(desk.state, session.id, null)!.context;
+  expect(await render(false)).toMatch(/data-testid="status-context"[^>]*>ctx 52k</);
+  desk.state.contexts[`${session.id}/`] = {
+    tokens: 84_000,
+    window: 200_000,
+    autoCompact: true,
+    compactSuggested: false,
+  };
+  expect(await render(false)).toMatch(/<span[^>]*data-testid="status-context"[^>]*>ctx 84k\/200k</);
+  desk.state.contexts[`${session.id}/`]!.compactSuggested = true;
+  runnerOf(desk.state, session.id, null)!.activity = 'idle';
+  const amber = await renderToString(createSSRApp(StatusLine, { desk, session, canCompact: true }));
+  expect(amber).toMatch(/<button[^>]*class="warn"[^>]*data-testid="status-context"/);
   desk.stop();
 });
 
@@ -152,7 +178,7 @@ test('the dormant palette lists the dormant sessions before any query', async ()
   expect(html).not.toContain('data-testid="palette-config"');
 });
 
-test('a Stop button with its key shows beside Send only while the target runs', async () => {
+test('a Stop button with its key shows in the working row only while the target runs', async () => {
   const desk = createDesk(mockPlatform());
   await desk.start();
   const view = desk.state

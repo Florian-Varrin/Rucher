@@ -514,7 +514,7 @@ test("the session's thread goes by its name", async () => {
       references: createReferences(),
     }),
   );
-  expect(html).toMatch(/class="target"[^>]*>cache</);
+  expect(html).toMatch(/id="chat-title"[^>]*>cache</);
   expect(html).toMatch(/class="gutter" title="cache"[^>]*>cache</);
   expect(html).toContain('→ cache');
   expect(html).toContain('Send to cache');
@@ -974,15 +974,15 @@ test('a terminal session is attached even when its message then fails', async ()
   desk.stop();
 });
 
-test('a compaction shows from the click to its line, in the thread and the button', async () => {
+test('a compaction shows from the click to its line, in the thread', async () => {
   const chat = createChat();
   const desk = createDesk(mockPlatform(), { attach: chat.attach });
   await desk.start();
   const target = desk.state.selected!;
   const { session } = target;
   const thread = chat.thread(target);
-  const render = async () => {
-    const chatHtml = await renderToString(
+  const render = () =>
+    renderToString(
       createSSRApp(ChatView, {
         desk,
         chat,
@@ -990,29 +990,19 @@ test('a compaction shows from the click to its line, in the thread and the butto
         references: createReferences(),
       }),
     );
-    return {
-      button: /<button[^>]*data-testid="compact"[^>]*>[^<]*/.exec(chatHtml)![0],
-      chat: chatHtml,
-    };
-  };
   // A held permission would be the activity shown.
   desk.state.snapshot!.runners.find((runner) => !runner.agent)!.permissions = [];
-  expect((await render()).button).not.toContain('Compacting…');
-
   const asked = chat.compact(target);
   expect(thread.compactAsked).toBe(true);
-  expect((await render()).button).toMatch(/ disabled[\s\S]*Compacting…/);
   await until(() => desk.state.compactions[`${session}/`] === true);
   await asked;
   expect(thread.compactAsked).toBe(false);
   const during = await render();
-  expect(during.button).toMatch(/ disabled[\s\S]*Compacting…/);
-  expect(during.chat).toMatch(/class="work"[^>]*>compacting…/);
+  expect(during).toMatch(/class="work"[^>]*>compacting…/);
 
   await until(() => desk.state.compactions[`${session}/`] === false);
   await until(() => thread.items.some((item) => item.kind === 'event'));
   expect(thread.items.at(-1)).toMatchObject({ text: 'Compacted (manual): 180k → 25k tokens' });
-  expect((await render()).button).not.toContain('Compacting…');
   expect(desk.state.contexts[`${session}/`]?.tokens).toBe(25_000);
 
   await chat.compact(target, undefined, true);
@@ -1020,7 +1010,7 @@ test('a compaction shows from the click to its line, in the thread and the butto
   desk.stop();
 });
 
-test('a refused compaction gives the button back', async () => {
+test('a refused compaction is no longer asked', async () => {
   const chat = createChat();
   chat.attach({
     on: () => () => {},

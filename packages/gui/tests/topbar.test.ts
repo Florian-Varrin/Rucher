@@ -9,6 +9,7 @@ async function render(connection: DeskState['connection']): Promise<string> {
   return renderToString(createSSRApp(TopBar, { connection }));
 }
 
-test('the dot carries the connection state', async () => {
-  expect(await render('reconnecting')).toContain('data-state="reconnecting"');
+test('the server state shows only while not connected', async () => {
+  expect(await render('open')).toMatch(/data-state="open"[^>]*><\/p>/);
+  expect(await render('reconnecting')).toMatch(/data-state="reconnecting"[^>]*>reconnecting</);
 });

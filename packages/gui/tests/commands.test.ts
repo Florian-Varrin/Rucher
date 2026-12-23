@@ -57,6 +57,12 @@ function host(over: Partial<CommandHost> = {}): CommandHost & { calls: string[] 
     canResume: false,
     canArchive: false,
     canCreateSession: true,
+    canReference: true,
+    references: (path) => Promise.resolve(record('ref')(path) ?? null),
+    canPickImages: false,
+    pickImages: record('image'),
+    canTakeOver: false,
+    takeOver: record('take-over'),
     togglePalette: record('palette'),
     cycleWorkspace: record('cycle'),
     launch: record('launch'),
@@ -316,4 +322,18 @@ test("the browser's save, open and reload keys are always kept from it", () => {
     keepPage(event);
     expect(event.defaultPrevented).toBe(false);
   }
+});
+
+test('references, images and taking over are commands of the palette and of `/`', async () => {
+  const all = host({ canPickImages: true, canTakeOver: true });
+  const ids = listed(COMMANDS, all).map((command) => command.id);
+  expect(ids).toEqual(expect.arrayContaining(['references', 'image', 'take-over']));
+  expect(listed(COMMANDS, host()).map((command) => command.id)).not.toContain('take-over');
+  const typed = async (text: string) => {
+    const call = slashCall(text, slashCommands(COMMANDS, all));
+    if (call?.type === 'run') await call.command.run(call.args);
+  };
+  await typed('/ref /tmp/a spec.md');
+  await typed('/image');
+  expect(all.calls).toEqual(['ref/tmp/a spec.md', 'image']);
 });

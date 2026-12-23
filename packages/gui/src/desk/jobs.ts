@@ -25,11 +25,12 @@ export function jobGroups(view: Pick<SessionView, 'jobs' | 'agents'> | null): Jo
     : groups;
 }
 
-// The two lines of a waiting row: the work, then who asks what.
+// The two lines of a waiting row: the work, then who waits and for what.
 export function waitingLines(item: PendingItem): { work: string; what: string } {
   const text = plainLine(item.text.split('\n').find((line) => line.trim()) ?? '');
-  if (!item.job) return { work: item.title, what: text };
-  // A held tool call would otherwise read like a question.
-  const what = item.type === 'permission' ? `${item.title} · ${text}` : item.title;
-  return { work: item.job.title, what };
+  const who = [item.agent, item.what].filter(Boolean).join(' · ');
+  if (item.job) return { work: item.job.title, what: who || item.title };
+  return item.agent
+    ? { work: item.agent, what: item.what || text }
+    : { work: item.title, what: text };
 }

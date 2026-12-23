@@ -7,13 +7,12 @@ import ItemDock from '../item/ItemDock.vue';
 import type { Series } from '../item/store.ts';
 import type { References } from '../references/store.ts';
 import { treeOf } from '../tree/tree.ts';
-import { sessionState } from '../desk/status.ts';
 import { isCompacting, runnerOf, targetRuns } from './activity.ts';
 import { attachForMain } from './attach.ts';
+import { focusComposer } from './focus.ts';
 import { type Chat, threadKey } from './store.ts';
-import type { StreamMode } from './thread.ts';
 import type { SlashCommand } from '../shell/slash.ts';
-import ReferencesPanel from '../references/References.vue';
+import ReferencesWindow from '../references/References.vue';
 import ComposerPane from './ComposerPane.vue';
 import ThreadPane from './ThreadPane.vue';
 
@@ -31,7 +30,6 @@ const props = defineProps<{
   unsavedItem?: 'here' | 'elsewhere' | undefined;
 }>();
 const emit = defineEmits<{
-  palette: [];
   edit: [item: PendingItem];
   detail: [item: PendingItem];
   pending: [];
@@ -54,10 +52,6 @@ const target = computed<Target | null>(() =>
 const sessionName = computed(() => session.value?.name ?? '');
 const served = computed(() => session.value?.served === true);
 const interactive = computed(() => session.value !== null && session.value.served !== true);
-const summary = computed(() =>
-  props.desk.state.sessions.find((item) => item.id === session.value?.id),
-);
-const run = computed(() => session.value?.view?.runTag ?? summary.value?.runTag ?? null);
 const archived = computed(() => session.value?.age === 'archived');
 const item = computed(() => {
   const current = props.series?.state;
@@ -65,7 +59,6 @@ const item = computed(() => {
 });
 const waiting = computed(() => session.value?.pending.length ?? 0);
 const itemDock = ref<InstanceType<typeof ItemDock> | null>(null);
-defineExpose({ focusItem: () => itemDock.value?.focus() });
 const dormant = computed(() => session.value?.age === 'dormant');
 const detached = computed(() => session.value?.can.resume === true);
 const thread = computed(() =>
@@ -101,19 +94,25 @@ const compacting = computed(
     thread.value?.compactAsked === true ||
     (target.value !== null && isCompacting(state, target.value.session, target.value.agent)),
 );
-const compactFocus = ref('');
 const threadPane = ref<InstanceType<typeof ThreadPane> | null>(null);
-const canCompact = computed(() => served.value && runner.value?.compact === true);
+const composerPane = ref<InstanceType<typeof ComposerPane> | null>(null);
+const references = ref<InstanceType<typeof ReferencesWindow> | null>(null);
 
-async function compact(): Promise<void> {
+// What was pressed is about to go, and the focus with it.
+function refocus(): void {
+  if (item.value) itemDock.value?.focus();
+  else void focusComposer();
+}
+
+function stop(): void {
   if (!target.value) return;
-  const focus = compactFocus.value.trim();
-  compactFocus.value = '';
-  await props.chat.compact(target.value, focus || undefined, running.value);
+  void props.chat.interrupt(target.value);
+  refocus();
 }
 
 async function resume(): Promise<void> {
   if (!session.value) return;
+  refocus();
   await props.desk.resumeSession(session.value.id);
 }
 
@@ -134,6 +133,7 @@ async function takeOver(): Promise<void> {
     return;
   }
   confirmTakeOver.value = false;
+  refocus();
   await attachToServer({ session: session.value.id, agent: null }).catch(() => {});
 }
 
@@ -147,151 +147,35 @@ async function attachToServer(written: Target): Promise<void> {
   }
 }
 
-type Popover = 'references' | 'menu';
-const popover = ref<Popover | null>(null);
-
-function toggle(which: Popover): void {
-  popover.value = popover.value === which ? null : which;
-}
-
-function closePopover(event: KeyboardEvent): void {
-  if (popover.value === null) return;
-  event.preventDefault();
-  popover.value = null;
-}
-
-function openPalette(): void {
-  popover.value = null;
-  emit('palette');
-}
-
-watch(
-  () => (target.value ? threadKey(target.value) : null),
-  () => (popover.value = null),
-);
-
-function setMode(mode: StreamMode): void {
-  if (target.value) props.chat.setMode(target.value, mode);
-}
+defineExpose({
+  focusItem: () => itemDock.value?.focus(),
+  openReferences: () => references.value?.open(),
+  referencesOpen: computed(() => references.value?.shown === true),
+  canPickImages: computed(() => !item.value && composerPane.value?.canPickImages === true),
+  pickImages: () => composerPane.value?.pickImages(),
+  attach: () => (target.value ? attachToServer(target.value).catch(() => {}) : undefined),
+});
 </script>
 
 <template>
-  <section class="chat" aria-labelledby="chat-title" data-testid="chat" @keydown.esc="closePopover">
+  <section class="chat" aria-labelledby="chat-title" data-testid="chat">
     <header>
       <slot name="lead" />
-      <h2 id="chat-title">
-        <template v-if="session">
-          <span class="target">{{ sessionName }}</span>
-          <span v-if="run" class="run" data-testid="chat-run">{{ run }}</span>
-          <span class="state" :class="session.activity" data-testid="chat-activity-state">{{
-            sessionState(session)
-          }}</span>
-        </template>
-        <template v-else>No session</template>
-      </h2>
-      <div v-if="session" class="head-tools">
-        <div v-if="served && thread" class="modes" role="group" aria-label="Stream">
-          <span class="label" aria-hidden="true">stream:</span>
-          <button
-            v-for="mode in ['messages', 'full'] as const"
-            :key="mode"
-            type="button"
-            :aria-pressed="thread.mode === mode"
-            :data-testid="`stream-${mode}`"
-            @click="setMode(mode)"
-          >
-            {{ mode }}
-          </button>
-        </div>
-        <div class="pop">
-          <button
-            type="button"
-            class="chip"
-            :aria-expanded="popover === 'references'"
-            data-testid="references-open"
-            @click="toggle('references')"
-          >
-            ref · {{ references.state.references.length }}
-          </button>
-          <div v-show="popover === 'references'" class="popover wide">
-            <ReferencesPanel :desk="desk" :references="references" :launcher="launcher" />
-          </div>
-        </div>
-        <div class="pop">
-          <button
-            type="button"
-            class="chip"
-            aria-label="More"
-            :aria-expanded="popover === 'menu'"
-            data-testid="chat-menu"
-            @click="toggle('menu')"
-          >
-            ⋯
-          </button>
-          <div v-show="popover === 'menu'" class="popover menu" role="menu">
-            <button type="button" role="menuitem" @click="openPalette">
-              Command palette <kbd>ctrl+k</kbd>
-            </button>
-            <button
-              v-if="canCompact"
-              type="button"
-              role="menuitem"
-              data-testid="compact"
-              :aria-label="`Compact ${sessionName}`"
-              :disabled="state.connection !== 'open' || compacting"
-              @click="compact"
-            >
-              {{ compacting ? 'Compacting…' : 'Compact' }}
-            </button>
-            <input
-              v-if="canCompact"
-              v-model="compactFocus"
-              class="focus"
-              data-testid="compact-focus"
-              placeholder="Compact focus"
-              aria-label="Optional compact focus"
-            />
-          </div>
-        </div>
-      </div>
+      <h2 id="chat-title" class="sr">{{ session ? sessionName : 'No session' }}</h2>
       <slot name="trail" />
     </header>
 
+    <ReferencesWindow
+      ref="references"
+      :desk="desk"
+      :references="props.references"
+      :launcher="launcher"
+    />
     <div v-if="!session" class="empty">Pick a session in the tree.</div>
     <p v-else-if="archived" class="empty" data-testid="chat-archived">
       Archived: cleaned, cannot be resumed.
     </p>
     <template v-else>
-      <p v-if="interactive" class="empty" data-testid="chat-interactive">
-        This session belongs to a terminal.
-        <template v-if="!session.can.takeOver">
-          It is attached to that terminal: the transcript is read-only here.</template
-        >
-        <template v-else-if="state.connection === 'open'">
-          It is detached: a message moves it to the server, for good.
-          <button
-            type="button"
-            data-testid="take-over-session"
-            @click="takeOver"
-            @blur="confirmTakeOver = false"
-          >
-            {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach to the server' }}
-          </button>
-        </template>
-      </p>
-      <p
-        v-if="interactive && takeOverError"
-        class="hint"
-        role="alert"
-        data-testid="take-over-error"
-      >
-        {{ takeOverError }}
-      </p>
-      <p v-if="detached" class="empty" data-testid="chat-detached">
-        <template v-if="dormant">Dormant: resuming brings it back. </template>
-        This server session is detached.
-        <button type="button" data-testid="resume-session" @click="resume">Resume</button>
-      </p>
       <ThreadPane
         ref="threadPane"
         :desk="desk"
@@ -305,12 +189,43 @@ function setMode(mode: StreamMode): void {
         :running="running"
         :permissions="permissions"
         :compacting="compacting"
+        @stop="stop"
       />
+      <p
+        v-if="interactive && takeOverError"
+        class="hint"
+        role="alert"
+        data-testid="take-over-error"
+      >
+        {{ takeOverError }}
+      </p>
+      <p v-if="interactive" class="detached" data-testid="chat-interactive">
+        <template v-if="!session.can.takeOver">In a terminal · read-only</template>
+        <template v-else>
+          Detached from its terminal · a message moves it here for good
+          <template v-if="state.connection === 'open'">
+            ·
+            <button
+              type="button"
+              data-testid="take-over-session"
+              @click="takeOver"
+              @blur="confirmTakeOver = false"
+            >
+              {{ confirmTakeOver ? 'Confirm: attach to the server' : 'Attach' }}
+            </button>
+          </template>
+        </template>
+      </p>
+      <p v-if="detached" class="detached" data-testid="chat-detached">
+        {{ dormant ? 'Dormant' : 'Detached' }} ·
+        <button type="button" data-testid="resume-session" @click="resume">Resume</button>
+      </p>
       <ItemDock
         :unsaved="unsavedItem"
         v-if="item && series"
         :key="series.state.revision"
         ref="itemDock"
+        class="item-column"
         :desk="desk"
         :chat="chat"
         :series="series"
@@ -327,7 +242,7 @@ function setMode(mode: StreamMode): void {
         data-testid="waiting-counter"
         @click="emit('pending')"
       >
-        {{ waiting }} waiting on you <span>· Alt+N to open</span>
+        {{ waiting }} waiting on you <span>Alt+N to open</span>
       </button>
       <button
         v-if="!item && unsaved"
@@ -336,15 +251,16 @@ function setMode(mode: StreamMode): void {
         data-testid="unsaved-plan"
         @click="emit('plan')"
       >
-        Unsaved plan edit of {{ unsaved }} <span>· Ctrl+O to reopen</span>
+        Unsaved plan edit of {{ unsaved }} <span>Ctrl+O to reopen</span>
       </button>
       <!-- Hidden, not removed: what is being written comes back, images included. -->
       <div v-show="!item" class="composer-pane">
         <ComposerPane
+          ref="composerPane"
           :desk="desk"
           :chat="chat"
           :launcher="launcher"
-          :references="references"
+          :references="props.references"
           :commands="commands"
           :session="session"
           :target="target"
@@ -370,139 +286,51 @@ function setMode(mode: StreamMode): void {
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  font-size: var(--fs, 12px);
-  color: var(--fg, #e6e6e3);
+  font-size: var(--fs);
+  color: var(--fg);
 }
 header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border, #2c2e34);
-  background: var(--panel, #17181b);
+  justify-content: space-between;
+  padding: 10px 10px 0;
 }
-h2 {
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   margin: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: var(--fs-l, 13px);
-  font-weight: 600;
-  min-width: 0;
   overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
-.target {
-  font-family: var(--mono);
+.chat > .item-column,
+.count,
+.detached,
+.hint {
+  width: min(var(--column) - 2 * var(--column-pad), 100% - 2 * var(--column-pad));
+  margin-inline: auto;
 }
-.state {
-  font-size: var(--fs-s, 11px);
-  font-weight: normal;
-  color: var(--muted, #9c9c96);
+.chat > .item-column {
+  box-sizing: border-box;
 }
-.state.waiting {
-  color: var(--warning, #f59e0b);
-}
-.run {
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  font-weight: normal;
-  color: var(--muted, #9c9c96);
-}
-.head-tools {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.modes {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  font-size: var(--fs-s, 11px);
-}
-.modes .label {
-  color: var(--muted, #9c9c96);
-  margin-right: 4px;
-}
-.modes button,
-.chip {
-  border: 1px solid var(--border, #2c2e34);
-  background: none;
-  color: var(--fg-2, #c9c9c4);
-  border-radius: 4px;
-  padding: 1px 7px;
-  font: inherit;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
-}
-.modes button[aria-pressed='true'],
-.chip[aria-expanded='true'] {
-  background: var(--panel-2, #1c1d21);
-  border-color: var(--accent, #f59e0b);
-  color: var(--fg, #e6e6e3);
-}
-.pop {
-  position: relative;
-}
-.popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 5;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--panel-2, #1c1d21);
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 6px;
-  padding: 6px;
-  font-family: var(--mono);
-  font-size: var(--fs-s, 11px);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
-}
-.popover.wide {
-  width: 360px;
-  font-family: var(--sans);
-  padding: 0;
-}
-.menu button {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-family: var(--sans);
-  font-size: var(--fs, 12px);
-}
-.menu button:hover:not(:disabled),
-.menu button:focus-visible {
-  background: var(--panel, #17181b);
-}
-.menu button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-kbd {
-  font-family: var(--mono);
-  color: var(--muted, #9c9c96);
-}
+/* The composer's own parts are inset by 14px. */
 .composer-pane {
   flex: none;
+  width: min(var(--column) - 2 * var(--column-pad) + 28px, 100% - 2 * var(--column-pad) + 28px);
+  margin-inline: auto;
 }
 .count {
-  all: unset;
-  cursor: pointer;
-  padding: 4px 18px;
+  box-sizing: border-box;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  text-align: left;
   color: var(--accent);
   font-weight: 500;
-  font-size: var(--fs-l);
+  font-size: var(--fs-xl);
 }
 .count span {
+  margin-left: 6px;
   color: var(--muted);
   font-weight: 400;
   font-size: var(--fs);
@@ -511,22 +339,31 @@ kbd {
   outline: 2px solid var(--focus);
 }
 .empty {
+  flex: 1;
   padding: 2rem 1rem;
-  color: var(--muted, #9c9c96);
+  text-align: center;
+  color: var(--muted);
 }
-.focus {
-  font: inherit;
-  color: inherit;
-  background: var(--bg, #131417);
-  border: 1px solid var(--border, #2c2e34);
-  border-radius: 4px;
-  padding: 2px 6px;
+.detached {
+  flex: none;
+  height: 32px;
+  margin-block: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 32px;
+  color: var(--muted);
+}
+.detached button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
 }
 .hint {
-  margin: 0;
-  padding: 0 14px;
-  color: var(--danger, #f87171);
-  font-size: var(--fs-s, 11px);
+  margin-block: 0;
+  color: var(--danger);
+  font-size: var(--fs-s);
 }
 button:focus-visible {
   outline: 2px solid var(--focus);

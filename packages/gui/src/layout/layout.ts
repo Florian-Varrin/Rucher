@@ -9,8 +9,8 @@ export interface Bounds {
 }
 
 export const PANELS: Record<Side, Bounds> = {
-  left: { initial: 260, min: 180, max: 480 },
-  right: { initial: 340, min: 260, max: 560 },
+  left: { initial: 244, min: 180, max: 480 },
+  right: { initial: 324, min: 260, max: 560 },
 };
 
 export const STEP = 16;

@@ -70,6 +70,7 @@ const layout = createLayout();
 const state = desk.state;
 const paletteOpen = ref(false);
 const dormantOnly = ref(false);
+const paletteQuery = ref('');
 const workspaces = createWorkspaces(desk);
 const workspace = computed(() => {
   if (workspaces.active.value) return workspaces.active.value;
@@ -106,8 +107,9 @@ async function findSessions(question: string, all: boolean) {
   return foundSessions(result);
 }
 
-function openPalette(dormant = false): void {
+function openPalette(dormant = false, query = ''): void {
   dormantOnly.value = dormant;
+  paletteQuery.value = query;
   paletteOpen.value = true;
 }
 
@@ -185,8 +187,29 @@ const host: CommandHost = {
     return readable.value !== undefined;
   },
   get modalOpen() {
-    return modal.state.view !== null;
+    return modal.state.view !== null || chatView.value?.referencesOpen === true;
   },
+  get canReference() {
+    return selectedSession.value !== undefined;
+  },
+  async references(path) {
+    if (!path) {
+      chatView.value?.openReferences();
+      return null;
+    }
+    await references.add([path]);
+    const { error } = references.state;
+    if (!error) notice.show(`${path.split(/[\\/]/).pop()} attached`);
+    return error;
+  },
+  get canPickImages() {
+    return chatView.value?.canPickImages === true;
+  },
+  pickImages: () => void chatView.value?.pickImages(),
+  get canTakeOver() {
+    return selectedSession.value?.can.takeOver === true && state.connection === 'open';
+  },
+  takeOver: () => void chatView.value?.attach(),
   get canSelectLine() {
     return !paletteOpen.value && hasFoldLines();
   },
@@ -394,6 +417,12 @@ function openAgent(name: string): void {
   if (session) modal.open({ type: 'thread', session, agent: name });
 }
 
+// The button goes once the gauge drops.
+function compactFromStatus(): void {
+  host.compact();
+  returnFocus();
+}
+
 // The element the modal opened from is gone.
 function returnFocus(): void {
   if (openedItem.value) chatView.value?.focusItem();
@@ -415,6 +444,11 @@ const dismissals = computed(() =>
     confirm: `Confirm: dismiss launch request ${proposal.id}`,
     run: () => void desk.dismissProposal(state.selected!.session, proposal.id).catch(fail),
   })),
+);
+
+watch(
+  () => selectedSession.value?.name,
+  (name) => desk.platform.setTitle?.(name ?? 'Rucher'),
 );
 
 const launchPalette = computed(() =>
@@ -569,7 +603,6 @@ onUnmounted(() => {
             :launcher="launcher"
             :references="references"
             :commands="slash"
-            @palette="openPalette()"
           >
             <template #lead>
               <button
@@ -597,7 +630,15 @@ onUnmounted(() => {
             </template>
           </Chat>
         </div>
-        <StatusLine v-if="selectedSession" :desk="desk" :session="selectedSession" />
+        <StatusLine
+          v-if="selectedSession"
+          :desk="desk"
+          :session="selectedSession"
+          :messages-only="served !== null && selectedThread?.mode === 'messages'"
+          :can-compact="host.canCompact"
+          @compact="compactFromStatus"
+          @palette="openPalette()"
+        />
       </main>
       <Splitter
         v-show="!layout.hidden.right"
@@ -630,6 +671,7 @@ onUnmounted(() => {
       :actions="paletteActions"
       :dormant="dormantSessions"
       :dormant-only="dormantOnly"
+      :initial="paletteQuery"
       :find="findSessions"
       @close="paletteOpen = false"
       @open="(session) => revealFound(session, false)"
@@ -642,12 +684,14 @@ onUnmounted(() => {
 :root {
   color-scheme: dark;
   --bg: #131417;
+  --bar: #0e0f11;
   --panel: #131417;
   --panel-2: #1b1d21;
   --panel-3: #1f2126;
   --border: #25272d;
   --border-strong: #3a3d45;
   --fg: #e9e9e6;
+  --fg-strong: #ffffff;
   --fg-2: #c4c4bf;
   --muted: #a3a39d;
   --muted-2: #85857f;
@@ -658,17 +702,22 @@ onUnmounted(() => {
   --ok: #4ade80;
   --unread: #60a5fa;
   --selected: #25272d;
+  --hover: #1f2126;
   --field: #1b1d21;
-  --sans: Inter, system-ui, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --field-border: #2c2f36;
+  --sans: 'Inter Variable', system-ui, sans-serif;
+  --mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --fs-xs: 13px;
   --fs-s: 13px;
   --fs: 14px;
   --fs-l: 15px;
   --fs-xl: 16px;
-  line-height: 1.45;
+  --fs-title: 18px;
+  --column: 780px;
+  --column-pad: 28px;
+  line-height: 1.5;
   font-family: var(--sans);
-  font-size: var(--fs-l);
+  font-size: var(--fs-xl);
   background: var(--bg);
   color: var(--fg);
 }
@@ -723,6 +772,7 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.55);
 }
 * {
+  scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 </style>
@@ -769,13 +819,19 @@ dialog::backdrop {
 .toggle {
   flex: none;
   display: flex;
-  padding: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
 }
 .toggle:hover {
-  color: var(--fg);
+  background: var(--selected);
+  color: var(--fg-strong);
 }
 .toggle svg {
   width: 20px;

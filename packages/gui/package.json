@@ -26,6 +26,8 @@
     "@codemirror/search": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@fontsource-variable/inter": "catalog:",
+    "@fontsource-variable/jetbrains-mono": "catalog:",
     "@replit/codemirror-vim": "catalog:",
     "@rucher/protocol": "workspace:*",
     "@tauri-apps/api": "catalog:",

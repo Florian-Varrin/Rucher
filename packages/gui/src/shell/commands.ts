@@ -152,6 +152,13 @@ export interface CommandHost {
   readonly canResume: boolean;
   readonly canArchive: boolean;
   readonly canCreateSession: boolean;
+  readonly canReference: boolean;
+  // Without a path, opens the list; why the path was not attached, or null.
+  references(path: string): Promise<string | null>;
+  readonly canPickImages: boolean;
+  pickImages(): void;
+  readonly canTakeOver: boolean;
+  takeOver(): void;
   togglePalette(): void;
   cycleWorkspace(delta: 1 | -1): void;
   launch(): void;
@@ -330,6 +337,32 @@ export const COMMANDS: readonly Command<CommandHost>[] = [
     slash: { name: 'stream', explain: 'switch between messages and the full stream' },
     when: (host) => host.canStream,
     run: (host) => host.toggleStream(),
+  },
+  {
+    id: 'references',
+    label: 'References',
+    slash: {
+      name: 'ref',
+      args: '[path]',
+      explain: 'attach a document, or list them',
+      run: (host, args) => host.references(args),
+    },
+    when: (host) => host.canReference,
+    run: (host) => void host.references(''),
+  },
+  {
+    id: 'image',
+    label: 'Attach images from disk',
+    slash: { name: 'image', explain: 'attach images from disk' },
+    when: (host) => host.canPickImages,
+    run: (host) => host.pickImages(),
+  },
+  {
+    id: 'take-over',
+    label: 'Attach to the server',
+    confirm: 'Confirm: attach to the server, for good',
+    when: (host) => host.canTakeOver,
+    run: (host) => host.takeOver(),
   },
   {
     id: 'vim',

@@ -8,6 +8,7 @@ const props = defineProps<{
   // What it does or waits for.
   what: string;
   waits: boolean;
+  running: boolean;
   context: string | null;
   warning: string | null;
   title: string;
@@ -18,7 +19,7 @@ const emit = defineEmits<{ open: [] }>();
 
 // The tag's last part is the effort: a narrow row cuts what comes before it.
 const tag = computed(() => {
-  const text = props.agent.runTag ?? '';
+  const text = props.agent.runLabel ?? props.agent.runTag ?? '';
   const at = text.lastIndexOf('·');
   return at < 0 ? { head: '', tail: text } : { head: text.slice(0, at), tail: text.slice(at) };
 });
@@ -29,7 +30,7 @@ const tag = computed(() => {
     <button
       type="button"
       class="row agent"
-      :class="{ selected }"
+      :class="{ selected, quiet: !running && !waits, held: agent.blocked }"
       :aria-label="`Agent ${agent.name}, ${agent.kind}, ${agent.status}${unread ? ', unread' : ''}`"
       :title="title"
       @click="emit('open')"
@@ -45,7 +46,7 @@ const tag = computed(() => {
           title="Unread messages"
           aria-hidden="true"
         ></span>
-        <span class="what" :class="{ waits }" data-testid="agent-what">{{ what }}</span>
+        <span class="what" :class="{ waits, running }" data-testid="agent-what">{{ what }}</span>
       </span>
       <span class="line second">
         <span class="tag"
@@ -75,13 +76,19 @@ const tag = computed(() => {
   background: none;
   text-align: left;
 }
-.row:hover,
+.row:hover {
+  background: var(--hover);
+}
 .row.selected {
   background: var(--selected);
 }
 .row:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+.quiet,
+.held {
+  color: var(--muted);
 }
 .line {
   display: flex;
@@ -93,6 +100,10 @@ const tag = computed(() => {
   flex: none;
   width: 20px;
   text-align: center;
+  font-size: var(--fs);
+}
+.held .mark {
+  opacity: 0.6;
 }
 .kind {
   flex: none;
@@ -118,10 +129,14 @@ const tag = computed(() => {
   font-size: var(--fs);
   color: var(--muted);
 }
+.what.running {
+  color: var(--fg-2);
+}
 .what.waits {
   color: var(--accent);
 }
 .second {
+  gap: 8px;
   padding-left: 26px;
   font-size: var(--fs);
   color: var(--muted);

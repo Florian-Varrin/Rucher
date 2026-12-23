@@ -34,6 +34,7 @@ export interface Platform {
   version?(): Promise<string | null>;
   cliVersion?(): Promise<CliVersion>;
   notify(notification: Notification): void;
+  setTitle?(title: string): void;
   // The app is opened on a session or an agent: a notification click, or a second launch.
   onOpen?(listener: (target: OpenTarget) => void): () => void;
   // Paths dropped on the window; the web host has none, its drops are handled in the views.

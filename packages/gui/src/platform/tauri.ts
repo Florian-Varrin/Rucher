@@ -1,6 +1,7 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   isPermissionGranted,
   requestPermission,
@@ -133,6 +134,11 @@ export function tauriPlatform(): Platform {
     },
     notify(notification) {
       void notify(notification);
+    },
+    setTitle(title) {
+      void getCurrentWindow()
+        .setTitle(title)
+        .catch(() => {});
     },
     onOpen,
     onDrop: (listener) => subscribe<string[]>('rucher://drop', listener),

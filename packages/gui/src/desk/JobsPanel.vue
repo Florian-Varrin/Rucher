@@ -2,7 +2,14 @@
 import type { PendingItem } from '@rucher/protocol';
 import { computed, ref } from 'vue';
 import type { Notice } from '../shell/notice.ts';
-import { activityLine, agentWorks, contextOf, isCompacting, runnerOf } from '../chat/activity.ts';
+import {
+  activityLine,
+  agentWorks,
+  COMPACTING,
+  contextOf,
+  isCompacting,
+  runnerOf,
+} from '../chat/activity.ts';
 import { type Chat, threadKey } from '../chat/store.ts';
 import { formatTokens, requestedLine, requestedProposals } from '../launch/launch.ts';
 import type { TreeSession } from '../tree/tree.ts';
@@ -53,12 +60,13 @@ function row(agent: AgentView) {
   const tokens = agent.contextTokens ?? gauge?.tokens;
   const warning = gauge && contextGauge(gauge, !agentWorks(state, session, agent.name)).warning;
   return {
-    mark: item?.type === 'permission' ? '⏸' : statusEmoji(agent.status),
-    what: live ?? (item ? null : agent.note) ?? agent.actionText ?? agent.status,
+    mark: item?.type === 'permission' ? '⏸' : statusEmoji(agent.blocked ? 'blocked' : agent.status),
+    what: compacting ? COMPACTING : (agent.doing ?? agent.status),
+    running: agent.status === 'running' && !agent.blocked,
     waits: item !== undefined,
     context: tokens === undefined || tokens === null ? null : formatTokens(tokens),
     warning: warning ?? null,
-    title: [agent.kind, stepLabel(agent), agent.actionText, agent.note, warning]
+    title: [agent.kind, agent.runTag, stepLabel(agent), agent.actionText, agent.note, live, warning]
       .filter(Boolean)
       .join(' · '),
     unread: props.chat.seen.unread(threadKey({ session, agent: agent.name })),
@@ -113,6 +121,7 @@ function move(event: KeyboardEvent): void {
               class="row"
               :data-testid="`item-${item.id}`"
               :data-type="item.type"
+              :title="item.text"
               :aria-current="item.id === current ? 'true' : undefined"
               @click="emit('open', item)"
             >
@@ -162,26 +171,28 @@ function move(event: KeyboardEvent): void {
 <style scoped>
 .jobs {
   height: 100%;
+  box-sizing: border-box;
   overflow-y: auto;
-  padding: 12px 8px;
+  padding: 24px 12px;
   background: var(--panel);
-  font-size: var(--fs-l);
 }
 h2 {
   display: flex;
   justify-content: space-between;
   gap: 8px;
   margin: 0;
-  padding: 0 8px 8px;
-  font-size: var(--fs-l);
+  padding: 0 10px 8px;
+  font-size: var(--fs-xl);
   font-weight: 600;
-  color: var(--fg-2);
+  white-space: nowrap;
+  color: var(--muted);
 }
 h2.waits {
   color: var(--accent);
 }
-section + section {
-  margin-top: 16px;
+#jobs-title {
+  padding-top: 20px;
+  color: var(--fg-2);
 }
 ul {
   list-style: none;
@@ -192,13 +203,15 @@ ul {
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border: 0;
   border-radius: 8px;
   background: none;
   text-align: left;
 }
-.row:hover,
+.row:hover {
+  background: var(--hover);
+}
 .row[aria-current='true'] {
   background: var(--selected);
 }
@@ -218,35 +231,54 @@ h3 {
 }
 .what {
   color: var(--muted);
+  font-size: var(--fs-l);
 }
 h3 {
   margin: 0;
-  padding: 0 8px;
-  font-size: var(--fs-l);
+  font-size: var(--fs-xl);
   font-weight: 500;
 }
+[data-testid='waiting'] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .job {
-  padding-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 12px;
+}
+.job ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
 }
 .finished {
   display: flex;
+  align-items: baseline;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 5px 8px;
   color: var(--muted);
 }
 .mark {
   flex: none;
   width: 20px;
   text-align: center;
+  font-size: var(--fs);
 }
 .kind {
   font-family: var(--mono);
   font-size: var(--fs);
 }
+.name {
+  font-weight: 500;
+}
 .requested,
 .notice {
   margin: 4px 0;
-  padding: 0 8px;
+  padding: 0 10px;
   color: var(--muted);
 }
 .notice {

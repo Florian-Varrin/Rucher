@@ -137,9 +137,8 @@ function onKey(event: KeyboardEvent, name: string): void {
 .workspace-tabs {
   display: flex;
   align-items: stretch;
-  gap: 4px;
   min-width: 0;
-  font-size: var(--fs, 12px);
+  white-space: nowrap;
 }
 .list {
   display: flex;
@@ -148,49 +147,57 @@ function onKey(event: KeyboardEvent, name: string): void {
 }
 .tab {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   border-bottom: 2px solid transparent;
-  color: var(--muted, #9c9c96);
+  color: var(--muted);
 }
 .tab.active {
-  border-bottom: 2px solid var(--fg);
-  color: var(--fg, #e6e6e3);
+  background: var(--bg);
+  border-bottom-color: var(--fg);
+  color: var(--fg-strong);
+  font-weight: 600;
 }
 .tab button,
 .plus,
 .menu button {
   background: none;
   border: 0;
+  border-radius: 0;
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
+.tab button:focus-visible,
+.plus:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .name {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 4px 5px 10px;
-  font-family: var(--mono, ui-monospace, monospace);
-  white-space: nowrap;
+  gap: 10px;
+  padding: 0 5px 0 14px;
 }
 .badge {
-  color: var(--accent, #f59e0b);
-  font-size: var(--fs-s, 11px);
+  color: var(--accent);
+  font-weight: 500;
 }
-.close {
-  padding: 5px 8px 5px 4px;
-  color: var(--muted-2, #85857f);
+.tab .close {
+  padding: 0 14px 0 5px;
+  color: var(--muted-2);
+  font-weight: 400;
 }
-.close:hover {
-  color: var(--danger, #f87171);
+.tab .close:hover {
+  color: var(--danger);
 }
 .plus {
-  padding: 5px 8px;
-  color: var(--muted, #9c9c96);
+  height: 100%;
+  padding: 0 14px;
+  color: var(--muted);
 }
 .plus:hover,
 .menu button:hover {
-  color: var(--fg, #e6e6e3);
+  color: var(--fg);
 }
 .add {
   position: relative;
@@ -204,17 +211,16 @@ function onKey(event: KeyboardEvent, name: string): void {
   flex-direction: column;
   min-width: 160px;
   padding: 4px;
-  background: var(--panel-2, #1c1d21);
-  border: 1px solid var(--border-strong, #3a3c43);
-  border-radius: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
 }
 .menu button {
   padding: 5px 8px;
   text-align: left;
-  font-family: var(--mono, ui-monospace, monospace);
 }
 .none {
   padding: 5px 8px;
-  color: var(--muted-2, #85857f);
+  color: var(--muted-2);
 }
 </style>

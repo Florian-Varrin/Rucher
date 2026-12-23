@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { type AttachmentInput, EFFORTS } from '@rucher/protocol';
 import type { Chat } from '../chat/store.ts';
 import type { Desk } from '../desk/store.ts';
-import { spawnAgent, submitLaunch } from '../desk/actions.ts';
+import { submitLaunch } from '../desk/actions.ts';
 import { treeOf } from '../tree/tree.ts';
 import Pills from '../ui/Pills.vue';
 import TextEditor from '../ui/TextEditor.vue';
@@ -27,19 +27,6 @@ import type { Launcher } from './store.ts';
 const props = defineProps<{ desk: Desk; chat: Chat; launcher: Launcher }>();
 const state = props.launcher.state;
 const form = state.form;
-
-const current = computed(() => {
-  const selected = props.desk.state.selected;
-  for (const workspace of treeOf(props.desk.state)) {
-    const session = workspace.sessions.find((item) => item.id === selected?.session);
-    if (session) return { workspace: workspace.name || null, session };
-  }
-  return null;
-});
-// Agents run in a server session only.
-const canLaunch = computed(
-  () => current.value?.session.served === true && props.desk.state.connection === 'open',
-);
 
 const dialog = ref<HTMLDialogElement | null>(null);
 const instruction = ref<InstanceType<typeof TextEditor> | null>(null);
@@ -119,11 +106,6 @@ watch(
     }
   },
 );
-
-async function open(): Promise<void> {
-  if (!current.value || !canLaunch.value) return;
-  await spawnAgent(props.desk, props.launcher, current.value.session.id, {});
-}
 
 function attached(key: string): boolean {
   return form.attachments.some((attachment) => attachmentKey(attachment) === key);
@@ -208,8 +190,6 @@ function listKey(event: KeyboardEvent): void {
   void nextTick(() => list.value?.children[next]?.scrollIntoView({ block: 'nearest' }));
 }
 
-defineExpose({ open });
-
 function typing(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLTextAreaElement ||
@@ -249,18 +229,6 @@ function key(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="open"
-    data-testid="launch-open"
-    aria-haspopup="dialog"
-    aria-keyshortcuts="Alt+L"
-    :disabled="!canLaunch"
-    :title="canLaunch ? undefined : 'Agents run in a server session'"
-    @click="open"
-  >
-    + launch
-  </button>
   <dialog
     ref="dialog"
     class="proposal"
@@ -597,20 +565,6 @@ function key(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
-.open {
-  border: 1px solid var(--border-strong, #3a3c43);
-  background: var(--panel-2, #1c1d21);
-  color: var(--fg-2, #e6e6e3);
-  font-family: var(--mono, ui-monospace, monospace);
-  border-radius: 4px;
-  padding: 0.15rem 0.6rem;
-  font-size: var(--fs-s, 11px);
-  cursor: pointer;
-}
-.open:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .proposal {
   width: min(42rem, 92vw);
   max-height: 90vh;

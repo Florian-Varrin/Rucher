@@ -132,10 +132,16 @@ test('treeOf carries the activity, the age, the tmp marker and the last activity
   expect(workspace!.sessions[0]!.lastActiveAt).toBe('2026-05-21T09:41:00.000Z');
 });
 
-test('the time is HH:MM today and DD.MM otherwise', () => {
+test('the time is an age for a day, then the weekday, then the date', () => {
   const now = new Date(2026, 4, 21, 15, 0);
-  expect(timeLabel(new Date(2026, 4, 21, 9, 5).toISOString(), now)).toBe('09:05');
-  expect(timeLabel(new Date(2026, 4, 3, 9, 5).toISOString(), now)).toBe('03.05');
+  const at = (day: number, hour: number, minute: number, second = 0) =>
+    timeLabel(new Date(2026, 4, day, hour, minute, second).toISOString(), now);
+  expect(at(21, 14, 59, 30)).toBe('now');
+  expect(at(21, 14, 58)).toBe('2 min');
+  expect(at(21, 12, 0)).toBe('3 h');
+  expect(at(20, 16, 0)).toBe('23 h');
+  expect(at(18, 9, 0)).toBe('Mon');
+  expect(at(14, 16, 0)).toBe('May 14');
   expect(timeLabel(null, now)).toBe('');
   expect(timeLabel('nope', now)).toBe('');
 });

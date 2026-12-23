@@ -182,16 +182,22 @@ export function groupSessions(
   };
 }
 
-const pad = (value: number) => String(value).padStart(2, '0');
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-// HH:MM for today, else DD.MM.
 export function timeLabel(iso: string | null, now: Date = new Date()): string {
   const at = iso ? new Date(iso) : null;
   if (!at || Number.isNaN(at.getTime())) return '';
-  const today = at.toDateString() === now.toDateString();
-  return today
-    ? `${pad(at.getHours())}:${pad(at.getMinutes())}`
-    : `${pad(at.getDate())}.${pad(at.getMonth() + 1)}`;
+  const age = now.getTime() - at.getTime();
+  if (age < MINUTE) return 'now';
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  // A week back would read as today's weekday.
+  const midnight = (date: Date) => new Date(date.toDateString()).getTime();
+  return Math.round((midnight(now) - midnight(at)) / DAY) < 7
+    ? at.toLocaleDateString('en-US', { weekday: 'short' })
+    : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 export function workspaceChoice(wanted: string | undefined, tree: TreeWorkspace[]): string {

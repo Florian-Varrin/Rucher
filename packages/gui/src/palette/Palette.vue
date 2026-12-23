@@ -20,6 +20,8 @@ const props = defineProps<{
   // The dormant sessions of the workspace, listed before any query when `dormantOnly`.
   dormant?: FoundSession[];
   dormantOnly?: boolean;
+  // What was already typed where the palette was asked from.
+  initial?: string;
   find?: (question: string, all: boolean) => Promise<FoundSession[]>;
 }>();
 const emit = defineEmits<{ close: []; open: [session: string]; resume: [session: string] }>();
@@ -93,13 +95,14 @@ watch(
   () => props.open,
   async (open) => {
     if (!open) return;
-    query.value = '';
+    query.value = props.initial ?? '';
     armed.value = null;
     everywhere.value = false;
     found.value = [];
     searched.value = false;
     searchError.value = null;
     token++;
+    search();
     await nextTick();
     field.value?.focus();
   },
@@ -212,6 +215,8 @@ function key(event: KeyboardEvent): void {
   border-radius: 8px;
   padding: 8px;
   height: fit-content;
+  max-height: 76vh;
+  overflow-y: auto;
   box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
   font-size: var(--fs-l);
 }

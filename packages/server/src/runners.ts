@@ -133,7 +133,10 @@ export interface RunnersOptions {
 export function sessionSummary(
   session: Session,
   state: SessionState,
-  extras: Pick<SessionSummary, 'title' | 'runTag' | 'runLabel' | 'waitingCount' | 'can' | 'holder'>,
+  extras: Pick<
+    SessionSummary,
+    'title' | 'runTag' | 'runLabel' | 'waitingCount' | 'can' | 'holder' | 'contextTokens'
+  >,
 ): SessionSummary {
   return {
     ...extras,
@@ -196,6 +199,8 @@ export class Runners {
   private readonly known = new Map<string, HarnessCommand[]>();
   // The effort each main was seen running at; its row keeps what was asked.
   private readonly observed = new Map<string, string>();
+  // Outlives the runner; `tokens` is null when the transcript had none.
+  private readonly lastTokens = new Map<string, { tokens: number | null; at: string | null }>();
 
   constructor(private readonly options: RunnersOptions) {
     this.permissions = new Permissions(
@@ -280,6 +285,39 @@ export class Runners {
   /** An agent's last known context; undefined when it never had one. */
   contextTokens(agent: number): number | undefined {
     return this.agents.contextTokens(agent);
+  }
+
+  /** The context a main last held, its runner stopped or not; its transcript is read once. */
+  sessionContextTokens(session: Session): number | undefined {
+    const live = this.live.get(session.id);
+    if (live?.context) return live.context.tokens;
+    // A terminal writes its transcript unseen.
+    if (session.attachedTo && session.attachedTo.kind !== 'server') {
+      this.lastTokens.delete(session.id);
+      return undefined;
+    }
+    // A terminal may also have come and gone since the last read.
+    const at = session.mode === 'server' ? null : session.lastActiveAt;
+    const known = this.lastTokens.get(session.id);
+    if (known && known.at === at) return known.tokens ?? undefined;
+    // Not kept: the conversation it has yet to open will hold one.
+    if (live && !live.conversed) return undefined;
+    let tokens: number | null = null;
+    try {
+      tokens = this.transcriptTokens(session) ?? null;
+    } catch (error) {
+      this.options.log(`session ${session.id} context not read: ${(error as Error).message}`);
+    }
+    this.lastTokens.set(session.id, { tokens, at });
+    return tokens ?? undefined;
+  }
+
+  private transcriptTokens(session: Session): number | undefined {
+    const files = sessionFiles(session);
+    const transcript = files
+      ?.transcriptFiles({ ...session, id: session.harnessRef ?? session.id }, this.options.env)
+      .find((path) => path.endsWith('.jsonl'));
+    return transcript ? files?.lastContext?.(transcript) : undefined;
   }
 
   /** The effort a main, or an agent, was last seen running at. */
@@ -675,6 +713,12 @@ export class Runners {
           case 'context': {
             const { type: _type, ...gauge } = event;
             live.context = gaugeView(gauge, contextSettings(carnet).compactAbove);
+            const { tokens } = live.context;
+            const { mode, lastActiveAt } = carnet.sessions.require(session);
+            this.lastTokens.set(session, {
+              tokens,
+              at: mode === 'server' ? null : lastActiveAt,
+            });
             emit('context', { session, ...live.context });
             break;
           }
@@ -1364,6 +1408,7 @@ export class Runners {
       return sessionSummary(session, state, {
         ...sessionExtras(session, state, capabilities),
         waitingCount: this.pending(carnet, session).length,
+        contextTokens: state.age === 'archived' ? null : (this.sessionContextTokens(row) ?? null),
       });
     });
   }

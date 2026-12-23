@@ -37,13 +37,17 @@ test('every command the platform invokes is registered', () => {
   for (const command of new Set([...invoked, ...bare])) expect(COMMANDS).toContain(command);
 });
 
-test('the default capability grants the core and notification permissions only', () => {
+test('the default capability grants the core, window title and notification permissions only', () => {
   const capability = JSON.parse(read('capabilities/default.json')) as {
     windows: string[];
     permissions: string[];
   };
   expect(capability.windows).toEqual(['main']);
-  expect(capability.permissions).toEqual(['core:default', 'notification:default']);
+  expect(capability.permissions).toEqual([
+    'core:default',
+    'core:window:allow-set-title',
+    'notification:default',
+  ]);
 });
 
 test('native drops are on, and the window offers no file system access', () => {

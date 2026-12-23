@@ -497,6 +497,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
             (id) => runners.pending(carnet, carnet.sessions.require(id)),
             (agent) => runners.contextTokens(agent),
             runners.observedEfforts,
+            (id) => runners.sessionContextTokens(carnet.sessions.require(id)),
           );
         });
         relay.poll((event, payload) => broadcast(event, payload, false));

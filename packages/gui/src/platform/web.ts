@@ -44,6 +44,9 @@ export function webPlatform(options: WebOptions): Platform {
       openers.add(listener);
       return () => openers.delete(listener);
     },
+    setTitle(title) {
+      document.title = title;
+    },
     editText: () => Promise.resolve(null),
   };
 }

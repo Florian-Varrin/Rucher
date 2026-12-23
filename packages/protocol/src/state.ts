@@ -186,6 +186,8 @@ export const SessionViewSchema = z.object({
   // The main's harness, model and effort, as a short tag.
   runTag: z.string().nullable(),
   runLabel: z.string().nullable().optional(),
+  // The context the main last held.
+  contextTokens: count.nullable().optional(),
   // The agents waiting on the supervisor and the launch proposals ready for it.
   waitingCount: count,
   // What waits on the supervisor, in order.
@@ -235,6 +237,8 @@ export const SessionSummarySchema = z.object({
   title: z.string(),
   runTag: z.string().nullable(),
   runLabel: z.string().nullable().optional(),
+  // The context the main last held.
+  contextTokens: count.nullable().optional(),
   waitingCount: count,
   can: SessionCanSchema,
 });

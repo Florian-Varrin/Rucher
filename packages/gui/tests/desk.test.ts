@@ -317,12 +317,18 @@ test('an agent row shows the run tag and the context the server says, the effort
   await desk.start();
   const view = desk.state.snapshot!.workspaces[0]!.sessions[0]!;
   const agent = view.agents[0]!;
-  Object.assign(agent, { runTag: 'cc·fork·opus·medium', contextTokens: 48_000 });
+  Object.assign(agent, {
+    runTag: 'cc·fork·opus-5-6·medium',
+    runLabel: 'claude·fork·opus·medium',
+    doing: '2 questions',
+    contextTokens: 48_000,
+  });
   view.jobs = [{ ...view.jobs[0]!, finished: [{ name: 'old-plan', abbr: 'pl' }] }];
   const html = await renderPanel(desk);
   desk.stop();
   const row = html.slice(html.indexOf(`data-testid="agent-${agent.name}"`));
-  expect(row).toMatch(/class="head"[^>]*>cc·fork·opus<\/span><span class="tail"[^>]*>·medium</);
+  expect(row).toMatch(/class="head"[^>]*>claude·fork·opus<\/span><span class="tail"[^>]*>·medium</);
+  expect(row).toMatch(/data-testid="agent-what"[^>]*>2 questions</);
   expect(row).toMatch(new RegExp(`data-testid="context-${agent.name}"[^>]*>48k<`));
   expect(html).toContain('data-testid="finished-old-plan"');
 });
@@ -353,11 +359,13 @@ test('a waiting row reads its job then who asks, and without a job the item itse
 test('a held tool call says what it asks, not only who', () => {
   const item = {
     type: 'permission',
+    agent: 'audit',
+    what: 'permission',
     title: 'audit asks',
     text: 'runs pnpm audit',
     job: { id: 1, title: 'Audit' },
   } as never;
-  expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit asks · runs pnpm audit' });
+  expect(waitingLines(item)).toEqual({ work: 'Audit', what: 'audit · permission' });
 });
 
 test('nothing waiting says so', async () => {

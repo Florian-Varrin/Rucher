@@ -37,6 +37,7 @@ export type EnrichedSessionView = Omit<
 > & {
   proposals: EnrichedProposalView[];
   attachable: Attachable[];
+  contextTokens: number | null;
   title: string;
   runTag: string | null;
   runLabel: string | null;
@@ -123,6 +124,9 @@ export function enrichProposal(proposal: LaunchProposalView): EnrichedProposalVi
 // The context each agent holds, known only to the process that runs it.
 export type ContextTokens = (agent: number) => number | undefined;
 
+// The context a session's main holds, known the same way.
+export type SessionContextTokens = (session: string) => number | undefined;
+
 // The effort seen running, which the row does not hold.
 export interface ObservedEfforts {
   session(session: string): string | undefined;
@@ -164,6 +168,7 @@ export function enrichStatusView(
   pendingOf?: (session: string) => PendingItem[],
   contextTokens?: ContextTokens,
   efforts?: ObservedEfforts,
+  sessionTokens?: SessionContextTokens,
 ): EnrichedStatusView {
   return {
     ...view,
@@ -184,6 +189,7 @@ export function enrichStatusView(
         runLabel: runLongTag(session),
         can: sessionCan(session, capabilities),
         holder: sessionHolder(session),
+        contextTokens: session.age === 'archived' ? null : (sessionTokens?.(session.id) ?? null),
         pending: pending ?? [],
         waitingCount: pending?.length ?? session.waitingCount,
         attachable: session.age === 'archived' ? [] : attachableOf(reported),

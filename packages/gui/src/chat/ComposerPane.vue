@@ -211,6 +211,11 @@ async function pickImages(): Promise<void> {
   }
 }
 
+const canPickImages = computed(
+  () => canWrite.value && props.desk.platform.id === 'tauri' && imagesAccepted.value,
+);
+defineExpose({ pickImages, canPickImages });
+
 onUnmounted(
   props.desk.platform.onDrop?.((paths) => void addNativeImages(routeDrop(paths, false).images)) ??
     (() => {}),
@@ -685,7 +690,7 @@ function drop(event: DragEvent): void {
   if (!event.dataTransfer) return;
   event.preventDefault();
   const { paths, unnamed } = droppedPaths(event.dataTransfer);
-  if (paths.length > 0) void props.references.add(paths);
+  if (paths.length > 0) void props.references.drop(paths);
   else if (unnamed > 0) {
     props.references.fail(
       'The browser gives no path for a dropped file: type its absolute path below.',
@@ -698,10 +703,6 @@ function over(event: DragEvent): void {
 }
 
 const queueNote = computed(() => (running.value ? `(${targetName.value} working)` : null));
-
-function stop(): void {
-  if (target.value) void props.chat.interrupt(target.value);
-}
 </script>
 
 <template>
@@ -843,17 +844,6 @@ function stop(): void {
         </button>
       </span>
       <span class="actions">
-        <button
-          v-if="running"
-          type="button"
-          class="stop"
-          data-testid="interrupt"
-          :aria-label="`Stop ${targetName}`"
-          aria-keyshortcuts="Alt+X"
-          @click="stop"
-        >
-          Stop <kbd>Alt+X</kbd>
-        </button>
         <button
           type="submit"
           data-testid="send"
